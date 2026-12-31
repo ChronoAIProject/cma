@@ -1,7 +1,7 @@
 //! Binding recovery runs under lifecycle worker supervision.
 
 use super::authority::StartupCheckpoint;
-use super::binding_holds::observation::{BindingObservation, Publication};
+use super::binding_observation::{BindingObservation, Publication};
 use super::{corrupt, SandboxReconciler};
 use crate::agent_manager::shard_router::DispatchRouting;
 use layer2_core::{
@@ -14,11 +14,17 @@ use layer2_core::{
     sandbox_shard_id, SandboxId,
 };
 use mongodb::{bson::Document, Collection};
-use std::{borrow::Cow, future::Future, time::Duration};
+use std::{borrow::Cow, time::Duration};
 use tokio::{sync::watch, time::Instant};
 
-#[path = "reconciliation_startup_batch.rs"]
-pub(super) mod batch;
+use cma_sandbox_ops::reconciliation_startup_batch::run as run_startup_batch;
+
+#[cfg(test)]
+pub(super) mod batch {
+    pub(in crate::sandbox::reconciliation) mod tests {
+        include!("reconciliation_startup_batch_tests.rs");
+    }
+}
 #[path = "reconciliation_startup_binding.rs"]
 mod binding;
 #[path = "reconciliation_startup_targets.rs"]
@@ -29,17 +35,7 @@ const PAGE_SIZE: u16 = 32;
 const REVISION_CONFLICT_ATTEMPTS: usize = 3;
 const PAGE_ADMISSION: Duration = Duration::from_secs(8);
 const PAGE_DISCOVERY: Duration = Duration::from_secs(12);
-pub(super) const STORE_STEP: Duration = Duration::from_secs(5);
-
-pub(super) async fn bound_store_step<T>(
-    budget: Duration,
-    name: &'static str,
-    operation: impl Future<Output = Result<T, SandboxStoreError>>,
-) -> Result<T, SandboxStoreError> {
-    tokio::time::timeout(budget, operation)
-        .await
-        .map_err(|_| SandboxStoreError::Unavailable(format!("{name} deadline exceeded")))?
-}
+pub(super) use cma_sandbox_ops::sandbox::reconciliation_loss_observation::{bound_store_step, STORE_STEP};
 
 #[async_trait::async_trait]
 pub(super) trait ScopedBindingStore: Send + Sync {
@@ -97,11 +93,8 @@ impl BindingObservation<'_> {
     }
 }
 
-pub(super) enum StartupPage {
-    Settled { next: Option<ScopedCursor<String>> },
-    Retry,
-    AuthorityLost,
-}
+pub(super) type StartupPage =
+    cma_sandbox_ops::sandbox::reconciliation_loss_rules::StartupPage<ScopedCursor<String>>;
 
 impl SandboxReconciler {
     pub(super) async fn advance_startup_recovery(
@@ -219,7 +212,7 @@ impl SandboxReconciler {
         let limit = self.binding_concurrency(page.items.iter());
         let _holds_report = self.binding_holds.report_on_drop();
         let admit_until = Instant::now() + PAGE_ADMISSION;
-        let report = batch::run(
+        let report = run_startup_batch(
             page.items.iter(),
             limit,
             || !current() || Instant::now() >= admit_until,

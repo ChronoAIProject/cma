@@ -3,7 +3,7 @@ use super::super::binding_holds::BindingAttempt;
 use super::super::{diagnostics, provider_error, transient, SandboxReconciler};
 use super::{bound_store_step, BindingObservation, Publication, ScopedBindingStore, STORE_STEP};
 #[cfg(test)]
-use crate::sandbox::reconciliation::binding_holds::observation::MongoBindingPublisher;
+use crate::sandbox::reconciliation::binding_observation::MongoBindingPublisher;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::store::ReconciliationSandbox;

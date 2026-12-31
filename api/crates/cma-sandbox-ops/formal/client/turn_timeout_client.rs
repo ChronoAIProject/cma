@@ -1,4 +1,6 @@
-use cma_sandbox_ops::worker::turn_timeout_rules::turn_timeout_candidate;
+use cma_sandbox_ops::worker::turn_timeout_rules::{
+    turn_timeout_candidate, turn_timeout_overdue_ms, turn_timeout_page_complete,
+};
 
 verus! {
 pub fn check_turn_timeout_candidate_rule(deadline: i64) {
@@ -11,5 +13,23 @@ pub fn check_turn_timeout_candidate_rule(deadline: i64) {
     assert(dormant.is_none());
     let absent = turn_timeout_candidate(None::<(&u64, bool, i64)>, deadline);
     assert(absent.is_none());
+}
+
+pub fn check_turn_timeout_page_complete_rule() {
+    let full = turn_timeout_page_complete(32, 32);
+    assert(!full); // checks turn_timeout_page_complete_rule with check_turn_timeout_page_complete_rule in turn_timeout::turn_timeout_page_complete_rule
+    let short = turn_timeout_page_complete(31, 32);
+    assert(short);
+}
+
+pub fn check_turn_timeout_overdue_ms_rule() {
+    let equal = turn_timeout_overdue_ms(15, 15);
+    assert(equal == 0); // checks turn_timeout_overdue_ms_rule with check_turn_timeout_overdue_ms_rule in turn_timeout::turn_timeout_overdue_ms_rule
+    let future = turn_timeout_overdue_ms(i64::MIN, i64::MAX);
+    assert(future == 0);
+    let overflow = turn_timeout_overdue_ms(i64::MAX, i64::MIN);
+    assert(overflow == i64::MAX);
+    let elapsed = turn_timeout_overdue_ms(15, -3);
+    assert(elapsed == 18);
 }
 }

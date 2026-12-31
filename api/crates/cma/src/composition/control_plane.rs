@@ -1,6 +1,19 @@
 use super::*;
+use cma_sandbox_ops::title_budget::{self, TitleBudget};
+use layer2_core::sandbox::AgentTitleServiceError;
+
 mod foundation;
 mod workspace_recovery;
+
+struct MongoTitleBudget(Arc<crate::store::request_limits::MongoRequestLimits>);
+
+#[async_trait::async_trait]
+impl TitleBudget for MongoTitleBudget {
+    // formal: core — Bind the existing Mongo request limit to Sandbox Ops title budget admission | title_budget::reply::title_budget_reply
+    async fn admit_title(&self) -> Result<bool, AgentTitleServiceError> {
+        title_budget::admit_title(|key, per_minute| self.0.check(key, per_minute)).await
+    }
+}
 
 impl ControlPlaneComposition {
     pub(super) async fn assemble(
@@ -133,7 +146,7 @@ impl ControlPlaneComposition {
                 routing: routing.clone(),
                 workspace_admitted,
                 pending_homes: Arc::new(stores.admission_ceilings.pending_homes.clone()),
-                title_budget: stores.request_limits.clone(),
+                title_budget: Arc::new(MongoTitleBudget(stores.request_limits.clone())),
                 title_runtime: Arc::new(PlatformTitleEndpoint {
                     platform_base_url: config.runtime.platform_base_url.clone(),
                 }),

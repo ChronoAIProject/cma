@@ -9,6 +9,7 @@ pub mod agent_lifecycle_readiness;
 pub mod agent_lifecycle_submission;
 pub mod agent_lifecycle_tasks;
 pub mod agent_process_proof;
+pub mod agent_scheduler_claim_retry;
 pub mod agent_skills;
 pub mod agent_worker {
     pub mod settings_recovery;
@@ -119,6 +120,7 @@ pub mod runtime_authority_rules;
 pub mod runtime_mapping;
 pub mod runtime_mapping_rules;
 pub mod runtime_proof_rules;
+pub mod scheduler_retry_rules;
 pub mod skill_rules;
 pub mod suggestion_response_rules;
 pub mod suggestions;
@@ -192,4 +194,6 @@ pub mod sandbox {
     pub mod reconciliation_pending_homes;
     pub mod reconciliation_platform;
     pub mod reconciliation_platform_rules;
+    pub mod reconciliation_loss_observation;
+    pub mod reconciliation_loss_rules;
 }

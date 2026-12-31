@@ -67,6 +67,7 @@ mod scheduler {
 
     use cma_sandbox_ops::title_scheduler::{AgentTitleScheduler, TitleScheduleWork};
     use layer2_core::budget::BudgetError;
+    use layer2_core::diagnostic_context::DiagnosticContext;
     use layer2_core::sandbox::store::{Page, PageRequest};
     use layer2_core::sandbox::{AgentTitleOutcome, AgentTitleServiceError, AgentTitleStoreError};
     use layer2_core::AgentId;
@@ -101,6 +102,45 @@ mod scheduler {
                 .is_ok());
             result.await.expect("recorded title reply")
         }
+    }
+
+    struct DiagnosticWork(mpsc::UnboundedSender<DiagnosticContext>);
+
+    #[async_trait::async_trait]
+    impl TitleScheduleWork for DiagnosticWork {
+        async fn candidates(
+            &self,
+            page: &PageRequest,
+        ) -> Result<Page<AgentId>, AgentTitleServiceError> {
+            assert_eq!(page.cursor, None);
+            self.0.send(DiagnosticContext::current()).unwrap();
+            Ok(Page {
+                items: vec![AgentId("first".into())],
+                next: None,
+            })
+        }
+
+        async fn run_one(self: Arc<Self>, id: &AgentId) -> TitleResult {
+            assert_eq!(id.as_str(), "first");
+            self.0.send(DiagnosticContext::current()).unwrap();
+            Ok(AgentTitleOutcome::Generated)
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn scheduler_preserves_discovery_and_execution_contexts() {
+        let (send, mut observations) = mpsc::unbounded_channel();
+        let (stop, shutdown) = watch::channel(false);
+        let task = AgentTitleScheduler::new(Arc::new(DiagnosticWork(send))).spawn(shutdown);
+        for phase in ["discovery", "execution"] {
+            let context = timeout(Duration::from_secs(4), observations.recv())
+                .await
+                .expect("diagnostic context before the next poll")
+                .expect("scheduler observation");
+            assert_eq!((context.worker, context.phase), ("title_scheduler", phase));
+        }
+        stop.send(true).unwrap();
+        task.await.unwrap();
     }
 
     async fn event(events: &mut mpsc::UnboundedReceiver<Event>) -> Event {

@@ -231,7 +231,7 @@ pub fn defer(entry: &TrackedUpdate, now: Instant, reason: &'static str) -> Direc
 }
 
 // formal: core — Observe the two Instant directions and forward the exact duration through direct_timer_coordinate. | operation_rules::direct_timer_coordinate
-fn instant_coordinate(value: Instant, origin: Instant) -> i128 {
+pub(crate) fn instant_coordinate(value: Instant, origin: Instant) -> i128 {
     match value.checked_duration_since(origin) {
         Some(after) => direct_timer_coordinate(after.as_secs(), after.subsec_nanos(), true),
         None => {

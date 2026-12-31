@@ -1,7 +1,9 @@
 //! Retained deadlines run independently of admission switches.
 use std::{sync::Arc, time::Duration};
 
-use cma_sandbox_ops::worker::turn_timeout_rules::turn_timeout_candidate;
+use cma_sandbox_ops::worker::turn_timeout_rules::{
+    turn_timeout_candidate, turn_timeout_overdue_ms, turn_timeout_page_complete,
+};
 use layer2_core::{
     agent_ownership::OwnershipCoordinator,
     sandbox::{
@@ -78,7 +80,7 @@ impl Worker {
     async fn sweep(&mut self) -> Result<bool, SandboxStoreError> {
         let now = mongodb::bson::DateTime::now().timestamp_millis();
         let rows = discovery::page(&self.store, self.after.as_ref(), now).await?;
-        let complete = rows.len() < discovery::PAGE_SIZE as usize;
+        let complete = turn_timeout_page_complete(rows.len(), discovery::PAGE_SIZE as usize);
         for row in rows {
             // Advance before retryable IO; an unavailable early row cannot
             // starve later obligations. The authoritative row is never removed.
@@ -105,7 +107,7 @@ impl Worker {
                 Err(_) => outcome("attempt_deadline"),
             }
             metrics::histogram!("cma_turn_policy_overdue_seconds")
-                .record(now.saturating_sub(row.deadline_at_ms).max(0) as f64 / 1_000.0);
+                .record(turn_timeout_overdue_ms(now, row.deadline_at_ms) as f64 / 1_000.0);
         }
         if complete {
             self.after = None;

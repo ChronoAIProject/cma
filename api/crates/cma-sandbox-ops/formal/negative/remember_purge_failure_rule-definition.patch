@@ -3,5 +3,5 @@
 @@ -10,3 +10,3 @@
  ) -> bool {
 -    !result <==> (saw_error || failure is Conflict || failure is NotFound)
-+    !result <==> (saw_error || failure is NotFound)
++    (!result <==> (saw_error || failure is Conflict || failure is NotFound)) || (!saw_error && failure is Conflict)
  }

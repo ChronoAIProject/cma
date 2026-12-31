@@ -1,0 +1,10 @@
+--- a/src/title_budget/reply_spec.rs
++++ b/src/title_budget/reply_spec.rs
+@@ -4,7 +4,6 @@
+     unavailable: E,
+     result: Result<bool, E>,
+ ) -> bool {
+-    &&& (result == Ok(true) <==> *observed == Ok(None))
+     &&& (result == Ok(false) <==> match *observed {
+         Ok(Some(_)) => true,
+         _ => false,

@@ -1,4 +1,3 @@
-use super::BindingHolds;
 use crate::{
     agent_manager::shard_router::DispatchRouting,
     sandbox::reconciliation::startup::{
@@ -18,6 +17,7 @@ use crate::{
 use cma_am_mongo_primitives::guarded::{
     check_fence, side_write_with_generation, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
+use cma_sandbox_ops::reconciliation_binding_holds::BindingHolds;
 use layer2_core::binding_diagnostics::BindingHoldSample;
 use layer2_core::{
     agent_ownership::WorkScope,

@@ -1,6 +1,6 @@
 //! Bind durable title claims to the current Sandbox runtime and scoped credential.
 
-use super::title_budget::TitleBudget;
+use cma_sandbox_ops::{title_budget::TitleBudget, title_scheduler::TitleScheduleWork};
 use layer2_core::sandbox::PreparedAgentTitle;
 mod prepared;
 
@@ -22,6 +22,25 @@ use super::titles::HttpAgentTitleGenerator;
 use crate::auth::persistence::SecretValue;
 
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[async_trait::async_trait]
+impl TitleScheduleWork for AgentTitleWorker {
+    // formal: no decision — Forward the original candidate page to the concrete title worker.
+    async fn candidates(
+        &self,
+        page: &PageRequest,
+    ) -> Result<Page<AgentId>, AgentTitleServiceError> {
+        AgentTitleWorker::candidates(self, page).await
+    }
+
+    // formal: no decision — Forward the original Agent identity to the concrete title worker.
+    async fn run_one(
+        self: Arc<Self>,
+        id: &AgentId,
+    ) -> Result<AgentTitleOutcome, AgentTitleServiceError> {
+        AgentTitleWorker::run_one(&self, id).await
+    }
+}
 
 #[async_trait::async_trait]
 pub(crate) trait TitleRuntimeEndpoint: Send + Sync {

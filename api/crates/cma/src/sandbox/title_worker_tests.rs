@@ -18,7 +18,7 @@ const MODEL: &str = "deployment-title-model";
 
 struct Budget(std::sync::atomic::AtomicBool);
 #[async_trait::async_trait]
-impl crate::sandbox::title_budget::TitleBudget for Budget {
+impl TitleBudget for Budget {
     async fn admit_title(&self) -> Result<bool, AgentTitleServiceError> {
         Ok(self.0.load(Ordering::SeqCst))
     }

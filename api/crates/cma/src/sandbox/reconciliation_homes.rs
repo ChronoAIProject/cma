@@ -11,10 +11,9 @@ use layer3_adapter::{
 use std::{collections::VecDeque, time::Duration};
 use tokio::time::Instant;
 
-use super::{
-    binding_holds::{BindingResources, RuntimeProof, RUNTIME_PROOF_AGE},
-    corrupt, provider_error, SandboxReconciler,
-};
+use super::{corrupt, provider_error, SandboxReconciler};
+use cma_sandbox_ops::reconciliation_binding_holds::BindingResources;
+use cma_sandbox_ops::reconciliation_runtime_proof::{RuntimeProof, RUNTIME_PROOF_AGE};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct OrphanLease {

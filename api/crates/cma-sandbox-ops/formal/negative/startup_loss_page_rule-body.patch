@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_loss_rules.rs
++++ b/src/sandbox/reconciliation_loss_rules.rs
+@@ -46,3 +46,3 @@
+ pub fn startup_loss_page(registered: bool, started: Option<u64>, placement_revision: u64) -> bool {
+-    registered && started != Some(placement_revision)
++    registered && started == Some(placement_revision)
+ }

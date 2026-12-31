@@ -1,0 +1,5 @@
+--- a/src/scheduler_retry_rules_spec.rs
++++ b/src/scheduler_retry_rules_spec.rs
+@@ -7,1 +7,1 @@
+-    100 <= result <= 250 && (first as int - (result as int - 100)) % 151 == 0
++    (100 <= result <= 250 && (first as int - (result as int - 100)) % 151 == 0) || (first == 151 && result == 101)

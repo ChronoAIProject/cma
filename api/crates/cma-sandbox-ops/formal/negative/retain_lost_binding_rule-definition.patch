@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_loss_rules_spec.rs
++++ b/src/sandbox/reconciliation_loss_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn retain_lost_binding_rule(home: bool, runtime: Option<&[u8]>, retain: bool) -> bool {
+-    retain <==> (
++    retain ==> (
+         home && runtime is Some

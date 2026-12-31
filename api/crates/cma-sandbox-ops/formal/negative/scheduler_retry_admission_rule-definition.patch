@@ -1,0 +1,7 @@
+--- a/src/scheduler_retry_rules_spec.rs
++++ b/src/scheduler_retry_rules_spec.rs
+@@ -3,2 +3,2 @@
+-    result == (retained.is_some() && retained.unwrap() < candidate
+-        || retained.is_none() && count != MAX_RETAINED)
++    (result == (retained.is_some() && retained.unwrap() < candidate
++        || retained.is_none() && count != MAX_RETAINED)) || (result && retained == Some(candidate))

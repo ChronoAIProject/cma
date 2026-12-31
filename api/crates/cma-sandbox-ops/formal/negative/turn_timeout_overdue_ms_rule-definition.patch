@@ -1,0 +1,7 @@
+--- a/src/worker/turn_timeout_rules_spec.rs
++++ b/src/worker/turn_timeout_rules_spec.rs
+@@ -16,3 +16,3 @@
+     let elapsed = now as int - deadline as int;
+-    &&& (result == 0 <==> elapsed <= 0)
++    &&& (elapsed != 0 ==> (result == 0 <==> elapsed < 0))
+     &&& (result == i64::MAX <==> elapsed >= i64::MAX as int)

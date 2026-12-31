@@ -1,0 +1,7 @@
+--- a/src/scheduler_retry_rules.rs
++++ b/src/scheduler_retry_rules.rs
+@@ -43,3 +43,3 @@
+ pub fn scheduler_retry_due(pending: bool, before_deadline: bool) -> bool {
+-    pending && !before_deadline
++    pending
+ }

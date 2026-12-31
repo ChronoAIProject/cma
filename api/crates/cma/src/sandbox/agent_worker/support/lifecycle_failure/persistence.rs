@@ -263,6 +263,14 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
 impl TimeoutPersistence for ScopedTimeout<'_> {
     type Error = SandboxStoreError;
 
+    // formal: no decision — Keep the candidate context for the custody check in each guarded transaction.
+    async fn refresh_incarnation(
+        &self,
+        context: &OperationContext,
+    ) -> Result<Option<OperationContext>, Self::Error> {
+        Ok(Some(context.clone()))
+    }
+
     async fn mark_fencing_rollback(
         &self,
         context: &OperationContext,

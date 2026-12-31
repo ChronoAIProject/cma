@@ -1,0 +1,6 @@
+--- a/src/scheduler_retry_rules.rs
++++ b/src/scheduler_retry_rules.rs
+@@ -70,2 +70,3 @@
+     }
++    selected.pop();
+     selected

@@ -2,6 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
+use cma_sandbox_ops::{title_budget::TitleBudget, title_scheduler::AgentTitleScheduler};
 #[cfg(test)]
 use layer2_core::sandbox::WorkspaceService;
 use layer2_core::sandbox::{
@@ -25,7 +26,6 @@ use super::{
     reconciliation::SandboxReconciler,
     scheduler::SandboxScheduler,
     scoped_sandbox_effects::{RetainedSandboxEffects, SandboxReceiver},
-    title_scheduler::AgentTitleScheduler,
     title_worker::{AgentTitleWorker, TitleRuntimeEndpoint},
     worker::{
         SandboxReceiverCustody, SandboxWorker, SandboxWorkerConfig, SandboxWorkerDependencies,
@@ -57,7 +57,7 @@ pub(crate) struct SandboxLifecycleDependencies {
     pub policy: Arc<dyn SandboxPolicySource>,
     pub skills: Arc<dyn AgentSkillResolver>,
     pub title_runtime: Arc<dyn TitleRuntimeEndpoint>,
-    pub title_budget: Arc<dyn super::title_budget::TitleBudget>,
+    pub title_budget: Arc<dyn TitleBudget>,
     pub funding: Arc<dyn SandboxFundingAdapter>,
 }
 

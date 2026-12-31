@@ -1,0 +1,7 @@
+--- a/src/worker/turn_timeout_rules.rs
++++ b/src/worker/turn_timeout_rules.rs
+@@ -22,3 +22,3 @@
+ pub fn turn_timeout_page_complete(rows: usize, limit: usize) -> bool {
+-    rows < limit
++    rows <= limit
+ }

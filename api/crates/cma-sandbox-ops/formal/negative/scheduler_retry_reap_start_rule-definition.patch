@@ -1,0 +1,7 @@
+--- a/src/scheduler_retry_rules_spec.rs
++++ b/src/scheduler_retry_rules_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn scheduler_retry_reap_start_rule(reaping: bool, entries: usize, before_reap: bool, result: bool) -> bool {
+-    !result == (reaping || entries < 1024 || before_reap)
++    !result == (reaping || entries < 1023 || before_reap)
+ }

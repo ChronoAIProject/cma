@@ -22,10 +22,7 @@ impl<'a> LossObservation<'a> {
     pub fn finish(&mut self, result: &Result<SandboxRuntimeLossOutcome, SandboxStoreError>) {
         use crate::retry_rules::LossKind;
         self.outcome = crate::retry_rules::loss_label(match result {
-            Ok(SandboxRuntimeLossOutcome::RecoveryScheduled) => LossKind::RecoveryScheduled,
-            Ok(SandboxRuntimeLossOutcome::Failed) => LossKind::Failed,
-            Ok(SandboxRuntimeLossOutcome::Superseded) => LossKind::Superseded,
-            Ok(SandboxRuntimeLossOutcome::NotEligible) => LossKind::NotEligible,
+            Ok(outcome) => loss_kind(*outcome),
             Err(_) => LossKind::Error,
         });
     }
@@ -36,5 +33,16 @@ impl Drop for LossObservation<'_> {
         tracing::info!(target: "cma::sandbox::reconciliation::loss_observation", sandbox_id = %self.sandbox, outcome = self.outcome,
             elapsed_ms = crate::reconciliation_telemetry_rules::telemetry_millis(self.started.elapsed().as_nanos()),
             "runtime loss reconciliation outcome");
+    }
+}
+
+// formal: no decision — Carry each store outcome into the identically named proof variant.
+pub(crate) fn loss_kind(outcome: SandboxRuntimeLossOutcome) -> crate::retry_rules::LossKind {
+    use crate::retry_rules::LossKind;
+    match outcome {
+        SandboxRuntimeLossOutcome::RecoveryScheduled => LossKind::RecoveryScheduled,
+        SandboxRuntimeLossOutcome::Failed => LossKind::Failed,
+        SandboxRuntimeLossOutcome::Superseded => LossKind::Superseded,
+        SandboxRuntimeLossOutcome::NotEligible => LossKind::NotEligible,
     }
 }

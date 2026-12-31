@@ -1,6 +1,6 @@
 use super::*;
 use crate::sandbox::reconciliation::{
-    binding_holds::observation::{BindingObservation, Publication},
+    binding_observation::{BindingObservation, Publication},
     startup::ScopedBindingStore,
 };
 use layer2_core::{agent_ownership::WorkScope, sandbox::lifecycle::ActiveOpLease};

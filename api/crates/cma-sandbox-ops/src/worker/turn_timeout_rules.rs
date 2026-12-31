@@ -16,3 +16,22 @@ pub fn turn_timeout_candidate<T>(
         _ => None,
     }
 }
+
+// Rule — A short discovery page has no continuation. A page at the limit retains its cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_timeout_page_complete_rule(rows, limit, result)))]
+pub fn turn_timeout_page_complete(rows: usize, limit: usize) -> bool {
+    rows < limit
+}
+
+// Rule — Report elapsed time past the deadline in milliseconds, limited to the signed range.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_timeout_overdue_ms_rule(now, deadline, result)))]
+pub fn turn_timeout_overdue_ms(now: i64, deadline: i64) -> i64 {
+    let elapsed = now as i128 - deadline as i128;
+    if elapsed <= 0 {
+        0
+    } else if elapsed > i64::MAX as i128 {
+        i64::MAX
+    } else {
+        elapsed as i64
+    }
+}

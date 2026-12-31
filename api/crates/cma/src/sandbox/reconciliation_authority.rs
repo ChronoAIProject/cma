@@ -167,7 +167,7 @@ impl Authority {
 #[cfg(test)]
 pub(super) mod binding_fixture {
     use crate::agent_manager::shard_router::DispatchRouting;
-    use crate::sandbox::reconciliation::binding_holds::observation::{
+    use crate::sandbox::reconciliation::binding_observation::{
         BindingObservation, MongoBindingPublisher, Publication,
     };
     use crate::sandbox::reconciliation::startup::ScopedBindingStore;

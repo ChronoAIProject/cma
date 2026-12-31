@@ -1,6 +1,6 @@
 use super::*;
-use crate::sandbox::title_scheduler::AgentTitleScheduler;
 use crate::store::request_limits::MongoRequestLimits;
+use cma_sandbox_ops::title_scheduler::AgentTitleScheduler;
 
 const RUNTIME_GENERATION: u64 = 1;
 

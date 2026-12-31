@@ -4,6 +4,7 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
+use layer2_core::diagnostic_context::DiagnosticContext;
 use layer2_core::sandbox::store::{Page, PageRequest};
 use layer2_core::sandbox::{AgentTitleOutcome, AgentTitleServiceError};
 use layer2_core::AgentId;
@@ -152,11 +153,16 @@ impl ScheduledTitles {
         let worker = Arc::clone(&self.worker);
         let page = PageRequest::new(PAGE_SIZE, self.cursor.clone()).expect("bounded title page");
         let task = self.tasks.spawn(async move {
-            tokio::time::timeout(QUERY_TIMEOUT, worker.candidates(&page))
-                .await
-                .map_err(|_| "title discovery timed out")?
-                .map(TaskOutput::Page)
-                .map_err(|_| "title discovery failed")
+            tokio::time::timeout(QUERY_TIMEOUT, async {
+                DiagnosticContext::background("title_scheduler")
+                    .with_phase("discovery")
+                    .scope(worker.candidates(&page))
+                    .await
+            })
+            .await
+            .map_err(|_| "title discovery timed out")?
+            .map(TaskOutput::Page)
+            .map_err(|_| "title discovery failed")
         });
         self.kinds.insert(task.id(), TaskKind::Query);
         self.querying = true;
@@ -182,11 +188,16 @@ impl ScheduledTitles {
             let worker = Arc::clone(&self.worker);
             let work_id = id.clone();
             let task = self.tasks.spawn(async move {
-                tokio::time::timeout(WORK_TIMEOUT, worker.run_one(&work_id))
-                    .await
-                    .map_err(|_| "title work timed out")?
-                    .map(|_| TaskOutput::Complete)
-                    .map_err(failure_reason)
+                tokio::time::timeout(WORK_TIMEOUT, async {
+                    DiagnosticContext::background("title_scheduler")
+                        .with_phase("execution")
+                        .scope(worker.run_one(&work_id))
+                        .await
+                })
+                .await
+                .map_err(|_| "title work timed out")?
+                .map(|_| TaskOutput::Complete)
+                .map_err(failure_reason)
             });
             self.kinds.insert(task.id(), TaskKind::Agent(id));
         }

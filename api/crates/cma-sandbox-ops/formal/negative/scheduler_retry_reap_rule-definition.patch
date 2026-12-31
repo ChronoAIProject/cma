@@ -1,0 +1,5 @@
+--- a/src/scheduler_retry_rules_spec.rs
++++ b/src/scheduler_retry_rules_spec.rs
+@@ -10,1 +10,1 @@
+-    result == (retained.is_some() && retained.unwrap().0 == confirmed && !retained.unwrap().1)
++    (result == (retained.is_some() && retained.unwrap().0 == confirmed && !retained.unwrap().1)) || (result && retained == Some((confirmed, true)))

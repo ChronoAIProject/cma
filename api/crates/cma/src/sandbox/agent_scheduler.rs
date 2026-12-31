@@ -18,8 +18,7 @@ use super::agent_worker::{AgentWorker, ConnectionSweep, ScheduleOutcome};
 use super::lifecycle_failure::{
     LifecycleAttempt, LifecycleTaskFailure, Origin, Phase, DISCOVERY_BATCH, DISCOVERY_DEADLINE,
 };
-#[path = "agent_scheduler_claim_retry.rs"]
-mod claim_retry;
+use cma_sandbox_ops::agent_scheduler_claim_retry::{ClaimRetries, SpentRetry};
 #[path = "agent_scheduler_completion.rs"]
 mod completion;
 use cma_sandbox_ops::sandbox::agent_scheduler_diagnostics as diagnostics;
@@ -259,7 +258,7 @@ enum TaskOutput {
     Completed(usize),
     Agent(ScheduleOutcome),
     Reconciled(bool),
-    ReapedClaimRetries(Vec<claim_retry::SpentRetry>),
+    ReapedClaimRetries(Vec<SpentRetry>),
 }
 
 type TaskResult = Result<TaskOutput, LifecycleTaskFailure>;
@@ -308,7 +307,7 @@ struct ScheduledWork {
     enqueued_at: Instant,
     queued_discovery_id: Option<Uuid>,
     pending_rediscovery: Option<RediscoveryHint>,
-    claim_retries: claim_retry::ClaimRetries,
+    claim_retries: ClaimRetries,
     polling: bool,
     reconciling: bool,
 }
@@ -347,7 +346,7 @@ impl ScheduledWork {
             enqueued_at: Instant::now(),
             queued_discovery_id: None,
             pending_rediscovery: None,
-            claim_retries: claim_retry::ClaimRetries::default(),
+            claim_retries: ClaimRetries::default(),
             polling: false,
             reconciling: false,
         }

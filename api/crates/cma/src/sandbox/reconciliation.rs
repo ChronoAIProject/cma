@@ -11,8 +11,9 @@ use layer2_core::sandbox::store::{
     SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest, SandboxStoreError,
 };
 use layer2_core::sandbox::{AgentService, Sandbox, SandboxPolicySource, SandboxStatus};
-use layer2_core::{rfc3339_at, SandboxId, StoreError};
-use layer3_adapter::binding_diagnostics::{measure, Stage};
+use layer2_core::{SandboxId, StoreError};
+#[cfg(test)]
+use layer2_core::rfc3339_at;
 use layer3_adapter::{RuntimeObservation, SandboxAdapter};
 use mongodb::bson::Document;
 
@@ -25,7 +26,6 @@ mod supervision;
 #[path = "reconciliation_startup.rs"]
 mod startup;
 
-use cma_sandbox_ops::reconciliation_interruption as interruption;
 
 #[path = "reconciliation_homes.rs"]
 mod homes;
@@ -36,12 +36,13 @@ mod recovery;
 
 #[path = "reconciliation_authority.rs"]
 mod authority;
-#[path = "reconciliation_binding_holds.rs"]
-mod binding_holds;
+use cma_sandbox_ops::reconciliation_binding_holds as binding_holds;
+#[path = "reconciliation_binding_observation.rs"]
+mod binding_observation;
 use cma_sandbox_ops::reconciliation_diagnostics as diagnostics;
 #[path = "reconciliation_direct_update.rs"]
 mod direct_update;
-#[path = "reconciliation_loss_observation.rs"]
+#[path = "reconciliation_loss_port.rs"]
 mod loss_observation;
 use cma_sandbox_ops::sandbox::reconciliation_pending_homes::{
     PendingHomesPage, PendingHomesSchedule, PendingHomesSweep,

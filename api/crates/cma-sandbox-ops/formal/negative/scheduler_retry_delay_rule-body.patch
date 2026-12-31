@@ -1,0 +1,5 @@
+--- a/src/scheduler_retry_rules.rs
++++ b/src/scheduler_retry_rules.rs
+@@ -23,1 +23,1 @@
+-    100 + u64::from(first) % 151
++    100 + u64::from(first) % 152

@@ -1,0 +1,340 @@
+use std::{
+    collections::VecDeque,
+    sync::Mutex,
+    time::{Duration, SystemTime},
+};
+
+use cma_sandbox_ops::sandbox::{
+    reconciliation_loss_observation::{
+        recover_missing, scoped_binding_page, BindingPagePort, LossRecoveryStore, LossTarget,
+        RegisteredLossRecovery,
+    },
+    reconciliation_loss_rules::StartupPage,
+};
+use layer2_core::{
+    agent_ownership::{ScopedCursor, WorkScope},
+    sandbox::{
+        store::{SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest, SandboxStoreError},
+        SandboxInterruptionCause,
+    },
+    SandboxId,
+};
+use layer3_adapter::{
+    AdapterCapabilities, AgentOpenRequest, ConversationChannel, ConversationUpdate,
+    ResourceReading, RetainedAgentSettings, RuntimeHandle, RuntimeTermination, SandboxAdapter,
+    SandboxSpec,
+};
+
+type Page = StartupPage<ScopedCursor<String>>;
+
+struct PageRecorder {
+    startup: Mutex<VecDeque<Result<Page, SandboxStoreError>>>,
+    seen: Mutex<Vec<(bool, Option<ScopedCursor<String>>)>>,
+}
+
+#[async_trait::async_trait]
+impl BindingPagePort for PageRecorder {
+    async fn advance_startup_recovery(&self) -> Result<Page, SandboxStoreError> {
+        self.seen.lock().unwrap().push((true, None));
+        self.startup.lock().unwrap().pop_front().unwrap()
+    }
+
+    async fn recover_binding_page(
+        &self,
+        cursor: Option<&ScopedCursor<String>>,
+    ) -> Result<Page, SandboxStoreError> {
+        self.seen.lock().unwrap().push((
+            false,
+            cursor.map(|cursor| ScopedCursor {
+                placement_revision: cursor.placement_revision,
+                after: cursor.after.clone(),
+            }),
+        ));
+        Ok(StartupPage::Settled { next: None })
+    }
+}
+
+#[tokio::test]
+async fn startup_page_preserves_cursor_and_records_only_final_settlement() {
+    let cursor = || ScopedCursor {
+        placement_revision: 19,
+        after: "next-sandbox".into(),
+    };
+    let port = PageRecorder {
+        startup: Mutex::new(VecDeque::from([
+            Ok(StartupPage::Settled {
+                next: Some(cursor()),
+            }),
+            Ok(StartupPage::Retry),
+            Ok(StartupPage::AuthorityLost),
+            Err(SandboxStoreError::Conflict),
+            Ok(StartupPage::Settled { next: None }),
+        ])),
+        seen: Mutex::new(Vec::new()),
+    };
+    let startup_revision = Mutex::new(Some(17));
+
+    let first = scoped_binding_page(&port, &startup_revision, 19, true, Some(&cursor()))
+        .await
+        .unwrap();
+    assert!(matches!(first, StartupPage::Settled { next: Some(next) } if next == cursor()));
+    assert_eq!(*startup_revision.lock().unwrap(), Some(17));
+    let retry = scoped_binding_page(&port, &startup_revision, 19, true, None)
+        .await
+        .unwrap();
+    assert!(matches!(retry, StartupPage::Retry));
+    assert_eq!(*startup_revision.lock().unwrap(), Some(17));
+    let lost = scoped_binding_page(&port, &startup_revision, 19, true, None)
+        .await
+        .unwrap();
+    assert!(matches!(lost, StartupPage::AuthorityLost));
+    assert_eq!(*startup_revision.lock().unwrap(), Some(17));
+    let refused = scoped_binding_page(&port, &startup_revision, 19, true, None).await;
+    assert!(matches!(refused, Err(SandboxStoreError::Conflict)));
+    assert_eq!(*startup_revision.lock().unwrap(), Some(17));
+    let done = scoped_binding_page(&port, &startup_revision, 19, true, None)
+        .await
+        .unwrap();
+    assert!(matches!(done, StartupPage::Settled { next: None }));
+    assert_eq!(*startup_revision.lock().unwrap(), Some(19));
+
+    scoped_binding_page(&port, &startup_revision, 19, true, Some(&cursor()))
+        .await
+        .unwrap();
+    scoped_binding_page(&port, &startup_revision, 20, false, None)
+        .await
+        .unwrap();
+    assert_eq!(*startup_revision.lock().unwrap(), Some(19));
+    assert_eq!(
+        *port.seen.lock().unwrap(),
+        [
+            (true, None),
+            (true, None),
+            (true, None),
+            (true, None),
+            (true, None),
+            (false, Some(cursor())),
+            (false, None)
+        ],
+    );
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum LossCall {
+    Termination(RuntimeHandle),
+    Placement(SandboxId),
+    Fallback(Box<SandboxRuntimeLossRequest>),
+    Registered(Box<SandboxRuntimeLossRequest>, u64),
+}
+
+struct LossRecorder {
+    seen: Mutex<Vec<LossCall>>,
+    current: bool,
+    inspection_delay: Duration,
+    fallback_delay: Duration,
+}
+
+#[async_trait::async_trait]
+impl LossRecoveryStore for LossRecorder {
+    fn check_current_sandbox(&self, id: &SandboxId) -> Result<(), SandboxStoreError> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push(LossCall::Placement(id.clone()));
+        if self.current {
+            Ok(())
+        } else {
+            Err(SandboxStoreError::Conflict)
+        }
+    }
+
+    async fn recover_runtime_loss(
+        &self,
+        request: SandboxRuntimeLossRequest,
+    ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push(LossCall::Fallback(Box::new(request)));
+        if !self.fallback_delay.is_zero() {
+            tokio::time::sleep(self.fallback_delay).await;
+        }
+        Ok(SandboxRuntimeLossOutcome::Superseded)
+    }
+}
+
+#[async_trait::async_trait]
+impl RegisteredLossRecovery for LossRecorder {
+    async fn recover_registered_runtime_loss(
+        &self,
+        request: SandboxRuntimeLossRequest,
+        scope: &WorkScope<'_>,
+    ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
+        self.seen.lock().unwrap().push(LossCall::Registered(
+            Box::new(request),
+            scope.placement_revision,
+        ));
+        Ok(SandboxRuntimeLossOutcome::Failed)
+    }
+}
+
+#[async_trait::async_trait]
+impl SandboxAdapter for LossRecorder {
+    fn capabilities(&self) -> AdapterCapabilities {
+        AdapterCapabilities::default()
+    }
+
+    async fn runtime_termination(
+        &self,
+        handle: &RuntimeHandle,
+    ) -> layer3_adapter::Result<Option<RuntimeTermination>> {
+        self.seen
+            .lock()
+            .unwrap()
+            .push(LossCall::Termination(handle.clone()));
+        if !self.inspection_delay.is_zero() {
+            tokio::time::sleep(self.inspection_delay).await;
+        }
+        Ok(None)
+    }
+
+    async fn provision(&self, _: &SandboxSpec) -> layer3_adapter::Result<RuntimeHandle> {
+        panic!("loss observation cannot provision")
+    }
+
+    async fn reconnect_agent(
+        &self,
+        _: &RuntimeHandle,
+        _: u64,
+        _: &AgentOpenRequest,
+        _: RetainedAgentSettings,
+        _: &str,
+        _: tokio::sync::mpsc::Sender<ConversationUpdate>,
+    ) -> layer3_adapter::Result<ConversationChannel> {
+        panic!("loss observation cannot reconnect")
+    }
+
+    async fn resources(&self, _: &RuntimeHandle) -> layer3_adapter::Result<ResourceReading> {
+        panic!("loss observation cannot read usage")
+    }
+
+    async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
+        panic!("loss observation cannot tear down")
+    }
+}
+
+#[tokio::test]
+async fn loss_checks_placement_before_writing_the_original_observation() {
+    let (mut sandbox, _) = super::runtime_authority_fixture();
+    let native = "agent-sandbox:bound";
+    sandbox.runtime.as_mut().unwrap().runtime_id = native.into();
+    let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+    let scope = WorkScope {
+        member_instance_id: "fixture-member",
+        protocol: 1,
+        buckets: &[],
+        placement_revision: 19,
+    };
+    let port = LossRecorder {
+        seen: Mutex::new(Vec::new()),
+        current: true,
+        inspection_delay: Duration::ZERO,
+        fallback_delay: Duration::ZERO,
+    };
+    let target = || LossTarget {
+        sandbox: &sandbox,
+        lease: None,
+        observed_at: at,
+    };
+    let expected = SandboxRuntimeLossRequest {
+        sandbox_id: sandbox.id.clone(),
+        expected_revision: sandbox.revision,
+        expected_runtime: sandbox.runtime.clone(),
+        expected_lease: None,
+        retain_runtime: true,
+        native_retirement_finality: false,
+        interruption_cause: SandboxInterruptionCause::RuntimeUnavailable,
+        observed_at: layer2_core::rfc3339_at(at),
+    };
+
+    assert!(
+        recover_missing(&port, &port, Some((&port, true)), target(), &scope)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !recover_missing(&port, &port, Some((&port, false)), target(), &scope)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        *port.seen.lock().unwrap(),
+        [
+            LossCall::Termination(RuntimeHandle::new(native)),
+            LossCall::Placement(sandbox.id.clone()),
+            LossCall::Registered(Box::new(expected.clone()), 19),
+            LossCall::Termination(RuntimeHandle::new(native)),
+            LossCall::Placement(sandbox.id.clone()),
+            LossCall::Fallback(Box::new(expected)),
+        ],
+    );
+
+    let stale = LossRecorder {
+        seen: Mutex::new(Vec::new()),
+        current: false,
+        inspection_delay: Duration::ZERO,
+        fallback_delay: Duration::ZERO,
+    };
+    assert!(matches!(
+        recover_missing(&stale, &stale, Some((&stale, true)), target(), &scope).await,
+        Err(SandboxStoreError::Conflict),
+    ));
+    assert_eq!(
+        *stale.seen.lock().unwrap(),
+        [
+            LossCall::Termination(RuntimeHandle::new(native)),
+            LossCall::Placement(sandbox.id)
+        ],
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn loss_fallback_deadline_includes_the_provider_observation() {
+    let (sandbox, _) = super::runtime_authority_fixture();
+    let scope = WorkScope {
+        member_instance_id: "fixture-member",
+        protocol: 1,
+        buckets: &[],
+        placement_revision: 19,
+    };
+    let port = LossRecorder {
+        seen: Mutex::new(Vec::new()),
+        current: true,
+        inspection_delay: Duration::from_secs(1),
+        fallback_delay: Duration::from_secs(8),
+    };
+    let started = tokio::time::Instant::now();
+    let result = recover_missing(
+        &port,
+        &port,
+        None,
+        LossTarget {
+            sandbox: &sandbox,
+            lease: None,
+            observed_at: SystemTime::UNIX_EPOCH,
+        },
+        &scope,
+    )
+    .await;
+    assert!(matches!(
+        result,
+        Err(SandboxStoreError::Unavailable(message))
+            if message == "startup replaced runtime recovery deadline exceeded",
+    ));
+    assert_eq!(started.elapsed(), Duration::from_secs(5));
+    assert!(matches!(
+        port.seen.lock().unwrap().as_slice(),
+        [LossCall::Termination(_), LossCall::Placement(_), LossCall::Fallback(request)]
+            if !request.retain_runtime,
+    ));
+}

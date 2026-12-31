@@ -1,0 +1,7 @@
+--- a/src/scheduler_retry_rules.rs
++++ b/src/scheduler_retry_rules.rs
+@@ -49,3 +49,3 @@
+ pub fn scheduler_retry_reap_start(reaping: bool, entries: usize, before_reap: bool) -> bool {
+-    !reaping && entries >= MAX_RETAINED && !before_reap
++    !reaping && entries >= MAX_RETAINED - 1 && !before_reap
+ }

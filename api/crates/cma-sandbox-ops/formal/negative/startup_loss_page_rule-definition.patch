@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_loss_rules_spec.rs
++++ b/src/sandbox/reconciliation_loss_rules_spec.rs
+@@ -29,3 +29,3 @@
+ ) -> bool {
+-    !startup <==> (!registered || started == Some(placement_revision))
++    (!registered || started == Some(placement_revision)) ==> !startup
+ }

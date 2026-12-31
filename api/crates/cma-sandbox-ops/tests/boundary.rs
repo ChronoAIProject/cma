@@ -226,6 +226,37 @@ fn completed_response_rule() {
 }
 
 #[test]
+fn title_budget_respects_the_persisted_limit() {
+    use cma_sandbox_ops::title_budget::admit_title;
+    use layer2_core::{sandbox::AgentTitleServiceError, StoreError};
+
+    let replies = [
+        (Ok(None), Ok(true)),
+        (Ok(Some(0)), Ok(false)),
+        (Ok(Some(10)), Ok(false)),
+        (
+            Err(StoreError::Unavailable("fixture".into())),
+            Err(AgentTitleServiceError::GenerationUnavailable),
+        ),
+    ];
+    let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    runtime.block_on(async {
+        let mut calls = 0;
+        for (reply, expected) in replies {
+            let result = admit_title(|key, per_minute| {
+                assert_eq!(key, "background:agent-titles");
+                assert_eq!(per_minute, 6);
+                calls += 1;
+                std::future::ready(reply)
+            })
+            .await;
+            assert_eq!(result, expected);
+        }
+        assert_eq!(calls, 4);
+    });
+}
+
+#[test]
 fn title_failure_rule() {
     let result = title_failure_permanent(429, false);
     assert!(!result);
@@ -2635,3 +2666,9 @@ mod retired_purge;
 
 #[path = "boundary/credential_delivery.rs"]
 mod credential_delivery;
+
+#[path = "boundary/scheduler_retry.rs"]
+mod scheduler_retry;
+
+#[path = "boundary/reconciliation_loss.rs"]
+mod reconciliation_loss;
