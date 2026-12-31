@@ -25,4 +25,17 @@ pub open spec fn certificate_header_matches(
     )
 }
 
+pub open spec fn active_certificate_revision_rule(revision: u64, result: Option<i64>) -> bool {
+    match result {
+        None => revision as int > i64::MAX as int,
+        Some(signed) => signed as int == revision as int,
+    }
+}
+
+pub open spec fn active_certificate_digest_rule(
+    generic: bool, stored: Seq<u8>, expected: Seq<u8>, matches: bool,
+) -> bool {
+    matches == (generic && stored == expected)
+}
+
 }

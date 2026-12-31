@@ -41,13 +41,13 @@ impl ActiveProof {
         &self.leaves
     }
 
-    // formal: open — Validate the signed revision and constructed certificate.
+    // formal: core — Construct the certificate for the original head and leaves. | BSON and checksum | Check the signed revision before computing the checksum and validating the result. | active_proof::rules::active_certificate_revision_rule
     pub fn new(
         head: &Head,
         agent_revision: u64,
         leaves: Binary,
     ) -> Result<Self, SandboxStoreError> {
-        let agent_revision = i64::try_from(agent_revision).map_err(|_| corrupt())?;
+        let agent_revision = rules::signed_agent_revision(agent_revision).ok_or_else(corrupt)?;
         let proof_sha256 = checksum(head, agent_revision, &leaves)?;
         let value = Self {
             id: head.agent_id.clone(),
@@ -61,7 +61,7 @@ impl ActiveProof {
         Ok(value)
     }
 
-    // formal: open — Check the exact head, leaves, revision and checksum.
+    // formal: core — Check the exact head, leaves, revision and checksum. | BSON and checksum | Validate the head and stored header before comparing the original digest. | active_proof::rules::certificate_header_matches
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
         self.head.validate()?;
         if !rules::certificate_header_is_valid(
@@ -72,14 +72,21 @@ impl ActiveProof {
             self.leaves.bytes.len(),
             self.head.active_count,
             self.agent_revision,
-        ) || self.proof_sha256 != checksum(&self.head, self.agent_revision, &self.leaves)?
-        {
+        ) {
+            return Err(corrupt());
+        }
+        let expected = checksum(&self.head, self.agent_revision, &self.leaves)?;
+        if !rules::certificate_digest_matches(
+            self.proof_sha256.subtype == mongodb::bson::spec::BinarySubtype::Generic,
+            &self.proof_sha256.bytes,
+            &expected.bytes,
+        ) {
             return Err(corrupt());
         }
         Ok(())
     }
 
-    // formal: open — Preserve the prior leaves unless the append rolls to a successor segment.
+    // formal: core — Retain the predecessor leaves on in-place append and bind each new leaf to its original row. | BSON and checksum | Validate the prior certificate, assemble the exact successor leaves and validate the successor certificate. | active_proof::successor::active_certificate_successor_rule
     pub fn successor(
         before: &Head,
         current_revision: u64,
@@ -91,24 +98,24 @@ impl ActiveProof {
         // The complete predecessor leaves came from a validated full source
         // scan or a certificate bound to that precise transaction head.
         Self::new(before, current_revision, prior.clone())?;
-        let mut leaves = if after.seal.is_some() {
-            Vec::new()
-        } else {
-            prior.bytes.clone()
-        };
-        for (offset, raw) in batch.iter().enumerate() {
-            let seq = before
-                .last_seq
-                .checked_add(offset as i64 + 1)
-                .ok_or_else(corrupt)?;
-            leaves.extend_from_slice(
-                &digest::leaf(&before.agent_id, &before.incarnation, seq, raw.as_bytes()).bytes,
-            );
-        }
+        let leaves = successor::successor_leaves(
+            successor::LeafSource {
+                agent: &before.agent_id,
+                incarnation: &before.incarnation,
+                last: before.last_seq,
+            },
+            &prior.bytes,
+            after.seal.is_some(),
+            batch,
+            |agent, incarnation, sequence, row| {
+                digest::leaf(agent, incarnation, sequence, row.as_bytes()).bytes
+            },
+        )
+        .ok_or_else(corrupt)?;
         Self::new(&after.head, next_revision, digest::binary(leaves))
     }
 
-    // formal: open — Bind the validated row and its precise incarnation/revision fence.
+    // formal: core — Encode the validated certificate and its exact prior-revision fence. | BSON | Validate the certificate, encode the fence from its original coordinates, and serialize that same certificate. | agent_log_storage::write_plan::prior_proof
     pub fn write_spec(&self) -> Result<(Document, Document), SandboxStoreError> {
         self.validate()?;
         let filter = active_proof_filter(
@@ -121,7 +128,7 @@ impl ActiveProof {
         Ok((filter, replacement))
     }
 
-    // formal: open — Connect write_spec's validated BSON to the exact session-bound upsert and acknowledgement.
+    // formal: core — Persist the validated replacement and classify its acknowledgement. | MongoDB driver | Pass the same filter and replacement on the caller session and observe the original match count and upsert presence. | agent_log_reader_rules::active_proof_acknowledgement
     pub async fn persist(
         &self,
         database: &Database,
@@ -161,7 +168,7 @@ pub fn decode_optional(
     head: &Head,
     agent_revision: u64,
 ) -> Result<Option<Binary>, TransactionLogError> {
-    let agent_revision = i64::try_from(agent_revision).map_err(|_| corrupt())?;
+    let agent_revision = rules::signed_agent_revision(agent_revision).ok_or_else(corrupt)?;
     let Some(row) = row else {
         return Ok(None);
     };
@@ -184,3 +191,4 @@ pub fn decode_optional(
 
 pub mod prepare;
 pub mod rules;
+pub mod successor;
