@@ -1,0 +1,7 @@
+--- a/src/agent_slot_rules.rs
++++ b/src/agent_slot_rules.rs
+@@ -28,3 +28,3 @@
+         if slots[index].id == request {
+-            return true;
++            return false;
+         }

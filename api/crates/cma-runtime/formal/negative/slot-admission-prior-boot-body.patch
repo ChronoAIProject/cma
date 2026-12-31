@@ -1,0 +1,7 @@
+--- a/src/agent_slot_rules.rs
++++ b/src/agent_slot_rules.rs
+@@ -219,3 +219,3 @@
+ pub fn requires_prior_writer_clear(writer: Option<&str>, current: &str) -> bool {
+-    matches!(writer, Some(boot) if boot != current)
++    matches!(writer, Some(boot) if boot == current)
+ }

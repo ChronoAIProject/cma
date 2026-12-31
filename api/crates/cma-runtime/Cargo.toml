@@ -1193,3 +1193,27 @@ instead = ["cma-runtime-wire", "layer3-adapter"]
 check = "person"
 text = "Use layer2-core for durable domain policy and cma-codex-acp for Codex-specific conversation translation."
 instead = ["layer2-core", "cma-codex-acp"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Resolve Agent slot admission, published path checks and retained writer recovery in the supervisor."
+items = [
+    "agent_slot_rules", "agent_slot_rules::HeldSlot", "agent_slot_rules::HeldSlot::id",
+    "agent_slot_rules::HeldSlot::worktree", "agent_slot_rules::SlotRefusal",
+    "agent_slot_rules::SlotRefusal::AlreadyOpen", "agent_slot_rules::SlotRefusal::CapacityReached",
+    "agent_slot_rules::SlotRefusal::WorktreeOwned", "agent_slot_rules::PublishedPath",
+    "agent_slot_rules::PublishedPath::Refuse", "agent_slot_rules::PublishedPath::CheckDirectory",
+    "agent_slot_rules::PublishedPath::Proceed", "agent_slot_rules::DurableIdentity",
+    "agent_slot_rules::DurableIdentity::Slot", "agent_slot_rules::DurableIdentity::Worktree",
+    "agent_slot_rules::WriterPreflight", "agent_slot_rules::WriterPreflight::ReturnFaults",
+    "agent_slot_rules::WriterPreflight::RequireBoundary", "agent_slot_rules::WriterPreflight::Publish",
+    "agent_slot_rules::SlotResourceIdentity", "agent_slot_rules::SlotResourceIdentity::id",
+    "agent_slot_rules::SlotResourceIdentity::home", "agent_slot_rules::SlotResourceIdentity::worktree",
+    "agent_slot_rules::admit_durable_open", "agent_slot_rules::agent_contains_nul",
+    "agent_slot_rules::dormant_count", "agent_slot_rules::fits_agent_capacity",
+    "agent_slot_rules::holds_agent_slot", "agent_slot_rules::holds_agent_worktree",
+    "agent_slot_rules::prior_writer_preflight", "agent_slot_rules::requires_prior_writer_clear",
+    "agent_slot_rules::retained_conversation_matches", "agent_slot_rules::retained_launch_matches",
+    "agent_slot_rules::same_slot", "agent_slot_rules::slot_admission", "agent_slot_rules::slot_home",
+    "agent_slot_rules::slot_worktree", "agent_slot_rules::valid_agent_command",
+]

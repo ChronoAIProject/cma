@@ -1909,3 +1909,6 @@ mod install_state_rules;
 
 #[path = "boundary/fs_durability_rules.rs"]
 mod fs_durability_rules;
+
+#[path = "boundary/agent_slot.rs"]
+mod agent_slot_boundary;

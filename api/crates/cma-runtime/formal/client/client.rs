@@ -5,6 +5,8 @@ use cma_runtime::proxy_path::*;
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
+#[path = "agent_slot_client.rs"]
+mod agent_slot;
 mod home_binding_client;
 mod filesystem_rules_client;
 mod workspace_receipt_path_client;

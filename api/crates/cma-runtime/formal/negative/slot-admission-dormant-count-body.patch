@@ -1,0 +1,7 @@
+--- a/src/agent_slot_rules.rs
++++ b/src/agent_slot_rules.rs
+@@ -80,3 +80,3 @@
+     }
+-    count
++    0
+ }

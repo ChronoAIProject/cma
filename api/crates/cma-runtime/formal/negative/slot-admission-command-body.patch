@@ -1,0 +1,7 @@
+--- a/src/agent_slot_rules.rs
++++ b/src/agent_slot_rules.rs
+@@ -148,3 +148,3 @@
+         if agent_contains_nul(args[index]) {
+-            return false;
++            return true;
+         }

@@ -1,0 +1,7 @@
+--- a/src/agent_slot_rules.rs
++++ b/src/agent_slot_rules.rs
+@@ -85,3 +85,3 @@
+ pub fn fits_agent_capacity(live: usize, dormant: usize, limit: usize) -> bool {
+-    live < limit && dormant < limit - live
++    live < limit && dormant <= limit - live
+ }

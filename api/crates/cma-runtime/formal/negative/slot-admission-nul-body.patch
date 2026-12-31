@@ -1,0 +1,7 @@
+--- a/src/agent_slot_rules.rs
++++ b/src/agent_slot_rules.rs
+@@ -128,3 +128,3 @@
+         if bytes[index] == 0 {
+-            return true;
++            return false;
+         }

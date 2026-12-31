@@ -1,0 +1,7 @@
+--- a/src/agent_slot_rules.rs
++++ b/src/agent_slot_rules.rs
+@@ -169,3 +169,3 @@
+     if requested.len() != expected.len()
+-        || !path_components_equal(requested, 0, expected, 0, requested.len())
++        || path_components_equal(requested, 0, expected, 0, requested.len())
+     {

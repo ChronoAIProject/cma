@@ -1,0 +1,7 @@
+--- a/src/agent_slot_rules_spec.rs
++++ b/src/agent_slot_rules_spec.rs
+@@ -67,3 +67,3 @@
+ pub open spec fn agent_command_rule(program: Seq<u8>, args: Seq<&[u8]>, result: bool) -> bool {
+-    result <==> program.len() != 0 && !agent_nul_rule(program, true)
++    result ==> program.len() != 0 && !agent_nul_rule(program, true)
+         && forall |i: int| 0 <= i < args.len() ==> !(#[trigger] agent_nul_rule(args[i]@, true))

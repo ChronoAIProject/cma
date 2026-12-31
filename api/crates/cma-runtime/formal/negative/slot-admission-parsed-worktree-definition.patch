@@ -1,0 +1,7 @@
+--- a/src/agent_slot_rules_spec.rs
++++ b/src/agent_slot_rules_spec.rs
+@@ -79,3 +79,3 @@
+ pub open spec fn worktree_path_rule<T>(parsed: &Option<T>, published: bool, result: PublishedPath) -> bool {
+-    &&& result is Refuse <==> parsed is None
++    &&& result is Refuse ==> parsed is None
+     &&& result is CheckDirectory <==> parsed is Some && published

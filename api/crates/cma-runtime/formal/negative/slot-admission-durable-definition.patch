@@ -1,0 +1,7 @@
+--- a/src/agent_slot_rules_spec.rs
++++ b/src/agent_slot_rules_spec.rs
+@@ -86,3 +86,3 @@
+     &&& result matches Err((code, detail)) ==> match identity {
+-        DurableIdentity::Slot => code@ == "agent_already_open"@ && detail@ == "agent slot has a durable open without a completed close"@,
++        DurableIdentity::Slot => code@ == "agent_already_open"@,
+         DurableIdentity::Worktree => code@ == "worktree_agent_exists"@ && detail@ == "worktree already has a durable agent open"@,

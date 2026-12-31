@@ -1,0 +1,7 @@
+--- a/src/agent_slot_rules_spec.rs
++++ b/src/agent_slot_rules_spec.rs
+@@ -75,3 +75,3 @@
+     &&& result is Refuse <==> !same
+-    &&& result is CheckDirectory <==> same && published
++    &&& result is CheckDirectory ==> same && published
+ }

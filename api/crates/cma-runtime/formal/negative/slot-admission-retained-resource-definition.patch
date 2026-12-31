@@ -1,0 +1,7 @@
+--- a/src/agent_slot_rules_spec.rs
++++ b/src/agent_slot_rules_spec.rs
+@@ -101,3 +101,3 @@
+ pub open spec fn retained_launch_rule(record: &SlotResourceIdentity<'_>, request: &SlotResourceIdentity<'_>, result: bool) -> bool {
+-    result <==> seq![record.id@, record.home@, record.worktree@] == seq![request.id@, request.home@, request.worktree@]
++    result ==> seq![record.id@, record.home@, record.worktree@] == seq![request.id@, request.home@, request.worktree@]
+ }

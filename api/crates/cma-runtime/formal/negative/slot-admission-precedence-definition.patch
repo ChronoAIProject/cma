@@ -1,0 +1,11 @@
+--- a/src/agent_slot_rules_spec.rs
++++ b/src/agent_slot_rules_spec.rs
+@@ -56,6 +56,6 @@
+     let worktree_taken = worktree_in(live, worktree, None) || worktree_in(dormant, worktree, excluding);
+-    &&& result == Some(SlotRefusal::AlreadyOpen) <==> taken
++    &&& result == Some(SlotRefusal::AlreadyOpen) ==> taken
+     &&& result == Some(SlotRefusal::CapacityReached) <==> !taken && full
+     &&& result == Some(SlotRefusal::WorktreeOwned) <==> !taken && !full && worktree_taken
+-    &&& result is None <==> !taken && !full && !worktree_taken
++    &&& !taken ==> (result is None <==> !full && !worktree_taken)
+ }

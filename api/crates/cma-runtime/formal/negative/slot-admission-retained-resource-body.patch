@@ -1,0 +1,7 @@
+--- a/src/agent_slot_rules.rs
++++ b/src/agent_slot_rules.rs
+@@ -252,3 +252,3 @@
+ ) -> bool {
+-    record.id == request.id && record.home == request.home && record.worktree == request.worktree
++    record.id != request.id && record.home == request.home && record.worktree == request.worktree
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_slot_rules_spec.rs
++++ b/src/agent_slot_rules_spec.rs
+@@ -96,3 +96,3 @@
+ pub open spec fn writer_preflight_rule(count: usize, fresh_namespace: bool, result: WriterPreflight) -> bool {
+-    &&& result is ReturnFaults <==> count == 0
++    &&& result is ReturnFaults ==> count == 0
+     &&& result is RequireBoundary <==> count > 0 && !fresh_namespace

@@ -1,0 +1,7 @@
+--- a/src/agent_slot_rules.rs
++++ b/src/agent_slot_rules.rs
+@@ -181,3 +181,3 @@
+ pub fn slot_worktree<T>(parsed: Option<T>, published: bool) -> PublishedPath {
+-    if parsed.is_none() {
++    if parsed.is_some() {
+         PublishedPath::Refuse

@@ -1,0 +1,7 @@
+--- a/src/agent_slot_rules.rs
++++ b/src/agent_slot_rules.rs
+@@ -232,3 +232,3 @@
+     if count == 0 {
+-        WriterPreflight::ReturnFaults
++        WriterPreflight::Publish
+     } else if fresh_namespace {

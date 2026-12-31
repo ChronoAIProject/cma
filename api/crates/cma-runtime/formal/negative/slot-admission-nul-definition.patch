@@ -1,0 +1,7 @@
+--- a/src/agent_slot_rules_spec.rs
++++ b/src/agent_slot_rules_spec.rs
+@@ -63,3 +63,3 @@
+ pub open spec fn agent_nul_rule(bytes: Seq<u8>, result: bool) -> bool {
+-    result <==> exists |i: int| 0 <= i < bytes.len() && #[trigger] bytes[i] == 0
++    result ==> exists |i: int| 0 <= i < bytes.len() && #[trigger] bytes[i] == 0
+ }

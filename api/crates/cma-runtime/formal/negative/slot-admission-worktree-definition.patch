@@ -1,0 +1,7 @@
+--- a/src/agent_slot_rules_spec.rs
++++ b/src/agent_slot_rules_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn held_worktree_rule(slots: Seq<HeldSlot<'_>>, request: &str, excluding: Option<&str>, result: bool) -> bool {
+-    result <==> worktree_in(slots, request, excluding)
++    result ==> worktree_in(slots, request, excluding)
+ }

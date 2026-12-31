@@ -1,7 +1,11 @@
 use super::{AgentProcess, Supervisor, MAX_AGENT_SLOTS};
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_store::ProcessFilter;
-use crate::paths::{path_is_directory, safe_component};
+use crate::paths::{path_is_directory, path_parts, safe_component};
+use cma_runtime::agent_slot_rules::{
+    admit_durable_open, slot_admission, slot_home, slot_worktree, valid_agent_command,
+    DurableIdentity, HeldSlot, PublishedPath, SlotRefusal,
+};
 use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -190,74 +194,86 @@ impl Supervisor {
         {
             let agents = self.agents.read().await;
             let dormant = self.dormant_slots.read().await;
-            let dormant_conflict = excluding_dormant != Some(&launch.agent_id)
-                && dormant.contains_key(&launch.agent_id);
-            if agents.contains_key(&launch.agent_id) || dormant_conflict {
-                return Err(RuntimeError::rejected(
-                    "agent_already_open",
-                    "agent slot already has a process",
-                ));
-            }
-            let occupied = agents.len()
-                + dormant
-                    .keys()
-                    .filter(|slot| Some(*slot) != excluding_dormant)
-                    .count();
-            if occupied >= MAX_AGENT_SLOTS {
-                return Err(RuntimeError::rejected(
-                    "agent_capacity_reached",
-                    format!("runtime already has its maximum {MAX_AGENT_SLOTS} agent slots"),
-                ));
-            }
-            if agents.values().any(|agent| agent.launch.cwd == launch.cwd)
-                || dormant.iter().any(|(id, slot)| {
-                    Some(id) != excluding_dormant && slot.resources.worktree_path == launch.cwd
+            let live: Vec<_> = agents
+                .iter()
+                .map(|(id, agent)| HeldSlot {
+                    id: id.as_str(),
+                    worktree: &agent.launch.cwd,
                 })
-            {
-                return Err(RuntimeError::rejected(
-                    "worktree_agent_exists",
-                    "worktree already has an agent process",
-                ));
+                .collect();
+            let dormant: Vec<_> = dormant
+                .iter()
+                .map(|(id, slot)| HeldSlot {
+                    id: id.as_str(),
+                    worktree: &slot.resources.worktree_path,
+                })
+                .collect();
+            if let Some(refusal) = slot_admission(
+                &live,
+                &dormant,
+                launch.agent_id.as_str(),
+                &launch.cwd,
+                excluding_dormant.map(AgentSlot::as_str),
+                MAX_AGENT_SLOTS,
+            ) {
+                return Err(match refusal {
+                    SlotRefusal::AlreadyOpen => RuntimeError::rejected(
+                        "agent_already_open",
+                        "agent slot already has a process",
+                    ),
+                    SlotRefusal::CapacityReached => RuntimeError::rejected(
+                        "agent_capacity_reached",
+                        format!("runtime already has its maximum {MAX_AGENT_SLOTS} agent slots"),
+                    ),
+                    SlotRefusal::WorktreeOwned => RuntimeError::rejected(
+                        "worktree_agent_exists",
+                        "worktree already has an agent process",
+                    ),
+                });
             }
         }
         let expected_home = self.config.agent_home(launch.agent_id.as_str());
-        if Path::new(&launch.home) != expected_home
-            || (home_published && !path_is_directory(&expected_home))
-        {
-            return Err(RuntimeError::rejected(
-                "agent_home_invalid",
-                "agent launch does not name its materialized home",
-            ));
+        match slot_home(
+            &path_parts(Path::new(&launch.home)),
+            &path_parts(&expected_home),
+            home_published,
+        ) {
+            PublishedPath::Proceed => {}
+            PublishedPath::CheckDirectory if path_is_directory(&expected_home) => {}
+            _ => {
+                return Err(RuntimeError::rejected(
+                    "agent_home_invalid",
+                    "agent launch does not name its materialized home",
+                ))
+            }
         }
         let cwd = Path::new(&launch.cwd);
-        if crate::worktree::parse_path(&self.config.home, cwd).is_none()
-            || (worktree_published && (!path_is_directory(cwd) || !cwd.join(".git").is_file()))
-        {
-            return Err(RuntimeError::rejected(
-                "agent_worktree_invalid",
-                "agent launch cwd is not a prepared worktree",
-            ));
+        match slot_worktree(
+            crate::worktree::parse_path(&self.config.home, cwd),
+            worktree_published,
+        ) {
+            PublishedPath::Proceed => {}
+            PublishedPath::CheckDirectory
+                if path_is_directory(cwd) && cwd.join(".git").is_file() => {}
+            _ => {
+                return Err(RuntimeError::rejected(
+                    "agent_worktree_invalid",
+                    "agent launch cwd is not a prepared worktree",
+                ))
+            }
         }
-        if self
+        let slot_active = self
             .mutations
             .active(ProcessFilter::Agent(launch.agent_id.as_str().into()))
-            .await?
-        {
-            return Err(RuntimeError::rejected(
-                "agent_already_open",
-                "agent slot has a durable open without a completed close",
-            ));
-        }
-        if self
+            .await?;
+        admit_durable_open(DurableIdentity::Slot, slot_active)
+            .map_err(|(code, detail)| RuntimeError::rejected(code, detail))?;
+        let worktree_active = self
             .mutations
             .active(ProcessFilter::Worktree(launch.cwd.clone()))
-            .await?
-        {
-            return Err(RuntimeError::rejected(
-                "worktree_agent_exists",
-                "worktree already has a durable agent open",
-            ));
-        }
+            .await?;
+        admit_durable_open(DurableIdentity::Worktree, worktree_active)
+            .map_err(|(code, detail)| RuntimeError::rejected(code, detail))?;
         validate_program(&launch.program, &launch.args)
     }
 
@@ -284,11 +300,10 @@ impl Supervisor {
     }
 }
 
+// formal: core — Pass the original program and argument bytes to the checked launch rule. | agent_slot_rules::valid_agent_command
 pub(super) fn validate_program(program: &str, args: &[String]) -> Result<()> {
-    if program.is_empty()
-        || program.contains('\0')
-        || args.iter().any(|argument| argument.contains('\0'))
-    {
+    let arguments: Vec<_> = args.iter().map(|argument| argument.as_bytes()).collect();
+    if !valid_agent_command(program.as_bytes(), &arguments) {
         return Err(RuntimeError::rejected(
             "agent_program_invalid",
             "agent program or argument contains an invalid value",

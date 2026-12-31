@@ -1,3 +1,7 @@
+use cma_runtime::agent_slot_rules::{
+    prior_writer_preflight, requires_prior_writer_clear, retained_conversation_matches,
+    retained_launch_matches, SlotResourceIdentity, WriterPreflight,
+};
 use cma_runtime_wire::agent_capacity_recovery::{
     CapacityRecoveryError, CapacityRecoveryNativeProof, CapacityRecoveryRequest,
 };
@@ -34,11 +38,10 @@ impl Supervisor {
             let binding = SlotBinding::read(&self.config, &agent.agent_id);
             match binding {
                 Ok(Some(binding)) if matches_retained_plan(&self.config, &binding, agent) => {
-                    if binding
-                        .writer
-                        .as_ref()
-                        .is_some_and(|writer| writer.boot != self.boot_id)
-                    {
+                    if requires_prior_writer_clear(
+                        binding.writer.as_ref().map(|writer| writer.boot.as_str()),
+                        &self.boot_id,
+                    ) {
                         prior.push(binding);
                     }
                 }
@@ -47,13 +50,14 @@ impl Supervisor {
                 }
             }
         }
-        if prior.is_empty() {
-            return Ok(Ok(faults));
-        }
-        if !self.writer_boundary.began_pid_namespace() {
-            self.writer_boundary
+        let fresh_namespace = !prior.is_empty() && self.writer_boundary.began_pid_namespace();
+        match prior_writer_preflight(prior.len(), fresh_namespace) {
+            WriterPreflight::ReturnFaults => return Ok(Ok(faults)),
+            WriterPreflight::RequireBoundary => self
+                .writer_boundary
                 .require_no_writers_with_desktop(self.desktop_process.as_ref())
-                .map_err(finality)?;
+                .map_err(finality)?,
+            WriterPreflight::Publish => {}
         }
         let config = self.config.clone();
         self.mutations
@@ -374,31 +378,42 @@ pub(in crate::supervisor) fn matches_retained_plan(
     binding: &SlotBinding,
     agent: &ReopenAgent,
 ) -> bool {
-    binding.home_adoption.is_none()
-        && binding.conversation.as_ref() == Some(&agent.conversation_id)
-        && binding.resources.as_ref().is_some_and(|resources| {
-            resources.agent_id == agent.agent_id
-                && resources.home == agent.home
-                && resources.worktree_path == agent.cwd
-                && matches!(
-                    workspace_removal_paths::inspect_live(
-                        &config.home,
-                        &binding.workspace,
-                        &binding.worktree.workspace
-                    ),
-                    Ok(Presence::Original)
-                )
-                && binding.home_identity.is_some_and(|identity| {
-                    identity
-                        .require(&config.home, Path::new(&agent.home))
-                        .is_ok()
-                })
-                && binding.worktree_identity.is_some_and(|identity| {
-                    identity
-                        .require(&config.home, Path::new(&agent.cwd))
-                        .is_ok()
-                })
+    retained_conversation_matches(
+        binding.home_adoption.as_ref(),
+        binding
+            .conversation
+            .as_ref()
+            .map(|conversation| conversation.0.as_str()),
+        agent.conversation_id.0.as_str(),
+    ) && binding.resources.as_ref().is_some_and(|resources| {
+        retained_launch_matches(
+            SlotResourceIdentity {
+                id: resources.agent_id.as_str(),
+                home: &resources.home,
+                worktree: &resources.worktree_path,
+            },
+            SlotResourceIdentity {
+                id: agent.agent_id.as_str(),
+                home: &agent.home,
+                worktree: &agent.cwd,
+            },
+        ) && matches!(
+            workspace_removal_paths::inspect_live(
+                &config.home,
+                &binding.workspace,
+                &binding.worktree.workspace
+            ),
+            Ok(Presence::Original)
+        ) && binding.home_identity.is_some_and(|identity| {
+            identity
+                .require(&config.home, Path::new(&agent.home))
+                .is_ok()
+        }) && binding.worktree_identity.is_some_and(|identity| {
+            identity
+                .require(&config.home, Path::new(&agent.cwd))
+                .is_ok()
         })
+    })
 }
 
 #[cfg(all(test, target_os = "linux"))]

@@ -1,0 +1,7 @@
+--- a/src/agent_slot_rules_spec.rs
++++ b/src/agent_slot_rules_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn dormant_count_rule(slots: Seq<HeldSlot<'_>>, excluding: Option<&str>, result: usize) -> bool {
+-    result as nat == occupied_prefix(slots, excluding, slots.len())
++    result as nat <= occupied_prefix(slots, excluding, slots.len())
+ }

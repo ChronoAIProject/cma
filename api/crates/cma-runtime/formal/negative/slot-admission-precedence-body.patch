@@ -1,0 +1,7 @@
+--- a/src/agent_slot_rules.rs
++++ b/src/agent_slot_rules.rs
+@@ -106,3 +106,3 @@
+     if holds_agent_slot(live, slot, None) || dormant_conflict {
+-        return Some(SlotRefusal::AlreadyOpen);
++        return Some(SlotRefusal::WorktreeOwned);
+     }

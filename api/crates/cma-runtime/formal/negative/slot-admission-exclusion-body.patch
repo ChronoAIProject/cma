@@ -1,0 +1,7 @@
+--- a/src/agent_slot_rules.rs
++++ b/src/agent_slot_rules.rs
+@@ -37,3 +37,3 @@
+ pub fn same_slot(excluding: Option<&str>, id: &str) -> bool {
+-    matches!(excluding, Some(excluded) if excluded == id)
++    matches!(excluding, Some(excluded) if excluded != id)
+ }

@@ -1,0 +1,8 @@
+--- a/src/agent_slot_rules.rs
++++ b/src/agent_slot_rules.rs
+@@ -261,3 +261,3 @@
+ ) -> bool {
+-    adoption.is_none() && same_slot(conversation, requested)
+-}
++    adoption.is_some() && same_slot(conversation, requested)
++}
