@@ -251,20 +251,20 @@ impl OpenTrace {
         })
     }
 
-    // formal: core — Record the direct response under its original dispatch. | observation_trace::trace_event
     #[track_caller]
+    // formal: core — Record the direct response under its original dispatch. | observation_trace::trace_event
     pub fn opened(&self, response: &Response, owner: Option<&OwnershipToken>) {
         self.completed(false, response, owner);
     }
 
-    // formal: core — A forwarded response retains the selected owner's epoch. | observation_trace::trace_event
     #[track_caller]
+    // formal: core — A forwarded response retains the selected owner's epoch. | observation_trace::trace_event
     pub fn forwarded(&self, response: &Response, owner: &OwnershipToken) {
         self.completed(true, response, Some(owner));
     }
 
-    // formal: core — Supply the raw MIME field without normalizing case or parameters. | observation_trace::trace_event
     #[track_caller]
+    // formal: core — Supply the raw MIME field without normalizing case or parameters. | observation_trace::trace_event
     fn completed(&self, forwarded: bool, response: &Response, owner: Option<&OwnershipToken>) {
         let media = response
             .headers()
@@ -287,8 +287,8 @@ impl OpenTrace {
         self.record(outcome, branch, status, owner, None);
     }
 
-    // formal: core — Preserve dispatcher and source location with the original request digest and approved owner alias. | observation_trace::trace_hop
     #[track_caller]
+    // formal: core — Preserve dispatcher and source location with the original request digest and approved owner alias. | observation_trace::trace_hop
     fn record(
         &self,
         outcome: &'static str,
@@ -328,8 +328,8 @@ fn alias(instance: &str) -> Option<&str> {
     trace_alias(instance.as_bytes()).then_some(instance)
 }
 
-// formal: core — Record the exact refusal on the captured dispatcher, then return the supplied typed unavailable response. | observation_trace::branch_label
 #[track_caller]
+// formal: core — Record the exact refusal on the captured dispatcher, then return the supplied typed unavailable response. | observation_trace::branch_label
 pub fn refuse(
     trace: Option<&OpenTrace>,
     decision: Decision,
