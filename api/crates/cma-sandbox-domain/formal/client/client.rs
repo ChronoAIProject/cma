@@ -329,3 +329,5 @@ mod startup_interruption_client;
 mod agent_worktree_validation_client;
 
 mod reprovision_input_client;
+
+mod revive_failure_client;

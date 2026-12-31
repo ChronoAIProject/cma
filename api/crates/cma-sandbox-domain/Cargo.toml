@@ -4126,6 +4126,7 @@ items = [
     "revive::SandboxReviveFailureClass::RuntimeLost",
     "revive::SandboxReviveFailureClass::as_str",
     "revive::SandboxReviveFailureClass::typed_failure",
+    "revive::SandboxReviveFailureClass::with_detail",
 ]
 
 [[package.metadata.cma.does]]

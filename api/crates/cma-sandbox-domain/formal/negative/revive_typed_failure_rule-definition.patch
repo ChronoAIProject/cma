@@ -1,0 +1,7 @@
+--- a/src/revive_spec.rs
++++ b/src/revive_spec.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    failure.class@ == revive_failure_text(class) && failure.detail@ == detail
++    failure.class@ == revive_failure_text(class)
+ }

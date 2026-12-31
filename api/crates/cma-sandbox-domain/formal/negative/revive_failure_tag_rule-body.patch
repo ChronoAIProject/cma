@@ -1,0 +1,7 @@
+--- a/src/revive.rs
++++ b/src/revive.rs
+@@ -43,3 +43,3 @@
+         match self {
+-            Self::RestoreFailed => "restore_failed",
++            Self::RestoreFailed => "runtime_lost",
+             Self::ProvisioningFailed => "provisioning_failed",
