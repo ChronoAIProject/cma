@@ -34,6 +34,8 @@ text = "Own notification audience, visibility, read state, presentation, and del
 items = [
     "inbox::NoticeCommitOrder", "inbox::NoticeCommitOrder::id",
     "inbox::NoticeCommitOrder::seconds", "inbox::NoticeCommitOrder::increment", "inbox::plan_commit_order", "inbox::falls_after",
+    "inbox::plan_commit_checkpoint", "inbox::plan_commit_stream_start", "inbox::CommitStreamStart",
+    "inbox::CommitStreamStart::From", "inbox::CommitStreamStart::Resume",
     "store::commit_order::NotificationCommitOrder", "store::commit_order::NotificationCommitOrder::new",
     "store::commit_order::NotificationCommitOrder::prepare", "store::commit_order::NotificationCommitOrder::index_batch",
     "inbox::InboxSubject", "inbox::InboxSubject::subject", "inbox::InboxSubject::class",

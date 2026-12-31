@@ -2011,7 +2011,13 @@ async fn notification_order_uses_mongo_commit_time_across_transactions() {
     let (client, database, _, inbox) = automatic_read_fixture().await;
     let notices = database.collection::<Document>("notifications");
     let order = NotificationCommitOrder::new(&database);
+    let untracked = doc! { "_id": "before-checkpoint", "recipient": "recipient" };
+    notices.insert_one(untracked.clone()).await.unwrap();
+    assert!(order.prepare().await.is_err());
+    notices.delete_one(untracked).await.unwrap();
     order.prepare().await.unwrap();
+    order.prepare().await.unwrap();
+    order.index_batch().await.unwrap();
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()

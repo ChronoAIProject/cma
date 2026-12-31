@@ -55,7 +55,7 @@ pub struct InboxPage {
 }
 
 impl MongoInbox {
-    // formal: core — Bind the same directory and account authority to the owned notification handles. | MongoNotifications::new
+    // formal: core — Bind the same directory and account authority to the owned notification handles. | rules::notification_schema
     pub fn new(database: &Database, authority: Arc<dyn InboxAuthority>, key: &[u8; 32]) -> Self {
         Self {
             store: MongoNotifications::new(database, authority.clone()),

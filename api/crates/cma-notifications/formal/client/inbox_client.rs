@@ -1,6 +1,7 @@
 use cma_notifications::{
     inbox::{
         automatic_inbox_id_allowed, plan_page_token_fields,
+        plan_commit_checkpoint, plan_commit_stream_start, CommitStreamStart,
         assigned_personal_number, falls_after, inbox_token_length_allowed, observed_inbox_position, plan_commit_order, plan_inbox_page_snapshot, plan_inbox_read_all, plan_inbox_read_all_write, plan_personal_allocation, InboxPositions, InboxSnapshot,
         inbox_credential_class, inbox_subject_value, inbox_unread, plan_inbox_item,
         plan_inbox_read_through, plan_inbox_selection, plan_inbox_subject, InboxItem, InboxSubject, NoticeCommitOrder,
@@ -239,6 +240,28 @@ pub fn check_automatic_inbox_id() {
     let too_long = automatic_inbox_id_allowed(2049, "automatic.test", None);
     let different = automatic_inbox_id_allowed(20, "automatic.test", Some("automatic.other"));
     assert(valid && !too_long && !different); // checks automatic_inbox_id_result with inbox::check_automatic_inbox_id in automatic_arrival_after_page_remains_unread
+}
+
+
+pub fn check_commit_checkpoint() {
+    proof {
+        reveal_strlit("notification commit history has no retained start boundary");
+        reveal_strlit("MongoDB did not return a notification start time");
+    }
+    let empty = plan_commit_checkpoint(false, false, Some(11u64));
+    let prior = plan_commit_checkpoint(true, true, Some(17u64));
+    let missing = plan_commit_checkpoint(true, false, Some(9u64));
+    let no_time = plan_commit_checkpoint(false, false, None::<u64>);
+    let ghost exact = empty == Ok(11) && prior == Ok(17)
+        && missing is Err && missing->Err_0@ == "notification commit history has no retained start boundary"@
+        && no_time is Err && no_time->Err_0@ == "MongoDB did not return a notification start time"@;
+    assert(exact); // checks commit_checkpoint_result with inbox::check_commit_checkpoint in notification_order_uses_mongo_commit_time_across_transactions
+}
+
+pub fn check_commit_stream_start() {
+    let initial = plan_commit_stream_start(8u64, None::<u64>);
+    let resume = plan_commit_stream_start(8u64, Some(42u64));
+    assert(initial == CommitStreamStart::From(8) && resume == CommitStreamStart::Resume(42)); // checks commit_stream_start_result with inbox::check_commit_stream_start in notification_order_uses_mongo_commit_time_across_transactions
 }
 
 }

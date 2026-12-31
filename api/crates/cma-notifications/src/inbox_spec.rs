@@ -215,4 +215,26 @@ pub open spec fn automatic_inbox_id_result(
     })
 }
 
+pub open spec fn commit_checkpoint_result<Time>(
+    unpublished: bool, checkpoint_exists: bool, time: Option<Time>, result: Result<Time, &'static str>,
+) -> bool {
+    if unpublished && !checkpoint_exists {
+        result is Err && result->Err_0@ == "notification commit history has no retained start boundary"@
+    } else {
+        match time {
+            Some(time) => result == Ok(time),
+            None => result is Err && result->Err_0@ == "MongoDB did not return a notification start time"@,
+        }
+    }
+}
+
+pub open spec fn commit_stream_start_result<Time, Token>(
+    initial: Time, token: Option<Token>, result: CommitStreamStart<Time, Token>,
+) -> bool {
+    match token {
+        Some(token) => result == CommitStreamStart::Resume(token),
+        None => result == CommitStreamStart::From(initial),
+    }
+}
+
 }

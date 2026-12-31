@@ -351,3 +351,38 @@ pub fn automatic_inbox_id_allowed(
         None => true,
     }
 }
+
+
+/// Observe a new change-stream start only if no item needs unavailable history.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures commit_checkpoint_result(unpublished, checkpoint_exists, time, result)))]
+pub fn plan_commit_checkpoint<Time>(
+    unpublished: bool,
+    checkpoint_exists: bool,
+    time: Option<Time>,
+) -> Result<Time, &'static str> {
+    if unpublished && !checkpoint_exists {
+        return Err("notification commit history has no retained start boundary");
+    }
+    match time {
+        Some(time) => Ok(time),
+        None => Err("MongoDB did not return a notification start time"),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CommitStreamStart<Time, Token> {
+    From(Time),
+    Resume(Token),
+}
+
+/// Resume after the exact saved token when present, including after an empty batch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures commit_stream_start_result(initial, token, result)))]
+pub fn plan_commit_stream_start<Time, Token>(
+    initial: Time,
+    token: Option<Token>,
+) -> CommitStreamStart<Time, Token> {
+    match token {
+        Some(token) => CommitStreamStart::Resume(token),
+        None => CommitStreamStart::From(initial),
+    }
+}

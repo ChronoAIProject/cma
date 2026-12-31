@@ -1,0 +1,9 @@
+--- a/src/inbox_spec.rs
++++ b/src/inbox_spec.rs
+@@ -233,5 +233,5 @@
+ ) -> bool {
+     match token {
+-        Some(token) => result == CommitStreamStart::Resume(token),
++        Some(_) => true,
+         None => result == CommitStreamStart::From(initial),
+     }
