@@ -7,6 +7,11 @@ mod chart_projections;
 mod charts;
 mod control;
 mod controlled_updates;
+mod initial_snapshot;
+mod projection_authority;
+pub mod snapshot;
+mod view_authority;
+
 mod diagnostic_store_plan;
 mod diagnostics;
 #[cfg(test)]
@@ -39,6 +44,12 @@ pub use projection_reads::read_chart_projection;
 pub use reports::report_membership_pipeline;
 pub use rows::{read_row, read_row_page};
 pub use total_projection::TotalProjection;
+
+pub const ROWS: &str = "sandbox_usage_report_rows";
+pub const CHARTS: &str = "sandbox_usage_report_charts";
+pub const GENERATION_FIELD: &str = "projection_generation";
+pub const MANIFEST_FIELD: &str = "projection_manifest";
+pub const INVALIDATED_FIELD: &str = "projection_invalidated";
 
 use crate::sandbox_metrics::{MetricsError, Result};
 use mongodb::{

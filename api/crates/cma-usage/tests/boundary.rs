@@ -18,6 +18,7 @@ mod measured_records;
 mod report_query_validation;
 #[cfg(feature = "reporting")]
 mod report_submission;
+mod report_snapshot;
 mod usage_compatibility;
 
 fn daily_policy() -> PlatformBudgetPolicy {

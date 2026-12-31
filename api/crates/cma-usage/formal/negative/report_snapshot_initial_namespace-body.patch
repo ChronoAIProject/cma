@@ -1,0 +1,7 @@
+--- a/src/report_snapshot.rs
++++ b/src/report_snapshot.rs
+@@ -233,3 +233,3 @@
+         SnapshotKind::Retained => {
+-            ready_job(job, descriptor, true) && matches!(deadline, RetirementDeadline::At(_))
++            ready_job(job, descriptor, true) && matches!(deadline, RetirementDeadline::Absent)
+         }

@@ -1,0 +1,7 @@
+--- a/src/report_snapshot_spec.rs
++++ b/src/report_snapshot_spec.rs
+@@ -93,3 +93,3 @@
+ pub open spec fn projection_membership_rule(kind: SnapshotKind, required: bool) -> bool {
+-    required <==> kind is Ordinary
++    required ==> kind is Ordinary
+ }

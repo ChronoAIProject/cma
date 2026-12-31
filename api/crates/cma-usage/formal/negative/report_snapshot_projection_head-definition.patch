@@ -1,0 +1,7 @@
+--- a/src/report_snapshot_spec.rs
++++ b/src/report_snapshot_spec.rs
+@@ -80,3 +80,3 @@
+         Ok(None) => projected.is_none(),
+-        Ok(Some(value)) => matches_head && generation == Some(value),
++        Ok(Some(value)) => matches_head && generation.is_some(),
+         Err(reason) => reason is Unavailable && projected.is_some() && !matches_head,

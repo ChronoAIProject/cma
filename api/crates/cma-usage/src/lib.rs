@@ -53,6 +53,7 @@ pub mod deployment_capacity;
 pub mod limits;
 pub mod measured_export_payload;
 pub mod receipt_authority;
+pub mod report_snapshot;
 pub mod sandbox_metrics;
 pub mod sandbox_usage;
 pub mod sandbox_usage_evidence;
@@ -82,7 +83,8 @@ pub use store::usage_reports::{
     read_owner_page, read_row, read_row_page, read_series, report_membership_pipeline, unavailable,
     validate_owner_page, Admission, AdmissionBudget, AdmissionRequest, ProjectionBatch,
     ProjectionManifest, Progress, ReceiptLiveOwner, ReceiptSources, TotalProjection,
-    ALLOCATION_STATES, CONTROL, JOBS,
+    ALLOCATION_STATES, CHARTS, CONTROL, GENERATION_FIELD, INVALIDATED_FIELD, JOBS,
+    MANIFEST_FIELD, ROWS,
 };
 
 #[cfg(feature = "reporting")]
@@ -111,3 +113,6 @@ pub use store::completeness_outcome as completeness_outcome_storage;
 
 #[cfg(feature = "reporting")]
 pub use store::usage_reports::ReportNotifications;
+
+#[cfg(feature = "reporting")]
+pub use store::usage_reports::snapshot as report_snapshot_storage;

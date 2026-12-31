@@ -1,0 +1,7 @@
+--- a/src/report_snapshot_spec.rs
++++ b/src/report_snapshot_spec.rs
+@@ -97,3 +97,3 @@
+         None => accepted == after.is_none(),
+-        Some(initial) => accepted == (after matches Some(current) && current == initial),
++        Some(initial) => accepted ==> (after matches Some(current) && current == initial),
+     }

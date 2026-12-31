@@ -1,0 +1,7 @@
+--- a/src/report_snapshot.rs
++++ b/src/report_snapshot.rs
+@@ -37,3 +37,3 @@
+         None => !matches!(retirement, RetirementDeadline::Invalid),
+-        Some(at) => expires > at && matches!(retirement, RetirementDeadline::At(_)),
++        Some(at) => expires >= at && matches!(retirement, RetirementDeadline::At(_)),
+     }

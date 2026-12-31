@@ -1,0 +1,7 @@
+--- a/src/report_snapshot_spec.rs
++++ b/src/report_snapshot_spec.rs
+@@ -64,3 +64,3 @@
+ pub open spec fn report_snapshot_retired_rule(state: Option<&str>, result: bool) -> bool {
+-    result <==> (state matches Some(text) && (text@ == "retired"@ || text@ == "view_retired"@))
++    result ==> (state matches Some(text) && (text@ == "retired"@ || text@ == "view_retired"@))
+ }

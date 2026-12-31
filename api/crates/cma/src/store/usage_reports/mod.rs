@@ -1,12 +1,10 @@
 //! Isolated, bounded reporting pool and disposable immutable report snapshots.
 mod admission;
 mod aggregate_projections;
-mod projection_authority;
 pub(super) use cma_usage::{allocation_operation, ALLOCATION_DB_DEADLINE};
 mod budget;
 pub(crate) use budget::track_report_pressure;
 mod diagnostic_sources;
-mod initial_snapshot;
 pub(crate) mod inventory;
 pub(crate) mod lifecycle;
 mod on_demand_views;
@@ -20,7 +18,6 @@ mod receipt_sources;
 mod retirement;
 mod schema;
 mod view_admission;
-mod view_authority;
 mod view_finish;
 mod views;
 mod work;
@@ -38,9 +35,7 @@ use mongodb::options::ClientOptions;
 use mongodb::Client;
 use std::{sync::Arc, time::Duration};
 
-pub(crate) use cma_usage::{CONTROL, JOBS};
-pub(crate) const ROWS: &str = "sandbox_usage_report_rows";
-pub(crate) const CHARTS: &str = "sandbox_usage_report_charts";
+pub(crate) use cma_usage::{CHARTS, CONTROL, JOBS, ROWS};
 pub(super) use aggregate_projections::INVALIDATED_FIELD;
 #[cfg(test)]
 use cma_usage::pool::configure_pool;
@@ -65,6 +60,47 @@ impl std::ops::Deref for ReportingStore {
 }
 
 impl ReportingStore {
+    // formal: core — Keep the application circuit check before the MongoDB async snapshot verification. | cma_usage::report_snapshot::snapshot_recheck
+    pub(super) async fn verify_initial_snapshot(
+        &self,
+        report: &cma_usage::sandbox_metrics::Report,
+    ) -> Result<u64> {
+        self.check_circuit(now())?;
+        self.persistence.verify_initial_snapshot(report).await
+    }
+
+    // formal: core — Apply application policy before the MongoDB async manifest read. | cma_usage::report_snapshot::projection_head
+    pub(super) async fn projected_manifest(
+        &self,
+        report: &cma_usage::sandbox_metrics::Report,
+    ) -> Result<Option<cma_usage::ProjectionManifest>> {
+        self.persistence
+            .projected_manifest(report, self.projections_allowed(report))
+            .await
+    }
+
+    // formal: core — Apply application policy before the MongoDB async family read. | cma_usage::report_snapshot::projection_head
+    pub(super) async fn projected_family(
+        &self,
+        report: &cma_usage::sandbox_metrics::Report,
+        family: &str,
+    ) -> Result<Option<cma_usage::ProjectionManifest>> {
+        self.persistence
+            .projected_family(report, family, self.projections_allowed(report))
+            .await
+    }
+
+    #[cfg(test)]
+    pub(super) async fn projected_generation(
+        &self,
+        report: &cma_usage::sandbox_metrics::Report,
+    ) -> Result<Option<i64>> {
+        Ok(self
+            .projected_family(report, "chart_total")
+            .await?
+            .map(|manifest| manifest.generation))
+    }
+
     // formal: core — MongoDB executes the proved Usage batch plan after the original application circuit check. | cma_usage::controlled_report_update::controlled_report_update
     pub(crate) async fn controlled_updates(
         &self,

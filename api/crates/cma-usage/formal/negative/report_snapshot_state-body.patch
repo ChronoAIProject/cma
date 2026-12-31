@@ -1,0 +1,7 @@
+--- a/src/report_snapshot.rs
++++ b/src/report_snapshot.rs
+@@ -107,3 +107,3 @@
+     } else if matches!(state, Some(value) if value == "view_ready") {
+-        ReadyState::ViewReady
++        ReadyState::Ready
+     } else {

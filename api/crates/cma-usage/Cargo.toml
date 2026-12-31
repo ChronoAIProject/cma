@@ -48,6 +48,48 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Read retained reporting snapshot authority and projection manifests from the original BSON records."
+items = [
+    "CHARTS", "GENERATION_FIELD", "INVALIDATED_FIELD", "MANIFEST_FIELD", "ROWS",
+    "ReportingStore::initial_namespace", "ReportingStore::verify_initial_snapshot",
+    "ReportingStore::retained_namespace", "ReportingStore::retained_counts",
+    "ReportingStore::verify_retained_snapshot", "ReportingStore::projected_family",
+    "ReportingStore::projected_manifest", "report_snapshot", "report_snapshot_storage",
+    "report_snapshot_storage::kind", "report_snapshot_storage::ready_job",
+    "report_snapshot_storage::retirement_deadline", "report_snapshot_storage::snapshot_version",
+    "report_snapshot_storage::verify_report_lifetime",
+    "report_snapshot::ReadyJob", "report_snapshot::ReadyJob::state", "report_snapshot::ReadyJob::lease_until",
+    "report_snapshot::ReadyJob::generation", "report_snapshot::ReadyJob::logical_expires_at",
+    "report_snapshot::ReadyJob::retain_until", "report_snapshot::ReadyState", "report_snapshot::ReadyState::Ready",
+    "report_snapshot::ReadyState::ViewReady", "report_snapshot::ReadyState::Other",
+    "report_snapshot::RetainedNamespace", "report_snapshot::RetainedNamespace::Ordinary",
+    "report_snapshot::RetainedNamespace::CompareRecord", "report_snapshot::RetirementDeadline",
+    "report_snapshot::RetirementDeadline::Absent", "report_snapshot::RetirementDeadline::Invalid",
+    "report_snapshot::RetirementDeadline::At", "report_snapshot::RetirementDeadline::At::0",
+    "report_snapshot::SnapshotDescriptor", "report_snapshot::SnapshotDescriptor::status_ready",
+    "report_snapshot::SnapshotDescriptor::complete", "report_snapshot::SnapshotDescriptor::has_summary",
+    "report_snapshot::SnapshotDescriptor::expires", "report_snapshot::SnapshotError",
+    "report_snapshot::SnapshotError::Expired", "report_snapshot::SnapshotError::Unavailable",
+    "report_snapshot::SnapshotKind", "report_snapshot::SnapshotKind::Ordinary",
+    "report_snapshot::SnapshotKind::Retained", "report_snapshot::SnapshotKind::Foreign",
+    "report_snapshot::SnapshotVersion", "report_snapshot::SnapshotVersion::generation",
+    "report_snapshot::SnapshotVersion::rows", "report_snapshot::SnapshotVersion::charts",
+    "report_snapshot::VIEW_KIND", "report_snapshot::initial_clock", "report_snapshot::initial_lifetime",
+    "report_snapshot::initial_namespace", "report_snapshot::projection_head", "report_snapshot::ready_job",
+    "report_snapshot::report_snapshot_deadline", "report_snapshot::report_snapshot_kind",
+    "report_snapshot::report_snapshot_retired", "report_snapshot::report_snapshot_state",
+    "report_snapshot::retained_lifetime", "report_snapshot::retained_namespace",
+    "report_snapshot::snapshot_count_bounds", "report_snapshot::snapshot_count_matches",
+    "report_snapshot::snapshot_error", "report_snapshot::snapshot_family",
+    "report_snapshot::snapshot_generation_matches", "report_snapshot::snapshot_recheck",
+    "report_snapshot::SnapshotKey", "report_snapshot::SnapshotKey::report",
+    "report_snapshot::SnapshotKey::principal", "report_snapshot::SnapshotKey::admin",
+    "report_snapshot::snapshot_key", "report_snapshot::snapshot_available",
+    "report_snapshot::projection_membership_required",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Retain and read physical diagnostics with the existing reporting snapshot and lease."
 items = ["ReportingStore::diagnostic_bindings", "ReportingStore::save_infrastructure", "ReportingStore::infrastructure_at"]
 

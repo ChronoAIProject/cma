@@ -1,0 +1,7 @@
+--- a/src/report_snapshot_spec.rs
++++ b/src/report_snapshot_spec.rs
+@@ -80,3 +80,3 @@
+ ) -> bool {
+-    key.report@ == report@ && key.principal@ == principal@ && key.admin == admin
++    key.report@ == report@ && key.admin == admin
+ }

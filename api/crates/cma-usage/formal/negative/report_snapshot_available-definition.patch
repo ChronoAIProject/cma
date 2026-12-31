@@ -1,0 +1,7 @@
+--- a/src/report_snapshot_spec.rs
++++ b/src/report_snapshot_spec.rs
+@@ -87,3 +87,3 @@
+     match result {
+-        Ok(()) => !invalidated,
++        Ok(()) => true,
+         Err(reason) => invalidated && reason is Unavailable,

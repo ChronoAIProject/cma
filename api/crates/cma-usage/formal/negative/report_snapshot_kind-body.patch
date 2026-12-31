@@ -1,0 +1,7 @@
+--- a/src/report_snapshot.rs
++++ b/src/report_snapshot.rs
+@@ -95,3 +95,3 @@
+         None => SnapshotKind::Ordinary,
+-        Some(kind) if matches!(kind, Some(value) if value == VIEW_KIND) => SnapshotKind::Retained,
++        Some(kind) if matches!(kind, Some(value) if value == VIEW_KIND) => SnapshotKind::Ordinary,
+         _ => SnapshotKind::Foreign,

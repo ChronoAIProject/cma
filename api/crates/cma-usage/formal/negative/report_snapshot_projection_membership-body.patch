@@ -1,0 +1,7 @@
+--- a/src/report_snapshot.rs
++++ b/src/report_snapshot.rs
+@@ -173,3 +173,3 @@
+ pub fn projection_membership_required(kind: SnapshotKind) -> bool {
+-    matches!(kind, SnapshotKind::Ordinary)
++    matches!(kind, SnapshotKind::Retained)
+ }

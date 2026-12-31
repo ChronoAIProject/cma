@@ -10,9 +10,8 @@ use mongodb::bson::RawDocumentBuf;
 use std::time::Instant;
 
 pub(super) const COLLECTION: &str = usage_projections::COLLECTION;
-pub(super) const GENERATION_FIELD: &str = "projection_generation";
-pub(super) const MANIFEST_FIELD: &str = "projection_manifest";
-pub(in crate::store) const INVALIDATED_FIELD: &str = "projection_invalidated";
+pub(super) use cma_usage::{GENERATION_FIELD, MANIFEST_FIELD};
+pub(in crate::store) use cma_usage::INVALIDATED_FIELD;
 const MAX_PROJECTION_BYTES: usize = 32 * 1024 * 1024;
 
 impl ReportingStore {

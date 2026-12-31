@@ -1,0 +1,7 @@
+--- a/src/report_snapshot_spec.rs
++++ b/src/report_snapshot_spec.rs
+@@ -52,3 +52,3 @@
+         ReadyState::ViewReady => retained && !ordinary,
+-        ReadyState::Other => !ordinary && !retained,
++        ReadyState::Other => !ordinary,
+     }

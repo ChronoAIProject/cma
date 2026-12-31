@@ -1,0 +1,7 @@
+--- a/src/report_snapshot.rs
++++ b/src/report_snapshot.rs
+@@ -209,3 +209,3 @@
+         && if retained {
+-            job.retain_until == Some(Some(expires))
++            job.retain_until == Some(None)
+         } else {

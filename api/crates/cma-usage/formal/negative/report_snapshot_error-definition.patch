@@ -1,0 +1,7 @@
+--- a/src/report_snapshot_spec.rs
++++ b/src/report_snapshot_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn report_snapshot_error_rule(error: SnapshotError, result: MetricsError) -> bool {
+-    &&& (result is Expired) <==> (error is Expired)
++    &&& (result is Expired) ==> (error is Expired)
+     &&& (result is Unavailable) <==> (error is Unavailable)
