@@ -1,7 +1,9 @@
 import { useFundingDispatchGuard } from './data/useFundingDispatchGuard';
 import { fundingActionMessage, type FundingActionMessage } from './data/fundingActionMessage';
 import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { SandboxFundingError } from '@cma/client';
+import { creditStopRecoveryPage, isCreditStopRefusal, SandboxFundingError } from '@cma/client';
+import { CreditTopUpAction } from './usage/CreditTopUpAction';
+import { limitMessage } from './vocabulary/limits';
 import { useSandboxFunding } from './data/sandboxStanding';
 import type { ResourceChange } from './agent/resourceChange';
 import { Presence } from './ui/Presence';
@@ -151,6 +153,10 @@ export function useResourceActions(
   );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | FundingActionMessage>();
+  const [creditRecovery, setCreditRecovery] = useState<{
+    authority: typeof authority;
+    page: string | undefined;
+  }>();
   const keys = useRef(new CommandKeys());
   const inFlight = useRef(false);
   const connectionScope = useMemo(() => ({ client, viewerId }), [client, viewerId]);
@@ -164,6 +170,7 @@ export function useResourceActions(
     inFlight.current = true;
     setPending(true);
     setError(undefined);
+    setCreditRecovery(undefined);
     connections.clearError();
     const scope = JSON.stringify(action);
     const options = { idempotencyKey: keys.current.for(scope) };
@@ -199,8 +206,11 @@ export function useResourceActions(
       callbacks.current.onChanged(action);
     } catch (failure: unknown) {
       if (currentAuthority.current !== authority) return;
-      if (failure instanceof SandboxFundingError && action.kind === 'revive_sandbox') {
-        funding?.reportRefusal(failure);
+      if (
+        action.kind === 'revive_sandbox' &&
+        (failure instanceof SandboxFundingError || isCreditStopRefusal(failure))
+      ) {
+        if (failure instanceof SandboxFundingError) funding?.reportRefusal(failure);
         const recovering = sandboxRequests.some(
           ({ key, phase }) => key === options.idempotencyKey && phase === 'uncertain',
         );
@@ -209,12 +219,17 @@ export function useResourceActions(
           setSandboxRequests((requests) =>
             requests.filter(({ key }) => key !== options.idempotencyKey),
           );
-          setError({
-            kind: 'sandbox-funding-refusal',
-            status: failure.status,
-            action: 'resume',
-            scope: funding?.scope,
-          });
+          if (isCreditStopRefusal(failure)) {
+            setError(limitMessage(failure) ?? failure.message);
+            setCreditRecovery({ authority, page: creditStopRecoveryPage(failure) });
+          } else {
+            setError({
+              kind: 'sandbox-funding-refusal',
+              status: failure.status,
+              action: 'resume',
+              scope: funding?.scope,
+            });
+          }
           return;
         }
       }
@@ -409,6 +424,9 @@ export function useResourceActions(
               reopenDeletion(request, queueReturnFocus.current);
             }}
           />
+        ) : null}
+        {authorized && creditRecovery?.authority === authority ? (
+          <CreditTopUpAction page={creditRecovery.page} />
         ) : null}
         <SandboxActionObservations
           client={client}

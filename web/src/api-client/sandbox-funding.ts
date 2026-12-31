@@ -61,6 +61,23 @@ function topUpUrl(value: unknown): string {
   return parsed;
 }
 
+export function isCreditStopRefusal(
+  error: unknown,
+): error is ApiError & { readonly status: 402; readonly code: 'insufficient_credits' } {
+  return error instanceof ApiError && error.status === 402 && error.code === 'insufficient_credits';
+}
+
+export function creditStopRecoveryPage(error: unknown): string | undefined {
+  if (!isCreditStopRefusal(error)) return undefined;
+  const { recovery_actions, top_up_url } = error.extensions;
+  return Array.isArray(recovery_actions) &&
+    recovery_actions.length === 1 &&
+    recovery_actions[0] === 'top_up' &&
+    typeof top_up_url === 'string'
+    ? top_up_url
+    : undefined;
+}
+
 export function creditTopUpLink(
   value: string | undefined,
   trustedBillingUrl: string | undefined,

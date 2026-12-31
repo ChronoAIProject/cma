@@ -1,3 +1,4 @@
+import { creditStopRecoveryPage } from '@cma/client';
 import { legacyAgentInput } from './legacyAgentInput';
 import { useFundingDispatchGuard } from '../data/useFundingDispatchGuard';
 import { FundingDispatchDenied } from '../data/fundingDispatchDenied';
@@ -427,6 +428,7 @@ export function useAgentActions({
             (!approving && !accepted && stoppedInputMessage(error, stateRef.current, agentId)) ||
               errorMessage(error),
             retainedInput,
+            creditStopRecoveryPage(error),
           );
       } finally {
         if (actionAbortRef.current === controller) {
