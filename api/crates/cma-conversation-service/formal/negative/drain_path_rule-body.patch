@@ -1,0 +1,7 @@
+--- a/src/relay_control.rs
++++ b/src/relay_control.rs
+@@ -16,3 +16,3 @@
+ pub fn drain_path(path: &str) -> bool {
+-    path == "/internal/agent-manager/v1/drain"
++    path != "/internal/agent-manager/v1/drain"
+ }

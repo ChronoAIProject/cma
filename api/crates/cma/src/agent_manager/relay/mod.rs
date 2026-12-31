@@ -1,6 +1,109 @@
 //! Authenticated peer relay. Public credentials and durable command IDs survive a hop.
 mod authentication;
-mod control;
+mod control {
+    use super::{authentication, Relay, PROOF};
+    use axum::{
+        extract::Request,
+        http::{HeaderMap, Method},
+    };
+    use cma_conversation_service::relay_control::{self, DrainHost};
+    use futures_util::future::BoxFuture;
+    #[cfg(test)]
+    pub(crate) use relay_control::DRAIN;
+    use std::sync::Arc;
+
+    struct Control {
+        manager: Arc<crate::agent_manager::AgentManager>,
+        relay: Arc<Relay>,
+    }
+
+    fn verified(
+        authentication: &authentication::Authentication,
+        raw: &str,
+        request: &Request,
+    ) -> Option<(String, layer2_core::agent_ownership::OwnershipToken)> {
+        authentication
+            .verify(raw, &Method::POST, request.uri(), request.headers(), &[])
+            .ok()
+            .map(|proof| (proof.sender, proof.owner))
+    }
+
+    impl DrainHost for Control {
+        fn is_ready(&self) -> bool {
+            self.manager.is_ready()
+        }
+
+        fn observe_verified(
+            &self,
+            raw: &str,
+            request: &Request,
+        ) -> Option<(String, layer2_core::agent_ownership::OwnershipToken)> {
+            verified(&self.relay.authentication, raw, request)
+        }
+
+        fn drain<'a>(&'a self, request: &'a Request) -> BoxFuture<'a, Result<(), String>> {
+            let admission = request
+                .extensions()
+                .get::<crate::startup::Admission>()
+                .cloned();
+            let manager = self.manager.clone();
+            relay_control::drain_scope(
+                admission.map(|admission| {
+                    Box::pin(async move { admission.drain().await })
+                        as BoxFuture<'a, Result<(), String>>
+                }),
+                Box::pin(async move { manager.drain().await }) as BoxFuture<'a, Result<(), String>>,
+            )
+        }
+    }
+
+    pub(super) fn router(
+        router: axum::Router,
+        manager: Arc<crate::agent_manager::AgentManager>,
+        relay: Arc<Relay>,
+    ) -> axum::Router {
+        relay_control::router(router, Arc::new(Control { manager, relay }), PROOF)
+    }
+
+    pub(crate) fn process_drain(
+        key: ring::hmac::Key,
+        drain: impl Fn() -> BoxFuture<'static, Result<(), String>> + Clone + Send + Sync + 'static,
+    ) -> axum::Router {
+        let authentication = Arc::new(authentication::Authentication::new(key));
+        relay_control::process_drain(
+            PROOF,
+            move |raw, request| verified(&authentication, raw, request),
+            drain,
+        )
+    }
+
+    pub(crate) async fn prestop(config: &crate::config::Config) -> Result<(), String> {
+        if config.agent_manager_replicas.is_none() {
+            return Ok(());
+        }
+        drain_local(
+            config.bind.port(),
+            config
+                .auth_encryption_key
+                .agent_manager_signing_key(&config.deployment_id),
+        )
+        .await
+    }
+
+    pub(crate) fn signed_drain_headers(key: ring::hmac::Key) -> Result<HeaderMap, String> {
+        let authentication = authentication::Authentication::new(key);
+        relay_control::signed_drain_headers(|sender, token, method, uri, headers, body| {
+            authentication.signed_headers(sender, token, method, uri, headers, body)
+        })
+    }
+
+    pub(super) async fn drain_local(port: u16, key: ring::hmac::Key) -> Result<(), String> {
+        relay_control::drain_local(port, signed_drain_headers(key)?).await
+    }
+}
+#[cfg(test)]
+#[path = "control_tests.rs"]
+mod control_tests;
 #[cfg(test)]
 pub(crate) use control::signed_drain_headers;
 #[cfg(test)]

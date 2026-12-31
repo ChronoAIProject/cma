@@ -1,0 +1,7 @@
+--- a/src/relay_control.rs
++++ b/src/relay_control.rs
+@@ -10,3 +10,3 @@
+ pub fn ready_membership(path: &str, ready: bool) -> bool {
+-    path == "/ready" && !ready
++    path == "/ready" && ready
+ }

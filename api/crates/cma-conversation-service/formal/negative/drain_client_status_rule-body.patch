@@ -1,0 +1,7 @@
+--- a/src/relay_control.rs
++++ b/src/relay_control.rs
+@@ -45,3 +45,3 @@
+ pub fn drain_client_status(status: u16) -> bool {
+-    status == 204
++    status == 200
+ }

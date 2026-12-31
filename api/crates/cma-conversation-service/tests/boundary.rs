@@ -2303,3 +2303,65 @@ fn observation_trace_boundaries() {
         "admission_decode_failed"
     );
 }
+
+#[test]
+fn relay_control_boundaries() {
+    use cma_conversation_service::relay_control::*;
+    assert!(ready_membership("/ready", false));
+    assert!(!ready_membership("/ready", true));
+    assert!(!ready_membership("/ready/", false));
+    assert!(drain_path("/internal/agent-manager/v1/drain"));
+    assert!(!drain_path("/internal/agent-manager/v1/drain/"));
+    assert!(admit_drain_request("POST", true, 1));
+    assert!(!admit_drain_request("POST", true, 0));
+    assert!(!admit_drain_request("POST", true, 2));
+    assert!(!admit_drain_request("POST", false, 1));
+    assert!(!admit_drain_request("GET", true, 1));
+    assert!(exact_drain_custody(
+        "prestop",
+        "manager-drain",
+        "prestop",
+        0,
+        4,
+        4
+    ));
+    assert!(!exact_drain_custody(
+        "prestop",
+        "manager-drain",
+        "prestop",
+        0,
+        4,
+        3
+    ));
+    assert!(!exact_drain_custody(
+        "prestop",
+        "manager-drain",
+        "prestop",
+        1,
+        4,
+        4
+    ));
+    assert!(!exact_drain_custody(
+        "prestop",
+        "manager-drain",
+        "manager",
+        0,
+        4,
+        4
+    ));
+    assert!(!exact_drain_custody(
+        "operator",
+        "manager-drain",
+        "prestop",
+        0,
+        4,
+        4
+    ));
+    assert_eq!(drain_scope(Some("captured"), "manager"), "captured");
+    assert_eq!(drain_scope(None, "manager"), "manager");
+    assert_eq!(drain_completion(true), 204);
+    assert_eq!(drain_completion(false), 503);
+    assert!(drain_client_status(204));
+    assert!(!drain_client_status(200));
+    assert!(!drain_client_status(503));
+}

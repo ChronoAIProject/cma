@@ -1,0 +1,7 @@
+--- a/src/relay_control_spec.rs
++++ b/src/relay_control_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn exact_drain_custody_rule(sender: &str, agent: &str, instance: &str, epoch: u64, protocol: u32, current: u32, result: bool) -> bool {
+-    result <==> (epoch == 0 && protocol == current && sender@ == "prestop"@ && agent@ == "manager-drain"@ && instance@ == "prestop"@)
++    result ==> (epoch == 0 && protocol == current && sender@ == "prestop"@ && agent@ == "manager-drain"@ && instance@ == "prestop"@)
+ }

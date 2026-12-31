@@ -1,0 +1,7 @@
+--- a/src/relay_control_spec.rs
++++ b/src/relay_control_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn admit_drain_request_rule(method: &str, loopback: bool, count: usize, result: bool) -> bool {
+-    result <==> (loopback && count == 1 && method@ == "POST"@)
++    result ==> (loopback && count == 1 && method@ == "POST"@)
+ }

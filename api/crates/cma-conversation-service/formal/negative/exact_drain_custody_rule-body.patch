@@ -1,0 +1,7 @@
+--- a/src/relay_control.rs
++++ b/src/relay_control.rs
+@@ -38,3 +38,3 @@
+         && instance == "prestop"
+-        && epoch == 0
++        && epoch <= 1
+         && protocol == current
