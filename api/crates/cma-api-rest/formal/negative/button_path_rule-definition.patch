@@ -1,0 +1,7 @@
+--- a/src/trigger_button_rules_spec.rs
++++ b/src/trigger_button_rules_spec.rs
+@@ -59,3 +59,3 @@
+ ) -> bool {
+-    result <==> path == button_expected_path(origin, trigger, placement)
++    path == button_expected_path(origin, trigger, placement) ==> result
+ }

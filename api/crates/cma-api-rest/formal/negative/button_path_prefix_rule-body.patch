@@ -1,0 +1,7 @@
+--- a/src/trigger_button_rules.rs
++++ b/src/trigger_button_rules.rs
+@@ -86,3 +86,3 @@
+     } else {
+-        Some(&value[prefix.len()..])
++        Some(value)
+     }

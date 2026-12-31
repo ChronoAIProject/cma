@@ -13,8 +13,15 @@ use url::Url;
 #[cfg(test)]
 mod tests;
 
+use crate::trigger_button_rules::{
+    button_https_origin, button_post_headers, button_referrer_header, button_referrer_plan,
+    button_text, registered_button_parent, ReferrerPlan,
+};
+
 use super::{
-    trigger_entry::{header_is, navigation, navigation_headers, private_headers, redirect},
+    trigger_entry::{
+        header_is, navigation, navigation_headers, observe_header, private_headers, redirect,
+    },
     TriggerAssetsState,
 };
 
@@ -48,48 +55,48 @@ struct Options {
 }
 
 impl Options {
+    // formal: core — Apply the proved decoded option pairing. | serde_urlencoded | trigger_button_rules::button_text
     fn text(query: &str) -> Option<(&'static str, &'static str)> {
         let options = serde_urlencoded::from_str::<Self>(query).ok()?;
-        match (options.lang.as_deref(), options.label.as_deref()) {
-            (None | Some("en"), None | Some("open")) => Some(("en", "Open in CMA")),
-            (None | Some("en"), Some("try")) => Some(("en", "Try with CMA")),
-            (Some("zh"), None | Some("open")) => Some(("zh", "在 CMA 中打开")),
-            (Some("zh"), Some("try")) => Some(("zh", "试用 CMA")),
-            _ => None,
-        }
+        button_text(options.lang.as_deref(), options.label.as_deref())
     }
 }
 
+// formal: core — Validate actual Url parser observations before canonical origin serialization. | Url | trigger_button_rules::button_https_origin
 fn https_origin(value: &str) -> Option<String> {
     let url = Url::parse(value).ok()?;
-    let host = url.host_str()?;
-    // A URL host must also be one literal CSP host, never a wildcard or directive.
-    (url.scheme() == "https"
-        && url.username().is_empty()
-        && url.password().is_none()
-        && host
-            .bytes()
-            .all(|ch| ch.is_ascii_alphanumeric() || b".-".contains(&ch)))
+    button_https_origin(
+        url.scheme(),
+        url.username(),
+        url.password(),
+        url.host_str().map(str::as_bytes),
+    )
     .then(|| url.origin().ascii_serialization())
 }
 
+// formal: core — Read the actual ordered header fields and return the proved single decoded value. | HeaderMap | trigger_button_rules::button_referrer_header
 fn referrer(headers: &HeaderMap) -> Option<&str> {
     let mut values = headers.get_all(header::REFERER).iter();
-    let first = values.next()?.to_str().ok()?;
-    values.next().is_none().then_some(first)
+    let first = values.next().and_then(|field| field.to_str().ok());
+    button_referrer_header(first, values.next().is_some())
 }
 
+// formal: core — Apply the exact literal origin or placement path decision before parsing the selected suffix. | HeaderMap, Url and serde_urlencoded | trigger_button_rules::button_referrer_plan
 fn button_referrer(headers: &HeaderMap, origin: &Url, public_id: &str, placement_id: &str) -> bool {
     let Some(value) = referrer(headers) else {
         return false;
     };
     // WebKit sends the complete same-origin URL here, Chromium only the origin.
-    if value == origin.as_str() {
-        return true;
+    match button_referrer_plan(
+        value.as_bytes(),
+        origin.as_str().as_bytes(),
+        public_id.as_bytes(),
+        placement_id.as_bytes(),
+    ) {
+        ReferrerPlan::AcceptOrigin => true,
+        ReferrerPlan::CheckOptions(start) => Options::text(&value[start..]).is_some(),
+        ReferrerPlan::Refuse => false,
     }
-    let (path, query) = value.split_once('?').unwrap_or((value, ""));
-    path == format!("{origin}api/v1/triggers/public/{public_id}/button/{placement_id}")
-        && Options::text(query).is_some()
 }
 
 fn render(origin: &str, public_id: &str, placement_id: &str, lang: &str, text: &str) -> Response {
@@ -123,6 +130,7 @@ fn render(origin: &str, public_id: &str, placement_id: &str, lang: &str, text: &
               (status = 400), (status = 403), (status = 404), (status = 503)),
     security(())
 )]
+// formal: core — Check navigation, parse options and retain the exact registered parent before rendering the iframe. | Axum, Url, serde_urlencoded and async navigation | trigger_button_rules::registered_button_parent
 pub(super) async fn read(
     State(state): State<TriggerAssetsState>,
     Path((public_id, placement_id)): Path<(String, String)>,
@@ -139,9 +147,11 @@ pub(super) async fn read(
         let (lang, text) =
             Options::text(query.as_deref().unwrap_or_default()).ok_or(StatusCode::BAD_REQUEST)?;
         let (_, placement) = navigation(&state, &public_id, &placement_id).await?;
-        if https_origin(&placement.source_url).as_ref() != Some(&parent)
-            || (headers.contains_key(header::ORIGIN) && !header_is(&headers, "origin", &parent))
-        {
+        if !registered_button_parent(
+            https_origin(&placement.source_url).as_deref(),
+            &parent,
+            observe_header(&headers, "origin"),
+        ) {
             return Err(StatusCode::FORBIDDEN);
         }
         Ok(render(&parent, &public_id, &placement_id, lang, text))
@@ -164,6 +174,7 @@ pub(super) async fn read(
               (status = 403), (status = 404), (status = 503)),
     security(())
 )]
+// formal: core — Require the exact document navigation and validated button referrer before redirecting. | Axum, Url and async redirect | trigger_button_rules::button_referrer_plan, trigger_button_rules::button_post_headers
 pub(super) async fn open(
     State(state): State<TriggerAssetsState>,
     Path((public_id, placement_id)): Path<(String, String)>,
@@ -175,13 +186,11 @@ pub(super) async fn open(
     if !navigation_headers(&headers, "document")
         || !header_is(&headers, "origin", &origin.origin().ascii_serialization())
         || !button_referrer(&headers, origin, &public_id, &placement_id)
-        || !header_is(&headers, "sec-fetch-site", "same-origin")
-        || !header_is(
-            &headers,
-            "content-type",
-            "application/x-www-form-urlencoded",
+        || !button_post_headers(
+            observe_header(&headers, "sec-fetch-site"),
+            observe_header(&headers, "content-type"),
+            observe_header(&headers, "sec-fetch-user"),
         )
-        || (headers.contains_key("sec-fetch-user") && !header_is(&headers, "sec-fetch-user", "?1"))
     {
         let mut denied = StatusCode::FORBIDDEN.into_response();
         private_headers(&mut denied);

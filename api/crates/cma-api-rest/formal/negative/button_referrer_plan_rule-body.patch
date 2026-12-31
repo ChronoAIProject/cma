@@ -1,0 +1,7 @@
+--- a/src/trigger_button_rules.rs
++++ b/src/trigger_button_rules.rs
+@@ -157,3 +157,3 @@
+     if crate::entity_tag_equal(value, origin) {
+-        return ReferrerPlan::AcceptOrigin;
++        return ReferrerPlan::Refuse;
+     }

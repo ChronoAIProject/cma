@@ -23,6 +23,8 @@ pub mod reservation;
 pub mod runtime_update;
 #[doc(hidden)]
 pub mod transfer_charge;
+#[doc(hidden)]
+pub mod trigger_button_rules;
 
 #[doc(hidden)]
 pub use activity_request::*;

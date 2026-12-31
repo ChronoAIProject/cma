@@ -1,0 +1,7 @@
+--- a/src/trigger_button_rules.rs
++++ b/src/trigger_button_rules.rs
+@@ -10,3 +10,3 @@
+ pub fn button_referrer_header(first: Option<&str>, repeated: bool) -> Option<&str> {
+-    if repeated {
++    if !repeated {
+         None

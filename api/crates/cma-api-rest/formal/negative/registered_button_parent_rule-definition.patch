@@ -1,0 +1,8 @@
+--- a/src/trigger_button_rules_spec.rs
++++ b/src/trigger_button_rules_spec.rs
+@@ -117,4 +117,3 @@
+ ) -> bool {
+-    result <==> button_option_text(registered) == Some(parent@)
+-        && (origin.first.is_none() || header_field_matches(origin, vstd::utf8::encode_utf8(parent@)))
++    button_option_text(registered) == Some(parent@) && (origin.first.is_none() || header_field_matches(origin, vstd::utf8::encode_utf8(parent@))) ==> result
+ }

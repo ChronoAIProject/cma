@@ -1,0 +1,8 @@
+--- a/src/trigger_button_rules.rs
++++ b/src/trigger_button_rules.rs
+@@ -28,2 +28,5 @@
+         let byte = host[index];
++        if byte == b'*' {
++            return true;
++        }
+         if !((b'0' <= byte && byte <= b'9')

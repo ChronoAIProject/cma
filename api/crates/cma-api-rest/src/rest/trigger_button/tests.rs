@@ -244,3 +244,75 @@ async fn malformed_and_speculative_posts_are_inert() {
     }
     assert_eq!(fixture.store.public_lookups(), 0);
 }
+
+#[tokio::test]
+async fn button_referrer_binds_exact_trigger_and_placement_before_decoding_options() {
+    let app = Fixture::no_review().router();
+    let page = format!("{ORIGIN}/api/v1/triggers/public/{PUBLIC_ID}/button/{PLACEMENT_ID}");
+    let root = format!("{ORIGIN}/");
+    for (referer, expected) in [
+        (root, StatusCode::SEE_OTHER),
+        (page.clone(), StatusCode::SEE_OTHER),
+        (format!("{page}?lang=zh&label=try"), StatusCode::SEE_OTHER),
+        (format!("{page}?lang=en&lang=zh"), StatusCode::FORBIDDEN),
+        (format!("{page}?extra=1"), StatusCode::FORBIDDEN),
+        (format!("{page}/"), StatusCode::FORBIDDEN),
+        (page.replace(PUBLIC_ID, "pub_other"), StatusCode::FORBIDDEN),
+        (
+            page.replace(PLACEMENT_ID, "plc_other"),
+            StatusCode::FORBIDDEN,
+        ),
+    ] {
+        let mut request = submit();
+        request
+            .headers_mut()
+            .insert(header::REFERER, HeaderValue::from_str(&referer).unwrap());
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), expected, "{referer}");
+        assert_eq!(
+            response.headers().contains_key(header::SET_COOKIE),
+            expected == StatusCode::SEE_OTHER
+        );
+    }
+}
+
+#[tokio::test]
+async fn repeated_or_unreadable_button_referrer_never_issues_intent() {
+    let app = Fixture::no_review().router();
+    let matching = HeaderValue::from_str(&format!("{ORIGIN}/")).unwrap();
+    let unreadable = HeaderValue::from_bytes(b"\x80").unwrap();
+    for fields in [
+        vec![unreadable.clone()],
+        vec![matching.clone(), unreadable.clone()],
+        vec![unreadable, matching.clone()],
+        vec![matching.clone(), matching],
+    ] {
+        let mut request = submit();
+        request.headers_mut().remove(header::REFERER);
+        for value in fields {
+            request.headers_mut().append(header::REFERER, value);
+        }
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert!(!response.headers().contains_key(header::SET_COOKIE));
+    }
+}
+
+#[test]
+fn button_origin_accepts_only_literal_https_hosts() {
+    for (input, expected) in [
+        ("https://docs.example/path", Some("https://docs.example")),
+        (
+            "https://docs.example:8443/path",
+            Some("https://docs.example:8443"),
+        ),
+        ("http://docs.example/path", None),
+        ("https://actor@docs.example/path", None),
+        ("https://:password@docs.example/path", None),
+        ("https://[::1]/path", None),
+        ("https://*.example/path", None),
+        ("file:///path", None),
+    ] {
+        assert_eq!(https_origin(input).as_deref(), expected);
+    }
+}

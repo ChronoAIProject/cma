@@ -1,0 +1,10 @@
+--- a/src/trigger_button_rules_spec.rs
++++ b/src/trigger_button_rules_spec.rs
+@@ -128,5 +128,5 @@
+ ) -> bool {
+-    result <==> header_field_matches(site, b"same-origin"@)
++    header_field_matches(site, b"same-origin"@)
+         && header_field_matches(content, b"application/x-www-form-urlencoded"@)
+-        && (activation.first.is_none() || header_field_matches(activation, b"?1"@))
++        && (activation.first.is_none() || header_field_matches(activation, b"?1"@)) ==> result
+ }

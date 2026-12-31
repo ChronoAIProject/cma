@@ -1,0 +1,7 @@
+--- a/src/trigger_button_rules_spec.rs
++++ b/src/trigger_button_rules_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn button_csp_host_rule(host: Seq<u8>, result: bool) -> bool {
+-    result <==> forall|i: int| 0 <= i < host.len() ==> button_host_byte(#[trigger] host[i])
++    ((forall|i: int| 0 <= i < host.len() ==> button_host_byte(#[trigger] host[i])) ==> result)
+ }

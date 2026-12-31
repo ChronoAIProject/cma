@@ -1,0 +1,7 @@
+--- a/src/trigger_button_rules.rs
++++ b/src/trigger_button_rules.rs
+@@ -73,3 +73,3 @@
+         if value[index] == b'?' {
+-            return index;
++            return index + 1;
+         }

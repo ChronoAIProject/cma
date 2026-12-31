@@ -15,6 +15,12 @@ use serde::Serialize;
 use utoipa::ToSchema;
 
 use super::TriggerAssetsState;
+use crate::trigger_button_rules::{
+    first_entry_cookie, trigger_consume_origin, trigger_cookie_attributes,
+    trigger_entry_user_navigation, trigger_navigation_headers, trigger_navigation_ids,
+    trigger_owner_standing, trigger_placement, trigger_published, HeaderObservation,
+    NavigationHeaders, TriggerAvailabilityObservation,
+};
 
 #[derive(Serialize, ToSchema)]
 pub struct TriggerEntryIntentView {
@@ -24,25 +30,35 @@ pub struct TriggerEntryIntentView {
 }
 
 #[utoipa::path(get, path = "/api/v1/triggers/public/{public_id}/open/{placement_id}", tag = "triggers", params(("public_id" = String, Path), ("placement_id" = String, Path)), responses((status = 303, description = "Return to the public Trigger page without starting a Launch"), (status = 404)), security(()))]
+// formal: core — Apply the exact document navigation and user activation to the existing redirect. | Axum and async redirect | trigger_button_rules::trigger_entry_user_navigation
 pub(super) async fn open(
     State(state): State<TriggerAssetsState>,
     Path((public_id, placement_id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Response {
-    let deliberate =
-        header_is(&headers, "sec-fetch-user", "?1") && navigation_headers(&headers, "document");
+    let deliberate = trigger_entry_user_navigation(
+        observe_header(&headers, "sec-fetch-user"),
+        observe_navigation(&headers),
+    );
     redirect(&state, &public_id, &placement_id, deliberate).await
 }
 
-pub(super) fn navigation_headers(headers: &HeaderMap, destination: &str) -> bool {
-    crate::entry_navigation(
-        header_is(headers, "sec-fetch-mode", "navigate"),
-        header_is(headers, "sec-fetch-dest", destination),
-        headers.contains_key("purpose"),
-        headers.contains_key("sec-purpose"),
-    )
+// formal: no decision — Read the original fields and the presence of either speculative marker.
+fn observe_navigation(headers: &HeaderMap) -> NavigationHeaders<'_> {
+    NavigationHeaders {
+        mode: observe_header(headers, "sec-fetch-mode"),
+        destination: observe_header(headers, "sec-fetch-dest"),
+        purpose: headers.contains_key("purpose"),
+        speculative: headers.contains_key("sec-purpose"),
+    }
 }
 
+// formal: core — Apply the exact navigation gate to the raw mode and destination fields. | HeaderMap | trigger_button_rules::trigger_navigation_headers
+pub(super) fn navigation_headers(headers: &HeaderMap, destination: &str) -> bool {
+    trigger_navigation_headers(observe_navigation(headers), destination.as_bytes())
+}
+
+// formal: core — Use the real navigation result, then apply the existing intent and cookie rules. | async navigation, SystemTime and HTTP cookies | request_rules::issue_entry_intent, request_rules::public_trigger_id
 pub(super) async fn redirect(
     state: &TriggerAssetsState,
     public_id: &str,
@@ -73,12 +89,22 @@ pub(super) async fn redirect(
     response
 }
 
+// formal: no decision — Copy each Trigger store availability tag into its corresponding rule input.
+fn observe_availability(availability: TriggerAvailability) -> TriggerAvailabilityObservation {
+    match availability {
+        TriggerAvailability::Draft => TriggerAvailabilityObservation::Draft,
+        TriggerAvailability::Published => TriggerAvailabilityObservation::Published,
+        TriggerAvailability::Retired => TriggerAvailabilityObservation::Retired,
+    }
+}
+
+// formal: core — Apply exact identifiers, availability, owner standing and retirement before returning the observed Trigger and placement. | async TriggerStore and AccountStanding | request_rules::entry_ids, trigger_button_rules::trigger_published, trigger_button_rules::trigger_owner_standing, trigger_button_rules::trigger_placement
 pub(super) async fn navigation(
     state: &TriggerAssetsState,
     public_id: &str,
     placement_id: &str,
 ) -> Result<(PublicTrigger, Placement), StatusCode> {
-    if !valid_ids(public_id, placement_id) {
+    if !trigger_navigation_ids(public_id, placement_id) {
         return Err(StatusCode::NOT_FOUND);
     }
     let trigger = state
@@ -86,9 +112,9 @@ pub(super) async fn navigation(
         .trigger_by_public_id(&PublicTriggerId(public_id.to_owned()))
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .filter(|trigger| trigger.availability == TriggerAvailability::Published)
+        .filter(|trigger| trigger_published(observe_availability(trigger.availability)))
         .ok_or(StatusCode::NOT_FOUND)?;
-    if !matches!(state.standing.erasing(&trigger.owner).await, Ok(false)) {
+    if !trigger_owner_standing(state.standing.erasing(&trigger.owner).await) {
         return Err(StatusCode::NOT_FOUND);
     }
     let placement = state
@@ -100,12 +126,13 @@ pub(super) async fn navigation(
         )
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .filter(|placement| placement.retired_at.is_none())
+        .filter(|placement| trigger_placement(placement.retired_at.as_ref()))
         .ok_or(StatusCode::NOT_FOUND)?;
     Ok((trigger, placement))
 }
 
 #[utoipa::path(post, path = "/api/v1/triggers/public/{public_id}/entry-intent", tag = "triggers", params(("public_id" = String, Path)), responses((status = 200, body = TriggerEntryIntentView), (status = 403)), security(()))]
+// formal: core — Check the exact Origin and first site field, then select the first named cookie before checking its age and placement. | Axum, SystemTime and cookie field decoding | trigger_button_rules::trigger_consume_origin, trigger_button_rules::first_entry_cookie, request_rules::entry_intent_fresh
 pub(super) async fn consume(
     State(state): State<TriggerAssetsState>,
     Path(public_id): Path<String>,
@@ -115,8 +142,9 @@ pub(super) async fn consume(
         return StatusCode::NOT_FOUND.into_response();
     }
     let origin = state.public_origin().origin().ascii_serialization();
-    if !crate::entry_origin(
-        header_is(&headers, "origin", &origin),
+    if !trigger_consume_origin(
+        observe_header(&headers, "origin"),
+        origin.as_bytes(),
         headers.get("sec-fetch-site").map(HeaderValue::as_bytes),
     ) {
         return StatusCode::FORBIDDEN.into_response();
@@ -124,20 +152,21 @@ pub(super) async fn consume(
     // This timestamp/placement cookie records navigation only. Publisher
     // authority is checked by open and by launch admission, never by consuming it.
     let name = cookie_name(&state, &public_id);
-    let placement_id = headers
+    let cookies = headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|header| header.to_str().ok())
         .flat_map(|header| header.split(';'))
-        .filter_map(|part| part.trim().split_once('='))
-        .find(|(key, _)| *key == name)
-        .and_then(|(_, value)| crate::entry_cookie_value(value.as_bytes()))
+        .filter_map(|part| part.trim().split_once('='));
+    let placement_id = first_entry_cookie(cookies, &name)
+        .and_then(|value| crate::entry_cookie_value(value.as_bytes()))
         .and_then(|(timestamp, placement)| {
             let now = now_seconds();
             let timestamp = crate::parse_entry_timestamp(timestamp)?;
             let placement = std::str::from_utf8(placement).ok()?;
-            (crate::entry_intent_fresh(now, timestamp) && valid_ids(&public_id, placement))
-                .then(|| placement.to_string())
+            (crate::entry_intent_fresh(now, timestamp)
+                && trigger_navigation_ids(&public_id, placement))
+            .then(|| placement.to_string())
         });
     let mut response = Json(TriggerEntryIntentView {
         accepted: placement_id.is_some(),
@@ -149,14 +178,19 @@ pub(super) async fn consume(
     response
 }
 
-fn valid_ids(public_id: &str, placement_id: &str) -> bool {
-    crate::entry_ids(public_id.as_bytes(), placement_id.as_bytes())
+// formal: no decision — Project the first original field and the presence of any second field.
+pub(super) fn observe_header<'a>(headers: &'a HeaderMap, name: &str) -> HeaderObservation<'a> {
+    let mut values = headers.get_all(name).iter();
+    HeaderObservation {
+        first: values.next().map(HeaderValue::as_bytes),
+        repeated: values.next().is_some(),
+    }
 }
 
+// formal: core — Compare the observed single field with the exact requested text. | HeaderMap | request_rules::single_header
 pub(super) fn header_is(headers: &HeaderMap, name: &str, expected: &str) -> bool {
-    let mut values = headers.get_all(name).iter();
-    let first = values.next().map(HeaderValue::as_bytes);
-    crate::single_header(first, values.next().is_some(), expected.as_bytes())
+    let observed = observe_header(headers, name);
+    crate::single_header(observed.first, observed.repeated, expected.as_bytes())
 }
 
 fn now_seconds() -> u64 {
@@ -166,17 +200,15 @@ fn now_seconds() -> u64 {
         .as_secs()
 }
 
+// formal: core — Format the verified scheme prefix and original public Trigger ID as the cookie name. | Url and String formatting | trigger_button_rules::trigger_cookie_attributes
 fn cookie_name(state: &TriggerAssetsState, public_id: &str) -> String {
-    let (prefix, _, _) =
-        crate::entry_cookie_attributes(state.public_origin().scheme() == "https", false);
+    let (prefix, _, _) = trigger_cookie_attributes(state.public_origin().scheme(), "");
     format!("{prefix}cma_entry_{public_id}")
 }
 
+// formal: core — Append the original cookie value and the verified scheme and lifetime attributes. | Url, String formatting and HTTP HeaderValue | trigger_button_rules::trigger_cookie_attributes
 fn set_cookie(state: &TriggerAssetsState, response: &mut Response, public_id: &str, value: &str) {
-    let (_, secure, age) = crate::entry_cookie_attributes(
-        state.public_origin().scheme() == "https",
-        !value.is_empty(),
-    );
+    let (_, secure, age) = trigger_cookie_attributes(state.public_origin().scheme(), value);
     let cookie = format!(
         "{}={value}; Path=/; Max-Age={age}; HttpOnly; SameSite=Strict{secure}",
         cookie_name(state, public_id)
@@ -434,5 +466,45 @@ mod tests {
             }
             assert_eq!(fixture.store.public_lookups(), 1);
         }
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn malformed_first_named_intent_cookie_does_not_fall_back() {
+    use axum::body::{to_bytes, Body};
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    use super::trigger_assets_test_support::{Fixture, ORIGIN, PLACEMENT_ID, PUBLIC_ID};
+
+    let fixture = Fixture::no_review();
+    let name = format!("__Host-cma_entry_{PUBLIC_ID}");
+    let valid = format!("{name}={}.{}", now_seconds(), PLACEMENT_ID);
+    for (first, second, accepted) in [
+        (format!("{name}=not-a-timestamp"), valid.clone(), false),
+        (valid.clone(), format!("{name}=not-a-timestamp"), true),
+        (String::from("unrelated=value"), valid, true),
+    ] {
+        let response = fixture
+            .router()
+            .oneshot(
+                Request::post(format!("/api/v1/triggers/public/{PUBLIC_ID}/entry-intent"))
+                    .header(header::ORIGIN, ORIGIN)
+                    .header(header::COOKIE, first)
+                    .header(header::COOKIE, second)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let value: serde_json::Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 2048).await.unwrap()).unwrap();
+        assert_eq!(value["accepted"], accepted);
+        assert_eq!(
+            value["placement_id"].as_str(),
+            accepted.then_some(PLACEMENT_ID)
+        );
     }
 }

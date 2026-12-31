@@ -1,0 +1,8 @@
+--- a/src/trigger_button_rules_spec.rs
++++ b/src/trigger_button_rules_spec.rs
+@@ -181,4 +181,3 @@
+         ==> (#[trigger] entries[i]).0@ != expected)
+-    &&& (result.is_some() ==> exists|i: int| #[trigger] cookie_at_first_match(entries, expected, i)
+-        && entries[i].1 == result.unwrap())
++    &&& (result.is_some() ==> exists|i: int| #[trigger] cookie_at_first_match(entries, expected, i))
+ }

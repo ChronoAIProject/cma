@@ -1,0 +1,7 @@
+--- a/src/trigger_button_rules.rs
++++ b/src/trigger_button_rules.rs
+@@ -52,3 +52,3 @@
+     };
+-    scheme == "https" && username.is_empty() && password.is_none() && button_csp_host(host)
++    scheme == "https" && username.is_empty() && button_csp_host(host)
+ }

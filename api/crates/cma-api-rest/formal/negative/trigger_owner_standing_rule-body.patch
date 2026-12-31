@@ -1,0 +1,7 @@
+--- a/src/trigger_button_rules.rs
++++ b/src/trigger_button_rules.rs
+@@ -315,3 +315,3 @@
+ pub fn trigger_owner_standing<E>(standing: Result<bool, E>) -> bool {
+-    matches!(standing, Ok(false))
++    matches!(standing, Ok(false) | Err(_))
+ }

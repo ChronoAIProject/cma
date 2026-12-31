@@ -1,0 +1,7 @@
+--- a/src/trigger_button_rules.rs
++++ b/src/trigger_button_rules.rs
+@@ -374,3 +374,3 @@
+             }
+-            return Some(value);
++            return Some(name);
+         }

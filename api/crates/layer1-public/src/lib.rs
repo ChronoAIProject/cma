@@ -108,7 +108,8 @@ const TOOL_PROBLEMS: cma_api_tools::ProblemRenderer = cma_api_tools::ProblemRend
 
 #[cfg(test)]
 use cma_api_rest::{
-    identity_custody, previous_conflict, request_preferences, tool_exit_codes, ResponseBinding,
+    identity_custody, previous_conflict, request_preferences, tool_exit_codes, trigger_button_rules,
+    ResponseBinding,
 };
 
 #[cfg(test)]

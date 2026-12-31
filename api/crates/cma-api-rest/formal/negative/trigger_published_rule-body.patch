@@ -1,0 +1,7 @@
+--- a/src/trigger_button_rules.rs
++++ b/src/trigger_button_rules.rs
+@@ -404,3 +404,3 @@
+ pub fn trigger_published(availability: TriggerAvailabilityObservation) -> bool {
+-    matches!(availability, TriggerAvailabilityObservation::Published)
++    matches!(availability, TriggerAvailabilityObservation::Published | TriggerAvailabilityObservation::Retired)
+ }

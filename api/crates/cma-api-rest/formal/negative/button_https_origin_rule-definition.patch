@@ -1,0 +1,7 @@
+--- a/src/trigger_button_rules_spec.rs
++++ b/src/trigger_button_rules_spec.rs
+@@ -31,3 +31,3 @@
+     &&& (result ==> scheme@ == "https"@ && username@.len() == 0)
+-    &&& (result ==> password.is_none() && host.is_some())
++    &&& (result ==> host.is_some())
+     &&& (result && host.is_some() ==> button_csp_host_rule(host.unwrap()@, true))

@@ -1,0 +1,7 @@
+--- a/src/trigger_button_rules.rs
++++ b/src/trigger_button_rules.rs
+@@ -308,3 +308,3 @@
+ ) -> bool {
+-    crate::single_header(user.first, user.repeated, b"?1")
++    crate::single_header(user.first, user.repeated, b"?0")
+         && trigger_navigation_headers(headers, b"document")

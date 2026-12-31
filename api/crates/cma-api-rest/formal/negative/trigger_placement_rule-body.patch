@@ -1,0 +1,7 @@
+--- a/src/trigger_button_rules.rs
++++ b/src/trigger_button_rules.rs
+@@ -389,3 +389,3 @@
+ pub fn trigger_placement<T>(retired_at: Option<T>) -> bool {
+-    retired_at.is_none()
++    retired_at.is_some()
+ }

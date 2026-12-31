@@ -1,0 +1,7 @@
+--- a/src/trigger_button_rules_spec.rs
++++ b/src/trigger_button_rules_spec.rs
+@@ -186,3 +186,3 @@
+ pub open spec fn trigger_placement_rule<T>(retired_at: Option<T>, result: bool) -> bool {
+-    result <==> retired_at.is_none()
++    retired_at.is_none() ==> result
+ }

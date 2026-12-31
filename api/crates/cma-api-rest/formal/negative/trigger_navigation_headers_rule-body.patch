@@ -1,0 +1,6 @@
+--- a/src/trigger_button_rules.rs
++++ b/src/trigger_button_rules.rs
+@@ -296,3 +296,2 @@
+         )
+-        && !headers.purpose
+         && !headers.speculative

@@ -1,0 +1,7 @@
+--- a/src/trigger_button_rules.rs
++++ b/src/trigger_button_rules.rs
+@@ -272,3 +272,3 @@
+         && (activation.first.is_none()
+-            || crate::single_header(activation.first, activation.repeated, b"?1"))
++            || crate::single_header(activation.first, activation.repeated, b"?0"))
+ }

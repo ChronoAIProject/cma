@@ -1,0 +1,7 @@
+--- a/src/trigger_button_rules.rs
++++ b/src/trigger_button_rules.rs
+@@ -143,3 +143,3 @@
+     }
+-    matching
++    true
+ }

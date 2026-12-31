@@ -1,0 +1,7 @@
+--- a/src/trigger_button_rules.rs
++++ b/src/trigger_button_rules.rs
+@@ -224,3 +224,3 @@
+     match (english, open) {
+-        (true, true) => Some(("en", "Open in CMA")),
++        (true, true) => Some(("en", "Try with CMA")),
+         (true, false) => Some(("en", "Try with CMA")),

@@ -1203,3 +1203,5 @@ pub fn check_command_inputs(credential: u8, service: u16) {
 }
 
 }
+
+mod trigger_button_client;
