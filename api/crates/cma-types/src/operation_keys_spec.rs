@@ -24,6 +24,23 @@ pub closed spec fn tree_identity(tree: &DeterministicKeyTree) -> (Seq<char>, Seq
     (tree.resource_id@, tree.op_id@, tree.op_fence)
 }
 
+pub open spec fn allocation_name_text(input: &str, result: &String) -> bool {
+    result@ == "sbx-"@ + input@
+}
+
+pub open spec fn operation_digit(value: int) -> char {
+    (if value < 10 { 48 + value } else { 87 + value }) as char
+}
+
+pub open spec fn operation_digest_text_rule(bytes: Seq<u8>, text: Seq<char>) -> bool {
+    &&& text.len() == 2 * bytes.len()
+    &&& forall |i: int| 0 <= i < bytes.len() ==> {
+        let byte = #[trigger] bytes[i] as int;
+        text[2 * i] == operation_digit(byte / 16)
+            && text[2 * i + 1] == operation_digit(byte % 16)
+    }
+}
+
 pub open spec fn deterministic_key_tree_identity(
     resource: String, operation: String, fence: u64, result: &DeterministicKeyTree,
 ) -> bool {
