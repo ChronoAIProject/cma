@@ -12,7 +12,7 @@ use super::super::{
     prepared_paths::prepared_worktree_path,
 };
 
-// formal: core — Check the exact issued request before polling the provider future and the exact evidence before returning its receipt. | codex::prepared_adoption_policy::prepared_request_allowed | codex::prepared_adoption_policy::prepared_receipt_allowed
+// formal: core — Check the issued request before polling the provider future and validate the returned evidence. | provider future | prepared_request_allowed gates polling and the receipt rule gates return. | codex::prepared_adoption_policy::prepared_receipt_allowed
 pub async fn checked_prepared_adoption<E: From<WireValueError>>(
     request: &v4::PrepareAgentResourcesRequest,
     effect: impl std::future::Future<Output = Result<v4::PrepareAgentResourcesResponse, E>>,
