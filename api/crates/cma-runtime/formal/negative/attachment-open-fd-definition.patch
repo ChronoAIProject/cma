@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/rules_spec.rs
++++ b/src/agent_attachment/rules_spec.rs
+@@ -87,1 +87,1 @@
+-    &&& (descriptor is None) <==> raw == -1
++    &&& raw == -1 ==> (descriptor is None)

@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/rules.rs
++++ b/src/agent_attachment/rules.rs
+@@ -115,1 +115,1 @@
+-        Err((code, _)) if code == Some(occupied) || code == Some(nonempty) => {
++        Err((code, _)) if code == Some(occupied) => {

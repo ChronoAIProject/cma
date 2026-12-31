@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/rules.rs
++++ b/src/agent_attachment/rules.rs
+@@ -164,1 +164,1 @@
+-    let flags = requested | no_follow | close_on_exec;
++    let flags = requested | close_on_exec;

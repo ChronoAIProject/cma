@@ -9,9 +9,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub(crate) use cma_runtime::attachment_rules::STAGING_PROBES;
 use cma_runtime::attachment_rules::{
-    attachment_chunk, attachment_cleanup, attachment_digest_matches, attachment_fs_success,
-    attachment_length_matches, attachment_mount_point, attachment_regular,
-    attachment_size_complete, attachment_staging_range, attachment_staging_suffix, AttachmentChunk,
+    attachment_chunk, attachment_cleanup, attachment_digest_matches, attachment_existing_directory,
+    attachment_fs_success, attachment_length_matches, attachment_mount_point, attachment_open_descriptor,
+    attachment_open_flags, attachment_publication, attachment_regular, attachment_size_complete,
+    attachment_stage_attempt, attachment_staging_range, attachment_staging_suffix, AttachmentChunk,
+    AttachmentDirectory, AttachmentPublication, AttachmentStagingAttempt,
     ATTACHMENT_RECORD as RECORD,
 };
 use cma_runtime::enforcement::exact_bytes;
@@ -27,7 +29,6 @@ pub(crate) fn supported(config: &RuntimeConfig) -> bool {
         && std::fs::read_to_string("/proc/self/mountinfo").is_ok_and(|text| mounted_home(&text))
 }
 
-// formal: blocked — Read the fifth field from each mountinfo line and find the exact Home mount point. | str iterator | Evaluate attachment_mount_point against each available field. | attachment_rules::attachment_mount_point_contract
 fn mounted_home(mounts: &str) -> bool {
     mounts
         .lines()
@@ -53,19 +54,22 @@ pub(crate) fn publish(
     write_new(&stage.directory, &request.name, content)?;
     write_new(&stage.directory, RECORD, &identity)?;
     stage.directory.sync_all().map_err(io_error)?;
-    match publish_directory(&agent, &stage.name, &request.attachment_id) {
-        Ok(()) => {
+    let published = publish_directory(&agent, &stage.name, &request.attachment_id)
+        .map_err(|error| (error.raw_os_error(), error));
+    // renameat2(2) and renameatx_np(2) report occupied destinations without replacing them.
+    match attachment_publication(published, libc::EEXIST, libc::ENOTEMPTY) {
+        AttachmentPublication::SyncAndRead => {
             agent.sync_all().map_err(io_error)?;
             // Verify the named, complete result, including an exact replay after
             // another process published first. No temporary path is returned.
             existing(&agent, request, &identity)?
                 .ok_or_else(|| rejected("attachment publication disappeared"))
         }
-        Err(error) if matches!(error.raw_os_error(), Some(libc::EEXIST | libc::ENOTEMPTY)) => {
+        AttachmentPublication::ReadConcurrent => {
             existing(&agent, request, &identity)?
                 .ok_or_else(|| rejected("attachment publication conflicts"))
         }
-        Err(error) => Err(io_error(error)),
+        AttachmentPublication::Refuse(error) => Err(io_error(error)),
     }
 }
 
@@ -77,21 +81,23 @@ fn manifest(request: &AgentAttachmentRequest) -> Result<Vec<u8>> {
     })).map_err(io_error)
 }
 
-// formal: blocked — Read the original manifest and payload through the retained directory descriptor. | Filesystem and digest library | Check observed lengths, original manifest bytes, read amounts and the recomputed payload digest with their proved rules. | attachment_rules::attachment_chunk_contract
+// formal: core — Apply the checked replay directory disposition and verify the observed manifest, lengths and digest. | attachment_rules::attachment_existing_directory
 fn existing(
     parent: &File,
     request: &AgentAttachmentRequest,
     identity: &[u8],
 ) -> Result<Option<AgentAttachmentReceipt>> {
-    let directory = match open_at(
+    let observed = open_at(
         parent,
         &request.attachment_id,
         libc::O_RDONLY | libc::O_DIRECTORY,
         0,
-    ) {
-        Ok(directory) => directory,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(_) => return Err(rejected("attachment identity is not a real directory")),
+    )
+    .map_err(|error| error.kind() as u32);
+    let directory = match attachment_existing_directory(observed, std::io::ErrorKind::NotFound as u32) {
+        AttachmentDirectory::Open(directory) => directory,
+        AttachmentDirectory::Absent => return Ok(None),
+        AttachmentDirectory::Refuse => return Err(rejected("attachment identity is not a real directory")),
     };
     let record = regular(&directory, RECORD)?;
     if !attachment_length_matches(
@@ -162,6 +168,7 @@ fn child(parent: &File, name: &str, create: bool) -> Result<File> {
         .map_err(|_| rejected("attachment directory is missing or linked"))
 }
 
+// formal: core — Apply checked descriptor-relative open flags and the native descriptor result. | attachment_rules::attachment_open_flags
 pub(crate) fn open_at(
     parent: &File,
     name: &str,
@@ -169,24 +176,27 @@ pub(crate) fn open_at(
     mode: libc::mode_t,
 ) -> std::io::Result<File> {
     let name = CString::new(name).map_err(std::io::Error::other)?;
+    // openat(2) uses the native no-follow and close-on-exec flag values.
+    let flags = attachment_open_flags(flags, libc::O_NOFOLLOW, libc::O_CLOEXEC);
     // SAFETY: all paths are one validated component beneath an owned descriptor.
     let fd = unsafe {
         libc::openat(
             parent.as_raw_fd(),
             name.as_ptr(),
-            flags | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            flags,
             libc::c_uint::from(mode),
         )
     };
-    if fd == -1 {
-        Err(std::io::Error::last_os_error())
-    } else {
-        // SAFETY: openat returned a new owned descriptor, transferred exactly once.
-        Ok(unsafe { File::from_raw_fd(fd) })
+    match attachment_open_descriptor(fd) {
+        None => Err(std::io::Error::last_os_error()),
+        Some(fd) => {
+            // SAFETY: openat returned a new owned descriptor, transferred exactly once.
+            Ok(unsafe { File::from_raw_fd(fd) })
+        }
     }
 }
 
-// formal: blocked — Open the retained component and qualify its type and observed hard-link count. | std::fs::Metadata | Send the kernel file-type tag and link count to attachment_regular. | attachment_rules::attachment_regular_contract
+// formal: core — Check the observed file kind and link count before returning the open descriptor. | attachment_rules::attachment_regular
 fn regular(parent: &File, name: &str) -> Result<File> {
     let file =
         open_at(parent, name, libc::O_RDONLY | libc::O_NONBLOCK, 0).map_err(|_| conflict())?;
@@ -209,7 +219,7 @@ fn write_new(parent: &File, name: &str, content: &[u8]) -> Result<()> {
     file.sync_all().map_err(io_error)
 }
 
-// formal: blocked — Execute the exclusive rename and interpret its raw status through attachment_fs_success. | libc rename | attachment_fs_status_contract observes the native status rule. | attachment_rules::attachment_fs_status_contract
+// formal: core — Apply the exclusive rename result and return its native error when refused. | attachment_rules::attachment_fs_success
 pub(crate) fn publish_directory(parent: &File, from: &str, to: &str) -> std::io::Result<()> {
     let from = CString::new(from).map_err(std::io::Error::other)?;
     let to = CString::new(to).map_err(std::io::Error::other)?;
@@ -253,11 +263,13 @@ impl Stage {
     fn for_transfer(parent: &File, request: &AgentAttachmentRequest) -> Result<Self> {
         let prefix = format!(".upload-{}-{}", request.boot_id, request.attachment_id);
         for name in staging_names(prefix) {
-            match Self::create(parent, name, &request.name) {
-                Ok(stage) => return Ok(stage),
+            let observed = Self::create(parent, name, &request.name)
+                .map_err(|error| (error.kind() as u32, error));
+            match attachment_stage_attempt(observed, std::io::ErrorKind::AlreadyExists as u32) {
+                AttachmentStagingAttempt::Use(stage) => return Ok(stage),
                 // A live transfer or an unidentified leftover keeps its inode.
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(io_error(error)),
+                AttachmentStagingAttempt::Continue => continue,
+                AttachmentStagingAttempt::Refuse(error) => return Err(io_error(error)),
             }
         }
         Err(staging_exhausted())
@@ -289,7 +301,7 @@ impl Stage {
 
 static NEXT_STAGING_RANGE: AtomicUsize = AtomicUsize::new(STAGING_PROBES);
 
-// formal: blocked — Reserve a continuation with the atomic update and render just the two original ranges. | atomic update and decimal formatting | attachment_staging_range checks and advances the original range; attachment_staging_suffix binds the rendered suffix. | attachment_rules::attachment_staging_range_contract
+// formal: core — Apply the exact staging range to the atomic reservation and render the resulting names. | attachment_rules::attachment_staging_range
 pub(crate) fn staging_names(prefix: String) -> impl Iterator<Item = String> {
     // Most attempts find a name in the original range. A full range acquires
     // a fresh suffix interval, so unrelated callers cannot reset a retry.
@@ -331,7 +343,7 @@ pub(crate) fn staging_exhausted() -> RuntimeError {
     )
 }
 
-// formal: blocked — Render the unchanged prefix and its selected suffix. | std::fmt | attachment_staging_suffix selects the optional decimal suffix. | attachment_rules::attachment_staging_suffix_contract
+// formal: core — Render the prefix and the selected optional decimal suffix. | attachment_rules::attachment_staging_suffix
 pub(crate) fn staging_name(prefix: &str, attempt: usize) -> String {
     match attachment_staging_suffix(attempt) {
         None => prefix.to_owned(),
@@ -339,7 +351,7 @@ pub(crate) fn staging_name(prefix: &str, attempt: usize) -> String {
     }
 }
 impl Drop for Stage {
-    // formal: blocked — Remove the exact staging entries selected by attachment_cleanup after opening their retained directory. | libc unlinkat | Verify the named inode before unlinking the two ordered children and finally the staging directory. | attachment_rules::attachment_cleanup_contract
+    // formal: core — Apply the selected cleanup to the named staging inode and its ordered children. | attachment_rules::attachment_cleanup
     fn drop(&mut self) {
         // Published staging names are gone. Never remove through the destination
         // descriptor: it now contains the owner's committed upload.

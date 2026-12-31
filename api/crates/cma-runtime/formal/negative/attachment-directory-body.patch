@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/rules.rs
++++ b/src/agent_attachment/rules.rs
+@@ -137,1 +137,1 @@
+-        Err(kind) if kind == missing => AttachmentDirectory::Absent,
++        Err(kind) if kind == missing => AttachmentDirectory::Refuse,

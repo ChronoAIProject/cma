@@ -88,4 +88,53 @@ pub fn check_attachment_fs_status(status: i64) {
     assert(committed ==> status == 0);
 }
 
+
+pub fn check_attachment_publication(observed: Result<(), (Option<i32>, u64)>) {
+    let installed = attachment_publication::<u64>(Ok(()), 17, 39);
+    let concurrent = attachment_publication(Err((Some(39), 5u64)), 17, 39);
+    let missing_errno = attachment_publication(Err((None, 7u64)), 17, 39);
+    assert(installed is SyncAndRead && concurrent is ReadConcurrent && (missing_errno matches AttachmentPublication::Refuse(error) && error == 7)); // checks attachment_publication_rule as attachment-publication with attachment_rules_client::check_attachment_publication in attachment_rules::attachment_publication_contract
+    let plan = attachment_publication(observed, 17, 39);
+    assert(plan matches AttachmentPublication::Refuse(error) ==> observed matches Err((_, original)) && error == original);
+}
+
+pub fn check_attachment_directory(observed: Result<u64, u32>) {
+    let opened = attachment_existing_directory(Ok(17u64), 2);
+    let absent = attachment_existing_directory::<u64>(Err(2), 2);
+    let rejected = attachment_existing_directory::<u64>(Err(3), 2);
+    assert((opened matches AttachmentDirectory::Open(value) && value == 17) && absent is Absent && rejected is Refuse); // checks attachment_directory_rule as attachment-directory with attachment_rules_client::check_attachment_directory in attachment_rules::attachment_directory_contract
+    let plan = attachment_existing_directory(observed, 2);
+    assert(plan matches AttachmentDirectory::Open(directory) ==> observed matches Ok(file) && file == directory);
+}
+
+pub fn check_attachment_stage_attempt(observed: Result<u64, (u32, u64)>) {
+    let fresh = attachment_stage_attempt::<u64, u64>(Ok(17), 2);
+    let occupied = attachment_stage_attempt::<u64, u64>(Err((2, 7)), 2);
+    let failed = attachment_stage_attempt::<u64, u64>(Err((3, 7)), 2);
+    assert((fresh matches AttachmentStagingAttempt::Use(value) && value == 17) && occupied is Continue && (failed matches AttachmentStagingAttempt::Refuse(error) && error == 7)); // checks attachment_stage_attempt_rule as attachment-attempt with attachment_rules_client::check_attachment_stage_attempt in attachment_rules::attachment_stage_attempt_contract
+    let plan = attachment_stage_attempt(observed, 2);
+    assert(plan is Continue ==> (observed matches Err((kind, _)) && kind == 2));
+}
+
+pub fn check_attachment_open_flags(requested: i32, no_follow: i32, close_on_exec: i32) {
+    let complete = attachment_open_flags(1, 2, 4);
+    let shared = attachment_open_flags(2, 2, 4);
+    proof { assert(1i32 | (2i32 | 4i32) == 7 && 2i32 | (2i32 | 4i32) == 6) by (bit_vector); }
+    assert(complete == 7 && shared == 6); // checks attachment_open_flags_rule as attachment-open-flags with attachment_rules_client::check_attachment_open_flags in attachment_rules::attachment_open_flags_contract
+    let actual = attachment_open_flags(requested, no_follow, close_on_exec);
+    proof {
+        assert((requested | (no_follow | close_on_exec)) & no_follow == no_follow) by (bit_vector);
+    }
+    assert(actual & no_follow == no_follow);
+}
+
+pub fn check_attachment_open_descriptor(raw: i32) {
+    let failed = attachment_open_descriptor(-1);
+    let standard_input = attachment_open_descriptor(0);
+    let ready = attachment_open_descriptor(19);
+    assert(failed is None && standard_input == Some(0) && ready == Some(19)); // checks attachment_open_descriptor_rule as attachment-open-fd with attachment_rules_client::check_attachment_open_descriptor in attachment_rules::attachment_open_descriptor_contract
+    let selected = attachment_open_descriptor(raw);
+    assert(selected matches Some(fd) ==> fd == raw && fd != -1);
+}
+
 }

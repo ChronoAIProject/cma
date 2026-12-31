@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/rules.rs
++++ b/src/agent_attachment/rules.rs
+@@ -157,1 +157,1 @@
+-        Err((kind, _)) if kind == occupied => AttachmentStagingAttempt::Continue,
++        Err((kind, error)) if kind == occupied => AttachmentStagingAttempt::Refuse(error),

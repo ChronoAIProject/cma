@@ -48,3 +48,44 @@ pub open spec fn attachment_fs_status_rule(status: i64, committed: bool) -> bool
 }
 
 }
+
+verus! {
+
+pub open spec fn attachment_publication_rule<E>(
+    observed: Result<(), (Option<i32>, E)>,
+    occupied: i32,
+    nonempty: i32,
+    step: AttachmentPublication<E>,
+) -> bool {
+    &&& (step is SyncAndRead) <==> (observed is Ok)
+    &&& (step is ReadConcurrent) <==> (observed matches Err((code, _)) && (code == Some(occupied) || code == Some(nonempty)))
+    &&& step matches AttachmentPublication::Refuse(error) ==> (observed matches Err((_, original)) && error == original)
+}
+
+pub open spec fn attachment_directory_rule<T>(
+    observed: Result<T, u32>, missing: u32, step: AttachmentDirectory<T>,
+) -> bool {
+    &&& (step is Refuse) <==> (observed matches Err(kind) && kind != missing)
+    &&& (step is Absent) <==> (observed matches Err(kind) && kind == missing)
+    &&& step matches AttachmentDirectory::Open(directory) ==> (observed matches Ok(original) && directory == original)
+}
+
+pub open spec fn attachment_stage_attempt_rule<T, E>(
+    observed: Result<T, (u32, E)>, occupied: u32, step: AttachmentStagingAttempt<T, E>,
+) -> bool {
+    &&& (step is Use) <==> (observed is Ok)
+    &&& (step is Continue) <==> (observed matches Err((kind, _)) && kind == occupied)
+    &&& step matches AttachmentStagingAttempt::Use(stage) ==> (observed matches Ok(original) && stage == original)
+    &&& step matches AttachmentStagingAttempt::Refuse(error) ==> (observed matches Err((_, original)) && error == original)
+}
+
+pub open spec fn attachment_open_flags_rule(requested: i32, no_follow: i32, close_on_exec: i32, flags: i32) -> bool {
+    flags == requested | (no_follow | close_on_exec)
+}
+
+pub open spec fn attachment_open_descriptor_rule(raw: i32, descriptor: Option<i32>) -> bool {
+    &&& (descriptor is None) <==> raw == -1
+    &&& descriptor matches Some(fd) ==> fd == raw
+}
+
+}

@@ -82,3 +82,38 @@ fn attachment_fs_status_contract() {
     assert!(!attachment_fs_success(-1));
     assert!(!attachment_fs_success(1));
 }
+
+#[test]
+fn attachment_publication_contract() {
+    assert_eq!(attachment_publication::<u64>(Ok(()), 17, 39), AttachmentPublication::SyncAndRead);
+    assert_eq!(attachment_publication(Err((Some(17), 5)), 17, 39), AttachmentPublication::ReadConcurrent);
+    assert_eq!(attachment_publication(Err((Some(39), 5)), 17, 39), AttachmentPublication::ReadConcurrent);
+    assert_eq!(attachment_publication(Err((None, 5)), 17, 39), AttachmentPublication::Refuse(5));
+}
+
+#[test]
+fn attachment_directory_contract() {
+    assert_eq!(attachment_existing_directory(Ok(17), 2), AttachmentDirectory::Open(17));
+    assert_eq!(attachment_existing_directory::<u64>(Err(2), 2), AttachmentDirectory::Absent);
+    assert_eq!(attachment_existing_directory::<u64>(Err(3), 2), AttachmentDirectory::Refuse);
+}
+
+#[test]
+fn attachment_stage_attempt_contract() {
+    assert_eq!(attachment_stage_attempt::<u64, u64>(Ok(17), 2), AttachmentStagingAttempt::Use(17));
+    assert_eq!(attachment_stage_attempt::<u64, u64>(Err((2, 7)), 2), AttachmentStagingAttempt::Continue);
+    assert_eq!(attachment_stage_attempt::<u64, u64>(Err((3, 7)), 2), AttachmentStagingAttempt::Refuse(7));
+}
+
+#[test]
+fn attachment_open_flags_contract() {
+    assert_eq!(attachment_open_flags(0b001, 0b010, 0b100), 0b111);
+    assert_eq!(attachment_open_flags(0b010, 0b010, 0b100), 0b110);
+}
+
+#[test]
+fn attachment_open_descriptor_contract() {
+    assert_eq!(attachment_open_descriptor(-1), None);
+    assert_eq!(attachment_open_descriptor(0), Some(0));
+    assert_eq!(attachment_open_descriptor(19), Some(19));
+}
