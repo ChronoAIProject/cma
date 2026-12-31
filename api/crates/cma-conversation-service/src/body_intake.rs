@@ -42,9 +42,9 @@ pub fn retained_charge(reserved: usize, observed: usize) -> Option<usize> {
 pub struct VerifiedBodyBudget(Arc<OwnedSemaphorePermit>);
 
 impl VerifiedBodyBudget {
-    // formal: no decision — Share the audited reservation with the forwarded request.
-    pub fn new(permit: OwnedSemaphorePermit) -> Self {
-        Self(Arc::new(permit))
+    // formal: no decision — Retain the supplied shared reservation in the request extension.
+    pub fn new(permit: Arc<OwnedSemaphorePermit>) -> Self {
+        Self(permit)
     }
 }
 

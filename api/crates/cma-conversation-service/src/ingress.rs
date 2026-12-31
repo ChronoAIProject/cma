@@ -114,7 +114,7 @@ pub async fn classify_audit_hop<'a>(
     if preserve_body_budget(signed, mixed, observation) {
         parts
             .extensions
-            .insert(body_intake::VerifiedBodyBudget::new(buffered));
+            .insert(body_intake::VerifiedBodyBudget::new(Arc::new(buffered)));
     }
     Ok((Request::from_parts(parts, Body::from(bytes)), signed))
 }

@@ -45,7 +45,7 @@ async fn audited_bytes_are_charged_once_and_bound_the_second_collection() {
         let signed = pool.clone().try_acquire_many_owned(2).unwrap();
         request
             .extensions_mut()
-            .insert(VerifiedBodyBudget::new(signed));
+            .insert(VerifiedBodyBudget::new(Arc::new(signed)));
         let permit = take(&pool, &mut request, REQUEST_BODY_LIMIT_BYTES).unwrap();
         assert_eq!(permit.num_permits(), 2);
         assert_eq!(collect(request.into_body(), permit).await.is_ok(), valid);
@@ -126,7 +126,8 @@ async fn stalled_or_cancelled_intake_releases_the_whole_reservation() {
 #[tokio::test]
 async fn a_shared_audit_charge_is_never_reused_by_another_request() {
     let pool = Arc::new(Semaphore::new(4));
-    let charge = VerifiedBodyBudget::new(pool.clone().try_acquire_many_owned(3).unwrap());
+    let charge =
+        VerifiedBodyBudget::new(Arc::new(pool.clone().try_acquire_many_owned(3).unwrap()));
     let mut request = axum::extract::Request::new(Body::from("ab"));
     request.extensions_mut().insert(charge.clone());
     assert!(take(&pool, &mut request, 3).is_err());
@@ -143,7 +144,9 @@ async fn an_oversized_audit_charge_is_released_before_reserving_again() {
     let pool = Arc::new(Semaphore::new(4));
     let mut request = axum::extract::Request::new(Body::from("abc"));
     let held = pool.clone().try_acquire_many_owned(4).unwrap();
-    request.extensions_mut().insert(VerifiedBodyBudget::new(held));
+    request
+        .extensions_mut()
+        .insert(VerifiedBodyBudget::new(Arc::new(held)));
     let permit = take(&pool, &mut request, 2).unwrap();
     assert_eq!(permit.num_permits(), 2);
     assert_eq!(pool.available_permits(), 2);
