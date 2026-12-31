@@ -17,52 +17,50 @@ use rules::{
     CapacityPublication, CapacityReceipt, CapacitySkill, CapacityStage,
 };
 
-/// What the publication's own evidence allows.
-struct Allowed {
-    reserve: AppendCapacity,
-    failure: bool,
-    stop: bool,
+// Layer 2 declares these enums, so the verifier cannot see them. Each function below renames
+// their variants one by one and decides nothing else.
+impl From<AgentEffect> for CapacityEffect {
+    // formal: blocked — Give each stored effect its rule value. | Layer 2 effect | The verifier does not see the value; the test names every one. | agent_worker_capacity::every_layer_2_value_keeps_its_name
+    fn from(value: AgentEffect) -> Self {
+        match value {
+            AgentEffect::AddWorktree => Self::AddWorktree,
+            AgentEffect::MaterializeHome => Self::MaterializeHome,
+            AgentEffect::OpenConversation => Self::OpenConversation,
+            AgentEffect::CloseProcess => Self::CloseProcess,
+            AgentEffect::RemoveHome => Self::RemoveHome,
+            AgentEffect::RemoveWorktree => Self::RemoveWorktree,
+        }
+    }
 }
 
-// formal: core — Answer the three reserve questions from one copy of the stored Agent and the proposed mutation. | Layer 2 Agent, mutation and log types | Copy each receipt, debt and log entry in order under its own name, derive the Open key of the stored operation, and name the exact capacity failure class. | agent_worker_capacity::rules::publication_reserve
-fn allowed<'a>(
-    current: &'a Agent,
-    mutation: &'a AgentWorkMutation,
-    operation: Option<MajorOpKind>,
-) -> Allowed {
-    let next = &mutation.agent;
-    let effect = |effect: AgentEffect| match effect {
-        AgentEffect::AddWorktree => CapacityEffect::AddWorktree,
-        AgentEffect::MaterializeHome => CapacityEffect::MaterializeHome,
-        AgentEffect::OpenConversation => CapacityEffect::OpenConversation,
-        AgentEffect::CloseProcess => CapacityEffect::CloseProcess,
-        AgentEffect::RemoveHome => CapacityEffect::RemoveHome,
-        AgentEffect::RemoveWorktree => CapacityEffect::RemoveWorktree,
-    };
-    let receipt = |receipt: &'a AgentWorkReceipt| CapacityReceipt {
-        effect: effect(receipt.effect),
-        operation: &receipt.operation_id,
-        request: &receipt.request_sha256,
-        completed_at: &receipt.completed_at,
-    };
-    let failure = |failure: &'a TypedFailure| CapacityFailure {
-        class: &failure.class,
-        detail: &failure.detail,
-    };
-    let stage = |stage: AgentPreparationStage| match stage {
-        AgentPreparationStage::WaitForWorkspace => CapacityStage::WaitForWorkspace,
-        AgentPreparationStage::AddWorktree => CapacityStage::AddWorktree,
-        AgentPreparationStage::MaterializeHome => CapacityStage::MaterializeHome,
-        AgentPreparationStage::InstallSkill => CapacityStage::InstallSkill,
-        AgentPreparationStage::OpenConversation => CapacityStage::OpenConversation,
-        AgentPreparationStage::PublishReady => CapacityStage::PublishReady,
-    };
-    let skill = |status: AgentSkillInstallStatus| match status {
-        AgentSkillInstallStatus::Pending => CapacitySkill::Pending,
-        AgentSkillInstallStatus::Installed => CapacitySkill::Installed,
-        AgentSkillInstallStatus::Failed => CapacitySkill::Failed,
-    };
-    let delivery = |state: FirstMessageDelivery| match state {
+impl From<AgentPreparationStage> for CapacityStage {
+    // formal: blocked — Give each preparation step its rule value. | Layer 2 preparation step | The verifier does not see the value; the test names every one. | agent_worker_capacity::every_layer_2_value_keeps_its_name
+    fn from(value: AgentPreparationStage) -> Self {
+        match value {
+            AgentPreparationStage::WaitForWorkspace => Self::WaitForWorkspace,
+            AgentPreparationStage::AddWorktree => Self::AddWorktree,
+            AgentPreparationStage::MaterializeHome => Self::MaterializeHome,
+            AgentPreparationStage::InstallSkill => Self::InstallSkill,
+            AgentPreparationStage::OpenConversation => Self::OpenConversation,
+            AgentPreparationStage::PublishReady => Self::PublishReady,
+        }
+    }
+}
+
+impl From<AgentSkillInstallStatus> for CapacitySkill {
+    // formal: blocked — Give each skill installation status its rule value. | Layer 2 skill status | The verifier does not see the value; the test names every one. | agent_worker_capacity::every_layer_2_value_keeps_its_name
+    fn from(value: AgentSkillInstallStatus) -> Self {
+        match value {
+            AgentSkillInstallStatus::Pending => Self::Pending,
+            AgentSkillInstallStatus::Installed => Self::Installed,
+            AgentSkillInstallStatus::Failed => Self::Failed,
+        }
+    }
+}
+
+// formal: blocked — Give each delivery state of a first message its Sandbox Domain value. | Layer 2 delivery state | The verifier does not see the value; the test names every one. | agent_worker_capacity::every_layer_2_value_keeps_its_name
+pub fn first_delivery(state: FirstMessageDelivery) -> Delivery {
+    match state {
         FirstMessageDelivery::Queued => Delivery::Queued,
         FirstMessageDelivery::DispatchFenced => Delivery::DispatchFenced,
         FirstMessageDelivery::WriteConfirmed => Delivery::WriteConfirmed,
@@ -70,41 +68,80 @@ fn allowed<'a>(
         FirstMessageDelivery::Completed => Delivery::Completed,
         FirstMessageDelivery::Failed => Delivery::Failed,
         FirstMessageDelivery::RecoveryRequired => Delivery::RecoveryRequired,
-    };
-    let log = |kind: &'a AgentLogKind| match kind {
-        AgentLogKind::InitialPreparationFailed {
-            stage: reached,
-            failure: reported,
-        } => CapacityLog::PreparationFailed {
-            stage: stage(*reached),
-            failure: failure(reported),
-        },
-        AgentLogKind::LifecycleCapacityExhausted { failure: reported } => {
-            CapacityLog::CapacityExhausted {
-                failure: failure(reported),
-            }
+    }
+}
+
+impl<'a> From<&'a TypedFailure> for CapacityFailure<'a> {
+    // formal: blocked — Borrow the class and the detail of a failure. | Layer 2 failure | Both texts are borrowed unchanged. | agent_worker_capacity::each_read_entry_keeps_its_evidence
+    fn from(failure: &'a TypedFailure) -> Self {
+        Self {
+            class: &failure.class,
+            detail: &failure.detail,
         }
-        AgentLogKind::TurnInterrupted { .. } => CapacityLog::TurnInterrupted,
-        AgentLogKind::FirstMessageChanged { state, .. } => CapacityLog::FirstMessageChanged {
-            state: delivery(*state),
-        },
-        AgentLogKind::Stopped { reason } => CapacityLog::Stopped { reason },
-        AgentLogKind::Deleted => CapacityLog::Deleted,
-        _ => CapacityLog::Other,
-    };
-    let event = match mutation.sandbox_event.as_ref() {
-        None => CapacityEvent::Absent,
-        Some(SandboxEventKind::AgentStatusChanged { agent_id, from, to }) => {
-            CapacityEvent::StatusChanged {
+    }
+}
+
+impl<'a> From<&'a AgentLogKind> for CapacityLog<'a> {
+    // formal: blocked — Borrow the evidence of the six terminal log entries; every other entry has none. | Layer 2 log entry | The verifier does not see the entry; the test names the evidence of every entry. | agent_worker_capacity::each_read_entry_keeps_its_evidence
+    fn from(entry: &'a AgentLogKind) -> Self {
+        match entry {
+            AgentLogKind::InitialPreparationFailed { stage, failure } => Self::PreparationFailed {
+                stage: (*stage).into(),
+                failure: failure.into(),
+            },
+            AgentLogKind::LifecycleCapacityExhausted { failure } => Self::CapacityExhausted {
+                failure: failure.into(),
+            },
+            AgentLogKind::TurnInterrupted { .. } => Self::TurnInterrupted,
+            AgentLogKind::FirstMessageChanged { state, .. } => Self::FirstMessageChanged {
+                state: first_delivery(*state),
+            },
+            AgentLogKind::Stopped { reason } => Self::Stopped { reason },
+            AgentLogKind::Deleted => Self::Deleted,
+            _ => Self::Other,
+        }
+    }
+}
+
+impl<'a> From<Option<&'a SandboxEventKind>> for CapacityEvent<'a> {
+    // formal: blocked — Borrow the Agent and the two states that an event names; every other event has none. | Layer 2 Sandbox event | The verifier does not see the event; the test names every event. | agent_worker_capacity::each_read_entry_keeps_its_evidence
+    fn from(event: Option<&'a SandboxEventKind>) -> Self {
+        match event {
+            None => Self::Absent,
+            Some(SandboxEventKind::AgentStatusChanged { agent_id, from, to }) => {
+                Self::StatusChanged {
+                    agent: agent_id.as_str(),
+                    from: *from,
+                    to: *to,
+                }
+            }
+            Some(SandboxEventKind::AgentDeleted { agent_id }) => Self::Deleted {
                 agent: agent_id.as_str(),
-                from: *from,
-                to: *to,
-            }
+            },
+            Some(_) => Self::Other,
         }
-        Some(SandboxEventKind::AgentDeleted { agent_id }) => CapacityEvent::Deleted {
-            agent: agent_id.as_str(),
-        },
-        Some(_) => CapacityEvent::Other,
+    }
+}
+
+/// What the publication's own evidence allows.
+struct Allowed {
+    reserve: AppendCapacity,
+    failure: bool,
+    stop: bool,
+}
+
+// formal: core — Answer the three reserve questions from one copy of the stored Agent and the proposed mutation. | Layer 2 Agent, mutation and log types | Copy each receipt, debt and log entry in order, derive the Open key of the stored operation, and name the exact capacity failure class. | agent_worker_capacity::rules::publication_reserve
+fn allowed<'a>(
+    current: &'a Agent,
+    mutation: &'a AgentWorkMutation,
+    operation: Option<MajorOpKind>,
+) -> Allowed {
+    let next = &mutation.agent;
+    let receipt = |receipt: &'a AgentWorkReceipt| CapacityReceipt {
+        effect: receipt.effect.into(),
+        operation: &receipt.operation_id,
+        request: &receipt.request_sha256,
+        completed_at: &receipt.completed_at,
     };
     let receipts: Vec<_> = current.work.receipts.iter().map(receipt).collect();
     let next_receipts: Vec<_> = next.work.receipts.iter().map(receipt).collect();
@@ -113,12 +150,12 @@ fn allowed<'a>(
         .cleanup_debt
         .iter()
         .map(|debt| CapacityDebt {
-            effect: effect(debt.effect),
+            effect: debt.effect.into(),
             operation: &debt.operation_id,
             request: debt.request_sha256.as_bytes(),
         })
         .collect();
-    let logs: Vec<_> = mutation.agent_logs.iter().map(log).collect();
+    let logs: Vec<_> = mutation.agent_logs.iter().map(Into::into).collect();
     let open_operation = current.operation_lease().map(|lease| {
         lease
             .effect_keys(current.id.as_str())
@@ -153,10 +190,10 @@ fn allowed<'a>(
         next_lease: next.operation_lease(),
         next_requested_stop: next.requested_stop_reason.as_ref().map(|r| r.as_str()),
         next_receipts: &next_receipts,
-        next_failure: next.failure.as_ref().map(failure),
+        next_failure: next.failure.as_ref().map(Into::into),
         next_debts: next.work.cleanup_debt.len(),
         next_cleanup_deferred: next.work.cleanup_not_before.is_some(),
-        next_last_skill: next.work.live_skills.last().map(|last| skill(last.status)),
+        next_last_skill: next.work.live_skills.last().map(|last| last.status.into()),
         next_work_leased: next.work.lease.is_some(),
         updated_at: &next.updated_at,
         stop_reason: next.stop_reason.as_ref().map(|reason| reason.as_str()),
@@ -166,7 +203,7 @@ fn allowed<'a>(
         fence: mutation.fence,
         appended_at: &mutation.appended_at,
         logs: &logs,
-        event,
+        event: mutation.sandbox_event.as_ref().into(),
     };
     Allowed {
         reserve: publication_reserve(&publication, AGENT_LOG_CAPACITY_FAILURE),

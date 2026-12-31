@@ -1,5 +1,6 @@
 use cma_core_store::agent_capacity_recovery::carrier_key::recovery_carrier_key_rule;
 use cma_core_store::agent_capacity_recovery::discovery::rules::*;
+use cma_core_store::agent_capacity_recovery::observations::rules::Phase;
 use cma_core_store::agent_log_segments::writer_projection::rows::key_before;
 use vstd::prelude::*;
 
@@ -108,6 +109,12 @@ fn a_lookup_returns_only_its_agent() {
             && "superseded"@.len() == 10);
     }
     assert(exact && superseded && !foreign && !phase && !format); // checks recovery_agent_candidate_rule with recovery_discovery_client::a_lookup_returns_only_its_agent in recovery_discovery::a_candidate_names_its_own_request
+}
+
+fn each_stream_is_measured_under_its_own_phase() {
+    let admitted = query_phase(Stream::Admitted);
+    let expired = query_phase(Stream::ExpiredLease);
+    assert(admitted == Phase::AdmittedQuery && expired == Phase::ExpiredQuery); // checks recovery_query_phase_rule with recovery_discovery_client::each_stream_is_measured_under_its_own_phase in recovery_discovery::each_query_is_measured_under_its_own_phase
 }
 
 }

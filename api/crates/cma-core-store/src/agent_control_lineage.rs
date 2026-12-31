@@ -136,7 +136,7 @@ pub fn settled_startup_authority(
     }
 }
 
-// formal: core — Refuse a control whose target is not this Agent. | Layer 2 Agent and control target | Borrow both lineages; each refusal has its fixed error. | agent_control_lineage::rules::target_refusal
+// formal: core — Refuse a control whose target is not this Agent. | Layer 2 Agent and control target | Borrow both lineages and return the error of the selected refusal. | agent_control_lineage::rules::target_refusal
 pub fn check_target(
     agent: &Agent,
     target: &AgentControlTarget,
@@ -145,12 +145,19 @@ pub fn check_target(
     let counters = (agent.revision, agent.work.next_fence);
     match target_refusal(&subject(agent), counters, &expected) {
         None => Ok(()),
-        Some(TargetRefusal::Identity) => {
-            Err(corrupt("agent storage identity does not match its key"))
+        Some(refusal) => Err(refusal.into()),
+    }
+}
+
+impl From<TargetRefusal> for AgentControlStoreError {
+    // formal: blocked — Give each refusal of a control target its fixed error. | Layer 2 control error | The verifier does not see the error; the test names all four. | control_lineage::a_control_is_refused_for_its_first_difference
+    fn from(refusal: TargetRefusal) -> Self {
+        match refusal {
+            TargetRefusal::Identity => corrupt("agent storage identity does not match its key"),
+            TargetRefusal::Owner => Self::NotFound,
+            TargetRefusal::Counters => corrupt("agent revision or work fence is invalid"),
+            TargetRefusal::Lineage => Self::Conflict,
         }
-        Some(TargetRefusal::Owner) => Err(AgentControlStoreError::NotFound),
-        Some(TargetRefusal::Counters) => Err(corrupt("agent revision or work fence is invalid")),
-        Some(TargetRefusal::Lineage) => Err(AgentControlStoreError::Conflict),
     }
 }
 

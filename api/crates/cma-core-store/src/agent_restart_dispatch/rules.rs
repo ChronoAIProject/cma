@@ -255,3 +255,13 @@ pub fn last_relay<D, R, F: FnOnce(D) -> R, G: FnOnce() -> R>(
         None => opened(),
     }
 }
+
+// Rule — A stored field counts only when it is there and is not null.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nullable_field_rule(stored, null, result)))]
+pub fn nullable_field<V>(stored: Option<V>, null: bool) -> Option<V> {
+    if null {
+        None
+    } else {
+        stored
+    }
+}

@@ -9,30 +9,10 @@ use mongodb::error::{Error, ErrorKind};
 
 pub mod rules;
 use rules::{
-    commit_cohort, driver_failure, preflight_cohort, DriverFailure, ReportedCommit,
-    ReportedDisposition,
+    commit_cohort, driver_failure, outcome_label, phase_label, preflight_cohort, stage_label,
+    DriverFailure, ReportedCommit, ReportedDisposition,
 };
-pub use rules::{Outcome, Stage};
-
-#[derive(Clone, Copy)]
-pub enum Phase {
-    Presence,
-    AdmittedQuery,
-    ExpiredQuery,
-    CandidateValidation,
-}
-
-impl Phase {
-    // formal: no decision — Return the fixed metric label of this phase.
-    fn label(&self) -> &'static str {
-        match self {
-            Self::Presence => "presence",
-            Self::AdmittedQuery => "admitted_query",
-            Self::ExpiredQuery => "expired_query",
-            Self::CandidateValidation => "candidate_validation",
-        }
-    }
-}
+pub use rules::{Outcome, Phase, Stage};
 
 pub struct Observation {
     phase: Phase,
@@ -95,7 +75,7 @@ impl Observation {
 impl Drop for Observation {
     // formal: blocked — Emit the counter and duration with the current labels. | metrics recorder and Rust monotonic clock | The recorder receives the two current labels and the elapsed seconds once. | recovery_observations::labels_follow_the_reported_result
     fn drop(&mut self) {
-        let phase = self.phase.label();
+        let phase = phase_label(self.phase);
         let outcome = self.outcome;
         let elapsed = self.started.elapsed();
         metrics::counter!("cma_capacity_recovery_discovery_total", "phase" => phase,
@@ -106,74 +86,63 @@ impl Drop for Observation {
     }
 }
 
-// formal: no decision — Return the fixed metric label of this stage.
-fn stage_label(stage: &Stage) -> &'static str {
-    match stage {
-        Stage::Scanned => "scanned",
-        Stage::Eligible => "eligible",
-        Stage::Admitted => "admitted",
-        Stage::Completed => "completed",
-        Stage::Skipped => "skipped",
-        Stage::Blocked => "blocked",
-    }
-}
-
-// formal: no decision — Return the fixed metric label of this outcome.
-fn outcome_label(outcome: &Outcome) -> &'static str {
-    match outcome {
-        Outcome::Observed => "observed",
-        Outcome::Committed => "committed",
-        Outcome::Replay => "replay",
-        Outcome::Refused => "refused",
-        Outcome::KnownAbort => "known_abort",
-        Outcome::Unknown => "unknown",
-    }
-}
-
 // formal: blocked — Emit one counter with the fixed labels of the supplied stage and outcome. | metrics recorder | The recorder receives both labels once. | recovery_observations::labels_follow_the_reported_result
 pub fn cohort(stage: Stage, outcome: Outcome) {
-    metrics::counter!("cma_capacity_recovery_cohort_total", "stage" => stage_label(&stage),
-        "outcome" => outcome_label(&outcome))
+    metrics::counter!("cma_capacity_recovery_cohort_total", "stage" => stage_label(stage),
+        "outcome" => outcome_label(outcome))
     .increment(1);
 }
 
-// formal: core — Count one scanned preflight and its selected cohort. | library type | Rename the disposition and emit the selected labels. | agent_capacity_recovery::observations::rules::preflight_cohort
+// The verifier does not see the disposition or the commit result. Each function below renames their
+// values one by one and decides nothing else.
+impl From<CapacityRecoveryDisposition> for ReportedDisposition {
+    // formal: blocked — Give each recovery disposition its reported value. | Sandbox Domain recovery disposition | The verifier does not see the value; the test names every one. | recovery_observations::every_result_is_reported_as_itself
+    fn from(disposition: CapacityRecoveryDisposition) -> Self {
+        use CapacityRecoveryDisposition as D;
+        match disposition {
+            D::EvidenceRequired => Self::EvidenceRequired,
+            D::ContinueOriginalWork => Self::ContinueOriginalWork,
+            D::ParentRecoveryRequired => Self::ParentRecoveryRequired,
+            D::ParentNotReady => Self::ParentNotReady,
+            D::CleanupOnly => Self::CleanupOnly,
+            D::TerminalPreserved => Self::TerminalPreserved,
+            D::LeaseActive => Self::LeaseActive,
+            D::NotCapacityFailure => Self::NotCapacityFailure,
+            D::LineageMismatch => Self::LineageMismatch,
+            D::InvalidState => Self::InvalidState,
+            D::NativeIdentityRequired => Self::NativeIdentityRequired,
+            D::HomeIdentityRequired => Self::HomeIdentityRequired,
+            D::OpenReceiptRequired => Self::OpenReceiptRequired,
+            D::EffectReconciliationRequired => Self::EffectReconciliationRequired,
+            D::FailureEvidenceMismatch => Self::FailureEvidenceMismatch,
+            D::SourceChanged => Self::SourceChanged,
+        }
+    }
+}
+
+impl<T> From<&Result<CommitOutcome<T>, RecoveryError>> for ReportedCommit {
+    // formal: blocked — Give each commit result its reported value; every error but a refused authority is a failure. | Layer 2 commit outcome and recovery error | The verifier does not see the result; the test names every one. | recovery_observations::every_result_is_reported_as_itself
+    fn from(result: &Result<CommitOutcome<T>, RecoveryError>) -> Self {
+        match result {
+            Ok(CommitOutcome::Recorded(_)) => Self::Recorded,
+            Ok(CommitOutcome::KnownAbort) => Self::KnownAbort,
+            Ok(CommitOutcome::Unknown) => Self::Unknown,
+            Err(RecoveryError::Unauthorized) => Self::Unauthorized,
+            Err(_) => Self::Failed,
+        }
+    }
+}
+
+// formal: core — Count one scanned preflight and its selected cohort. | library type | Pass the reported disposition and emit the selected labels. | agent_capacity_recovery::observations::rules::preflight_cohort
 pub fn preflight(disposition: CapacityRecoveryDisposition) {
     cohort(Stage::Scanned, Outcome::Observed);
-    use CapacityRecoveryDisposition as D;
-    use ReportedDisposition as R;
-    let reported = match disposition {
-        D::EvidenceRequired => R::EvidenceRequired,
-        D::ContinueOriginalWork => R::ContinueOriginalWork,
-        D::ParentRecoveryRequired => R::ParentRecoveryRequired,
-        D::ParentNotReady => R::ParentNotReady,
-        D::CleanupOnly => R::CleanupOnly,
-        D::TerminalPreserved => R::TerminalPreserved,
-        D::LeaseActive => R::LeaseActive,
-        D::NotCapacityFailure => R::NotCapacityFailure,
-        D::LineageMismatch => R::LineageMismatch,
-        D::InvalidState => R::InvalidState,
-        D::NativeIdentityRequired => R::NativeIdentityRequired,
-        D::HomeIdentityRequired => R::HomeIdentityRequired,
-        D::OpenReceiptRequired => R::OpenReceiptRequired,
-        D::EffectReconciliationRequired => R::EffectReconciliationRequired,
-        D::FailureEvidenceMismatch => R::FailureEvidenceMismatch,
-        D::SourceChanged => R::SourceChanged,
-    };
-    let (stage, outcome) = preflight_cohort(reported);
+    let (stage, outcome) = preflight_cohort(disposition.into());
     cohort(stage, outcome);
 }
 
-// formal: core — Count one commit under its selected cohort. | library type | Rename the commit result and emit the selected labels. | agent_capacity_recovery::observations::rules::commit_cohort
+// formal: core — Count one commit under its selected cohort. | library type | Pass the reported result and emit the selected labels. | agent_capacity_recovery::observations::rules::commit_cohort
 pub fn commit<T>(stage: Stage, result: &Result<CommitOutcome<T>, RecoveryError>) {
-    let commit = match result {
-        Ok(CommitOutcome::Recorded(_)) => ReportedCommit::Recorded,
-        Ok(CommitOutcome::KnownAbort) => ReportedCommit::KnownAbort,
-        Ok(CommitOutcome::Unknown) => ReportedCommit::Unknown,
-        Err(RecoveryError::Unauthorized) => ReportedCommit::Unauthorized,
-        Err(_) => ReportedCommit::Failed,
-    };
-    if let Some((stage, outcome)) = commit_cohort(stage, commit) {
+    if let Some((stage, outcome)) = commit_cohort(stage, result.into()) {
         cohort(stage, outcome);
     }
 }

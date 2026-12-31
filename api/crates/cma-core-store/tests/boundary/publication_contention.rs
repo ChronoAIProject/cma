@@ -143,3 +143,20 @@ fn a_long_time_stays_at_the_largest_number() {
     assert_eq!(elapsed_milliseconds(u128::from(u64::MAX)), u64::MAX);
     assert_eq!(elapsed_milliseconds(u128::from(u64::MAX) + 1), u64::MAX);
 }
+
+#[test]
+fn failure_labels_keep_their_names() {
+    use cma_core_store::agent_worker_transaction::contention::rules::failure_label;
+
+    for (value, name) in [
+        (PublicationFailure::KnownAbortedCas, "known_aborted_cas"),
+        (
+            PublicationFailure::OwnerAuthorityRefused,
+            "owner_authority_refused",
+        ),
+        (PublicationFailure::WorkLeaseChanged, "work_lease_changed"),
+        (PublicationFailure::UnknownCommit, "unknown_commit"),
+    ] {
+        assert_eq!(failure_label(value), name);
+    }
+}

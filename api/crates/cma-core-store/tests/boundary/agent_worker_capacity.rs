@@ -592,7 +592,11 @@ fn an_empty_retry_keeps_its_operation_and_counts_once() {
         ),
         (DeleteAgent, AgentStatus::Deleting, AppendCapacity::Delete),
         (Turn, AgentStatus::Working, AppendCapacity::Normal),
-        (RestartAgent, AgentStatus::Restarting, AppendCapacity::Normal),
+        (
+            RestartAgent,
+            AgentStatus::Restarting,
+            AppendCapacity::Normal,
+        ),
     ] {
         let mut current = stored(status, kind);
         current.work.attempts = 4;
@@ -658,5 +662,127 @@ fn ordinary_publications_keep_the_normal_budget() {
             AppendCapacity::Normal
         );
         assert!(!stop_can_use_delete_reserve(&current, &mutation));
+    }
+}
+
+#[test]
+fn every_layer_2_value_keeps_its_name() {
+    use cma_core_store::agent_worker_capacity::{
+        first_delivery,
+        rules::{CapacityEffect, CapacitySkill, CapacityStage},
+    };
+    use cma_sandbox_domain::first_message_shape::FirstMessageDelivery as Delivery;
+
+    for (stored, named) in [
+        (AgentEffect::AddWorktree, CapacityEffect::AddWorktree),
+        (
+            AgentEffect::MaterializeHome,
+            CapacityEffect::MaterializeHome,
+        ),
+        (
+            AgentEffect::OpenConversation,
+            CapacityEffect::OpenConversation,
+        ),
+        (AgentEffect::CloseProcess, CapacityEffect::CloseProcess),
+        (AgentEffect::RemoveHome, CapacityEffect::RemoveHome),
+        (AgentEffect::RemoveWorktree, CapacityEffect::RemoveWorktree),
+    ] {
+        assert_eq!(CapacityEffect::from(stored), named);
+    }
+    for (stored, named) in [
+        (
+            AgentPreparationStage::WaitForWorkspace,
+            CapacityStage::WaitForWorkspace,
+        ),
+        (
+            AgentPreparationStage::AddWorktree,
+            CapacityStage::AddWorktree,
+        ),
+        (
+            AgentPreparationStage::MaterializeHome,
+            CapacityStage::MaterializeHome,
+        ),
+        (
+            AgentPreparationStage::InstallSkill,
+            CapacityStage::InstallSkill,
+        ),
+        (
+            AgentPreparationStage::OpenConversation,
+            CapacityStage::OpenConversation,
+        ),
+        (
+            AgentPreparationStage::PublishReady,
+            CapacityStage::PublishReady,
+        ),
+    ] {
+        assert_eq!(CapacityStage::from(stored), named);
+    }
+    for (stored, named) in [
+        (AgentSkillInstallStatus::Pending, CapacitySkill::Pending),
+        (AgentSkillInstallStatus::Installed, CapacitySkill::Installed),
+        (AgentSkillInstallStatus::Failed, CapacitySkill::Failed),
+    ] {
+        assert_eq!(CapacitySkill::from(stored), named);
+    }
+    for (stored, named) in [
+        (FirstMessageDelivery::Queued, Delivery::Queued),
+        (
+            FirstMessageDelivery::DispatchFenced,
+            Delivery::DispatchFenced,
+        ),
+        (
+            FirstMessageDelivery::WriteConfirmed,
+            Delivery::WriteConfirmed,
+        ),
+        (
+            FirstMessageDelivery::ExecutionObserved,
+            Delivery::ExecutionObserved,
+        ),
+        (FirstMessageDelivery::Completed, Delivery::Completed),
+        (FirstMessageDelivery::Failed, Delivery::Failed),
+        (
+            FirstMessageDelivery::RecoveryRequired,
+            Delivery::RecoveryRequired,
+        ),
+    ] {
+        assert_eq!(first_delivery(stored), named);
+    }
+}
+
+#[test]
+fn each_read_entry_keeps_its_evidence() {
+    use cma_core_store::agent_worker_capacity::rules::{CapacityEvent, CapacityLog};
+
+    let named = |entry: &AgentLogKind| format!("{:?}", CapacityLog::from(entry));
+    let reported = "CapacityFailure { class: \"class\", detail: \"detail\" }";
+    let prepared = format!("PreparationFailed {{ stage: InstallSkill, failure: {reported} }}");
+    let exhausted = format!("CapacityExhausted {{ failure: {reported} }}");
+    // The values are those of the samples. Every other entry has no evidence.
+    super::agent_log_events::assert_names(
+        named,
+        &[
+            ("InitialPreparationFailed", &prepared),
+            ("LifecycleCapacityExhausted", &exhausted),
+            ("TurnInterrupted", "TurnInterrupted"),
+            (
+                "FirstMessageChanged",
+                "FirstMessageChanged { state: Queued }",
+            ),
+            ("Stopped", "Stopped { reason: \"reason\" }"),
+            ("Deleted", "Deleted"),
+        ],
+        "Other",
+    );
+    let named = |event: Option<&SandboxEventKind>| format!("{:?}", CapacityEvent::from(event));
+    assert_eq!(named(None), "Absent");
+    for (name, event) in super::sandbox_events::every_event() {
+        let expected = match name {
+            "AgentStatusChanged" => {
+                "StatusChanged { agent: \"agent\", from: Stopping, to: Stopped }"
+            }
+            "AgentDeleted" => "Deleted { agent: \"agent\" }",
+            _ => "Other",
+        };
+        assert_eq!(named(Some(&event)), expected, "{name}");
     }
 }

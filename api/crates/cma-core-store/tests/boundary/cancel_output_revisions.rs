@@ -279,6 +279,38 @@ fn a_mode_belongs_to_one_runtime() {
 }
 
 #[test]
+fn each_log_entry_has_its_own_output_event() {
+    use layer2_core::sandbox::AgentLogKind;
+
+    // The text is that of the sample. Every other entry is unlisted.
+    super::agent_log_events::assert_names(
+        |event| {
+            let digest = matches!(event, AgentLogKind::ModeChanged { .. }).then_some("digest");
+            format!("{:?}", OutputEvent::from((event, digest)))
+        },
+        &[
+            ("ModeChanged", "ModeChanged(\"digest\")"),
+            ("UsageUpdated", "UsageUpdated"),
+            ("AgentMessageDelta", "AgentMessageDelta(5)"),
+            ("ToolCallStarted", "ToolCallStarted"),
+            ("ToolCallUpdated", "ToolCallUpdated"),
+            ("ToolOutputReported", "ToolOutputReported"),
+            ("ToolExitCodeReported", "ToolExitCodeReported"),
+            ("AgentMessage", "AgentMessage"),
+            ("TurnStarted", "TurnStarted"),
+            ("OwnerMessage", "OwnerMessage"),
+            ("TurnCompleted", "TurnCompleted"),
+            ("TurnInterrupted", "TurnInterrupted"),
+            ("StatusChanged", "StatusChanged"),
+            ("OperationDeliveryChanged", "OperationDeliveryChanged"),
+            ("FirstMessageChanged", "FirstMessageChanged"),
+            ("Usage", "Usage"),
+        ],
+        "Unlisted",
+    );
+}
+
+#[test]
 fn every_event_has_one_effect() {
     use OutputEvent::*;
     assert_eq!(
@@ -584,4 +616,67 @@ fn an_interrupt_changes_nothing_else() {
         interrupt_alone(&agent, same)
     };
     assert!(alone(&agent) && !alone(&changed));
+}
+
+#[test]
+fn every_kind_and_state_of_an_operation_keeps_its_meaning() {
+    use layer2_core::sandbox::{
+        AgentApprovalDecision, AgentOperationDelivery as State, AgentOperationIntent as Intent,
+        AgentOperationKind as Kind, AgentOperationRecord, AgentSettings,
+    };
+
+    let record = |intent| {
+        AgentOperationRecord::new(17, 3, 7, intent, "2026-12-31T00:00:00Z".into()).unwrap()
+    };
+    let sent = record(Intent::send_message("message"));
+    for (state, stage) in [
+        (State::DispatchFenced, DeliveryStage::DispatchFenced),
+        (State::WriteConfirmed, DeliveryStage::WriteConfirmed),
+        (State::ExecutionObserved, DeliveryStage::Other),
+        (State::PreWriteFailed, DeliveryStage::Other),
+        (State::RecoveryRequired, DeliveryStage::Other),
+        (State::RuntimeLost, DeliveryStage::Other),
+    ] {
+        let mut stored = sent.clone();
+        stored.state = state;
+        let read = RetainedOperation::from(&stored);
+        assert_eq!((read.sequence, read.turn, read.generation), (17, 7, 3));
+        assert!(read.message);
+        assert_eq!(read.stage, stage, "{state:?}");
+    }
+    // Every kind of operation; only a sent message is a message.
+    let settings: AgentSettings = serde_json::from_value(serde_json::json!({
+        "model": "model", "reasoning_effort": "low", "permission_mode": "guarded"
+    }))
+    .unwrap();
+    let refresh = Intent::RefreshContext {
+        service_origin: None,
+        revision: 1,
+        readiness_receipt: "0".repeat(64),
+        guidance: "guidance".into(),
+        previous_guidance: Vec::new(),
+        settings: settings.clone(),
+        working_directory: None,
+    };
+    let update = Intent::UpdateSettings {
+        settings,
+        previous: None,
+    };
+    let approval =
+        Intent::answer_approval("approval".into(), AgentApprovalDecision::Allow).unwrap();
+    for (intent, kind, message) in [
+        (Intent::send_message("message"), Kind::SendMessage, true),
+        (Intent::steer("steer"), Kind::Steer, false),
+        (Intent::Interrupt, Kind::Interrupt, false),
+        (approval, Kind::AnswerApproval, false),
+        (update, Kind::UpdateSettings, false),
+        (refresh, Kind::RefreshContext, false),
+    ] {
+        assert_eq!(intent.kind(), kind);
+        assert_eq!(
+            RetainedOperation::from(&record(intent)).message,
+            message,
+            "{kind:?}"
+        );
+    }
 }

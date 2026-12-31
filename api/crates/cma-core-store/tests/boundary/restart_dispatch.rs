@@ -746,6 +746,17 @@ fn a_first_open_agrees_with_its_witness() {
 }
 
 #[test]
+fn only_a_stored_null_is_absent() {
+    for (name, value) in super::bson_values::every_value() {
+        let row = doc! {"field": value};
+        let absent = matches!(decode_field::<Bson>(&row, "field"), Ok(None));
+        assert_eq!(absent, name == "Null", "{name}");
+    }
+    let missing = decode_field::<Bson>(&Document::new(), "field");
+    assert!(matches!(missing, Ok(None)));
+}
+
+#[test]
 fn an_unreadable_field_names_itself() {
     let row = doc! {"number": 7_i64, "nothing": Bson::Null};
     assert_eq!(decode_field::<i64>(&row, "number").unwrap(), Some(7));

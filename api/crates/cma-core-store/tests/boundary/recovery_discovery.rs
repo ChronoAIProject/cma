@@ -144,3 +144,13 @@ fn one_agent_lookup_stays_bounded() {
     assert_eq!(agent_page_bytes(131_072, 1), None);
     assert_eq!(agent_page_bytes(usize::MAX, 1), None);
 }
+
+#[test]
+fn each_query_is_measured_under_its_own_phase() {
+    use cma_core_store::agent_capacity_recovery::{
+        discovery::rules::query_phase, observations::rules::Phase,
+    };
+
+    assert_eq!(query_phase(Stream::Admitted), Phase::AdmittedQuery);
+    assert_eq!(query_phase(Stream::ExpiredLease), Phase::ExpiredQuery);
+}

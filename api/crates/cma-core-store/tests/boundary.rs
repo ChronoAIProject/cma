@@ -1,3 +1,9 @@
+#[path = "boundary/agent_log_events.rs"]
+mod agent_log_events;
+#[path = "boundary/bson_values.rs"]
+mod bson_values;
+#[path = "boundary/sandbox_events.rs"]
+mod sandbox_events;
 #[path = "boundary/cancel_output_revisions.rs"]
 mod cancel_output_revisions;
 #[path = "boundary/turn_timeout_discovery.rs"]

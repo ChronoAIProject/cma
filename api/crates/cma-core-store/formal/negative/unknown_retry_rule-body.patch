@@ -1,6 +1,6 @@
 --- a/src/agent_failure_pacing/retained_connection/rules.rs
 +++ b/src/agent_failure_pacing/retained_connection/rules.rs
-@@ -348,3 +348,3 @@
+@@ -360,3 +360,3 @@
  pub fn unknown_retry_committed(named: bool, stored: bool) -> bool {
 -    named && stored
 +    named

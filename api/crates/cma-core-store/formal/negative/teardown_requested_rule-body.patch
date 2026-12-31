@@ -1,7 +1,7 @@
 --- a/src/agent_restart_work/rules.rs
 +++ b/src/agent_restart_work/rules.rs
-@@ -219,3 +219,3 @@
-         && matches!(request.status, AgentStatus::Restarting)
--        && request.expected >= accepted.revision
-+        && request.expected > 0
-         && request.revision > 0
+@@ -220,3 +220,3 @@
+         Some(reason) => reason,
+-        None => "owner",
++        None => "operator",
+     };

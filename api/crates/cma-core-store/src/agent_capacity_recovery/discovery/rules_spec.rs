@@ -73,4 +73,11 @@ pub open spec fn recovery_agent_candidate_rule(agent: &str, request: &CandidateR
     }
 }
 
+pub open spec fn recovery_query_phase_rule(stream: Stream, phase: Phase) -> bool {
+    phase == match stream {
+        Stream::Admitted => Phase::AdmittedQuery,
+        Stream::ExpiredLease => Phase::ExpiredQuery,
+    }
+}
+
 }

@@ -106,11 +106,11 @@ fn a_teardown_needs_a_restarting_agent() {
 }
 
 fn a_teardown_is_asked_after_the_acceptance(id: &str, other: &str)
-    requires id@ != other@,
+    requires id@ != other@, id@ != "owner"@,
 {
     let accepted = AcceptedRestart { operation: id, agent: id, worktree: id, revision: 7, incarnation: 4, stop_operation: id, accepted_at: Some(9), origin: None };
     let subject = ControlSubject { agent: id, worktree: id, workspace: id, sandbox: id, owner: id };
-    let request = TeardownRequest { subject, status: AgentStatus::Restarting, expected: 7, revision: 8, reason: id, restart: id };
+    let request = TeardownRequest { subject, status: AgentStatus::Restarting, expected: 7, revision: 8, reason: Some(id), restart: id };
     let exact = teardown_requested(&request, &subject, 8, Some(id), &accepted, || -> (r: bool) ensures r { true });
     let early = teardown_requested(&TeardownRequest { expected: 6, revision: 7, ..request }, &subject, 8, Some(id), &accepted, || -> (r: bool) ensures r { true });
     let skipped = teardown_requested(&TeardownRequest { revision: 9, ..request }, &subject, 9, Some(id), &accepted, || -> (r: bool) ensures r { true });
@@ -118,7 +118,9 @@ fn a_teardown_is_asked_after_the_acceptance(id: &str, other: &str)
     let changed = teardown_requested(&request, &subject, 8, Some(other), &accepted, || -> (r: bool) ensures r { true });
     let foreign = teardown_requested(&TeardownRequest { restart: other, ..request }, &subject, 8, Some(id), &accepted, || -> (r: bool) ensures r { true });
     let consumed = teardown_requested(&request, &subject, 8, Some(id), &accepted, || -> (r: bool) ensures !r { false });
-    assert(exact && !early && !skipped && !future && !changed && !foreign && !consumed); // checks teardown_requested_rule with restart_work_client::a_teardown_is_asked_after_the_acceptance in restart_work::a_teardown_belongs_to_its_restart
+    let deleted = teardown_requested(&TeardownRequest { reason: None, ..request }, &subject, 8, Some("owner"), &accepted, || -> (r: bool) ensures r { true });
+    let unowned = teardown_requested(&TeardownRequest { reason: None, ..request }, &subject, 8, Some(id), &accepted, || -> (r: bool) ensures r { true });
+    assert(exact && !early && !skipped && !future && !changed && !foreign && !consumed && deleted && !unowned); // checks teardown_requested_rule with restart_work_client::a_teardown_is_asked_after_the_acceptance in restart_work::a_teardown_belongs_to_its_restart
 }
 
 }

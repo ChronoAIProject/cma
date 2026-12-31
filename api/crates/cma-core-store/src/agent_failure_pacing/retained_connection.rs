@@ -17,7 +17,11 @@ use crate::agent_access_requests::worker_rules::exactly_one_match;
 use crate::agent_capacity_recovery::agent_fence::agent_envelope_filter;
 use crate::worktrees::read_worktree;
 use crate::{agent_inspection_park as park, CoreStore};
-use rules::{CapturedField, RetryCandidate, RetryLineage, RetryRevisions, StoredRetry};
+pub use rules::ConnectionRetryRefusal;
+use rules::{
+    connection_refusal_name, CapturedField, RetryCandidate, RetryLineage, RetryRevisions,
+    StoredRetry,
+};
 
 mod inspection;
 pub mod rules;
@@ -26,24 +30,6 @@ mod tests;
 
 const FIELD: &str = "retained_connection_retry_v1";
 const PARENT_FENCE: &str = "runtime_writer_claim_fence";
-
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ConnectionRetryRefusal {
-    #[serde(rename = "agent_runtime_unavailable")]
-    RuntimeUnavailable,
-    #[serde(rename = "agent_parent_not_ready")]
-    ParentNotReady,
-}
-
-impl ConnectionRetryRefusal {
-    // formal: no decision — Name the stored class.
-    fn name(&self) -> &'static str {
-        match self {
-            Self::RuntimeUnavailable => "agent_runtime_unavailable",
-            Self::ParentNotReady => "agent_parent_not_ready",
-        }
-    }
-}
 
 pub enum ConnectionRetryAdmission {
     Superseded,
@@ -124,7 +110,7 @@ impl RetryMarker {
     // formal: blocked — Borrow every stored value and parse the end time. | Layer 2 time parser | The parser yields seconds or nothing; the rules judge every value. | retained_retry::a_marker_holds_its_own_observation
     fn stored(&self) -> StoredRetry<'_> {
         StoredRetry {
-            class: self.class.name(),
+            class: connection_refusal_name(self.class),
             revisions: RetryRevisions {
                 agent: self.agent_revision,
                 command_generation: self.command_admission_generation,
@@ -371,7 +357,7 @@ impl ConnectionRetryObservation {
         let previous = RetryMarker::read(self.prior.as_ref());
         let step = rules::retry_step(
             previous.as_ref().map(RetryMarker::stored),
-            class.name(),
+            connection_refusal_name(class),
             &revisions(observed),
             base.as_secs(),
         );

@@ -81,4 +81,11 @@ fn a_settled_restart_answers_first() {
     assert(restarted == 7 && opened == 1); // checks last_relay_rule with restart_dispatch_client::a_settled_restart_answers_first in restart_dispatch::relay_predecessor_prefers_the_last_completed_restart_and_requires_its_boot
 }
 
+fn a_null_field_is_absent() {
+    let kept = nullable_field(Some(7u64), false);
+    let null = nullable_field(Some(7u64), true);
+    let missing = nullable_field::<u64>(None, false);
+    assert(kept == Some(7u64) && null is None && missing is None); // checks nullable_field_rule with restart_dispatch_client::a_null_field_is_absent in restart_dispatch::an_unreadable_field_names_itself
+}
+
 }

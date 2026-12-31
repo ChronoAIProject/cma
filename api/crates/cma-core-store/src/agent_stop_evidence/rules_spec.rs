@@ -96,4 +96,11 @@ pub open spec fn stop_source_rule<V, R, A: FnOnce(V) -> R, B: FnOnce() -> R>(sto
     }
 }
 
+pub open spec fn required_value_rule<V, E>(stored: Option<V>, missing: E, result: Result<V, E>) -> bool {
+    match stored {
+        Some(value) => result == Ok::<V, E>(value),
+        None => result == Err::<V, E>(missing),
+    }
+}
+
 }

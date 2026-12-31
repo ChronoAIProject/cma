@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/observations/rules_spec.rs
++++ b/src/agent_capacity_recovery/observations/rules_spec.rs
+@@ -50,3 +50,3 @@
+         Outcome::Observed => "observed"@,
+-        Outcome::Committed => "committed"@,
++        Outcome::Committed => name@,
+         Outcome::Replay => "replay"@,

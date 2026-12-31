@@ -1,10 +1,22 @@
 //! Decide whether one retained connection may retry and when its park is settled.
 use crate::agent_inspection_park::rules::{same_stored, ParkPair};
 use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus, WorktreeStatus};
+use serde::{Deserialize, Serialize};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
+
+/// Why one retained connection was not retried, as the retry marker stores it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+pub enum ConnectionRetryRefusal {
+    #[cfg_attr(not(verus_keep_ghost), serde(rename = "agent_runtime_unavailable"))]
+    RuntimeUnavailable,
+    #[cfg_attr(not(verus_keep_ghost), serde(rename = "agent_parent_not_ready"))]
+    ParentNotReady,
+}
 
 /// The complete content-free identity of one connection recovery candidate.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -366,5 +378,14 @@ pub fn parent_fence_range() -> ParentFenceRange {
         stored_type: "long",
         from: 0,
         below: i64::MAX,
+    }
+}
+
+// Rule — Every refusal has the name under which the retry marker stores it.
+#[cfg_attr(verus_keep_ghost, verus_spec(name => ensures connection_refusal_name_rule(refusal, name)))]
+pub fn connection_refusal_name(refusal: ConnectionRetryRefusal) -> &'static str {
+    match refusal {
+        ConnectionRetryRefusal::RuntimeUnavailable => "agent_runtime_unavailable",
+        ConnectionRetryRefusal::ParentNotReady => "agent_parent_not_ready",
     }
 }

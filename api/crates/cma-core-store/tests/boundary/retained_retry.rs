@@ -386,3 +386,27 @@ fn any_captured_marker_is_cleared() {
     assert!(marker_cleared(Some(&Bson::from(doc! {"attempts": 1}))));
     assert!(!marker_cleared::<Bson>(None));
 }
+
+#[test]
+fn refusal_names_match_their_stored_form() {
+    use cma_core_store::agent_failure_pacing::retained_connection::rules::{
+        connection_refusal_name, ConnectionRetryRefusal,
+    };
+
+    for (refusal, name) in [
+        (
+            ConnectionRetryRefusal::RuntimeUnavailable,
+            "agent_runtime_unavailable",
+        ),
+        (
+            ConnectionRetryRefusal::ParentNotReady,
+            "agent_parent_not_ready",
+        ),
+    ] {
+        assert_eq!(connection_refusal_name(refusal), name);
+        assert_eq!(
+            mongodb::bson::serialize_to_bson(&refusal).unwrap(),
+            Bson::String(name.into())
+        );
+    }
+}

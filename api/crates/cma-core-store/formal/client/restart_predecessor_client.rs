@@ -78,12 +78,12 @@ fn an_operation_has_evidence_or_its_close(id: &str, key: &str, other: &str)
     let evidence = StopEvidence { agent: id, workspace: id, sandbox: id, generation: 2, home: id, boot: id, operation: id, fence: 3, completed: id, completed_at: Some(5) };
     let stop = ConsumedStop { operation: other, reason: None, subject, requested_at: None, revision: 3 };
     let record = RestartRecord { revision: 7, conversation: id, trimmed: id, generation: 2, closed: 3, restarted: 4, close: (None, None), evidence: Some(evidence), stopped_at: Some(6), stop: None };
-    let proved = consumed_operation(&record, &subject, None);
-    let unfenced = consumed_operation(&RestartRecord { evidence: Some(StopEvidence { fence: 0, ..evidence }), ..record }, &subject, None);
+    let proved = consumed_operation(&record, &subject, (other, other));
+    let unfenced = consumed_operation(&RestartRecord { evidence: Some(StopEvidence { fence: 0, ..evidence }), ..record }, &subject, (other, other));
     let older = RestartRecord { evidence: None, close: (Some(key), Some(id)), stop: Some(stop), ..record };
-    let numbered = consumed_operation(&older, &subject, Some((key, id)));
-    let foreign = consumed_operation(&older, &subject, Some((other, id)));
-    let nameless = consumed_operation(&RestartRecord { stop: None, ..older }, &subject, Some((key, id)));
+    let numbered = consumed_operation(&older, &subject, (key, id));
+    let foreign = consumed_operation(&older, &subject, (other, id));
+    let nameless = consumed_operation(&RestartRecord { stop: None, ..older }, &subject, (key, id));
     assert(proved is Some && proved->0@ == id@ && unfenced is None && numbered is Some && numbered->0@ == other@ && foreign is None && nameless is None); // checks consumed_operation_rule with restart_predecessor_client::an_operation_has_evidence_or_its_close in restart_predecessor::an_older_record_names_its_exact_close
 }
 

@@ -1,6 +1,7 @@
 //! Validate capacity recovery candidates and the order of their pages.
 
 use crate::agent_capacity_recovery::carrier_key::recovery_carrier_key_matches;
+use crate::agent_capacity_recovery::observations::rules::Phase;
 use crate::agent_log_segments::writer_projection::rows::compare_key_bytes;
 use std::cmp::Ordering;
 
@@ -54,6 +55,15 @@ pub fn stream_fields(stream: Stream) -> (&'static str, &'static str, &'static st
             "work.lease.expires_at",
             "agent_capacity_recovery_expired",
         ),
+    }
+}
+
+// Rule — The query of each stream is measured under its own phase.
+#[cfg_attr(verus_keep_ghost, verus_spec(phase => ensures recovery_query_phase_rule(stream, phase)))]
+pub fn query_phase(stream: Stream) -> Phase {
+    match stream {
+        Stream::Admitted => Phase::AdmittedQuery,
+        Stream::ExpiredLease => Phase::ExpiredQuery,
     }
 }
 

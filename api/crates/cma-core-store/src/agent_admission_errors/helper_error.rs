@@ -8,7 +8,7 @@ use mongodb::error::Error;
 
 pub type HelperError = StepError<SandboxStoreError, Error>;
 
-impl HelperError {
+impl StepError<SandboxStoreError, Error> {
     // formal: core — Keep the original domain error or pass the unchanged driver error to the supplied converter. | supplied driver conversion | Hand over the error and the converter. | agent_admission_errors::rules::step_error
     pub fn into_store_error(self, driver: fn(Error) -> SandboxStoreError) -> SandboxStoreError {
         step_error(self, driver).error

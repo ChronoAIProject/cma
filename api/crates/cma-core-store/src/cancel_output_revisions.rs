@@ -2,7 +2,7 @@
 use layer2_core::sandbox::store::AgentConversationMutation;
 use layer2_core::sandbox::{
     Agent, AgentLogKind, AgentOperationDelivery, AgentOperationIntent, AgentOperationKind,
-    AgentUsageCheckpoint,
+    AgentOperationRecord, AgentUsageCheckpoint,
 };
 use mongodb::bson::{doc, Document};
 use sha2::{Digest, Sha256};
@@ -143,6 +143,26 @@ pub fn record(
     );
 }
 
+impl From<&AgentOperationRecord> for RetainedOperation {
+    // formal: blocked — Copy the numbers of an operation and name its kind and delivery state. | Layer 2 operation record | The verifier does not see the kind or the state; the test names every one. | cancel_output_revisions::every_kind_and_state_of_an_operation_keeps_its_meaning
+    fn from(operation: &AgentOperationRecord) -> Self {
+        Self {
+            sequence: operation.sequence,
+            turn: operation.turn_sequence,
+            generation: operation.runtime_generation,
+            message: operation.intent.kind() == AgentOperationKind::SendMessage,
+            stage: match operation.state {
+                AgentOperationDelivery::DispatchFenced => DeliveryStage::DispatchFenced,
+                AgentOperationDelivery::WriteConfirmed => DeliveryStage::WriteConfirmed,
+                AgentOperationDelivery::ExecutionObserved
+                | AgentOperationDelivery::PreWriteFailed
+                | AgentOperationDelivery::RecoveryRequired
+                | AgentOperationDelivery::RuntimeLost => DeliveryStage::Other,
+            },
+        }
+    }
+}
+
 // formal: core — Repeat the execution confirmation that the first output of a turn publishes. | layer2_core::sandbox::AgentOperationRecord | Read the retained operation and the published observation time. | cancel_output_revisions::rules::confirms_execution
 fn confirm_execution(
     normalized: &mut Agent,
@@ -161,19 +181,8 @@ fn confirm_execution(
     else {
         return false;
     };
-    let retained = RetainedOperation {
-        sequence: operation.sequence,
-        turn: operation.turn_sequence,
-        generation: operation.runtime_generation,
-        message: operation.intent.kind() == AgentOperationKind::SendMessage,
-        stage: match operation.state {
-            AgentOperationDelivery::DispatchFenced => DeliveryStage::DispatchFenced,
-            AgentOperationDelivery::WriteConfirmed => DeliveryStage::WriteConfirmed,
-            _ => DeliveryStage::Other,
-        },
-    };
     rules::confirms_execution(
-        retained,
+        RetainedOperation::from(&*operation),
         operation_sequence,
         before.conversation.active_turn,
         before.conversation.runtime_generation,
@@ -304,34 +313,40 @@ pub fn presentation_floor(row: &Document, agent: &Agent, turn: u64) -> Option<u6
     )
 }
 
+impl<'a> From<(&AgentLogKind, Option<&'a str>)> for OutputEvent<'a> {
+    // formal: blocked — Give each log entry that can move or end a presented range its own name; every other entry is unlisted. | Layer 2 log entry | The verifier does not see the entry; the test names all of them, with the mode digest or the length of the text. | cancel_output_revisions::each_log_entry_has_its_own_output_event
+    fn from((event, digest): (&AgentLogKind, Option<&'a str>)) -> Self {
+        use AgentLogKind::*;
+        match (event, digest) {
+            (ModeChanged { .. }, Some(mode)) => Self::ModeChanged(mode),
+            (UsageUpdated { .. }, _) => Self::UsageUpdated,
+            (AgentMessageDelta { content, .. }, _) => Self::AgentMessageDelta(content.len()),
+            (ToolCallStarted { .. }, _) => Self::ToolCallStarted,
+            (ToolCallUpdated { .. }, _) => Self::ToolCallUpdated,
+            (ToolOutputReported { .. }, _) => Self::ToolOutputReported,
+            (ToolExitCodeReported { .. }, _) => Self::ToolExitCodeReported,
+            (AgentMessage { .. }, _) => Self::AgentMessage,
+            (TurnStarted { .. }, _) => Self::TurnStarted,
+            (OwnerMessage { .. }, _) => Self::OwnerMessage,
+            (TurnCompleted { .. }, _) => Self::TurnCompleted,
+            (TurnInterrupted { .. }, _) => Self::TurnInterrupted,
+            (StatusChanged { .. }, _) => Self::StatusChanged,
+            (OperationDeliveryChanged { .. }, _) => Self::OperationDeliveryChanged,
+            (FirstMessageChanged { .. }, _) => Self::FirstMessageChanged,
+            (Usage { .. }, _) => Self::Usage,
+            _ => Self::Unlisted,
+        }
+    }
+}
+
 // formal: core — Name each published event by its effect on the presented range. | layer2_core::sandbox::AgentLogKind | Take the event under its own name, with the mode digest or the length of its text. | cancel_output_revisions::rules::presented_event
 fn presented_events<'a>(
     logs: &[AgentLogKind],
     digests: &'a [Option<String>],
 ) -> Vec<PresentedEvent<'a>> {
-    use AgentLogKind::*;
     logs.iter()
         .zip(digests)
-        .map(|(event, digest)| match (event, digest) {
-            (_, Some(mode)) => OutputEvent::ModeChanged(mode),
-            (UsageUpdated { .. }, _) => OutputEvent::UsageUpdated,
-            (AgentMessageDelta { content, .. }, _) => OutputEvent::AgentMessageDelta(content.len()),
-            (ToolCallStarted { .. }, _) => OutputEvent::ToolCallStarted,
-            (ToolCallUpdated { .. }, _) => OutputEvent::ToolCallUpdated,
-            (ToolOutputReported { .. }, _) => OutputEvent::ToolOutputReported,
-            (ToolExitCodeReported { .. }, _) => OutputEvent::ToolExitCodeReported,
-            (AgentMessage { .. }, _) => OutputEvent::AgentMessage,
-            (TurnStarted { .. }, _) => OutputEvent::TurnStarted,
-            (OwnerMessage { .. }, _) => OutputEvent::OwnerMessage,
-            (TurnCompleted { .. }, _) => OutputEvent::TurnCompleted,
-            (TurnInterrupted { .. }, _) => OutputEvent::TurnInterrupted,
-            (StatusChanged { .. }, _) => OutputEvent::StatusChanged,
-            (OperationDeliveryChanged { .. }, _) => OutputEvent::OperationDeliveryChanged,
-            (FirstMessageChanged { .. }, _) => OutputEvent::FirstMessageChanged,
-            (Usage { .. }, _) => OutputEvent::Usage,
-            _ => OutputEvent::Unlisted,
-        })
-        .map(rules::presented_event)
+        .map(|(event, digest)| rules::presented_event((event, digest.as_deref()).into()))
         .collect()
 }
 

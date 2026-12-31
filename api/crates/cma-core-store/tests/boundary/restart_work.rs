@@ -16,8 +16,9 @@ use layer2_core::{
     sandbox::{
         lifecycle::{ActiveOpLease, MajorOpKind},
         store::{
-            AgentControlStoreError, AgentControlTarget, AgentRestartAcceptance, AgentRestartSource,
-            AgentRuntimeLineage, AgentStopReceipt, AgentStopRequest, SandboxStoreError,
+            AgentControlStoreError, AgentControlTarget, AgentDeleteRequest, AgentRestartAcceptance,
+            AgentRestartSource, AgentRuntimeLineage, AgentStopReceipt, AgentStopRequest,
+            SandboxStoreError,
         },
         Agent, AgentCleanupDebt, AgentEffect, AgentStatus, AgentStopReason, AgentWorkReceipt,
     },
@@ -431,4 +432,104 @@ fn a_teardown_belongs_to_its_restart() {
     assert!(conflict(read_teardown(&row, &other)));
     row.insert(TEARDOWN_FIELD, Bson::Null);
     assert!(corrupt(read_teardown(&row, &agent)));
+}
+
+#[test]
+fn every_effect_of_the_ledger_keeps_its_meaning() {
+    let (mut agent, lease, accepted) = restarting();
+    let mut row = restart_row(&lease, &accepted);
+    let open = next_open(&agent, 4, Some("kept-conversation"));
+    row.insert(DISPATCH_FIELD, record_bson(&open).unwrap());
+    agent.work.cleanup_debt.push(AgentCleanupDebt::open(
+        open.operation_id.clone(),
+        open.request_sha256.clone(),
+    ));
+    // Whether the effect is the unresolved Open, and whether its receipt belongs to the process.
+    for (effect, opens, process) in [
+        (AgentEffect::OpenConversation, true, true),
+        (AgentEffect::CloseProcess, false, true),
+        (AgentEffect::AddWorktree, false, false),
+        (AgentEffect::MaterializeHome, false, false),
+        (AgentEffect::RemoveHome, false, false),
+        (AgentEffect::RemoveWorktree, false, false),
+    ] {
+        let mut unresolved = agent.clone();
+        unresolved.work.cleanup_debt[0].effect = effect;
+        assert_eq!(read_work(&row, &unresolved).is_ok(), opens, "{effect:?}");
+        let mut completed = agent.clone();
+        completed.work.receipts.push(AgentWorkReceipt {
+            effect,
+            operation_id: "completed".into(),
+            request_sha256: "0".repeat(64),
+            completed_at: STOPPED.into(),
+        });
+        assert_eq!(read_work(&row, &completed).is_ok(), !process, "{effect:?}");
+    }
+}
+
+#[test]
+fn a_teardown_keeps_the_reason_of_its_request() {
+    let (mut agent, lease, accepted) = restarting();
+    let mut row = restart_row(&lease, &accepted);
+    let open = next_open(&agent, 4, Some("kept-conversation"));
+    row.insert(DISPATCH_FIELD, record_bson(&open).unwrap());
+    agent.work.cleanup_debt.push(AgentCleanupDebt::open(
+        open.operation_id.clone(),
+        open.request_sha256.clone(),
+    ));
+    let target = AgentControlTarget {
+        agent_id: agent.id.clone(),
+        worktree_id: agent.worktree_id.clone(),
+        workspace_id: agent.workspace_id.clone(),
+        sandbox_id: agent.sandbox_id.clone(),
+        owner: agent.owner.clone(),
+        expected_status: AgentStatus::Restarting,
+        expected_revision: 8,
+    };
+    let requested_at = "2026-01-01T00:02:00Z".to_owned();
+    let reasons = [
+        AgentStopReason::Owner,
+        AgentStopReason::Operator,
+        AgentStopReason::RuntimeLost,
+        AgentStopReason::SandboxRetired,
+        AgentStopReason::BindingRetired,
+        AgentStopReason::Failed,
+    ];
+    let deleted = ControlRequest::Delete(AgentDeleteRequest {
+        target: target.clone(),
+        requested_at: requested_at.clone(),
+    });
+    // A Delete stops the Agent for its owner.
+    let mut requests = vec![(deleted, AgentStopReason::Owner)];
+    requests.extend(reasons.iter().map(|reason| {
+        let stop = ControlRequest::Stop(AgentStopRequest {
+            target: target.clone(),
+            reason: reason.clone(),
+            requested_at: requested_at.clone(),
+        });
+        (stop, reason.clone())
+    }));
+    for (request, expected) in requests {
+        row.insert(
+            TEARDOWN_FIELD,
+            doc! {
+                "operation_id": format!("ctl_{}", "0".repeat(32)),
+                "request": record_bson(&request).unwrap(),
+                "restart_operation_id": &accepted.operation_id,
+                "predecessor": row.get(PREDECESSOR_FIELD).unwrap().clone(),
+                "revision": 9_i64,
+            },
+        );
+        for reason in &reasons {
+            agent.requested_stop_reason = Some(reason.clone());
+            let read = read_teardown(&row, &agent);
+            if *reason == expected {
+                let (_, operation) = read.unwrap();
+                assert_eq!(operation.id(), format!("ctl_{}", "0".repeat(32)));
+                assert!(operation.request == request);
+            } else {
+                assert!(corrupt(read), "{reason:?}");
+            }
+        }
+    }
 }

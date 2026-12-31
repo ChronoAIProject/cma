@@ -65,7 +65,7 @@ pub open spec fn stop_consumed_rule(stop: &ConsumedStop<'_>, agent: &RestartAgen
 }
 
 pub open spec fn consumed_operation_rule(
-    record: &RestartRecord<'_>, agent: &ControlSubject<'_>, close: Option<(&str, &str)>, result: Option<&str>,
+    record: &RestartRecord<'_>, agent: &ControlSubject<'_>, close: (&str, &str), result: Option<&str>,
 ) -> bool {
     let evidence = record.evidence->0;
     let complete = {
@@ -78,9 +78,9 @@ pub open spec fn consumed_operation_rule(
         &&& times_rule(evidence.completed_at, record.stopped_at, true)
     };
     let numbered = {
-        &&& record.stop is Some && close is Some
-        &&& crate::agent_control_lineage::rules::stored_text_rule(record.close.0, (close->0).0, true)
-        &&& crate::agent_control_lineage::rules::stored_text_rule(record.close.1, (close->0).1, true)
+        &&& record.stop is Some
+        &&& crate::agent_control_lineage::rules::stored_text_rule(record.close.0, close.0, true)
+        &&& crate::agent_control_lineage::rules::stored_text_rule(record.close.1, close.1, true)
     };
     match result {
         Some(operation) => if record.evidence is Some {

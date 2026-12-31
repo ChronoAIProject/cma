@@ -1,6 +1,6 @@
 --- a/src/agent_failure_pacing/retained_connection/rules.rs
 +++ b/src/agent_failure_pacing/retained_connection/rules.rs
-@@ -181,3 +181,3 @@
+@@ -193,3 +193,3 @@
              Some(until) => {
 -                same_observation(&stored.revisions, observed) && until > now && until - now <= 300
 +                same_observation(&stored.revisions, observed) && until > now

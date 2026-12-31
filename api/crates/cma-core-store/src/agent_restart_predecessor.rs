@@ -145,9 +145,7 @@ pub fn validate_predecessor(
         }
     }
     let close = numbered_close(&stored, agent);
-    let close = close
-        .as_ref()
-        .map(|close| (close.operation_id.as_str(), close.request_sha256.as_str()));
+    let close = (close.operation_id.as_str(), close.request_sha256.as_str());
     let operation = consumed_operation(&record, &present.subject, close).ok_or_else(invalid)?;
     match record_standing(
         &record,
@@ -168,14 +166,12 @@ pub fn validate_predecessor(
     }
 }
 
-// formal: blocked — Build the numbered close that an older record must name. | Runtime Wire request and SHA-256 | Only a record without evidence needs it; the Agent and the closed incarnation are passed unchanged. | restart_predecessor::an_older_record_names_its_exact_close
-fn numbered_close(stored: &RestartPredecessor, agent: &Agent) -> Option<AgentCloseRequest> {
-    stored.stop_evidence.is_none().then(|| {
-        AgentCloseRequest::new(
-            AgentProcessAction::Close.operation_id(agent.id.as_str(), stored.closed_incarnation),
-            AgentSlot::new(agent.id.as_str()),
-        )
-    })
+// formal: blocked — Build the numbered close that an older record must name. | Runtime Wire request and SHA-256 | The Agent and the closed incarnation are passed unchanged. | restart_predecessor::an_older_record_names_its_exact_close
+fn numbered_close(stored: &RestartPredecessor, agent: &Agent) -> AgentCloseRequest {
+    AgentCloseRequest::new(
+        AgentProcessAction::Close.operation_id(agent.id.as_str(), stored.closed_incarnation),
+        AgentSlot::new(agent.id.as_str()),
+    )
 }
 
 // formal: blocked — Decode one field of a row, or nothing. | BSON and Serde decoder | An absent field and an unreadable one both give nothing. | restart_predecessor::scoped_restart_source_requires_the_admitted_stop_and_restart_authority
@@ -230,12 +226,10 @@ pub(crate) fn accepted(acceptance: &AgentRestartAcceptance) -> AcceptedRestart<'
 
 // formal: blocked — Borrow the control receipt of a consumed Stop. | Layer 2 control request and timestamp decoder | The reason is borrowed by its fixed name; a Delete has none. | restart_predecessor::a_record_keeps_only_the_owner_stop_it_consumed
 fn consumed_stop(receipt: &ControlReceipt) -> ConsumedStop<'_> {
-    let (reason, requested) = match &receipt.request {
-        control_receipt::ControlRequest::Stop(request) => {
-            (Some(request.reason.as_str()), &request.requested_at)
-        }
-        control_receipt::ControlRequest::Delete(request) => (None, &request.requested_at),
-    };
+    let (_, (reason, requested)) = receipt.request.either(
+        |stop| (Some(stop.reason.as_str()), &stop.requested_at),
+        |delete| (None, &delete.requested_at),
+    );
     ConsumedStop {
         operation: &receipt.operation_id,
         reason,

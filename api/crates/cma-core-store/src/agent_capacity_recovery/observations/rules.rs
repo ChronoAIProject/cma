@@ -12,6 +12,16 @@ pub enum DriverFailure {
     Driver,
 }
 
+/// The step of one discovery that a metric names.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Phase {
+    Presence,
+    AdmittedQuery,
+    ExpiredQuery,
+    CandidateValidation,
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
@@ -97,5 +107,42 @@ pub fn commit_cohort(stage: Stage, commit: ReportedCommit) -> Option<(Stage, Out
         ReportedCommit::Unknown => Some((Stage::Blocked, Outcome::Unknown)),
         ReportedCommit::Unauthorized => None,
         ReportedCommit::Failed => Some((Stage::Blocked, Outcome::Refused)),
+    }
+}
+
+// Rule — Every phase has its own fixed metric label.
+#[cfg_attr(verus_keep_ghost, verus_spec(name => ensures recovery_phase_label_rule(phase, name)))]
+pub fn phase_label(phase: Phase) -> &'static str {
+    match phase {
+        Phase::Presence => "presence",
+        Phase::AdmittedQuery => "admitted_query",
+        Phase::ExpiredQuery => "expired_query",
+        Phase::CandidateValidation => "candidate_validation",
+    }
+}
+
+// Rule — Every stage has its own fixed metric label.
+#[cfg_attr(verus_keep_ghost, verus_spec(name => ensures recovery_stage_label_rule(stage, name)))]
+pub fn stage_label(stage: Stage) -> &'static str {
+    match stage {
+        Stage::Scanned => "scanned",
+        Stage::Eligible => "eligible",
+        Stage::Admitted => "admitted",
+        Stage::Completed => "completed",
+        Stage::Skipped => "skipped",
+        Stage::Blocked => "blocked",
+    }
+}
+
+// Rule — Every outcome has its own fixed metric label.
+#[cfg_attr(verus_keep_ghost, verus_spec(name => ensures recovery_outcome_label_rule(outcome, name)))]
+pub fn outcome_label(outcome: Outcome) -> &'static str {
+    match outcome {
+        Outcome::Observed => "observed",
+        Outcome::Committed => "committed",
+        Outcome::Replay => "replay",
+        Outcome::Refused => "refused",
+        Outcome::KnownAbort => "known_abort",
+        Outcome::Unknown => "unknown",
     }
 }

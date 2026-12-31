@@ -19,8 +19,8 @@ use crate::{
 
 pub mod rules;
 use rules::{
-    owner_stop, rollback_stop, stop_acknowledged, stop_source, KeptConversation, StopReply,
-    StopTime, StoppedAgent, StoredStop,
+    owner_stop, required_value, rollback_stop, stop_acknowledged, stop_source, KeptConversation,
+    StopReply, StopTime, StoppedAgent, StoredStop,
 };
 
 pub const OWNER_STOP_ACKNOWLEDGEMENT: &str = "owner_stop_acknowledgement";
@@ -238,9 +238,9 @@ fn decoded<T: DeserializeOwned>(value: &Bson) -> Result<T, SandboxStoreError> {
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
 }
 
-// formal: blocked — Decode one field that the row must have. | BSON document lookup | A missing field is a conflict. | stop_evidence::a_stopped_restart_proves_its_stop_once
+// formal: core — Decode one field that the row must have. | BSON document lookup | A missing field is a conflict; the answer of the decoder is returned unchanged. | agent_stop_evidence::rules::required_value
 fn required<T: DeserializeOwned>(row: &Document, field: &str) -> Result<T, SandboxStoreError> {
-    decoded(row.get(field).ok_or(SandboxStoreError::Conflict)?)
+    decoded(required_value(row.get(field), SandboxStoreError::Conflict)?)
 }
 
 // formal: blocked — Build the key under which this Stop was sent. | Layer 2 effect key tree | The Agent and the lease are passed unchanged. | stop_evidence::an_owner_stop_is_read_back_from_its_own_reply
@@ -251,13 +251,12 @@ fn stop_key(agent: &Agent, lease: &ActiveOpLease) -> String {
         .to_string()
 }
 
-// formal: blocked — Copy the conversation that the Agent keeps. | Rust String clone | An Agent without one is a conflict. | stop_evidence::a_stopped_restart_proves_its_stop_once
+// formal: core — Copy the conversation that the Agent keeps. | Rust String clone | An Agent without one is a conflict. | agent_stop_evidence::rules::required_value
 fn kept_conversation(agent: &Agent) -> Result<String, SandboxStoreError> {
-    agent
-        .conversation
-        .conversation_id
-        .clone()
-        .ok_or(SandboxStoreError::Conflict)
+    required_value(
+        agent.conversation.conversation_id.clone(),
+        SandboxStoreError::Conflict,
+    )
 }
 
 // formal: blocked — Read the end of a Stop. | timestamp decoder | The text is borrowed; an unreadable time has no seconds. | stop_evidence::an_owner_stop_is_read_back_from_its_own_reply

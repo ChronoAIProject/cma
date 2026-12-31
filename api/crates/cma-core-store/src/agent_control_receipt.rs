@@ -25,7 +25,7 @@ pub const DELETE_RECEIPT_FIELD: &str = "control_delete_receipt";
 
 pub type ControlRequest = rules::ControlRequest<AgentStopRequest, AgentDeleteRequest>;
 
-impl ControlRequest {
+impl rules::ControlRequest<AgentStopRequest, AgentDeleteRequest> {
     // formal: core — Borrow the target of the stored request. | Layer 2 control request | Both requests carry the same target type. | agent_control_receipt::rules::ControlRequest::either
     pub fn target(&self) -> &AgentControlTarget {
         self.either(|stop| &stop.target, |delete| &delete.target).1

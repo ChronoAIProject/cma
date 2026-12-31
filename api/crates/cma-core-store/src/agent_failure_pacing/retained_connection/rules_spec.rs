@@ -146,4 +146,11 @@ pub open spec fn marker_clear_rule<T>(prior: Option<&T>, result: bool) -> bool {
     match prior { Some(_) => result, None => !result }
 }
 
+pub open spec fn connection_refusal_name_rule(refusal: ConnectionRetryRefusal, name: &str) -> bool {
+    name@ == match refusal {
+        ConnectionRetryRefusal::RuntimeUnavailable => "agent_runtime_unavailable"@,
+        ConnectionRetryRefusal::ParentNotReady => "agent_parent_not_ready"@,
+    }
+}
+
 }

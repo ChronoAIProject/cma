@@ -27,4 +27,13 @@ pub open spec fn elapsed_time_rule(milliseconds: u128, result: u64) -> bool {
     result as int == if milliseconds <= u64::MAX { milliseconds as int } else { u64::MAX as int }
 }
 
+pub open spec fn publication_failure_label_rule(failure: PublicationFailure, name: &str) -> bool {
+    name@ == match failure {
+        PublicationFailure::KnownAbortedCas => "known_aborted_cas"@,
+        PublicationFailure::OwnerAuthorityRefused => "owner_authority_refused"@,
+        PublicationFailure::WorkLeaseChanged => "work_lease_changed"@,
+        PublicationFailure::UnknownCommit => "unknown_commit"@,
+    }
+}
+
 }

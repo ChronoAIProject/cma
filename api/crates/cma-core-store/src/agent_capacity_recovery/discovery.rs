@@ -16,7 +16,7 @@ pub use agent::page as for_agent;
 pub mod rules;
 pub use rules::Stream;
 use rules::{
-    candidate_due, page_has_room, position_advances, seek_accepted, stream_fields,
+    candidate_due, page_has_room, position_advances, query_phase, seek_accepted, stream_fields,
     CandidateRequest, CandidateRow, SeekPoint,
 };
 
@@ -42,10 +42,7 @@ pub async fn page(
     after: Option<&Cursor>,
     now: &str,
 ) -> Result<Page, RecoveryError> {
-    let query_phase = match stream {
-        Stream::Admitted => Phase::AdmittedQuery,
-        Stream::ExpiredLease => Phase::ExpiredQuery,
-    };
+    let query_phase = query_phase(stream);
     let mut observed = Observation::new(query_phase);
     let (phase, field, hint) = stream_fields(stream);
     let filter = filter(stream, after, now).inspect_err(|_| observed.invalid())?;

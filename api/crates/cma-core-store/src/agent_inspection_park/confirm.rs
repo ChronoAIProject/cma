@@ -12,6 +12,20 @@ pub struct InspectionConfirmation {
     agent: Document,
 }
 
+impl From<Option<&Bson>> for StoredProof {
+    // formal: blocked — Name the type of the stored proof and whether it has an identity and a binding. | BSON value type | The verifier does not see the value; the test stores every BSON type. | agent_inspection_park::each_stored_type_is_read_by_its_field
+    fn from(stored: Option<&Bson>) -> Self {
+        match stored {
+            Some(Bson::Null) => Self::Null,
+            Some(Bson::Document(proof)) => Self::Document {
+                id: proof.get_str("id").is_ok(),
+                binding: proof.get_document("binding").is_ok(),
+            },
+            _ => Self::Other,
+        }
+    }
+}
+
 impl CoreStore {
     /// Read the claim that consumed a park. `None` means that nothing is left to confirm.
     // formal: core — Confirm only the park that this exact live claim consumed. | MongoDB driver, BSON and binding types | Encode the owner, operation and clock conditions, read the claim and compare the stored proof and park. | agent_inspection_park::rules::confirmation_plan
@@ -41,15 +55,7 @@ impl CoreStore {
             .map_err(unavailable)?
             .ok_or(SandboxStoreError::Conflict)?;
         let marker = row.get_document(FIELD).ok();
-        let proof = match row.get(CLAIM_PROOF) {
-            Some(Bson::Null) => StoredProof::Null,
-            Some(Bson::Document(proof)) => StoredProof::Document {
-                id: proof.get_str("id").is_ok(),
-                binding: proof.get_document("binding").is_ok(),
-            },
-            _ => StoredProof::Other,
-        };
-        match confirmation_proof(proof, marker.is_some()) {
+        match confirmation_proof(row.get(CLAIM_PROOF).into(), marker.is_some()) {
             ConfirmPlan::Settled => return Ok(None),
             ConfirmPlan::Conflict => return Err(SandboxStoreError::Conflict),
             ConfirmPlan::Confirm => {}

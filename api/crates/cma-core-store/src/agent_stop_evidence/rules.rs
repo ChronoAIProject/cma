@@ -264,3 +264,12 @@ pub fn stop_source<V, R, A: FnOnce(V) -> R, B: FnOnce() -> R>(
         None => rolled_back(),
     }
 }
+
+// Rule — A value that has to be there is returned unchanged, and without it the named error is.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures required_value_rule(stored, missing, result)))]
+pub fn required_value<V, E>(stored: Option<V>, missing: E) -> Result<V, E> {
+    match stored {
+        Some(value) => Ok(value),
+        None => Err(missing),
+    }
+}

@@ -4,4 +4,4 @@
          &&& request.status is Restarting
 -        &&& accepted.revision <= request.expected && request.expected + 1 == request.revision
 +        &&& request.expected + 1 == request.revision
-         &&& crate::agent_control_lineage::rules::stored_text_rule(reason, request.reason, true)
+         &&& match request.reason {

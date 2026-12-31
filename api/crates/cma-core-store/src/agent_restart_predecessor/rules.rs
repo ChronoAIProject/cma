@@ -211,7 +211,7 @@ pub fn stop_consumed(stop: &ConsumedStop<'_>, agent: &RestartAgent<'_>, revision
 pub fn consumed_operation<'a>(
     record: &RestartRecord<'a>,
     agent: &ControlSubject<'_>,
-    close: Option<(&str, &str)>,
+    close: (&str, &str),
 ) -> Option<&'a str> {
     if let Some(evidence) = &record.evidence {
         let receipt = match &record.stop {
@@ -236,15 +236,15 @@ pub fn consumed_operation<'a>(
             None
         };
     }
-    match (&record.stop, close) {
-        (Some(stop), Some(close)) => {
+    match &record.stop {
+        Some(stop) => {
             if stored_text(record.close.0, close.0) && stored_text(record.close.1, close.1) {
                 Some(stop.operation)
             } else {
                 None
             }
         }
-        _ => None,
+        None => None,
     }
 }
 

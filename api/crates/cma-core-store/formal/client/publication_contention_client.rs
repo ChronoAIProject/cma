@@ -39,4 +39,12 @@ fn a_long_time_stays_at_the_largest_number() {
     assert(short == 1_500 && last == u64::MAX && over == u64::MAX); // checks elapsed_time_rule with publication_contention_client::a_long_time_stays_at_the_largest_number in publication_contention::a_long_time_stays_at_the_largest_number
 }
 
+fn each_failure_has_its_own_label() {
+    let n0 = failure_label(PublicationFailure::KnownAbortedCas);
+    let n1 = failure_label(PublicationFailure::OwnerAuthorityRefused);
+    let n2 = failure_label(PublicationFailure::WorkLeaseChanged);
+    let n3 = failure_label(PublicationFailure::UnknownCommit);
+    assert(n0@ == "known_aborted_cas"@ && n1@ == "owner_authority_refused"@ && n2@ == "work_lease_changed"@ && n3@ == "unknown_commit"@); // checks publication_failure_label_rule with publication_contention_client::each_failure_has_its_own_label in publication_contention::failure_labels_keep_their_names
+}
+
 }

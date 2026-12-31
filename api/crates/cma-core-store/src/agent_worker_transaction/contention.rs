@@ -9,19 +9,9 @@ use rules::RefusalSource;
 
 pub mod rules;
 
-// formal: no decision — Return the fixed label of this failure.
-fn failure_label(failure: &PublicationFailure) -> &'static str {
-    match failure {
-        PublicationFailure::KnownAbortedCas => "known_aborted_cas",
-        PublicationFailure::OwnerAuthorityRefused => "owner_authority_refused",
-        PublicationFailure::WorkLeaseChanged => "work_lease_changed",
-        PublicationFailure::UnknownCommit => "unknown_commit",
-    }
-}
-
 // formal: blocked — Report one named failure without stored identities. | tracing subscriber and SHA-256 library | The line carries the fixed failure label and digests only. | publication_contention::boundary_lines_name_the_failure_without_identities
 pub fn diagnose(mutation: &AgentWorkMutation, failure: PublicationFailure) {
-    let failure = failure_label(&failure);
+    let failure = rules::failure_label(failure);
     tracing::info!(
         target: "agent_scheduler_failure",
         phase = "publication",

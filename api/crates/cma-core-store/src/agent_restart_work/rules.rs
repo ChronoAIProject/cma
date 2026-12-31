@@ -59,7 +59,8 @@ pub struct TeardownRequest<'a> {
     pub status: AgentStatus,
     pub expected: u64,
     pub revision: i64,
-    pub reason: &'a str,
+    /// The reason of a Stop. A Delete names none.
+    pub reason: Option<&'a str>,
     pub restart: &'a str,
 }
 
@@ -202,7 +203,7 @@ pub fn teardown_present<V>(status: AgentStatus, stored: Option<V>) -> Option<V> 
     }
 }
 
-// Rule — A teardown belongs to this Restart only when it was asked of the restarting Agent after the acceptance, scheduled at the next revision, with the same reason and the same consumed Stop.
+// Rule — A teardown belongs to this Restart only when it was asked of the restarting Agent after the acceptance, scheduled at the next revision, with the same consumed Stop and the same reason; a Delete stops for the owner.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires same_predecessor.requires(()),
     ensures teardown_requested_rule(request, agent, revision, reason, accepted, same_predecessor, result),
@@ -215,12 +216,16 @@ pub fn teardown_requested<F: FnOnce() -> bool>(
     accepted: &AcceptedRestart<'_>,
     same_predecessor: F,
 ) -> bool {
+    let asked = match request.reason {
+        Some(reason) => reason,
+        None => "owner",
+    };
     receipt_subject_matches(&request.subject, agent, request.revision, revision)
         && matches!(request.status, AgentStatus::Restarting)
         && request.expected >= accepted.revision
         && request.revision > 0
         && request.revision as u64 - 1 == request.expected
-        && stored_text(reason, request.reason)
+        && stored_text(reason, asked)
         && request.restart == accepted.operation
         && same_predecessor()
 }

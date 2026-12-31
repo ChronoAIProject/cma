@@ -18,8 +18,8 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 pub mod rules;
 use rules::{
-    dispatch_matches, first_open, last_relay, settled_restart, EffectAgent, EffectOrigin,
-    OpenPlace, OpenProof, OpenWitness, RelayEffect, RestartEffect, StoppedRuntime,
+    dispatch_matches, first_open, last_relay, nullable_field, settled_restart, EffectAgent,
+    EffectOrigin, OpenPlace, OpenProof, OpenWitness, RelayEffect, RestartEffect, StoppedRuntime,
 };
 
 pub const PINNED_RESTART_DISPATCH: &str = "agent_restart_dispatch";
@@ -194,17 +194,26 @@ fn first_relay(
 }
 
 /// Decode one optional field. A stored null is absent.
-// formal: blocked — Decode one optional field of a row. | BSON and Serde decoder | A missing or null value is absent; the decoder refuses every other form and its text is kept. | restart_dispatch::an_unreadable_field_names_itself
+// formal: core — Decode one optional field of a row. | BSON document lookup | Hand over the stored value and whether it is null. | agent_restart_dispatch::rules::nullable_field
 pub fn decode_field<T: DeserializeOwned>(
     row: &Document,
     field: &str,
 ) -> Result<Option<T>, SandboxStoreError> {
-    match row.get(field) {
-        None | Some(Bson::Null) => Ok(None),
-        Some(value) => deserialize_from_bson(value.clone())
-            .map(Some)
-            .map_err(|error| SandboxStoreError::Corrupt(format!("invalid {field}: {error}"))),
-    }
+    let stored = row.get(field);
+    nullable_field(stored, stored_null(stored))
+        .map(|value| decode_value(field, value))
+        .transpose()
+}
+
+// formal: blocked — Tell a stored null from every other stored value. | BSON value type | Decided by rules::nullable_field from this answer. | restart_dispatch::only_a_stored_null_is_absent
+fn stored_null(value: Option<&Bson>) -> bool {
+    matches!(value, Some(Bson::Null))
+}
+
+// formal: blocked — Decode one stored value. | BSON and Serde decoder | A decoder error is returned as corruption with the name of the field. | restart_dispatch::an_unreadable_field_names_itself
+fn decode_value<T: DeserializeOwned>(field: &str, value: &Bson) -> Result<T, SandboxStoreError> {
+    deserialize_from_bson(value.clone())
+        .map_err(|error| SandboxStoreError::Corrupt(format!("invalid {field}: {error}")))
 }
 
 // formal: blocked — Derive the effect key of one operation. | Kit SHA-256 key tree | The Agent, the operation and its original fence are passed unchanged. | restart_dispatch::relay_predecessor_prefers_the_last_completed_restart_and_requires_its_boot

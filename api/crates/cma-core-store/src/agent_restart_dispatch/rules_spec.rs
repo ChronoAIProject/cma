@@ -109,4 +109,8 @@ pub open spec fn last_relay_rule<D, R, F: FnOnce(D) -> R, G: FnOnce() -> R>(
     }
 }
 
+pub open spec fn nullable_field_rule<V>(stored: Option<V>, null: bool, result: Option<V>) -> bool {
+    result == (if null { None } else { stored })
+}
+
 }

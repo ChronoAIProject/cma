@@ -457,3 +457,56 @@ fn an_operator_line_names_only_the_digest() {
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
 }
+
+#[test]
+fn each_stored_type_is_read_by_its_field() {
+    use rules::{ParkDate, ParkEnvelope, ParkFlag, StoredProof};
+
+    // Each type under the name that the fields give it; every type without a name is another one.
+    let named = |read: &dyn Fn(&Bson) -> String, other: &str| -> Vec<(&str, String)> {
+        super::bson_values::every_value()
+            .iter()
+            .map(|(name, value)| (*name, read(value)))
+            .filter(|(_, read)| read != other)
+            .collect()
+    };
+    let is = |name, read: &str| (name, read.to_owned());
+    let envelope = |value: &Bson| format!("{:?}", ParkEnvelope::from(Some(value)));
+    assert_eq!(
+        named(&envelope, "Other"),
+        [
+            is("Document", "Document { fields: 1, fence: Absent }"),
+            is("Null", "Absent"),
+        ]
+    );
+    let fenced = Bson::Document(doc! {"op_fence": 3_i64});
+    assert_eq!(envelope(&fenced), "Document { fields: 1, fence: Int64(3) }");
+    assert_eq!(format!("{:?}", ParkEnvelope::from(None)), "Absent");
+    let flag = |value: &Bson| format!("{:?}", ParkFlag::from(Some(value)));
+    assert_eq!(
+        named(&flag, "Other"),
+        [is("false", "Value(false)"), is("true", "Value(true)")]
+    );
+    assert_eq!(format!("{:?}", ParkFlag::from(None)), "Absent");
+    let date = |value: &Bson| format!("{:?}", ParkDate::from(Some(value)));
+    assert_eq!(named(&date, "Other"), [is("DateTime", "At")]);
+    assert_eq!(format!("{:?}", ParkDate::from(None)), "Absent");
+    let proof = |value: &Bson| format!("{:?}", StoredProof::from(Some(value)));
+    assert_eq!(
+        named(&proof, "Other"),
+        [
+            is("Document", "Document { id: false, binding: false }"),
+            is("Null", "Null"),
+        ]
+    );
+    for (stored, read) in [
+        (doc! {"id": PARK}, "Document { id: true, binding: false }"),
+        (
+            doc! {"binding": binding()},
+            "Document { id: false, binding: true }",
+        ),
+    ] {
+        assert_eq!(proof(&Bson::Document(stored)), read);
+    }
+    assert_eq!(format!("{:?}", StoredProof::from(None)), "Other");
+}

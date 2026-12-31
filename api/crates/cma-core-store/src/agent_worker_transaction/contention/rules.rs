@@ -70,3 +70,14 @@ pub fn elapsed_milliseconds(milliseconds: u128) -> u64 {
         u64::MAX
     }
 }
+
+// Rule — Every publication failure has its own fixed label.
+#[cfg_attr(verus_keep_ghost, verus_spec(name => ensures publication_failure_label_rule(failure, name)))]
+pub fn failure_label(failure: PublicationFailure) -> &'static str {
+    match failure {
+        PublicationFailure::KnownAbortedCas => "known_aborted_cas",
+        PublicationFailure::OwnerAuthorityRefused => "owner_authority_refused",
+        PublicationFailure::WorkLeaseChanged => "work_lease_changed",
+        PublicationFailure::UnknownCommit => "unknown_commit",
+    }
+}

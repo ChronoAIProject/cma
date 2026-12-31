@@ -25,4 +25,35 @@ pub open spec fn recovery_commit_cohort_rule(
     }
 }
 
+pub open spec fn recovery_phase_label_rule(phase: Phase, name: &str) -> bool {
+    name@ == match phase {
+        Phase::Presence => "presence"@,
+        Phase::AdmittedQuery => "admitted_query"@,
+        Phase::ExpiredQuery => "expired_query"@,
+        Phase::CandidateValidation => "candidate_validation"@,
+    }
+}
+
+pub open spec fn recovery_stage_label_rule(stage: Stage, name: &str) -> bool {
+    name@ == match stage {
+        Stage::Scanned => "scanned"@,
+        Stage::Eligible => "eligible"@,
+        Stage::Admitted => "admitted"@,
+        Stage::Completed => "completed"@,
+        Stage::Skipped => "skipped"@,
+        Stage::Blocked => "blocked"@,
+    }
+}
+
+pub open spec fn recovery_outcome_label_rule(outcome: Outcome, name: &str) -> bool {
+    name@ == match outcome {
+        Outcome::Observed => "observed"@,
+        Outcome::Committed => "committed"@,
+        Outcome::Replay => "replay"@,
+        Outcome::Refused => "refused"@,
+        Outcome::KnownAbort => "known_abort"@,
+        Outcome::Unknown => "unknown"@,
+    }
+}
+
 }

@@ -195,4 +195,10 @@ fn any_captured_marker_is_cleared(marker: &u64) {
     assert(captured && !absent); // checks marker_clear_rule with retained_retry_client::any_captured_marker_is_cleared in retained_retry::any_captured_marker_is_cleared
 }
 
+fn each_refusal_has_its_stored_name() {
+    let n0 = connection_refusal_name(ConnectionRetryRefusal::RuntimeUnavailable);
+    let n1 = connection_refusal_name(ConnectionRetryRefusal::ParentNotReady);
+    assert(n0@ == "agent_runtime_unavailable"@ && n1@ == "agent_parent_not_ready"@); // checks connection_refusal_name_rule with retained_retry_client::each_refusal_has_its_stored_name in retained_retry::refusal_names_match_their_stored_form
+}
+
 }

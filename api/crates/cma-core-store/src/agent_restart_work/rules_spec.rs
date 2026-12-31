@@ -87,7 +87,10 @@ pub open spec fn teardown_requested_rule<F: FnOnce() -> bool>(
         &&& crate::agent_control_receipt::rules::receipt_subject_rule(&request.subject, agent, request.revision, revision, true)
         &&& request.status is Restarting
         &&& accepted.revision <= request.expected && request.expected + 1 == request.revision
-        &&& crate::agent_control_lineage::rules::stored_text_rule(reason, request.reason, true)
+        &&& match request.reason {
+            Some(asked) => crate::agent_control_lineage::rules::stored_text_rule(reason, asked, true),
+            None => crate::agent_control_lineage::rules::stored_text_rule(reason, "owner", true),
+        }
         &&& request.restart@ == accepted.operation@
     };
     if asked { same_predecessor.ensures((), result) } else { !result }

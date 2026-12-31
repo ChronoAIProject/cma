@@ -211,3 +211,45 @@ fn pending_work_keeps_the_material_clock_running() {
     finished.status = AgentStatus::Ready;
     assert!(!publishes(&finished, &next));
 }
+
+#[test]
+fn every_layer_2_state_keeps_its_name() {
+    use cma_core_store::connection_recovery_activity::rules::{
+        RecoveryMessage, RecoveryOperation, RecoverySkill,
+    };
+    use layer2_core::sandbox::{
+        AgentOperationDelivery, AgentSkillInstallStatus, FirstMessageDelivery,
+    };
+
+    for (stored, name) in [
+        (AgentSkillInstallStatus::Pending, "Pending"),
+        (AgentSkillInstallStatus::Installed, "Installed"),
+        (AgentSkillInstallStatus::Failed, "Failed"),
+    ] {
+        assert_eq!(format!("{:?}", RecoverySkill::from(stored)), name);
+    }
+    for (stored, name) in [
+        (FirstMessageDelivery::Queued, "Queued"),
+        (FirstMessageDelivery::DispatchFenced, "DispatchFenced"),
+        (FirstMessageDelivery::WriteConfirmed, "WriteConfirmed"),
+        (FirstMessageDelivery::ExecutionObserved, "ExecutionObserved"),
+        (FirstMessageDelivery::Completed, "Completed"),
+        (FirstMessageDelivery::Failed, "Failed"),
+        (FirstMessageDelivery::RecoveryRequired, "RecoveryRequired"),
+    ] {
+        assert_eq!(format!("{:?}", RecoveryMessage::from(stored)), name);
+    }
+    for (stored, name) in [
+        (AgentOperationDelivery::DispatchFenced, "DispatchFenced"),
+        (AgentOperationDelivery::WriteConfirmed, "WriteConfirmed"),
+        (
+            AgentOperationDelivery::ExecutionObserved,
+            "ExecutionObserved",
+        ),
+        (AgentOperationDelivery::PreWriteFailed, "PreWriteFailed"),
+        (AgentOperationDelivery::RecoveryRequired, "RecoveryRequired"),
+        (AgentOperationDelivery::RuntimeLost, "RuntimeLost"),
+    ] {
+        assert_eq!(format!("{:?}", RecoveryOperation::from(stored)), name);
+    }
+}

@@ -105,4 +105,10 @@ fn an_acknowledgement_comes_first() {
     assert(stored == 3 && rolled == 9); // checks stop_source_rule with stop_evidence_client::an_acknowledgement_comes_first in stop_evidence::an_acknowledgement_hides_the_stopped_restart
 }
 
+fn a_missing_value_gives_its_error() {
+    let kept = required_value(Some(7u64), 3u8);
+    let missing = required_value::<u64, u8>(None, 3u8);
+    assert(kept == Ok::<u64, u8>(7u64) && missing == Err::<u64, u8>(3u8)); // checks required_value_rule with stop_evidence_client::a_missing_value_gives_its_error in stop_evidence::a_stopped_restart_proves_its_stop_once
+}
+
 }

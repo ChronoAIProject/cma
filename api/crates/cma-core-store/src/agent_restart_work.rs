@@ -277,7 +277,7 @@ fn recorded_open<'a>(agent: &Agent, open: &'a AgentOpenRequest) -> RecordedOpen<
     }
 }
 
-// formal: blocked — Name the process effect of one ledger entry. | Layer 2 effect enum | Every effect has its own arm, so a new one does not compile without a choice. | restart_work::a_recorded_open_is_the_only_unresolved_effect
+// formal: blocked — Name the process effect of one ledger entry. | Layer 2 effect enum | Every effect has its own arm, so a new one does not compile without a choice. | restart_work::every_effect_of_the_ledger_keeps_its_meaning
 fn process_effect(effect: AgentEffect) -> ProcessEffect {
     match effect {
         AgentEffect::OpenConversation => ProcessEffect::Open,
@@ -315,19 +315,18 @@ fn requested(agent: &Agent) -> Option<&'static str> {
         .map(AgentStopReason::as_str)
 }
 
-// formal: blocked — Borrow a stored teardown request. A Delete always stops for the owner. | Layer 2 control request | Each text is borrowed and each number is copied unchanged. | restart_work::a_teardown_belongs_to_its_restart
+// formal: blocked — Borrow a stored teardown request. | Layer 2 control request | Each text is borrowed and each number is copied unchanged; a Delete has no reason. | restart_work::a_teardown_keeps_the_reason_of_its_request
 fn teardown_request(witness: &Witness) -> TeardownRequest<'_> {
     let target = witness.request.target();
-    let reason = match &witness.request {
-        ControlRequest::Stop(request) => &request.reason,
-        ControlRequest::Delete(_) => &AgentStopReason::Owner,
-    };
+    let (_, reason) = witness
+        .request
+        .either(|stop| Some(stop.reason.as_str()), |_| None);
     TeardownRequest {
         subject: subject(target),
         status: target.expected_status,
         expected: target.expected_revision,
         revision: witness.revision,
-        reason: reason.as_str(),
+        reason,
         restart: &witness.restart_operation_id,
     }
 }

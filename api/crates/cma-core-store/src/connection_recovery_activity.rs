@@ -18,6 +18,48 @@ use rules::{
 const SCHEDULED: &str = "quiet_connection_recovery_schedule_v1";
 pub const COMPLETED: &str = "quiet_connection_recovery_activity_v1";
 
+// Layer 2 declares these enums, so the verifier cannot see them. Each function below renames
+// their variants one by one and decides nothing else.
+impl From<AgentSkillInstallStatus> for RecoverySkill {
+    // formal: blocked — Give each skill installation status its rule value. | Layer 2 skill status | The verifier does not see the value; the test names every one. | connection_recovery_activity::every_layer_2_state_keeps_its_name
+    fn from(value: AgentSkillInstallStatus) -> Self {
+        match value {
+            AgentSkillInstallStatus::Pending => Self::Pending,
+            AgentSkillInstallStatus::Installed => Self::Installed,
+            AgentSkillInstallStatus::Failed => Self::Failed,
+        }
+    }
+}
+
+impl From<FirstMessageDelivery> for RecoveryMessage {
+    // formal: blocked — Give each delivery state of a first message its rule value. | Layer 2 delivery state | The verifier does not see the value; the test names every one. | connection_recovery_activity::every_layer_2_state_keeps_its_name
+    fn from(value: FirstMessageDelivery) -> Self {
+        match value {
+            FirstMessageDelivery::Queued => Self::Queued,
+            FirstMessageDelivery::DispatchFenced => Self::DispatchFenced,
+            FirstMessageDelivery::WriteConfirmed => Self::WriteConfirmed,
+            FirstMessageDelivery::ExecutionObserved => Self::ExecutionObserved,
+            FirstMessageDelivery::Completed => Self::Completed,
+            FirstMessageDelivery::Failed => Self::Failed,
+            FirstMessageDelivery::RecoveryRequired => Self::RecoveryRequired,
+        }
+    }
+}
+
+impl From<AgentOperationDelivery> for RecoveryOperation {
+    // formal: blocked — Give each delivery state of an operation its rule value. | Layer 2 delivery state | The verifier does not see the value; the test names every one. | connection_recovery_activity::every_layer_2_state_keeps_its_name
+    fn from(value: AgentOperationDelivery) -> Self {
+        match value {
+            AgentOperationDelivery::DispatchFenced => Self::DispatchFenced,
+            AgentOperationDelivery::WriteConfirmed => Self::WriteConfirmed,
+            AgentOperationDelivery::ExecutionObserved => Self::ExecutionObserved,
+            AgentOperationDelivery::PreWriteFailed => Self::PreWriteFailed,
+            AgentOperationDelivery::RecoveryRequired => Self::RecoveryRequired,
+            AgentOperationDelivery::RuntimeLost => Self::RuntimeLost,
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct Schedule {
     conversation_id: String,
@@ -113,29 +155,8 @@ pub fn completed_update(
             .work
             .live_skills
             .iter()
-            .map(|skill| match skill.status {
-                AgentSkillInstallStatus::Pending => RecoverySkill::Pending,
-                AgentSkillInstallStatus::Installed => RecoverySkill::Installed,
-                AgentSkillInstallStatus::Failed => RecoverySkill::Failed,
-            })
+            .map(|skill| skill.status.into())
             .collect()
-    };
-    let message = |state: &FirstMessageDelivery| match state {
-        FirstMessageDelivery::Queued => RecoveryMessage::Queued,
-        FirstMessageDelivery::DispatchFenced => RecoveryMessage::DispatchFenced,
-        FirstMessageDelivery::WriteConfirmed => RecoveryMessage::WriteConfirmed,
-        FirstMessageDelivery::ExecutionObserved => RecoveryMessage::ExecutionObserved,
-        FirstMessageDelivery::Completed => RecoveryMessage::Completed,
-        FirstMessageDelivery::Failed => RecoveryMessage::Failed,
-        FirstMessageDelivery::RecoveryRequired => RecoveryMessage::RecoveryRequired,
-    };
-    let operation = |state: &AgentOperationDelivery| match state {
-        AgentOperationDelivery::DispatchFenced => RecoveryOperation::DispatchFenced,
-        AgentOperationDelivery::WriteConfirmed => RecoveryOperation::WriteConfirmed,
-        AgentOperationDelivery::ExecutionObserved => RecoveryOperation::ExecutionObserved,
-        AgentOperationDelivery::PreWriteFailed => RecoveryOperation::PreWriteFailed,
-        AgentOperationDelivery::RecoveryRequired => RecoveryOperation::RecoveryRequired,
-        AgentOperationDelivery::RuntimeLost => RecoveryOperation::RuntimeLost,
     };
     let (current_skills, next_skills) = (skills(current), skills(next));
     let [current_view, next_view] =
@@ -152,11 +173,11 @@ pub fn completed_update(
                     first_message: conversation
                         .first_message
                         .as_ref()
-                        .map(|first| message(&first.state)),
+                        .map(|first| first.state.into()),
                     operation: conversation
                         .operation
                         .as_ref()
-                        .map(|record| operation(&record.state)),
+                        .map(|record| record.state.into()),
                     skills,
                 },
                 conversation: conversation.conversation_id.as_deref(),

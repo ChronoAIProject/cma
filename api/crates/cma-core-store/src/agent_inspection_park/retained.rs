@@ -12,6 +12,44 @@ use super::*;
 
 mod identity;
 
+// BSON declares the stored value, so the verifier cannot see it. Each conversion below names the
+// type of one field and copies its payload; the rules decide what the type means.
+impl From<Option<&Bson>> for ParkEnvelope {
+    // formal: blocked — Name the type of the stored operation envelope, its size and its fence. | BSON value type | The verifier does not see the value; the test stores every BSON type. | agent_inspection_park::each_stored_type_is_read_by_its_field
+    fn from(stored: Option<&Bson>) -> Self {
+        match stored {
+            None | Some(Bson::Null) => Self::Absent,
+            Some(Bson::Document(envelope)) => Self::Document {
+                fields: envelope.len(),
+                fence: number(envelope, "op_fence"),
+            },
+            Some(_) => Self::Other,
+        }
+    }
+}
+
+impl From<Option<&Bson>> for ParkFlag {
+    // formal: blocked — Name the type of a stored flag and copy the flag. | BSON value type | The verifier does not see the value; the test stores every BSON type. | agent_inspection_park::each_stored_type_is_read_by_its_field
+    fn from(stored: Option<&Bson>) -> Self {
+        match stored {
+            None => Self::Absent,
+            Some(Bson::Boolean(value)) => Self::Value(*value),
+            Some(_) => Self::Other,
+        }
+    }
+}
+
+impl From<Option<&Bson>> for ParkDate {
+    // formal: blocked — Name the type of a stored date. | BSON value type | The verifier does not see the value; the test stores every BSON type. | agent_inspection_park::each_stored_type_is_read_by_its_field
+    fn from(stored: Option<&Bson>) -> Self {
+        match stored {
+            None => Self::Absent,
+            Some(Bson::DateTime(_)) => Self::At,
+            Some(_) => Self::Other,
+        }
+    }
+}
+
 /// Aggregation custody of a retained park: the same conversation under the same settled
 /// operation custody. A settled envelope keeps only its last allocated fence; no envelope
 /// is fence 0. Any admitted operation, including an executing Turn, supersedes the park.
@@ -44,25 +82,17 @@ pub(super) fn custody(marker: &str) -> Document {
 
 /// The retained conversation and settled operation fence as the Agent row records them.
 /// An admitted operation, including an executing Turn, has no retained park custody.
-// formal: core — Name the retained conversation only under a settled operation envelope. | BSON | Observe the stored conversation, its generation and the envelope shape. | agent_inspection_park::rules::settled_connection_fence
+// formal: core — Name the retained conversation only under a settled operation envelope. | BSON | Pass the stored conversation, its generation and the envelope by their stored types. | agent_inspection_park::rules::settled_connection_fence
 pub fn connection(row: &Document) -> Option<Document> {
     let conversation = row
         .get_document("record")
         .and_then(|record| record.get_document("conversation"))
         .ok()?;
     let id = conversation.get_str("conversation_id").ok();
-    let envelope = match row.get("op_lease") {
-        None | Some(Bson::Null) => ParkEnvelope::Absent,
-        Some(Bson::Document(envelope)) => ParkEnvelope::Document {
-            fields: envelope.len(),
-            fence: number(envelope, "op_fence"),
-        },
-        Some(_) => ParkEnvelope::Other,
-    };
     let fence = settled_connection_fence(
         id.map(str::as_bytes),
         number(conversation, "runtime_generation"),
-        envelope,
+        row.get("op_lease").into(),
     )?;
     let generation = conversation.get("runtime_generation")?.clone();
     Some(doc! {"conversation_id": id?, "runtime_generation": generation, "settled_fence": fence})
@@ -272,23 +302,14 @@ impl RetainedRefusal<'_> {
     }
 }
 
-// formal: core — Read the park's progress, or refuse it as corrupt. | BSON | Observe each optional boolean and the optional date by its exact type. | agent_inspection_park::rules::read_flags
+// formal: core — Read the park's progress, or refuse it as corrupt. | BSON | Pass each optional flag and the optional date by its stored type. | agent_inspection_park::rules::read_flags
 fn stored_flags(marker: &Document) -> Result<ParkFlags, SandboxStoreError> {
-    let flag = |field| match marker.get(field) {
-        None => ParkFlag::Absent,
-        Some(Bson::Boolean(value)) => ParkFlag::Value(*value),
-        Some(_) => ParkFlag::Other,
-    };
     read_flags(&StoredParkFlags {
-        inspection_confirmed: flag("inspection_confirmed"),
-        retry: flag("retry"),
-        retry_claimed: flag("retry_claimed"),
-        probe_spent: flag("probe_spent"),
-        probe_at: match marker.get("probe_at") {
-            None => ParkDate::Absent,
-            Some(Bson::DateTime(_)) => ParkDate::At,
-            Some(_) => ParkDate::Other,
-        },
+        inspection_confirmed: marker.get("inspection_confirmed").into(),
+        retry: marker.get("retry").into(),
+        retry_claimed: marker.get("retry_claimed").into(),
+        probe_spent: marker.get("probe_spent").into(),
+        probe_at: marker.get("probe_at").into(),
     })
     .ok_or_else(invalid_observation)
 }
