@@ -1,0 +1,6 @@
+--- a/src/runtime_update_records_spec.rs
++++ b/src/runtime_update_records_spec.rs
+@@ -18,2 +18,2 @@
+ pub open spec fn terminal_request_rule(completed: Option<&str>, failed: Option<&str>, result: bool) -> bool {
+-    result <==> completed is Some || failed is Some
++    result <==> completed is Some && failed is Some

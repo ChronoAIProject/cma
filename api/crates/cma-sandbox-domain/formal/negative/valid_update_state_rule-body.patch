@@ -1,0 +1,7 @@
+--- a/src/runtime_update_records.rs
++++ b/src/runtime_update_records.rs
+@@ -98,3 +98,3 @@
+     let invalid = SandboxModelError::InvalidValue { field: "sandbox.runtime_update" };
+-    if seconds_from_rfc3339(checked).is_none() || !valid_version(version) {
++    if seconds_from_rfc3339(checked).is_none() || !valid_version(version) || request.is_none() {
+         return Err(invalid);

@@ -41,44 +41,24 @@ pub struct SandboxRuntimeUpdateRequest {
 }
 
 impl SandboxRuntimeUpdateRequest {
-    // formal: open — Prove either retained terminal time makes the request terminal.
+    // formal: core — Either retained completion or failure timestamp ends the request. | runtime_update_records::terminal_request
     pub fn is_terminal(&self) -> bool {
-        self.completed_at.is_some() || self.failed_at.is_some()
+        terminal_request(self.completed_at.as_deref(), self.failed_at.as_deref())
     }
 }
 
 impl SandboxRuntimeUpdateState {
-    // formal: open — Prove the exact timestamp and mutually exclusive terminal evidence rules.
+    // formal: core — Check the exact retained version, timestamps and mutually exclusive terminal evidence. | runtime_update_records::valid_update_state
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        if seconds_from_rfc3339(&self.checked_at).is_none()
-            || !valid_version(&self.observed_version)
-        {
-            return Err(invalid());
-        }
-        if let Some(request) = &self.request {
-            if !valid_version(&request.target_version)
-                || seconds_from_rfc3339(&request.requested_at).is_none()
-                || [
-                    &request.started_at,
-                    &request.completed_at,
-                    &request.failed_at,
-                ]
-                .into_iter()
-                .flatten()
-                .any(|at| seconds_from_rfc3339(at).is_none())
-                || (request.completed_at.is_some()
-                    && (request.started_at.is_none()
-                        || request.failure.is_some()
-                        || request.failed_at.is_some()))
-                || (request.failed_at.is_some()
-                    && (request.started_at.is_none()
-                        || request.failure.is_none()
-                        || request.completed_at.is_some()))
-            {
-                return Err(invalid());
-            }
-        }
-        Ok(())
+        let request = self.request.as_ref().map(|request| UpdateObservation {
+            target: &request.target_version,
+            requested: &request.requested_at,
+            started: request.started_at.as_deref(),
+            completed: request.completed_at.as_deref(),
+            failed: request.failed_at.as_deref(),
+            failure: request.failure.as_ref(),
+        });
+        valid_update_state(&self.checked_at, &self.observed_version, request)
     }
 }
 
@@ -91,6 +71,47 @@ pub fn valid_version(value: &str) -> bool {
             |c: char| c <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&c),
         )
 }
-fn invalid() -> SandboxModelError {
-    SandboxModelError::invalid_value("sandbox.runtime_update")
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct UpdateObservation<'a> {
+    pub target: &'a str,
+    pub requested: &'a str,
+    pub started: Option<&'a str>,
+    pub completed: Option<&'a str>,
+    pub failed: Option<&'a str>,
+    pub failure: Option<&'a TypedFailure>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures terminal_request_rule(completed, failed, result)))]
+pub fn terminal_request(completed: Option<&str>, failed: Option<&str>) -> bool {
+    completed.is_some() || failed.is_some()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures valid_update_state_rule(
+    checked, version, request, result
+)))]
+pub fn valid_update_state(
+    checked: &str,
+    version: &str,
+    request: Option<UpdateObservation<'_>>,
+) -> Result<(), SandboxModelError> {
+    let invalid = SandboxModelError::InvalidValue { field: "sandbox.runtime_update" };
+    if seconds_from_rfc3339(checked).is_none() || !valid_version(version) {
+        return Err(invalid);
+    }
+    if let Some(request) = request {
+        if !valid_version(request.target)
+            || seconds_from_rfc3339(request.requested).is_none()
+            || matches!(request.started, Some(at) if seconds_from_rfc3339(at).is_none())
+            || matches!(request.completed, Some(at) if seconds_from_rfc3339(at).is_none())
+            || matches!(request.failed, Some(at) if seconds_from_rfc3339(at).is_none())
+            || (request.completed.is_some()
+                && (request.started.is_none() || request.failure.is_some() || request.failed.is_some()))
+            || (request.failed.is_some()
+                && (request.started.is_none() || request.failure.is_none() || request.completed.is_some()))
+        {
+            return Err(invalid);
+        }
+    }
+    Ok(())
 }
