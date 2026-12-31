@@ -89,6 +89,26 @@ pub fn startup_open_continuation<Reply>(
     }
 }
 
+/// Keep the first Open reply until the hydration route has settled.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupOpenHydration<Reply> {
+    Retry(Reply),
+    Return(Reply),
+}
+
+/// Rule — Retry direct Open only after successful hydration. Preserve the original Open reply on either route.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_open_after_hydration_result(first_reply, hydrated, result)))]
+pub fn startup_open_after_hydration<Reply, Error>(
+    first_reply: Reply,
+    hydrated: Result<(), Error>,
+) -> StartupOpenHydration<Reply> {
+    match hydrated {
+        Ok(()) => StartupOpenHydration::Retry(first_reply),
+        Err(_) => StartupOpenHydration::Return(first_reply),
+    }
+}
+
 /// The result and any observation to apply before returning it to the driver.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]

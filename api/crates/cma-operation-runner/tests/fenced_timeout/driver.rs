@@ -20,6 +20,23 @@ use std::{collections::VecDeque, sync::Mutex};
 use tokio::time::Instant;
 
 #[test]
+fn startup_open_retries_only_after_successful_hydration() {
+    use cma_operation_runner::fenced_timeout::startup_open::{
+        startup_open_after_hydration, StartupOpenHydration,
+    };
+
+    let original = Err::<u64, _>("unknown runtime original".to_owned());
+    assert_eq!(
+        startup_open_after_hydration(original.clone(), Ok::<(), &str>(())),
+        StartupOpenHydration::Retry(original.clone()),
+    );
+    assert_eq!(
+        startup_open_after_hydration(original.clone(), Err("hydration lost custody")),
+        StartupOpenHydration::Return(original),
+    );
+}
+
+#[test]
 fn startup_open_continues_without_repeating_a_direct_reply() {
     use cma_operation_runner::fenced_timeout::startup_open::{
         startup_open_continuation, StartupOpenContinuation,

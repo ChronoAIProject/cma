@@ -20,9 +20,9 @@ use cma_operation_runner::fenced_timeout::{
     StartupReadCompletion, StartupRollbackAdmission, StartupRollbackFailureEvidence, StartupWriteCompletion,
 };
 use cma_operation_runner::fenced_timeout::startup_open::{
-    startup_checkout_detail_offset, startup_open_action, startup_open_continuation,
-    startup_open_payload, StartupOpenAction, StartupOpenContinuation, StartupOpenFailure,
-    StartupOpenPayload,
+    startup_checkout_detail_offset, startup_open_action, startup_open_after_hydration,
+    startup_open_continuation, startup_open_payload, StartupOpenAction, StartupOpenContinuation,
+    StartupOpenFailure, StartupOpenHydration, StartupOpenPayload,
 };
 use cma_operation_runner::fenced_timeout::{PhaseBError as StartupPhaseError, StartupOpenRoute};
 use cma_operation_runner::ownership::OwnerIdentity as StartupStoreOwnerIdentity;
@@ -39,6 +39,17 @@ use cma_sandbox_domain::lease::{LeaseObservation as StartupLeaseObservation, OpE
 use cma_kit_mongo::transactions::CommitResolution as StartupCommitResolution;
 
 verus! {
+
+pub fn check_startup_open_after_hydration(first_reply: Result<u8, u8>, hydrated: Result<(), u8>) {
+    let decision = startup_open_after_hydration(first_reply, hydrated);
+    let retry = startup_open_after_hydration(Err::<u8, u8>(7), Ok::<(), u8>(()));
+    let refused = startup_open_after_hydration(Err::<u8, u8>(7), Err::<(), u8>(9));
+    let ghost exact_refusal = hydrated is Err ==>
+        decision == StartupOpenHydration::Return(first_reply);
+    assert(exact_refusal && refused == StartupOpenHydration::Return(Err(7u8))); // checks startup_open_after_hydration_result with check_startup_open_after_hydration in fenced_timeout::driver::startup_open_retries_only_after_successful_hydration
+    assert(hydrated is Ok ==> decision == StartupOpenHydration::Retry(first_reply));
+    assert(retry == StartupOpenHydration::Retry(Err(7u8)));
+}
 
 pub fn check_startup_open_continuation(route: StartupOpenRoute, reply: Option<u8>) {
     let actual = startup_open_continuation(route, reply);

@@ -45,4 +45,12 @@ pub open spec fn startup_open_continuation_result<Reply>(
         poll_notice == (route is InspectWithNotice))
 }
 
+pub open spec fn startup_open_after_hydration_result<Reply, Error>(
+    first_reply: Reply, hydrated: Result<(), Error>, result: StartupOpenHydration<Reply>,
+) -> bool {
+    &&& (result is Retry <==> hydrated is Ok)
+    &&& (result matches StartupOpenHydration::Retry(reply) ==> reply == first_reply)
+    &&& (result matches StartupOpenHydration::Return(reply) ==> reply == first_reply)
+}
+
 }
