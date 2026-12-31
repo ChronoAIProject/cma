@@ -208,4 +208,42 @@ pub fn check_browser_login_start(remaining: Option<u128>, read_only: bool) {
         && readonly_live is ReadSubject && writable_live is ReadSubject); // checks browser_login_start_rule with check_browser_login_start in standing_selection::expired_browser_login_cleanup_requires_a_writable_request
 }
 
+pub fn check_browser_custody_token(
+    subject: &str, incarnation: &str, generation: u64, token: &str, expiry: u64,
+) {
+    let actual = browser_custody_token(
+        (subject, incarnation, generation), (subject, incarnation, generation),
+        token, Some((token, expiry)),
+    );
+    let original = ("s", "i", 8);
+    let wrong_owner = browser_custody_token(original, ("o", "i", 8), "a", Some(("a", 23u64)));
+    let wrong_record = browser_custody_token(original, ("s", "j", 8), "a", Some(("a", 23u64)));
+    let rotated = browser_custody_token(original, ("s", "i", 9), "a", Some(("a", 23u64)));
+    let older = browser_custody_token(original, ("s", "i", 7), "a", Some(("a", 23u64)));
+    let wrong_token = browser_custody_token(original, original, "a", Some(("b", 23u64)));
+    let exact = browser_custody_token(original, original, "a", Some(("a", 23u64)));
+    proof {
+        reveal_strlit("s");
+        reveal_strlit("o");
+        reveal_strlit("i");
+        reveal_strlit("j");
+        reveal_strlit("a");
+        reveal_strlit("b");
+    }
+    assert(actual == Some(expiry) && exact == Some(23)
+        && wrong_owner is None && wrong_record is None
+        && rotated is None && older is None && wrong_token is None); // checks browser_custody_token_rule with check_browser_custody_token in standing_selection::browser_custody_requires_the_original_token_and_fence
+}
+
+pub fn check_browser_custody_expiry(original: Option<u128>, observed: Option<u128>, exact: bool) {
+    let actual = browser_custody_expiry(original, observed, exact);
+    let exact_live = browser_custody_expiry(Some(19), Some(19), true);
+    let different = browser_custody_expiry(Some(19), Some(20), true);
+    let ordinary = browser_custody_expiry(Some(19), Some(20), false);
+    let deadline = browser_custody_expiry(Some(0), Some(0), true);
+    let expired = browser_custody_expiry(None, None, false);
+    assert((actual && exact ==> original == observed)
+        && exact_live && !different && ordinary && !deadline && !expired); // checks browser_custody_expiry_rule with check_browser_custody_expiry in standing_selection::browser_custody_expiry_is_live_and_exact_when_requested
+}
+
 }

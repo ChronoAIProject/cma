@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -253,3 +253,3 @@
+     accepted <==> exists|remaining: u128| observed == Some(remaining) && remaining > 0
+-        && (exact ==> original == Some(remaining))
++        && (exact ==> original.is_some())
+ }

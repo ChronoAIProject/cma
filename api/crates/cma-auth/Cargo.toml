@@ -1540,6 +1540,8 @@ items = [
     "standing_rules::browser_successor_allowed",
     "standing_rules::browser_token_is_usable",
     "standing_rules::browser_login_start",
+    "standing_rules::browser_custody_token",
+    "standing_rules::browser_custody_expiry",
     "standing_rules::BrowserLoginStart",
     "standing_rules::BrowserLoginStart::ReadSubject",
     "standing_rules::BrowserLoginStart::Refuse",

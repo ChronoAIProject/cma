@@ -474,3 +474,30 @@ pub fn browser_login_start(remaining: Option<u128>, read_only: bool) -> BrowserL
         BrowserLoginStart::DeleteExpiredLogin
     }
 }
+
+// Rule — Select the observed expiry only for the original browser subject, incarnation, generation and access token.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    ensures browser_custody_token_rule(original, observed, token, observed_token, selected),
+))]
+pub fn browser_custody_token<Expiry>(
+    original: (&str, &str, u64),
+    observed: (&str, &str, u64),
+    token: &str,
+    observed_token: Option<(&str, Expiry)>,
+) -> Option<Expiry> {
+    if original.0 != observed.0 || original.1 != observed.1 || original.2 != observed.2 {
+        return None;
+    }
+    match observed_token {
+        Some((current, expiry)) if current == token => Some(expiry),
+        _ => None,
+    }
+}
+
+// Rule — The observed expiry must be strictly future and, for exact custody, equal the original expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures browser_custody_expiry_rule(original, observed, exact, accepted),
+))]
+pub fn browser_custody_expiry(original: Option<u128>, observed: Option<u128>, exact: bool) -> bool {
+    matches!(observed, Some(nanos) if nanos > 0) && (!exact || original == observed)
+}

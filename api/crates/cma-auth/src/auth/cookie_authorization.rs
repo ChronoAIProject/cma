@@ -345,20 +345,45 @@ pub(super) async fn current_custody(
     require_matching_custody(state, tokens, &current, false)
 }
 
+// formal: core — Select custody by the original token and fence, then check its expiry on the wall clock. | standing_rules::browser_custody_token | standing_rules::browser_custody_expiry
 pub(super) fn require_matching_custody(
     state: &SubjectAuthState,
     tokens: &DurableSubjectTokens,
     current: &SubjectAuthState,
     exact_expiry: bool,
 ) -> Result<(), CustodyError> {
-    let unchanged = current.subject == state.subject
-        && current.incarnation == state.incarnation
-        && current.token_generation == state.token_generation
-        && current.tokens.as_ref().is_some_and(|current_tokens| {
-            current_tokens.access_token == tokens.access_token
-                && current_tokens.expires_at > SystemTime::now()
-                && (!exact_expiry || current_tokens.expires_at == tokens.expires_at)
-        });
+    use crate::standing_rules::{browser_custody_expiry, browser_custody_token};
+    let expiry = browser_custody_token(
+        (
+            state.subject.as_str(),
+            &state.incarnation,
+            state.token_generation,
+        ),
+        (
+            current.subject.as_str(),
+            &current.incarnation,
+            current.token_generation,
+        ),
+        tokens.access_token.expose(),
+        current
+            .tokens
+            .as_ref()
+            .map(|current| (current.access_token.expose(), current.expires_at)),
+    );
+    let unchanged = expiry.is_some_and(|expiry| {
+        let now = SystemTime::now();
+        let remaining = |expiry: SystemTime| {
+            expiry
+                .duration_since(now)
+                .ok()
+                .map(|left| left.as_nanos())
+        };
+        browser_custody_expiry(
+            remaining(tokens.expires_at),
+            remaining(expiry),
+            exact_expiry,
+        )
+    });
     if !unchanged {
         identity::verification_failure("cookie", "authority_changed", None);
         return Err(CustodyError::Changed);

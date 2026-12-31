@@ -235,4 +235,23 @@ pub open spec fn browser_login_start_rule(
     &&& (action is Refuse) <==> !live && !cleanup
 }
 
+pub open spec fn browser_custody_token_rule<Expiry>(
+    original: (&str, &str, u64), observed: (&str, &str, u64), token: &str,
+    observed_token: Option<(&str, Expiry)>, selected: Option<Expiry>,
+) -> bool {
+    let original_identity = observed.0@ =~= original.0@ && observed.1@ =~= original.1@
+        && observed.2 == original.2;
+    &&& selected.is_some() <==> original_identity
+        && (observed_token matches Some((current, _)) && current@ =~= token@)
+    &&& selected matches Some(expiry) ==>
+        (observed_token matches Some((_, original_expiry)) && expiry == original_expiry)
+}
+
+pub open spec fn browser_custody_expiry_rule(
+    original: Option<u128>, observed: Option<u128>, exact: bool, accepted: bool,
+) -> bool {
+    accepted <==> exists|remaining: u128| observed == Some(remaining) && remaining > 0
+        && (exact ==> original == Some(remaining))
+}
+
 }

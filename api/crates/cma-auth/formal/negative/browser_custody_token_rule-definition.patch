@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -242,3 +242,3 @@
+     let original_identity = observed.0@ =~= original.0@ && observed.1@ =~= original.1@
+-        && observed.2 == original.2;
++        && observed.2 <= original.2;
+     &&& selected.is_some() <==> original_identity

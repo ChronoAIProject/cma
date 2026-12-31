@@ -346,3 +346,42 @@ fn expired_browser_login_cleanup_requires_a_writable_request() {
         ));
     }
 }
+
+#[test]
+fn browser_custody_requires_the_original_token_and_fence() {
+    use cma_auth::standing_rules::browser_custody_token;
+    let original = ("subject", "incarnation", 8);
+    for candidate in [
+        ("other", "incarnation", 8),
+        ("subject", "other", 8),
+        ("subject", "incarnation", 9),
+        ("subject", "incarnation", 7),
+    ] {
+        assert_eq!(
+            browser_custody_token(original, candidate, "credential", Some(("credential", 23))),
+            None
+        );
+    }
+    assert_eq!(
+        browser_custody_token(original, original, "credential", Some(("other", 23))),
+        None
+    );
+    assert_eq!(
+        browser_custody_token::<u64>(original, original, "credential", None),
+        None
+    );
+    assert_eq!(
+        browser_custody_token(original, original, "credential", Some(("credential", 23))),
+        Some(23)
+    );
+}
+
+#[test]
+fn browser_custody_expiry_is_live_and_exact_when_requested() {
+    use cma_auth::standing_rules::browser_custody_expiry;
+    assert!(browser_custody_expiry(Some(19), Some(19), true));
+    assert!(!browser_custody_expiry(Some(19), Some(20), true));
+    assert!(browser_custody_expiry(Some(19), Some(20), false));
+    assert!(!browser_custody_expiry(Some(0), Some(0), true));
+    assert!(!browser_custody_expiry(None, None, false));
+}
