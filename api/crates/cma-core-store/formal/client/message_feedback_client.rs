@@ -215,4 +215,12 @@ verus! {
         let actual = feedback_legacy_encoding(expanded);
         assert(expanded == actual.is_none());
     }
+
+    fn check_identity_parts(owner: &u64, agent: &u64, sequence: u64) {
+        let exact = feedback_identity_parts(&7u64, &8u64, 9);
+        assert(exact.2 == 9); // checks feedback_identity_parts_rule with message_feedback_client::check_identity_parts in message_feedback::feedback_identity_preserves_owner_agent_and_sequence
+        assert(*exact.0 == 7 && *exact.1 == 8);
+        let parts = feedback_identity_parts(owner, agent, sequence);
+        assert(*parts.0 == *owner && *parts.1 == *agent && parts.2 == sequence);
+    }
 }

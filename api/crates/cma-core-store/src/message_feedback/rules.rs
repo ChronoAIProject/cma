@@ -359,3 +359,13 @@ pub fn feedback_legacy_encoding(expanded: bool) -> Option<[&'static str; 5]> {
         Some(feedback_detail_fields())
     }
 }
+
+// Rule — Feed the original owner, Agent and sequence to the feedback identity digest in order.
+#[cfg_attr(verus_keep_ghost, verus_spec(parts => ensures feedback_identity_parts_rule(owner, agent, sequence, parts)))]
+pub fn feedback_identity_parts<'a, O, A>(
+    owner: &'a O,
+    agent: &'a A,
+    sequence: u64,
+) -> (&'a O, &'a A, u64) {
+    (owner, agent, sequence)
+}

@@ -326,3 +326,11 @@ fn only_legacy_encoding_removes_the_five_detail_fields() {
         Some(feedback_detail_fields())
     );
 }
+
+#[test]
+fn feedback_identity_preserves_owner_agent_and_sequence() {
+    let owner = SubjectId("owner-a".into());
+    let agent = AgentId("agent-a".into());
+    let input = feedback_identity_parts(&owner, &agent, 17);
+    assert_eq!(input, (&owner, &agent, 17));
+}

@@ -16,18 +16,19 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 pub mod rules;
 
 use rules::{
-    feedback_detail_fields, feedback_detail_presence, feedback_expanded, feedback_legacy_encoding,
-    feedback_list_item, feedback_list_query, feedback_list_sequence, feedback_read_scope,
-    feedback_reason_admission, feedback_reason_attempt, feedback_reason_readback,
-    feedback_reason_write, feedback_vote_attempt, feedback_vote_replacement, feedback_vote_retry,
-    feedback_write_matched, feedback_write_plan, FeedbackPredecessor, FeedbackRead,
-    FeedbackReasonAdmission, FeedbackReasonAttempt, FeedbackReasonReadback, FeedbackReasonWrite,
-    FeedbackSubject, FeedbackVoteAttempt, FeedbackWritePlan, StoredFeedbackSubject, StoredVote,
-    VersionFence,
+    feedback_detail_fields, feedback_detail_presence, feedback_expanded, feedback_identity_parts,
+    feedback_legacy_encoding, feedback_list_item, feedback_list_query, feedback_list_sequence,
+    feedback_read_scope, feedback_reason_admission, feedback_reason_attempt,
+    feedback_reason_readback, feedback_reason_write, feedback_vote_attempt,
+    feedback_vote_replacement, feedback_vote_retry, feedback_write_matched, feedback_write_plan,
+    FeedbackPredecessor, FeedbackRead, FeedbackReasonAdmission, FeedbackReasonAttempt,
+    FeedbackReasonReadback, FeedbackReasonWrite, FeedbackSubject, FeedbackVoteAttempt,
+    FeedbackWritePlan, StoredFeedbackSubject, StoredVote, VersionFence,
 };
 
 pub const COLLECTION: &str = "agent_message_feedback";
 
+// formal: no decision — Construct the fixed unique owner, Agent and message index.
 pub fn index() -> IndexModel {
     IndexModel::builder()
         .keys(doc! {"owner": 1, "agent_id": 1, "sequence": 1})
@@ -136,6 +137,7 @@ impl CoreStore {
             },
         }
     }
+    // formal: core — Return the details projected from the exact qualified row, otherwise the existing empty feedback value. | MongoDB Collection | message_feedback::rules::feedback_read_scope
     pub async fn message_feedback(
         &self,
         owner: &SubjectId,
@@ -149,7 +151,7 @@ impl CoreStore {
             .unwrap_or_default())
     }
 
-    // formal: open — FeedbackDetails::with_reasons needs the lower validated replay and version contract before the MongoDB readback and publication wrapper can close. | message_feedback::rules::feedback_reason_attempt | message_feedback::rules::feedback_reason_admission | message_feedback::rules::feedback_reason_write | message_feedback::rules::feedback_reason_readback
+    // formal: blocked — MongoDB reads and publishes the feedback row using the proved reason admission, replay, next-version and readback rules; the existing lower clock supplies the replacement timestamp. | cma_conversation_domain::feedback::plan_feedback_reasons | message_feedback::rules::feedback_reason_attempt | message_feedback::rules::feedback_reason_admission | message_feedback::rules::feedback_reason_write | message_feedback::rules::feedback_reason_readback
     pub async fn set_message_feedback_reasons(
         &self,
         owner: &SubjectId,
@@ -234,7 +236,7 @@ impl CoreStore {
             .collect()
     }
 
-    // formal: open — The lower FeedbackDetails::with_vote must specify equality, revision and timestamp behavior before the storage rules can close the complete write. | message_feedback::rules::feedback_vote_attempt | message_feedback::rules::feedback_vote_replacement | message_feedback::rules::feedback_vote_retry
+    // formal: blocked — MongoDB records and the lower replacement clock execute the proved vote, version, writer admission and retry rules. | cma_conversation_domain::feedback::plan_feedback_vote | message_feedback::rules::feedback_vote_attempt | message_feedback::rules::feedback_vote_replacement | message_feedback::rules::feedback_vote_retry
     pub async fn set_message_feedback(
         &self,
         owner: &SubjectId,
@@ -375,12 +377,16 @@ fn encode(row: &Record) -> Result<Document, AgentReadError> {
     Ok(document)
 }
 
+// formal: blocked — Serde and the digest library consume the proved exact ordered identity tuple. | message_feedback::rules::feedback_identity_parts
 fn identity(owner: &SubjectId, agent: &AgentId, sequence: u64) -> Result<String, AgentReadError> {
-    layer2_core::profiles::content_digest(&(owner, agent, sequence)).map_err(|_| corrupt())
+    layer2_core::profiles::content_digest(&feedback_identity_parts(owner, agent, sequence))
+        .map_err(|_| corrupt())
 }
+// formal: no decision — Map any driver failure to the original fixed storage-unavailable error.
 fn unavailable(_: mongodb::error::Error) -> AgentReadError {
     AgentReadError::Unavailable("message feedback storage unavailable".into())
 }
+// formal: no decision — Return the original fixed corrupt-record error.
 fn corrupt() -> AgentReadError {
     AgentReadError::Corrupt("message feedback record is invalid".into())
 }

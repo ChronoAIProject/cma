@@ -130,4 +130,10 @@ verus! {
     pub open spec fn feedback_legacy_encoding_rule(expanded: bool, fields: Option<[&str; 5]>) -> bool {
         (expanded <==> fields.is_none()) && (fields.is_some() ==> feedback_detail_fields_rule(fields.unwrap()@))
     }
+
+    pub open spec fn feedback_identity_parts_rule<O, A>(
+        owner: &O, agent: &A, sequence: u64, parts: (&O, &A, u64),
+    ) -> bool {
+        *parts.0 == *owner && *parts.1 == *agent && parts.2 == sequence
+    }
 }
