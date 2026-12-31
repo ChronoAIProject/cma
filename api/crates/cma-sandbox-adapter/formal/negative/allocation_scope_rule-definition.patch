@@ -1,0 +1,9 @@
+--- a/src/provider/runtime_dispatch_policy_spec.rs
++++ b/src/provider/runtime_dispatch_policy_spec.rs
+@@ -126,5 +126,5 @@
+     let bytes = name.spec_bytes();
+     allowed == (configured_scope is Some && configured_scope->Some_0@ == recorded_scope@
+-        && namespaces.0@ == namespaces.1@ && handle@ == name@ && bytes.len() <= 253
++        && namespaces.0@ == namespaces.1@ && handle@ == name@ && bytes.len() <= 254
+         && forall|i: int| 0 <= i < bytes.len() ==> provider_selector_byte(#[trigger] bytes[i]))
+ }

@@ -1,0 +1,9 @@
+--- a/src/provider/runtime_dispatch_policy_spec.rs
++++ b/src/provider/runtime_dispatch_policy_spec.rs
+@@ -66,5 +66,5 @@
+         result is Missing
+     } else if previous is Some && previous->Some_0@ != observed->Some_0@ {
+-        result is Changed
++        result is Changed || result is Accepted
+     } else {
+         match result {

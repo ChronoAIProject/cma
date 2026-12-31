@@ -1032,3 +1032,6 @@ mod home_snapshot_identity;
 
 #[path = "boundary/native_home_store.rs"]
 mod native_home_store;
+
+#[path = "boundary/runtime_dispatch.rs"]
+mod runtime_dispatch;

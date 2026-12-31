@@ -1,0 +1,9 @@
+--- a/src/provider/runtime_dispatch_policy.rs
++++ b/src/provider/runtime_dispatch_policy.rs
+@@ -204,5 +204,5 @@
+         && actual.namespace == expected.namespace
+         && actual.name == expected.name
+-        && actual.uid == expected.uid
++        && actual.uid != expected.uid
+         && actual.generation == expected.generation
+         && actual.identity_digest == expected.identity_digest

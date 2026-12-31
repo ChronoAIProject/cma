@@ -1,0 +1,9 @@
+--- a/src/provider/runtime_dispatch_policy_spec.rs
++++ b/src/provider/runtime_dispatch_policy_spec.rs
+@@ -44,5 +44,5 @@
+         result is OriginalPresent
+     } else {
+-        result is Replaced
++        result is Replaced || result is OriginalPresent
+     }
+ }

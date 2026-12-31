@@ -1,0 +1,9 @@
+--- a/src/provider/runtime_dispatch_policy_spec.rs
++++ b/src/provider/runtime_dispatch_policy_spec.rs
+@@ -136,5 +136,5 @@
+     same: bool,
+ ) -> bool {
+-    same == ((
++    same ==> ((
+         actual.scope@, actual.namespace@, actual.name@, actual.uid@,
+         actual.generation, actual.identity_digest@,

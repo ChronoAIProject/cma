@@ -1,0 +1,9 @@
+--- a/src/provider/runtime_dispatch_policy_spec.rs
++++ b/src/provider/runtime_dispatch_policy_spec.rs
+@@ -88,5 +88,5 @@
+         result is OriginalPresent
+     } else if version is None || version->Some_0@.len() == 0 {
+-        result is VersionMissing
++        result is VersionMissing || result is OriginalPresent
+     } else {
+         match result {

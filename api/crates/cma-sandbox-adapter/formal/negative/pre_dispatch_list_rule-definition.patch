@@ -1,0 +1,7 @@
+--- a/src/provider/runtime_dispatch_policy_spec.rs
++++ b/src/provider/runtime_dispatch_policy_spec.rs
+@@ -8,3 +8,3 @@
+ ) -> bool {
+-    let incomplete = row_count > 0 || (cursor is Some && cursor->Some_0@.len() > 0);
++    let incomplete = row_count > 0 && (cursor is Some && cursor->Some_0@.len() > 0);
+     if incomplete {

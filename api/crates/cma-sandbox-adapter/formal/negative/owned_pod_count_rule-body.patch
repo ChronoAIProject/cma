@@ -1,0 +1,9 @@
+--- a/src/provider/runtime_dispatch_policy.rs
++++ b/src/provider/runtime_dispatch_policy.rs
+@@ -70,5 +70,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(total => ensures owned_pod_count_rule(seen, page, total)))]
+ pub fn owned_pod_count(seen: usize, page: usize) -> Option<usize> {
+-    if seen > 10_000 || page > 10_000 - seen {
++    if seen > 10_000 || page >= 10_000 - seen {
+         None
+     } else {

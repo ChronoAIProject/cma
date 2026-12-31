@@ -596,3 +596,4 @@ mod home_snapshot_view_policy;
 
 mod home_snapshot_identity_policy;
 mod native_home_store;
+mod runtime_dispatch_policy;

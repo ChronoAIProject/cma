@@ -1,0 +1,7 @@
+--- a/src/provider/runtime_dispatch_policy.rs
++++ b/src/provider/runtime_dispatch_policy.rs
+@@ -21,3 +21,3 @@
+ ) -> PreDispatchList<'a> {
+-    if row_count != 0 || matches!(cursor, Some(token) if !token.is_empty()) {
++    if row_count != 0 && matches!(cursor, Some(token) if !token.is_empty()) {
+         return PreDispatchList::Conflict;

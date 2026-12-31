@@ -317,3 +317,206 @@ async fn incomplete_or_inconsistent_owned_pod_inventory_cannot_authorize_finalit
         assert_eq!(fixture.finish().await.len(), 7);
     }
 }
+#[tokio::test]
+async fn allocation_absence_refuses_incomplete_original_and_rebound_name_observations() {
+    let mut without_uid = object("original-uid", "20");
+    without_uid["metadata"]
+        .as_object_mut()
+        .unwrap()
+        .remove("uid");
+    for (rows, cursor, rejected, reason) in [
+        (
+            vec![object("original-uid", "20"), object("replacement", "20")],
+            "",
+            true,
+            "allocation absence listing is incomplete",
+        ),
+        (
+            vec![object("original-uid", "20")],
+            "next-page",
+            true,
+            "allocation absence listing is incomplete",
+        ),
+        (
+            vec![object("original-uid", "20")],
+            "",
+            false,
+            "original allocation is still present",
+        ),
+        (
+            vec![object("replacement", "20")],
+            "",
+            true,
+            "original allocation name was replaced",
+        ),
+        (
+            vec![without_uid],
+            "",
+            true,
+            "original allocation name was replaced",
+        ),
+    ] {
+        let fixture = serve(vec![
+            baseline(),
+            pinned(),
+            list("BatchSandboxList", "20", rows, cursor),
+        ])
+        .await;
+        let original = fixture.original().await;
+        match fixture
+            .reclaimer
+            .observe_allocation_absence(&original)
+            .await
+        {
+            Err(AdapterError::Rejected(detail)) if rejected => assert_eq!(detail, reason),
+            Err(AdapterError::Unavailable(detail)) if !rejected => assert_eq!(detail, reason),
+            _ => panic!("expected the original refusal for {reason}"),
+        }
+        let requests = fixture.finish().await;
+        assert_eq!(requests.len(), 3);
+        assert!(requests.iter().all(|request| request.starts_with("GET ")));
+    }
+}
+
+#[tokio::test]
+async fn allocation_absence_requires_complete_pod_census_within_the_original_bound() {
+    for last_page_count in [1, 2] {
+        let first_page = (0..9_999)
+            .map(|index| json!({"metadata":{"name":format!("unowned-{index}")}}))
+            .collect();
+        let last_page = (0..last_page_count)
+            .map(|index| json!({"metadata":{"name":format!("last-{index}")}}))
+            .collect();
+        let mut responses = vec![
+            baseline(),
+            pinned(),
+            list("BatchSandboxList", "20", vec![], ""),
+            list("PodList", "21", first_page, "next-page"),
+            list("PodList", "21", last_page, ""),
+        ];
+        if last_page_count == 1 {
+            responses.push(list("BatchSandboxList", "22", vec![], ""));
+        }
+        let fixture = serve(responses).await;
+        let original = fixture.original().await;
+        let result = fixture
+            .reclaimer
+            .observe_allocation_absence(&original)
+            .await;
+        if last_page_count == 1 {
+            assert_eq!(result.unwrap().observation_versions(), ("22", "21"));
+        } else {
+            assert!(matches!(
+                result,
+                Err(AdapterError::Unavailable(detail))
+                    if detail == "pod inventory exceeded finality bound"
+            ));
+        }
+        let requests = fixture.finish().await;
+        assert_eq!(requests.len(), 5 + usize::from(last_page_count == 1));
+        assert!(requests[4].contains("continue=next-page"));
+        assert!(requests.iter().all(|request| request.starts_with("GET ")));
+    }
+}
+
+#[tokio::test]
+async fn receipted_delete_polls_original_uid_and_accepts_a_rebound_name_with_version() {
+    let fixture = serve(vec![
+        baseline(),
+        pinned(),
+        row(object("original-uid", "15")),
+        success(),
+        list(
+            "BatchSandboxList",
+            "",
+            vec![object("original-uid", "15")],
+            "",
+        ),
+        list(
+            "BatchSandboxList",
+            "20",
+            vec![object("replacement-uid", "19")],
+            "",
+        ),
+        list("PodList", "21", vec![], ""),
+    ])
+    .await;
+    let original = fixture.original().await;
+    let receipt = fixture
+        .reclaimer
+        .finalize_bound_runtime(&original, "delete-1")
+        .await
+        .unwrap();
+    assert_eq!(receipt.original, original);
+    assert_eq!(receipt.absent_runtime_list_version, "20");
+    assert_eq!(receipt.absent_owned_pods_list_version, "21");
+    let requests = fixture.finish().await;
+    assert_eq!(requests.len(), 7);
+    assert!(requests[3].starts_with("DELETE "));
+    assert!(requests[4].contains("batchsandboxes?"));
+    assert!(requests[5].contains("batchsandboxes?"));
+    assert!(requests[6].contains("/pods?"));
+}
+
+#[tokio::test]
+async fn allocation_absence_refuses_original_owner_after_unrelated_pods_and_references() {
+    let original_owner = json!({
+        "apiVersion": "sandbox.opensandbox.io/v1alpha1",
+        "kind": "BatchSandbox",
+        "name": HANDLE,
+        "uid": "original-uid",
+    });
+    let foreign_owner = json!({
+        "apiVersion": "sandbox.opensandbox.io/v1alpha1",
+        "kind": "BatchSandbox",
+        "name": "other",
+        "uid": "foreign-uid",
+    });
+    let fixture = serve(vec![
+        baseline(),
+        pinned(),
+        list("BatchSandboxList", "20", vec![], ""),
+        list(
+            "PodList",
+            "21",
+            vec![
+                json!({"metadata": {"name": "first", "ownerReferences": [foreign_owner.clone()]}}),
+                json!({"metadata": {"name": "second", "ownerReferences": [foreign_owner, original_owner]}}),
+            ],
+            "must-not-be-read",
+        ),
+    ])
+    .await;
+    let original = fixture.original().await;
+    assert!(matches!(
+        fixture.reclaimer.observe_allocation_absence(&original).await,
+        Err(AdapterError::Unavailable(detail)) if detail == "original allocation still owns Pods"
+    ));
+    let requests = fixture.finish().await;
+    assert_eq!(requests.len(), 4);
+    assert!(requests.iter().all(|request| request.starts_with("GET ")));
+}
+
+#[tokio::test]
+async fn allocation_absence_rejects_changed_scope_before_any_absence_read() {
+    let fixture = serve(vec![baseline(), pinned()]).await;
+    let original = fixture.original().await;
+    let other = fixture
+        .reclaimer
+        .clone()
+        .with_finality_authority("https://different-cluster")
+        .unwrap();
+    assert!(matches!(
+        other.observe_allocation_absence(&original).await,
+        Err(AdapterError::Rejected(detail))
+            if detail == "allocation absence belongs to another provider scope"
+    ));
+    let mut other = fixture.reclaimer.clone();
+    other.namespace = "different".into();
+    assert!(matches!(
+        other.observe_allocation_absence(&original).await,
+        Err(AdapterError::Rejected(detail))
+            if detail == "allocation absence belongs to another provider scope"
+    ));
+    assert_eq!(fixture.finish().await.len(), 2);
+}

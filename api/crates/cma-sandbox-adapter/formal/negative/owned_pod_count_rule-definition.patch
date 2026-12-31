@@ -1,0 +1,9 @@
+--- a/src/provider/runtime_dispatch_policy_spec.rs
++++ b/src/provider/runtime_dispatch_policy_spec.rs
+@@ -50,5 +50,5 @@
+ pub open spec fn owned_pod_count_rule(seen: usize, page: usize, total: Option<usize>) -> bool {
+     let observed = seen as int + page as int;
+-    if observed <= 10_000 {
++    if observed <= 10_001 {
+         total is Some && total->Some_0 as int == observed
+     } else {

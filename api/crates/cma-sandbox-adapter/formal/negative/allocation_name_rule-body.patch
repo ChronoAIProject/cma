@@ -1,0 +1,9 @@
+--- a/src/provider/runtime_dispatch_policy.rs
++++ b/src/provider/runtime_dispatch_policy.rs
+@@ -60,5 +60,5 @@
+         return AllocationNameObservation::Absent;
+     }
+-    if first_uid == Some(original_uid) {
++    if first_uid.is_some() {
+         AllocationNameObservation::OriginalPresent
+     } else {

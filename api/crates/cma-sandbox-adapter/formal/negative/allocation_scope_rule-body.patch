@@ -1,0 +1,9 @@
+--- a/src/provider/runtime_dispatch_policy.rs
++++ b/src/provider/runtime_dispatch_policy.rs
+@@ -163,5 +163,5 @@
+     }
+     let bytes = name.as_bytes();
+-    if bytes.len() > 253 {
++    if bytes.len() >= 253 {
+         return false;
+     }

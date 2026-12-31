@@ -1,0 +1,9 @@
+--- a/src/provider/runtime_dispatch_policy.rs
++++ b/src/provider/runtime_dispatch_policy.rs
+@@ -95,5 +95,5 @@
+         return PodListVersion::Missing;
+     }
+-    if matches!(previous, Some(previous) if previous != observed) {
++    if matches!(previous, Some(previous) if previous == observed) {
+         return PodListVersion::Changed;
+     }

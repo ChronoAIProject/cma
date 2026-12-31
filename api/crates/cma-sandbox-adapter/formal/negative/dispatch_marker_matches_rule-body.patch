@@ -1,0 +1,7 @@
+--- a/src/provider/runtime_dispatch_policy.rs
++++ b/src/provider/runtime_dispatch_policy.rs
+@@ -34,3 +34,3 @@
+ pub fn dispatch_marker_matches(observed: &str, operation: &str, requested: Option<&str>) -> bool {
+-    observed == operation && requested == Some(observed)
++    observed == operation || requested == Some(observed)
+ }

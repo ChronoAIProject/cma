@@ -1,3 +1,12 @@
+use cma_sandbox_adapter::runtime_dispatch_policy::{
+    allocation_name_observation, allocation_scope_matches, bound_runtime_incarnation_matches,
+    contains_original_pod_owner,
+    dispatch_marker_matches,
+    owned_pod_count, pre_dispatch_list,
+    pod_list_version, runtime_delete_list, AllocationNameObservation, PodListVersion,
+    PreDispatchList, RetainedIncarnation, RuntimeDeleteList,
+};
+
 use super::*;
 use crate::{
     AdapterError, RuntimeAllocationAbsence, RuntimeFinalityReceipt, RuntimeProviderIncarnation,
@@ -27,6 +36,18 @@ pub(crate) fn dispatch_marker(operation_id: &str) -> crate::Result<String> {
     ))
 }
 
+// formal: no decision — Borrow the fields tied to the original provider incarnation.
+fn retained_incarnation(identity: &RuntimeProviderIncarnation) -> RetainedIncarnation<'_> {
+    RetainedIncarnation {
+        scope: identity.scope.as_str(),
+        namespace: &identity.namespace,
+        name: &identity.name,
+        uid: &identity.uid,
+        generation: identity.generation,
+        identity_digest: &identity.identity_sha256,
+    }
+}
+
 impl BatchSandboxReclaimer {
     pub(crate) async fn observe_before_dispatch(
         &self,
@@ -43,24 +64,23 @@ impl BatchSandboxReclaimer {
             )
             .await
             .map_err(|error| kube_error("observe runtime dispatch marker before POST", error))?;
-        if !rows.items.is_empty()
-            || rows
-                .metadata
-                .continue_
-                .as_ref()
-                .is_some_and(|v| !v.is_empty())
-        {
-            return Err(AdapterError::Rejected(
-                "provider dispatch marker already exists or its inventory is incomplete".into(),
-            ));
-        }
-        let resource_version = rows
-            .metadata
-            .resource_version
-            .filter(|v| !v.is_empty())
-            .ok_or_else(|| {
-                AdapterError::Unavailable("pre-dispatch observation has no version".into())
-            })?;
+        let resource_version = match pre_dispatch_list(
+            rows.items.len(),
+            rows.metadata.continue_.as_deref(),
+            rows.metadata.resource_version.as_deref(),
+        ) {
+            PreDispatchList::Conflict => {
+                return Err(AdapterError::Rejected(
+                    "provider dispatch marker already exists or its inventory is incomplete".into(),
+                ));
+            }
+            PreDispatchList::VersionMissing => {
+                return Err(AdapterError::Unavailable(
+                    "pre-dispatch observation has no version".into(),
+                ));
+            }
+            PreDispatchList::Observed(version) => version.to_owned(),
+        };
         Ok(PreDispatchObservation {
             resource_version,
             marker,
@@ -109,8 +129,11 @@ impl BatchSandboxReclaimer {
         expected_metadata: &BTreeMap<String, String>,
         observation: PreDispatchObservation,
     ) -> crate::Result<RuntimeProvisionReceipt> {
-        if observation.marker != dispatch_marker(operation_id)?
-            || expected_metadata.get(DISPATCH_LABEL) != Some(&observation.marker)
+        if !dispatch_marker_matches(
+            &observation.marker,
+            &dispatch_marker(operation_id)?,
+            expected_metadata.get(DISPATCH_LABEL).map(String::as_str),
+        )
         {
             return Err(AdapterError::Rejected(
                 "pre-dispatch observation belongs to another request".into(),
@@ -154,9 +177,11 @@ impl BatchSandboxReclaimer {
             .capture(original.handle())
             .await?
             .ok_or_else(|| AdapterError::Unavailable("bound runtime no longer exists".into()))?;
-        let mut identity = self.incarnation(&current)?;
-        identity.binding_resource_version = original.incarnation.binding_resource_version.clone();
-        if identity != original.incarnation {
+        let identity = self.incarnation(&current)?;
+        if !bound_runtime_incarnation_matches(
+            retained_incarnation(&identity),
+            retained_incarnation(&original.incarnation),
+        ) {
             return Err(AdapterError::Rejected(
                 "bound provider runtime incarnation changed".into(),
             ));
@@ -172,14 +197,13 @@ impl BatchSandboxReclaimer {
     ) -> crate::Result<RuntimeAllocationAbsence> {
         original.validate()?;
         self.require_finality_scope()?;
-        if self.scope.as_ref() != Some(&original.incarnation.scope)
-            || self.namespace != original.incarnation.namespace
-            || original.handle().as_str() != original.incarnation.name
-            || original.incarnation.name.len() > 253
-            || !original.incarnation.name.bytes().all(|byte| {
-                byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'.')
-            })
-        {
+        if !allocation_scope_matches(
+            self.scope.as_ref().map(crate::HomeVolumeScope::as_str),
+            original.incarnation.scope.as_str(),
+            (&self.namespace, &original.incarnation.namespace),
+            original.handle().as_str(),
+            &original.incarnation.name,
+        ) {
             return Err(AdapterError::Rejected(
                 "allocation absence belongs to another provider scope".into(),
             ));
@@ -216,24 +240,28 @@ impl BatchSandboxReclaimer {
             .list(&ListParams::default().fields(&format!("metadata.name={}", original.name)))
             .await
             .map_err(|error| kube_error("observe original allocation name", error))?;
-        if rows.items.len() > 1
-            || rows
-                .metadata
-                .continue_
-                .is_some_and(|value| !value.is_empty())
-        {
-            return Err(AdapterError::Rejected(
-                "allocation absence listing is incomplete".into(),
-            ));
-        }
-        if let Some(row) = rows.items.first() {
-            return Err(
-                if row.metadata.uid.as_deref() == Some(original.uid.as_str()) {
-                    AdapterError::Unavailable("original allocation is still present".into())
-                } else {
-                    AdapterError::Rejected("original allocation name was replaced".into())
-                },
-            );
+        match allocation_name_observation(
+            rows.items.len(),
+            rows.metadata.continue_.as_deref(),
+            rows.items.first().and_then(|row| row.metadata.uid.as_deref()),
+            &original.uid,
+        ) {
+            AllocationNameObservation::Incomplete => {
+                return Err(AdapterError::Rejected(
+                    "allocation absence listing is incomplete".into(),
+                ));
+            }
+            AllocationNameObservation::OriginalPresent => {
+                return Err(AdapterError::Unavailable(
+                    "original allocation is still present".into(),
+                ));
+            }
+            AllocationNameObservation::Replaced => {
+                return Err(AdapterError::Rejected(
+                    "original allocation name was replaced".into(),
+                ));
+            }
+            AllocationNameObservation::Absent => {}
         }
         rows.metadata
             .resource_version
@@ -257,9 +285,11 @@ impl BatchSandboxReclaimer {
                 "no bound provider runtime is available for receipted deletion".into(),
             )
         })?;
-        let mut identity = self.incarnation(&captured)?;
-        identity.binding_resource_version = original.incarnation.binding_resource_version.clone();
-        if identity != original.incarnation {
+        let identity = self.incarnation(&captured)?;
+        if !bound_runtime_incarnation_matches(
+            retained_incarnation(&identity),
+            retained_incarnation(&original.incarnation),
+        ) {
             return Err(AdapterError::Rejected(
                 "provider finality target was replaced".into(),
             ));
@@ -293,32 +323,29 @@ impl BatchSandboxReclaimer {
                     )
                     .await
                     .map_err(|error| kube_error("observe bound runtime absence", error))?;
-                if rows
-                    .metadata
-                    .continue_
-                    .as_ref()
-                    .is_some_and(|v| !v.is_empty())
-                    || rows.items.len() > 1
-                {
-                    return Err(AdapterError::Rejected(
-                        "runtime absence listing is incomplete".into(),
-                    ));
-                }
-                if rows.items.iter().any(|row| {
-                    row.metadata.uid.as_deref() == Some(original.incarnation.uid.as_str())
-                }) {
-                    tokio::time::sleep(DELETE_CONFIRM_POLL).await;
-                    continue;
-                }
-                let runtime_version = rows
-                    .metadata
-                    .resource_version
-                    .filter(|v| !v.is_empty())
-                    .ok_or_else(|| {
-                        AdapterError::Unavailable(
+                let runtime_version = match runtime_delete_list(
+                    rows.items.len(),
+                    rows.metadata.continue_.as_deref(),
+                    rows.items.first().and_then(|row| row.metadata.uid.as_deref()),
+                    &original.incarnation.uid,
+                    rows.metadata.resource_version.as_deref(),
+                ) {
+                    RuntimeDeleteList::Incomplete => {
+                        return Err(AdapterError::Rejected(
+                            "runtime absence listing is incomplete".into(),
+                        ));
+                    }
+                    RuntimeDeleteList::OriginalPresent => {
+                        tokio::time::sleep(DELETE_CONFIRM_POLL).await;
+                        continue;
+                    }
+                    RuntimeDeleteList::VersionMissing => {
+                        return Err(AdapterError::Unavailable(
                             "runtime absence has no observation version".into(),
-                        )
-                    })?;
+                        ));
+                    }
+                    RuntimeDeleteList::ObservePods(version) => version.to_owned(),
+                };
                 if let Some(pod_version) = self.absent_owned_pods(&original.incarnation.uid).await?
                 {
                     return Ok((runtime_version, pod_version));
@@ -353,31 +380,34 @@ impl BatchSandboxReclaimer {
                 .list(&params)
                 .await
                 .map_err(|error| kube_error("observe bound runtime owned pods", error))?;
-            let current = page
-                .metadata
-                .resource_version
-                .filter(|v| !v.is_empty())
-                .ok_or_else(|| {
-                    AdapterError::Unavailable("pod absence has no observation version".into())
-                })?;
-            if version.as_ref().is_some_and(|old| old != &current) {
-                return Err(AdapterError::Unavailable(
-                    "pod inventory changed during observation".into(),
-                ));
-            }
+            let current = match pod_list_version(
+                version.as_deref(),
+                page.metadata.resource_version.as_deref(),
+            ) {
+                PodListVersion::Missing => {
+                    return Err(AdapterError::Unavailable(
+                        "pod absence has no observation version".into(),
+                    ));
+                }
+                PodListVersion::Changed => {
+                    return Err(AdapterError::Unavailable(
+                        "pod inventory changed during observation".into(),
+                    ));
+                }
+                PodListVersion::Accepted(version) => version.to_owned(),
+            };
             version = Some(current);
-            count += page.items.len();
-            if count > 10_000 {
-                return Err(AdapterError::Unavailable(
-                    "pod inventory exceeded finality bound".into(),
-                ));
-            }
-            if page.items.iter().any(|pod| {
+            count = owned_pod_count(count, page.items.len()).ok_or_else(|| {
+                AdapterError::Unavailable("pod inventory exceeded finality bound".into())
+            })?;
+            let observed_owners = page.items.iter().flat_map(|pod| {
                 pod.metadata
                     .owner_references
-                    .as_ref()
-                    .is_some_and(|owners| owners.iter().any(|owner| owner.uid == owner_uid))
-            }) {
+                    .iter()
+                    .flatten()
+                    .map(|owner| owner.uid.as_str())
+            });
+            if contains_original_pod_owner(observed_owners, owner_uid) {
                 return Ok(None);
             }
             let Some(cursor) = page.metadata.continue_.filter(|v| !v.is_empty()) else {

@@ -1,0 +1,9 @@
+--- a/src/provider/runtime_dispatch_policy.rs
++++ b/src/provider/runtime_dispatch_policy.rs
+@@ -122,5 +122,5 @@
+     match allocation_name_observation(row_count, cursor, first_uid, original_uid) {
+         AllocationNameObservation::Incomplete => RuntimeDeleteList::Incomplete,
+-        AllocationNameObservation::OriginalPresent => RuntimeDeleteList::OriginalPresent,
++        AllocationNameObservation::OriginalPresent => RuntimeDeleteList::VersionMissing,
+         AllocationNameObservation::Absent | AllocationNameObservation::Replaced => match version {
+             Some(version) if !version.is_empty() => RuntimeDeleteList::ObservePods(version),

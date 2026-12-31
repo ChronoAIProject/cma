@@ -1,0 +1,10 @@
+--- a/src/provider/runtime_dispatch_policy_spec.rs
++++ b/src/provider/runtime_dispatch_policy_spec.rs
+@@ -107,5 +107,5 @@
+ ) -> bool {
+     let rows = owners.remaining();
+-    found <==> exists|index: int| 0 <= index < rows.len()
+-        && (#[trigger] rows[index])@ == original_uid@
++    found || !(exists|index: int| 0 <= index < rows.len()
++        && (#[trigger] rows[index])@ == original_uid@)
+ }

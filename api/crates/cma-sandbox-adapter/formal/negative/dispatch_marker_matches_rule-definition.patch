@@ -1,0 +1,7 @@
+--- a/src/provider/runtime_dispatch_policy_spec.rs
++++ b/src/provider/runtime_dispatch_policy_spec.rs
+@@ -27,3 +27,3 @@
+ ) -> bool {
+-    accepted == (requested is Some && requested->Some_0@ == operation@ && observed@ == operation@)
++    accepted == (requested is Some && requested->Some_0@ == operation@)
+ }

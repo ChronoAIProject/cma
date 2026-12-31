@@ -1,0 +1,9 @@
+--- a/src/provider/runtime_dispatch_policy.rs
++++ b/src/provider/runtime_dispatch_policy.rs
+@@ -140,5 +140,5 @@
+ ) -> bool {
+     let mut owners = owners;
+-    owners.any(
++    !owners.any(
+         #[cfg_attr(verus_keep_ghost, verus_spec(found: bool => ensures found == (uid@ == original_uid@)))]
+         |uid: &str| uid == original_uid,
