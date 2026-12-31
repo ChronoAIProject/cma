@@ -5,7 +5,7 @@ use crate::creation_evidence::{
     retained_owner_day_coverage, unlinked_pending, PendingEvidence,
 };
 use crate::creation_legacy::rules::{current_row, legacy_id, LegacyGap, LegacyOperation};
-use crate::creation_publication::rules::{settlement_step, SettlementEnd, SettlementStep};
+use crate::creation_publication::rules::{creation_settlement_step, SettlementEnd, SettlementStep};
 use cma_kit_mongo::transactions::CommitResolution;
 
 #[cfg(verus_keep_ghost)]
@@ -224,7 +224,7 @@ pub fn attempt_answer<T, E>(end: AttemptEnd<T, E>) -> Result<Option<T>, Creation
             },
         ),
     };
-    match settlement_step(end) {
+    match creation_settlement_step(end) {
         SettlementStep::Settled => Ok(value),
         SettlementStep::Again => Ok(None),
         SettlementStep::Refused(AdmissionFailure::Refused(refusal)) => Err(refusal),

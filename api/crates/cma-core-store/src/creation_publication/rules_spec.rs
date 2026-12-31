@@ -19,7 +19,7 @@ pub open spec fn claim_split_rule(token: Seq<u8>, split: Option<usize>) -> bool 
     }
 }
 
-pub open spec fn claimed_fence_rule(holder: &str, fence: Option<i64>, claimed: Option<i64>) -> bool {
+pub open spec fn token_fence_rule(holder: &str, fence: Option<i64>, claimed: Option<i64>) -> bool {
     &&& (claimed is Some) <==> (holder@.len() != 0 && fence is Some && fence->0 > 0)
     &&& claimed is Some ==> claimed == fence
 }
@@ -93,7 +93,7 @@ pub open spec fn settlement_attempt_rule(attempt: u32, more: bool) -> bool {
     more <==> attempt < 4
 }
 
-pub open spec fn settlement_step_rule<W, E>(end: SettlementEnd<W, E>, step: SettlementStep<W, E>) -> bool {
+pub open spec fn creation_settlement_step_rule<W, E>(end: SettlementEnd<W, E>, step: SettlementStep<W, E>) -> bool {
     match end {
         SettlementEnd::NotSettled => step is NotSettled,
         SettlementEnd::Failed { transient, error } => if transient == Some(true) {

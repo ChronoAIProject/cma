@@ -16,8 +16,8 @@ verus! {
     pub fn only_a_positive_number_is_a_fence(holder: &str)
         requires holder@.len() == 3,
     {
-        let (none, zero, one) = (claimed_fence(holder, None), claimed_fence(holder, Some(0)), claimed_fence(holder, Some(1)));
-        assert(none is None && zero is None && one == Some(1i64)); // checks claimed_fence_rule with creation_publication_client::only_a_positive_number_is_a_fence in creation_publication::a_claim_token_names_its_holder_and_a_positive_fence
+        let (none, zero, one) = (token_fence(holder, None), token_fence(holder, Some(0)), token_fence(holder, Some(1)));
+        assert(none is None && zero is None && one == Some(1i64)); // checks token_fence_rule with creation_publication_client::only_a_positive_number_is_a_fence in creation_publication::a_claim_token_names_its_holder_and_a_positive_fence
     }
 
     pub fn a_live_claim_is_judged_by_the_database_clock(holder: &str) {
@@ -68,11 +68,11 @@ verus! {
     }
 
     pub fn an_unknown_commit_is_never_repeated(error: u8) {
-        let settled = settlement_step::<u8, u8>(SettlementEnd::Sent(CommitResolution::Committed));
-        let unknown = settlement_step::<u8, u8>(SettlementEnd::Sent(CommitResolution::Unknown(error)));
-        let lost = settlement_step::<u8, u8>(SettlementEnd::Failed { transient: Some(true), error });
-        let text = settlement_step::<u8, u8>(SettlementEnd::Failed { transient: None, error });
+        let settled = creation_settlement_step::<u8, u8>(SettlementEnd::Sent(CommitResolution::Committed));
+        let unknown = creation_settlement_step::<u8, u8>(SettlementEnd::Sent(CommitResolution::Unknown(error)));
+        let lost = creation_settlement_step::<u8, u8>(SettlementEnd::Failed { transient: Some(true), error });
+        let text = creation_settlement_step::<u8, u8>(SettlementEnd::Failed { transient: None, error });
         let ghost kept = unknown == SettlementStep::<u8, u8>::Unacknowledged(error) && text == SettlementStep::<u8, u8>::Refused(error);
-        assert(settled is Settled && lost is Again && kept); // checks settlement_step_rule with creation_publication_client::an_unknown_commit_is_never_repeated in creation_publication::every_end_of_a_settlement_has_its_own_step
+        assert(settled is Settled && lost is Again && kept); // checks creation_settlement_step_rule with creation_publication_client::an_unknown_commit_is_never_repeated in creation_publication::every_end_of_a_settlement_has_its_own_step
     }
 }

@@ -24,9 +24,9 @@ use crate::DOCUMENT_SCHEMA_VERSION;
 
 pub mod rules;
 use rules::{
-    claim_proceeds, claim_split, claimed_fence, commits_outcome, confirmed_commit, creation_route,
-    live_claim_plan, settlement_attempt, settlement_step, ClaimSeen, CreationRoute,
-    PublishedOrigin, SettlementEnd, SettlementStep,
+    claim_proceeds, claim_split, commits_outcome, confirmed_commit, creation_route,
+    creation_settlement_step, live_claim_plan, settlement_attempt, token_fence, ClaimSeen,
+    CreationRoute, PublishedOrigin, SettlementEnd, SettlementStep,
 };
 
 const IO_BUDGET: Duration = Duration::from_millis(750);
@@ -51,10 +51,10 @@ fn claim_parts(token: &str) -> Option<(&str, Option<i64>)> {
     Some((&token[6..split], token[split + 1..].parse().ok()))
 }
 
-// formal: core — Name the holder and the fence of a lease token. | Rust text slices and integer parser | A text that is no signed integer names no fence. | creation_publication::rules::claimed_fence
+// formal: core — Name the holder and the fence of a lease token. | Rust text slices and integer parser | A text that is no signed integer names no fence. | creation_publication::rules::token_fence
 pub fn claim_identity(token: &str) -> Option<(&str, i64)> {
     let (holder, fence) = claim_parts(token)?;
-    let fence = claimed_fence(holder, fence)?;
+    let fence = token_fence(holder, fence)?;
     Some((holder, fence))
 }
 
@@ -413,7 +413,7 @@ impl LinkedCreation<'_> {
         ))
     }
 
-    // formal: core — Settle the operation and its proof in one transaction and judge how it ended. | MongoDB driver | Only a settlement of both is committed. An abort that fails is reported before the end of the attempt. | creation_publication::rules::settlement_step
+    // formal: core — Settle the operation and its proof in one transaction and judge how it ended. | MongoDB driver | Only a settlement of both is committed. An abort that fails is reported before the end of the attempt. | creation_publication::rules::creation_settlement_step
     async fn settle_once(
         self,
         operation_filter: &Document,
@@ -431,7 +431,7 @@ impl LinkedCreation<'_> {
         {
             Ok(true) => {
                 let sent = commit_transaction(&mut session).await;
-                return Ok(settlement_step(SettlementEnd::Sent(sent)));
+                return Ok(creation_settlement_step(SettlementEnd::Sent(sent)));
             }
             Ok(false) => SettlementEnd::NotSettled,
             Err(error) => SettlementEnd::Failed {
@@ -443,7 +443,7 @@ impl LinkedCreation<'_> {
             .abort_guarded()
             .await
             .map_err(evidence_unavailable)?;
-        Ok(settlement_step(end))
+        Ok(creation_settlement_step(end))
     }
 
     // formal: blocked — Settle the operation first, and then the proof that is linked to it. | MongoDB driver | An operation that is not settled leaves the proof alone. The parts have their own rules. | creation_publication::a_settlement_writes_the_operation_and_its_proof

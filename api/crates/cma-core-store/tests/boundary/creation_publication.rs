@@ -6,8 +6,8 @@ use cma_core_store::creation_publication::{
     link_operation, live_claim, operation_id_sha256, publish_sandbox, refuse_direct,
     refuse_validation,
     rules::{
-        claim_proceeds, claim_split, claimed_fence, commits_outcome, confirmed_commit,
-        creation_route, settlement_attempt, settlement_step, ClaimSeen, CreationRoute,
+        claim_proceeds, claim_split, commits_outcome, confirmed_commit, creation_route,
+        creation_settlement_step, settlement_attempt, token_fence, ClaimSeen, CreationRoute,
         PublishedOrigin, SettlementEnd, SettlementStep,
     },
     transient_label, transition_claimed_outcome, write_claimed_outcome, LinkedCreation,
@@ -170,9 +170,9 @@ fn a_claim_token_names_its_holder_and_a_positive_fence() {
     assert_eq!(claim_split(b"claim:a:b:7"), Some(9));
     assert_eq!(claim_split(b"claim::7"), Some(6));
     assert_eq!(claim_split(b"claim:7"), None);
-    assert_eq!(claimed_fence("a", Some(1)), Some(1));
+    assert_eq!(token_fence("a", Some(1)), Some(1));
     for (holder, fence) in [("", Some(1)), ("a", Some(0)), ("a", Some(-1)), ("a", None)] {
-        assert_eq!(claimed_fence(holder, fence), None);
+        assert_eq!(token_fence(holder, fence), None);
     }
 }
 
@@ -586,7 +586,7 @@ fn every_end_of_a_settlement_has_its_own_step() {
             SettlementStep::Unavailable(5),
         ),
     ] {
-        assert_eq!(settlement_step(end), step);
+        assert_eq!(creation_settlement_step(end), step);
     }
 }
 

@@ -40,8 +40,8 @@ pub fn claim_split(token: &[u8]) -> Option<usize> {
 }
 
 /// Rule — Only a named holder with a number above zero has a fence.
-#[cfg_attr(verus_keep_ghost, verus_spec(claimed => ensures claimed_fence_rule(holder, fence, claimed)))]
-pub fn claimed_fence(holder: &str, fence: Option<i64>) -> Option<i64> {
+#[cfg_attr(verus_keep_ghost, verus_spec(claimed => ensures token_fence_rule(holder, fence, claimed)))]
+pub fn token_fence(holder: &str, fence: Option<i64>) -> Option<i64> {
     match fence {
         Some(fence) if !holder.is_empty() && fence > 0 => Some(fence),
         _ => None,
@@ -200,8 +200,8 @@ pub enum SettlementStep<W, E> {
 }
 
 /// Rule — Only a confirmed commit settles. A failure that the driver calls transient and a commit that can be repeated try again. A commit without a known result is never repeated, and every other failure keeps its own error.
-#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures settlement_step_rule(end, step)))]
-pub fn settlement_step<W, E>(end: SettlementEnd<W, E>) -> SettlementStep<W, E> {
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures creation_settlement_step_rule(end, step)))]
+pub fn creation_settlement_step<W, E>(end: SettlementEnd<W, E>) -> SettlementStep<W, E> {
     match end {
         SettlementEnd::NotSettled => SettlementStep::NotSettled,
         SettlementEnd::Failed { transient, error } => match transient {
