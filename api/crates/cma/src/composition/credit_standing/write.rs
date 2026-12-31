@@ -32,7 +32,7 @@ impl CreditStanding {
         for _ in 0..ATTEMPTS {
             let mut session = client.start_session().await?;
             start_transaction(&mut session).await?;
-            let result = async {
+            let result: Result<Option<StandingUpdate>> = async {
                 if !account_deletions::fence_credit_standing_write(
                     &self.database,
                     payer,

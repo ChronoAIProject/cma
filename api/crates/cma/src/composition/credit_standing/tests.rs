@@ -602,8 +602,9 @@ async fn credit_exhaustion_notices_use_the_exact_episode_and_skip_wallet_holds()
         .database
         .collection::<Document>(cma_notifications::rules::notification_schema().items);
 
-    f.peer
-        .respond(StatusCode::OK, answer(7, "restricted", "wallet_on_hold"));
+    let mut wallet_hold = answer(7, "restricted", "wallet_on_hold");
+    wallet_hold["low"] = json!(false);
+    f.peer.respond(StatusCode::OK, wallet_hold);
     let restriction = f.standing.refresh_restriction(&payer).await.unwrap().unwrap();
     assert_eq!(restriction.restricted_since_revision, Some(7));
     assert_eq!(items.count_documents(doc! {}).await.unwrap(), 0);

@@ -51,7 +51,9 @@ export function useAgentActionError() {
     const revision = Symbol();
     setError((current) => {
       const message = typeof value === 'function' ? value(current?.message) : value;
-      return message === undefined ? undefined : { message, input: owner, revision, creditRecoveryPage };
+      return message === undefined
+        ? undefined
+        : { message, input: owner, revision, creditRecoveryPage };
     });
   }, []);
   const recoverInputError = useCallback((session: AgentV2Session, key: string) => {
@@ -118,8 +120,10 @@ export function useActionFailureReporter({
     (error: unknown, signal: AbortSignal) => {
       if (signal.aborted || !ownsAction() || onIdentityChange(error)) return;
       if (error instanceof SandboxFundingError) reportFundingRefusal?.(error);
-      if (!v2?.stopRetry.ownsFailure(error))
-        setActionError(errorMessage(error), undefined, creditStopRecoveryPage(error));
+      if (v2?.stopRetry.ownsFailure(error)) return;
+      const page = creditStopRecoveryPage(error);
+      if (page) setActionError(errorMessage(error), undefined, page);
+      else setActionError(errorMessage(error));
     },
     [v2, onIdentityChange, errorMessage, setActionError, ownsAction, reportFundingRefusal],
   );
