@@ -34,6 +34,7 @@ struct AskedRefusal<'a, Code> {
 }
 
 impl CreationRequests<'_> {
+    // formal: core — Settle a refused validation, or confirm it for a retired epoch. | serde and MongoDB driver | A retired epoch can prove an earlier refusal only through one snapshot. | creation_requests::rules::validation_route
     pub async fn settle_validation<Code: DeserializeOwned + Serialize + PartialEq>(
         &self,
         enabled: bool,
@@ -64,6 +65,7 @@ impl CreationRequests<'_> {
         }
     }
 
+    // formal: core — Repeat a lost settlement a bounded number of times. | MongoDB driver and tracing | A settlement without a confirmed commit is never reported. | creation_publication::rules::settlement_attempt
     async fn settle<Code: DeserializeOwned + Serialize + PartialEq>(
         &self,
         asked: &AskedRefusal<'_, Code>,
@@ -81,6 +83,7 @@ impl CreationRequests<'_> {
         Err(CreationRefusal::Unavailable)
     }
 
+    // formal: core — Admit the key, and then write or confirm its refusal in the same transaction. | MongoDB driver | Both ways have their own rules. | creation_requests::rules::refusal_work
     async fn settle_in_transaction<Code: DeserializeOwned + Serialize + PartialEq>(
         &self,
         asked: &AskedRefusal<'_, Code>,
@@ -100,6 +103,7 @@ impl CreationRequests<'_> {
         }
     }
 
+    // formal: core — Refuse the new proof and store the details of the refusal beside it. | MongoDB driver | The details are written only after the proof took the refusal. | creation_requests::rules::refusal_evidence
     async fn write_refusal<Code>(
         &self,
         asked: &AskedRefusal<'_, Code>,
@@ -114,6 +118,7 @@ impl CreationRequests<'_> {
         Ok(())
     }
 
+    // formal: core — Confirm a stored refusal with the same code and the same details. | MongoDB driver | The caller names the answer of a proof that is not settled yet. | creation_requests::rules::refusal_confirmation
     async fn confirm<Code: DeserializeOwned + PartialEq>(
         &self,
         records: &Collection<Document>,
@@ -134,6 +139,7 @@ impl CreationRequests<'_> {
             .await
     }
 
+    // formal: core — Compare the stored details of a refusal with the asked ones. | MongoDB driver and BSON equality | Every field must be equal. Missing details are other details. | creation_requests::rules::refusal_evidence
     async fn confirm_details(
         &self,
         records: &Collection<Document>,
@@ -151,6 +157,7 @@ impl CreationRequests<'_> {
     }
 }
 
+// formal: blocked — Name the row that keeps the details of a refusal. | BSON Document | Fixed fields. No choice here. | creation_requests::a_new_refusal_is_stored_with_its_details
 fn refusal_details<Code>(
     asked: &AskedRefusal<'_, Code>,
     record: &str,

@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules_spec.rs
++++ b/src/creation_requests/rules_spec.rs
+@@ -239,3 +239,3 @@
+ pub open spec fn direct_progress_rule<Code>(until_ms: i64, now_ms: i64, outcome: CreationOutcome<Code>) -> bool {
+-    outcome == if now_ms < until_ms {
++    now_ms != until_ms ==> outcome == if now_ms < until_ms {
+         CreationOutcome::<Code>::InProgress { operation_id: None }

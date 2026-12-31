@@ -75,10 +75,12 @@ struct CreationRecord<Code> {
     state: CreationState<Code>,
 }
 
+// formal: no decision — Report every failed read as unavailable evidence.
 fn unavailable<E>(_: E) -> CreationRefusal {
     CreationRefusal::Unavailable
 }
 
+// formal: core — Name the facts that a stored proof must share with its request. | creation_requests::rules::operation_name
 fn asked_facts<'a>(request: &'a CreationRequest<'_>, period: CreationPeriod<'a>) -> ProofFacts<'a> {
     ProofFacts {
         deployment: request.deployment,
@@ -90,6 +92,7 @@ fn asked_facts<'a>(request: &'a CreationRequest<'_>, period: CreationPeriod<'a>)
 }
 
 impl<Code> CreationRecord<Code> {
+    // formal: blocked — Name the facts of a stored proof for the rule. | Rust String and Option | The stored fields without a change. No choice here. | creation_requests::a_stored_proof_is_checked_before_it_answers
     fn stored(&self) -> StoredProof<'_> {
         StoredProof {
             version: self.version,
@@ -106,6 +109,7 @@ impl<Code> CreationRecord<Code> {
     }
 }
 
+// formal: blocked — Read the version and the status of a row. | BSON Document | A field of another type counts as absent. The rules decide what that means. | creation_requests::a_row_of_another_store_gives_its_version_and_status
 #[doc(hidden)]
 pub fn status_row(row: &Document) -> StatusRow<'_> {
     StatusRow {
@@ -114,6 +118,7 @@ pub fn status_row(row: &Document) -> StatusRow<'_> {
     }
 }
 
+// formal: core — Read the proof of a request and check it before it answers. | MongoDB driver and serde | A row that does not decode is unavailable. A request without a row has no proof. | creation_requests::rules::stored_proof
 async fn read_record<Code: DeserializeOwned>(
     records: &Collection<Document>,
     requests: &CreationRequests<'_>,
@@ -138,6 +143,7 @@ async fn read_record<Code: DeserializeOwned>(
 }
 
 impl CreationRequests<'_> {
+    // formal: no decision — Name the scope of a request next to the own deployment.
     fn scope<'a>(&'a self, request: &'a CreationRequest<'_>) -> RequestScope<'a> {
         RequestScope {
             operation: request.operation,
@@ -147,6 +153,7 @@ impl CreationRequests<'_> {
     }
 }
 
+// formal: blocked — Open one snapshot of the primary for all reads of a request. | MongoDB driver | Fixed options. No choice here. | creation_requests::a_lookup_reads_one_snapshot
 async fn read_snapshot(database: &Database) -> Result<(Database, ClientSession), CreationRefusal> {
     let client = database.client();
     let session = client

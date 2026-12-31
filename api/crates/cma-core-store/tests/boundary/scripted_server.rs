@@ -39,7 +39,7 @@ async fn serve(mut socket: TcpStream, answer: Answer, observed: Commands) {
         let length = i32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
         let mut body = vec![0; length - header.len()];
         socket.read_exact(&mut body).await.unwrap();
-        let command = Document::from_reader(&body[5..]).unwrap();
+        let command = read_command(&body[4..]);
         let name = command.keys().next().unwrap().clone();
         let reply = if name == "hello" || name.eq_ignore_ascii_case("ismaster") {
             doc! {
@@ -65,6 +65,31 @@ async fn serve(mut socket: TcpStream, answer: Answer, observed: Commands) {
             return;
         }
     }
+}
+
+/// The command with the rows that the driver sends beside it.
+fn read_command(mut sections: &[u8]) -> Document {
+    let size = |bytes: &[u8]| i32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+    let mut command = Document::new();
+    while let Some((kind, rest)) = sections.split_first() {
+        let (section, next) = rest.split_at(size(rest));
+        if *kind == 0 {
+            command.extend(Document::from_reader(section).unwrap());
+        } else {
+            let end = section[4..].iter().position(|byte| *byte == 0).unwrap() + 4;
+            let name = String::from_utf8(section[4..end].to_vec()).unwrap();
+            let mut rows = &section[end + 1..];
+            let mut read = Vec::new();
+            while !rows.is_empty() {
+                let (row, others) = rows.split_at(size(rows));
+                read.push(Bson::Document(Document::from_reader(row).unwrap()));
+                rows = others;
+            }
+            command.insert(name, read);
+        }
+        sections = next;
+    }
+    command
 }
 
 pub fn accepted() -> Document {

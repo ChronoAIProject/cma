@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules.rs
++++ b/src/creation_requests/rules.rs
+@@ -557,3 +557,3 @@
+ pub fn direct_progress<Code>(until_ms: i64, now_ms: i64) -> CreationOutcome<Code> {
+-    if unlinked_pending(until_ms, now_ms) {
++    if !unlinked_pending(now_ms, until_ms) {
+         CreationOutcome::InProgress { operation_id: None }

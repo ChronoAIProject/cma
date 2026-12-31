@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules.rs
++++ b/src/creation_requests/rules.rs
+@@ -395,3 +395,3 @@
+         RefusalSeen::Written(false) => Err(CreationRefusal::Unavailable),
+-        RefusalSeen::Details(false) => Err(CreationRefusal::Conflict),
++        RefusalSeen::Details(false) => Err(CreationRefusal::Unavailable),
+     }

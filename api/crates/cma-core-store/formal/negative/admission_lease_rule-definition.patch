@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules_spec.rs
++++ b/src/creation_requests/rules_spec.rs
+@@ -70,3 +70,3 @@
+             &&& own.admitted_ms == clock
+-            &&& own.until_ms as int == (if clock + 120_000 > i64::MAX { i64::MAX as int } else { clock + 120_000 })
++            &&& own.until_ms >= clock
+         },

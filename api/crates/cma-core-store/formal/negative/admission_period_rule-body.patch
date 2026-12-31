@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules.rs
++++ b/src/creation_requests/rules.rs
+@@ -123,3 +123,3 @@
+             } else {
+-                Ok(None)
++                Ok(Some(period))
+             }

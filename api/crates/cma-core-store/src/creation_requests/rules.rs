@@ -8,7 +8,13 @@ use crate::creation_legacy::rules::{current_row, legacy_id, LegacyGap, LegacyOpe
 use crate::creation_publication::rules::{settlement_step, SettlementEnd, SettlementStep};
 use cma_kit_mongo::transactions::CommitResolution;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("rules_spec.rs");
+
 /// Why a creation request gets no answer.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CreationRefusal {
     /// The key of the request cannot be used.
@@ -22,6 +28,7 @@ pub enum CreationRefusal {
 }
 
 /// The epoch and the day in the key of a request.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CreationPeriod<'a> {
     pub epoch: &'a str,
@@ -29,8 +36,15 @@ pub struct CreationPeriod<'a> {
 }
 
 /// The state of a stored proof.
-#[derive(Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    derive(Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)
+)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)
+)]
 pub enum CreationState<Code> {
     Pending,
     Created { sandbox_id: String },
@@ -38,6 +52,7 @@ pub enum CreationState<Code> {
 }
 
 /// Rule — A proof is stored under `sandbox` or `agent_bootstrap`.
+#[cfg_attr(verus_keep_ghost, verus_spec(name => ensures operation_name_rule(operation, name)))]
 pub fn operation_name(operation: LegacyOperation) -> &'static str {
     match operation {
         LegacyOperation::Sandbox => "sandbox",
@@ -46,6 +61,7 @@ pub fn operation_name(operation: LegacyOperation) -> &'static str {
 }
 
 /// What a request and its stored proof must have in common.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct ProofFacts<'a> {
     pub deployment: &'a str,
@@ -55,6 +71,7 @@ pub struct ProofFacts<'a> {
     pub identity: &'a str,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct StoredProof<'a> {
     pub version: i64,
@@ -64,6 +81,7 @@ pub struct StoredProof<'a> {
 }
 
 /// Rule — A stored proof is readable only in the current version, with the deployment, the operation, the epoch and the day of the request, and with exact ids. A readable proof of another identity is a conflict.
+#[cfg_attr(verus_keep_ghost, verus_spec(answer => ensures stored_proof_rule(stored, asked, current, answer)))]
 pub fn stored_proof(
     stored: StoredProof<'_>,
     asked: ProofFacts<'_>,
@@ -91,6 +109,7 @@ pub fn stored_proof(
 }
 
 /// Rule — A refused period keeps its refusal, and a key without a period cannot be admitted. A key of another epoch is closed.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures admission_period_rule(period, configured, admitted)))]
 pub fn admission_period<'a>(
     period: Result<Option<CreationPeriod<'a>>, CreationRefusal>,
     configured: &str,
@@ -109,7 +128,8 @@ pub fn admission_period<'a>(
 }
 
 /// How the admission of a request ends.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(Debug, PartialEq, Eq))]
 pub enum CreationStart<Fence> {
     /// The request may create its Sandbox under this fence.
     Acquired(Fence),
@@ -120,6 +140,7 @@ pub enum CreationStart<Fence> {
 }
 
 /// One read of an admission, in the order of the reads.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum AdmissionSeen {
     /// The stored proof with its operation.
     Proof(Option<Option<String>>),
@@ -132,6 +153,7 @@ pub enum AdmissionSeen {
 }
 
 /// Rule — A stored proof answers with its operation. An account that is being deleted is refused, and a day that its last deletion covers is closed. Everything else goes on.
+#[cfg_attr(verus_keep_ghost, verus_spec(end => ensures admission_end_rule(seen, end)))]
 pub fn admission_end<Fence>(
     seen: AdmissionSeen,
 ) -> Option<Result<CreationStart<Fence>, CreationRefusal>> {
@@ -145,9 +167,11 @@ pub fn admission_end<Fence>(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 const LEASE_MS: i64 = 120_000;
 
 /// The database clock of an admission and the end of its lease.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AdmissionLease {
     pub admitted_ms: i64,
@@ -155,6 +179,7 @@ pub struct AdmissionLease {
 }
 
 /// Rule — Only a day that the certificate admitted gives a lease. It ends two minutes after the clock of that admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(lease => ensures admission_lease_rule(clock_ms, lease)))]
 pub fn admission_lease(clock_ms: Option<i64>) -> Option<AdmissionLease> {
     let admitted_ms = clock_ms?;
     let until_ms = if admitted_ms > i64::MAX - LEASE_MS {
@@ -169,13 +194,15 @@ pub fn admission_lease(clock_ms: Option<i64>) -> Option<AdmissionLease> {
 }
 
 /// Why a step of an admission failed.
-#[derive(Debug)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(Debug))]
 pub enum AdmissionFailure<E> {
     Refused(CreationRefusal),
     Driver(E),
 }
 
 /// How one attempt ended: its commit was sent, or a step failed. A refusal has no driver label.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum AttemptEnd<T, E> {
     Sent(T, CommitResolution<E>),
     Failed {
@@ -185,6 +212,7 @@ pub enum AttemptEnd<T, E> {
 }
 
 /// Rule — Only a confirmed commit gives the result of an attempt. A failure that the driver calls transient and a commit that can be repeated give nothing, so the attempt is made again. A refusal is kept, and every other failure is unavailable.
+#[cfg_attr(verus_keep_ghost, verus_spec(answer => ensures attempt_answer_rule(end, answer)))]
 pub fn attempt_answer<T, E>(end: AttemptEnd<T, E>) -> Result<Option<T>, CreationRefusal> {
     let (value, end) = match end {
         AttemptEnd::Sent(value, sent) => (Some(value), SettlementEnd::Sent(sent)),
@@ -205,6 +233,7 @@ pub fn attempt_answer<T, E>(end: AttemptEnd<T, E>) -> Result<Option<T>, Creation
 }
 
 /// What a request creates and where, next to the deployment of this store.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RequestScope<'a> {
     pub operation: LegacyOperation,
@@ -213,12 +242,14 @@ pub struct RequestScope<'a> {
 }
 
 /// Rule — Only an Agent bootstrap of the own deployment has a lifecycle operation here.
+#[cfg_attr(verus_keep_ghost, verus_spec(own => ensures own_bootstrap_rule(scope, own)))]
 pub fn own_bootstrap(scope: RequestScope<'_>) -> bool {
     matches!(scope.operation, LegacyOperation::AgentBootstrap)
         && scope.deployment == scope.configured
 }
 
 /// The proof of an admitted bootstrap that names its operation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct AdmittedProof<'a> {
     pub record_id: &'a str,
@@ -231,6 +262,7 @@ pub struct AdmittedProof<'a> {
 }
 
 /// The first request of a stored operation and the fence that it was admitted with.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct OriginalRequest<'a> {
     pub deployment: &'a str,
@@ -243,6 +275,7 @@ pub struct OriginalRequest<'a> {
 }
 
 /// Rule — An operation belongs to a proof only when its deployment, its fence, its key period and its identity are those of the proof, and when both ids are exact.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures admitted_operation_rule(proof, original, admitted)))]
 pub fn admitted_operation(proof: AdmittedProof<'_>, original: OriginalRequest<'_>) -> bool {
     let same_period = match original.period {
         Some(period) => period.epoch == proof.epoch && period.day == proof.day,
@@ -259,6 +292,7 @@ pub fn admitted_operation(proof: AdmittedProof<'_>, original: OriginalRequest<'_
 }
 
 /// What happens with a refused validation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ValidationRoute<'a> {
     Settle(CreationPeriod<'a>),
@@ -267,6 +301,7 @@ pub enum ValidationRoute<'a> {
 }
 
 /// Rule — A refused validation is settled only while the settlement is on, for an own bootstrap, and in the configured epoch. A key of another epoch may only confirm. A key without a period cannot be used.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures validation_route_rule(enabled, scope, period, configured, route)))]
 pub fn validation_route<'a>(
     enabled: bool,
     scope: RequestScope<'_>,
@@ -290,13 +325,15 @@ pub fn validation_route<'a>(
 }
 
 /// What a refusal does after its admission.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(Debug, PartialEq, Eq))]
 pub enum RefusalWork<Fence> {
     Write(Fence),
     Confirm,
 }
 
 /// Rule — A new proof is refused, an existing proof must confirm the refusal, and a closed key is a conflict.
+#[cfg_attr(verus_keep_ghost, verus_spec(work => ensures refusal_work_rule(start, work)))]
 pub fn refusal_work<Fence>(
     start: CreationStart<Fence>,
 ) -> Result<RefusalWork<Fence>, CreationRefusal> {
@@ -308,6 +345,7 @@ pub fn refusal_work<Fence>(
 }
 
 /// A stored proof that may confirm a refusal.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct FoundProof<Ids, Code> {
     pub ids: Ids,
     pub state: CreationState<Code>,
@@ -315,6 +353,9 @@ pub struct FoundProof<Ids, Code> {
 }
 
 /// Rule — Only a proof without an operation that is refused with the asked code confirms the refusal. A missing or pending proof is not settled yet, and every other proof is a conflict.
+#[cfg_attr(verus_keep_ghost, verus_spec(confirmed =>
+    requires forall |code: Code| #[trigger] same_code.requires((&code,)),
+    ensures refusal_confirmation_rule(found, unsettled, same_code, confirmed)))]
 pub fn refusal_confirmation<Ids, Code>(
     found: Option<FoundProof<Ids, Code>>,
     unsettled: CreationRefusal,
@@ -337,6 +378,7 @@ pub fn refusal_confirmation<Ids, Code>(
 }
 
 /// What the store reports about a refusal.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RefusalSeen {
     /// Whether the proof still waited and took the refusal.
@@ -346,6 +388,7 @@ pub enum RefusalSeen {
 }
 
 /// Rule — A proof that did not take the refusal is unavailable, and other details are a conflict.
+#[cfg_attr(verus_keep_ghost, verus_spec(answer => ensures refusal_evidence_rule(seen, answer)))]
 pub fn refusal_evidence(seen: RefusalSeen) -> Result<(), CreationRefusal> {
     match seen {
         RefusalSeen::Written(true) | RefusalSeen::Details(true) => Ok(()),
@@ -355,6 +398,7 @@ pub fn refusal_evidence(seen: RefusalSeen) -> Result<(), CreationRefusal> {
 }
 
 /// Where a lookup finds its evidence.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LookupRoute<'a> {
     /// The rows from before the certificate.
@@ -363,6 +407,7 @@ pub enum LookupRoute<'a> {
 }
 
 /// Rule — A key without a period is looked up in the old rows, and every other key in its proof. A refused period keeps its refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures lookup_route_rule(period, route)))]
 pub fn lookup_route<'a>(
     period: Result<Option<CreationPeriod<'a>>, CreationRefusal>,
 ) -> Result<LookupRoute<'a>, CreationRefusal> {
@@ -374,7 +419,8 @@ pub fn lookup_route<'a>(
 }
 
 /// What the stored evidence says about a request.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(Debug, PartialEq, Eq))]
 pub enum CreationOutcome<Code> {
     Created {
         generation: String,
@@ -397,6 +443,7 @@ pub enum CreationOutcome<Code> {
 }
 
 /// What a lookup asks for, and the configured epoch.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct LookupFacts<'a> {
     pub operation: LegacyOperation,
@@ -407,6 +454,7 @@ pub struct LookupFacts<'a> {
 }
 
 /// The parts of a stored proof that a lookup may publish.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ProofRow<Code> {
     pub generation: String,
     pub operation_id: Option<String>,
@@ -414,7 +462,8 @@ pub struct ProofRow<Code> {
 }
 
 /// The answer of a proof, or where its progress is read.
-#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(Debug, PartialEq, Eq))]
 pub enum ProofAnswer<Code> {
     Final(CreationOutcome<Code>),
     /// The lifecycle operation knows the progress.
@@ -424,6 +473,7 @@ pub enum ProofAnswer<Code> {
 }
 
 /// Rule — A proof answers only its own operation id and never a claim. A created Sandbox is published with a valid id, and for a bootstrap only with its operation. A refusal is published as it is stored. A pending proof is followed only in the configured epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(answer => ensures proof_answer_rule(proof, lookup, answer)))]
 pub fn proof_answer<Code>(
     proof: ProofRow<Code>,
     lookup: LookupFacts<'_>,
@@ -468,6 +518,7 @@ pub fn proof_answer<Code>(
 }
 
 /// The version and the status of a row of another store.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StatusRow<'a> {
     pub version: Option<i64>,
@@ -475,6 +526,7 @@ pub struct StatusRow<'a> {
 }
 
 /// Rule — A pending proof is in progress while its current operation is live. A failed operation needs its recovery. A missing row, another version and any other status are unavailable.
+#[cfg_attr(verus_keep_ghost, verus_spec(outcome => ensures operation_progress_rule(found, current, id, outcome)))]
 pub fn operation_progress<Code>(
     found: Option<StatusRow<'_>>,
     current: i64,
@@ -501,6 +553,7 @@ pub fn operation_progress<Code>(
 }
 
 /// Rule — A pending proof without an operation is in progress only before its lease ends.
+#[cfg_attr(verus_keep_ghost, verus_spec(outcome => ensures direct_progress_rule(until_ms, now_ms, outcome)))]
 pub fn direct_progress<Code>(until_ms: i64, now_ms: i64) -> CreationOutcome<Code> {
     if unlinked_pending(until_ms, now_ms) {
         CreationOutcome::InProgress { operation_id: None }
@@ -510,6 +563,7 @@ pub fn direct_progress<Code>(until_ms: i64, now_ms: i64) -> CreationOutcome<Code
 }
 
 /// One fact about a request without a proof, in the order of the reads.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub enum AbsenceSeen<'a> {
     Asked {
@@ -525,6 +579,7 @@ pub enum AbsenceSeen<'a> {
 }
 
 /// Rule — A request that names a claim or an operation has no evidence without its proof. For every other request the day must be closed, and no later deletion may cover it. Only then nothing is open.
+#[cfg_attr(verus_keep_ghost, verus_spec(gap => ensures absence_gap_rule(seen, gap)))]
 pub fn absence_gap(seen: AbsenceSeen<'_>) -> Option<LegacyGap> {
     match seen {
         AbsenceSeen::Asked { claim, operation } => {
@@ -542,6 +597,10 @@ pub fn absence_gap(seen: AbsenceSeen<'_>) -> Option<LegacyGap> {
 }
 
 /// Rule — An owner without a deletion is covered on every day. The last deletion must be a current row, and it covers only the days after a completed request. A status or a time that cannot be read is unavailable.
+#[cfg_attr(verus_keep_ghost, verus_spec(covered =>
+    requires (found matches Some(row) && row.status matches Some(status) && status@ == "completed"@)
+        ==> request_seconds.requires(()),
+    ensures owner_day_rule(found, current, day, request_seconds, covered)))]
 pub fn owner_day(
     found: Option<StatusRow<'_>>,
     current: i64,

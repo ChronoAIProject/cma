@@ -21,6 +21,7 @@ use crate::creation_startup::COLLECTION;
 use crate::DOCUMENT_SCHEMA_VERSION;
 
 impl<Code> From<LegacyOutcome> for CreationOutcome<Code> {
+    // formal: blocked — Give the answer of the old rows in the words of a proof. | Rust String | The same three answers with the same values. No choice here. | creation_requests::the_old_rows_answer_in_the_same_words
     fn from(outcome: LegacyOutcome) -> Self {
         match outcome {
             LegacyOutcome::Gap(gap) => Self::Unknown(gap),
@@ -39,6 +40,7 @@ impl<Code> From<LegacyOutcome> for CreationOutcome<Code> {
 }
 
 impl From<LegacyRefusal> for CreationRefusal {
+    // formal: blocked — Give a refusal of the old rows in the words of a proof. | Rust enum | The same two refusals. No choice here. | creation_requests::the_old_rows_answer_in_the_same_words
     fn from(refusal: LegacyRefusal) -> Self {
         match refusal {
             LegacyRefusal::Unavailable => Self::Unavailable,
@@ -48,6 +50,7 @@ impl From<LegacyRefusal> for CreationRefusal {
 }
 
 impl CreationRequests<'_> {
+    // formal: core — Answer a request from its proof, or from the old rows, in one snapshot. | MongoDB driver | Both places have their own rules. | creation_requests::rules::lookup_route
     pub async fn lookup<Code: DeserializeOwned>(
         &self,
         request: &CreationRequest<'_>,
@@ -66,6 +69,7 @@ impl CreationRequests<'_> {
         }
     }
 
+    // formal: blocked — Answer from the stored proof, or from the closed days when there is none. | MongoDB driver | Only the presence of the row decides here. Both answers have their own rules. | creation_requests::absence_needs_a_closed_day_and_no_later_deletion
     async fn lookup_proof<Code: DeserializeOwned>(
         &self,
         snapshot: &Database,
@@ -88,6 +92,7 @@ impl CreationRequests<'_> {
         }
     }
 
+    // formal: core — Publish the stored answer, or follow the progress of a pending proof. | MongoDB driver and system clock | The operation of a linked proof and the lease of a direct one have their own rules. | creation_requests::rules::proof_answer
     async fn stored_answer<Code>(
         &self,
         snapshot: &Database,
@@ -118,6 +123,7 @@ impl CreationRequests<'_> {
         }
     }
 
+    // formal: core — Read the progress of the operation that a pending proof names. | MongoDB driver | Only the operation of the same owner is read. | creation_requests::rules::operation_progress
     async fn linked_progress<Code>(
         &self,
         snapshot: &Database,
@@ -136,6 +142,7 @@ impl CreationRequests<'_> {
         operation_progress(row.as_ref().map(status_row), DOCUMENT_SCHEMA_VERSION, id)
     }
 
+    // formal: core — Answer that a request was never received only from a closed day without a later deletion. | MongoDB driver | The first open question ends the reads. | creation_requests::rules::absence_gap
     async fn absent<Code>(
         &self,
         snapshot: &Database,
@@ -168,11 +175,13 @@ impl CreationRequests<'_> {
     }
 }
 
+// formal: core — Compare the lease of a pending proof with the clock of this process. | BSON DateTime and system clock | The clock is read once, after the proof. | creation_requests::rules::direct_progress
 fn lease_progress<Code>(lease_until: DateTime) -> CreationOutcome<Code> {
     let now = DateTime::now();
     direct_progress(lease_until.timestamp_millis(), now.timestamp_millis())
 }
 
+// formal: core — Compare the day of a key with the last deletion of its owner. | MongoDB driver and layer2_core::seconds_from_rfc3339 | Deletions are stored under the hash of the owner. | creation_requests::rules::owner_day
 pub(super) async fn owner_day_covered(
     database: &Database,
     requests: &CreationRequests<'_>,

@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules.rs
++++ b/src/creation_requests/rules.rs
+@@ -342,3 +342,3 @@
+         CreationStart::Existing { .. } => Ok(RefusalWork::Confirm),
+-        CreationStart::Closed => Err(CreationRefusal::Conflict),
++        CreationStart::Closed => Ok(RefusalWork::Confirm),
+     }

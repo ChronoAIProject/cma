@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules_spec.rs
++++ b/src/creation_requests/rules_spec.rs
+@@ -48,3 +48,3 @@
+         } else {
+-            admitted == Ok::<Option<CreationPeriod>, CreationRefusal>(None)
++            admitted is Ok
+         },

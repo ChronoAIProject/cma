@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules.rs
++++ b/src/creation_requests/rules.rs
+@@ -585,3 +585,3 @@
+         AbsenceSeen::Asked { claim, operation } => {
+-            if lookup_allows_coverage(claim, operation) {
++            if lookup_allows_coverage(claim, None) {
+                 None

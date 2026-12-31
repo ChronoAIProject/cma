@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules.rs
++++ b/src/creation_requests/rules.rs
+@@ -491,3 +491,3 @@
+             let sandbox_only = matches!(lookup.operation, LegacyOperation::Sandbox);
+-            if !permits_created(sandbox_id.as_str(), sandbox_only, linked) {
++            if !permits_created(sandbox_id.as_str(), sandbox_only, true) {
+                 return Err(CreationRefusal::Unavailable);

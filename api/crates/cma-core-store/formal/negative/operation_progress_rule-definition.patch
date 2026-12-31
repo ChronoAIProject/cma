@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules_spec.rs
++++ b/src/creation_requests/rules_spec.rs
+@@ -234,3 +234,3 @@
+         Ok(_) => false,
+-        Err(refusal) => !live && !failed && refusal is Unavailable,
++        Err(refusal) => refusal is Unavailable,
+     }

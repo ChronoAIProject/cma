@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules_spec.rs
++++ b/src/creation_requests/rules_spec.rs
+@@ -173,3 +173,3 @@
+         Err(refusal) => route == Err::<LookupRoute, _>(refusal),
+-        Ok(None) => route == Ok::<LookupRoute, CreationRefusal>(LookupRoute::Legacy),
++        Ok(None) => true,
+         Ok(Some(key)) => route == Ok::<_, CreationRefusal>(LookupRoute::Proof(key)),

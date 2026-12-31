@@ -38,17 +38,20 @@ pub struct AdmittedOperation {
 }
 
 impl From<CreationRefusal> for Failure {
+    // formal: no decision — Keep a refusal as the failure of an admission.
     fn from(refusal: CreationRefusal) -> Self {
         Self::Refused(refusal)
     }
 }
 
 impl From<Error> for Failure {
+    // formal: no decision — Keep a driver error as the failure of an admission.
     fn from(error: Error) -> Self {
         Self::Driver(error)
     }
 }
 
+// formal: blocked — Read the driver's label of a failed step. | MongoDB driver error | A refusal has no label. The rule decides what that means. | creation_requests::a_refusal_has_no_driver_label
 #[doc(hidden)]
 pub fn failure_label(failure: &AdmissionFailure<Error>) -> Option<bool> {
     match failure {
@@ -57,6 +60,7 @@ pub fn failure_label(failure: &AdmissionFailure<Error>) -> Option<bool> {
     }
 }
 
+// formal: core — Commit the result of an attempt, or abort a failed one, and judge how it ended. | MongoDB driver | An abort that fails is unavailable before anything else. | creation_requests::rules::attempt_answer
 pub(super) async fn finish<T>(
     session: &mut ClientSession,
     result: Result<T, Failure>,
@@ -75,6 +79,7 @@ pub(super) async fn finish<T>(
 }
 
 impl CreationRequests<'_> {
+    // formal: blocked — Open a transaction on its own session. | MongoDB driver | No choice here. | creation_requests::a_lost_admission_is_repeated_four_times
     pub(super) async fn open(&self) -> Result<ClientSession, CreationRefusal> {
         let client = self.coverage.database.client();
         let mut session = client.start_session().await.map_err(unavailable)?;
@@ -82,6 +87,7 @@ impl CreationRequests<'_> {
         Ok(session)
     }
 
+    // formal: core — Repeat a lost admission a bounded number of times. | MongoDB driver | An admission without a confirmed commit never gives a fence. | creation_publication::rules::settlement_attempt
     pub async fn begin<Code: DeserializeOwned + Serialize>(
         &self,
         request: &CreationRequest<'_>,
@@ -100,6 +106,7 @@ impl CreationRequests<'_> {
         Err(CreationRefusal::Unavailable)
     }
 
+    // formal: core — Admit a key of the configured epoch on the caller's session. | MongoDB driver | The reads and the new proof have their own rules. | creation_requests::rules::admission_period
     pub async fn begin_in_transaction<Code: DeserializeOwned + Serialize>(
         &self,
         request: &CreationRequest<'_>,
@@ -114,6 +121,7 @@ impl CreationRequests<'_> {
         }
     }
 
+    // formal: core — Read the proof, the account and its last deletion until one of them ends the admission. | MongoDB driver | The account is fenced before its deletion is read. | creation_requests::rules::admission_end
     async fn ended<Code: DeserializeOwned>(
         &self,
         request: &CreationRequest<'_>,
@@ -139,6 +147,7 @@ impl CreationRequests<'_> {
         Ok(admission_end(AdmissionSeen::OwnerDay { covered }))
     }
 
+    // formal: core — Write the pending proof of a day that the certificate admits. | MongoDB driver and serde | The certificate counts the admission in the same transaction, and its clock separates the generations. | creation_requests::rules::admission_lease
     async fn admit<Code: Serialize>(
         &self,
         request: &CreationRequest<'_>,
@@ -179,6 +188,7 @@ impl CreationRequests<'_> {
         }))
     }
 
+    // formal: blocked — Name the generation of a proof by its id and the clock of its admission. | Hash function of the caller | The first 32 digits of the hash. No choice here. | creation_requests::the_first_admission_writes_one_pending_proof
     fn generation(&self, record_id: &str, admitted_ms: i64) -> String {
         // The elected proof stores its generation once. Use the admission
         // clock from the same transaction to separate successive incarnations.
@@ -188,6 +198,7 @@ impl CreationRequests<'_> {
         generation
     }
 
+    // formal: core — Compare the first payload of an own bootstrap with the asked one. | MongoDB driver | Every other request has no lifecycle operation here. | creation_requests::rules::own_bootstrap
     pub async fn admitted_payload_differs<Code: DeserializeOwned>(
         &self,
         request: &CreationRequest<'_>,
@@ -199,6 +210,7 @@ impl CreationRequests<'_> {
         self.stored_payload_differs::<Code>(request, read).await
     }
 
+    // formal: blocked — Read the proof of a bootstrap and then the operation that it names. | MongoDB driver and serde | Without a proof, a named operation or a stored operation there is no other payload. The comparison has its own rule. | creation_requests::an_operation_is_trusted_only_with_every_fact_of_its_proof
     async fn stored_payload_differs<Code: DeserializeOwned>(
         &self,
         request: &CreationRequest<'_>,
@@ -232,6 +244,7 @@ impl CreationRequests<'_> {
     }
 }
 
+// formal: core — Report another payload only from the operation of this proof. | Rust Result | An operation that is not trusted says nothing about the payload. | creation_requests::rules::admitted_operation
 fn trusted_difference<Code>(
     request: &CreationRequest<'_>,
     proof: &CreationRecord<Code>,

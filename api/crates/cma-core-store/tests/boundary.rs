@@ -1420,6 +1420,9 @@ mod creation_legacy;
 #[path = "boundary/creation_publication.rs"]
 mod creation_publication;
 
+#[path = "boundary/creation_requests.rs"]
+mod creation_requests;
+
 #[path = "boundary/retirement_writes.rs"]
 mod retirement_writes;
 

@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules_spec.rs
++++ b/src/creation_requests/rules_spec.rs
+@@ -98,3 +98,3 @@
+ pub open spec fn own_bootstrap_rule(scope: RequestScope, own: bool) -> bool {
+-    own <==> scope.operation is AgentBootstrap && scope.deployment@ == scope.configured@
++    own ==> scope.operation is AgentBootstrap
+ }

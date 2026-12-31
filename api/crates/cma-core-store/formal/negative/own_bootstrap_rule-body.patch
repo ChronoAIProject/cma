@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules.rs
++++ b/src/creation_requests/rules.rs
+@@ -247,3 +247,3 @@
+     matches!(scope.operation, LegacyOperation::AgentBootstrap)
+-        && scope.deployment == scope.configured
++        && scope.deployment == scope.deployment
+ }

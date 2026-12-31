@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules_spec.rs
++++ b/src/creation_requests/rules_spec.rs
+@@ -123,3 +123,3 @@
+     if !(enabled && own_bootstrap_rule(scope, true)) {
+-        route == Err::<ValidationRoute, _>(CreationRefusal::Conflict)
++        route is Err
+     } else {

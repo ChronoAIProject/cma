@@ -1,0 +1,7 @@
+--- a/src/creation_requests/rules.rs
++++ b/src/creation_requests/rules.rs
+@@ -58,3 +58,3 @@
+         LegacyOperation::Sandbox => "sandbox",
+-        LegacyOperation::AgentBootstrap => "agent_bootstrap",
++        LegacyOperation::AgentBootstrap => "bootstrap",
+     }
