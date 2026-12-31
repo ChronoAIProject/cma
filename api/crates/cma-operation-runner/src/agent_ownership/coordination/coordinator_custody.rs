@@ -1,25 +1,32 @@
 use super::*;
+use crate::agent_ownership::coordination::lease_operation::unresolved;
 use crate::agent_ownership::coordinator_lifecycle::{
     acquisition_finish, acquisition_finish_mode, drain_membership, drain_registration,
     drain_uses_maintenance_lock, late_grant_read_needed, retain_custody_error, AcquisitionFinish,
     AcquisitionFinishMode, DrainMembership, DrainRegistration,
 };
-use crate::agent_ownership::coordination::lease_operation::unresolved;
+use crate::agent_ownership::local_custody_rules::{
+    acquisitions_are_polled, expiry_answer, expiry_may_be_confirmed, poll_end, shutdown_may_settle,
+    ExpiryAnswer,
+};
 use crate::ownership::{drained_local_membership, local_member_row};
 
 impl OwnershipCoordinator {
+    // formal: core — Settle the finished acquisitions of idle Agents, then hand off the owners that were never published. | tokio clock and store port | The admission stays held for the whole poll. | agent_ownership::local_custody_rules::poll_end
     pub async fn poll_acquisitions(&self) -> Result<(), OwnershipError> {
-        if self.is_draining() {
-            return Ok(());
-        }
-        let Ok(_admission) = self.acquisition.try_read() else {
-            return Ok(());
+        let draining = self.is_draining();
+        // A drain waits for this lock, so a draining member does not try it.
+        let admission = if draining {
+            None
+        } else {
+            self.acquisition.try_read().ok()
         };
-        let until = Instant::now() + Duration::from_secs(2);
-        match self.finish_acquisitions(until, true).await {
-            Ok(()) | Err(OwnershipError::Unavailable(_)) => {}
-            Err(error) => return Err(error),
+        if !acquisitions_are_polled(draining, admission.is_some()) {
+            return Ok(());
         }
+        let until = Instant::now() + Duration::from_secs(2);
+        let finished = self.finish_acquisitions(until, true).await;
+        poll_end(finished)?;
         if !self.contains_failures() {
             // These tokens were never published and have no attached work.
             let unpublished = self
@@ -69,10 +76,13 @@ impl OwnershipCoordinator {
         } else {
             None
         };
-        let heartbeat = retirement::stage(until, self.store.heartbeat(&self.instance_id, true)).await;
+        let heartbeat =
+            retirement::stage(until, self.store.heartbeat(&self.instance_id, true)).await;
         let membership = match drain_membership(heartbeat) {
             DrainMembership::Confirm(membership) => membership,
-            DrainMembership::ReadMembership => retirement::stage(until, self.store.membership()).await?,
+            DrainMembership::ReadMembership => {
+                retirement::stage(until, self.store.membership()).await?
+            }
             DrainMembership::Refuse(error) => return Err(error),
         };
         membership.require_compatible()?;
@@ -87,30 +97,37 @@ impl OwnershipCoordinator {
     }
 
     /// Confirm placement withdrawal, then settle admitted owner writes.
+    // formal: core — Confirm the drain in the store, then settle the admitted writes. | agent_ownership::coordinator_lifecycle::retain_custody_error
     pub async fn prepare_drain(&self, until: Instant) -> Result<(), OwnershipError> {
         self.confirm_draining(until).await?;
         self.quiesce_drain(until).await
     }
 
     /// Confirm durable expiry after local admission and renewal have stopped.
+    // formal: core — Read the drain and the local end of the membership, then wait for the store's answer. | tokio clock and store port | The timer ends the wait at the cutoff. | agent_ownership::local_custody_rules::expiry_may_be_confirmed
     pub async fn confirm_expired_membership(&self, until: Instant) -> Result<(), OwnershipError> {
-        if !self.is_draining() || !self.membership_expired() {
+        if !expiry_may_be_confirmed(self.is_draining(), self.membership_expired()) {
             return Err(OwnershipError::Stale);
         }
-        retirement::within(until, async {
-            while !retirement::stage(until, self.store.member_expiry_confirmed(&self.instance_id))
-                .await?
-            {
-                tokio::time::sleep(Duration::from_millis(50)).await;
+        retirement::within(until, self.await_member_expiry(until)).await
+    }
+
+    // formal: core — Ask the store again after a pause until it confirms the expiry or fails. | tokio clock and store port | Each question has its own stage budget. | agent_ownership::local_custody_rules::expiry_answer
+    async fn await_member_expiry(&self, until: Instant) -> Result<(), OwnershipError> {
+        loop {
+            let asked = self.store.member_expiry_confirmed(&self.instance_id);
+            match expiry_answer(retirement::stage(until, asked).await) {
+                ExpiryAnswer::Confirmed => return Ok(()),
+                ExpiryAnswer::Again => tokio::time::sleep(Duration::from_millis(50)).await,
+                ExpiryAnswer::Refuse(error) => return Err(error),
             }
-            Ok(())
-        })
-        .await
+        }
     }
 
     /// Join acquisitions and renewals after confirming placement withdrawal.
+    // formal: core — Stop retries and new acquisitions, then join the running writes and renewals and keep the strongest error. | tokio clock and store port | Both locks are taken in this order. | agent_ownership::coordinator_lifecycle::retain_custody_error
     pub async fn quiesce_drain(&self, until: Instant) -> Result<(), OwnershipError> {
-        if !self.is_draining() {
+        if !shutdown_may_settle(self.is_draining()) {
             return Err(OwnershipError::Stale);
         }
         // Keep time for local work and known exact-token releases even when
@@ -143,20 +160,20 @@ impl OwnershipCoordinator {
         skip_busy_agents: bool,
     ) -> Result<(), OwnershipError> {
         let mut guards = Vec::new();
-        let operations: Vec<_> = self
-            .owned
-            .lock()
-            .unwrap()
-            .iter()
-            .filter_map(|(id, slot)| {
-                let operation = slot.acquisition.as_ref()?;
-                if skip_busy_agents {
-                    let guard = self.agent_acquisitions.try_lock(id)?;
-                    guards.push(guard);
-                }
-                Some((id.clone(), slot.authority.clone(), operation.clone()))
-            })
-            .collect();
+        let operations: Vec<_> = {
+            let owned = self.owned.lock().unwrap();
+            let slots = owned.iter();
+            slots
+                .filter_map(|(id, slot)| {
+                    let operation = slot.acquisition.as_ref()?;
+                    if skip_busy_agents {
+                        let guard = self.agent_acquisitions.try_lock(id)?;
+                        guards.push(guard);
+                    }
+                    Some((id.clone(), slot.authority.clone(), operation.clone()))
+                })
+                .collect()
+        };
         let results = stream::iter(operations)
             .map(|(id, authority, operation)| async move {
                 let result = async {
@@ -214,12 +231,11 @@ impl OwnershipCoordinator {
         let mode = acquisition_finish_mode(skip_busy_agents);
         let remaining = match mode {
             AcquisitionFinishMode::Poll => false,
-            AcquisitionFinishMode::Drain => self
-                .owned
-                .lock()
-                .unwrap()
-                .values()
-                .any(|slot| slot.acquisition.is_some()),
+            AcquisitionFinishMode::Drain => {
+                let owned = self.owned.lock().unwrap();
+                let mut slots = owned.values();
+                slots.any(|slot| slot.acquisition.is_some())
+            }
         };
         match acquisition_finish(mode, remaining, error) {
             AcquisitionFinish::Complete => Ok(()),
@@ -230,15 +246,13 @@ impl OwnershipCoordinator {
 
     /// Observe termination of every introduced write task even after drain was
     /// incomplete. This never converts an uncertain durable result to success.
-    // formal: blocked — Join the retained Tokio tasks and apply retain_custody_error to their results. | lifecycle_transition::custody_keeps_late_grants_and_error_priority
+    // formal: core — Stop and join the retained write tasks and keep the strongest error. | tokio tasks | A joined task has ended. | agent_ownership::coordinator_lifecycle::retain_custody_error
     pub async fn abort_operations_until(&self, until: Instant) -> Result<(), OwnershipError> {
-        let operations: Vec<_> = self
-            .owned
-            .lock()
-            .unwrap()
-            .values()
-            .filter_map(|slot| slot.acquisition.clone())
-            .collect();
+        let operations: Vec<_> = {
+            let owned = self.owned.lock().unwrap();
+            let slots = owned.values();
+            slots.filter_map(|slot| slot.acquisition.clone()).collect()
+        };
         let acquisitions = stream::iter(operations)
             .map(|operation| async move { operation.abort_until(until).await })
             .buffer_unordered(4)
@@ -258,3 +272,7 @@ impl OwnershipCoordinator {
         error.map_or(Ok(()), Err)
     }
 }
+
+#[cfg(test)]
+#[path = "poll_and_abort_tests.rs"]
+mod tests;

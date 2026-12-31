@@ -1,10 +1,11 @@
 use cma_operation_runner::agent_ownership::{
     local_custody_rules::{
-        activation_start, batch_maintenance_runs, cancellation_ended_a_live_receiver,
-        captured_owner_holds, captured_receivers_are_readable, cleanup_is_quarantined,
-        digests_name_owner, fault_may_be_armed, owner_may_be_captured, receiver_is_requested,
+        acquisitions_are_polled, activation_start, batch_maintenance_runs,
+        cancellation_ended_a_live_receiver, captured_owner_holds, captured_receivers_are_readable,
+        cleanup_is_quarantined, digests_name_owner, expiry_answer, expiry_may_be_confirmed,
+        fault_may_be_armed, owner_may_be_captured, poll_end, receiver_is_requested,
         request_names_owner, retirement_end, shutdown_may_settle, sole_receiver, sole_registered,
-        ActivationStart, RetirementEnd,
+        ActivationStart, ExpiryAnswer, RetirementEnd,
     },
     maintenance_rules::ReceiverCancellation,
     OwnershipError,
@@ -173,4 +174,41 @@ fn batch_maintenance_needs_a_request_and_support() {
     assert!(batch_maintenance_runs(true, true));
     assert!(!batch_maintenance_runs(false, true));
     assert!(!batch_maintenance_runs(true, false));
+}
+
+#[test]
+fn a_drain_or_a_held_admission_ends_the_poll() {
+    assert!(acquisitions_are_polled(false, true));
+    assert!(!acquisitions_are_polled(true, true));
+    assert!(!acquisitions_are_polled(false, false));
+    assert!(!acquisitions_are_polled(true, false));
+}
+
+#[test]
+fn only_an_unavailable_store_lets_a_poll_go_on() {
+    assert_eq!(poll_end(Ok(())), Ok(()));
+    assert_eq!(poll_end(Err(unavailable())), Ok(()));
+    for error in refusals() {
+        assert_eq!(poll_end(Err(error.clone())), Err(error));
+    }
+}
+
+#[test]
+fn an_expiry_needs_the_drain_and_the_local_end() {
+    assert!(expiry_may_be_confirmed(true, true));
+    assert!(!expiry_may_be_confirmed(true, false));
+    assert!(!expiry_may_be_confirmed(false, true));
+    assert!(!expiry_may_be_confirmed(false, false));
+}
+
+#[test]
+fn only_a_yes_confirms_an_expiry() {
+    assert_eq!(expiry_answer(Ok(true)), ExpiryAnswer::Confirmed);
+    assert_eq!(expiry_answer(Ok(false)), ExpiryAnswer::Again);
+    for error in refusals().into_iter().chain([unavailable()]) {
+        assert_eq!(
+            expiry_answer(Err(error.clone())),
+            ExpiryAnswer::Refuse(error)
+        );
+    }
 }

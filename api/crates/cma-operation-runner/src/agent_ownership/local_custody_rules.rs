@@ -27,6 +27,15 @@ pub enum RetirementEnd<Settled> {
     Refused(OwnershipError),
 }
 
+/// What the store's answer about an expired membership allows.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExpiryAnswer {
+    Confirmed,
+    Again,
+    Refuse(OwnershipError),
+}
+
 /// Rule — Only the exact and current owner of a serving process may be captured.
 #[cfg_attr(verus_keep_ghost, verus_spec(captured => ensures captured_owner_result(serving, same_owner, current, captured)))]
 pub fn owner_may_be_captured(serving: bool, same_owner: bool, current: bool) -> bool {
@@ -171,4 +180,36 @@ pub fn cleanup_is_quarantined(receiver_failed: bool, error: &OwnershipError) -> 
 #[cfg_attr(verus_keep_ghost, verus_spec(runs => ensures batch_maintenance_result(requested, supported, runs)))]
 pub fn batch_maintenance_runs(requested: bool, supported: bool) -> bool {
     requested && supported
+}
+
+/// Rule — Acquisitions are polled only before a drain and while no one holds their admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(polled => ensures polled_acquisitions_result(draining, admitted, polled)))]
+pub fn acquisitions_are_polled(draining: bool, admitted: bool) -> bool {
+    !draining && admitted
+}
+
+/// Rule — A poll goes on after an unavailable store, because the write stays kept. Every other error ends it unchanged.
+#[cfg_attr(verus_keep_ghost, verus_spec(end => ensures poll_end_result(finished, end)))]
+pub fn poll_end(finished: Result<(), OwnershipError>) -> Result<(), OwnershipError> {
+    match finished {
+        Ok(()) => Ok(()),
+        Err(OwnershipError::Unavailable(_)) => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+/// Rule — The store is asked for the expiry of a membership only after its drain and its local end.
+#[cfg_attr(verus_keep_ghost, verus_spec(may => ensures asked_expiry_result(draining, expired, may)))]
+pub fn expiry_may_be_confirmed(draining: bool, expired: bool) -> bool {
+    draining && expired
+}
+
+/// Rule — Only the store's yes confirms an expiry. After a no it is asked again, and every error is kept.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures expiry_answer_result(answer, next)))]
+pub fn expiry_answer(answer: Result<bool, OwnershipError>) -> ExpiryAnswer {
+    match answer {
+        Ok(true) => ExpiryAnswer::Confirmed,
+        Ok(false) => ExpiryAnswer::Again,
+        Err(error) => ExpiryAnswer::Refuse(error),
+    }
 }

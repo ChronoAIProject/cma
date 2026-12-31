@@ -14,6 +14,21 @@ pub(super) struct Store {
     pub release_mode: AtomicUsize,
     pub renewal: Mutex<Option<Result<Option<OwnershipLease>, OwnershipError>>>,
     pub observation: Mutex<Option<Option<OwnershipLease>>>,
+    /// Holds an acquisition or renewal until `resume`: 1 before its commit, 2 after it.
+    pub stall: AtomicUsize,
+    pub entered: tokio::sync::Notify,
+    pub resume: tokio::sync::Notify,
+    /// Answers about the expiry of a member, in order. Without one the store is unavailable.
+    pub expiry: Mutex<std::collections::VecDeque<Result<bool, OwnershipError>>>,
+}
+
+impl Store {
+    async fn stall(&self, stage: usize, chosen: usize) {
+        if stage == chosen {
+            self.entered.notify_one();
+            self.resume.notified().await;
+        }
+    }
 }
 
 #[async_trait::async_trait]
@@ -35,6 +50,10 @@ impl OwnershipStore for Store {
     async fn membership(&self) -> Result<Membership, OwnershipError> {
         self.inner.membership().await
     }
+    async fn member_expiry_confirmed(&self, _: &str) -> Result<bool, OwnershipError> {
+        let answer = self.expiry.lock().unwrap().pop_front();
+        answer.unwrap_or_else(|| Err(OwnershipError::Unavailable("no expiry answer".into())))
+    }
     async fn owner(&self, id: &AgentId) -> Result<Option<OwnershipLease>, OwnershipError> {
         self.owner_calls.fetch_add(1, Ordering::SeqCst);
         if let Some(observation) = self.observation.lock().unwrap().clone() {
@@ -50,10 +69,18 @@ impl OwnershipStore for Store {
         id: &AgentId,
         instance: &str,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
-        self.inner.acquire(id, instance).await
+        let chosen = self.stall.load(Ordering::SeqCst);
+        self.stall(1, chosen).await;
+        let granted = self.inner.acquire(id, instance).await;
+        self.stall(2, chosen).await;
+        granted
     }
     async fn renew(&self, token: &OwnershipToken) -> Result<OwnershipLease, OwnershipError> {
-        self.inner.renew(token).await
+        let chosen = self.stall.load(Ordering::SeqCst);
+        self.stall(1, chosen).await;
+        let renewed = self.inner.renew(token).await;
+        self.stall(2, chosen).await;
+        renewed
     }
     async fn renew_for_custody(
         &self,
