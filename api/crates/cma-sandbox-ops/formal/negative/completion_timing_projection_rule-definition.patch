@@ -1,0 +1,7 @@
+--- a/src/agent_worker/completion_lookup_rules_spec.rs
++++ b/src/agent_worker/completion_lookup_rules_spec.rs
+@@ -12,3 +12,3 @@
+         None => result == (None, None, None),
+-        Some(value) => result == (Some(value.admitted_at_ms), value.desktop, value.machine_included),
++        Some(value) => result.0 == Some(value.admitted_at_ms),
+     }

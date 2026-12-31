@@ -1639,3 +1639,6 @@ mod lifecycle_support;
 
 #[path = "receiver_placement.rs"]
 mod receiver_placement;
+
+#[path = "completion_lookup.rs"]
+mod completion_lookup;

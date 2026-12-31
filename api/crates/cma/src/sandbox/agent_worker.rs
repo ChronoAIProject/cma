@@ -68,7 +68,6 @@ const DEFAULT_LEASE: Duration = Duration::from_secs(18 * 60);
 const DEFAULT_RETRY: Duration = Duration::from_secs(30);
 const DEFAULT_OPEN_TIMEOUT: Duration = Duration::from_secs(120);
 const CREATE_COMPLETION_ADMISSION_SLOTS: usize = 32;
-const CREATE_COMPLETION_ADMISSION_TIMEOUT: Duration = Duration::from_millis(250);
 
 type CompletionAdmissionFuture =
     Pin<Box<dyn Future<Output = Result<Option<AgentCreateAdmission>, SandboxStoreError>> + Send>>;

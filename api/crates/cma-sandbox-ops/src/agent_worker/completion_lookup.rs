@@ -1,113 +1,84 @@
 //! Bounded admission enrichment after the Ready publication.
-use super::*;
 
-impl AgentWorker {
-    fn completion_admission(&self, agent: Agent) -> CompletionAdmissionFuture {
-        #[cfg(test)]
-        if let Some(lookup) = self
-            .completion_admission_lookup
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
-        {
-            return lookup(agent);
+use std::{future::Future, sync::Arc, time::Duration};
+
+use layer2_core::sandbox::{store::AgentCreateAdmission, Agent, SandboxStoreError};
+use tokio::sync::Semaphore;
+
+use super::completion_lookup_rules::{
+    completion_lookup_result, completion_timing_projection, CompletionAdmission, CompletionLookup,
+};
+use super::create_completion::{self, CompletionTiming};
+
+const CREATE_COMPLETION_ADMISSION_TIMEOUT: Duration = Duration::from_millis(250);
+
+// formal: blocked — Reserve once, start only an admitted lookup, and emit inside the same permit. | Tokio Semaphore, timeout and tracing | completion_lookup_result, completion_timing_projection | completion_lookup::full_semaphore_emits_without_calling_the_lookup
+pub fn schedule_completion_event<Read>(
+    slots: &Arc<Semaphore>,
+    read: impl FnOnce(Agent) -> Read,
+    agent: Agent,
+    ready_path: &'static str,
+    runtime_path: &'static str,
+    timing: CompletionTiming,
+) where
+    Read: Future<Output = Result<Option<AgentCreateAdmission>, SandboxStoreError>> + Send + 'static,
+{
+    let permit = match Arc::clone(slots).try_acquire_owned() {
+        Ok(permit) => permit,
+        Err(_) => {
+            tracing::warn!(
+                target: "agent_create_completion_lookup",
+                parent: None,
+                outcome = "admission_lookup_saturated",
+                "Agent create completion admission lookup was skipped"
+            );
+            create_completion::emit(&agent, ready_path, runtime_path, timing);
+            return;
         }
-        let store = self.dependencies.store.clone();
-        Box::pin(async move { store.agent_create_admission(&agent).await })
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_completion_admission_lookup<F, Fut>(&self, lookup: F)
-    where
-        F: Fn(Agent) -> Fut + Send + Sync + 'static,
-        Fut: Future<Output = Result<Option<AgentCreateAdmission>, SandboxStoreError>>
-            + Send
-            + 'static,
-    {
-        let lookup: CompletionAdmissionLookup = Arc::new(move |agent| Box::pin(lookup(agent)));
-        *self
-            .completion_admission_lookup
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(lookup);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn schedule_completion_event_for_test(&self, agent: Agent) {
-        self.schedule_completion_event(
-            agent,
-            "ordinary",
-            "unknown",
-            create_completion::CompletionTiming {
-                admission_ms: None,
-                admitted_desktop: None,
-                admitted_machine_included: None,
-                ready_at: SystemTime::now(),
-                publish_ready_ms: 0,
-                startup_phases: None,
-            },
-        );
-    }
-
-    pub(super) fn schedule_completion_event(
-        &self,
-        agent: Agent,
-        ready_path: &'static str,
-        runtime_path: &'static str,
-        timing: create_completion::CompletionTiming,
-    ) {
-        let permit = match Arc::clone(&self.completion_admission_slots).try_acquire_owned() {
-            Ok(permit) => permit,
-            Err(_) => {
-                tracing::warn!(
+    };
+    let read = read(agent.clone());
+    tokio::spawn(async move {
+        let _permit = permit;
+        let observed = tokio::time::timeout(CREATE_COMPLETION_ADMISSION_TIMEOUT, read)
+            .await
+            .map_err(|_| ());
+        let admission = match completion_lookup_result(observed) {
+            CompletionLookup::Observed(admission) => admission,
+            CompletionLookup::StoreFailed => {
+                tracing::debug!(
                     target: "agent_create_completion_lookup",
                     parent: None,
-                    outcome = "admission_lookup_saturated",
-                    "Agent create completion admission lookup was skipped"
+                    outcome = "admission_lookup_failed",
+                    "Agent create completion admission lookup failed"
                 );
-                create_completion::emit(&agent, ready_path, runtime_path, timing);
-                return;
+                None
+            }
+            CompletionLookup::TimedOut => {
+                tracing::debug!(
+                    target: "agent_create_completion_lookup",
+                    parent: None,
+                    outcome = "admission_lookup_timeout",
+                    "Agent create completion admission lookup timed out"
+                );
+                None
             }
         };
-        let admission_lookup = self.completion_admission(agent.clone());
-        tokio::spawn(async move {
-            let _permit = permit;
-            let admission =
-                match tokio::time::timeout(CREATE_COMPLETION_ADMISSION_TIMEOUT, admission_lookup)
-                    .await
-                {
-                    Ok(Ok(admission)) => admission,
-                    Ok(Err(_)) => {
-                        tracing::debug!(
-                            target: "agent_create_completion_lookup",
-                            parent: None,
-                            outcome = "admission_lookup_failed",
-                            "Agent create completion admission lookup failed"
-                        );
-                        None
-                    }
-                    Err(_) => {
-                        tracing::debug!(
-                            target: "agent_create_completion_lookup",
-                            parent: None,
-                            outcome = "admission_lookup_timeout",
-                            "Agent create completion admission lookup timed out"
-                        );
-                        None
-                    }
-                };
-            create_completion::emit(
-                &agent,
-                ready_path,
-                runtime_path,
-                create_completion::CompletionTiming {
-                    admission_ms: admission.as_ref().map(|value| value.admitted_at_ms),
-                    admitted_desktop: admission.as_ref().and_then(|value| value.desktop),
-                    admitted_machine_included: admission
-                        .as_ref()
-                        .and_then(|value| value.machine_included),
-                    ..timing
-                },
-            );
-        });
-    }
+        let (admission_ms, admitted_desktop, admitted_machine_included) =
+            completion_timing_projection(admission.map(|value| CompletionAdmission {
+                admitted_at_ms: value.admitted_at_ms,
+                desktop: value.desktop,
+                machine_included: value.machine_included,
+            }));
+        create_completion::emit(
+            &agent,
+            ready_path,
+            runtime_path,
+            CompletionTiming {
+                admission_ms,
+                admitted_desktop,
+                admitted_machine_included,
+                ..timing
+            },
+        );
+    });
 }

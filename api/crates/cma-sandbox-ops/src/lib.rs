@@ -24,6 +24,8 @@ pub mod agent_worker {
     pub mod capacity_rules;
     pub mod cleanup_retry;
     pub mod connection_recovery_progress;
+    pub mod completion_lookup;
+    pub mod completion_lookup_rules;
     pub mod create_completion;
     pub mod direct_open_rules;
     pub mod inspection_park_rules;

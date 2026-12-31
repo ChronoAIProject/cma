@@ -2756,3 +2756,6 @@ mod lifecycle_support;
 
 #[path = "boundary/receiver_placement.rs"]
 mod receiver_placement;
+
+#[path = "boundary/completion_lookup.rs"]
+mod completion_lookup;

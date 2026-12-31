@@ -5949,3 +5949,22 @@ items = [
     "agent_worker::acquisition_rules::AcquisitionBackoffUpdate::ReadAfterStale",
     "agent_worker::acquisition_rules::AcquisitionBackoffUpdate::Keep",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Enrich first Ready telemetry with the bounded durable Create admission observation."
+items = [
+    "agent_worker::completion_lookup",
+    "agent_worker::completion_lookup::schedule_completion_event",
+    "agent_worker::completion_lookup_rules",
+    "agent_worker::completion_lookup_rules::CompletionAdmission",
+    "agent_worker::completion_lookup_rules::CompletionAdmission::admitted_at_ms",
+    "agent_worker::completion_lookup_rules::CompletionAdmission::desktop",
+    "agent_worker::completion_lookup_rules::CompletionAdmission::machine_included",
+    "agent_worker::completion_lookup_rules::CompletionLookup",
+    "agent_worker::completion_lookup_rules::CompletionLookup::Observed",
+    "agent_worker::completion_lookup_rules::CompletionLookup::StoreFailed",
+    "agent_worker::completion_lookup_rules::CompletionLookup::TimedOut",
+    "agent_worker::completion_lookup_rules::completion_lookup_result",
+    "agent_worker::completion_lookup_rules::completion_timing_projection",
+]

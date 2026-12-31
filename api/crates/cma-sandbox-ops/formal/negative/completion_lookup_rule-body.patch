@@ -1,0 +1,7 @@
+--- a/src/agent_worker/completion_lookup_rules.rs
++++ b/src/agent_worker/completion_lookup_rules.rs
+@@ -20,3 +20,3 @@
+         Ok(Ok(admission)) => CompletionLookup::Observed(admission),
+-        Ok(Err(_)) => CompletionLookup::StoreFailed,
++        Ok(Err(_)) => CompletionLookup::TimedOut,
+         Err(()) => CompletionLookup::TimedOut,

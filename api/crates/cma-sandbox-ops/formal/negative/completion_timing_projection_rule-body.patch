@@ -1,0 +1,8 @@
+--- a/src/agent_worker/completion_lookup_rules.rs
++++ b/src/agent_worker/completion_lookup_rules.rs
+@@ -42,4 +42,4 @@
+             Some(value.admitted_at_ms),
++            value.machine_included,
+             value.desktop,
+-            value.machine_included,
+         ),
