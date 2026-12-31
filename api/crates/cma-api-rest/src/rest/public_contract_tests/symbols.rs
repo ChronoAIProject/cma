@@ -4,7 +4,7 @@ use serde_json::Value;
 
 pub(super) struct Symbols {
     current: BTreeMap<String, Value>,
-    captured: Vec<(Value, Value)>,
+    captured_strings: Vec<(Value, Value)>,
     pending_seeds: BTreeSet<String>,
 }
 
@@ -37,7 +37,7 @@ impl Default for Symbols {
                     ),
                 ),
             ]),
-            captured: Vec::new(),
+            captured_strings: Vec::new(),
             pending_seeds: BTreeSet::new(),
         }
     }
@@ -79,14 +79,21 @@ impl Symbols {
             canonical.is_number(),
             "capture type differs for {name}"
         );
-        if let Some((_, previous)) = self.captured.iter().find(|(value, _)| value == actual) {
-            assert_eq!(
-                previous, canonical,
-                "one actual value has conflicting canonical captures"
-            );
+        if actual.is_string() {
+            if let Some((_, previous)) = self
+                .captured_strings
+                .iter()
+                .find(|(value, _)| value == actual)
+            {
+                assert_eq!(
+                    previous, canonical,
+                    "one actual value has conflicting canonical captures"
+                );
+            }
+            self.captured_strings
+                .push((actual.clone(), canonical.clone()));
         }
         self.current.insert(name.to_owned(), actual.clone());
-        self.captured.push((actual.clone(), canonical.clone()));
     }
 
     pub fn resolve(&self, value: &Value) -> Value {
@@ -144,7 +151,11 @@ impl Symbols {
     }
 
     pub fn normalize(&self, value: Value) -> Value {
-        if let Some((_, canonical)) = self.captured.iter().find(|(actual, _)| actual == &value) {
+        if let Some((_, canonical)) = self
+            .captured_strings
+            .iter()
+            .find(|(actual, _)| actual == &value)
+        {
             return canonical.clone();
         }
         match value {

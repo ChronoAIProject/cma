@@ -147,7 +147,7 @@
               },
               "created_at": 100,
               "tracking_started_at": 100,
-              "as_of": 2000000000,
+              "as_of": "$usage_as_of",
               "complete_lifecycle": true,
               "totals": {
                 "uptime_seconds": 3600,
@@ -929,7 +929,7 @@
               },
               "created_at": 100,
               "tracking_started_at": 100,
-              "as_of": 2000000000,
+              "as_of": "$usage_as_of",
               "complete_lifecycle": true,
               "totals": {
                 "uptime_seconds": 3600,
@@ -1085,7 +1085,7 @@
               },
               "created_at": 100,
               "tracking_started_at": 100,
-              "as_of": 2000000000,
+              "as_of": "$usage_as_of",
               "complete_lifecycle": true,
               "totals": {
                 "uptime_seconds": 3600,
