@@ -154,3 +154,4 @@ allocation_bucket_publication::validate_page_row	deciding	statement	Accepts the 
 allocation_bucket_publication::boundary_replacement	deciding	statement	Refuses a backward boundary cut.	Exact production postcondition and paired controls.	proof	bucket_publication_boundary
 allocation_bucket_publication::same_boundary_events	deciding	statement	Identical boundary payloads must have the same events.	Exact production postcondition and paired controls.	proof	bucket_publication_boundary_events
 allocation_bucket_publication::validate_materialization_events	deciding	statement	Materialization refuses an event after the observed head.	Exact production postcondition and paired controls.	proof	bucket_publication_materialize_events
+allocation_bucket_publication::allocation_bucket_key	deciding	statement	Renders the exact day key and keeps delimiters.	Exact production postcondition and paired controls.	proof	bucket_publication_key

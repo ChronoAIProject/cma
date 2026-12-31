@@ -266,4 +266,15 @@ pub open spec fn bucket_insert_rule(prior_present: bool, result: Result<()>) -> 
     result == if prior_present { Err(MetricsError::Unavailable) } else { Ok(()) }
 }
 
+pub open spec fn bucket_day_digits(day: u64) -> Seq<char>
+    decreases day,
+{
+    let digit = (48 + day % 10) as u8 as char;
+    if day < 10 { seq![digit] } else { bucket_day_digits(day / 10).push(digit) }
+}
+
+pub open spec fn allocation_bucket_key_rule(sandbox: &str, day: u64, key: Seq<char>) -> bool {
+    key == sandbox@ + seq![':'] + bucket_day_digits(day)
+}
+
 }

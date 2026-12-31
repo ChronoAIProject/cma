@@ -12,7 +12,7 @@ impl DayBucket {
     // formal: core — Encode the validated bucket and apply its original payload cap before building the BSON envelope. | allocation_bucket_publication::validate_summary_length
     pub fn document(&self) -> Result<Document> {
         self.validate()?;
-        let record = encode(self)?;
+        let record = mongodb::bson::serialize_to_bson(self).map_err(unavailable)?;
         let canonical = mongodb::bson::serialize_to_vec(self).map_err(unavailable)?;
         validate_summary_length(canonical.len(), false)?;
         let mut document = doc! {

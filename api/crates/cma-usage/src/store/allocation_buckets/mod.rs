@@ -7,8 +7,9 @@ mod summary;
 
 use super::usage_reports::expires;
 use crate::allocation_bucket_publication::{
-    boundary_replacement, check_bucket_schema_version, is_current_projection, plan_publication,
-    PublicationPlan, PublicationRow, StoredProjectionVersion,
+    allocation_bucket_key, boundary_replacement, check_bucket_schema_version,
+    is_current_projection, plan_publication, PublicationPlan, PublicationRow,
+    StoredProjectionVersion,
 };
 use crate::{
     sandbox_metrics::{allocation, MetricsError, Range, Result},
@@ -74,9 +75,9 @@ impl DayBucket {
         self.boundary.is_some()
     }
 
-    // formal: no decision — Format the original Sandbox identity and UTC day as the BSON key.
+    // formal: core — Render the original Sandbox identity and UTC day through the exact key rule. | allocation_bucket_publication::allocation_bucket_key
     pub fn key(&self) -> String {
-        format!("{}:{}", self.sandbox_id, self.day)
+        allocation_bucket_key(&self.sandbox_id, self.day)
     }
 
     /// Check whether publication may replace this bucket under its worker fence.
@@ -234,11 +235,6 @@ mod tests {
 // Fixed outcomes only: driver errors can include collection filters or identities.
 fn unavailable(_: impl std::fmt::Display) -> MetricsError {
     MetricsError::Unavailable
-}
-
-// formal: no decision — Encode the given value in BSON and map the driver error.
-fn encode<T: Serialize>(value: &T) -> Result<mongodb::bson::Bson> {
-    mongodb::bson::serialize_to_bson(value).map_err(unavailable)
 }
 
 // formal: core — Validate the actual BSON schema version before decoding its record. | allocation_bucket_publication::check_bucket_schema_version

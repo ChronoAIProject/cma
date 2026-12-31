@@ -275,4 +275,17 @@ fn materialization_refuses_an_event_after_the_observed_head() {
     assert(no_events == Ok(()));
 }
 
+fn renders_the_exact_day_key_and_keeps_delimiters() {
+    let normal = allocation_bucket_key("sandbox:a", 86_400);
+    proof {
+        reveal_strlit("sandbox:a");
+        reveal_strlit("sandbox:a:86400");
+        reveal_with_fuel(bucket_day_digits, 7);
+    }
+    assert(normal@ =~= "sandbox:a:86400"@); // checks allocation_bucket_key_rule as bucket_publication_key with allocation_bucket_publication::renders_the_exact_day_key_and_keeps_delimiters in allocation_bucket_coverage::retained_summary_checks_bson_width_and_exact_byte_binding
+    let zero = allocation_bucket_key("", 0);
+    proof { reveal_strlit(""); reveal_strlit(":0"); reveal_with_fuel(bucket_day_digits, 2); }
+    assert(zero@ =~= ":0"@);
+}
+
 }

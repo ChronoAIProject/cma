@@ -582,3 +582,24 @@ pub fn confirm_bucket_insert(prior_present: bool) -> Result<()> {
         Ok(())
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures allocation_bucket_key_rule(sandbox, day, result@),
+    decreases day,
+))]
+pub fn allocation_bucket_key(sandbox: &str, day: u64) -> String {
+    let mut key = if day >= 10 {
+        allocation_bucket_key(sandbox, day / 10)
+    } else {
+        let mut key = sandbox.to_owned();
+        key.push(':');
+        key
+    };
+    key.push((b'0' + (day % 10) as u8) as char);
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_with_fuel(bucket_day_digits, 2);
+        assert(key@ =~= sandbox@ + seq![':'] + bucket_day_digits(day));
+    }
+    key
+}
