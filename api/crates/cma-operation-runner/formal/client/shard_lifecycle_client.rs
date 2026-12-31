@@ -61,10 +61,10 @@ pub fn check_standalone_membership(local: &str, member: &Member) {
 pub fn check_shard_member_rank(member: Member) {
     let local = member.instance_id.as_str();
     let absent = shard_member_rank(local, &[]);
-    assert(absent is None); // checks shard_member_rank_result with check_shard_member_rank in shard_lifecycle::rank_uses_the_first_exact_identity
+    assert(absent is None);
     let members = [member];
     let present = shard_member_rank(members[0].instance_id.as_str(), &members);
-    assert(present == Some(0));
+    assert(present == Some(0)); // checks shard_member_rank_result with check_shard_member_rank in shard_lifecycle::rank_uses_the_first_exact_identity
 }
 
 }
