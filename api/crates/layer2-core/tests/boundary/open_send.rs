@@ -1,5 +1,5 @@
 use layer2_core::sandbox::store::open_send_rules::{
-    asks_runtime, awaits_proof, joined_state, send_end, settled_end, turn_check,
+    asks_now, asks_runtime, awaits_proof, joined_state, send_end, settled_end, turn_check,
     AgentOperationDelivery, CommandSend, OperationSend, RuntimeProof, SealCheck, SendEnd,
     SendState, TurnCheck,
 };
@@ -151,6 +151,36 @@ fn only_the_same_turn_on_the_same_runtime_is_asked_about() {
     let mut written = command(None);
     written.dispatched = WriteConfirmed;
     assert!(!asks_runtime(written, Some(open)));
+}
+
+#[test]
+fn a_live_claim_holds_the_question_back_until_both_records_say_that_the_writer_ended() {
+    let (fenced, unclear) = (operation(DispatchFenced), operation(RecoveryRequired));
+    let copied = command(Some(RecoveryRequired));
+    for (claimed_until, ended) in [(None, true), (Some(10), false), (Some(9), true)] {
+        assert_eq!(
+            asks_now(command(None), Some(fenced), claimed_until, 9),
+            ended
+        );
+        // The command has not copied the result of the operation yet.
+        assert_eq!(
+            asks_now(command(None), Some(unclear), claimed_until, 9),
+            ended
+        );
+        assert!(asks_now(copied, Some(unclear), claimed_until, 9));
+        // The other conditions of the question stay.
+        let mut turn = unclear;
+        turn.turn += 2;
+        for current in [None, Some(turn), Some(fenced)] {
+            assert!(!asks_now(copied, current, claimed_until, 9));
+        }
+        assert!(!asks_now(
+            command(Some(WriteConfirmed)),
+            Some(unclear),
+            claimed_until,
+            9
+        ));
+    }
 }
 
 #[test]

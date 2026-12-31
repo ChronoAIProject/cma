@@ -1,164 +1,314 @@
-//! A send whose delivery stayed unclear ends only on the runtime's own proof.
+//! A send whose delivery stayed open ends only on the runtime's own proof.
+//! Every row comes from the production writers, and no case ends a claim early.
 use super::*;
-use layer2_core::sandbox::agent_io::{AgentCommandPolicy as _, CommandFailureCode};
+use crate::sandbox::UnclearSendCheck;
+use layer2_core::agent_ownership::Authority as Ownership;
+use layer2_core::sandbox::agent_io::{
+    AdmittedAgentCommand, AgentCommandPolicy as _, CommandFailureCode,
+};
+use layer2_core::seconds_from_rfc3339;
 use layer3_adapter::AdapterError;
+use std::time::{Duration, Instant};
 
-const CONVERSATION: &str = "conversation-unclear-send";
+/// An Agent of this replica with a complete history. Its runtime has reported
+/// output before the message, as it does when a conversation opens.
+struct Owned {
+    client: Client,
+    name: String,
+    store: Arc<MongoSandboxStore>,
+    manager: Arc<OwnershipCoordinator>,
+    owner: Arc<Ownership>,
+    agent: Agent,
+    parent: Sandbox,
+    output: RuntimeOutputSource,
+}
 
-/// A live runtime that counts how often its answer about a send is wanted.
-struct Asked(ConversationInputSender, AtomicUsize);
-
-#[async_trait::async_trait]
-impl AgentRuntimeRegistry for Asked {
-    async fn fence(&self, _: &AgentId, _: u64) -> Result<(), AgentRuntimeError> {
-        panic!("a waiting Stop cannot retire a runtime")
+impl Owned {
+    async fn prepare(test: &str) -> Self {
+        let (client, name) = database(test).await;
+        let mut parent = active_sandbox("sbx_stale_turn");
+        parent.lifecycle.home = Some(Box::new(
+            crate::store::sandbox_unpublished_recovery::mongo_integration_tests::home(&parent.id),
+        ));
+        let runtime = parent.runtime.as_mut().unwrap();
+        runtime.runtime_id = "agent-sandbox:member:sandbox-uid".into();
+        runtime.boot_id = Some("b".repeat(32));
+        let (original, agent, parent, ..) = composed_with_history(
+            &client,
+            &name,
+            Arc::new(FixedSandboxCredentialPrerequisite::Ready),
+            parent,
+            Some((8, false)),
+        )
+        .await;
+        original
+            .agents
+            .update_one(
+                doc! {"_id": agent.id.as_str()},
+                doc! {"$set": {"record.capabilities": ["conversation", "interrupt"]}},
+            )
+            .await
+            .unwrap();
+        let store = replica(&client, &name).await;
+        let manager = OwnershipCoordinator::register(
+            store.agent_ownership.as_ref().unwrap().clone(),
+            Member {
+                instance_id: "test-owner".into(),
+                protocol: PROTOCOL_VERSION,
+                relay_address: "http://127.0.0.1:1".into(),
+                expires_at_ms: 0,
+                draining: false,
+                owned_agents: 0,
+                max_owned_agents: 1,
+            },
+        )
+        .await
+        .unwrap();
+        let owner = manager.acquire(&agent.id).await.unwrap().unwrap();
+        let output = RuntimeOutputSource {
+            stream_id: "b7111111-1111-4111-8111-111111111111".into(),
+            cursor: 1,
+            native_conversation_id: agent.conversation.conversation_id.clone().unwrap(),
+            payload_sha256: format!("{:064x}", 1),
+        };
+        let (acks, _unused) = tokio::sync::mpsc::channel(4);
+        let update = ConversationUpdate::Said(SessionUpdate::AvailableCommandsUpdate(
+            AvailableCommandsUpdate::new(vec![]),
+        ));
+        owner
+            .run(
+                DurableAgentUpdateRecorder::new(store.clone()).record_update(
+                    &agent.id,
+                    1,
+                    &mut AgentMessageAssembly::default(),
+                    &ConversationUpdate::RuntimeOutput {
+                        receipt: RuntimeOutputReceipt::new(output.clone(), acks),
+                        update: Some(Box::new(update.without_prompt_evidence()).into()),
+                    },
+                    layer2_core::now_rfc3339(),
+                ),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let agent = store.get_agent(&agent.id).await.unwrap().unwrap();
+        Self {
+            client,
+            name,
+            store,
+            manager,
+            owner,
+            agent,
+            parent,
+            output,
+        }
     }
 
-    async fn resolve(
-        &self,
-        _: &AgentRuntimeTarget,
-    ) -> Result<AgentRuntimeConnection, AgentRuntimeError> {
-        Ok(AgentRuntimeConnection {
-            capabilities: RuntimeCapabilities::new([
-                RuntimeCapability::Conversation,
-                RuntimeCapability::Interrupt,
-            ]),
-            input: self.0.clone(),
-        })
+    async fn check(&self, input: ConversationInputSender, automatic: bool) -> UnclearSendCheck {
+        UnclearSendCheck::attach(
+            self.store.clone(),
+            self.manager.clone(),
+            &self.owner,
+            &self.agent,
+            self.output.clone(),
+            input,
+            automatic,
+        )
+        .await
     }
 
-    fn report_unclear_send(&self, _: &AgentId) {
-        self.1.fetch_add(1, Ordering::SeqCst);
+    /// The production worker, which writes through the registry of the check.
+    fn worker(&self, check: &UnclearSendCheck) -> Arc<AgentCommandWorker> {
+        let unused = ConversationInputSender::spawn(1, |_| async { Ok(()) });
+        let (composed, _) =
+            fixture_interruptible_command_execution(&self.store, &self.agent, unused);
+        let execution = Arc::new(crate::commands::ResourceCommandExecution {
+            source_guard: None,
+            authority: composed.authority.clone(),
+            access: composed.access.clone(),
+            store: composed.store.clone(),
+            operations: AgentOperationService::new(self.store.clone(), check.registry())
+                .with_connections(Arc::new(FixedSandboxCredentialPrerequisite::Ready)),
+            context: composed.context.clone(),
+        });
+        AgentCommandWorker::new(self.store.clone(), execution, "sending-worker".into()).unwrap()
     }
+
+    async fn reserve(&self, key: &str) -> AgentCommandId {
+        let agent = self.agent().await;
+        let admitted = record(
+            self.store
+                .reserve_command(live_request(&agent, &self.parent, key))
+                .await
+                .unwrap(),
+        );
+        admitted.receipt.envelope.command_id
+    }
+
+    async fn run(&self, worker: &AgentCommandWorker, id: &AgentCommandId) {
+        self.owner
+            .run(worker.run_scheduled(id))
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    async fn agent(&self) -> Agent {
+        self.store.get_agent(&self.agent.id).await.unwrap().unwrap()
+    }
+
+    async fn command(&self, id: &AgentCommandId) -> AdmittedAgentCommand {
+        self.store.get_command(id).await.unwrap().unwrap()
+    }
+
+    async fn delivery(&self) -> AgentOperationDelivery {
+        self.agent().await.conversation.operation.unwrap().state
+    }
+
+    /// How long the turn of the message stays open from now on.
+    async fn until_closed(&self) -> Duration {
+        let started = Instant::now();
+        while self.agent().await.conversation.active_turn.is_some() {
+            assert!(
+                started.elapsed() < Duration::from_secs(120),
+                "the turn is still open: {:?}",
+                self.agent().await.conversation.operation
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        started.elapsed()
+    }
+
+    /// The runtime proved that it never received the message.
+    async fn assert_not_received(&self, id: &AgentCommandId) {
+        let settled = self.agent().await;
+        assert_eq!(settled.status, AgentStatus::Ready);
+        assert!(settled.conversation.active_turn.is_none());
+        assert_eq!(
+            settled.conversation.operation.unwrap().state,
+            AgentOperationDelivery::PreWriteFailed
+        );
+        self.store.reconcile_command(id).await.unwrap();
+        let message = self.command(id).await;
+        assert_eq!(message.status, AgentResponseStatus::Failed);
+        assert_eq!(
+            message.work.failure.unwrap().code,
+            CommandFailureCode::RuntimeUnavailable
+        );
+    }
+}
+
+/// A link that counts its writes and loses each one if it has an error for it.
+fn counted_writes(lost: Option<&'static str>) -> (ConversationInputSender, Arc<AtomicUsize>) {
+    let writes = Arc::new(AtomicUsize::new(0));
+    let counted = writes.clone();
+    let input = ConversationInputSender::spawn(2, move |_| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        async move { lost.map_or(Ok(()), |error| Err(AdapterError::Unavailable(error.into()))) }
+    });
+    (input, writes)
+}
+
+fn claim_is_live(command: &AdmittedAgentCommand) -> bool {
+    let lease = command.work.lease.as_ref().unwrap();
+    lease.live_at(&layer2_core::now_rfc3339())
 }
 
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
 async fn stale_turn_unclear_send_ends_on_proof_while_its_stop_waits() {
-    let (client, name) = database("stale_turn_unclear_send").await;
-    let mut parent = active_sandbox("sbx_stale_turn");
-    parent.lifecycle.home = Some(Box::new(
-        crate::store::sandbox_unpublished_recovery::mongo_integration_tests::home(&parent.id),
-    ));
-    let runtime = parent.runtime.as_mut().unwrap();
-    runtime.runtime_id = "agent-sandbox:member:sandbox-uid".into();
-    runtime.boot_id = Some("b".repeat(32));
-    let lost = ConversationInputSender::spawn(2, |_| async {
-        Err(AdapterError::Unavailable("synthetic lost write".into()))
-    });
-    let (original, mut agent, parent, execution, _, sends) = composed_with_input_history(
-        &client,
-        &name,
-        Arc::new(FixedSandboxCredentialPrerequisite::Ready),
-        parent,
-        None,
-        Some((lost, CONVERSATION.into())),
-    )
-    .await;
-    agent.capabilities = RuntimeCapabilities::new([
-        RuntimeCapability::Conversation,
-        RuntimeCapability::Interrupt,
-    ]);
-    original
-        .agents
-        .replace_one(
-            doc! {"_id": agent.id.as_str()},
-            crate::store::agents::agent_document(&agent).unwrap(),
-        )
-        .await
-        .unwrap();
-    let ready = original.get_agent(&agent.id).await.unwrap().unwrap();
-    let message = record(
-        original
-            .reserve_command(live_request(&ready, &parent, "unclear-message"))
-            .await
-            .unwrap(),
-    );
-    let id = &message.receipt.envelope.command_id;
-    let worker =
-        AgentCommandWorker::new(original.clone(), execution, "unclear-worker".into()).unwrap();
-    worker.run_scheduled(id).await.unwrap();
-    original.reconcile_command(id).await.unwrap();
-    assert_eq!(sends.load(Ordering::SeqCst), 1);
+    for automatic_stops in [false, true] {
+        Box::pin(ends_on_proof(automatic_stops)).await;
+    }
+}
+
+async fn ends_on_proof(automatic_stops: bool) {
+    let case = Owned::prepare("stale_turn_unclear_send").await;
+    let (input, writes) = counted_writes(Some("synthetic lost write"));
+    let mut check = case.check(input, automatic_stops).await;
+    let worker = case.worker(&check);
+    let id = case.reserve("unclear-message").await;
+    case.run(&worker, &id).await;
+    let message = case.command(&id).await;
+    let turn = case.agent().await.conversation.active_turn.unwrap();
     assert_eq!(
-        original
-            .get_agent(&agent.id)
-            .await
-            .unwrap()
-            .unwrap()
-            .conversation
-            .operation
-            .unwrap()
-            .state,
+        case.delivery().await,
         AgentOperationDelivery::RecoveryRequired
     );
+    assert_eq!(
+        message.work.observation.as_ref().unwrap().delivery,
+        AgentOperationDelivery::RecoveryRequired
+    );
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
 
-    let store = replica(&client, &name).await;
-    let manager = OwnershipCoordinator::register(
-        store.agent_ownership.as_ref().unwrap().clone(),
-        Member {
-            instance_id: "test-owner".into(),
-            protocol: PROTOCOL_VERSION,
-            relay_address: "http://127.0.0.1:1".into(),
-            expires_at_ms: 0,
-            draining: false,
-            owned_agents: 0,
-            max_owned_agents: 1,
-        },
-    )
-    .await
-    .unwrap();
-    let owner = manager.acquire(&agent.id).await.unwrap().unwrap();
-    let source = RuntimeOutputSource {
-        stream_id: "b7111111-1111-4111-8111-111111111111".into(),
-        cursor: 1,
-        native_conversation_id: CONVERSATION.into(),
-        payload_sha256: format!("{:064x}", 1),
-    };
-    let (acks, _unused) = tokio::sync::mpsc::channel(4);
-    let recorder = DurableAgentUpdateRecorder::new(store.clone());
-    owner
-        .run(
-            recorder.record_update(
-                &agent.id,
-                1,
-                &mut AgentMessageAssembly::default(),
-                &ConversationUpdate::RuntimeOutput {
-                    receipt: RuntimeOutputReceipt::new(source.clone(), acks),
-                    update: Some(
-                        Box::new(
-                            ConversationUpdate::Said(SessionUpdate::AvailableCommandsUpdate(
-                                AvailableCommandsUpdate::new(vec![]),
-                            ))
-                            .without_prompt_evidence(),
-                        )
-                        .into(),
-                    ),
-                },
-                layer2_core::now_rfc3339(),
-            ),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+    // The lost write reports itself, and the runtime is asked at once.
+    check.ask_when_reported().await;
+    assert_eq!(check.calls(), (1, 0), "{:?}", check.holds());
 
     // The owner stops the turn. The Stop cannot act, and nothing is written.
-    let current = store.get_agent(&agent.id).await.unwrap().unwrap();
-    let mut command = live_request(&current, &parent, "unclear-stop");
+    // It is not claimed either, but it asks for the runtime's answer again.
+    let stop = reserve_stop(&case, &message, turn).await;
+    case.run(&worker, &stop).await;
+    assert!(!case.command(&stop).await.status.is_terminal());
+    check.ask_when_reported().await;
+    check.sweep().await;
+    assert_eq!(check.calls(), (3, 0), "{:?}", check.holds());
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+
+    // Without an answer the send stays open. Its claim was live all the time.
+    let waiting = case.command(&id).await;
+    assert!(!waiting.status.is_terminal());
+    assert!(claim_is_live(&waiting));
+    assert_eq!(
+        case.delivery().await,
+        AgentOperationDelivery::RecoveryRequired
+    );
+    assert_eq!(case.agent().await.conversation.active_turn, Some(turn));
+
+    // One proof ends it once. A later check finds nothing left to ask.
+    check.let_the_runtime_answer();
+    check.ask().await;
+    check.ask().await;
+    check.sweep().await;
+    assert_eq!(check.calls(), (4, 0), "{:?}", check.holds());
+    case.assert_not_received(&id).await;
+    case.run(&worker, &stop).await;
+    let stop = case.command(&stop).await;
+    assert_eq!(stop.status, AgentResponseStatus::Failed);
+    assert_eq!(
+        stop.work.failure.unwrap().code,
+        CommandFailureCode::TargetTurnChanged
+    );
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+
+    // A lost write closes its link, and a new one replaces it. The lane is free
+    // again: only the new message is written, once.
+    let (input, later) = counted_writes(None);
+    let relinked = case.check(input, automatic_stops).await;
+    let next = case.reserve("after-unclear").await;
+    case.run(&case.worker(&relinked), &next).await;
+    assert_eq!(later.load(Ordering::SeqCst), 1);
+    assert_eq!(writes.load(Ordering::SeqCst), 1);
+    case.client.database(&case.name).drop().await.unwrap();
+}
+
+async fn reserve_stop(case: &Owned, message: &AdmittedAgentCommand, turn: u64) -> AgentCommandId {
+    let current = case.agent().await;
+    let mut command = live_request(&current, &case.parent, "unclear-stop");
     command.envelope.command = AgentCommand::Interrupt;
     command.envelope.request_fingerprint = AgentCommand::Interrupt.fingerprint().unwrap();
     command.response_id = None;
     command.queue_capacity = 8;
-    let mut audit = super::super::super::super::audit_tests::personal_audit(&current, &parent);
+    let mut audit = super::super::super::super::audit_tests::personal_audit(&current, &case.parent);
     audit.capability = layer2_core::resource_access::ResourceCapability::OperateAgent;
     audit.observations[0].capabilities = vec![audit.capability];
     command.admission_audit = Some(audit);
-    let stop = store
+    case.store
         .reserve_targeted_control(TargetedControlReservation {
             command,
             target: TargetedResponse {
                 response_id: message.receipt.response_id.clone().unwrap(),
-                turn_sequence: current.conversation.active_turn.unwrap(),
+                turn_sequence: turn,
             },
             observed_agent_revision: current.revision,
             revision_policy: Default::default(),
@@ -168,115 +318,92 @@ async fn stale_turn_unclear_send_ends_on_proof_while_its_stop_waits() {
         .await
         .unwrap()
         .binding
-        .command_id;
-    let writes = Arc::new(AtomicUsize::new(0));
-    let written = writes.clone();
-    let working = ConversationInputSender::spawn(2, move |_| {
-        written.fetch_add(1, Ordering::SeqCst);
-        async { Ok(()) }
-    });
-    let runtime = Arc::new(Asked(working.clone(), 0.into()));
-    let (composed, _) = fixture_interruptible_command_execution(&store, &agent, working);
-    let execution = Arc::new(crate::commands::ResourceCommandExecution {
-        source_guard: None,
-        authority: composed.authority.clone(),
-        access: composed.access.clone(),
-        store: composed.store.clone(),
-        operations: AgentOperationService::new(store.clone(), runtime.clone())
-            .with_connections(Arc::new(FixedSandboxCredentialPrerequisite::Ready)),
-        context: composed.context.clone(),
-    });
-    let worker = AgentCommandWorker::new(store.clone(), execution, "later-worker".into()).unwrap();
-    owner
-        .run(worker.run_scheduled(&stop))
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(writes.load(Ordering::SeqCst), 0);
-    // It is not claimed either, but it asks for the runtime's answer.
-    assert!(runtime.1.load(Ordering::SeqCst) > 0);
-    assert!(!store
-        .get_command(&stop)
-        .await
-        .unwrap()
-        .unwrap()
-        .status
-        .is_terminal());
+        .command_id
+}
 
-    // Automatic stops are off, and the runtime may be asked at once. Without
-    // its answer the send stays open, and nothing is stopped or written.
-    let mut check = crate::sandbox::UnclearSendCheck::attach(
-        store.clone(),
-        manager.clone(),
-        &owner,
-        &current,
-        source,
-    )
-    .await;
-    // The check uses the clock of the database, which can lag a little behind.
-    tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
-    check.ask().await;
-    check.sweep().await;
-    assert_eq!((check.declines(), check.stop_calls()), (2, 0));
-    let open = store.get_agent(&agent.id).await.unwrap().unwrap();
+/// Nobody calls the check here. The loop asks because the send reported itself,
+/// long before its claim or its own interval would allow that.
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn stale_turn_unclear_send_is_asked_about_by_the_running_loop() {
+    let case = Owned::prepare("stale_turn_unclear_loop").await;
+    let (input, writes) = counted_writes(Some("synthetic lost write"));
+    let check = case.check(input, false).await;
+    let worker = case.worker(&check);
+    check.let_the_runtime_answer();
+    let running = check.start();
+    let id = case.reserve("unclear-message").await;
+    case.run(&worker, &id).await;
     assert_eq!(
-        open.conversation.operation.as_ref().unwrap().state,
+        case.delivery().await,
         AgentOperationDelivery::RecoveryRequired
     );
-    assert_eq!(
-        open.conversation.active_turn,
-        current.conversation.active_turn
-    );
-    let waiting = store.get_command(id).await.unwrap().unwrap();
-    assert!(!waiting.status.is_terminal());
-
-    // One proof ends it once. A later check finds nothing left to ask.
-    check.let_the_runtime_answer();
-    check.ask().await;
-    check.ask().await;
-    check.sweep().await;
-    assert_eq!((check.declines(), check.stop_calls()), (3, 0));
-
-    let settled = store.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(settled.status, AgentStatus::Ready);
-    assert!(settled.conversation.active_turn.is_none());
-    assert_eq!(
-        settled.conversation.operation.as_ref().unwrap().state,
-        AgentOperationDelivery::PreWriteFailed
-    );
-    store.reconcile_command(id).await.unwrap();
-    let message = store.get_command(id).await.unwrap().unwrap();
-    assert_eq!(message.status, AgentResponseStatus::Failed);
-    assert_eq!(
-        message.work.failure.unwrap().code,
-        CommandFailureCode::RuntimeUnavailable
-    );
-    owner
-        .run(worker.run_scheduled(&stop))
-        .await
-        .unwrap()
-        .unwrap();
-    let stop = store.get_command(&stop).await.unwrap().unwrap();
-    assert_eq!(stop.status, AgentResponseStatus::Failed);
-    assert_eq!(
-        stop.work.failure.unwrap().code,
-        CommandFailureCode::TargetTurnChanged
-    );
-    assert_eq!(writes.load(Ordering::SeqCst), 0);
-
-    // The lane is free again. Only the new message is written, once.
-    let next = record(
-        store
-            .reserve_command(live_request(&settled, &parent, "after-unclear"))
-            .await
-            .unwrap(),
-    );
-    owner
-        .run(worker.run_scheduled(&next.receipt.envelope.command_id))
-        .await
-        .unwrap()
-        .unwrap();
+    let waited = case.until_closed().await;
+    println!("a send without a result was closed after {waited:?}");
+    assert!(waited < Duration::from_secs(15), "closed after {waited:?}");
+    assert_eq!(running.calls(), (1, 0));
+    case.assert_not_received(&id).await;
     assert_eq!(writes.load(Ordering::SeqCst), 1);
-    assert_eq!(sends.load(Ordering::SeqCst), 1);
-    client.database(&name).drop().await.unwrap();
+    running.stop().await;
+    case.client.database(&case.name).drop().await.unwrap();
+}
+
+/// A write that is still running is not asked about. If its writer disappears,
+/// the claim keeps the question back to its end. Then the interval asks.
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn stale_turn_running_send_is_asked_about_only_after_its_claim() {
+    let case = Arc::new(Owned::prepare("stale_turn_running_send").await);
+    let (started, mut writing) = tokio::sync::mpsc::unbounded_channel();
+    let (finish, finished) = tokio::sync::watch::channel(false);
+    let input = ConversationInputSender::spawn(2, move |_| {
+        let (started, mut finished) = (started.clone(), finished.clone());
+        async move {
+            started.send(()).unwrap();
+            finished.wait_for(|finished| *finished).await.unwrap();
+            Ok(())
+        }
+    });
+    let mut check = case.check(input, true).await;
+    let worker = case.worker(&check);
+    check.let_the_runtime_answer();
+    let id = case.reserve("running-message").await;
+    let sending = tokio::spawn({
+        let (case, id) = (case.clone(), id.clone());
+        async move { case.run(&worker, &id).await }
+    });
+    writing.recv().await.unwrap();
+    check.ask().await;
+    // One interval reads the running turns, the next one the waiting turns.
+    check.sweep().await;
+    check.sweep().await;
+    assert_eq!(
+        case.delivery().await,
+        AgentOperationDelivery::DispatchFenced
+    );
+    assert!(!sending.is_finished());
+    assert_eq!(check.calls(), (0, 0), "{:?}", check.holds());
+
+    // The writer disappears in the middle of its write and records nothing.
+    sending.abort();
+    assert!(sending.await.unwrap_err().is_cancelled());
+    let open = case.command(&id).await;
+    assert!(claim_is_live(&open));
+    let claimed_until = open.work.lease.as_ref().unwrap().expires_at.clone();
+    let running = check.start();
+    // The grace of a fenced send is over after 15 seconds, its claim is not.
+    while claim_is_live(&open) {
+        assert_eq!(running.calls(), (0, 0));
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let waited = case.until_closed().await;
+    println!("a send without its writer was closed {waited:?} after its claim ended");
+    assert!(waited < Duration::from_secs(70), "closed after {waited:?}");
+    let closed = seconds_from_rfc3339(&layer2_core::now_rfc3339());
+    assert!(closed > seconds_from_rfc3339(&claimed_until));
+    assert_eq!(running.calls(), (1, 0));
+    case.assert_not_received(&id).await;
+    drop(finish);
+    running.stop().await;
+    case.client.database(&case.name).drop().await.unwrap();
 }

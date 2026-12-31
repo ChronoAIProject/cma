@@ -1,6 +1,6 @@
 --- a/src/sandbox/store/open_send_rules_spec.rs
 +++ b/src/sandbox/store/open_send_rules_spec.rs
-@@ -72,5 +72,5 @@
+@@ -91,5 +91,5 @@
      end: SendEnd,
  ) -> bool {
 -    let unread = seal.unwritten && !seal.interrupted && !seal.partial && may_ask(

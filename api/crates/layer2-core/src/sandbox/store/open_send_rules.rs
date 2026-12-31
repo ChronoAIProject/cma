@@ -170,6 +170,25 @@ pub fn asks_runtime(command: CommandSend, operation: Option<OperationSend<'_>>) 
         && awaits_proof(joined_state(command, operation))
 }
 
+// Rule — A live claim holds the question back, because its writer may still be sending. It no longer does once both records of this send say that the writer ended without a result. A claim ends at its own time. Everything else is decided as before.
+#[cfg_attr(verus_keep_ghost, verus_spec(asks => ensures asks_now_rule(command, operation, claimed_until, now, asks)))]
+pub fn asks_now(
+    command: CommandSend,
+    operation: Option<OperationSend<'_>>,
+    claimed_until: Option<u64>,
+    now: u64,
+) -> bool {
+    let claim_ended = match claimed_until {
+        Some(until) => now >= until,
+        None => true,
+    };
+    let writer_ended = matches!(
+        command.observed,
+        Some(AgentOperationDelivery::RecoveryRequired)
+    ) && matches!(joined_state(command, operation), SendState::Unclear);
+    asks_runtime(command, operation) && (claim_ended || writer_ended)
+}
+
 // Rule — A seal ends the send as not received only if it proves this for a send that may be asked about, with no written Stop and no uncommitted output. Otherwise a stop proved for this send ends it as stopped, unless it is closed. Every other seal leaves it open.
 #[cfg_attr(verus_keep_ghost, verus_spec(end => ensures settled_end_rule(command, operation, seal, end)))]
 pub fn settled_end(
