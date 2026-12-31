@@ -207,7 +207,7 @@ impl OwnershipSession for Session {
 }
 
 /// Nothing listens on this address, so no call can read or write a row.
-async fn unreachable_store() -> Arc<dyn OwnershipStore> {
+async fn unreachable_store() -> Arc<MongoAgentOwnership<Session>> {
     let client = Client::with_uri_str("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=50")
         .await
         .unwrap();
@@ -225,7 +225,7 @@ fn heartbeat_end<T>(result: Result<T, HeartbeatError>) -> Option<OwnershipError>
 /// reached must therefore never look like a stale owner or an empty answer.
 #[tokio::test]
 async fn an_unreachable_database_is_never_an_answer() {
-    let store = unreachable_store().await;
+    let store: Arc<dyn OwnershipStore> = unreachable_store().await;
     let agent = AgentId("agent-a".into());
     let token = OwnershipToken {
         agent_id: agent.clone(),
