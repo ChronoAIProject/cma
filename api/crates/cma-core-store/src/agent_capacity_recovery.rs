@@ -1,6 +1,7 @@
 //! Persisted MongoDB definitions for Agent capacity recovery work.
 
 pub mod accepted_owner;
+pub mod admission_source;
 pub mod carrier_discriminators;
 pub mod carrier_envelope;
 pub mod carrier_fields;
