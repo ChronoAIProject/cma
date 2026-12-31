@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/relay_readiness_retry_policy_spec.rs
++++ b/src/agent_sandbox/relay_readiness_retry_policy_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn relay_retry_before_deadline_rule(delay_nanos: u128, remaining_nanos: Option<u128>, result: bool) -> bool {
+-    result <==> remaining_nanos.is_some() && delay_nanos < remaining_nanos.unwrap()
++    result <==> remaining_nanos.is_some() && delay_nanos <= remaining_nanos.unwrap()
+ }

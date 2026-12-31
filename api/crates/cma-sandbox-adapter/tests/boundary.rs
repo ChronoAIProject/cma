@@ -861,6 +861,9 @@ mod receiver_incarnation;
 #[path = "boundary/native_exec.rs"]
 mod native_exec;
 
+#[path = "boundary/relay_readiness_retry.rs"]
+mod relay_readiness_retry;
+
 #[path = "boundary/native_metrics.rs"]
 mod native_metrics;
 

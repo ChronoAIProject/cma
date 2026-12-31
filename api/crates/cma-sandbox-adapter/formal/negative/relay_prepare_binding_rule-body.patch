@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/relay_readiness_retry_policy.rs
++++ b/src/agent_sandbox/relay_readiness_retry_policy.rs
+@@ -54,3 +54,2 @@
+     observed_runtime == retained_runtime
+-        && same_pod
+         && relay_retained_text(observed_digest, retained_digest)

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/relay_readiness_retry_policy_spec.rs
++++ b/src/agent_sandbox/relay_readiness_retry_policy_spec.rs
+@@ -25,3 +25,3 @@
+         Ok(value) => result == Err(Ok(value)),
+-        Err((error, kind)) => if kind is Unavailable && unreadable.is_some() {
++        Err((error, kind)) => if kind is Rejected && unreadable.is_some() {
+             result == Ok((error, unreadable.unwrap()))

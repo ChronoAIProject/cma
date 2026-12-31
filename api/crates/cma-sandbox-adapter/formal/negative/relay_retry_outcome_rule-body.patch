@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/relay_readiness_retry_policy.rs
++++ b/src/agent_sandbox/relay_readiness_retry_policy.rs
+@@ -64,3 +64,3 @@
+     match (observed, unreadable) {
+-        (Err((error, RelayErrorKind::Unavailable)), Some(evidence)) => Ok((error, evidence)),
++        (Err((error, RelayErrorKind::Rejected)), Some(evidence)) => Ok((error, evidence)),
+         (Ok(stream), _) => Err(Ok(stream)),

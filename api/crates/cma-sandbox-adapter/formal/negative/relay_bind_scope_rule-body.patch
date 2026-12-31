@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/relay_readiness_retry_policy.rs
++++ b/src/agent_sandbox/relay_readiness_retry_policy.rs
+@@ -33,3 +33,3 @@
+ pub fn relay_bind_scope<T>(initial: Option<T>, owner_present: bool) -> Option<T> {
+-    if owner_present {
++    if !owner_present {
+         None

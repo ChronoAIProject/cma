@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/relay_readiness_retry_policy_spec.rs
++++ b/src/agent_sandbox/relay_readiness_retry_policy_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn relay_retained_text_rule(observed: Option<&str>, retained: &str, result: bool) -> bool {
+-    result <==> observed.is_some() && observed.unwrap()@ == retained@
++    result <==> observed.is_some()
+ }

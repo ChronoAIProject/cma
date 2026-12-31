@@ -507,6 +507,7 @@ mod home_creation;
 mod idle_bootstrap;
 mod receiver_incarnation;
 mod native_exec;
+mod relay_readiness_retry;
 mod native_metrics;
 mod pod_policy;
 

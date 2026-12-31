@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/relay_readiness_retry_policy_spec.rs
++++ b/src/agent_sandbox/relay_readiness_retry_policy_spec.rs
+@@ -14,3 +14,3 @@
+ ) -> bool {
+-    result <==> observed_runtime@ == retained_runtime@ && same_pod
++    result <==> observed_runtime@ == retained_runtime@
+         && observed_digest.is_some() && observed_digest.unwrap()@ == retained_digest@

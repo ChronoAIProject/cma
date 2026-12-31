@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/relay_readiness_retry_policy.rs
++++ b/src/agent_sandbox/relay_readiness_retry_policy.rs
+@@ -85,3 +85,3 @@
+         (_, Some(RelayErrorKind::Rejected)) => RelayTraceOutcome::Open("rejected"),
+-        (_, Some(RelayErrorKind::Capacity)) => RelayTraceOutcome::Open("capacity"),
++        (_, Some(RelayErrorKind::Capacity)) => RelayTraceOutcome::Open("unavailable"),
+         (_, Some(_)) => RelayTraceOutcome::Open("unavailable"),
