@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1160,3 +1160,3 @@
+     pub open spec fn agui_cache_rule(force: bool, age: u128, observed: bool) -> bool {
+-        !force && age < 1_000_000_000 && observed
++        !force && age <= 1_000_000_000 && observed
+     }

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2351,3 +2351,3 @@
+         AguiValidation::CustodyEnded
+-    } else if grant.is_some() && expiry == Some(0) {
++    } else if grant.is_some() && expiry == Some(1) {
+         AguiValidation::Expired

@@ -1,5 +1,9 @@
 use super::*;
-use crate::conversation::{may_release_live_event, LiveAudience};
+use crate::replay_rules::{
+    agui_cache, agui_incarnation, agui_initial_read, agui_missing, agui_page_scope, agui_refresh,
+    agui_release, agui_resume_turn, agui_terminal, agui_turn_start, agui_validation, AguiEnd,
+    AguiInitialRead, AguiRefresh, AguiRelease, AguiResume, AguiValidation, StreamHead,
+};
 use crate::stream_telemetry::{CloseReason, Contract, ContractKind};
 use layer2_core::{
     account_deletion::OpeningAccountStanding,
@@ -7,12 +11,25 @@ use layer2_core::{
 };
 use std::future::pending;
 
+// formal: no decision — Borrow the complete stored header for the release rules.
+fn stream_head(header: &AgentEventStreamHeader) -> StreamHead<'_> {
+    StreamHead {
+        agent: header.id.as_str(),
+        created: &header.created_at,
+        generation: header.runtime_generation,
+        turn: header.active_turn,
+        head: header.head,
+    }
+}
+
 impl Following {
+    // formal: core — Read the header through the original authorized or personal reader. | replay_rules::agui_grant
     async fn header(
         &self,
         opening: Option<&OpeningAccountStanding>,
     ) -> Result<AgentEventStreamHeader, AgentReadError> {
-        if let Some(authorization) = &self.authorization {
+        if agui_grant(false, self.authorization.as_ref()) == AguiGrant::Reuse {
+            let authorization = self.authorization.as_ref().expect("retained authorization");
             self.state
                 .reads
                 .current_event_stream_header_with_opening(authorization, opening)
@@ -29,6 +46,7 @@ impl Following {
         }
     }
 
+    // formal: core — Use the durable scope only for the selected finite page path. | replay_rules::agui_page_scope
     async fn page(
         &mut self,
         through: Option<u64>,
@@ -36,7 +54,7 @@ impl Following {
     ) -> Result<AgentEventStreamSnapshot, AgentReadError> {
         self.observed_at = tokio::time::Instant::now();
         // The response body can be polled outside the request's durable scope.
-        let durable = !self.follow && self.observation.is_none();
+        let durable = agui_page_scope(self.follow, self.observation.is_some());
         let read = self.read_page(through, opening);
         if durable {
             durable_read_scope(read).await
@@ -45,6 +63,7 @@ impl Following {
         }
     }
 
+    // formal: core — Retain the exact authority and bounded cursor during the page read. | replay_rules::agui_grant
     fn read_page<'a>(
         &'a mut self,
         through: Option<u64>,
@@ -52,7 +71,8 @@ impl Following {
     ) -> futures_util::future::BoxFuture<'a, Result<AgentEventStreamSnapshot, AgentReadError>> {
         // Keep the page read out of the async scope's stack frame.
         Box::pin(async move {
-            if let Some(authorization) = &self.authorization {
+            if agui_grant(false, self.authorization.as_ref()) == AguiGrant::Reuse {
+                let authorization = self.authorization.as_ref().expect("retained authorization");
                 self.state
                     .reads
                     .event_stream_page_with_opening(
@@ -71,22 +91,25 @@ impl Following {
         })
     }
 
+    // formal: core — Seek to the selected run and stop at its own first terminal or pending approval. | replay_rules::agui_initial_read
     pub(super) async fn initialize(
         &mut self,
         resume_turn: bool,
         opening: Option<&OpeningAccountStanding>,
     ) -> Result<(), OpenError> {
         let header = self.observe(true, opening).await?;
-        if self.after > header.head {
-            self.header = Some(header);
-            return Err(AgentReadError::InvalidPage.into());
-        }
-        if self.run.is_some_and(|run| run == 0 || run > header.head) {
-            return Err(OpenError::UnknownRun);
-        }
-        self.through = (!self.follow).then_some(header.head);
-        self.header = Some(header);
-        let prefix = self.after.max(self.run.unwrap_or(0).saturating_sub(1));
+        let prefix = match agui_initial_read(self.after, self.run, header.head, self.follow) {
+            AguiInitialRead::BeyondHead => {
+                self.header = Some(header);
+                return Err(AgentReadError::InvalidPage.into());
+            }
+            AguiInitialRead::MissingRun => return Err(OpenError::UnknownRun),
+            AguiInitialRead::Seek { prefix, through } => {
+                self.through = through;
+                self.header = Some(header);
+                prefix
+            }
+        };
         let mut found = false;
         let mut terminal = None;
         // Seek using bounded pages. A page that has not reached the requested
@@ -97,21 +120,24 @@ impl Following {
                 if let Some(kind) = entry.kind {
                     if let AgentLogKind::TurnStarted { turn_sequence, .. } = kind {
                         self.turn = turn_sequence;
-                        found |= self.run == Some(entry.seq) && entry.seq == turn_sequence;
+                        found |= agui_turn_start(self.run, entry.seq, Some(turn_sequence));
                     }
-                    if found && terminal.is_none() && self.run == Some(self.turn) {
-                        let closes_turn = match &kind {
-                            AgentLogKind::TurnCompleted { turn_sequence }
-                            | AgentLogKind::TurnFailed { turn_sequence, .. }
-                            | AgentLogKind::TurnInterrupted { turn_sequence } => {
-                                *turn_sequence == self.turn
-                            }
-                            AgentLogKind::Stopped { .. } | AgentLogKind::Deleted => true,
-                            _ => false,
-                        };
-                        if closes_turn {
-                            terminal = Some(entry.seq);
+                    let end = match &kind {
+                        AgentLogKind::TurnCompleted { turn_sequence } => {
+                            AguiEnd::Completed(*turn_sequence)
                         }
+                        AgentLogKind::TurnFailed { turn_sequence, .. } => {
+                            AguiEnd::Failed(*turn_sequence)
+                        }
+                        AgentLogKind::TurnInterrupted { turn_sequence } => {
+                            AguiEnd::Interrupted(*turn_sequence)
+                        }
+                        AgentLogKind::Stopped { .. } => AguiEnd::Stopped,
+                        AgentLogKind::Deleted => AguiEnd::Deleted,
+                        _ => AguiEnd::Other,
+                    };
+                    if agui_terminal(self.run, self.turn, found, terminal, end) {
+                        terminal = Some(entry.seq);
                     }
                     if matches!(kind, AgentLogKind::AgentMessage { .. }) {
                         self.committed_message_seq = entry.seq;
@@ -126,32 +152,33 @@ impl Following {
             }
         }
         if let Some(turn) = self.run {
-            if self.after >= turn && !found {
-                return Err(OpenError::UnknownRun);
-            }
-            if resume_turn {
-                if terminal.is_some_and(|last| self.after > last) {
-                    return Err(AgentReadError::InvalidPage.into());
-                }
-                if terminal == Some(self.after) {
+            let header = self.header.as_ref();
+            let approvals = self.approvals.clone().into_entries().len();
+            let resume = agui_resume_turn(
+                turn,
+                self.after,
+                found,
+                resume_turn,
+                terminal,
+                header.map(|header| header.head),
+                header.and_then(|header| header.active_turn),
+                approvals,
+            );
+            match resume {
+                AguiResume::Unknown => return Err(OpenError::UnknownRun),
+                AguiResume::InvalidPage => return Err(AgentReadError::InvalidPage.into()),
+                AguiResume::Terminal => {
                     self.queue_replay_boundary(turn, "terminal");
                     return Ok(());
                 }
-                if self.header.as_ref().is_some_and(|header| {
-                    header.head == self.after && header.active_turn == Some(turn)
-                }) && self
-                    .approvals
-                    .clone()
-                    .into_entries()
-                    .iter()
-                    .any(|entry| matches!(entry.kind, AgentLogKind::ApprovalRequested { .. }))
-                {
+                AguiResume::Pending => {
                     self.queue_replay_boundary(turn, "pending_approval");
                     return Ok(());
                 }
+                AguiResume::Submitted | AguiResume::Continue => {}
             }
             self.turn = turn;
-            if self.after >= turn && !resume_turn {
+            if resume == AguiResume::Submitted {
                 self.pending.push_back(AguiEvent {
                     kind: "RUN_STARTED",
                     thread_id: self.id.to_string(),
@@ -168,6 +195,7 @@ impl Following {
         self.fill(opening).await
     }
 
+    // formal: no decision — Carry the selected boundary reason and cursor to the final event.
     fn queue_replay_boundary(&mut self, turn: u64, reason: &'static str) {
         self.pending.push_back(AguiEvent {
             kind: "CMA_REPLAY_BOUNDARY",
@@ -181,23 +209,22 @@ impl Following {
         self.ended = true;
     }
 
+    // formal: core — Apply the same incarnation and exact starting coordinate before admission. | replay_rules::agui_missing
     async fn fill(&mut self, opening: Option<&OpeningAccountStanding>) -> Result<(), OpenError> {
         let page = self.page(self.through, opening).await?;
-        if self
-            .header
-            .as_ref()
-            .is_some_and(|header| header.created_at != page.created_at)
-        {
-            return Err(AgentReadError::NotFound.into());
+        if let Some(header) = &self.header {
+            if !agui_incarnation(Some(&header.created_at), &page.created_at) {
+                return Err(AgentReadError::NotFound.into());
+            }
         }
-        if self.run.is_some_and(|turn| {
-            self.after < turn
-                && self.cursor.sequence() >= turn
-                && !page.history.iter().any(|entry| {
-                    entry.seq == turn
-                        && matches!(entry.kind, Some(AgentLogKind::TurnStarted { turn_sequence, .. }) if turn_sequence == turn)
-                })
-        }) {
+        let found = page.history.iter().any(|entry| {
+            let started = match &entry.kind {
+                Some(AgentLogKind::TurnStarted { turn_sequence, .. }) => Some(*turn_sequence),
+                _ => None,
+            };
+            agui_turn_start(self.run, entry.seq, started)
+        });
+        if agui_missing(self.run, self.after, self.cursor.sequence(), found) {
             return Err(OpenError::UnknownRun);
         }
         let header = AgentEventStreamHeader {
@@ -210,20 +237,25 @@ impl Following {
         self.observed_header = Some(header.clone());
         self.header = Some(header);
         self.queue_authorized(page);
-        if self.through.is_some_and(|through| self.after >= through) {
+        if self
+            .through
+            .is_some_and(|through| crate::replay_rules::stream_ended(false, self.after, through))
+        {
             self.ended = true;
         }
         Ok(())
     }
 
+    // formal: core — Apply the header refresh plan after the first wake. | replay_rules::agui_refresh
     async fn wait(&mut self) -> Result<(), OpenError> {
         let mut force = false;
-        while self.discarded_fragments == 0
-            && self
-                .held
-                .as_ref()
-                .is_none_or(|fragment| fragment.after_seq > self.after)
-        {
+        while crate::replay_rules::wait_for_live(
+            false,
+            self.discarded_fragments,
+            0,
+            self.held.as_ref().map(|fragment| fragment.after_seq),
+            self.after,
+        ) {
             let deadline = self
                 .authorization
                 .as_ref()
@@ -266,13 +298,14 @@ impl Following {
             }
         }
         let current = self.observe(force, None).await?;
-        if self.header.as_ref().is_some_and(|header| {
-            header.created_at != current.created_at || current.head < header.head
-        }) {
-            return Err(AgentReadError::NotFound.into());
-        }
-        if self.header.as_ref() != Some(&current) || self.after < current.head {
-            return self.fill(None).await;
+        match agui_refresh(
+            self.header.as_ref().map(stream_head),
+            stream_head(&current),
+            self.after,
+        ) {
+            AguiRefresh::Lost => return Err(AgentReadError::NotFound.into()),
+            AguiRefresh::CatchUp => return self.fill(None).await,
+            AguiRefresh::Current => {}
         }
         if self.discarded_fragments > 0 {
             let frames = std::mem::take(&mut self.discarded_fragments);
@@ -291,13 +324,18 @@ impl Following {
         Ok(())
     }
 
+    // formal: core — Use the cached header only within the original observation interval. | replay_rules::agui_cache
     async fn observe(
         &mut self,
         force: bool,
         opening: Option<&OpeningAccountStanding>,
     ) -> Result<AgentEventStreamHeader, AgentReadError> {
         let now = tokio::time::Instant::now();
-        if !force && now.duration_since(self.observed_at) < Duration::from_secs(1) {
+        if agui_cache(
+            force,
+            now.duration_since(self.observed_at).as_nanos(),
+            self.observed_header.is_some(),
+        ) {
             if let Some(header) = &self.observed_header {
                 return Ok(header.clone());
             }
@@ -308,33 +346,39 @@ impl Following {
         Ok(current)
     }
 
+    // formal: core — Check custody and expiry before observing the current authorized header. | replay_rules::agui_validation
     async fn validate(&mut self) -> Result<(), AgentReadError> {
-        if self
-            .observation
+        let observation = self.observation.as_ref().map(|value| value.current());
+        let grant = self
+            .authorization
             .as_ref()
-            .is_some_and(|value| !value.current())
-        {
-            return Err(AgentReadError::Unavailable("read custody ended".into()));
-        }
-        if let Some(authorization) = &self.authorization {
-            if authorization
-                .revalidation_deadline()
-                .is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
-            {
-                return Err(AgentReadError::Forbidden);
+            .map(AgentEventStreamAuthorization::is_personal_owner);
+        let expiry = self
+            .authorization
+            .as_ref()
+            .and_then(AgentEventStreamAuthorization::revalidation_deadline)
+            .map(|deadline| {
+                deadline
+                    .saturating_duration_since(tokio::time::Instant::now())
+                    .as_nanos()
+            });
+        match agui_validation(observation, grant, expiry, self.follow) {
+            AguiValidation::CustodyEnded => {
+                return Err(AgentReadError::Unavailable("read custody ended".into()))
             }
-            if !self.follow || self.observation.is_some() || !authorization.is_personal_owner() {
-                // The fresh release fence also observes the head, so a live
-                // batch cannot outlive durable output committed while blocked.
+            AguiValidation::Expired => return Err(AgentReadError::Forbidden),
+            AguiValidation::Fresh => {
                 self.observe(true, None).await?;
             }
+            AguiValidation::Cached => {}
         }
         let current = self.observe(false, None).await?;
-        if self
-            .header
-            .as_ref()
-            .is_some_and(|header| header.created_at == current.created_at)
-        {
+        if agui_incarnation(
+            self.header
+                .as_ref()
+                .map(|header| header.created_at.as_str()),
+            &current.created_at,
+        ) {
             Ok(())
         } else {
             Err(AgentReadError::NotFound)
@@ -353,6 +397,7 @@ impl From<AgentReadError> for OpenError {
     }
 }
 
+// formal: core — Apply the release plan to the observed header and the original audience. | replay_rules::agui_release
 pub(super) fn response(open: Following) -> Response {
     let contract = Contract::new(ContractKind::Agui);
     let evidence = contract.clone();
@@ -372,21 +417,24 @@ pub(super) fn response(open: Following) -> Response {
                         }
                         return Some(interrupted(open));
                     }
-                    if event.live && open.header != open.observed_header {
-                        // Time-based observation also detects batches held under
-                        // backpressure. Discard once, then catch up before the gap.
-                        open.discarded_fragments += 1 + open.pending.len() as u64;
-                        open.pending.clear();
-                        continue;
-                    }
-                    let audience = open
+                    let personal = open
                         .authorization
                         .as_ref()
-                        .map_or(LiveAudience::VerifiedPersonalRead, LiveAudience::Resource);
-                    let kind = (event.kind == "REASONING_MESSAGE_CONTENT")
-                        .then_some(AgentLiveFragmentKind::Thought);
-                    if !may_release_live_event(audience, kind) {
-                        continue;
+                        .is_none_or(AgentEventStreamAuthorization::is_personal_owner);
+                    match agui_release(
+                        event.live,
+                        open.header.as_ref().map(stream_head),
+                        open.observed_header.as_ref().map(stream_head),
+                        event.kind,
+                        personal,
+                    ) {
+                        AguiRelease::LoseBatch => {
+                            open.discarded_fragments += 1 + open.pending.len() as u64;
+                            open.pending.clear();
+                            continue;
+                        }
+                        AguiRelease::Suppress => continue,
+                        AguiRelease::Deliver => {}
                     }
                     if matches!(event.kind, "RUN_FINISHED" | "RUN_ERROR") {
                         evidence.terminal_frame();
@@ -468,6 +516,7 @@ fn authority_lost(error: &AgentReadError) -> bool {
     )
 }
 
+// formal: no decision — Clear pending output and return the fixed transport failure.
 fn interrupted(
     mut open: Following,
 ) -> (

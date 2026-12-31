@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2322,3 +2322,3 @@
+             }
+-            if after == last {
++            if after < last {
+                 return AguiResume::Terminal;

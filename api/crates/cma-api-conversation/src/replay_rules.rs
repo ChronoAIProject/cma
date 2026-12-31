@@ -2228,3 +2228,219 @@ pub fn agui_turn(run: Option<u64>, turn: u64, started: Option<u64>) -> Option<u6
         (None, _) => Some(turn),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AguiRefresh {
+    Lost,
+    CatchUp,
+    Current,
+}
+
+// Rule — Refuse a replaced incarnation or a shrinking durable head before selecting a refresh.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agui_refresh_rule(previous, current, after, result)))]
+pub fn agui_refresh(previous: Option<StreamHead<'_>>, current: StreamHead<'_>, after: u64) -> AguiRefresh {
+    let Some(previous) = previous else {
+        return AguiRefresh::CatchUp;
+    };
+    if previous.created != current.created || current.head < previous.head {
+        AguiRefresh::Lost
+    } else if !stream_head_matches(previous, current) || after < current.head {
+        AguiRefresh::CatchUp
+    } else {
+        AguiRefresh::Current
+    }
+}
+
+// Rule — Only a non-following read without a shared observer uses the durable page scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agui_page_scope_rule(follow, observing)))]
+pub fn agui_page_scope(follow: bool, observing: bool) -> bool {
+    !follow && !observing
+}
+
+// Rule — A stream page may be delivered only from the original incarnation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agui_incarnation_rule(previous, actual)))]
+pub fn agui_incarnation(previous: Option<&str>, actual: &str) -> bool {
+    match previous {
+        Some(value) => actual == value,
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AguiInitialRead {
+    BeyondHead,
+    MissingRun,
+    Seek { prefix: u64, through: Option<u64> },
+}
+
+// Rule — Validate the cursor first and then the requested run against the same authorized head.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agui_initial_read_rule(after, run, head, follow, result)))]
+pub fn agui_initial_read(after: u64, run: Option<u64>, head: u64, follow: bool) -> AguiInitialRead {
+    if after > head {
+        return AguiInitialRead::BeyondHead;
+    }
+    let prefix = match run {
+        Some(turn) if turn == 0 || turn > head => return AguiInitialRead::MissingRun,
+        Some(turn) => after.max(turn - 1),
+        None => after,
+    };
+    AguiInitialRead::Seek { prefix, through: if follow { None } else { Some(head) } }
+}
+
+// Rule — A turn begins at the exact durable sequence supplied by its own start record.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agui_turn_start_rule(run, sequence, started)))]
+pub fn agui_turn_start(run: Option<u64>, sequence: u64, started: Option<u64>) -> bool {
+    run == Some(sequence) && started == Some(sequence)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AguiResume {
+    Unknown,
+    InvalidPage,
+    Terminal,
+    Pending,
+    Submitted,
+    Continue,
+}
+
+// Rule — A completed or interrupted run cannot resume beyond its own last durable event.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agui_resume_turn_rule(turn, after, found, resume, terminal, head, active, approvals, result)))]
+pub fn agui_resume_turn(
+    turn: u64, after: u64, found: bool, resume: bool, terminal: Option<u64>,
+    head: Option<u64>, active: Option<u64>, approvals: usize,
+) -> AguiResume {
+    if after >= turn && !found {
+        return AguiResume::Unknown;
+    }
+    if resume {
+        if let Some(last) = terminal {
+            if after > last {
+                return AguiResume::InvalidPage;
+            }
+            if after == last {
+                return AguiResume::Terminal;
+            }
+        }
+        if head == Some(after) && active == Some(turn) && approvals > 0 {
+            return AguiResume::Pending;
+        }
+    } else if after >= turn {
+        return AguiResume::Submitted;
+    }
+    AguiResume::Continue
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AguiValidation {
+    CustodyEnded,
+    Expired,
+    Fresh,
+    Cached,
+}
+
+// Rule — Check custody, then expiry, before selecting a fresh or cached authorization read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agui_validation_rule(observation, grant, expiry, follow, result)))]
+pub fn agui_validation(
+    observation: Option<bool>, grant: Option<bool>, expiry: Option<u128>, follow: bool,
+) -> AguiValidation {
+    if observation == Some(false) {
+        AguiValidation::CustodyEnded
+    } else if grant.is_some() && expiry == Some(0) {
+        AguiValidation::Expired
+    } else if grant.is_some() && (!follow || observation.is_some() || grant == Some(false)) {
+        AguiValidation::Fresh
+    } else {
+        AguiValidation::Cached
+    }
+}
+
+// Rule — The previous observation expires at the one-second boundary, including equality.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agui_cache_rule(force, age, observed)))]
+pub fn agui_cache(force: bool, age: u128, observed: bool) -> bool {
+    !force && age < 1_000_000_000 && observed
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AguiEnd {
+    Completed(u64),
+    Failed(u64),
+    Interrupted(u64),
+    Stopped,
+    Deleted,
+    Other,
+}
+
+// Rule — A terminal record belongs to the selected turn, except for a whole-Agent stop or deletion.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agui_terminal_rule(run, turn, found, prior, record)))]
+pub fn agui_terminal(
+    run: Option<u64>, turn: u64, found: bool, prior: Option<u64>, record: AguiEnd,
+) -> bool {
+    if !found || prior.is_some() || run != Some(turn) {
+        return false;
+    }
+    match record {
+        AguiEnd::Completed(seq) | AguiEnd::Failed(seq) | AguiEnd::Interrupted(seq) => seq == turn,
+        AguiEnd::Stopped | AguiEnd::Deleted => true,
+        AguiEnd::Other => false,
+    }
+}
+
+// Rule — Check the exact requested turn once the durable seek has reached it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agui_missing_rule(run, after, cursor, found)))]
+pub fn agui_missing(run: Option<u64>, after: u64, cursor: u64, found: bool) -> bool {
+    match run {
+        Some(turn) => after < turn && turn <= cursor && !found,
+        None => false,
+    }
+}
+
+// Rule — An authorized old reader can resume a submitted run only at its own original turn.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agui_submit_rule(run, after)))]
+pub fn agui_submit(run: Option<u64>, after: u64) -> bool {
+    match run {
+        Some(turn) => after >= turn,
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AguiRelease {
+    Deliver,
+    LoseBatch,
+    Suppress,
+}
+
+// Rule — Discard an obsolete live batch before deciding whether a private thought may be released.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agui_release_rule(live, original, current, kind, owner, result)))]
+pub fn agui_release(
+    live: bool, original: Option<StreamHead<'_>>, current: Option<StreamHead<'_>>,
+    kind: &str, owner: bool,
+) -> AguiRelease {
+    if live {
+        let same = match (original, current) {
+            (Some(previous), Some(current)) => stream_head_matches(previous, current),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            return AguiRelease::LoseBatch;
+        }
+    }
+    if kind == "REASONING_MESSAGE_CONTENT" && !owner {
+        AguiRelease::Suppress
+    } else {
+        AguiRelease::Deliver
+    }
+}
+
+// Rule — The pending approval must belong to an unfinished active run of a waiting Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agui_waiting_rule(ended, run, active, waiting)))]
+pub fn agui_waiting(ended: bool, run: Option<u64>, active: Option<u64>, waiting: bool) -> bool {
+    waiting && current_run(ended, run, active)
+}

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1088,3 +1088,3 @@
+     ) -> bool {
+-        let lost = previous is Some && (previous->Some_0.created@ != current.created@ || current.head < previous->Some_0.head);
++        let lost = previous is Some && (previous->Some_0.created@ != current.created@ || current.head > previous->Some_0.head);
+         let same = previous is Some && stream_head_rule(previous->Some_0, current);

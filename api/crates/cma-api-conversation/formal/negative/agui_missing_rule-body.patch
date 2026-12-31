@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2396,3 +2396,3 @@
+     match run {
+-        Some(turn) => after < turn && turn <= cursor && !found,
++        Some(turn) => after < turn && turn < cursor && !found,
+         None => false,

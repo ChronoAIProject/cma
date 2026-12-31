@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2257,3 +2257,3 @@
+ pub fn agui_page_scope(follow: bool, observing: bool) -> bool {
+-    !follow && !observing
++    follow && !observing
+ }

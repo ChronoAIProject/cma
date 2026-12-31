@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1168,3 +1168,3 @@
+         let closes = match record {
+-            AguiEnd::Completed(seq) => seq == turn,
++            AguiEnd::Completed(seq) => seq != turn,
+             AguiEnd::Failed(seq) => seq == turn,

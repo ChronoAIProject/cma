@@ -1460,3 +1460,107 @@ async fn agui_discovery_is_confined_to_the_current_error_suffix() {
     }
     assert_eq!(found, 1, "{wire}");
 }
+
+#[tokio::test]
+async fn agui_replay_checks_the_selected_run_boundary() {
+    use layer2_core::sandbox::AgentLogKind;
+    let entries = [3, 7]
+        .into_iter()
+        .flat_map(|turn_sequence| {
+            [
+                AgentLogKind::TurnStarted {
+                    turn_sequence,
+                    origin_key: None,
+                    model: None,
+                },
+                AgentLogKind::OwnerMessage {
+                    content: "request".into(),
+                },
+                AgentLogKind::AgentMessage {
+                    content: format!("answer {turn_sequence}"),
+                },
+                AgentLogKind::TurnCompleted { turn_sequence },
+            ]
+        })
+        .collect();
+    let router = agent::router_with_history(false, entries).await;
+    let path = "/api/v1/agui/events?thread_id=agt_fixture&follow=false&turn_id=3";
+    let terminal = router
+        .clone()
+        .oneshot(agent::request(path, Some("6")))
+        .await
+        .unwrap();
+    assert_eq!(terminal.status(), 200);
+    let bytes = to_bytes(terminal.into_body(), 4096).await.unwrap();
+    let wire = std::str::from_utf8(&bytes).unwrap();
+    assert!(wire.contains("CMA_REPLAY_BOUNDARY"));
+    assert!(wire.contains("\"boundaryCursor\":6"));
+    assert!(wire.contains("\"reason\":\"terminal\""));
+    assert!(!wire.contains("answer"));
+    assert!(!wire.contains("id: "));
+    let past = router
+        .clone()
+        .oneshot(agent::request(path, Some("7")))
+        .await
+        .unwrap();
+    assert_eq!(past.status(), 400);
+    let missing = "/api/v1/agui/events?thread_id=agt_fixture&follow=false&turn_id=4";
+    expect_problem(
+        &router,
+        agent::request(missing, None),
+        404,
+        "turn_not_found",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn agui_replay_refresh_checks_the_original_head() {
+    use layer2_core::sandbox::AgentLogKind;
+    let mut entries = vec![
+        AgentLogKind::TurnStarted {
+            turn_sequence: 3,
+            origin_key: None,
+            model: None,
+        },
+        AgentLogKind::OwnerMessage {
+            content: "input".into(),
+        },
+    ];
+    entries.extend((5..205).map(|sequence| AgentLogKind::AgentMessage {
+        content: format!("reply {sequence}"),
+    }));
+    entries.push(AgentLogKind::TurnCompleted { turn_sequence: 3 });
+    let router = agent::router_with_history(false, entries).await;
+    let path = "/api/v1/agui/events?thread_id=agt_fixture&follow=false&turn_id=3";
+    let response = router
+        .clone()
+        .oneshot(agent::request(path, Some("4")))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let bytes = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+    let wire = std::str::from_utf8(&bytes).unwrap();
+    let ids = wire
+        .lines()
+        .filter_map(|line| line.strip_prefix("id: "))
+        .map(|id| id.parse::<u64>().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(ids, (5..=205).collect::<Vec<_>>());
+    assert_eq!(wire.matches("RUN_FINISHED").count(), 1);
+    expect_problem(
+        &router,
+        agent::request(path, Some("206")),
+        400,
+        "cursor_beyond_end",
+    )
+    .await;
+    let legacy = "/api/v1/agui/events?thread_id=agt_fixture&follow=false&starting_after=204";
+    let response = router.oneshot(agent::request(legacy, None)).await.unwrap();
+    assert_eq!(response.status(), 200);
+    let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+    let wire = std::str::from_utf8(&bytes).unwrap();
+    assert_eq!(wire.matches("RUN_FINISHED").count(), 1);
+    assert!(!wire.contains("reply 204"));
+    assert!(wire.contains("id: 205"));
+}

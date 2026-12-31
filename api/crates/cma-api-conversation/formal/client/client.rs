@@ -1,3 +1,4 @@
+use cma_api_conversation::{AguiEnd, AguiInitialRead, AguiRefresh, AguiRelease, AguiResume, AguiValidation, agui_cache, agui_incarnation, agui_initial_read, agui_missing, agui_page_scope, agui_refresh, agui_release, agui_resume_turn, agui_submit, agui_terminal, agui_turn_start, agui_validation, agui_waiting};
 use cma_api_conversation::{DiscoveryStep, discovery_step, current_run, ReplayQueueStep, replay_queue_step, AguiFragment, agui_fragment, AguiRow, agui_row, TextStep, text_step, AguiOpening, agui_opening, agui_header, AguiFailure, AguiRefusal, agui_refusal, agui_source, agui_close, agui_budget, agui_drain, agui_interrupt, agui_live, AguiTextRole, agui_text_role, AguiPath, agui_path, AguiGrant, agui_grant, agui_follow, agui_turn};
 use cma_api_conversation::{
     LiveDisposition, LiveHeader, LiveSource, LiveKind, StreamOwner, StreamHead, ReattachFacts, ReattachStep,
@@ -1869,5 +1870,138 @@ verus! {
         assert(continued == Some(6));
         let message = agui_turn(Some(3), 3, None);
         assert(message == Some(3));
+    }
+
+    pub fn check_agui_refresh() {
+        let previous = StreamHead { agent: "a", created: "i", generation: Some(1), turn: Some(3), head: 6 };
+        let shrunk = agui_refresh(Some(previous), StreamHead { head: 5, ..previous }, 5);
+        assert(shrunk == AguiRefresh::Lost); // checks agui_refresh_rule with check_agui_refresh in agui_replay_refresh_checks_the_original_head
+        let queued = agui_refresh(Some(previous), previous, 5);
+        assert(queued == AguiRefresh::CatchUp);
+        let idle = agui_refresh(Some(previous), previous, 6);
+        assert(idle == AguiRefresh::Current);
+        let changed = agui_refresh(Some(previous), StreamHead { generation: Some(2), ..previous }, 6);
+        assert(changed == AguiRefresh::CatchUp);
+    }
+
+    pub fn check_agui_page_scope() {
+        let bounded = agui_page_scope(false, false);
+        assert(bounded); // checks agui_page_scope_rule with check_agui_page_scope in agui_replay_checks_the_selected_run_boundary
+        let observing = agui_page_scope(false, true);
+        assert(!observing);
+        let live = agui_page_scope(true, false);
+        assert(!live);
+    }
+
+    pub fn check_agui_incarnation() {
+        proof! { reveal_strlit("i"); reveal_strlit("j"); }
+        let accepted = agui_incarnation(Some("i"), "i");
+        assert(accepted); // checks agui_incarnation_rule with check_agui_incarnation in agui_replay_refresh_checks_the_original_head
+        let changed = agui_incarnation(Some("i"), "j");
+        assert(!changed);
+        let missing = agui_incarnation(None, "i");
+        assert(!missing);
+    }
+
+    pub fn check_agui_initial_read() {
+        let above = agui_initial_read(7, Some(8), 6, false);
+        assert(above == AguiInitialRead::BeyondHead); // checks agui_initial_read_rule with check_agui_initial_read in agui_replay_checks_the_selected_run_boundary
+        let absent = agui_initial_read(6, Some(8), 6, false);
+        assert(absent == AguiInitialRead::MissingRun);
+        let seek = agui_initial_read(1, Some(3), 6, false);
+        assert(seek == AguiInitialRead::Seek { prefix: 2, through: Some(6) });
+        let live = agui_initial_read(4, Some(3), 6, true);
+        assert(live == AguiInitialRead::Seek { prefix: 4, through: None });
+    }
+
+    pub fn check_agui_turn_start() {
+        let mismatch = agui_turn_start(Some(3), 4, Some(3));
+        assert(!mismatch); // checks agui_turn_start_rule with check_agui_turn_start in agui_replay_checks_the_selected_run_boundary
+        let exact = agui_turn_start(Some(3), 3, Some(3));
+        assert(exact);
+        let other = agui_turn_start(Some(3), 3, Some(4));
+        assert(!other);
+    }
+
+    pub fn check_agui_resume_turn() {
+        let completed = agui_resume_turn(3, 6, true, true, Some(6), Some(6), None, 0);
+        assert(completed == AguiResume::Terminal); // checks agui_resume_turn_rule with check_agui_resume_turn in agui_replay_checks_the_selected_run_boundary
+        let beyond = agui_resume_turn(3, 7, true, true, Some(6), Some(7), None, 0);
+        assert(beyond == AguiResume::InvalidPage);
+        let missing = agui_resume_turn(3, 6, false, true, Some(6), Some(6), None, 0);
+        assert(missing == AguiResume::Unknown);
+        let pending = agui_resume_turn(3, 6, true, true, None, Some(6), Some(3), 1);
+        assert(pending == AguiResume::Pending);
+        let other = agui_resume_turn(3, 6, true, true, None, Some(6), Some(7), 1);
+        assert(other == AguiResume::Continue);
+        let submitted = agui_resume_turn(3, 6, true, false, Some(6), Some(6), None, 0);
+        assert(submitted == AguiResume::Submitted);
+    }
+
+    pub fn check_agui_validation() {
+        let expired = agui_validation(Some(true), Some(false), Some(0), true);
+        assert(expired == AguiValidation::Expired); // checks agui_validation_rule with check_agui_validation in agui_replay_refresh_checks_the_original_head
+        let ended = agui_validation(Some(false), Some(false), Some(0), true);
+        assert(ended == AguiValidation::CustodyEnded);
+        let fresh = agui_validation(Some(true), Some(true), Some(1), true);
+        assert(fresh == AguiValidation::Fresh);
+        let personal = agui_validation(None, Some(true), Some(1), true);
+        assert(personal == AguiValidation::Cached);
+    }
+
+    pub fn check_agui_cache() {
+        let expired = agui_cache(false, 1_000_000_000, true);
+        assert(!expired); // checks agui_cache_rule with check_agui_cache in agui_replay_refresh_checks_the_original_head
+        let cached = agui_cache(false, 999_999_999, true);
+        assert(cached);
+        let forced = agui_cache(true, 999_999_999, true);
+        assert(!forced);
+    }
+
+    pub fn check_agui_terminal() {
+        let other = agui_terminal(Some(3), 3, true, None, AguiEnd::Completed(7));
+        assert(!other); // checks agui_terminal_rule with check_agui_terminal in agui_replay_checks_the_selected_run_boundary
+        let stopped = agui_terminal(Some(3), 3, true, None, AguiEnd::Stopped);
+        assert(stopped);
+        let earlier = agui_terminal(Some(3), 3, true, Some(6), AguiEnd::Deleted);
+        assert(!earlier);
+    }
+
+    pub fn check_agui_missing() {
+        let missing = agui_missing(Some(3), 2, 3, false);
+        assert(missing); // checks agui_missing_rule with check_agui_missing in agui_replay_checks_the_selected_run_boundary
+        let skipped = agui_missing(Some(3), 2, 2, false);
+        assert(!skipped);
+        let found = agui_missing(Some(3), 2, 3, true);
+        assert(!found);
+    }
+
+    pub fn check_agui_submit() {
+        let started = agui_submit(Some(3), 3);
+        assert(started); // checks agui_submit_rule with check_agui_submit in agui_replay_checks_the_selected_run_boundary
+        let waiting = agui_submit(Some(3), 2);
+        assert(!waiting);
+        let all = agui_submit(None, 3);
+        assert(!all);
+    }
+
+    pub fn check_agui_release() {
+        let original = StreamHead { agent: "a", created: "i", generation: Some(1), turn: Some(3), head: 6 };
+        let current = StreamHead { head: 7, ..original };
+        let stale = agui_release(true, Some(original), Some(current), "REASONING_MESSAGE_CONTENT", false);
+        assert(stale == AguiRelease::LoseBatch); // checks agui_release_rule with check_agui_release in agui_replay_refresh_checks_the_original_head
+        let foreign = agui_release(false, Some(original), Some(current), "REASONING_MESSAGE_CONTENT", false);
+        assert(foreign == AguiRelease::Suppress);
+        let owner = agui_release(false, Some(original), Some(current), "REASONING_MESSAGE_CONTENT", true);
+        assert(owner == AguiRelease::Deliver);
+    }
+
+    pub fn check_agui_waiting() {
+        let current = agui_waiting(false, Some(3), Some(3), true);
+        assert(current); // checks agui_waiting_rule with check_agui_waiting in agui_replay_checks_the_selected_run_boundary
+        let exhausted = agui_waiting(true, Some(3), Some(3), true);
+        assert(!exhausted);
+        let other = agui_waiting(false, Some(3), Some(7), true);
+        assert(!other);
     }
 }

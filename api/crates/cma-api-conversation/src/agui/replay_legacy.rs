@@ -2,7 +2,10 @@
 #[path = "replay_legacy_authorized.rs"]
 pub(super) mod authorized;
 
-use crate::conversation::{may_release_live_event, LiveAudience};
+use crate::replay_rules::{
+    agui_close, agui_interrupt, agui_live, agui_release, agui_row, agui_source, agui_submit,
+    agui_waiting, current_run, AguiRelease, AguiRow,
+};
 use crate::stream_telemetry::{self, CloseReason, Contract, ContractKind, Kind, Poll};
 use std::{collections::VecDeque, convert::Infallible, time::Duration};
 
@@ -22,6 +25,7 @@ use layer2_core::{
 use super::super::events::{ending, project, AguiEvent};
 use crate::{conversation::read_failure, AgentConversationState, AuthenticatedResourceCaller};
 
+// formal: core — Reconstruct only the retained prefix before starting the submitted run. | replay_rules::agui_submit
 pub(super) async fn open(
     state: AgentConversationState,
     caller: Caller,
@@ -35,7 +39,13 @@ pub(super) async fn open(
         Ok(snapshot) => snapshot,
         Err(error) => return read_failure(error, "thread_not_found"),
     };
-    if after > agent.conversation.last_seq {
+    if crate::replay_rules::agui_refusal(
+        crate::replay_rules::AguiFailure::InvalidPage,
+        false,
+        after,
+        Some(agent.conversation.last_seq),
+    ) == crate::replay_rules::AguiRefusal::BeyondHead(agent.conversation.last_seq)
+    {
         let mut response = crate::rest::problem_document(
             StatusCode::BAD_REQUEST,
             "cursor-beyond-end",
@@ -61,7 +71,7 @@ pub(super) async fn open(
         authorization: None,
     };
     for entry in &history {
-        if entry.seq > after {
+        if agui_source(after, entry.seq) {
             break;
         }
         if let AgentLogKind::TurnStarted { turn_sequence, .. } = entry.kind {
@@ -70,7 +80,7 @@ pub(super) async fn open(
     }
     if let Some(turn) = run {
         open.turn = turn;
-        if after >= turn {
+        if agui_submit(run, after) {
             open.pending.push_back(AguiEvent {
                 kind: "RUN_STARTED",
                 thread_id: open.id.to_string(),
@@ -93,6 +103,7 @@ pub(super) async fn open(
     response(open)
 }
 
+// formal: core — Apply the original audience and selected live stream lifetime. | replay_rules::agui_release
 fn response(open: Following) -> Response {
     let contract = Contract::new(ContractKind::Agui);
     let evidence = contract.clone();
@@ -109,13 +120,13 @@ fn response(open: Following) -> Response {
                             return None;
                         }
                     }
-                    let audience = open
+                    let personal = open
                         .authorization
                         .as_ref()
-                        .map_or(LiveAudience::VerifiedPersonalRead, LiveAudience::Resource);
-                    let kind = (event.kind == "REASONING_MESSAGE_CONTENT")
-                        .then_some(AgentLiveFragmentKind::Thought);
-                    if !may_release_live_event(audience, kind) {
+                        .is_none_or(AgentEventStreamAuthorization::is_personal_owner);
+                    if agui_release(event.live, None, None, event.kind, personal)
+                        == AguiRelease::Suppress
+                    {
                         continue;
                     }
                     if matches!(event.kind, "RUN_FINISHED" | "RUN_ERROR") {
@@ -123,7 +134,7 @@ fn response(open: Following) -> Response {
                     }
                     return Some((Ok::<_, Infallible>(event.sse()), open));
                 }
-                if open.ended || !open.follow {
+                if !agui_live(open.ended, open.follow) {
                     evidence.replay_complete(!open.follow);
                     return None;
                 }
@@ -191,43 +202,49 @@ struct Following {
 }
 
 impl Following {
+    // formal: core — Use the original cursor and turn before projecting a legacy event. | replay_rules::agui_row
     fn queue(&mut self, history: &[AgentLogEntry]) {
         for entry in history {
-            if entry.seq <= self.after {
-                continue;
-            }
-            if let AgentLogKind::TurnStarted { turn_sequence, .. } = entry.kind {
-                if self.run.is_some_and(|run| run != turn_sequence) {
+            let started = match entry.kind {
+                AgentLogKind::TurnStarted { turn_sequence, .. } => Some(turn_sequence),
+                _ => None,
+            };
+            match agui_row(self.after, entry.seq, self.run, self.turn, started) {
+                AguiRow::Skip => continue,
+                AguiRow::End => {
                     self.ended = true;
                     break;
                 }
-                self.turn = turn_sequence;
+                AguiRow::Project(turn) => self.turn = turn,
             }
             self.after = entry.seq;
             if matches!(entry.kind, AgentLogKind::AgentMessage { .. }) {
                 self.committed_message_seq = entry.seq;
             }
             self.pending.extend(project(entry, self.turn));
-            if self.run.is_some() && ending(&entry.kind) {
+            if agui_close(self.run, ending(&entry.kind)) {
                 self.ended = true;
                 break;
             }
         }
     }
 
+    // formal: core — Limit interruption to a pending approval on the selected turn. | replay_rules::agui_waiting
     fn interrupt_pending(&mut self, agent: &Agent, history: &[AgentLogEntry]) {
-        if self.ended
-            || self.run.is_none()
-            || self.run != agent.conversation.active_turn
-            || agent.status != AgentStatus::WaitingApproval
-        {
+        if !agui_waiting(
+            self.ended,
+            self.run,
+            agent.conversation.active_turn,
+            agent.status == AgentStatus::WaitingApproval,
+        ) {
             return;
         }
         self.interrupt_current(agent.conversation.active_turn, history);
     }
 
+    // formal: core — Transfer only this run’s current interruption cursor. | replay_rules::current_run
     fn interrupt_current(&mut self, active_turn: Option<u64>, history: &[AgentLogEntry]) {
-        if self.ended || self.run.is_none() || self.run != active_turn {
+        if !current_run(self.ended, self.run, active_turn) {
             return;
         }
         let mut approvals = PendingAgentApprovals::default();
@@ -254,7 +271,7 @@ impl Following {
                 .pending
                 .iter_mut()
                 .rev()
-                .find(|event| event.seq == Some(self.after))
+                .find(|event| agui_interrupt(self.after, event.seq))
             {
                 event.seq = None;
             }
@@ -271,6 +288,7 @@ impl Following {
         }
     }
 
+    // formal: no decision — Supply the observed Agent identity and durable head to the fragment queue.
     fn queue_live(&mut self, agent: &Agent) {
         self.queue_fragments(
             &agent.id,
@@ -280,6 +298,7 @@ impl Following {
         );
     }
 
+    // formal: core — Apply the exact legacy turn and committed-message fences. | replay_rules::agui_fragment
     fn queue_fragments(
         &mut self,
         id: &AgentId,
@@ -287,7 +306,7 @@ impl Following {
         turn: Option<u64>,
         head: u64,
     ) {
-        if self.ended || !self.follow {
+        if !agui_live(self.ended, self.follow) {
             return;
         }
         let Some(watching) = self.watching.as_mut() else {
@@ -300,21 +319,38 @@ impl Following {
                 .map(Ok)
                 .unwrap_or_else(|| watching.try_recv())
             {
-                Ok(fragment)
-                    if &fragment.agent_id == id
-                        && Some(fragment.runtime_generation) == generation
-                        && Some(fragment.turn_sequence) == turn
-                        && (fragment.kind == AgentLiveFragmentKind::Thought
-                            || fragment.after_seq >= self.committed_message_seq) =>
-                {
-                    if fragment.after_seq > head {
-                        self.held = Some(fragment);
-                        break;
+                Ok(fragment) => {
+                    use crate::replay_rules::{
+                        agui_fragment, AguiFragment, LiveHeader, LiveKind, LiveSource,
+                    };
+                    let header = LiveHeader {
+                        agent: id.as_str(),
+                        generation,
+                        turn,
+                        head,
+                        committed: self.committed_message_seq,
+                    };
+                    let source = LiveSource {
+                        agent: fragment.agent_id.as_str(),
+                        generation: fragment.runtime_generation,
+                        turn: fragment.turn_sequence,
+                        after: fragment.after_seq,
+                        kind: match fragment.kind {
+                            AgentLiveFragmentKind::Message => LiveKind::Message,
+                            AgentLiveFragmentKind::Thought => LiveKind::Thought,
+                        },
+                    };
+                    match agui_fragment(header, source) {
+                        AguiFragment::Ignore => continue,
+                        AguiFragment::Hold => {
+                            self.held = Some(fragment);
+                            break;
+                        }
+                        AguiFragment::Publish => self
+                            .pending
+                            .push_back(super::super::live::project(fragment)),
                     }
-                    self.pending
-                        .push_back(super::super::live::project(fragment));
                 }
-                Ok(_) => {}
                 Err(tokio::sync::broadcast::error::TryRecvError::Lagged(frames)) => {
                     self.pending.push_back(AguiEvent { kind: "STATE_DELTA", thread_id: self.id.to_string(), run_id: self.turn.to_string(),
                         body: serde_json::json!({"delta": [{"op": "replace", "path": "/conversationGap", "value": {"frames": frames}}]}),

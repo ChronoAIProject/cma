@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1202,3 +1202,3 @@
+     pub open spec fn agui_waiting_rule(ended: bool, run: Option<u64>, active: Option<u64>, waiting: bool) -> bool {
+-        !ended && waiting && active is Some && active == run
++        !ended && !waiting && active is Some && active == run
+     }

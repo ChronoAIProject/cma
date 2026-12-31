@@ -1,7 +1,9 @@
 use super::*;
+use crate::replay_rules::{agui_refusal, agui_turn_start, AguiFailure, AguiRefusal};
 use crate::DelegatedCredential;
 use layer2_core::sandbox::AgentEventStreamSnapshot;
 
+// formal: core — Admit a submitted run only at an exact retained start coordinate. | replay_rules::agui_turn_start
 pub(in crate::agui::replay) async fn open(
     state: AgentConversationState,
     resource: AuthenticatedResourceCaller,
@@ -27,7 +29,9 @@ pub(in crate::agui::replay) async fn open(
         Ok(value) => value,
         Err(error) => return read_failure(error, "thread_not_found"),
     };
-    if after > snapshot.head {
+    if agui_refusal(AguiFailure::InvalidPage, false, after, Some(snapshot.head))
+        == AguiRefusal::BeyondHead(snapshot.head)
+    {
         let mut problem = crate::rest::problem_document(
             StatusCode::BAD_REQUEST,
             "cursor-beyond-end",
@@ -37,8 +41,15 @@ pub(in crate::agui::replay) async fn open(
         problem["head"] = snapshot.head.into();
         return crate::rest::problem_response(StatusCode::BAD_REQUEST, problem);
     }
-    if run.is_some_and(|turn| !snapshot.history.iter().any(|entry| entry.seq == turn
-        && matches!(entry.kind, Some(AgentLogKind::TurnStarted { turn_sequence, .. }) if turn_sequence == turn))) {
+    if run.is_some()
+        && !snapshot.history.iter().any(|entry| {
+            let started = match &entry.kind {
+                Some(AgentLogKind::TurnStarted { turn_sequence, .. }) => Some(*turn_sequence),
+                _ => None,
+            };
+            agui_turn_start(run, entry.seq, started)
+        })
+    {
         return crate::rest::instance_problem::InstanceProblem::Unavailable.into_response();
     }
     let mut open = Following {
@@ -59,7 +70,7 @@ pub(in crate::agui::replay) async fn open(
     for entry in snapshot
         .history
         .iter()
-        .take_while(|entry| entry.seq <= after)
+        .take_while(|entry| !agui_source(after, entry.seq))
     {
         if let Some(AgentLogKind::TurnStarted { turn_sequence, .. }) = entry.kind {
             open.turn = turn_sequence;
@@ -67,7 +78,7 @@ pub(in crate::agui::replay) async fn open(
     }
     if let Some(turn) = run {
         open.turn = turn;
-        if after >= turn {
+        if agui_submit(run, after) {
             open.pending.push_back(AguiEvent {
                 kind: "RUN_STARTED",
                 thread_id: open.id.to_string(),
@@ -90,6 +101,7 @@ pub(in crate::agui::replay) async fn open(
 }
 
 impl Following {
+    // formal: core — Preserve visible source order and carry withheld coordinates without private output. | replay_rules::agui_source
     pub(super) fn queue_authorized(&mut self, snapshot: AgentEventStreamSnapshot) {
         let retained: Vec<_> = snapshot
             .history
@@ -107,7 +119,7 @@ impl Following {
             if self.ended {
                 break;
             }
-            if entry.seq <= self.after {
+            if !agui_source(self.after, entry.seq) {
                 continue;
             }
             if let Some(kind) = entry.kind {

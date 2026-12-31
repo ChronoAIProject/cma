@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1102,3 +1102,3 @@
+     pub open spec fn agui_incarnation_rule(previous: Option<&str>, actual: &str) -> bool {
+-        previous is Some && previous->Some_0@ == actual@
++        previous is Some && previous->Some_0@ != actual@
+     }

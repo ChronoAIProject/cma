@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1138,3 +1138,3 @@
+             AguiResume::InvalidPage => known && resume && past_end,
+-            AguiResume::Terminal => known && resume && at_end,
++            AguiResume::Terminal => known && resume && !at_end,
+             AguiResume::Pending => known && resume && can_continue && waiting,

@@ -1082,4 +1082,124 @@ verus! {
             Some(current) => (started is None || run is None || run == started) && current == started.unwrap_or(turn),
         }
     }
+
+    pub open spec fn agui_refresh_rule(
+        previous: Option<StreamHead>, current: StreamHead, after: u64, result: AguiRefresh,
+    ) -> bool {
+        let lost = previous is Some && (previous->Some_0.created@ != current.created@ || current.head < previous->Some_0.head);
+        let same = previous is Some && stream_head_rule(previous->Some_0, current);
+        match result {
+            AguiRefresh::Lost => lost,
+            AguiRefresh::CatchUp => !lost && (!same || after < current.head),
+            AguiRefresh::Current => same && current.head <= after,
+        }
+    }
+
+    pub open spec fn agui_page_scope_rule(follow: bool, observing: bool) -> bool {
+        !(follow || observing)
+    }
+
+    pub open spec fn agui_incarnation_rule(previous: Option<&str>, actual: &str) -> bool {
+        previous is Some && previous->Some_0@ == actual@
+    }
+
+    pub open spec fn agui_initial_read_rule(
+        after: u64, run: Option<u64>, head: u64, follow: bool, result: AguiInitialRead,
+    ) -> bool {
+        let valid = run is None || 0 < run->Some_0 <= head;
+        match result {
+            AguiInitialRead::BeyondHead => after > head,
+            AguiInitialRead::MissingRun => after <= head && !valid,
+            AguiInitialRead::Seek { prefix, through } => {
+                &&& after <= head && valid
+                &&& after <= prefix <= head
+                &&& run is None || run->Some_0 as int - 1 <= prefix
+                &&& prefix == after || (run is Some && prefix == run->Some_0 as int - 1)
+                &&& if follow { through is None } else { through == Some(head) }
+            },
+        }
+    }
+
+    pub open spec fn agui_turn_start_rule(run: Option<u64>, sequence: u64, started: Option<u64>) -> bool {
+        run is Some && started == run && run->Some_0 == sequence
+    }
+
+    pub open spec fn agui_resume_turn_rule(
+        turn: u64, after: u64, found: bool, resume: bool, terminal: Option<u64>,
+        head: Option<u64>, active: Option<u64>, approvals: usize, result: AguiResume,
+    ) -> bool {
+        let known = after < turn || found;
+        let at_end = terminal == Some(after);
+        let past_end = terminal is Some && after > terminal->Some_0;
+        let can_continue = !past_end && !at_end;
+        let waiting = head == Some(after) && active == Some(turn) && approvals != 0;
+        match result {
+            AguiResume::Unknown => !known,
+            AguiResume::InvalidPage => known && resume && past_end,
+            AguiResume::Terminal => known && resume && at_end,
+            AguiResume::Pending => known && resume && can_continue && waiting,
+            AguiResume::Submitted => known && !resume && turn <= after,
+            AguiResume::Continue => known && if resume { can_continue && !waiting } else { after < turn },
+        }
+    }
+
+    pub open spec fn agui_validation_rule(
+        observation: Option<bool>, grant: Option<bool>, expiry: Option<u128>, follow: bool, result: AguiValidation,
+    ) -> bool {
+        let ended = observation == Some(false);
+        let expired = grant is Some && expiry == Some(0);
+        let fresh = grant is Some && !(follow && observation is None && grant == Some(true));
+        match result {
+            AguiValidation::CustodyEnded => ended,
+            AguiValidation::Expired => !ended && expired,
+            AguiValidation::Fresh => !ended && !expired && fresh,
+            AguiValidation::Cached => !ended && !expired && !fresh,
+        }
+    }
+
+    pub open spec fn agui_cache_rule(force: bool, age: u128, observed: bool) -> bool {
+        !force && age < 1_000_000_000 && observed
+    }
+
+
+    pub open spec fn agui_terminal_rule(
+        run: Option<u64>, turn: u64, found: bool, prior: Option<u64>, record: AguiEnd,
+    ) -> bool {
+        let closes = match record {
+            AguiEnd::Completed(seq) => seq == turn,
+            AguiEnd::Failed(seq) => seq == turn,
+            AguiEnd::Interrupted(seq) => seq == turn,
+            AguiEnd::Stopped => true,
+            AguiEnd::Deleted => true,
+            AguiEnd::Other => false,
+        };
+        closes && found && prior is None && run == Some(turn)
+    }
+
+    pub open spec fn agui_missing_rule(run: Option<u64>, after: u64, cursor: u64, found: bool) -> bool {
+        run is Some && after < run->Some_0 <= cursor && !found
+    }
+
+    pub open spec fn agui_submit_rule(run: Option<u64>, after: u64) -> bool {
+        run is Some && run->Some_0 <= after
+    }
+
+    pub open spec fn agui_release_rule(
+        live: bool, original: Option<StreamHead>, current: Option<StreamHead>,
+        kind: &str, owner: bool, result: AguiRelease,
+    ) -> bool {
+        let same = (original is None && current is None) ||
+            (original is Some && current is Some && stream_head_rule(original->Some_0, current->Some_0));
+        let stale = live && !same;
+        let hidden = !owner && kind@ == "REASONING_MESSAGE_CONTENT"@;
+        match result {
+            AguiRelease::LoseBatch => stale,
+            AguiRelease::Suppress => !stale && hidden,
+            AguiRelease::Deliver => !stale && !hidden,
+        }
+    }
+
+    pub open spec fn agui_waiting_rule(ended: bool, run: Option<u64>, active: Option<u64>, waiting: bool) -> bool {
+        !ended && waiting && active is Some && active == run
+    }
 }

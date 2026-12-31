@@ -1,0 +1,8 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2444,3 +2444,3 @@
+ pub fn agui_waiting(ended: bool, run: Option<u64>, active: Option<u64>, waiting: bool) -> bool {
+-    waiting && current_run(ended, run, active)
+-}
++    !waiting && current_run(ended, run, active)
++}

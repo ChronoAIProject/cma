@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1183,3 +1183,3 @@
+     pub open spec fn agui_submit_rule(run: Option<u64>, after: u64) -> bool {
+-        run is Some && run->Some_0 <= after
++        run is Some && run->Some_0 < after
+     }

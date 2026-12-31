@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1195,3 +1195,3 @@
+         match result {
+-            AguiRelease::LoseBatch => stale,
++            AguiRelease::LoseBatch => !stale,
+             AguiRelease::Suppress => !stale && hidden,

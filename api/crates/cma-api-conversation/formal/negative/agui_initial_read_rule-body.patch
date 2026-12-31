@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2280,3 +2280,3 @@
+ pub fn agui_initial_read(after: u64, run: Option<u64>, head: u64, follow: bool) -> AguiInitialRead {
+-    if after > head {
++    if after >= head {
+         return AguiInitialRead::BeyondHead;

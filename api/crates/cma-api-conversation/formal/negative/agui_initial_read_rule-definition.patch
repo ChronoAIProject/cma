@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1110,3 +1110,3 @@
+         match result {
+-            AguiInitialRead::BeyondHead => after > head,
++            AguiInitialRead::BeyondHead => after < head,
+             AguiInitialRead::MissingRun => after <= head && !valid,

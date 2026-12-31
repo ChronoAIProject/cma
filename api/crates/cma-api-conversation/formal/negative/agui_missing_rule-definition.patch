@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1179,3 +1179,3 @@
+     pub open spec fn agui_missing_rule(run: Option<u64>, after: u64, cursor: u64, found: bool) -> bool {
+-        run is Some && after < run->Some_0 <= cursor && !found
++        run is Some && after < run->Some_0 < cursor && !found
+     }

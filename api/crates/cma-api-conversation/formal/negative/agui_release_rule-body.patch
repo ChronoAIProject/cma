@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2430,3 +2430,3 @@
+         };
+-        if !same {
++        if same {
+             return AguiRelease::LoseBatch;

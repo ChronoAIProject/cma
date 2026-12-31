@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2264,3 +2264,3 @@
+     match previous {
+-        Some(value) => actual == value,
++        Some(value) => actual != value,
+         None => false,

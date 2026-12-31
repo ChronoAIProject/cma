@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2386,3 +2386,3 @@
+     match record {
+-        AguiEnd::Completed(seq) | AguiEnd::Failed(seq) | AguiEnd::Interrupted(seq) => seq == turn,
++        AguiEnd::Completed(seq) | AguiEnd::Failed(seq) | AguiEnd::Interrupted(seq) => seq != turn,
+         AguiEnd::Stopped | AguiEnd::Deleted => true,

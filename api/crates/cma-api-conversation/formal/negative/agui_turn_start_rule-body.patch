@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2294,3 +2294,3 @@
+ pub fn agui_turn_start(run: Option<u64>, sequence: u64, started: Option<u64>) -> bool {
+-    run == Some(sequence) && started == Some(sequence)
++    run == started
+ }

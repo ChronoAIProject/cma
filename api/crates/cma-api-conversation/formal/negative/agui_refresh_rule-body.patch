@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -2245,3 +2245,3 @@
+     };
+-    if previous.created != current.created || current.head < previous.head {
++    if previous.created != current.created || current.head <= previous.head {
+         AguiRefresh::Lost
