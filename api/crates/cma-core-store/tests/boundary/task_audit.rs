@@ -1118,3 +1118,33 @@ async fn every_turn_ending_counts_for_the_dispatched_turn_only() {
         );
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_sample_measures_one_read_after_the_other() {
+    use cma_core_store::task_audit::{measure_evidence_read, rules::EvidenceRead, sample};
+    use tokio::time::sleep;
+
+    let read = |value: u64| {
+        measure_evidence_read(EvidenceRead::LegacyScan, async move {
+            sleep(Duration::from_millis(3)).await;
+            value
+        })
+    };
+    // Outside a sample a read is not measured, so it may contain another one.
+    assert_eq!(
+        measure_evidence_read(EvidenceRead::LegacyScan, read(7)).await,
+        7
+    );
+    let serial = sample(async |_| Ok((read(7).await, read(8).await))).await;
+    assert_eq!(serial, Ok((7, 8)));
+
+    // Inside a sample a second read cannot start before the first one ends.
+    #[cfg(debug_assertions)]
+    {
+        let nested = tokio::spawn(async move {
+            sample(async |_| Ok(measure_evidence_read(EvidenceRead::LegacyScan, read(7)).await))
+                .await
+        });
+        assert!(nested.await.unwrap_err().is_panic());
+    }
+}

@@ -307,8 +307,8 @@ async fn the_indexed_reader_port_forwards_each_read_unchanged() {
         Err(SandboxStoreError::InvalidPage)
     );
 
-    assert!(reader.changes(0, 9).await.unwrap().is_empty());
-    for (from, limit) in [(0, 0), (1, 9)] {
+    assert!(reader.changes(0, 8).await.unwrap().is_empty());
+    for (from, limit) in [(0, 0), (0, 9), (1, 8)] {
         assert_eq!(
             reader.changes(from, limit).await,
             Err(SandboxStoreError::InvalidPage)

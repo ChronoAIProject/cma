@@ -756,19 +756,46 @@ async fn the_journal_port_forwards_each_post_unchanged() {
         let update = updates[at].get_array("updates").unwrap()[0]
             .as_document()
             .unwrap();
-        update.get_document("u").unwrap().clone()
+        update.get("u").unwrap().clone()
     };
     assert_eq!(updates.len(), 3);
     let sent = change(0).to_string();
     assert!(sent.contains("op_create_provider_posts.claim") && sent.contains("claim-a"));
     assert_eq!(
         change(1),
-        doc! {"$set": {"op_create_provider_posts.claim.object": serialize_to_document(&object).unwrap()}}
+        doc! {"$set": {"op_create_provider_posts.claim.object": serialize_to_document(&object).unwrap()}}.into()
     );
     assert_eq!(
         change(2),
-        doc! {"$set": {"op_create_provider_posts.sandbox.refused": true}}
+        doc! {"$set": {"op_create_provider_posts.sandbox.refused": true}}.into()
     );
+
+    // A send that was recorded before is only observed, and only for the same request.
+    let recorded = |stored: &AllocationPost| {
+        let row = doc! {"_id": "sbx-journal", "op_create_provider_posts": {"claim": {
+            "post": serialize_to_document(stored).unwrap(),
+            "object": serialize_to_document(&object).unwrap(),
+        }}};
+        batch("sandboxes", [row])
+    };
+    let unchanged = || doc! {"ok": 1, "n": 0, "nModified": 0};
+    peer.plan([unchanged(), recorded(&claim)]);
+    assert_eq!(
+        journal.begin_post(&claim).await.unwrap(),
+        AllocationSend::Observe(Some(object.clone()))
+    );
+    for change in [
+        |post: &mut AllocationPost| post.request_digest = "digest-other".into(),
+        |post: &mut AllocationPost| post.name = "claim-b".into(),
+        |post: &mut AllocationPost| post.namespace = "other".into(),
+        |post: &mut AllocationPost| post.resource = AllocationResource::Sandbox,
+    ] {
+        let mut other = claim.clone();
+        change(&mut other);
+        peer.plan([unchanged(), recorded(&other)]);
+        assert!(journal.begin_post(&claim).await.is_err());
+    }
+    assert_eq!(peer.commands().len(), 10);
 
     // A closed phase sends nothing. The rollback reads the original POST of its own custody.
     let context = context();
@@ -787,23 +814,15 @@ async fn the_journal_port_forwards_each_post_unchanged() {
         native_claim: None,
     };
     assert!(peer.commands().is_empty());
-    peer.plan([batch(
-        "sandboxes",
-        [
-            doc! {"_id": "sbx-journal", "op_create_provider_posts": {"claim": {
-                "post": serialize_to_document(&claim).unwrap(),
-                "object": serialize_to_document(&object).unwrap(),
-            }}},
-        ],
-    )]);
+    peer.plan([recorded(&claim)]);
     assert_eq!(
         journal
             .fenced_post(&rollback, AllocationResource::Claim)
             .await
             .unwrap(),
         Some(RecordedAllocationPost {
-            post: claim,
-            object: Some(object),
+            post: claim.clone(),
+            object: Some(object.clone()),
             claim_cleanup: None,
             refused: false,
         })
