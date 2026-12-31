@@ -112,6 +112,8 @@ fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError> {
     let status = row.get_str("status").map_err(corrupt)?;
     let mut sandbox = sandbox();
     sandbox.revision = revision as u64;
+    // No key was issued, so none was delivered.
+    sandbox.credential.delivered = false;
     if status != "retired" {
         sandbox.retired_at = None;
         sandbox.lifecycle.home = Some(Box::new(native_home(&sandbox.id)));

@@ -57,11 +57,12 @@ fn entry(agent: &Agent, seq: u64, kind: AgentLogKind) -> AgentLogEntry {
 fn control() -> Control {
     let (mut current, log) = stopping();
     current.conversation.conversation_id = Some("conversation".into());
+    current.conversation.runtime_generation = Some(4);
     current.conversation.active_turn = Some(3);
     current.conversation.last_seq = 4;
     let opened = AgentLogKind::ConversationOpened {
         conversation_id: "conversation".into(),
-        runtime_generation: current.conversation.runtime_generation.unwrap(),
+        runtime_generation: 4,
     };
     let started = AgentLogKind::TurnStarted {
         turn_sequence: 3,
@@ -92,6 +93,11 @@ fn control() -> Control {
         history,
         end,
     }
+}
+
+/// A legacy row without a proof of its log.
+fn unproved() -> Document {
+    doc! {"document_schema_version": DOCUMENT_SCHEMA_VERSION}
 }
 
 /// A peer with the last row of this log that answers one command by itself.
@@ -226,7 +232,7 @@ fn driver(recorded: Recorded, text: &str) {
 async fn an_interrupted_turn_ends_behind_its_proved_log() {
     let control = control();
     let proved = stored(&control.current, &control.history);
-    for (row, scans) in [(proved, 0), (doc! {}, 1)] {
+    for (row, scans) in [(proved, 0), (unproved(), 1)] {
         let peer = peer(&control, None).await;
         let log = scanned(&peer, control.history.clone());
         let (recorded, sent) = publish(&control, &row, &peer, &log).await;
@@ -279,7 +285,7 @@ async fn a_turn_is_not_ended_behind_an_unproved_log() {
     for control in [foreign, other] {
         let peer = peer(&control, None).await;
         let log = scanned(&peer, control.history.clone());
-        let (recorded, sent) = publish(&control, &doc! {}, &peer, &log).await;
+        let (recorded, sent) = publish(&control, &unproved(), &peer, &log).await;
         assert!(matches!(
             recorded,
             Err(PublicationError::LegacyTurnUnsettled)

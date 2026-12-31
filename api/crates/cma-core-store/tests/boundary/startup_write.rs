@@ -266,7 +266,7 @@ fn a_taken_position_fails_the_append() {
         let text = "failed to append Agent startup log";
         assert!(matches!(failed, GuardedWriteError::Invalid(reason) if reason == text));
     }
-    let driver = mongodb::error::Error::custom("no log");
+    let driver = super::store_errors::driver_error("no log");
     let failed = append_failure(TransactionLogError::Driver(driver));
     assert!(
         matches!(failed, GuardedWriteError::Mongo(error) if error.to_string().contains("no log"))

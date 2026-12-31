@@ -7,7 +7,6 @@ use cma_core_store::{
         adoption_witness::{unavailable, State, Witness, FIELD},
         pending_adoption::retirement::{retire_expired, rules::*},
     },
-    work_schema::envelope::query,
     DOCUMENT_SCHEMA_VERSION,
 };
 use cma_kit_mongo::transactions::CommitResolution;
@@ -213,7 +212,7 @@ async fn an_expired_witness_is_retired_in_one_transaction() {
     assert_eq!(updates.len(), 1);
     let update = updates[0].as_document().unwrap();
     let revision = agent.revision as i64;
-    let filter = query(doc! {
+    let filter = doc! {
         "_id": agent.id.as_str(), FIELD: witness.document().ok().unwrap(),
         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
         "revision": revision, "record.revision": revision,
@@ -221,7 +220,7 @@ async fn an_expired_witness_is_retired_in_one_transaction() {
         "work_lease_fence": 5_i64, "work_lease_holder": "work holder",
         "work_lease_expires_at": "1970-01-01T00:00:02Z",
         "$expr": {"$not": [witness.lease_server_expression()]},
-    });
+    };
     assert_eq!(update.get_document("q").unwrap(), &filter);
     let mut closed = witness.clone();
     closed.state = State::Retired;

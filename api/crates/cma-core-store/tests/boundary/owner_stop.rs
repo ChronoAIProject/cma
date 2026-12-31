@@ -403,6 +403,7 @@ async fn a_stop_ends_its_agent_its_log_and_its_worktree_together() {
         let mut fixture = fixture(reason.clone());
         if !conversation {
             fixture.agent.conversation.conversation_id = None;
+            fixture.agent.conversation.runtime_generation = None;
             fixture.history[1] = stopping().1[1].clone();
         }
         assert_eq!(
@@ -689,7 +690,7 @@ async fn an_unknown_commit_is_applied_only_with_its_stopped_agent() {
     };
     let unknown = |time: Option<u32>| Completion::Unknown {
         write: write(),
-        error: Error::custom("no answer"),
+        error: super::store_errors::driver_error("no answer"),
         operation_time: time.map(|time| Timestamp { time, increment: 1 }),
     };
     let mut row = agent_document(&agent).unwrap();
@@ -895,9 +896,7 @@ fn a_number_beyond_the_stored_one_is_named() {
         assert_eq!(stop_overflow_field(overflow), field);
     }
     let Fixture {
-        mut agent,
-        mut lease,
-        ..
+        mut agent, lease, ..
     } = fixture(AgentStopReason::Owner);
     let predicate = settlement_predicate(&agent, &lease).unwrap();
     for (field, value) in [
@@ -915,12 +914,15 @@ fn a_number_beyond_the_stored_one_is_named() {
         detail
     };
     let full = i64::MAX as u64 + 1;
-    lease.op_fence = full;
+    // No handover makes this fence. Only a stored lease can name it.
+    let mut stored = serde_json::to_value(&lease).unwrap();
+    stored["admitted_fence"] = full.into();
+    let admitted: ActiveOpLease = serde_json::from_value(stored).unwrap();
+    assert_eq!((admitted.originating_fence(), admitted.op_fence), (full, 3));
     assert_eq!(
-        named(&agent, &lease),
+        named(&agent, &admitted),
         "originating Stop fence exceeds the BSON integer range"
     );
-    lease.op_fence = 3;
     agent.revision = full;
     assert_eq!(
         named(&agent, &lease),

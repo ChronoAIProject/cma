@@ -1,8 +1,7 @@
 //! The authority of an accepted capacity recovery comes only from its recorded result.
 use super::adoption_store::PeerLog;
-use super::agent_log_legacy_proof::agent_at;
 use super::mongo_peer::{found, Peer};
-use super::recovery_authority::{granted, rows, Answer, Collections, ORDER};
+use super::recovery_authority::{granted, rows, stored_agent, Answer, Collections, ORDER};
 use cma_core_store::{
     agent_capacity_recovery::{
         accepted_authority::{rules::*, *},
@@ -50,7 +49,7 @@ fn only_a_recorded_result_is_handed_on() {
 }
 
 fn request() -> RecoveryRequest {
-    let agent = agent_at(1);
+    let agent = stored_agent();
     RecoveryRequest {
         agent_id: agent.id,
         creation_key: agent.creation_key,
@@ -95,7 +94,7 @@ fn only_the_original_person_and_creation_are_accepted() {
             policy.owner = ResourceOwner::Organization { subject };
             snapshot.shares.clear();
             let target = ResourceTarget::Agent {
-                agent_id: agent_at(1).id,
+                agent_id: stored_agent().id,
             };
             assert!(snapshot.scope(&target).is_ok(), "the scope itself is valid");
         }),

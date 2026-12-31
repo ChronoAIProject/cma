@@ -585,7 +585,7 @@ async fn an_unknown_commit_is_read_at_its_own_time() {
             (&operation, &agent),
             &[RecordedRestart::Legacy(vec![log[0].clone()])],
             at,
-            Error::custom("lost reply"),
+            super::store_errors::driver_error("lost reply"),
         )
         .await;
         let sent = peer.sent();

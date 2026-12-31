@@ -290,7 +290,7 @@ fn a_publication_keeps_its_work_lease() {
     }
 }
 
-/// A Stop of an Agent with one entry, and the size of its log.
+/// A Stop of an Agent with two entries, and the size of its log.
 struct Stop {
     current: Agent,
     mutation: AgentWorkMutation,
@@ -304,8 +304,8 @@ struct Stop {
 fn stop() -> Stop {
     let (mut current, mut mutation) = stopped();
     let held = lease(&mut current);
-    current.conversation.last_seq = 1;
-    mutation.agent.conversation.last_seq = 2;
+    current.conversation.last_seq = 2;
+    mutation.agent.conversation.last_seq = 3;
     mutation.fence = held.fence;
     Stop {
         current,
@@ -335,18 +335,27 @@ async fn append(stop: Stop) -> (Result<(), ApplyError>, Vec<Document>) {
         found(command, vec![stored.clone()])
     })
     .await;
-    let entries = vec![AgentLogEntry {
-        agent_id: current.id.clone(),
-        seq: 1,
-        appended_at: current.created_at.clone(),
-        kind: AgentLogKind::Created {
+    let kinds = [
+        AgentLogKind::Created {
             workspace_id: current.workspace_id.clone(),
             worktree_id: current.creation_worktree_id().clone(),
         },
-    }];
+        AgentLogKind::ConversationOpened {
+            conversation_id: "conversation".into(),
+            runtime_generation: 4,
+        },
+    ];
+    let entry = |(seq, kind)| AgentLogEntry {
+        agent_id: current.id.clone(),
+        seq,
+        appended_at: current.created_at.clone(),
+        kind,
+    };
+    let entries: Vec<_> = (1..).zip(kinds).map(entry).collect();
     let checkpoint = AgentLogCheckpoint::from_entries(&current, &entries).unwrap();
+    assert!(checkpoint.valid, "the log belongs to its Agent");
     let log = HistoryLog::new(&peer, Ok(entries)).summarized(LogSummary {
-        entry_count: 1,
+        entry_count: 2,
         encoded_bytes: bytes,
         head_hash: [7; 32],
         semantic: proved.then_some(checkpoint),
@@ -403,7 +412,7 @@ async fn an_agent_is_written_before_its_log() {
                 "work_lease_holder": "worker", "work_lease_fence": 1_i64,
                 "work_lease_expires_at": EXPIRES, "work_next_fence": 9_i64,
                 "$expr": work_lease_lives(),
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION, "last_seq": 1_i64,
+                "document_schema_version": DOCUMENT_SCHEMA_VERSION, "last_seq": 2_i64,
                 "channel_reuse_cleanup_execution": {"$exists": false},
                 "channel_history_seal": {"$exists": false},
             }
@@ -412,13 +421,13 @@ async fn an_agent_is_written_before_its_log() {
         let mut fields = change.get_document("$set").unwrap().clone();
         let proof = fields.remove(INTEGRITY_FIELD).unwrap();
         let proof = proof.as_document().unwrap();
-        assert_eq!(proof.get_i64("head_seq").unwrap(), 2);
-        assert_eq!(fields.remove("last_seq"), Some(Bson::Int64(2)));
+        assert_eq!(proof.get_i64("head_seq").unwrap(), 3);
+        assert_eq!(fields.remove("last_seq"), Some(Bson::Int64(3)));
         let next = agent_replacement_fields(&mutation.agent).unwrap();
         assert_eq!(fields, next);
         let entry = AgentLogEntry {
             agent_id: current.id.clone(),
-            seq: 2,
+            seq: 3,
             appended_at: mutation.appended_at.clone(),
             kind: mutation.agent_logs[0].clone(),
         };

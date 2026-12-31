@@ -122,9 +122,16 @@ fn only_an_operator_keeps_the_authority() {
     }
 }
 
+/// An Agent whose log holds one entry, with the conversation of its runtime.
+pub(super) fn stored_agent() -> Agent {
+    let mut agent = agent_at(1);
+    agent.conversation.conversation_id = Some("conversation".into());
+    agent
+}
+
 /// The rows of the application carry only what these tests change.
 fn read_agent(row: &Document) -> Result<Agent, SandboxStoreError> {
-    let mut agent = agent_at(1);
+    let mut agent = stored_agent();
     agent.revision = revision(row).ok_or(SandboxStoreError::Conflict)?;
     if row.get_str("status").ok() == Some("failed") {
         agent.status = AgentStatus::Failed;
@@ -188,7 +195,7 @@ fn share(sandbox: &SandboxId, id: &str, revision: u64) -> ResourceShare {
 
 /// What the original decision saw: a policy at revision 6 and two shares.
 pub(super) fn granted() -> ResourceAccessSnapshot {
-    let agent = agent_at(1);
+    let agent = stored_agent();
     let worktree = worktree(&agent);
     let sandbox = sandbox();
     let shares = vec![share(&sandbox.id, "one", 2), share(&sandbox.id, "two", 3)];
@@ -237,7 +244,7 @@ impl ResourceAccessStore for Answer {
         &self,
         target: &ResourceTarget,
     ) -> Result<ResourceAccessSnapshot, ResourceAccessStoreError> {
-        let agent_id = agent_at(1).id;
+        let agent_id = stored_agent().id;
         assert_eq!(target, &ResourceTarget::Agent { agent_id });
         self.asked.fetch_add(1, Ordering::SeqCst);
         self.snapshot.clone()
@@ -297,7 +304,7 @@ pub(super) async fn authorized(snapshot: ResourceAccessSnapshot) -> AuthorizedRe
     let access = ResourceAccessService::new(Arc::new(store), Arc::new(NoOrganizations));
     let caller = Caller::new(owner, Authorization::new([Capability::UseOwnSandboxes]));
     let target = ResourceTarget::Agent {
-        agent_id: agent_at(1).id,
+        agent_id: stored_agent().id,
     };
     let decision = access
         .authorize_personal(&caller, &target, ResourceCapability::OperateAgent)
@@ -319,7 +326,7 @@ async fn an_authorized_caller_keeps_its_own_decision() {
 pub(super) type Row = (&'static str, String, Document);
 
 pub(super) fn rows() -> Vec<Row> {
-    let agent = agent_at(1);
+    let agent = stored_agent();
     let row = |revision: u64| doc! {"revision": revision as i64};
     let shared = |id: &str, revision: i64| doc! {"_id": id, "revision": revision};
     vec![
@@ -407,7 +414,7 @@ async fn captured(
     let answer = capture(
         &collections.records(),
         &decision,
-        &agent_at(1).id,
+        &stored_agent().id,
         &mut scope,
     )
     .await;
@@ -447,10 +454,10 @@ async fn a_captured_access_must_be_unchanged() {
     let context = authority
         .context()
         .unwrap_or_else(|_| panic!("a whole lineage"));
-    assert_eq!(context.agent, &agent_at(1));
+    assert_eq!(context.agent, &stored_agent());
     assert_eq!(context.sandbox, &sandbox());
     assert_eq!(context.workspace, &workspace());
-    assert_eq!(context.worktree, &worktree(&agent_at(1)));
+    assert_eq!(context.worktree, &worktree(&stored_agent()));
 }
 
 #[tokio::test]
@@ -521,7 +528,7 @@ async fn too_many_shares_are_refused_before_a_share_is_read() {
 
 #[tokio::test]
 async fn every_parent_is_fenced_at_its_revision() {
-    let agent = agent_at(1);
+    let agent = stored_agent();
     let parents = [
         ("sandboxes", agent.sandbox_id.0.clone(), sandbox().revision),
         (

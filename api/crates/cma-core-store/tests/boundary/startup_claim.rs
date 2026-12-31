@@ -21,7 +21,7 @@ use layer2_core::{
     sandbox::{
         lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
         store::{AgentStartupClaim, SandboxStoreError},
-        WorktreeStatus,
+        AgentOrigin, WorktreeStatus,
     },
     sandbox_shard_id, AgentId,
 };
@@ -470,7 +470,16 @@ async fn a_retry_claims_only_an_untouched_startup() {
     }
     let mut waited = unclaimed();
     waited.worktree.base_commit = String::new();
-    for (row, is_claimed) in [(waited, true), (unclaimed(), false)] {
+    waited.agent.origin = AgentOrigin::Lifecycle {
+        operation_id: "creation".into(),
+    };
+    waited.agent.ready_at = None;
+    assert!(waited.agent.has_no_runtime_effects());
+    let mut based = waited.clone();
+    based.worktree.base_commit = "base".into();
+    let mut opened = waited.clone();
+    opened.agent.ready_at = Some(DUE.into());
+    for (row, is_claimed) in [(waited, true), (based, false), (opened, false)] {
         let peer = server(stored(&row), rows(&row), false, 9).await;
         let retry = Attempt {
             retry: Some(5),

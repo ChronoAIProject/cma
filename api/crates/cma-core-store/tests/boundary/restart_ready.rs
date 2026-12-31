@@ -56,10 +56,7 @@ use layer3_adapter::{
     },
     AgentOpenRequest, AgentSlot, ConversationId, RuntimeOptions,
 };
-use mongodb::{
-    bson::{doc, serialize_to_bson, Bson, Document, Timestamp},
-    error::Error,
-};
+use mongodb::bson::{doc, serialize_to_bson, Bson, Document, Timestamp};
 use serde::Serialize;
 
 const AT: &str = "2026-12-31T00:01:00Z";
@@ -256,8 +253,8 @@ impl Fixture {
         .admitted()
     }
 
-    /// The row of the Agent with its Restart, its pinned dispatch and the proof of its log.
-    fn row(&self) -> Document {
+    /// The log of the Agent: its creation and its first conversation.
+    fn history(&self) -> [AgentLogEntry; 2] {
         let (_, log) = stopping();
         let opened = AgentLogEntry {
             kind: AgentLogKind::ConversationOpened {
@@ -266,8 +263,13 @@ impl Fixture {
             },
             ..log[1].clone()
         };
+        [log[0].clone(), opened]
+    }
+
+    /// The row of the Agent with its Restart, its pinned dispatch and the proof of its log.
+    fn row(&self) -> Document {
         let mut row = agent_document(&self.agent).unwrap();
-        row.extend(stored(&self.agent, &[log[0].clone(), opened]));
+        row.extend(stored(&self.agent, &self.history()));
         row.extend(restart_row(&self.lease, &self.accepted));
         row.insert(
             PINNED_RESTART_DISPATCH,
@@ -375,7 +377,8 @@ async fn settle_at(
     lineage: [Document; 4],
     own: Own,
 ) -> (Settled, Vec<Document>) {
-    let peer = lineage_peer(lineage, doc! {}, own).await;
+    let tail = log_document(&fixture.history()[1]).unwrap();
+    let peer = lineage_peer(lineage, tail, own).await;
     let (log, core) = (HistoryLog::new(&peer, Ok(vec![])), peer.store());
     let mut session = peer.client.start_session().await.unwrap();
     let scope = TransactionScope::start(&mut session).await.unwrap();
@@ -750,7 +753,7 @@ async fn an_unknown_publication_is_applied_only_with_its_agent_and_its_log() {
     };
     let unknown = |operation_time| Completion::Unknown {
         write: write(),
-        error: Error::custom("no answer"),
+        error: super::store_errors::driver_error("no answer"),
         operation_time,
     };
     let mut moved = entries.clone();
@@ -1047,7 +1050,9 @@ fn each_lineage_error_keeps_its_category() {
         ApplyError::Domain(SandboxStoreError::Corrupt(detail)) => assert_eq!(detail, "receipt"),
         _ => panic!("the damaged receipt is lost"),
     }
-    match lineage_refusal(LineageError::Driver(Error::custom("no answer"))) {
+    match lineage_refusal(LineageError::Driver(super::store_errors::driver_error(
+        "no answer",
+    ))) {
         ApplyError::Driver(error) => assert!(error.to_string().contains("no answer")),
         _ => panic!("the driver error is lost"),
     }

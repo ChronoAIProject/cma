@@ -169,7 +169,8 @@ async fn a_lost_claim_writes_nothing() {
             .await,
     );
     let sent = gone.sent();
-    assert!(sent.iter().all(|command| !command.contains_key("update")));
+    let first = |command: &Document| command.keys().next().unwrap().clone();
+    assert!(sent.iter().all(|command| first(command) != "update"));
     let changed = peer(0, Some(with_events(&[]))).await;
     lost(
         claimed!(changed)

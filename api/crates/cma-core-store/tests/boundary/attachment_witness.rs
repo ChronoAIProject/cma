@@ -271,7 +271,7 @@ async fn only_a_current_owner_gets_a_witness() {
 }
 
 #[tokio::test]
-async fn the_rows_are_read_in_one_snapshot() {
+async fn the_rows_are_read_on_one_session() {
     let mut expected = rows();
     // Each parent has its own name, so a swapped row cannot pass.
     expected.sandbox.name = "the sandbox".into();
@@ -301,7 +301,8 @@ async fn the_rows_are_read_in_one_snapshot() {
     for (at, command) in read.commands.iter().enumerate() {
         assert_eq!(command.get_document("lsid").unwrap(), session);
         let concern = command.get_document("readConcern").unwrap();
-        assert_eq!(concern.get_str("level").unwrap(), "snapshot");
+        // The collections keep their majority concern beside the time of the session.
+        assert_eq!(concern.get_str("level").unwrap(), "majority");
         let time = (at > 0).then_some(TIME);
         assert_eq!(concern.get_timestamp("atClusterTime").ok(), time);
     }

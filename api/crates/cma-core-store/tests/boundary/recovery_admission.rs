@@ -1,8 +1,7 @@
 //! The admission of new capacity recovery work.
 use super::adoption_store::PeerLog;
-use super::agent_log_legacy_proof::agent_at;
 use super::mongo_peer::{found, Peer};
-use super::recovery_authority::{authorized, granted, rows, Collections, ORDER};
+use super::recovery_authority::{authorized, granted, rows, stored_agent, Collections, ORDER};
 use super::recovery_carrier_fixture::work;
 use cma_core_store::{
     agent_capacity_recovery::{
@@ -75,7 +74,7 @@ fn a_publication_is_named_by_the_original_request() {
 }
 
 fn request() -> RecoveryRequest {
-    let agent = agent_at(1);
+    let agent = stored_agent();
     RecoveryRequest {
         agent_id: agent.id,
         creation_key: agent.creation_key,
@@ -91,7 +90,7 @@ fn admission() -> Admission {
     Admission {
         id: "admission".into(),
         format_version: 1,
-        agent_id: agent_at(1).id.0,
+        agent_id: stored_agent().id.0,
         incarnation: "incarnation".into(),
         owner: "owner".into(),
         publication_key: operation.key,

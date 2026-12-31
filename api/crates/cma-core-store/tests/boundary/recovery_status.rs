@@ -1,8 +1,7 @@
 //! The status of a capacity recovery for a caller that was authorized before.
 use super::adoption_store::PeerLog;
-use super::agent_log_legacy_proof::agent_at;
 use super::mongo_peer::{found, Peer};
-use super::recovery_authority::{authorized, granted, rows, Collections, ORDER};
+use super::recovery_authority::{authorized, granted, rows, stored_agent, Collections, ORDER};
 use cma_core_store::{
     agent_capacity_recovery::{
         authority::RecoveryStore,
@@ -27,7 +26,7 @@ use mongodb::bson::doc;
 const NOW: &str = "2026-11-11T00:00:00Z";
 
 fn request() -> RecoveryRequest {
-    let agent = agent_at(1);
+    let agent = stored_agent();
     RecoveryRequest {
         agent_id: agent.id,
         creation_key: agent.creation_key,
@@ -70,7 +69,7 @@ async fn status(
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     peer.sent();
     let input = StatusRequest {
-        agent: &agent_at(1).id,
+        agent: &stored_agent().id,
         request,
         now: NOW,
         observe_cohort,
@@ -97,7 +96,7 @@ async fn a_status_without_a_recorded_result_shows_no_phase() {
     for (request, further) in [(None, vec![]), (Some(request()), vec![COLLECTION])] {
         let (answer, reads) = status(request.as_ref(), false, true).await;
         let status = answer.unwrap();
-        assert_eq!(status.agent_id, agent_at(1).id);
+        assert_eq!(status.agent_id, stored_agent().id);
         assert_eq!(status.disposition, disposition);
         assert_eq!((status.phase, status.attempts), (None, 0));
         assert_eq!((status.retry_at, status.operation_key), (None, None));

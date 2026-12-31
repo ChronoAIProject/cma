@@ -1,5 +1,8 @@
 //! Every refusal of a store, as the caller of an Agent control gets it.
-use super::{control_parents::every_control_error, store_errors::every_store_error};
+use super::{
+    control_parents::every_control_error,
+    store_errors::{driver_error, every_store_error},
+};
 use cma_core_store::agent_control_errors::{
     history_error, store_error, unavailable, unknown_control,
 };
@@ -20,7 +23,7 @@ fn every_store_error_has_its_control_error() {
 
 #[test]
 fn a_driver_error_and_an_unknown_commit_keep_their_text() {
-    let error = mongodb::error::Error::custom("no answer");
+    let error = driver_error("no answer");
     let text = error.to_string();
     assert!(text.contains("no answer"));
     assert_eq!(

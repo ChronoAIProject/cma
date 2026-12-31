@@ -305,7 +305,7 @@ fn a_damaged_log_is_reported() {
     let text = damaged.to_string();
     let refused = log_failure(TransactionLogError::Domain(damaged));
     assert!(matches!(refused, GuardedWriteError::Invalid(reason) if reason == text));
-    let failed = TransactionLogError::Driver(mongodb::error::Error::custom("no log"));
+    let failed = TransactionLogError::Driver(super::store_errors::driver_error("no log"));
     let failed = log_failure(failed);
     assert!(
         matches!(failed, GuardedWriteError::Mongo(error) if error.to_string().contains("no log"))
