@@ -1,6 +1,10 @@
 //! Keep the legacy path explicit while segmented consumers require S1 proof.
-use cma_core_store::agent_capacity_recovery::checkpoint_source::{
-    recovery_checkpoint_required, recovery_checkpoint_turn_precedes,
+use cma_core_store::{
+    agent_access_requests::worker_rules::exactly_one_match,
+    agent_capacity_recovery::{
+        agent_fence::recovery_agent_fence_filter,
+        checkpoint_source::{recovery_checkpoint_required, recovery_checkpoint_turn_precedes},
+    },
 };
 use layer2_core::sandbox::{
     agent_capacity_recovery::{
@@ -202,28 +206,14 @@ pub(in crate::store) fn envelope_filter(
         return Err(SandboxStoreError::Conflict);
     }
     let number = |value, name| signed(value, name).map_err(SandboxStoreError::Corrupt);
-    let mut filter = doc! {
-        "_id": agent.id.as_str(), "owner": agent.owner.as_str(),
-        "sandbox_id": agent.sandbox_id.as_str(),
-        "revision": number(agent.revision, "recovery Agent revision")?,
-        "last_seq": number(agent.conversation.last_seq, "recovery Agent head")?,
-    };
-    for key in [
-        "document_schema_version",
-        "agent_log_format",
-        "agent_log_incarnation",
-        "agent_log_head_revision",
-    ] {
-        match row.get(key) {
-            Some(value) => {
-                filter.insert(key, value.clone());
-            }
-            None => {
-                filter.insert(key, doc! {"$exists": false});
-            }
-        }
-    }
-    Ok(filter)
+    Ok(recovery_agent_fence_filter(
+        agent.id.as_str(),
+        agent.owner.as_str(),
+        agent.sandbox_id.as_str(),
+        number(agent.revision, "recovery Agent revision")?,
+        number(agent.conversation.last_seq, "recovery Agent head")?,
+        row,
+    ))
 }
 
 pub(in crate::store) async fn fence_agent(
@@ -239,7 +229,7 @@ pub(in crate::store) async fn fence_agent(
         .session(session)
         .await
         .map_err(TransactionLogError::Driver)?;
-    if result.matched_count != 1 {
+    if !exactly_one_match(result.matched_count) {
         return Err(SandboxStoreError::Conflict.into());
     }
     Ok(())
