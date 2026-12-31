@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 use layer2_core::agent_ownership::{
     ConfirmedMembership, Member, Membership, MembershipUpdate, PROTOCOL_VERSION,
@@ -37,10 +37,6 @@ fn sample(
 /// Dispatch without a coordinator, for the tests of this program.
 pub(crate) trait DispatchFixture: Sized {
     fn fixture() -> Self;
-
-    /// Dispatch straight from a multi-member router without coordinator
-    /// gating, so a test can publish placements that move buckets.
-    fn fixture_router(local: &str) -> (Arc<ShardRouter>, Self);
 }
 
 impl DispatchFixture for DispatchRouting {
@@ -66,11 +62,6 @@ impl DispatchFixture for DispatchRouting {
             )
             .unwrap();
         dispatch
-    }
-
-    fn fixture_router(local: &str) -> (Arc<ShardRouter>, Self) {
-        let router = Arc::new(ShardRouter::new(local.into()));
-        (router.clone(), Self::from_publisher(router))
     }
 }
 

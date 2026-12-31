@@ -220,7 +220,7 @@ impl ShardRouter {
         })
     }
 
-    // formal: core — Read the published view without a newer sample. | routing::snapshot_publication
+    // formal: core — Read the published view without a newer sample. | ownership::lease_span_is_live
     pub fn snapshot(&self, requested_at: Instant) -> Option<Arc<ShardView>> {
         self.snapshot_for(requested_at, None)
     }
@@ -306,17 +306,11 @@ impl DispatchRouting {
             standalone: true,
             ..ShardRouter::new(local_instance_id)
         });
-        (router.clone(), Self::from_publisher(router))
-    }
-
-    /// Dispatch what the owner of this router publishes. There is no coordinator to
-    /// ask: the owner publishes every confirmation and drains the router itself.
-    // formal: no decision — Dispatch from the router's own published view.
-    pub fn from_publisher(router: Arc<ShardRouter>) -> Self {
-        Self {
+        let dispatch = Self {
             source: DispatchMembership::Standalone,
-            router,
-        }
+            router: router.clone(),
+        };
+        (router, dispatch)
     }
 
     // formal: core — Read through the live membership of the coordinator, or the view that the generation owner published. | ownership::lease_span_is_live
