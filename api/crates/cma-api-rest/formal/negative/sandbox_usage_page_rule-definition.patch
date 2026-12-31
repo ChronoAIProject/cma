@@ -1,0 +1,4 @@
+--- a/src/sandbox_usage_rules_spec.rs
++++ b/src/sandbox_usage_rules_spec.rs
+@@ -13,1 +12,0 @@
+-    &&& (limit.is_none() ==> result.0 == 50)

@@ -73,6 +73,8 @@ mod request_rules;
 #[doc(hidden)]
 pub mod reservation;
 #[doc(hidden)]
+pub mod sandbox_usage_rules;
+#[doc(hidden)]
 pub mod release_rules;
 #[doc(hidden)]
 pub mod revocation_read_rules;

@@ -83,8 +83,12 @@ pub(crate) struct SandboxUsageView {
     totals: UsageTotalsView,
 }
 impl SandboxUsageView {
+    // formal: core — Use the proved observation time for totals and their HTTP projection. | sandbox_usage_rules::sandbox_usage_observation_time
     fn project(value: SandboxUsage, as_of: u64) -> Result<Self, UsageReadError> {
-        let as_of = as_of.max(value.last_observed_at);
+        let as_of = crate::sandbox_usage_rules::sandbox_usage_observation_time(
+            as_of,
+            value.last_observed_at,
+        );
         let totals = value.totals_at(as_of).map_err(|error| {
             UsageReadError::Store(SandboxStoreError::Corrupt(error.to_string()))
         })?;
@@ -172,11 +176,10 @@ pub(crate) struct UsageQuery {
     cursor: Option<String>,
 }
 impl UsageQuery {
+    // formal: core — Forward the proved limiting rule and exact cursor to the page constructor. | sandbox_usage_rules::sandbox_usage_page
     fn page(&self) -> Result<PageRequest, UsageReadError> {
-        Ok(PageRequest::new(
-            crate::page_limit(self.limit, 50),
-            self.cursor.clone(),
-        )?)
+        let (limit, cursor) = crate::sandbox_usage_rules::sandbox_usage_page(self.limit, &self.cursor);
+        Ok(PageRequest::new(limit, cursor.clone())?)
     }
 }
 type Service = State<Arc<SandboxUsageService>>;

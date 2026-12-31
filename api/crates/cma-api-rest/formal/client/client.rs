@@ -17,6 +17,7 @@ mod http_observation_client;
 mod idempotency_guard_client;
 mod image_manager_retirement_client;
 mod openapi_cache_client;
+mod sandbox_usage_client;
 mod trigger_publish_client;
 
 use cma_api_rest::{

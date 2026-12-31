@@ -5592,3 +5592,16 @@ fn delivery_task_identifier_preserves_the_original_text() {
     assert_eq!(delivery_task_identifier(String::new()), None);
     assert_eq!(delivery_task_identifier("x".repeat(81)), None);
 }
+
+#[test]
+fn sandbox_usage_snapshot_preserves_observed_time_and_cursor() {
+    use cma_api_rest::sandbox_usage_rules::{sandbox_usage_observation_time, sandbox_usage_page};
+    assert_eq!(sandbox_usage_observation_time(0, 0), 0);
+    assert_eq!(sandbox_usage_observation_time(1, u64::MAX), u64::MAX);
+    assert_eq!(sandbox_usage_observation_time(u64::MAX, 1), u64::MAX);
+
+    let position = Some("original-cursor");
+    assert_eq!(sandbox_usage_page(None, &position), (50, &position));
+    assert_eq!(sandbox_usage_page(Some(200), &position), (200, &position));
+    assert_eq!(sandbox_usage_page(Some(0), &None::<&str>), (0, &None));
+}
