@@ -860,3 +860,4 @@ mod work_lease_update_client;
 mod sandbox_summary_projection_client;
 mod snapshot_batched_children_client;
 mod snapshot_sandbox_read_client;
+mod work_claim_authority_client;

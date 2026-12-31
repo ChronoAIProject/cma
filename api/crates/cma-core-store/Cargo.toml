@@ -1543,3 +1543,23 @@ items = [
     "snapshot_sandbox_read::rules",
     "snapshot_sandbox_read::rules::snapshot_uses_batch",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Build exact ordinary Workspace and Sandbox work claims for existing store owners."
+items = [
+    "work_claim_authority",
+    "work_claim_authority::CANONICAL_TIME",
+    "work_claim_authority::LEDGER_MAINTENANCE_FIELD",
+    "work_claim_authority::without_ledger_maintenance",
+    "work_claim_authority::eligible",
+    "work_claim_authority::due_unleased",
+    "work_claim_authority::sandbox_claim",
+    "work_claim_authority::workspace_claim",
+    "work_claim_authority::rules",
+    "work_claim_authority::rules::held_work_fence",
+    "work_claim_authority::rules::acquisition_deadline",
+    "work_claim_authority::rules::AcquisitionDeadline",
+    "work_claim_authority::rules::AcquisitionDeadline::Due",
+    "work_claim_authority::rules::AcquisitionDeadline::Future",
+]

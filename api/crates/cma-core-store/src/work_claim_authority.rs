@@ -3,8 +3,14 @@
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{doc, Bson, DateTime, Document};
 
+use crate::work_lease_renewal::rules::renewal_expiry_millis;
+
+pub mod rules;
+use rules::{acquisition_deadline, held_work_fence, AcquisitionDeadline};
+
 pub const LEDGER_MAINTENANCE_FIELD: &str = "ledger_maintenance";
 
+// formal: no decision — Append the original unconditional absence filter.
 pub fn without_ledger_maintenance(mut filter: Document) -> Document {
     // Any persisted hold blocks ordinary work. Only a future authorized
     // maintenance transition can decide when the Sandbox can serve again.
@@ -15,20 +21,20 @@ pub fn without_ledger_maintenance(mut filter: Document) -> Document {
 /// Combine with the original revision/parent fence at the acquisition write.
 /// Caller time may narrow discovery, but cannot steal a live claim or run work
 /// before its persisted due time. The stored canonical string format is intact.
+// formal: core — Constrain eligibility by the submitted signed BSON millis. | Timestamp parser and BSON | Reuse the same signed second scaling and encode the server-time comparison. | renewal_expiry_millis, rules::acquisition_deadline
 pub fn eligible(until: &str) -> Result<Document, SandboxStoreError> {
-    let until = layer2_core::seconds_from_rfc3339(until)
-        .and_then(|seconds| seconds.checked_mul(1000))
-        .and_then(|millis| i64::try_from(millis).ok())
-        .map(DateTime::from_millis)
+    let until = renewal_expiry_millis(layer2_core::seconds_from_rfc3339(until))
         .ok_or(SandboxStoreError::Conflict)?;
     Ok(availability_filter(Some(until)))
 }
 
+// formal: core — Build the ordinary due filter without an acquisition deadline. | MongoDB BSON | Use the due acquisition route and its existing server comparison. | rules::acquisition_deadline
 pub fn due_unleased() -> Document {
     availability_filter(None)
 }
 
-fn availability_filter(until: Option<DateTime>) -> Document {
+// formal: core — Append an exact server cutoff only when supplied. | MongoDB BSON | Preserve the due and unleased predicates and ordered deadline clause. | rules::acquisition_deadline
+fn availability_filter(until: Option<i64>) -> Document {
     let mut conditions = vec![
         due("work_ready_at"),
         doc! {"$or":[
@@ -36,8 +42,8 @@ fn availability_filter(until: Option<DateTime>) -> Document {
             due("work_lease_expires_at"),
         ]},
     ];
-    if let Some(until) = until {
-        conditions.push(doc! {"$gt":[until,"$$NOW"]});
+    if let AcquisitionDeadline::Future(until) = acquisition_deadline(until) {
+        conditions.push(doc! {"$gt":[DateTime::from_millis(until),"$$NOW"]});
     }
     doc! {
         "work_pending":true,
@@ -52,6 +58,7 @@ fn availability_filter(until: Option<DateTime>) -> Document {
 
 pub const CANONICAL_TIME: &str = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$";
 
+// formal: no decision — Render the existing driver conversion and server-time comparison.
 fn due(field: &str) -> Document {
     // Conversion errors become refusal, never BSON type-order authority.
     let date = doc! {"$convert":{"input":format!("${field}"),"to":"date",
@@ -59,6 +66,7 @@ fn due(field: &str) -> Document {
     doc! {"$and":[{"$ne":[date.clone(),Bson::Null]},{"$lte":[date,"$$NOW"]}]}
 }
 
+// formal: core — Bind the Sandbox work and numbered operation filters to the stored aggregate. | BSON status and operation codecs | Keep exact ordinary holder/fence and existing optional operation fields. | held, rules::held_work_fence
 pub fn sandbox_claim(
     claimed: &layer2_core::sandbox::Sandbox,
 ) -> Result<Document, SandboxStoreError> {
@@ -96,6 +104,7 @@ pub fn sandbox_claim(
     Ok(without_ledger_maintenance(doc! {"$and":[filter,operation]}))
 }
 
+// formal: core — Bind Workspace work to the stored owner and Sandbox. | BSON status codec | Use the exact held-work rule and add the original mirrored parent identity. | held, rules::held_work_fence
 pub fn workspace_claim(
     claimed: &layer2_core::sandbox::Workspace,
 ) -> Result<Document, SandboxStoreError> {
@@ -122,6 +131,7 @@ pub fn workspace_claim(
     }]})
 }
 
+// formal: core — Render the exact persisted holder, owner, status and deadline filter. | MongoDB BSON | Verify the ordinary fence bound before assembling the existing comparisons. | rules::held_work_fence
 fn held(
     id: &str,
     owner: &str,
@@ -129,10 +139,7 @@ fn held(
     holder: &str,
     fence: u64,
 ) -> Result<Document, SandboxStoreError> {
-    let fence = i64::try_from(fence).map_err(|_| SandboxStoreError::Conflict)?;
-    if holder.is_empty() || fence <= 0 {
-        return Err(SandboxStoreError::Conflict);
-    }
+    let fence = held_work_fence(holder, fence).ok_or(SandboxStoreError::Conflict)?;
     let current = doc! {"$convert":{"input":"$work_lease_expires_at","to":"date",
     "onError":Bson::Null,"onNull":Bson::Null}};
     Ok(doc! {
