@@ -108,6 +108,7 @@ fn revive_custody_estimate_rule() {
 
 struct RecordingSource {
     inspection: RuntimeInspection,
+    quiescence_error: Option<AdapterError>,
     calls: Mutex<Vec<&'static str>>,
 }
 
@@ -230,6 +231,7 @@ async fn source_verification_keeps_exact_read_order() {
             },
             status: Some(status),
         },
+        quiescence_error: None,
         calls: Mutex::new(Vec::new()),
     };
     verify_source(&adapter, &sandbox, &source, "fixture")
@@ -323,7 +325,7 @@ impl layer3_adapter::RuntimeRecovery for RecordingSource {
         assert_eq!(request.source.generation, 1);
         assert_eq!(request.provider_plan, serde_json::json!({"fixture": true}));
         self.calls.lock().unwrap().push("verify-nonexecuting");
-        Ok(())
+        self.quiescence_error.clone().map_or(Ok(()), Err)
     }
 
     async fn quiesce_recovery(
@@ -336,7 +338,10 @@ impl layer3_adapter::RuntimeRecovery for RecordingSource {
         assert_eq!(request.operation_id, "image-update");
         assert_eq!(request.provider_plan, serde_json::json!({"fixture": true}));
         self.calls.lock().unwrap().push("quiesce");
-        Ok(layer3_adapter::RuntimeRecoveryQuiescence { histories: vec![] })
+        self.quiescence_error.clone().map_or_else(
+            || Ok(layer3_adapter::RuntimeRecoveryQuiescence { histories: vec![] }),
+            Err,
+        )
     }
 }
 
@@ -411,50 +416,68 @@ fn original_runtime(
             },
             status: Some(status),
         },
+        quiescence_error: None,
         calls: Mutex::new(Vec::new()),
     };
     (sandbox, adapter, context)
 }
 
+fn unsettled_recovery_fixture(
+    boot_bound: bool,
+) -> (layer2_core::sandbox::Sandbox, RecordingSource) {
+    use layer2_core::sandbox::{
+        SandboxRotationIdentity, SandboxUnpublishedRecoveryProof, SandboxUnpublishedRecoveryState,
+    };
+
+    let (mut sandbox, adapter, ctx) = original_runtime("update_sandbox_image", "executing");
+    let status = adapter.inspection.status.as_ref().unwrap();
+    let plan = serde_json::json!({"fixture": true});
+    let digest = SandboxUnpublishedRecoveryProof::provider_plan_digest(&plan).unwrap();
+    let boot = boot_bound.then(|| status.boot_id.clone());
+    let state = SandboxUnpublishedRecoveryState {
+        operation_id: ctx.lease.op_id,
+        admitted_at: "2026-09-05T00:00:00Z".into(),
+        identity: SandboxRotationIdentity::capture(&sandbox, &[]).unwrap(),
+        reserved_predecessor: None,
+        proof: Box::new(SandboxUnpublishedRecoveryProof {
+            sandbox_id: sandbox.id.clone(),
+            runtime_id: "runtime-old".into(),
+            runtime_generation: 1,
+            reserved_provision: None,
+            observed_provision_generation: None,
+            home_identity: status.home_identity.clone(),
+            boot_id: boot,
+            runtime_process_absent: !boot_bound,
+            requires_native_quiescence: true,
+            provider_plan_sha256: digest,
+            provider_plan: plan,
+            conversations: vec![],
+        }),
+        quiescence: None,
+    };
+    state.validate_for(&sandbox).unwrap();
+    sandbox.lifecycle.unpublished_recovery = Some(Box::new(state));
+    (sandbox, adapter)
+}
+
 #[tokio::test]
 async fn quiescence_receipt_keeps_original_read_order() {
     use cma_sandbox_ops::worker::lifecycle::unpublished_recovery::quiescence_receipt;
-    use layer2_core::sandbox::{
-        SandboxRotationIdentity, SandboxStoreError, SandboxUnpublishedRecoveryProof,
-        SandboxUnpublishedRecoveryState,
-    };
+    use layer2_core::sandbox::SandboxStoreError;
     use std::time::{Duration, SystemTime};
 
     const COMPLETED: &str = "2026-09-06T00:00:00Z";
     for boot_bound in [true, false] {
-        let (mut sandbox, adapter, ctx) = original_runtime("update_sandbox_image", "executing");
+        let (mut sandbox, adapter) = unsettled_recovery_fixture(boot_bound);
+        let proof = &sandbox
+            .lifecycle
+            .unpublished_recovery
+            .as_ref()
+            .unwrap()
+            .proof;
         let status = adapter.inspection.status.as_ref().unwrap();
-        let plan = serde_json::json!({"fixture": true});
-        let digest = SandboxUnpublishedRecoveryProof::provider_plan_digest(&plan).unwrap();
-        let boot = boot_bound.then(|| status.boot_id.clone());
-        let state = SandboxUnpublishedRecoveryState {
-            operation_id: ctx.lease.op_id,
-            admitted_at: "2026-09-05T00:00:00Z".into(),
-            identity: SandboxRotationIdentity::capture(&sandbox, &[]).unwrap(),
-            reserved_predecessor: None,
-            proof: Box::new(SandboxUnpublishedRecoveryProof {
-                sandbox_id: sandbox.id.clone(),
-                runtime_id: "runtime-old".into(),
-                runtime_generation: 1,
-                reserved_provision: None,
-                observed_provision_generation: None,
-                home_identity: status.home_identity.clone(),
-                boot_id: boot.clone(),
-                runtime_process_absent: !boot_bound,
-                requires_native_quiescence: true,
-                provider_plan_sha256: digest.clone(),
-                provider_plan: plan,
-                conversations: vec![],
-            }),
-            quiescence: None,
-        };
-        state.validate_for(&sandbox).unwrap();
-        sandbox.lifecycle.unpublished_recovery = Some(Box::new(state));
+        let boot = proof.boot_id.clone();
+        let digest = proof.provider_plan_sha256.clone();
         let now = SystemTime::UNIX_EPOCH
             + Duration::from_secs(layer2_core::seconds_from_rfc3339(COMPLETED).unwrap());
         let receipt = quiescence_receipt(
@@ -529,6 +552,134 @@ async fn quiescence_receipt_keeps_original_read_order() {
         assert!(matches!(refused, Err(SandboxStoreError::Conflict)));
         assert!(adapter.calls.lock().unwrap().is_empty());
     }
+}
+
+#[tokio::test]
+async fn quiescence_receipt_maps_provider_failures() {
+    use cma_sandbox_ops::worker::lifecycle::unpublished_recovery::quiescence_receipt;
+    use layer2_core::sandbox::SandboxStoreError;
+    use std::time::SystemTime;
+
+    for boot_bound in [true, false] {
+        for (provider_error, expected) in [
+            (
+                AdapterError::Unavailable("provider temporarily unavailable".into()),
+                SandboxStoreError::Unavailable("original runtime quiescence is incomplete".into()),
+            ),
+            (
+                AdapterError::Rejected("provider refused recovery".into()),
+                SandboxStoreError::Corrupt(
+                    "original runtime recovery evidence requires external action".into(),
+                ),
+            ),
+        ] {
+            let (sandbox, mut adapter) = unsettled_recovery_fixture(boot_bound);
+            adapter.quiescence_error = Some(provider_error);
+            let failure = quiescence_receipt(
+                &adapter,
+                "fixture",
+                &sandbox,
+                SystemTime::UNIX_EPOCH,
+                || async {
+                    adapter.calls.lock().unwrap().push("snapshot");
+                    Ok(true)
+                },
+                async {
+                    adapter.calls.lock().unwrap().push("roster");
+                    Ok(vec![])
+                },
+                async {
+                    adapter.calls.lock().unwrap().push("claim");
+                    Ok(())
+                },
+            )
+            .await
+            .unwrap_err();
+            match (failure, expected) {
+                (
+                    SandboxStoreError::Unavailable(actual),
+                    SandboxStoreError::Unavailable(expected),
+                )
+                | (SandboxStoreError::Corrupt(actual), SandboxStoreError::Corrupt(expected)) => {
+                    assert_eq!(actual, expected);
+                }
+                other => panic!("unexpected provider-to-Store disposition: {other:?}"),
+            }
+            let calls: &[&str] = if boot_bound {
+                &[
+                    "snapshot",
+                    "verify-home",
+                    "inspect-runtime",
+                    "verify-home",
+                    "snapshot",
+                    "claim",
+                    "quiesce",
+                ]
+            } else {
+                &[
+                    "snapshot",
+                    "roster",
+                    "snapshot",
+                    "claim",
+                    "verify-nonexecuting",
+                ]
+            };
+            assert_eq!(*adapter.calls.lock().unwrap(), calls);
+        }
+    }
+}
+
+#[test]
+fn restore_pin_uses_the_original_record_and_operation() {
+    use cma_sandbox_ops::worker::lifecycle::unpublished_recovery::retained_revive_has_restore_pin;
+    use layer2_core::sandbox::{SandboxHomeRestore, SandboxHomeRestoreReceipt};
+
+    const AT: &str = "2026-09-06T00:00:00Z";
+    let (mut sandbox, _, ctx) = original_runtime("revive_sandbox", "fencing_rollback");
+    assert!(!retained_revive_has_restore_pin(&sandbox, &ctx));
+
+    let pin: SandboxHomeRestore = serde_json::from_value(serde_json::json!({
+        "restore_id": "restore-example",
+        "backup_id": "hb-example",
+        "operation_id": "prior-restore",
+        "requested_at": AT,
+        "requested_by": "operator-example",
+        "key_sha256": "a".repeat(64),
+        "evidence": {"kind": "gone", "observed_at": AT},
+    }))
+    .unwrap();
+    let home = sandbox.retained_home_recovery().unwrap();
+    let receipt = SandboxHomeRestoreReceipt {
+        inventory_sha256: "b".repeat(64),
+        restored_to: AT.into(),
+        completed_at: AT.into(),
+        home_identity: home.home_identity.clone(),
+        source_generation: home.source_generation,
+        covered_agents: vec![],
+        uncovered_agents: vec![],
+        missing_workspaces: vec![],
+        missing_worktrees: vec![],
+        removed_agent_homes: vec![],
+        removed_worktrees: vec![],
+    };
+    sandbox.lifecycle.home_restore = Some(Box::new(pin));
+    assert!(retained_revive_has_restore_pin(&sandbox, &ctx));
+    sandbox
+        .lifecycle
+        .home_restore
+        .as_mut()
+        .unwrap()
+        .operation_id = ctx.lease.op_id.clone();
+    assert!(retained_revive_has_restore_pin(&sandbox, &ctx));
+    sandbox.lifecycle.home_restore.as_mut().unwrap().receipt = Some(receipt);
+    assert!(retained_revive_has_restore_pin(&sandbox, &ctx));
+    sandbox
+        .lifecycle
+        .home_restore
+        .as_mut()
+        .unwrap()
+        .operation_id = "prior-restore".into();
+    assert!(!retained_revive_has_restore_pin(&sandbox, &ctx));
 }
 
 #[tokio::test]
@@ -678,6 +829,36 @@ async fn rollback_receipt_requires_exact_allocation() {
     changed = ctx.clone();
     changed.lease.op_fence += 1;
     assert!(receipt.quiescence_proof(&changed).is_none());
+
+    const AT: &str = "2026-09-06T00:00:00Z";
+    let mut foreign = sandbox.clone();
+    foreign
+        .lifecycle
+        .suspended_runtime
+        .as_mut()
+        .unwrap()
+        .runtime_version = "foreign-image".into();
+    let foreign_receipt = fence_retained_revive_for_rollback(&port, "fixture", &sandbox)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        foreign_receipt.prepare_publication(&foreign, AT),
+        Err(layer2_core::sandbox::SandboxStoreError::Conflict)
+    ));
+
+    let paused = receipt.prepare_publication(&sandbox, AT).unwrap();
+    assert_eq!(paused.status, layer2_core::sandbox::SandboxStatus::Paused);
+    assert!(paused.runtime.is_none());
+    assert_eq!(paused.updated_at, AT);
+    assert_eq!(
+        paused.retained_runtime_binding(),
+        sandbox.retained_runtime_binding()
+    );
+    assert_eq!(
+        paused.retained_home_recovery(),
+        sandbox.retained_home_recovery()
+    );
 }
 
 #[test]

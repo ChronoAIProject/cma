@@ -25,7 +25,7 @@ use cma_sandbox_ops::worker::lifecycle::unpublished_recovery as recovery;
 pub(in crate::sandbox) struct RetainedReviveRollback(recovery::RetainedReviveRollback);
 
 impl From<recovery::RetainedReviveRollback> for RetainedReviveRollback {
-    // formal: data — Carry the exact provider-qualified receipt through the CMA Store adapter.
+    // formal: no decision — Carry the exact provider-qualified receipt through the CMA Store adapter.
     fn from(receipt: recovery::RetainedReviveRollback) -> Self {
         Self(receipt)
     }
@@ -48,7 +48,7 @@ pub(in crate::sandbox) struct RetainedReviveBatch {
 }
 
 impl RetainedReviveRollback {
-    // formal: core — Check the provider receipt against the exact current operation. | recovery::RetainedReviveRollback::quiescence_proof
+    // formal: blocked — Check the provider receipt against the exact current operation. | Runner QuiescenceProof | recovery::RetainedReviveRollback::quiescence_proof | sandbox::worker_tests::home_restore_reader_tests::restore_pin_after_confirmed_absence_fences_revive_rollback_publication
     pub(in crate::sandbox) fn quiescence_proof(
         &self,
         ctx: &OperationContext,

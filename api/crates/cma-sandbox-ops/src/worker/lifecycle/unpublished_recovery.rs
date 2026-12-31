@@ -179,7 +179,7 @@ fn unavailable() -> SandboxStoreError {
 
 /// The mapped store error is deliberately coarse, so a stalled recovery would
 /// otherwise retry with no visible cause. Keep the provider's reason observable.
-// formal: blocked — Record the original bounded diagnostic and return its proved Store category. | AdapterError Display, String collection and tracing | recovery_diagnostic_chars, quiescence_provider_transient | unpublished_recovery::quiescence_diagnostic_chars_keep_visible_prefix
+// formal: blocked — Record the original bounded diagnostic and return its proved Store category. | AdapterError Display, String collection and tracing | recovery_diagnostic_chars, quiescence_provider_transient | unpublished_recovery::quiescence_receipt_maps_provider_failures
 fn observed_recovery_failure(sandbox: &Sandbox, error: AdapterError) -> SandboxStoreError {
     let detail: String = recovery_diagnostic_chars(&error.to_string())
         .into_iter()
@@ -200,12 +200,12 @@ pub struct RetainedReviveRollback {
 }
 
 impl RetainedReviveRollback {
-    // formal: data — Borrow the exact source, Home and suspended generation returned by the private receipt.
+    // formal: no decision — Borrow the exact source, Home and suspended generation returned by the private receipt.
     pub fn stopped_evidence(&self) -> (&RuntimeBinding, &str, u64) {
         (&self.source, &self.home_identity, self.suspended_generation)
     }
 
-    // formal: core — Forward the original receipt to the Layer 2 retained rollback constructor. | prepare_retained_revive_rollback
+    // formal: blocked — Forward the exact stopped receipt to construct the Paused parent. | Layer 2 Sandbox model and timestamp parsing | prepare_retained_revive_rollback, revive_rollback_publication | unpublished_recovery::rollback_receipt_requires_exact_allocation
     pub fn prepare_publication(
         self,
         current: &Sandbox,
@@ -254,7 +254,7 @@ impl RetainedReviveRollback {
     }
 }
 
-// formal: core — Use the original restore record and operation ID in the shared Domain rule. | revive_restore_pin
+// formal: blocked — Pass the actual restore record and operation ID to the shared Domain rule. | Layer 2 Sandbox record and Domain rule through Runner | revive_restore_pin | unpublished_recovery::restore_pin_uses_the_original_record_and_operation
 pub fn retained_revive_has_restore_pin(sandbox: &Sandbox, ctx: &OperationContext) -> bool {
     cma_operation_runner::fenced_timeout::revive_rules::revive_restore_pin(
         sandbox

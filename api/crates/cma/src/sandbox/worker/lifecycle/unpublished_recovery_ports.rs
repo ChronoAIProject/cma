@@ -16,7 +16,7 @@ mod numbered;
 pub(super) use recovery::retained_revive_has_restore_pin;
 
 impl SandboxWorker {
-    // formal: core — Bind the original Store reads and provider to the complete quiescence receipt driver. | recovery::quiescence_receipt
+    // formal: blocked — Bind the original Store reads and provider to the quiescence receipt driver. | MongoSandboxStore and SandboxAdapter | recovery::quiescence_receipt | sandbox::worker_tests::native_suspension_tests::nonexecuting_recovery_tests::no_agent_crashloop_recovery_keeps_original_home_pending_workspace_and_reserved_floor
     async fn quiescence_receipt(
         &self,
         sandbox: &Sandbox,
@@ -36,7 +36,7 @@ impl SandboxWorker {
         .await
     }
 
-    // formal: core — Bind the original Store and scoped provider port to the private rollback receipt. | recovery::fence_retained_revive_for_rollback
+    // formal: blocked — Bind the original Store and scoped provider to the private rollback receipt. | MongoSandboxStore and SandboxAdapter | recovery::fence_retained_revive_for_rollback | sandbox::worker_tests::home_restore_reader_tests::restore_pin_after_confirmed_absence_fences_revive_rollback_publication
     pub(in crate::sandbox) async fn fence_retained_revive_for_rollback(
         &self,
         store: &MongoSandboxStore,
@@ -66,7 +66,7 @@ struct ReviveRollbackEffects<'a> {
 }
 
 impl ReviveStopAuthority for ReviveRollbackEffects<'_> {
-    // formal: data — Borrow the same current operation used for all retained permits and provider calls.
+    // formal: no decision — Borrow the same current operation used for all retained permits and provider calls.
     fn rollback_context(&self) -> &OperationContext {
         self.ctx
     }
@@ -77,7 +77,7 @@ impl ReviveRollbackPort for ReviveRollbackEffects<'_> {
     type Permit = RuntimeTransitionPermit;
     type Error = AdapterError;
 
-    // formal: core — Read the original Store Resume permit. | MongoSandboxStore::retained_transition_permit
+    // formal: blocked — Read the original Store Resume permit. | MongoSandboxStore | Runner confirm_revive_stop | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::revive_timeout_fences_before_failing_wake_command
     async fn read_resume_permit(&self) -> Result<Confirmed<Option<Self::Permit>>, Self::Error> {
         self.store
             .retained_transition_permit(self.ctx, self.sandbox, None)
@@ -85,7 +85,7 @@ impl ReviveRollbackPort for ReviveRollbackEffects<'_> {
             .map_err(|error| AdapterError::Unavailable(error.to_string()))
     }
 
-    // formal: core — Recheck scoped replay authority before the provider fence. | super::home_recovery::provider_replay_authorized
+    // formal: blocked — Recheck scoped replay authority before the provider fence. | scoped provider placement and SandboxAdapter | provider_replay_authorized | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::revive_timeout_fences_before_failing_wake_command
     async fn fence_resume(
         &self,
         original: &Self::Target,
@@ -102,7 +102,7 @@ impl ReviveRollbackPort for ReviveRollbackEffects<'_> {
         Ok(true)
     }
 
-    // formal: core — Ask the original provider to verify the exact target. | SandboxAdapter::verify_suspended_runtime
+    // formal: blocked — Ask the original provider to verify the exact target. | SandboxAdapter | Runner confirm_revive_stop | sandbox::worker_tests::home_restore_reader_tests::restore_pin_after_confirmed_absence_fences_revive_rollback_publication
     async fn verify_suspended(&self, target: &Self::Target) -> Result<(), Self::Error> {
         self.worker
             .dependencies
@@ -111,12 +111,12 @@ impl ReviveRollbackPort for ReviveRollbackEffects<'_> {
             .await
     }
 
-    // formal: core — Project the admitted successor request at this generation. | retained_revive_successor
+    // formal: blocked — Project the admitted successor request at this generation. | Sandbox aggregate and Sandbox Ops provider request constructor | retained_revive_successor | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::b3_late_batch_c_loses_to_same_fence_rollback
     fn replacement(&self, original: &Self::Target) -> Self::Target {
         retained_revive_successor(self.sandbox, original, self.ctx.runtime_generation)
     }
 
-    // formal: core — Supply the original placement and Store permit adapters. | recovery::retained_revive_rollback_permit
+    // formal: blocked — Supply the original placement and Store permit adapters. | scoped provider placement and MongoSandboxStore | recovery::retained_revive_rollback_permit | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::b3_late_batch_c_loses_to_same_fence_rollback
     async fn reserve_suspend(
         &self,
         replacement: &Self::Target,
@@ -135,12 +135,12 @@ impl ReviveRollbackPort for ReviveRollbackEffects<'_> {
         .await
     }
 
-    // formal: core — Check original scoped provider placement. | super::home_recovery::rollback_provider_placement
+    // formal: blocked — Check original scoped provider placement. | scoped provider placement | rollback_scope_result | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::b3_late_batch_c_loses_to_same_fence_rollback
     fn check_rollback_placement(&self) -> Result<bool, Self::Error> {
         super::home_recovery::rollback_provider_placement(self.ctx)
     }
 
-    // formal: core — Submit the exact accepted permit to the original provider. | SandboxAdapter::suspend_runtime_with_permit
+    // formal: blocked — Submit the exact accepted permit to the original provider. | SandboxAdapter | Runner confirm_revive_stop | sandbox::worker_tests::lifecycle_queue_tests::b3_mongo_contracts::b3_late_batch_c_loses_to_same_fence_rollback
     async fn stop_replacement(
         &self,
         replacement: &Self::Target,
