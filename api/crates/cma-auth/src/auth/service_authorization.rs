@@ -19,9 +19,14 @@ use layer2_core::{
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+use crate::owner_grant_fence::{
+    open_owner_grant, owner_grant_standing, publish_owner_grant, OwnerGrantCredential,
+    OwnerGrantObservation,
+};
+
 use super::{
     flow::{code_challenge, return_target::app_return_target},
-    persistence::{LoginAttempt, SecretDigest, SecretValue},
+    persistence::{LoginAttempt, SecretDigest, SecretValue, SubjectAuthState},
     session_routes::request_cookie,
     token::random_token,
     AuthMode, AuthState, AUTH_COOKIE, AUTH_COOKIE_DOMAIN, LOGIN_ATTEMPT_LIFETIME,
@@ -283,48 +288,36 @@ impl AuthState {
             .await
     }
 
-    // formal: blocked — Fence owner custody before and after the asynchronous provider read. | retirement_authority_version
+    // formal: core — Read standing, the opening AuthStore row, the provider, and the final row in order. Apply the three proved checks to their actual observations. | owner_grant_fence::owner_grant_standing | owner_grant_fence::open_owner_grant | owner_grant_fence::publish_owner_grant
     async fn fenced_owner_grant(
         &self,
         owner: &SubjectId,
         token: &SecretValue,
         read: impl std::future::Future<Output = Result<Option<RetirementAuthorityVersion>, StoreError>>,
     ) -> Result<Option<RetirementAuthorityVersion>, StoreError> {
-        let matches = |state: &super::persistence::SubjectAuthState| {
-            &state.subject == owner
-                && state
-                    .usable_tokens(SystemTime::now())
-                    .is_some_and(|current| current.access_token.expose() == token.expose())
-        };
-        if self
-            .standing
-            .authoritative(owner)
-            .await
+        if !owner_grant_standing(self.standing.authoritative(owner).await)
             .map_err(|_| StoreError::Unavailable("owner account standing is unavailable".into()))?
         {
             return Ok(None);
         }
-        let Some(before) = self.store.subject(owner).await?.filter(matches) else {
+        let Some(before) = self.store.subject(owner).await? else {
+            return Ok(None);
+        };
+        let before = owner_grant_observation(&before);
+        let Some(fence) = open_owner_grant(owner.as_str(), &before, token.expose()) else {
             return Ok(None);
         };
         let observed = read.await?;
-        if !self
-            .store
-            .subject(owner)
-            .await?
-            .as_ref()
-            .is_some_and(|after| {
-                matches(after)
-                    && after.incarnation == before.incarnation
-                    && after.token_generation == before.token_generation
-            })
-        {
-            return Ok(None);
-        }
-        Ok(observed.map(|version| RetirementAuthorityVersion {
-            token_generation: Some(before.token_generation),
-            ..version
-        }))
+        let after = self.store.subject(owner).await?;
+        let after = after.as_ref().map(owner_grant_observation);
+        Ok(
+            publish_owner_grant(&fence, after.as_ref(), observed).map(|(version, generation)| {
+                RetirementAuthorityVersion {
+                    token_generation: Some(generation),
+                    ..version
+                }
+            }),
+        )
     }
 
     pub async fn retirement_token_generation(&self, owner: &SubjectId) -> Result<u64, StoreError> {
@@ -533,4 +526,22 @@ pub async fn begin(
         })),
     )
         .into_response())
+}
+
+// formal: no decision — Borrow the stored identity and token and measure the optional expiry against the clock.
+fn owner_grant_observation(state: &SubjectAuthState) -> OwnerGrantObservation<'_> {
+    let now = SystemTime::now();
+    OwnerGrantObservation {
+        subject: state.subject.as_str(),
+        incarnation: &state.incarnation,
+        generation: state.token_generation,
+        credential: state.tokens.as_ref().map(|tokens| OwnerGrantCredential {
+            access_token: tokens.access_token.expose(),
+            remaining_nanos: tokens
+                .expires_at
+                .duration_since(now)
+                .ok()
+                .map(|remaining| remaining.as_nanos()),
+        }),
+    }
 }
