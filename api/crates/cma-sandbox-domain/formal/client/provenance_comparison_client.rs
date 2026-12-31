@@ -10,6 +10,12 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_creation_category(origin: &AgentCreationOrigin) {
+    let category = origin.category();
+    let unknown = AgentCreationOrigin::LegacyUnknown.category();
+    assert((origin is Manual) == (category is Manual) && (origin is Trigger) == (category is Trigger) && (origin is ChannelBridge) == (category is ChannelBridge) && (origin is LegacyUnknown) == (category is LegacyUnknown) && unknown is LegacyUnknown); // checks creation_category_rule with provenance_comparison_client::check_creation_category in provenance_comparison::creation_category_tracks_each_origin
+}
+
 pub fn check_exact_provenance_actor(left: Option<&ResourceActor>, right: Option<&ResourceActor>) {
     let actual = same_optional_actor(left, right);
     let human = ResourceActor::Human { subject: SubjectId("owner".to_owned()) };

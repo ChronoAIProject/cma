@@ -1,0 +1,7 @@
+--- a/src/provenance_records.rs
++++ b/src/provenance_records.rs
+@@ -76,3 +76,3 @@
+             Self::ChannelBridge { .. } => AgentCreationCategory::ChannelBridge,
+-            Self::LegacyUnknown => AgentCreationCategory::LegacyUnknown,
++            Self::LegacyUnknown => AgentCreationCategory::Manual,
+         }

@@ -1,11 +1,50 @@
 use cma_sandbox_domain::provenance_records::{
-    same_agent_creation_provenance, AgentCreationOrigin, AgentCreationProvenance, AgentOrigin,
+    same_agent_creation_provenance, AgentCreationCategory, AgentCreationOrigin,
+    AgentCreationProvenance, AgentOrigin,
 };
 use cma_types::{
     resource_access::{ResourceActor, ResourceOwner},
     AgentId, LaunchId, SandboxId, SubjectId, WorkspaceId, WorktreeId,
 };
 use serde_json::json;
+
+#[test]
+fn creation_category_tracks_each_origin() {
+    let channel = AgentCreationOrigin::ChannelBridge {
+        bridge_id: "bridge".into(),
+        partition_id: "partition".into(),
+        generation: 7,
+        source_reference: "source".into(),
+    };
+    for (origin, expected, wire) in [
+        (
+            AgentCreationOrigin::Manual,
+            AgentCreationCategory::Manual,
+            "manual",
+        ),
+        (
+            original().creation_origin,
+            AgentCreationCategory::Trigger,
+            "trigger",
+        ),
+        (
+            channel,
+            AgentCreationCategory::ChannelBridge,
+            "channel_bridge",
+        ),
+        (
+            AgentCreationOrigin::LegacyUnknown,
+            AgentCreationCategory::LegacyUnknown,
+            "legacy_unknown",
+        ),
+    ] {
+        assert_eq!(origin.category(), expected);
+        assert_eq!(
+            serde_json::to_value(origin.category()).unwrap(),
+            json!(wire)
+        );
+    }
+}
 
 fn original() -> AgentCreationProvenance {
     AgentCreationProvenance {

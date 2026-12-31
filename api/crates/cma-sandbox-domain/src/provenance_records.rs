@@ -55,6 +55,7 @@ pub enum AgentCreationOrigin {
     LegacyUnknown,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
@@ -66,6 +67,8 @@ pub enum AgentCreationCategory {
 }
 
 impl AgentCreationOrigin {
+    /// Rule — Map each retained creation origin to its corresponding public category.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_category_rule(self, result)))]
     pub fn category(&self) -> AgentCreationCategory {
         match self {
             Self::Manual => AgentCreationCategory::Manual,
