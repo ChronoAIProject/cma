@@ -1287,6 +1287,8 @@ mod workspace_numbered_renewal;
 mod workspace_publication_save;
 #[path = "boundary/workspace_removal_admission.rs"]
 mod workspace_removal_admission;
+#[path = "boundary/workspace_removal_cascade.rs"]
+mod workspace_removal_cascade;
 #[path = "boundary/workspace_effect_target.rs"]
 mod workspace_effect_target;
 #[path = "boundary/workspace_directory_tombstones.rs"]
