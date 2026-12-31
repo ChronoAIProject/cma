@@ -1,0 +1,7 @@
+--- a/src/ledger_connection_rules.rs
++++ b/src/ledger_connection_rules.rs
+@@ -22,3 +22,3 @@
+ pub fn sqlite_incremental(observed: u32) -> bool {
+-    observed == 2
++    observed == 1
+ }

@@ -1,0 +1,7 @@
+--- a/src/ledger_connection_rules.rs
++++ b/src/ledger_connection_rules.rs
+@@ -14,3 +14,3 @@
+ pub fn connection_pages(pages: u32) -> bool {
+-    pages >= 16 && pages <= i32::MAX as u32
++    pages > 16 && pages <= i32::MAX as u32
+ }

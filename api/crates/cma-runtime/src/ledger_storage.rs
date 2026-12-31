@@ -74,7 +74,7 @@ pub(crate) fn stage_retained_copy(
 }
 
 const QUEUE_LIMIT: usize = 8;
-pub(crate) const MAX_VALUE_BYTES: i32 = 2 * 1024 * 1024;
+pub(crate) use cma_runtime::ledger_connection_rules::MAX_CONNECTION_VALUE_BYTES as MAX_VALUE_BYTES;
 
 type Work = Box<dyn FnOnce(&mut Connection) + Send>;
 enum Message {

@@ -1,0 +1,7 @@
+--- a/src/ledger_connection_rules.rs
++++ b/src/ledger_connection_rules.rs
+@@ -30,3 +30,3 @@
+ pub fn connection_journal(observed: &[u8]) -> bool {
+-    exact_bytes(observed, b"delete")
++    exact_bytes(observed, b"wal")
+ }

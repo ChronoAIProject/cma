@@ -1,0 +1,7 @@
+--- a/src/ledger_connection_rules.rs
++++ b/src/ledger_connection_rules.rs
+@@ -57,3 +57,3 @@
+         Pragma::PageSize => 4096,
+-        Pragma::PageCount => i64::from(pages),
++        Pragma::PageCount => i64::from(pages) + 1,
+         Pragma::CacheSize => -2048,

@@ -1,0 +1,7 @@
+--- a/src/ledger_connection_rules_spec.rs
++++ b/src/ledger_connection_rules_spec.rs
+@@ -42,3 +42,3 @@
+     &&& (pragma is ForeignKeys ==> name@ =~= "foreign_keys"@)
+-    &&& (pragma is TrustedSchema ==> name@ =~= "trusted_schema"@)
++    &&& (pragma is TrustedSchema ==> name@ =~= "foreign_keys"@)
+     &&& (pragma is SecureDelete ==> name@ =~= "secure_delete"@)

@@ -1920,3 +1920,6 @@ mod ledger_store_paths;
 
 #[path = "boundary/ledger_storage_worker.rs"]
 mod ledger_storage_worker;
+
+#[path = "boundary/ledger_connection_rules.rs"]
+mod ledger_connection_rules;

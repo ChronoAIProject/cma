@@ -1,0 +1,7 @@
+--- a/src/ledger_connection_rules.rs
++++ b/src/ledger_connection_rules.rs
+@@ -121,3 +121,3 @@
+ pub fn connection_value_limit(observed: i32) -> bool {
+-    observed == MAX_CONNECTION_VALUE_BYTES
++    observed <= MAX_CONNECTION_VALUE_BYTES
+ }

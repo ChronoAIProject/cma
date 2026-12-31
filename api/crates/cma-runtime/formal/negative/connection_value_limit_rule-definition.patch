@@ -1,0 +1,7 @@
+--- a/src/ledger_connection_rules_spec.rs
++++ b/src/ledger_connection_rules_spec.rs
+@@ -52,3 +52,3 @@
+ pub open spec fn connection_value_limit_rule(observed: i32, valid: bool) -> bool {
+-    valid <==> observed == 2_097_152
++    valid <==> observed <= 2_097_152
+ }

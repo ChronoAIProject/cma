@@ -2,6 +2,10 @@ use std::fs::File;
 use std::path::Path;
 use std::time::Duration;
 
+use cma_runtime::ledger_connection_rules::{
+    connection_journal, connection_pages, connection_pragma, connection_pragma_name,
+    connection_pragma_order, connection_value_limit, sqlite_incremental,
+};
 use rusqlite::{limits::Limit, Connection, OpenFlags};
 
 use super::{diagnostics, invalid, paths, storage_error, MAX_VALUE_BYTES};
@@ -9,13 +13,14 @@ use crate::failure::Result;
 
 const VACUUM_PAGES: u32 = 64;
 
+// formal: core — Check the requested page range before opening the original native store. | ledger_connection_rules::connection_pages
 pub(super) fn open(
     directory: &Path,
     create: bool,
     pages: u32,
     vfs: Option<&str>,
 ) -> Result<(Connection, File)> {
-    if pages < 16 || pages > i32::MAX as u32 {
+    if !connection_pages(pages) {
         return Err(invalid());
     }
     let lock = paths::prepare(directory, create)?;
@@ -41,6 +46,7 @@ pub(super) fn open(
     Ok((connection, lock))
 }
 
+// formal: core — Set the incremental mode and hold unless SQLite confirms the requested mode. | ledger_connection_rules::sqlite_incremental
 pub(super) fn initialize_incremental(connection: &Connection) -> Result<()> {
     // SQLite can add pointer maps only before the first schema write. A
     // retained database must go through detached format conversion.
@@ -55,10 +61,11 @@ pub(super) fn initialize_incremental(connection: &Connection) -> Result<()> {
     Ok(())
 }
 
+// formal: core — Check the observed SQLite mode against its exact incremental value. | ledger_connection_rules::sqlite_incremental
 pub(super) fn is_incremental(connection: &Connection) -> Result<bool> {
     connection
         .pragma_query_value(None, "auto_vacuum", |row| row.get::<_, u32>(0))
-        .map(|mode| mode == 2)
+        .map(sqlite_incremental)
         .map_err(|error| diagnostics::sqlite("storage.incremental.readback", &error, storage_error))
 }
 
@@ -100,6 +107,7 @@ pub(super) fn configure(connection: &Connection, pages: u32) -> Result<()> {
     verify(connection, pages)
 }
 
+// formal: core — Check the exact journal and ordered SQLite PRAGMA readbacks before admitting the connection. | ledger_connection_rules::connection_pragma
 pub(super) fn verify(connection: &Connection, pages: u32) -> Result<()> {
     let read_int = |name| {
         connection
@@ -109,21 +117,19 @@ pub(super) fn verify(connection: &Connection, pages: u32) -> Result<()> {
     let journal = connection
         .pragma_query_value(None, "journal_mode", |row| row.get::<_, String>(0))
         .map_err(|_| storage_error())?;
-    if journal != "delete"
-        || read_int("synchronous")? != 3
-        || read_int("foreign_keys")? != 1
-        || read_int("trusted_schema")? != 0
-        || read_int("secure_delete")? != 1
-        || read_int("page_size")? != 4096
-        || read_int("max_page_count")? != i64::from(pages)
-        || read_int("cache_size")? != -2048
-        || read_int("temp_store")? != 2
-        || read_int("busy_timeout")? != 250
-        || connection
+    if !connection_journal(journal.as_bytes()) {
+        return Err(invalid());
+    }
+    for pragma in connection_pragma_order() {
+        if !connection_pragma(pragma, read_int(connection_pragma_name(pragma))?, pages) {
+            return Err(invalid());
+        }
+    }
+    if !connection_value_limit(
+        connection
             .limit(Limit::SQLITE_LIMIT_LENGTH)
-            .map_err(|_| storage_error())?
-            != MAX_VALUE_BYTES
-    {
+            .map_err(|_| storage_error())?,
+    ) {
         return Err(invalid());
     }
     Ok(())

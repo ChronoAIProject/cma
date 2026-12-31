@@ -1,0 +1,7 @@
+--- a/src/ledger_connection_rules.rs
++++ b/src/ledger_connection_rules.rs
+@@ -103,3 +103,3 @@
+         Pragma::ForeignKeys => "foreign_keys",
+-        Pragma::TrustedSchema => "trusted_schema",
++        Pragma::TrustedSchema => "foreign_keys",
+         Pragma::SecureDelete => "secure_delete",
