@@ -1,0 +1,8 @@
+--- a/src/ledger_archive_rules_spec.rs
++++ b/src/ledger_archive_rules_spec.rs
+@@ -60,4 +60,4 @@
+             && stored.bytes > 0;
+         &&& (result is Some <==> valid)
+-        &&& (result is Some ==> result == Some((stored.records as u64, stored.bytes as u64, stored.complete)))
++        &&& (result is Some ==> result.unwrap().0 == stored.records as u64 && result.unwrap().1 == stored.bytes as u64)
+     }

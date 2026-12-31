@@ -1,3 +1,4 @@
+use crate::checkpoint_layout::checkpoint_name_order_rule;
 use crate::enforcement::same_bytes;
 
 verus! {
@@ -46,5 +47,50 @@ verus! {
 
     pub open spec fn ledger_archive_rename_rule(status: i64, renamed: bool) -> bool {
         renamed <==> status == 0
+    }
+
+    pub open spec fn stored_archive_receipt_rule(
+        expected: ArchiveReceiptBinding<'_>,
+        stored: StoredArchiveReceipt<'_>,
+        result: Option<(u64, u64, bool)>,
+    ) -> bool {
+        let valid = same_bytes(stored.source@, expected.source@)
+            && same_bytes(stored.observation@, expected.observation@)
+            && stored.records as int == expected.records as int
+            && stored.bytes > 0;
+        &&& (result is Some <==> valid)
+        &&& (result is Some ==> result == Some((stored.records as u64, stored.bytes as u64, stored.complete)))
+    }
+
+    pub open spec fn archive_record_order_rule(
+        previous: Option<ArchiveRecordOrder<'_>>,
+        current: ArchiveRecordOrder<'_>,
+        ordered: bool,
+    ) -> bool {
+        match previous {
+            None => ordered,
+            Some(previous) => {
+                if previous.scope != current.scope {
+                    ordered <==> previous.scope < current.scope
+                } else if previous.kind != current.kind {
+                    ordered <==> previous.kind < current.kind
+                } else if same_bytes(previous.name@, current.name@) {
+                    !ordered
+                } else {
+                    checkpoint_name_order_rule(previous.name@, current.name@, ordered)
+                }
+            },
+        }
+    }
+
+    pub open spec fn archive_payload_bytes_rule(previous: u64, additional: u64, total: Option<u64>) -> bool {
+        let sum = previous as int + additional as int;
+        &&& (total is Some <==> sum <= u64::MAX)
+        &&& (total is Some ==> total.unwrap() as int == sum)
+    }
+
+    pub open spec fn archive_signed_bytes_rule(bytes: u64, signed: Option<i64>) -> bool {
+        &&& (signed is Some <==> bytes <= i64::MAX as u64)
+        &&& (signed is Some ==> signed.unwrap() as int == bytes as int)
     }
 }

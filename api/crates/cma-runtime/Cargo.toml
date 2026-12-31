@@ -2075,6 +2075,24 @@ items = [
     "ledger_archive_rules::ArchiveWithdrawal::DirectorySync",
     "ledger_archive_rules::archive_withdrawal",
     "ledger_archive_rules::archive_rename_succeeded",
+    "ledger_archive_rules::ArchiveReceiptBinding",
+    "ledger_archive_rules::ArchiveReceiptBinding::source",
+    "ledger_archive_rules::ArchiveReceiptBinding::observation",
+    "ledger_archive_rules::ArchiveReceiptBinding::records",
+    "ledger_archive_rules::StoredArchiveReceipt",
+    "ledger_archive_rules::StoredArchiveReceipt::source",
+    "ledger_archive_rules::StoredArchiveReceipt::observation",
+    "ledger_archive_rules::StoredArchiveReceipt::records",
+    "ledger_archive_rules::StoredArchiveReceipt::bytes",
+    "ledger_archive_rules::StoredArchiveReceipt::complete",
+    "ledger_archive_rules::stored_archive_receipt",
+    "ledger_archive_rules::ArchiveRecordOrder",
+    "ledger_archive_rules::ArchiveRecordOrder::scope",
+    "ledger_archive_rules::ArchiveRecordOrder::kind",
+    "ledger_archive_rules::ArchiveRecordOrder::name",
+    "ledger_archive_rules::archive_record_ordered",
+    "ledger_archive_rules::archive_payload_bytes",
+    "ledger_archive_rules::archive_signed_bytes",
 ]
 
 [[package.metadata.cma.does]]
@@ -2087,4 +2105,18 @@ items = [
     "ledger_retirement_preview_rules::SnapshotLineage::home",
     "ledger_retirement_preview_rules::SnapshotLineage::generation",
     "ledger_retirement_preview_rules::retirement_snapshot_lineage",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Admit a bounded detached archive group before reading records."
+items = [
+    "retirement_rules",
+    "retirement_rules::Version",
+    "retirement_rules::Version::Legacy",
+    "retirement_rules::Version::Indexed",
+    "retirement_rules::Version::Collection",
+    "retirement_rules::Version::Bounded",
+    "retirement_rules::transfer_version_allowed",
+    "retirement_rules::valid_transfer_proof",
 ]

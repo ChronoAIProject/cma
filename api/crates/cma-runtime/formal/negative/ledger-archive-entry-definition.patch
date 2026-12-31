@@ -1,6 +1,6 @@
 --- a/src/ledger_archive_rules_spec.rs
 +++ b/src/ledger_archive_rules_spec.rs
-@@ -3,5 +3,5 @@
+@@ -4,5 +4,5 @@
  verus! {
      pub open spec fn ledger_archive_entry_rule(name: Seq<u8>, entry: ArchiveEntry) -> bool {
 -        let invalid = name.len() == 0 || same_bytes(name, b"."@) || same_bytes(name, b".."@)

@@ -75,3 +75,122 @@ fn archive_open_requires_the_exact_nonnegative_descriptor() {
     assert_eq!(archive_opened_descriptor(7), Some(7));
     assert_eq!(archive_opened_descriptor(-1), None);
 }
+
+#[test]
+fn stored_archive_receipt_keeps_exact_counts_and_completion() {
+    let expected = ArchiveReceiptBinding {
+        source: b"source",
+        observation: b"observation",
+        records: 3,
+    };
+    let stored = StoredArchiveReceipt {
+        source: b"source",
+        observation: b"observation",
+        records: 3,
+        bytes: 8,
+        complete: true,
+    };
+    assert_eq!(stored_archive_receipt(expected, stored), Some((3, 8, true)));
+    assert_eq!(
+        stored_archive_receipt(
+            expected,
+            StoredArchiveReceipt {
+                complete: false,
+                ..stored
+            }
+        ),
+        Some((3, 8, false)),
+    );
+    for changed in [
+        StoredArchiveReceipt {
+            source: b"foreign",
+            ..stored
+        },
+        StoredArchiveReceipt {
+            observation: b"foreign",
+            ..stored
+        },
+        StoredArchiveReceipt {
+            records: 2,
+            ..stored
+        },
+        StoredArchiveReceipt {
+            records: -1,
+            ..stored
+        },
+        StoredArchiveReceipt { bytes: 0, ..stored },
+        StoredArchiveReceipt {
+            bytes: -1,
+            ..stored
+        },
+    ] {
+        assert_eq!(stored_archive_receipt(expected, changed), None);
+    }
+}
+
+#[test]
+fn archive_record_order_is_strict_in_scope_kind_and_name() {
+    let current = ArchiveRecordOrder {
+        scope: 3,
+        kind: 2,
+        name: b"abc",
+    };
+    assert!(archive_record_ordered(None, current));
+    assert!(!archive_record_ordered(Some(current), current));
+    for previous in [
+        ArchiveRecordOrder {
+            scope: 2,
+            kind: 8,
+            name: b"zzz",
+        },
+        ArchiveRecordOrder {
+            kind: 1,
+            name: b"zzz",
+            ..current
+        },
+        ArchiveRecordOrder {
+            name: b"ab",
+            ..current
+        },
+        ArchiveRecordOrder {
+            name: b"abb",
+            ..current
+        },
+    ] {
+        assert!(archive_record_ordered(Some(previous), current));
+    }
+    for previous in [
+        ArchiveRecordOrder {
+            scope: 4,
+            kind: 1,
+            name: b"aaa",
+        },
+        ArchiveRecordOrder {
+            kind: 3,
+            name: b"aaa",
+            ..current
+        },
+        ArchiveRecordOrder {
+            name: b"abcd",
+            ..current
+        },
+        ArchiveRecordOrder {
+            name: b"abd",
+            ..current
+        },
+    ] {
+        assert!(!archive_record_ordered(Some(previous), current));
+    }
+}
+
+#[test]
+fn archive_payload_bytes_refuses_the_first_overflow() {
+    assert_eq!(archive_payload_bytes(u64::MAX - 1, 1), Some(u64::MAX));
+    assert_eq!(archive_payload_bytes(u64::MAX, 1), None);
+}
+
+#[test]
+fn archive_sqlite_receipt_preserves_the_last_signed_byte_count() {
+    assert_eq!(archive_signed_bytes(i64::MAX as u64), Some(i64::MAX));
+    assert_eq!(archive_signed_bytes(i64::MAX as u64 + 1), None);
+}

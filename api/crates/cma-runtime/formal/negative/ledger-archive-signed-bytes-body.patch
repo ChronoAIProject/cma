@@ -1,0 +1,9 @@
+--- a/src/ledger_archive_rules.rs
++++ b/src/ledger_archive_rules.rs
+@@ -179,5 +179,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(signed => ensures archive_signed_bytes_rule(bytes, signed)))]
+ pub fn archive_signed_bytes(bytes: u64) -> Option<i64> {
+-    if bytes > i64::MAX as u64 {
++    if bytes >= i64::MAX as u64 {
+         None
+     } else {

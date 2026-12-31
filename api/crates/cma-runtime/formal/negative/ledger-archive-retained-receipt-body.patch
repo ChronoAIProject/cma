@@ -1,0 +1,9 @@
+--- a/src/ledger_archive_rules.rs
++++ b/src/ledger_archive_rules.rs
+@@ -139,5 +139,5 @@
+         || !exact_bytes(stored.observation, expected.observation)
+         || stored.records != i64::from(expected.records)
+-        || stored.bytes <= 0
++        || stored.bytes < 0
+     {
+         return None;

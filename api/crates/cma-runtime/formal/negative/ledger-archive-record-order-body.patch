@@ -1,0 +1,9 @@
+--- a/src/ledger_archive_rules.rs
++++ b/src/ledger_archive_rules.rs
+@@ -168,5 +168,4 @@
+         return previous.kind < current.kind;
+     }
+-    !exact_bytes(previous.name, current.name)
+-        && checkpoint_name_ordered(previous.name, current.name)
++    checkpoint_name_ordered(previous.name, current.name)
+ }

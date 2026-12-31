@@ -33,6 +33,12 @@ use crate::failure::{Result, RuntimeError};
 use crate::ledger_storage::Storage;
 use crate::mutation_journal::Operation;
 use crate::mutation_ledger::{Mutation, MutationScope};
+use cma_runtime::enforcement::exact_bytes;
+use cma_runtime::ledger_archive_rules::{
+    archive_payload_bytes, archive_record_ordered, archive_signed_bytes, stored_archive_receipt,
+    ArchiveReceiptBinding, ArchiveRecordOrder, StoredArchiveReceipt,
+};
+use cma_runtime::retirement_rules::{transfer_version_allowed, valid_transfer_proof};
 use cma_runtime_wire::runtime_ledger_retirement::{
     ledger_retired_agent_key, ledger_retired_worktree_key,
 };
@@ -51,13 +57,7 @@ pub(crate) struct Archive {
     archive_id: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Version {
-    Legacy = 1,
-    Indexed = 2,
-    Collection = 3,
-    Bounded = 4,
-}
+pub(crate) use cma_runtime::retirement_rules::Version;
 
 /// Only a complete source selection and authoritative settled-deletion proof
 /// may construct this input. A source digest alone does not grant retirement.
@@ -252,20 +252,20 @@ impl Archive {
     /// Copy one group a record at a time within one archive transaction. The
     /// caller keeps its writer exclusion throughout selection and deactivation.
     /// A cancelled reply never authorizes deleting source bytes on assumption.
+    // formal: core — Check the bound group and ordered observations and publish only a matching retained receipt. | ledger_archive_rules::stored_archive_receipt
     pub(crate) async fn prepare(
         &self,
         proof: GroupProof,
         mut read: impl FnMut(u32) -> Result<SourceRecord> + Send + 'static,
     ) -> Result<Receipt> {
         self.verify()?;
-        if matches!(self.version, Version::Collection | Version::Bounded) {
-            return Err(invalid());
-        }
-        if !record::digest(&proof.key)
-            || !record::digest(&proof.source_sha256)
-            || !record::digest(&proof.observation_sha256)
-            || proof.records == 0
-            || proof.records > 65_536
+        if !transfer_version_allowed(self.version)
+            || !valid_transfer_proof(
+                proof.key.as_bytes(),
+                proof.source_sha256.as_bytes(),
+                proof.observation_sha256.as_bytes(),
+                proof.records,
+            )
         {
             return Err(invalid());
         }
@@ -292,21 +292,29 @@ impl Archive {
                 .map_err(|_| storage_error())?;
                 let mut source_digest = Sha256::new();
                 let mut bytes = 0_u64;
-                let mut previous = None;
+                let mut previous: Option<(u64, u8, String)> = None;
                 for index in 0..proof.records {
                     let record = read(index)?;
-                    let ordering = (record.scope, record.kind, record.name.clone());
-                    if previous.as_ref().is_some_and(|last| last >= &ordering) {
+                    let order = ArchiveRecordOrder {
+                        scope: record.scope,
+                        kind: record.kind,
+                        name: record.name.as_bytes(),
+                    };
+                    let last = previous.as_ref().map(|(scope, kind, name)| ArchiveRecordOrder {
+                        scope: *scope,
+                        kind: *kind,
+                        name: name.as_bytes(),
+                    });
+                    if !archive_record_ordered(last, order) {
                         return Err(invalid());
                     }
-                    previous = Some(ordering);
+                    previous = Some((record.scope, record.kind, record.name.clone()));
                     let operation = record.operation(&config)?;
-                    if group_key(&operation) != proof.key {
+                    if !exact_bytes(group_key(&operation).as_bytes(), proof.key.as_bytes()) {
                         return Err(invalid());
                     }
                     record.hash_into(&mut source_digest);
-                    bytes = bytes
-                        .checked_add(record.bytes.len() as u64)
+                    bytes = archive_payload_bytes(bytes, record.bytes.len() as u64)
                         .ok_or_else(invalid)?;
                     let payload_hash = format!("{:x}", Sha256::digest(&record.bytes));
                     tx.execute(
@@ -335,14 +343,15 @@ impl Archive {
                     params![record.scope.to_be_bytes().as_slice(), operation.operation_id],
                     |row| row.get(0),
                 ).map_err(|_| storage_error())?;
-                    if owner != proof.key {
+                    if !exact_bytes(owner.as_bytes(), proof.key.as_bytes()) {
                         return Err(invalid());
                     }
                 }
-                if format!("{:x}", source_digest.finalize()) != proof.source_sha256 {
+                let source = format!("{:x}", source_digest.finalize());
+                if !exact_bytes(source.as_bytes(), proof.source_sha256.as_bytes()) {
                     return Err(invalid());
                 }
-                let signed_bytes = i64::try_from(bytes).map_err(|_| invalid())?;
+                let signed_bytes = archive_signed_bytes(bytes).ok_or_else(invalid)?;
                 tx.execute(
                     "UPDATE retired_groups SET bytes=? WHERE group_key=?",
                     params![signed_bytes, proof.key],
@@ -394,6 +403,7 @@ impl Archive {
     }
 }
 
+// formal: core — Return the retained SQLite receipt only when its source, observation, count and byte observations match. | ledger_archive_rules::stored_archive_receipt
 fn existing(db: &rusqlite::Connection, proof: &GroupProof) -> Result<Option<Receipt>> {
     type Existing = (String, String, i64, i64, bool);
     let existing: Option<Existing> = db.query_row(
@@ -404,15 +414,19 @@ fn existing(db: &rusqlite::Connection, proof: &GroupProof) -> Result<Option<Rece
     let Some((source, observation, records, bytes, complete)) = existing else {
         return Ok(None);
     };
-    let records = u64::try_from(records).map_err(|_| invalid())?;
-    let bytes = u64::try_from(bytes).map_err(|_| invalid())?;
-    if source != proof.source_sha256
-        || observation != proof.observation_sha256
-        || records != u64::from(proof.records)
-        || bytes == 0
-    {
-        return Err(invalid());
-    }
+    let expected = ArchiveReceiptBinding {
+        source: proof.source_sha256.as_bytes(),
+        observation: proof.observation_sha256.as_bytes(),
+        records: proof.records,
+    };
+    let stored = StoredArchiveReceipt {
+        source: source.as_bytes(),
+        observation: observation.as_bytes(),
+        records,
+        bytes,
+        complete,
+    };
+    let (records, bytes, complete) = stored_archive_receipt(expected, stored).ok_or_else(invalid)?;
     Ok(Some(Receipt {
         records,
         bytes,

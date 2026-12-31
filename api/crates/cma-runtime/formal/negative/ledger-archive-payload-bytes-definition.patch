@@ -1,0 +1,9 @@
+--- a/src/ledger_archive_rules_spec.rs
++++ b/src/ledger_archive_rules_spec.rs
+@@ -86,5 +86,4 @@
+     pub open spec fn archive_payload_bytes_rule(previous: u64, additional: u64, total: Option<u64>) -> bool {
+         let sum = previous as int + additional as int;
+-        &&& (total is Some <==> sum <= u64::MAX)
+-        &&& (total is Some ==> total.unwrap() as int == sum)
++        (sum <= u64::MAX ==> total == Some(sum as u64))
+     }

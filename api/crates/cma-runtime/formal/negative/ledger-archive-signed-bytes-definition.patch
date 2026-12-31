@@ -1,0 +1,8 @@
+--- a/src/ledger_archive_rules_spec.rs
++++ b/src/ledger_archive_rules_spec.rs
+@@ -92,5 +92,4 @@
+     pub open spec fn archive_signed_bytes_rule(bytes: u64, signed: Option<i64>) -> bool {
+         &&& (signed is Some <==> bytes <= i64::MAX as u64)
+-        &&& (signed is Some ==> signed.unwrap() as int == bytes as int)
+     }
+ }

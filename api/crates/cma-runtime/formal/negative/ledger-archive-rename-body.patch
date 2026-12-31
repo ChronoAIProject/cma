@@ -1,6 +1,6 @@
 --- a/src/ledger_archive_rules.rs
 +++ b/src/ledger_archive_rules.rs
-@@ -109,4 +109,4 @@
+@@ -110,4 +110,4 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(renamed => ensures ledger_archive_rename_rule(status, renamed)))]
  pub fn archive_rename_succeeded(status: i64) -> bool {
 -    status == 0

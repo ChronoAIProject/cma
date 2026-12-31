@@ -1,0 +1,5 @@
+--- a/src/retirement_rules_spec.rs
++++ b/src/retirement_rules_spec.rs
+@@ -11,1 +11,1 @@
+-        allowed <==> 1 <= records <= 65_536
++        allowed ==> 1 <= records <= 65_536

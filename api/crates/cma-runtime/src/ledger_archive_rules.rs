@@ -3,6 +3,7 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+use crate::checkpoint_layout::checkpoint_name_ordered;
 use crate::enforcement::exact_bytes;
 
 #[cfg(verus_keep_ghost)]
@@ -109,4 +110,77 @@ pub fn archive_withdrawal<E>(publication: Result<(), E>) -> Option<(E, [ArchiveW
 #[cfg_attr(verus_keep_ghost, verus_spec(renamed => ensures ledger_archive_rename_rule(status, renamed)))]
 pub fn archive_rename_succeeded(status: i64) -> bool {
     status == 0
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ArchiveReceiptBinding<'a> {
+    pub source: &'a [u8],
+    pub observation: &'a [u8],
+    pub records: u32,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct StoredArchiveReceipt<'a> {
+    pub source: &'a [u8],
+    pub observation: &'a [u8],
+    pub records: i64,
+    pub bytes: i64,
+    pub complete: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_archive_receipt_rule(expected, stored, result)))]
+pub fn stored_archive_receipt(
+    expected: ArchiveReceiptBinding<'_>,
+    stored: StoredArchiveReceipt<'_>,
+) -> Option<(u64, u64, bool)> {
+    if !exact_bytes(stored.source, expected.source)
+        || !exact_bytes(stored.observation, expected.observation)
+        || stored.records != i64::from(expected.records)
+        || stored.bytes <= 0
+    {
+        return None;
+    }
+    Some((stored.records as u64, stored.bytes as u64, stored.complete))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ArchiveRecordOrder<'a> {
+    pub scope: u64,
+    pub kind: u8,
+    pub name: &'a [u8],
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(ordered => ensures archive_record_order_rule(previous, current, ordered)))]
+pub fn archive_record_ordered(
+    previous: Option<ArchiveRecordOrder<'_>>,
+    current: ArchiveRecordOrder<'_>,
+) -> bool {
+    let Some(previous) = previous else {
+        return true;
+    };
+    if previous.scope != current.scope {
+        return previous.scope < current.scope;
+    }
+    if previous.kind != current.kind {
+        return previous.kind < current.kind;
+    }
+    !exact_bytes(previous.name, current.name)
+        && checkpoint_name_ordered(previous.name, current.name)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(total => ensures archive_payload_bytes_rule(previous, additional, total)))]
+pub fn archive_payload_bytes(previous: u64, additional: u64) -> Option<u64> {
+    previous.checked_add(additional)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(signed => ensures archive_signed_bytes_rule(bytes, signed)))]
+pub fn archive_signed_bytes(bytes: u64) -> Option<i64> {
+    if bytes > i64::MAX as u64 {
+        None
+    } else {
+        Some(bytes as i64)
+    }
 }

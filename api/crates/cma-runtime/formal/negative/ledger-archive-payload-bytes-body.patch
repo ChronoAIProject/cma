@@ -1,0 +1,8 @@
+--- a/src/ledger_archive_rules.rs
++++ b/src/ledger_archive_rules.rs
+@@ -174,4 +174,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(total => ensures archive_payload_bytes_rule(previous, additional, total)))]
+ pub fn archive_payload_bytes(previous: u64, additional: u64) -> Option<u64> {
+-    previous.checked_add(additional)
++    Some(previous.saturating_add(additional))
+ }

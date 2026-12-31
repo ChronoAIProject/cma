@@ -1,0 +1,9 @@
+--- a/src/ledger_archive_rules_spec.rs
++++ b/src/ledger_archive_rules_spec.rs
+@@ -76,5 +76,5 @@
+                     ordered <==> previous.kind < current.kind
+                 } else if same_bytes(previous.name@, current.name@) {
+-                    !ordered
++                    true
+                 } else {
+                     checkpoint_name_order_rule(previous.name@, current.name@, ordered)

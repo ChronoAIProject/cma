@@ -1217,3 +1217,5 @@ mod retirement_stage_rules_client;
 mod ledger_archive_rules_client;
 
 mod ledger_retirement_preview_rules_client;
+
+mod retirement_rules_client;

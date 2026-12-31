@@ -52,4 +52,45 @@ verus! {
         let refused = archive_rename_succeeded(-1);
         assert(success && !refused);
     }
+
+    pub fn check_archive_receipt() {
+        let source: &[u8] = &[b's'];
+        let observation: &[u8] = &[b'o'];
+        let expected = ArchiveReceiptBinding { source, observation, records: 3 };
+        let stored = StoredArchiveReceipt { source, observation, records: 3, bytes: 8, complete: true };
+        let matched = stored_archive_receipt(expected, stored);
+        assert(matched == Some((3u64, 8u64, true))); // checks stored_archive_receipt_rule as ledger-archive-retained-receipt with ledger_archive_rules_client::check_archive_receipt in ledger_archive_rules::stored_archive_receipt_keeps_exact_counts_and_completion
+        let wrong_count = stored_archive_receipt(expected, StoredArchiveReceipt { records: 2, ..stored });
+        let empty = stored_archive_receipt(expected, StoredArchiveReceipt { bytes: 0, ..stored });
+        let uncompleted = stored_archive_receipt(expected, StoredArchiveReceipt { complete: false, ..stored });
+        assert(wrong_count is None && empty is None && uncompleted == Some((3u64, 8u64, false)));
+    }
+
+    pub fn check_archive_record_order() {
+        let left: &[u8] = &[b'a'];
+        let right: &[u8] = &[b'b'];
+        let older = ArchiveRecordOrder { scope: 3, kind: 1, name: left };
+        let newer = ArchiveRecordOrder { scope: 3, kind: 1, name: right };
+        let duplicate = archive_record_ordered(Some(older), older);
+        assert(!duplicate); // checks archive_record_order_rule as ledger-archive-record-order with ledger_archive_rules_client::check_archive_record_order in ledger_archive_rules::archive_record_order_is_strict_in_scope_kind_and_name
+        let first = archive_record_ordered(None, older);
+        let later_scope = archive_record_ordered(Some(newer), ArchiveRecordOrder { scope: 4, ..older });
+        let earlier_scope = archive_record_ordered(Some(newer), ArchiveRecordOrder { scope: 2, ..older });
+        let later_kind = archive_record_ordered(Some(newer), ArchiveRecordOrder { kind: 2, ..older });
+        assert(first && later_scope && !earlier_scope && later_kind);
+    }
+
+    pub fn check_archive_payload_bytes() {
+        let boundary = archive_payload_bytes(u64::MAX - 1, 1);
+        let overflow = archive_payload_bytes(u64::MAX, 1);
+        assert(overflow is None); // checks archive_payload_bytes_rule as ledger-archive-payload-bytes with ledger_archive_rules_client::check_archive_payload_bytes in ledger_archive_rules::archive_payload_bytes_refuses_the_first_overflow
+        assert(boundary == Some(u64::MAX));
+    }
+
+    pub fn check_archive_signed_bytes() {
+        let accepted = archive_signed_bytes(i64::MAX as u64);
+        let refused = archive_signed_bytes(i64::MAX as u64 + 1);
+        assert(accepted == Some(i64::MAX)); // checks archive_signed_bytes_rule as ledger-archive-signed-bytes with ledger_archive_rules_client::check_archive_signed_bytes in ledger_archive_rules::archive_sqlite_receipt_preserves_the_last_signed_byte_count
+        assert(refused is None);
+    }
 }

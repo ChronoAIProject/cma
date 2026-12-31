@@ -1,6 +1,6 @@
 --- a/src/ledger_archive_rules.rs
 +++ b/src/ledger_archive_rules.rs
-@@ -19,5 +19,5 @@
+@@ -20,5 +20,5 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(entry => ensures ledger_archive_entry_rule(name@, entry)))]
  pub fn archive_entry(name: &[u8]) -> ArchiveEntry {
 -    if name.is_empty() || exact_bytes(name, b".") || exact_bytes(name, b"..") {

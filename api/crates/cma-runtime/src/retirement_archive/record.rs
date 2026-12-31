@@ -80,11 +80,9 @@ pub(crate) fn group_key(operation: &Operation) -> String {
     }
 }
 
+// formal: core — Require exactly 64 lowercase hexadecimal bytes. | enforcement::lower_hex
 pub(super) fn digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    cma_runtime::enforcement::lower_hex(value.as_bytes(), 64)
 }
 
 fn canonical(name: &str) -> bool {

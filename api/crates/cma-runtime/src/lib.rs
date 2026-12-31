@@ -76,3 +76,5 @@ pub mod retirement_stage_rules;
 pub mod ledger_archive_rules;
 
 pub mod ledger_retirement_preview_rules;
+
+pub mod retirement_rules;

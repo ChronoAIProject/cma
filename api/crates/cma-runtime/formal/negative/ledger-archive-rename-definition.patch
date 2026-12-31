@@ -1,9 +1,8 @@
 --- a/src/ledger_archive_rules_spec.rs
 +++ b/src/ledger_archive_rules_spec.rs
-@@ -46,5 +46,5 @@
+@@ -47,4 +47,4 @@
 
      pub open spec fn ledger_archive_rename_rule(status: i64, renamed: bool) -> bool {
 -        renamed <==> status == 0
 +        status == 0 ==> renamed
      }
- }
