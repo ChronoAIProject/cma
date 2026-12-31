@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_placement_rules_spec.rs
++++ b/src/worker/receiver_placement_rules_spec.rs
+@@ -3,3 +3,3 @@
+     &&& (reason@ == "placement expired or withdrawn"@) <==> current is None
+-    &&& (reason@ == "shard left the lease member"@) <==> current == Some(false)
++    &&& (reason@ == "shard left the lease member"@) ==> current == Some(false)
+     &&& (reason@ == "placement deadline passed or its watch closed"@) <==> current == Some(true)

@@ -233,6 +233,8 @@ pub mod worker {
         mod update_quiescence_rules;
     }
     pub mod provision_timing;
+    pub mod receiver_placement;
+    pub mod receiver_placement_rules;
     pub mod retry;
     pub mod retry_rules;
     pub mod turn_timeout_rules;

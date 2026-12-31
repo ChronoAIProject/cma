@@ -1,17 +1,17 @@
-//! Placement authority for the running effects of a claimed Sandbox operation.
+//! Bind receiver placement to CMA's current routing snapshot and diagnostics.
 
-use std::future::Future;
-
-use cma_operation_runner::routing::running_placement_holds;
+use cma_sandbox_ops::worker::receiver_placement::{assigns_shard, held_deadline, loss_reason};
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
 use layer2_core::SandboxId;
-use tokio::sync::watch;
 use tokio::time::Instant;
 
-use super::{while_placed, ReceiverScope};
+use super::ReceiverScope;
 use crate::agent_manager::shard_router::DispatchRouting;
 
+pub(super) use cma_sandbox_ops::worker::receiver_placement::while_held;
+
 impl ReceiverScope {
+    // formal: core — Observe the lease member's current placement. | held_placement
     pub(super) fn placement_deadline(&self) -> Option<Instant> {
         held_placement(
             &self.routing,
@@ -20,17 +20,19 @@ impl ReceiverScope {
         )
     }
 
+    // formal: core — Use the current scope and the original lease member. | cma_sandbox_ops::worker::receiver_placement::assigns_shard
     pub(super) fn holds_shard(&self, scope: &WorkScope<'_>) -> bool {
         assigns_shard(scope, &self.candidate, &self.claim.lease.owner_member)
     }
 
+    // formal: blocked — Observe current placement and emit the existing warning. | DispatchRouting, clock and tracing | cma_sandbox_ops::worker::receiver_placement::loss_reason | running_effect_stops_when_its_shard_moves_to_another_member
     pub(super) fn placement_ended(&self, current_revision: u64) {
         let view = self.routing.snapshot(Instant::now());
-        let reason = match view.as_ref().and_then(|view| view.work_scope()) {
-            None => "placement expired or withdrawn",
-            Some(scope) if !self.holds_shard(&scope) => "shard left the lease member",
-            Some(_) => "placement deadline passed or its watch closed",
-        };
+        let reason = loss_reason(
+            view.as_ref().and_then(|view| view.work_scope()),
+            &self.candidate,
+            &self.claim.lease.owner_member,
+        );
         tracing::warn!(
             sandbox_id = %self.claim.sandbox_id,
             op_id = %self.claim.lease.op_id,
@@ -52,49 +54,12 @@ impl ReceiverScope {
 /// samples therefore keeps its effect: the operation lease, not a pinned
 /// revision, is what excludes another member here. Discovery, cursors and
 /// acquisition still require the exact revision they scanned.
+// formal: blocked — Read the original routing snapshot and forward scope and expiry. | DispatchRouting and clock | cma_sandbox_ops::worker::receiver_placement::held_deadline | running_effect_outlives_a_new_revision_that_keeps_its_shard
 pub(super) fn held_placement(
     routing: &DispatchRouting,
     candidate: &ScopedCandidate<SandboxId>,
     member: &str,
 ) -> Option<Instant> {
     let view = routing.snapshot(Instant::now())?;
-    view.work_scope()
-        .filter(|scope| assigns_shard(scope, candidate, member))?;
-    Some(view.valid_until())
-}
-
-// formal: core — Compute the canonical Sandbox shard and inspect the current placement. | routing::running_placement_holds
-fn assigns_shard(
-    scope: &WorkScope<'_>,
-    candidate: &ScopedCandidate<SandboxId>,
-    member: &str,
-) -> bool {
-    running_placement_holds(
-        scope,
-        member,
-        candidate.shard_id,
-        layer2_core::sandbox_shard_id(candidate.sandbox_id.as_str()),
-    )
-}
-
-/// Run `effect` while `placement` holds, checking it again at every placement
-/// revision. `None` means the placement ended before `effect` completed.
-pub(super) async fn while_held<F: Future>(
-    revisions: &mut watch::Receiver<u64>,
-    placement: impl Fn() -> Option<Instant>,
-    effect: F,
-) -> Option<F::Output> {
-    let placed = while_placed(&placement, effect);
-    tokio::pin!(placed);
-    loop {
-        tokio::select! {
-            biased;
-            output = &mut placed => return output,
-            changed = revisions.changed() => {
-                if changed.is_err() || placement().is_none() {
-                    return None;
-                }
-            }
-        }
-    }
+    held_deadline(view.work_scope(), candidate, member, view.valid_until())
 }

@@ -2753,3 +2753,6 @@ mod unpublished_recovery_numbered;
 
 #[path = "boundary/lifecycle_support.rs"]
 mod lifecycle_support;
+
+#[path = "boundary/receiver_placement.rs"]
+mod receiver_placement;

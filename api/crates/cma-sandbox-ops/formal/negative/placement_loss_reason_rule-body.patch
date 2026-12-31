@@ -1,0 +1,7 @@
+--- a/src/worker/receiver_placement_rules.rs
++++ b/src/worker/receiver_placement_rules.rs
+@@ -12,3 +12,3 @@
+         None => "placement expired or withdrawn",
+-        Some(false) => "shard left the lease member",
++        Some(false) => "placement expired or withdrawn",
+         Some(true) => "placement deadline passed or its watch closed",

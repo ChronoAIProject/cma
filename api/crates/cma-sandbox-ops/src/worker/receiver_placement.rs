@@ -1,0 +1,96 @@
+//! Keep receiver effects inside the currently held Sandbox placement.
+
+use std::future::{poll_fn, Future};
+use std::task::Poll;
+
+use cma_operation_runner::{receiver::receiver_window_live, routing::running_placement_holds};
+use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
+use layer2_core::SandboxId;
+use tokio::sync::watch;
+use tokio::time::{sleep_until, Instant};
+
+use super::receiver_placement_rules::placement_loss_reason;
+
+// formal: core — Compare the assigned member with both the recorded and canonical shard. | cma_operation_runner::routing::running_placement_holds
+pub fn assigns_shard(
+    scope: &WorkScope<'_>,
+    candidate: &ScopedCandidate<SandboxId>,
+    member: &str,
+) -> bool {
+    running_placement_holds(
+        scope,
+        member,
+        candidate.shard_id,
+        layer2_core::sandbox_shard_id(candidate.sandbox_id.as_str()),
+    )
+}
+
+// formal: core — Return the observed deadline only when the lease member still holds the exact shard. | cma_operation_runner::routing::running_placement_holds
+pub fn held_deadline(
+    scope: Option<WorkScope<'_>>,
+    candidate: &ScopedCandidate<SandboxId>,
+    member: &str,
+    valid_until: Instant,
+) -> Option<Instant> {
+    scope.filter(|scope| assigns_shard(scope, candidate, member))?;
+    Some(valid_until)
+}
+
+// formal: core — Project the exact current scope and canonical shard through the proved diagnostic rule. | receiver_placement_rules::placement_loss_reason
+pub fn loss_reason(
+    scope: Option<WorkScope<'_>>,
+    candidate: &ScopedCandidate<SandboxId>,
+    member: &str,
+) -> &'static str {
+    placement_loss_reason(
+        scope
+            .as_ref()
+            .map(|scope| assigns_shard(scope, candidate, member)),
+    )
+}
+
+/// Run the effect while the current placement holds and check every revision.
+/// None means the placement ended before the effect completed.
+// formal: blocked — Race the effect and observed placement revision, keeping the original polling priority. | Tokio watch and select | while_placed | receiver_placement::revision_resamples_placement_and_stops_the_parked_effect
+pub async fn while_held<F: Future>(
+    revisions: &mut watch::Receiver<u64>,
+    placement: impl Fn() -> Option<Instant>,
+    effect: F,
+) -> Option<F::Output> {
+    let placed = while_placed(&placement, effect);
+    tokio::pin!(placed);
+    loop {
+        tokio::select! {
+            biased;
+            output = &mut placed => return output,
+            changed = revisions.changed() => {
+                if changed.is_err() || placement().is_none() {
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+// formal: blocked — Read the current deadline and clock before polling the original effect. | Tokio Instant, Sleep and Future polling | receiver_window_live | receiver_placement::exact_expiry_refuses_before_the_effect_is_polled
+pub async fn while_placed<F: Future>(
+    placement_deadline: impl Fn() -> Option<Instant>,
+    effect: F,
+) -> Option<F::Output> {
+    let mut effect = std::pin::pin!(effect);
+    let mut expiry = std::pin::pin!(sleep_until(Instant::now()));
+    poll_fn(|cx| loop {
+        let Some(deadline) = placement_deadline().filter(|until| {
+            receiver_window_live(until.saturating_duration_since(Instant::now()).as_nanos())
+        }) else {
+            return Poll::Ready(None);
+        };
+        if expiry.deadline() != deadline {
+            expiry.as_mut().reset(deadline);
+        }
+        if expiry.as_mut().poll(cx).is_pending() {
+            return effect.as_mut().poll(cx).map(Some);
+        }
+    })
+    .await
+}

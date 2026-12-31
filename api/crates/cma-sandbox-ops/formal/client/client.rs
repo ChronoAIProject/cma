@@ -1636,3 +1636,6 @@ mod unpublished_recovery_numbered;
 
 #[path = "lifecycle_support.rs"]
 mod lifecycle_support;
+
+#[path = "receiver_placement.rs"]
+mod receiver_placement;

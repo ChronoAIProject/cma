@@ -1,6 +1,5 @@
-use std::future::{poll_fn, Future};
+use std::future::Future;
 use std::sync::Arc;
-use std::task::Poll;
 
 use cma_operation_runner::receiver::{
     receiver_epoch_requires_binding, receiver_renewal_plan, receiver_renewal_progress,
@@ -11,6 +10,8 @@ use cma_operation_runner::receiver::{
     ReceiverSendAction, ReceiverSendObservation, RetainedReceiver, TakeoverTarget,
     WorkerReceiverAuthority,
 };
+#[cfg(test)]
+use cma_sandbox_ops::worker::receiver_placement::while_placed;
 use layer2_core::agent_ownership::ScopedCandidate;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -18,7 +19,9 @@ use layer2_core::SandboxId;
 use layer3_adapter::owner_protocol::SandboxOwnerToken;
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::{RetainedStartupPolicyPredecessor, RuntimeHandle};
-use tokio::time::{sleep_until, Instant};
+#[cfg(test)]
+use tokio::time::sleep_until;
+use tokio::time::Instant;
 
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::agent_manager::takeover::{ConfirmedSandboxReceiver, SandboxOperationAuthority};
@@ -564,26 +567,6 @@ pub(in crate::sandbox) async fn with_fixture_receiver_scope<F: Future>(
         },
     };
     Ok(authority.run(effect).await)
-}
-
-async fn while_placed<F: Future>(
-    placement_deadline: impl Fn() -> Option<Instant>,
-    effect: F,
-) -> Option<F::Output> {
-    let mut effect = std::pin::pin!(effect);
-    let mut expiry = std::pin::pin!(sleep_until(Instant::now()));
-    poll_fn(|cx| loop {
-        let Some(deadline) = placement_deadline().filter(|until| Instant::now() < *until) else {
-            return Poll::Ready(None);
-        };
-        if expiry.deadline() != deadline {
-            expiry.as_mut().reset(deadline);
-        }
-        if expiry.as_mut().poll(cx).is_pending() {
-            return effect.as_mut().poll(cx).map(Some);
-        }
-    })
-    .await
 }
 
 #[cfg(test)]
