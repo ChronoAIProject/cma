@@ -184,11 +184,11 @@ pub fn manifest_indexes() -> Vec<IndexModel> {
 }
 
 // formal: no decision — Preserve the existing typed adapter refusal and text.
-fn rejected(message: &'static str) -> AdapterError {
+pub(super) fn rejected(message: &'static str) -> AdapterError {
     AdapterError::Rejected(message.into())
 }
 
 // formal: no decision — Preserve the existing typed adapter failure and text.
-fn unavailable(message: &'static str) -> AdapterError {
+pub(super) fn unavailable(message: &'static str) -> AdapterError {
     AdapterError::Unavailable(message.into())
 }

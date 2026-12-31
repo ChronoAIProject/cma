@@ -14,13 +14,11 @@ use mongodb::{Client, Collection};
 use super::checkpoint_storage::CheckpointBlobStore;
 use super::durability::majority_collection;
 
-mod download;
-use cma_core_store::checkpoint_objects::model;
+use cma_core_store::checkpoint_objects::{download::published_archive, model};
 #[cfg(test)]
 #[path = "checkpoint_objects/model_fixtures.rs"]
 mod model_fixtures;
 mod purge;
-mod retention;
 #[path = "checkpoint_objects/tombstone_authority.rs"]
 mod tombstones;
 
@@ -29,7 +27,6 @@ use model::{manifest_indexes, validate_sandbox_id};
 const MANIFESTS: &str = "checkpoint_objects";
 const GATES: &str = "checkpoint_archive_gates";
 const TOMBSTONES: &str = "checkpoint_archive_tombstones";
-pub(super) use retention::{prune_evicted, RetentionError};
 
 /// Mongo-backed archive authority shared by all sandbox-confined views.
 #[derive(Clone)]
@@ -107,6 +104,10 @@ impl MongoCheckpointObjectStore {
         )
     }
 
+    pub(super) fn manifests(&self) -> &Collection<Document> {
+        &self.manifests
+    }
+
     pub(super) fn for_sandbox(
         &self,
         sandbox_id: &str,
@@ -151,7 +152,17 @@ impl CheckpointArchiveStore for SandboxCheckpointArchiveStore {
     }
 
     async fn download(&self, object_reference: &str) -> AdapterResult<CheckpointArchiveDownload> {
-        download::download(&self.store, &self.sandbox_id, object_reference).await
+        let archive =
+            published_archive(&self.store.manifests, &self.sandbox_id, object_reference).await?;
+        self.store
+            .objects
+            .download(
+                &archive.object_key,
+                object_reference,
+                &archive.sha256,
+                archive.size_bytes,
+            )
+            .await
     }
 }
 

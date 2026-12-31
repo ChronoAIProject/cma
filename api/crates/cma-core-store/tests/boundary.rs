@@ -1313,3 +1313,6 @@ mod stored_enum;
 
 #[path = "boundary/agent_log_encoding.rs"]
 mod agent_log_encoding;
+
+#[path = "boundary/checkpoint_archive_retention.rs"]
+mod checkpoint_archive_retention;

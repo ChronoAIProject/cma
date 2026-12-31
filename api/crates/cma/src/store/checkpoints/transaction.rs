@@ -136,7 +136,7 @@ async fn publish_validated(
         &mutation.sandbox.lifecycle.checkpoints,
     ) {
         prune_evicted(
-            &store.checkpoint_objects,
+            store.checkpoint_objects.manifests(),
             current.id.as_str(),
             evicted,
             session,

@@ -10,7 +10,6 @@ use mongodb::options::IndexOptions;
 use mongodb::{Collection, IndexModel};
 use serde::{Deserialize, Serialize};
 
-use super::checkpoint_objects::{prune_evicted, RetentionError};
 use super::lifecycle_execution::LifecycleLoadError;
 use super::sandbox_events::TransactionEventError;
 use super::sandbox_mongo::{
@@ -19,6 +18,7 @@ use super::sandbox_mongo::{
     TRANSACTION_ATTEMPTS,
 };
 use super::sandboxes::{read_sandbox, sandbox_replacement_fields};
+use cma_core_store::checkpoint_objects::retention::{prune_evicted, RetentionError};
 
 mod agents;
 mod reconciliation;

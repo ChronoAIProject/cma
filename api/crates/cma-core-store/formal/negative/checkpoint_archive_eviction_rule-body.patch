@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/retention_rules.rs
++++ b/src/checkpoint_objects/retention_rules.rs
+@@ -67,3 +67,3 @@
+         from: "published",
+-        to: "deleting",
++        to: "published",
+     })
