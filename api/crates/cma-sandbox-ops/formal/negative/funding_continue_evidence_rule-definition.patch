@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -460,3 +460,3 @@
+ pub open spec fn funding_continue_evidence_rule(failure: &FundingError, result: bool) -> bool {
+-    !result <==> failure is Conflict
++    (!result <==> failure is Conflict) || failure is Conflict
+ }

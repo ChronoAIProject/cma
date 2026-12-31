@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -781,3 +781,3 @@
+ pub fn funding_sweep_due(unbilled_generation: Option<u64>) -> bool {
+-    unbilled_generation.is_none()
++    unbilled_generation.is_some()
+ }

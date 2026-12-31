@@ -1,3 +1,4 @@
+use cma_sandbox_domain::status::SandboxStatus;
 use cma_sandbox_ops::funding::FundingError;
 use cma_sandbox_ops::funding_rules::*;
 
@@ -13,11 +14,13 @@ pub fn check_failure_retry_rule(attempts: u32, delay: u64, now: u64) {
     assert(capped == Some((33, 162))); // checks failure_retry_rule with check_failure_retry_rule in funding_review::failure_retry_rule
 }
 pub fn check_sweep_allocation_rule(generation: u64, funded: u64, running: bool, disk: u32) {
-    let result = sweep_allocation(generation, funded, false, true, running, 300, 600, disk);
+    let result = sweep_allocation(generation, funded, SandboxStatus::Active, true, running, 300, 600, disk);
     assert(!result.running && result.cpu_millis == 0 && result.memory_mib == 0 && result.disk_gib == disk);
-    let refused = sweep_allocation(2, 1, false, false, true, 100, 200, 10);
-    assert(!refused.should_fund); // checks sweep_allocation_rule with check_sweep_allocation_rule in funding_review::sweep_allocation_rule
-    let paid = sweep_allocation(1, 1, false, true, true, 100, 200, 10);
+    let replaced = sweep_allocation(1, 1, SandboxStatus::Rotating, false, true, 100, 200, 10);
+    assert(!replaced.should_fund); // checks sweep_allocation_rule with check_sweep_allocation_rule in funding_review::sweep_allocation_rule
+    let refused = sweep_allocation(2, 1, SandboxStatus::Active, false, true, 100, 200, 10);
+    assert(!refused.should_fund);
+    let paid = sweep_allocation(1, 1, SandboxStatus::Active, true, true, 100, 200, 10);
     assert(paid.should_fund && paid.disk_gib == 10 && paid.cpu_millis == 0 && paid.memory_mib == 0);
 }
 pub fn check_sweep_deadline_rule(covered_until: u64, now: u64, stopped: bool) {
@@ -306,5 +309,71 @@ pub fn check_funding_evidence_action_rule() {
     assert(early == FundingEvidenceAction::Wait);
     let frozen = funding_evidence_action(130, 130, true);
     assert(frozen == FundingEvidenceAction::AlreadyFrozen);
+}
+
+pub fn check_funding_sweep_due_rule() {
+    let enrolled = funding_sweep_due(None);
+    assert(enrolled);
+    let excluded = funding_sweep_due(Some(7));
+    assert(!excluded); // checks funding_sweep_due_rule with check_funding_sweep_due_rule in funding_review::funding_sweep_due_rule
+}
+
+pub fn check_funding_continue_evidence_rule(message: String) {
+    let unavailable = funding_continue_evidence(&FundingError::Retryable(message));
+    assert(unavailable);
+    let stale = funding_continue_evidence(&FundingError::Conflict);
+    assert(!stale); // checks funding_continue_evidence_rule with check_funding_continue_evidence_rule in funding_review::funding_continue_evidence_rule
+}
+
+pub fn check_funding_sweep_retry_rule() {
+    let regular = funding_sweep_retry(17);
+    assert(regular == 22); // checks funding_sweep_retry_rule with check_funding_sweep_retry_rule in funding_review::funding_sweep_retry_rule
+    let capped = funding_sweep_retry(u64::MAX - 3);
+    assert(capped == u64::MAX);
+}
+
+pub fn check_confirmed_funding_rule() {
+    let funded = confirmed_funding(7, Some(6), Some(30));
+    assert(match funded { ConfirmedFunding::Inspect { until } => until == 30, _ => false });
+    let excluded = confirmed_funding(7, Some(7), None);
+    assert(excluded is Unbilled); // checks confirmed_funding_rule with check_confirmed_funding_rule in funding_review::confirmed_funding_rule
+    let missing = confirmed_funding(7, Some(6), None);
+    assert(missing is Missing);
+}
+
+pub fn check_funding_coverage_effect_rule() {
+    let live = funding_coverage_effect(9, 20, 10, 7, true);
+    assert(live is PublishDeadline);
+    let expired = funding_coverage_effect(9, 20, 10, 8, true);
+    assert(expired is Expired); // checks funding_coverage_effect_rule with check_funding_coverage_effect_rule in funding_review::funding_coverage_effect_rule
+    let unbound = funding_coverage_effect(9, 20, 10, 7, false);
+    assert(unbound is Current);
+}
+
+pub fn check_funding_settle_rule() {
+    let active = funding_settle(Completion::Current, None);
+    assert(active);
+    let excluded = funding_settle(Completion::Current, Some(1));
+    assert(!excluded); // checks funding_settle_rule with check_funding_settle_rule in funding_review::funding_settle_rule
+    let stale = funding_settle(Completion::Stale, None);
+    assert(!stale);
+}
+
+pub fn check_funding_count_completed_rule() {
+    let success = funding_count_completed(3, true);
+    assert(success == 4);
+    let deferred = funding_count_completed(3, false);
+    assert(deferred == 3); // checks funding_count_completed_rule with check_funding_count_completed_rule in funding_review::funding_count_completed_rule
+    let limit = funding_count_completed(usize::MAX, true);
+    assert(limit == usize::MAX);
+}
+
+pub fn check_funding_checkpoint_rule(retained: usize) {
+    let observed = funding_checkpoint_required(retained);
+    assert(observed ==> retained > 0);
+    let first = funding_checkpoint_required(1);
+    assert(first); // checks funding_checkpoint_rule with check_funding_checkpoint_rule in funding_review::funding_checkpoint_rule
+    let empty = funding_checkpoint_required(0);
+    assert(!empty);
 }
 }

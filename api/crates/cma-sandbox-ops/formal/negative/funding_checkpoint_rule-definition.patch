@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -118,3 +118,3 @@
+ pub open spec fn funding_checkpoint_rule(retained: usize, result: bool) -> bool {
+-    result <==> 0 < retained
++    (result <==> 0 < retained) || (retained == 1 && !result)
+ }

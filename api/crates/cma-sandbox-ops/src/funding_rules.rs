@@ -1,6 +1,7 @@
 //! Pure qualification rules at the funding port boundary.
 
 use crate::funding::FundingError;
+use cma_sandbox_domain::status::SandboxStatus;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -527,19 +528,20 @@ pub struct SweepAllocation {
 }
 
 // Rule — A sweep retains the disk quantity but cannot fund compute for a stopped or non-running runtime, nor fund any allocation for a replacement generation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sweep_allocation_rule(generation, funded, replacing, stopped, running, cpu, memory, disk, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sweep_allocation_rule(generation, funded, status, stopped, running, cpu, memory, disk, result)))]
 #[allow(clippy::too_many_arguments)]
 pub fn sweep_allocation(
     generation: u64,
     funded: u64,
-    replacing: bool,
+    status: SandboxStatus,
     stopped: bool,
     running: bool,
     cpu: u32,
     memory: u32,
     disk: u32,
 ) -> SweepAllocation {
-    let replacement_pending = generation != funded || replacing;
+    let replacement_pending = generation != funded
+        || matches!(status, SandboxStatus::Reviving | SandboxStatus::Rotating);
     let running = !stopped && running;
     SweepAllocation {
         running,
@@ -1079,4 +1081,95 @@ pub fn funding_evidence_action(until: u64, now: u64, frozen: bool) -> FundingEvi
     } else {
         FundingEvidenceAction::Freeze
     }
+}
+
+// Rule — A reconciliation sweep can run only for a billed generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_sweep_due_rule(unbilled_generation, result)))]
+pub fn funding_sweep_due(unbilled_generation: Option<u64>) -> bool {
+    unbilled_generation.is_none()
+}
+
+// Rule — An evidence conflict stops the sweep. Other evidence failures record the error and retain confirmed coverage.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_continue_evidence_rule(failure, result)))]
+pub fn funding_continue_evidence(failure: &FundingError) -> bool {
+    !matches!(failure, FundingError::Conflict)
+}
+
+// Rule — After a successful sweep the next opportunity is five seconds later, capped at the timestamp ceiling.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_sweep_retry_rule(now, result)))]
+pub fn funding_sweep_retry(now: u64) -> u64 {
+    now.saturating_add(5)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConfirmedFunding {
+    Unbilled,
+    Missing,
+    Inspect { until: u64 },
+}
+
+// Rule — Only the exact admitted unbilled generation skips coverage. Otherwise the persisted receipt supplies its exact cutoff or the caller reports absence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures confirmed_funding_rule(generation, unbilled, receipt, result)))]
+pub fn confirmed_funding(
+    generation: u64,
+    unbilled: Option<u64>,
+    receipt: Option<u64>,
+) -> ConfirmedFunding {
+    if unbilled == Some(generation) {
+        ConfirmedFunding::Unbilled
+    } else {
+        match receipt {
+            Some(until) => ConfirmedFunding::Inspect { until },
+            None => ConfirmedFunding::Missing,
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum FundingCoverageEffect {
+    Expired,
+    Current,
+    PublishDeadline,
+}
+
+// Rule — Apply the live coverage margins at the sampled start plus elapsed time. Only an attached runtime receives a deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_coverage_effect_rule(from, until, started, elapsed, attached, result)))]
+pub fn funding_coverage_effect(
+    from: u64,
+    until: u64,
+    started: u64,
+    elapsed: u64,
+    attached: bool,
+) -> FundingCoverageEffect {
+    if !funding_live(from, until, started.saturating_add(elapsed)) {
+        FundingCoverageEffect::Expired
+    } else if attached {
+        FundingCoverageEffect::PublishDeadline
+    } else {
+        FundingCoverageEffect::Current
+    }
+}
+
+// Rule — An exact current completion may mark stopped only for billed state.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_settle_rule(completion, unbilled, result)))]
+pub fn funding_settle(completion: Completion, unbilled: Option<u64>) -> bool {
+    matches!(completion, Completion::Current) && unbilled.is_none()
+}
+
+// Rule — Count only successful completed reconciliation attempts.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_count_completed_rule(completed, succeeded, result)))]
+pub fn funding_count_completed(completed: usize, succeeded: bool) -> usize {
+    if succeeded {
+        completed.saturating_add(1)
+    } else {
+        completed
+    }
+}
+
+// Rule — Checkpoint usage once when any funded window remains after pending receipt recovery.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_checkpoint_rule(retained, result)))]
+pub fn funding_checkpoint_required(retained: usize) -> bool {
+    retained != 0
 }

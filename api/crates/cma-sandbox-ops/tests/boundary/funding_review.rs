@@ -1,3 +1,4 @@
+use cma_sandbox_domain::status::SandboxStatus;
 use cma_sandbox_ops::funding::FundingError;
 use cma_sandbox_ops::funding_rules::*;
 
@@ -15,7 +16,7 @@ fn failure_retry_rule() {
 
 #[test]
 fn sweep_allocation_rule() {
-    let stopped = sweep_allocation(1, 1, false, true, true, 100, 200, 10);
+    let stopped = sweep_allocation(1, 1, SandboxStatus::Active, true, true, 100, 200, 10);
     assert_eq!(
         stopped,
         SweepAllocation {
@@ -27,10 +28,15 @@ fn sweep_allocation_rule() {
             should_fund: true
         }
     );
-    let replacement = sweep_allocation(2, 1, false, false, true, 100, 200, 10);
+    let replacement = sweep_allocation(2, 1, SandboxStatus::Active, false, true, 100, 200, 10);
     assert!(replacement.replacement_pending);
     assert!(!replacement.should_fund);
-    assert!(!sweep_allocation(1, 1, true, false, true, 100, 200, 10).should_fund);
+    assert!(
+        !sweep_allocation(1, 1, SandboxStatus::Reviving, false, true, 100, 200, 10).should_fund
+    );
+    assert!(
+        !sweep_allocation(1, 1, SandboxStatus::Rotating, false, true, 100, 200, 10).should_fund
+    );
 }
 
 #[test]
@@ -317,4 +323,84 @@ fn funding_evidence_action_rule() {
         funding_evidence_action(130, 130, true),
         FundingEvidenceAction::AlreadyFrozen
     );
+}
+
+#[test]
+fn funding_sweep_due_rule() {
+    assert!(funding_sweep_due(None));
+    assert!(!funding_sweep_due(Some(7)));
+}
+
+#[test]
+fn funding_continue_evidence_rule() {
+    assert!(funding_continue_evidence(&FundingError::Retryable(
+        String::new()
+    )));
+    assert!(funding_continue_evidence(&FundingError::RateLimited(1)));
+    assert!(!funding_continue_evidence(&FundingError::Conflict));
+}
+
+#[test]
+fn funding_sweep_retry_rule() {
+    assert_eq!(funding_sweep_retry(17), 22);
+    assert_eq!(funding_sweep_retry(u64::MAX - 5), u64::MAX);
+    assert_eq!(funding_sweep_retry(u64::MAX - 4), u64::MAX);
+}
+
+#[test]
+fn confirmed_funding_rule() {
+    assert_eq!(
+        confirmed_funding(7, Some(6), Some(30)),
+        ConfirmedFunding::Inspect { until: 30 }
+    );
+    assert_eq!(
+        confirmed_funding(7, Some(7), None),
+        ConfirmedFunding::Unbilled
+    );
+    assert_eq!(
+        confirmed_funding(7, Some(6), None),
+        ConfirmedFunding::Missing
+    );
+}
+
+#[test]
+fn funding_coverage_effect_rule() {
+    assert_eq!(
+        funding_coverage_effect(9, 20, 10, 7, true),
+        FundingCoverageEffect::PublishDeadline
+    );
+    assert_eq!(
+        funding_coverage_effect(9, 20, 10, 8, true),
+        FundingCoverageEffect::Expired
+    );
+    assert_eq!(
+        funding_coverage_effect(9, 20, 10, 7, false),
+        FundingCoverageEffect::Current
+    );
+    assert_eq!(
+        funding_coverage_effect(9, u64::MAX, 10, u64::MAX, true),
+        FundingCoverageEffect::Expired
+    );
+}
+
+#[test]
+fn funding_settle_rule() {
+    assert!(funding_settle(Completion::Current, None));
+    assert!(!funding_settle(Completion::Current, Some(1)));
+    assert!(!funding_settle(Completion::Stale, None));
+    assert!(!funding_settle(Completion::Conflict, None));
+}
+
+#[test]
+fn funding_count_completed_rule() {
+    assert_eq!(funding_count_completed(3, true), 4);
+    assert_eq!(funding_count_completed(3, false), 3);
+    assert_eq!(funding_count_completed(usize::MAX, true), usize::MAX);
+}
+
+#[test]
+fn funding_checkpoint_rule() {
+    assert!(!funding_checkpoint_required(0));
+    assert!(funding_checkpoint_required(1));
+    assert!(funding_checkpoint_required(usize::MAX));
 }

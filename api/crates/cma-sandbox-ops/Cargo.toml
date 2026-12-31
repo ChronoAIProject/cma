@@ -1599,6 +1599,8 @@ items = [
     "worker::credential_rotation::credential_delivery_projection",
     "worker::credential_rotation::retained_pending_requires_replacement",
     "worker::credential_rules",
+    "worker::turn_timeout_rules",
+    "worker::turn_timeout_rules::turn_timeout_candidate",
     "worker::credential_rules::CredentialDeliveryEvidence",
     "worker::credential_rules::CredentialDeliveryEvidence::generation",
     "worker::credential_rules::CredentialDeliveryEvidence::pending",
@@ -4054,4 +4056,26 @@ items = [
     "funding_rules::funding_interval_prefix",
     "funding_rules::funding_scan_cursor",
     "funding_rules::funding_scan_row",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify funding sweep eligibility, live coverage and settlement."
+items = [
+    "funding_rules::ConfirmedFunding",
+    "funding_rules::ConfirmedFunding::Inspect",
+    "funding_rules::ConfirmedFunding::Missing",
+    "funding_rules::ConfirmedFunding::Unbilled",
+    "funding_rules::FundingCoverageEffect",
+    "funding_rules::FundingCoverageEffect::Current",
+    "funding_rules::FundingCoverageEffect::Expired",
+    "funding_rules::FundingCoverageEffect::PublishDeadline",
+    "funding_rules::confirmed_funding",
+    "funding_rules::funding_checkpoint_required",
+    "funding_rules::funding_continue_evidence",
+    "funding_rules::funding_count_completed",
+    "funding_rules::funding_coverage_effect",
+    "funding_rules::funding_settle",
+    "funding_rules::funding_sweep_due",
+    "funding_rules::funding_sweep_retry",
 ]

@@ -136,14 +136,14 @@ impl ProviderFundingAdapter {
     }
 
     /// Reconcile a snapshot selected by the funding state store under its save fence.
-    // formal: blocked — Async state recovery, checkpoint, evidence and renewal scheduling with legacy Sandbox allocation | funding_ports::evidence_failure_does_not_discard_newly_confirmed_coverage
+    // formal: blocked — Await recovery, checkpoint, evidence and renewal using funding_sweep_due, funding_checkpoint_required, funding_continue_evidence, sweep_allocation and funding_sweep_retry | funding_ports::evidence_failure_does_not_discard_newly_confirmed_coverage
     pub async fn reconcile(
         &self,
         mut state: SandboxBillingState,
         now: SystemTime,
     ) -> Result<(), FundingError> {
         // Excluded generations are admitted only by lifecycle callers, never a sweep.
-        if state.unbilled_generation.is_some() {
+        if !funding_rules::funding_sweep_due(state.unbilled_generation) {
             return Ok(());
         }
         let id = SandboxId(state.sandbox_id.clone());
@@ -157,12 +157,12 @@ impl ProviderFundingAdapter {
                 return Err(error);
             }
         }
-        if !state.windows.is_empty() {
+        if funding_rules::funding_checkpoint_required(state.windows.len()) {
             self.state.checkpoint(&id, now).await?;
         }
         // Evidence outages must not discard a confirmed funding receipt.
         if let Err(error) = self.emit_evidence(&mut state, seconds(now)).await {
-            if matches!(error, FundingError::Conflict) {
+            if !funding_rules::funding_continue_evidence(&error) {
                 return Err(error);
             }
             state.last_error = Some(error.to_string());
@@ -174,11 +174,7 @@ impl ProviderFundingAdapter {
         let sweep = funding_rules::sweep_allocation(
             generation(&sandbox),
             state.runtime_generation,
-            matches!(
-                sandbox.status,
-                layer2_core::sandbox::SandboxStatus::Reviving
-                    | layer2_core::sandbox::SandboxStatus::Rotating
-            ),
+            sandbox.status,
             state.stopped,
             observed.running,
             observed.cpu_millis,
@@ -218,14 +214,14 @@ impl ProviderFundingAdapter {
                 }
             }
         }
-        state.retry_at = seconds(now).saturating_add(5);
+        state.retry_at = funding_rules::funding_sweep_retry(seconds(now));
         self.state.save(&mut state).await
     }
 }
 
 #[async_trait]
 impl SandboxFundingAdapter for ProviderFundingAdapter {
-    // formal: blocked — Async intent persistence, exact provider request recovery, fresh clock sample and deadline effect use the proved admission and coverage rules | funding_ports::reserve_is_durable_idempotent_and_renews_only_at_boundary
+    // formal: blocked — Await intent persistence and provider recovery; confirmed_funding and funding_coverage_effect govern the receipt cutoff and deadline publication | funding_ports::reserve_is_durable_idempotent_and_renews_only_at_boundary
     async fn ensure_coverage(
         &self,
         sandbox: &Sandbox,
@@ -282,35 +278,47 @@ impl SandboxFundingAdapter for ProviderFundingAdapter {
             self.failure(sandbox, &mut state, &error, now).await?;
             return Err(error);
         }
-        if state.unbilled_generation == Some(generation) {
-            return Ok(None);
+        use funding_rules::{ConfirmedFunding, FundingCoverageEffect};
+        let until = match funding_rules::confirmed_funding(
+            generation,
+            state.unbilled_generation,
+            state.current.as_ref().map(|receipt| receipt.covered_until),
+        ) {
+            ConfirmedFunding::Unbilled => return Ok(None),
+            ConfirmedFunding::Missing => {
+                return Err(FundingError::Invalid("funding receipt missing".into()));
+            }
+            ConfirmedFunding::Inspect { until } => until,
+        };
+        match funding_rules::funding_coverage_effect(
+            state.coverage_start,
+            until,
+            seconds(now),
+            started.elapsed().as_secs(),
+            sandbox.runtime.is_some(),
+        ) {
+            FundingCoverageEffect::Expired => {
+                return Err(FundingError::Retryable(
+                    "confirmed coverage is not live".into(),
+                ));
+            }
+            FundingCoverageEffect::Current => {}
+            FundingCoverageEffect::PublishDeadline => {
+                let receipt = state.current.as_ref().expect("confirmed funding receipt");
+                let runtime = FundingRuntime::for_state(&state, sandbox)?
+                    .ok_or(FundingError::Conflict)?
+                    .confirmed(receipt)?;
+                self.control.deadline(runtime).await?;
+            }
         }
-        let receipt = state
-            .current
-            .as_ref()
-            .ok_or_else(|| FundingError::Invalid("funding receipt missing".into()))?;
-        let observed_now = seconds(now).saturating_add(started.elapsed().as_secs());
-        if !funding_rules::funding_live(state.coverage_start, receipt.covered_until, observed_now) {
-            return Err(FundingError::Retryable(
-                "confirmed coverage is not live".into(),
-            ));
-        }
-        if sandbox.runtime.is_some() {
-            let runtime = FundingRuntime::for_state(&state, sandbox)?
-                .ok_or(FundingError::Conflict)?
-                .confirmed(receipt)?;
-            self.control.deadline(runtime).await?;
-        }
-        Ok(Some(receipt.covered_until))
+        Ok(Some(until))
     }
 
-    // formal: blocked — Async compare-and-swap save of stopped metadata after exact completion qualification | funding_ports::stale_stop_callback_cannot_mark_new_generation_funding_stopped
+    // formal: blocked — Apply funding_settle after exact completion_state qualification, then await the fenced metadata save | funding_ports::stale_stop_callback_cannot_mark_new_generation_funding_stopped
     async fn settle(&self, sandbox: &Sandbox, now: SystemTime) -> Result<(), FundingError> {
         if let Some(mut state) = self.state.load(&sandbox.id).await? {
-            if !runtime_scope::completion_applies(&state, sandbox)? {
-                return Ok(());
-            }
-            if state.unbilled_generation.is_some() {
+            let completion = runtime_scope::completion_state(&state, sandbox)?;
+            if !funding_rules::funding_settle(completion, state.unbilled_generation) {
                 return Ok(());
             }
             state.stopped = true;
@@ -320,7 +328,7 @@ impl SandboxFundingAdapter for ProviderFundingAdapter {
         Ok(())
     }
 
-    // formal: blocked — Async bounded stream polls reconciliations and counts successful results | funding_ports::non_cohort_generation_remains_unbilled_across_retry_restart_and_sweep
+    // formal: blocked — Use funding_count_completed for each outcome from the bounded asynchronous reconciliation stream | funding_ports::non_cohort_generation_remains_unbilled_across_retry_restart_and_sweep
     async fn renew_due(&self, now: SystemTime) -> Result<usize, FundingError> {
         use futures_util::{StreamExt, stream};
         let states = self.state.due(seconds(now)).await?;
@@ -328,11 +336,9 @@ impl SandboxFundingAdapter for ProviderFundingAdapter {
             .buffer_unordered(16);
         let mut completed = 0;
         while let Some(result) = results.next().await {
-            match result {
-                Ok(()) => completed += 1,
-                Err(error) => {
-                    tracing::warn!(target: "cma::sandbox::funding", %error, "Sandbox funding reconciliation will retry")
-                }
+            completed = funding_rules::funding_count_completed(completed, result.is_ok());
+            if let Err(error) = result {
+                tracing::warn!(target: "cma::sandbox::funding", %error, "Sandbox funding reconciliation will retry");
             }
         }
         Ok(completed)

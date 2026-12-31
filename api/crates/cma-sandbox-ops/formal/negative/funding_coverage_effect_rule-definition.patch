@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -332,3 +332,3 @@
+         FundingCoverageEffect::Current => live && !attached,
+-        FundingCoverageEffect::PublishDeadline => live && attached,
++        FundingCoverageEffect::PublishDeadline => attached,
+     }

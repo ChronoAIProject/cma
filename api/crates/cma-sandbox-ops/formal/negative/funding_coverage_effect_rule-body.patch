@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -839,3 +839,3 @@
+ ) -> FundingCoverageEffect {
+-    if !funding_live(from, until, started.saturating_add(elapsed)) {
++    if !funding_live(from, until, started) {
+         FundingCoverageEffect::Expired

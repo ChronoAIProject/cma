@@ -1,0 +1,7 @@
+--- a/src/worker/turn_timeout_rules.rs
++++ b/src/worker/turn_timeout_rules.rs
+@@ -14,3 +14,3 @@
+     match observed {
+-        Some((policy, true, armed_deadline)) if armed_deadline == deadline => Some(policy),
++        Some((policy, true, armed_deadline)) if armed_deadline <= deadline => Some(policy),
+         _ => None,

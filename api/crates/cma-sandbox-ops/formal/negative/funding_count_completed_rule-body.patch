@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -857,3 +857,3 @@
+ pub fn funding_count_completed(completed: usize, succeeded: bool) -> usize {
+-    if succeeded {
++    if !succeeded {
+         completed.saturating_add(1)

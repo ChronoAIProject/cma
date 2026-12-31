@@ -1,5 +1,7 @@
 --- a/src/funding_rules_spec.rs
 +++ b/src/funding_rules_spec.rs
-@@ -176,1 +176,1 @@
+@@ -199,3 +199,3 @@
+         && result.replacement_pending == !same_generation
 -        && result.should_fund == (same_generation && (compute || disk > 0))
-+        && (result.should_fund == (same_generation && (compute || disk > 0)) || result.should_fund && (compute || disk > 0))
++        && (result.should_fund == (same_generation && (compute || disk > 0)) || status is Rotating && result.should_fund)
+ }

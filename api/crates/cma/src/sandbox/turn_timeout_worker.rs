@@ -1,6 +1,7 @@
 //! Retained deadlines run independently of admission switches.
 use std::{sync::Arc, time::Duration};
 
+use cma_sandbox_ops::worker::turn_timeout_rules::turn_timeout_candidate;
 use layer2_core::{
     agent_ownership::OwnershipCoordinator,
     sandbox::{
@@ -120,12 +121,14 @@ pub(crate) async fn settle_candidate(
     let Some(snapshot) = store.agent_message_snapshot(&candidate.id).await? else {
         return Ok(());
     };
-    let Some(policy) = &snapshot.agent.conversation.turn_timeout else {
-        return Err(SandboxStoreError::Conflict);
-    };
-    if !policy.is_armed() || policy.deadline_at_ms() != candidate.deadline_at_ms {
-        return Err(SandboxStoreError::Conflict);
-    }
+    let observed = snapshot
+        .agent
+        .conversation
+        .turn_timeout
+        .as_ref()
+        .map(|policy| (policy, policy.is_armed(), policy.deadline_at_ms()));
+    let policy = turn_timeout_candidate(observed, candidate.deadline_at_ms)
+        .ok_or(SandboxStoreError::Conflict)?;
     let command = store
         .get_command(&policy.binding().command_id)
         .await

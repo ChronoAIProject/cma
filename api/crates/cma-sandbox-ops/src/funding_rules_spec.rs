@@ -187,9 +187,9 @@ pub open spec fn failure_retry_rule(conflict: bool, attempts: u32, rate_limit: O
         }
     }
 }
-pub open spec fn sweep_allocation_rule(generation: u64, funded: u64, replacing: bool, stopped: bool, running: bool, cpu: u32, memory: u32, disk: u32, result: SweepAllocation) -> bool {
+pub open spec fn sweep_allocation_rule(generation: u64, funded: u64, status: SandboxStatus, stopped: bool, running: bool, cpu: u32, memory: u32, disk: u32, result: SweepAllocation) -> bool {
     let compute = running && !stopped;
-    let same_generation = generation == funded && !replacing;
+    let same_generation = generation == funded && !(status is Reviving || status is Rotating);
     result.running == compute && result.disk_gib == disk
         && (if compute { result.cpu_millis == cpu && result.memory_mib == memory } else { result.cpu_millis == 0 && result.memory_mib == 0 })
         && result.replacement_pending == !same_generation
@@ -449,5 +449,55 @@ pub open spec fn funding_evidence_action_rule(
         FundingEvidenceAction::Freeze => now >= until && !frozen,
         FundingEvidenceAction::AlreadyFrozen => now >= until && frozen,
     }
+}
+}
+
+verus! {
+pub open spec fn funding_sweep_due_rule(unbilled_generation: Option<u64>, result: bool) -> bool {
+    !result <==> unbilled_generation.is_some()
+}
+
+pub open spec fn funding_continue_evidence_rule(failure: &FundingError, result: bool) -> bool {
+    !result <==> failure is Conflict
+}
+
+pub open spec fn funding_sweep_retry_rule(now: u64, result: u64) -> bool {
+    result as int <= now as int + 5
+    && (result == u64::MAX || result as int == now as int + 5)
+}
+
+pub open spec fn confirmed_funding_rule(
+    generation: u64, unbilled: Option<u64>, receipt: Option<u64>, result: ConfirmedFunding,
+) -> bool {
+    match result {
+        ConfirmedFunding::Unbilled => unbilled == Some(generation),
+        ConfirmedFunding::Missing => unbilled != Some(generation) && receipt.is_none(),
+        ConfirmedFunding::Inspect { until } => unbilled != Some(generation) && receipt == Some(until),
+    }
+}
+
+pub open spec fn funding_coverage_effect_rule(
+    from: u64, until: u64, started: u64, elapsed: u64, attached: bool, result: FundingCoverageEffect,
+) -> bool {
+    let sum = started as int + elapsed as int;
+    let now = if sum >= u64::MAX { u64::MAX as int } else { sum };
+    let live = from as int <= now && until as int - now > 2;
+    match result {
+        FundingCoverageEffect::Expired => !live,
+        FundingCoverageEffect::Current => live && !attached,
+        FundingCoverageEffect::PublishDeadline => live && attached,
+    }
+}
+
+pub open spec fn funding_settle_rule(completion: Completion, unbilled: Option<u64>, result: bool) -> bool {
+    !result <==> !(completion is Current) || unbilled.is_some()
+}
+
+pub open spec fn funding_count_completed_rule(completed: usize, succeeded: bool, result: usize) -> bool {
+    result as int == if succeeded && completed < usize::MAX { completed as int + 1 } else { completed as int }
+}
+
+pub open spec fn funding_checkpoint_rule(retained: usize, result: bool) -> bool {
+    result <==> 0 < retained
 }
 }

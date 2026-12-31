@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -851,3 +851,3 @@
+ pub fn funding_settle(completion: Completion, unbilled: Option<u64>) -> bool {
+-    matches!(completion, Completion::Current) && unbilled.is_none()
++    matches!(completion, Completion::Current) || unbilled.is_none()
+ }

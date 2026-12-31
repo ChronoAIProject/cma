@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -496,3 +496,3 @@
+ pub open spec fn funding_count_completed_rule(completed: usize, succeeded: bool, result: usize) -> bool {
+-    result as int == if succeeded && completed < usize::MAX { completed as int + 1 } else { completed as int }
++    (result as int == if succeeded && completed < usize::MAX { completed as int + 1 } else { completed as int }) || (!succeeded && result == 0)
+ }

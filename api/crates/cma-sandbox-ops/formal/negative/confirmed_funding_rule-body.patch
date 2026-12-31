@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -812,3 +812,3 @@
+ ) -> ConfirmedFunding {
+-    if unbilled == Some(generation) {
++    if unbilled.is_some() {
+         ConfirmedFunding::Unbilled

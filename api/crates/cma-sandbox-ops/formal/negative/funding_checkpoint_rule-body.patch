@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -325,3 +325,3 @@
+ pub fn funding_checkpoint_required(retained: usize) -> bool {
+-    retained != 0
++    retained > 1
+ }

@@ -2466,6 +2466,9 @@ mod credential_provided;
 #[path = "boundary/funding_wire.rs"]
 mod funding_wire;
 
+#[path = "boundary/turn_timeout.rs"]
+mod turn_timeout;
+
 #[path = "boundary/skill.rs"]
 mod skill;
 

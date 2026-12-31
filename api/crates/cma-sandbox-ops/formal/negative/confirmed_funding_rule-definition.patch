@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -319,3 +319,3 @@
+         ConfirmedFunding::Unbilled => unbilled == Some(generation),
+-        ConfirmedFunding::Missing => unbilled != Some(generation) && receipt.is_none(),
++        ConfirmedFunding::Missing => receipt.is_none(),
+         ConfirmedFunding::Inspect { until } => unbilled != Some(generation) && receipt == Some(until),

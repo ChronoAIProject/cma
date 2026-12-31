@@ -1506,3 +1506,5 @@ pub fn check_binding_reference_protection_rule() {
     assert(!outside);
 }
 }
+
+include!("turn_timeout_client.rs");

@@ -81,10 +81,10 @@ impl FundedRuntime<'_> {
 }
 
 // formal: core — Project current or suspended legacy binding and reservation, map the proved completion decision to fixed outcomes | funding_rules::funding_completion
-pub(super) fn completion_applies(
+pub(super) fn completion_state(
     state: &SandboxBillingState,
     sandbox: &Sandbox,
-) -> Result<bool, FundingError> {
+) -> Result<funding_rules::Completion, FundingError> {
     require_identity(state, sandbox)?;
     let binding = sandbox
         .runtime
@@ -96,8 +96,9 @@ pub(super) fn completion_applies(
         sandbox.lifecycle.runtime_provision.is_some(),
         generation(sandbox),
     ) {
-        funding_rules::Completion::Stale => Ok(false),
-        funding_rules::Completion::Current => Ok(true),
+        observed @ (funding_rules::Completion::Stale | funding_rules::Completion::Current) => {
+            Ok(observed)
+        }
         funding_rules::Completion::Conflict => Err(FundingError::Conflict),
     }
 }
