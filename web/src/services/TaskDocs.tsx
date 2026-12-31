@@ -1,6 +1,5 @@
 import { useRef } from 'react';
-import type { HelpTopic } from '../routing/docsRoutes';
-import type { AppRoute } from '../routing/routes';
+import { routePath, type AppRoute, type HelpTopic } from '../routing/routes';
 import { PageHeader } from '../ui/PageHeader';
 import { DocsLink } from './DocsLink';
 import { TASK_GUIDES } from './taskHelpContent';
@@ -24,7 +23,11 @@ export function TaskDocs({
         breadcrumb={
           guide
             ? [
-                { label: 'Docs', href: '/docs', onSelect: () => onNavigate({ kind: 'docs' }) },
+                {
+                  label: 'Docs',
+                  href: routePath({ kind: 'docs' }),
+                  onSelect: () => onNavigate({ kind: 'docs' }),
+                },
                 { label: guide.title },
               ]
             : [{ label: 'Docs' }]

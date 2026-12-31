@@ -50,12 +50,8 @@ const ROUTES: readonly AppRoute[] = [
   { kind: 'inventory' },
   { kind: 'inventory', shared: true },
   { kind: 'inventory', organization: 'org_123' },
-  { kind: 'profiles' },
-  { kind: 'profile', profileKind: 'agent', profileId: 'agp_123' },
-  { kind: 'profile', profileKind: 'workspace', profileId: 'wkp_123' },
-  { kind: 'profile', profileKind: 'sandbox', profileId: 'sbp_123' },
-  { kind: 'marketplace' },
-  { kind: 'marketplace_profile', profileKind: 'agent', profileId: 'agp_123' },
+  { kind: 'retired_profile', pathname: '/profiles' },
+  { kind: 'retired_profile', pathname: '/marketplace/agent/agp_123' },
   { kind: 'triggers' },
   { kind: 'trigger', triggerId: 'trg_123' },
   { kind: 'trigger_embed', triggerId: 'trg_123' },
@@ -103,15 +99,6 @@ describe('application routes', () => {
   it('preserves an unknown path for rendering and browser history', () => {
     expect(routePath({ kind: 'not_found', pathname: '/unknown' })).toBe('/unknown');
   });
-
-  it.each(['agent', 'workspace', 'sandbox'] as const)(
-    'uses the explicit %s editor resource path',
-    (profileKind) => {
-      const route = { kind: 'profile' as const, profileKind, profileId: 'profile-one' };
-      expect(routePath(route)).toBe(`/profiles/${profileKind}-profiles/profile-one`);
-      expect(parseRoute(routePath(route))).toEqual(route);
-    },
-  );
 
   it('leaves direct Sandbox view query text on the ordinary Agent Manager route', () => {
     window.history.replaceState(null, '', '/agent-manager?view=sandboxes');

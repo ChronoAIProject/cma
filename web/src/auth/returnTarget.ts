@@ -50,6 +50,11 @@ export function canonicalReturnRoute(value: string): AppRoute | undefined {
   return route.kind !== 'not_found' && routePath(route) === path ? route : undefined;
 }
 
+/** The API returns to these retired pages after sign-in and refuses the others. */
+export function restoresRetiredPage(pathname: string): boolean {
+  return pathname === '/profiles' || pathname.startsWith('/marketplace');
+}
+
 type ReturnTarget =
   { readonly kind: 'restore' | 'fallback'; readonly target: string } | { readonly kind: 'reject' };
 
@@ -59,7 +64,8 @@ export function classifyLoginReturnTarget(value: string): ReturnTarget {
 }
 
 export function classifyReturnTarget(value: string): ReturnTarget {
-  switch (canonicalReturnRoute(value)?.kind) {
+  const route = canonicalReturnRoute(value);
+  switch (route?.kind) {
     case 'home':
     case 'agent_manager':
     case 'event_gateway':
@@ -68,9 +74,6 @@ export function classifyReturnTarget(value: string): ReturnTarget {
     case 'bots':
     case 'bot_new':
     case 'bot':
-    case 'profiles':
-    case 'marketplace':
-    case 'marketplace_profile':
     case 'triggers':
     case 'trigger':
     case 'trigger_embed':
@@ -78,14 +81,15 @@ export function classifyReturnTarget(value: string): ReturnTarget {
     case 'docs':
     case 'usage':
       return { kind: 'restore', target: value };
+    case 'retired_profile':
+      return restoresRetiredPage(route.pathname)
+        ? { kind: 'restore', target: value }
+        : { kind: 'fallback', target: '/agent-manager' };
     case 'agent_share':
       return value.includes('?') ? { kind: 'reject' } : { kind: 'restore', target: value };
     case 'artifacts':
     case 'workspace':
     case 'inventory':
-    case 'event_worker_profiles':
-    case 'event_worker_profile':
-    case 'profile':
     case 'operations':
       return { kind: 'fallback', target: '/agent-manager' };
     default:

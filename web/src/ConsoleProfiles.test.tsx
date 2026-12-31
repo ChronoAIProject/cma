@@ -4,12 +4,12 @@ import { expect, it, vi } from 'vitest';
 import { Console } from './Console';
 import { CmaClientProvider } from './api/context';
 import { createRestWebClient } from './api/rest';
-import type { AppRoute } from './routing/routes';
+import { parseRoute, type AppRoute } from './routing/routes';
 
 const cases: readonly { route: AppRoute; heading: string }[] = [
-  { route: { kind: 'marketplace' }, heading: 'Marketplace' },
+  { route: { kind: 'retired_profile', pathname: '/marketplace' }, heading: 'Marketplace' },
   {
-    route: { kind: 'marketplace_profile', profileKind: 'sandbox', profileId: 'sandbox-1' },
+    route: { kind: 'retired_profile', pathname: '/marketplace/sandbox/sandbox-1' },
     heading: 'Research sandbox',
   },
 ];
@@ -24,7 +24,7 @@ function publicClient() {
 }
 
 it.each(cases)(
-  'mounts the real public-client profile route $route.kind / $heading',
+  'mounts the real public-client profile route $route.pathname / $heading',
   async ({ route, heading }) => {
     const clients = publicClient();
     render(
@@ -58,7 +58,7 @@ it('does not permit profile management without the public capability', async () 
     <CmaClientProvider client={clients.client}>
       <Console
         user={{ id: 'visitor', handle: 'Visitor', visitor: true, capabilities: [] }}
-        route={{ kind: 'profile', profileKind: 'agent', profileId: 'agent-1' }}
+        route={{ kind: 'retired_profile', pathname: '/profiles/agent-profiles/agent-1' }}
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
       />
@@ -74,13 +74,13 @@ it('does not permit profile management without the public capability', async () 
 });
 
 it.each([
-  { kind: 'profiles' },
-  { kind: 'profile', profileKind: 'agent', profileId: 'agent-1' },
-  { kind: 'profile', profileKind: 'workspace', profileId: 'workspace-1' },
-  { kind: 'profile', profileKind: 'sandbox', profileId: 'sandbox-1' },
-  { kind: 'event_worker_profiles' },
-  { kind: 'event_worker_profile', profileId: 'worker-1' },
-] as const)('retires the legacy profile route $kind', async (route) => {
+  '/profiles',
+  '/profiles/agent-profiles/agent-1',
+  '/profiles/workspace-profiles/workspace-1',
+  '/profiles/sandbox-profiles/sandbox-1',
+  '/profiles/event-workers',
+  '/profiles/event-workers/worker-1',
+])('retires the legacy profile address %s', async (pathname) => {
   const clients = publicClient();
   render(
     <CmaClientProvider client={clients.client}>
@@ -91,7 +91,7 @@ it.each([
           visitor: false,
           capabilities: ['manage_own_profiles'],
         }}
-        route={route}
+        route={parseRoute(pathname)}
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
       />

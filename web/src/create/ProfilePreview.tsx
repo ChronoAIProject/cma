@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import type { ProfileKind } from '../routing/routes';
+import type { ProfileKind } from '@cma/client';
 import { RevisionContents } from '../profiles/marketplace/RevisionContents';
 import { placeMenu } from '../ui/menuPlacement';
 import type { CreationClient, CreationProfile, ProfileChoice } from './client';

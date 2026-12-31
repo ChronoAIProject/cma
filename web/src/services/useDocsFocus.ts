@@ -1,5 +1,5 @@
 import { useContext, useLayoutEffect, type RefObject } from 'react';
-import type { DocsView } from '../routing/docsRoutes';
+import type { DocsView } from '../routing/routes';
 import { RouteNavigationContext } from '../routing/RouteNavigation';
 import { focusTarget } from '../ui/focus';
 import { canRecoverFocusWithin } from '../ui/plate';
