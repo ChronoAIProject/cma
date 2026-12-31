@@ -14,6 +14,22 @@ pub fn check_dispatch_writer<C, T>(command: C, trigger: T) {
     assert(unscoped is Default);
 }
 
+pub fn check_settlement_effect(revision: u64, reason: u64) {
+    let ambiguous = SendClassification::Ambiguous(reason);
+    let uncertain = settlement_effect(&ambiguous, SettlementIntent::ManagedContext(revision));
+    assert(match uncertain { SettlementEffect::RequireRecovery(detail) => *detail == reason, _ => false }); // checks settlement_effect_rule with operation_outcome_client::check_settlement_effect in operation_outcome::settlement_preserves_exact_receipt_and_failure
+    let confirmed = SendClassification::<u64>::Confirmed;
+    let context = settlement_effect(&confirmed, SettlementIntent::ManagedContext(revision));
+    assert(context == SettlementEffect::ObserveContext(revision));
+    let settings = settlement_effect(&confirmed, SettlementIntent::Settings);
+    assert(settings is ObserveSettings);
+    let ordinary = settlement_effect(&confirmed, SettlementIntent::Other);
+    assert(ordinary is ConfirmWrite);
+    let refused = SendClassification::SourceDeferred(reason);
+    let unwritten = settlement_effect(&refused, SettlementIntent::Settings);
+    assert(match unwritten { SettlementEffect::FailBeforeWrite(detail) => *detail == reason, _ => false });
+}
+
 pub fn check_durable_outcome(sequence: u64, stored: Option<StoredOutcome<'_>>, reply: WriteReply) {
     let recovery = StoredOutcome { sequence: 7, delivery: AgentOperationDelivery::RecoveryRequired, detail: Some("held") };
     let exact = durable_outcome(7, Some(recovery), WriteReply::Confirmed);

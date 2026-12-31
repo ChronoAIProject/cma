@@ -49,6 +49,52 @@ pub fn dispatch_writer<C, T>(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettlementIntent {
+    Settings,
+    ManagedContext(u64),
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SendClassification<D> {
+    SourceDeferred(D),
+    Rejected(D),
+    PreWrite(D),
+    Confirmed,
+    Ambiguous(D),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SettlementEffect<'a, D> {
+    ConfirmWrite,
+    ObserveSettings,
+    ObserveContext(u64),
+    FailBeforeWrite(&'a D),
+    RequireRecovery(&'a D),
+}
+
+// Rule — Only confirmation advances delivery. Retain the exact managed revision or failure detail.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settlement_effect_rule(reply, intent, result)))]
+pub fn settlement_effect<D>(
+    reply: &SendClassification<D>,
+    intent: SettlementIntent,
+) -> SettlementEffect<'_, D> {
+    match reply {
+        SendClassification::Confirmed => match intent {
+            SettlementIntent::Settings => SettlementEffect::ObserveSettings,
+            SettlementIntent::ManagedContext(revision) => SettlementEffect::ObserveContext(revision),
+            SettlementIntent::Other => SettlementEffect::ConfirmWrite,
+        },
+        SendClassification::SourceDeferred(detail)
+        | SendClassification::Rejected(detail)
+        | SendClassification::PreWrite(detail) => SettlementEffect::FailBeforeWrite(detail),
+        SendClassification::Ambiguous(detail) => SettlementEffect::RequireRecovery(detail),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct StoredOutcome<'a> {
     pub sequence: u64,

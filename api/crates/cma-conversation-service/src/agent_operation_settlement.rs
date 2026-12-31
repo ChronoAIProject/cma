@@ -7,8 +7,8 @@ use crate::operation_commit::rules::{
 };
 
 use crate::operation_outcome::rules::{
-    dispatch_writer, durable_outcome, DispatchWriter, Outcome, StoredOutcome, WriteReply,
-    WriterInput,
+    dispatch_writer, durable_outcome, settlement_effect, DispatchWriter, Outcome,
+    SendClassification, SettlementEffect, SettlementIntent, StoredOutcome, WriteReply, WriterInput,
 };
 use crate::operation_queue::rules::{queue_settlement, Item, QueueSettlement};
 
@@ -24,14 +24,6 @@ use super::{
 #[path = "agent_operation_prewrite.rs"]
 mod prewrite;
 use prewrite::append_pre_write_rollback;
-
-enum SendClassification {
-    SourceDeferred(String),
-    Rejected(String),
-    PreWrite(String),
-    Confirmed,
-    Ambiguous(String),
-}
 
 impl AgentOperationService {
     // formal: no decision — Send the original settings using the same lower guard and return the writer result.
@@ -210,7 +202,7 @@ impl AgentOperationService {
         result
     }
 
-    async fn classify_runtime_refusal(&self, detail: String) -> SendClassification {
+    async fn classify_runtime_refusal(&self, detail: String) -> SendClassification<String> {
         if self.funded_message.is_none() {
             return SendClassification::PreWrite(detail);
         }
@@ -228,7 +220,7 @@ impl AgentOperationService {
     async fn settle_operation(
         &self,
         prepared: PreparedAgentOperation,
-        classification: SendClassification,
+        classification: SendClassification<String>,
     ) -> Result<AgentOperationReceipt, AgentOperationError> {
         let detail = match &classification {
             SendClassification::Rejected(detail)
@@ -276,36 +268,35 @@ impl AgentOperationService {
                 .operation
                 .as_mut()
                 .expect("the matching operation was checked");
-            match &classification {
-                SendClassification::Confirmed => {
-                    let result = if matches!(
-                        next_record.intent,
-                        super::AgentOperationIntent::UpdateSettings { .. }
-                            | super::AgentOperationIntent::RefreshContext { .. }
-                    ) {
-                        next_record.mark_execution_observed(at.clone())
-                    } else {
-                        next_record.mark_write_confirmed(at.clone())
-                    };
-                    result.map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
-                    if let super::AgentOperationIntent::RefreshContext { revision, .. } =
-                        &next_record.intent
-                    {
-                        next.conversation.managed_guidance_revision = *revision;
-                        next.conversation.settings =
-                            super::agent_managed_context::confirmed_settings(
-                                &current,
-                                &next_record.intent,
-                            )
-                            .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
-                    }
+            let intent = match &next_record.intent {
+                super::AgentOperationIntent::UpdateSettings { .. } => SettlementIntent::Settings,
+                super::AgentOperationIntent::RefreshContext { revision, .. } => {
+                    SettlementIntent::ManagedContext(*revision)
                 }
-                SendClassification::Rejected(detail)
-                | SendClassification::PreWrite(detail)
-                | SendClassification::SourceDeferred(detail) => next_record
+                _ => SettlementIntent::Other,
+            };
+            match settlement_effect(&classification, intent) {
+                SettlementEffect::ConfirmWrite => next_record
+                    .mark_write_confirmed(at.clone())
+                    .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?,
+                SettlementEffect::ObserveSettings => next_record
+                    .mark_execution_observed(at.clone())
+                    .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?,
+                SettlementEffect::ObserveContext(revision) => {
+                    next_record
+                        .mark_execution_observed(at.clone())
+                        .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
+                    next.conversation.managed_guidance_revision = revision;
+                    next.conversation.settings = super::agent_managed_context::confirmed_settings(
+                        &current,
+                        &next_record.intent,
+                    )
+                    .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
+                }
+                SettlementEffect::FailBeforeWrite(detail) => next_record
                     .mark_pre_write_failed(operation_failure("input_not_written", detail, &at)?)
                     .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?,
-                SendClassification::Ambiguous(detail) => next_record
+                SettlementEffect::RequireRecovery(detail) => next_record
                     .require_recovery(operation_failure("input_write_ambiguous", detail, &at)?)
                     .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?,
             }

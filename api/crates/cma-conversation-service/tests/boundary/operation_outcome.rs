@@ -1,6 +1,29 @@
 use cma_conversation_service::operation_outcome::rules::*;
 
 #[test]
+fn settlement_preserves_exact_receipt_and_failure() {
+    use SettlementEffect::*;
+    use SettlementIntent::*;
+
+    let confirmed = SendClassification::<&str>::Confirmed;
+    assert_eq!(settlement_effect(&confirmed, Other), ConfirmWrite);
+    assert_eq!(settlement_effect(&confirmed, Settings), ObserveSettings);
+    assert_eq!(settlement_effect(&confirmed, ManagedContext(11)), ObserveContext(11));
+    let ambiguous = SendClassification::Ambiguous("receipt unavailable");
+    assert_eq!(
+        settlement_effect(&ambiguous, ManagedContext(11)),
+        RequireRecovery(&"receipt unavailable")
+    );
+    for (refusal, expected) in [
+        (SendClassification::SourceDeferred("deferred"), "deferred"),
+        (SendClassification::Rejected("rejected"), "rejected"),
+        (SendClassification::PreWrite("unwritten"), "unwritten"),
+    ] {
+        assert_eq!(settlement_effect(&refusal, Settings), FailBeforeWrite(&expected));
+    }
+}
+
+#[test]
 fn dispatch_writer_preserves_authority_order() {
     let command = Some("command proof");
     let trigger = Some("trigger proof");

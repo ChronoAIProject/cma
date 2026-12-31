@@ -16,6 +16,20 @@ pub open spec fn dispatch_writer_rule<C, T>(input: WriterInput, funded: bool, co
     }
 }
 
+pub open spec fn settlement_effect_rule<D>(reply: &SendClassification<D>, intent: SettlementIntent, result: SettlementEffect<'_, D>) -> bool {
+    match result {
+        SettlementEffect::ConfirmWrite => reply is Confirmed && intent is Other,
+        SettlementEffect::ObserveSettings => reply is Confirmed && intent is Settings,
+        SettlementEffect::ObserveContext(revision) => reply is Confirmed && intent == SettlementIntent::ManagedContext(revision),
+        SettlementEffect::FailBeforeWrite(detail) => match reply {
+            SendClassification::SourceDeferred(reason) | SendClassification::Rejected(reason)
+                | SendClassification::PreWrite(reason) => detail == reason,
+            _ => false,
+        },
+        SettlementEffect::RequireRecovery(detail) => reply is Ambiguous && *reply == SendClassification::Ambiguous(*detail),
+    }
+}
+
 pub open spec fn durable_outcome_rule<'a>(sequence: u64, stored: Option<StoredOutcome<'a>>, reply: WriteReply, result: Outcome<'a>) -> bool {
     let record = stored->Some_0;
     let original = stored is Some && record.sequence == sequence;

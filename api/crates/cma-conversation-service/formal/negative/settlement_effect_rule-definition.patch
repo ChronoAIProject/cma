@@ -1,0 +1,6 @@
+--- a/src/operation_outcome/rules_spec.rs
++++ b/src/operation_outcome/rules_spec.rs
+@@ -24,2 +24,3 @@
+         SettlementEffect::FailBeforeWrite(detail) => match reply {
++            SendClassification::Ambiguous(reason) => detail == reason,
+             SendClassification::SourceDeferred(reason) | SendClassification::Rejected(reason)
