@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_entry/rules_spec.rs
++++ b/src/sandbox_transactions/retirement_entry/rules_spec.rs
+@@ -14,3 +14,3 @@
+     pub open spec fn wakes_cleanup_rule(kind: SealKind, wakes: bool) -> bool {
+-        &&& wakes ==> !(kind is Retired)
++        &&& true
+         &&& !wakes ==> kind is Retired

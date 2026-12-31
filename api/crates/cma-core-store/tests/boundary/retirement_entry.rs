@@ -1,0 +1,458 @@
+use std::sync::{Arc, Mutex};
+
+use cma_core_store::operation_claims::folded_retirement::FoldedClaimOutcome;
+use cma_core_store::sandbox_transactions::{
+    retirement_attempts::RetirementAttemptError,
+    retirement_entry::{
+        attempts_end, confirm_claimed, retire_sandbox, retire_sandbox_with_claim,
+        rules::{
+            claim_confirmation, claimed_retirement, retirement_account, retirement_source,
+            wakes_cleanup, ClaimConfirmation, ClaimedAnswer, ClaimedEnd, RetirementAccount,
+            RetirementSource, SealKind,
+        },
+        AttemptFuture, FoldedRetirement, ReadbackFuture, SandboxRetirement,
+    },
+    retirement_seal::{RetireRequest, RetirementOutcome, RetirementReceipt},
+    ApplyError,
+};
+use cma_core_store::CoreStore;
+use layer2_core::sandbox::store::{
+    operator_retirement_operation_id, DirectRetireWithClaim, SandboxStoreError,
+};
+use layer2_core::sandbox::{Sandbox, SandboxLifecycleBlocker, SandboxStatus};
+use layer2_core::{DeterministicKeyTree, SandboxId, SubjectId};
+use mongodb::{Client, ClientSession};
+
+use super::legacy_receipts::sandbox;
+
+const NOW: &str = "2026-01-01T00:00:00Z";
+const NOW_MS: i64 = 1_767_225_600_000;
+
+/// Records what the entry asks for, and answers as the test says.
+#[derive(Clone)]
+struct Application {
+    core: CoreStore,
+    manager: Option<&'static str>,
+    erasing: Option<bool>,
+    claim_stored: Result<bool, SandboxStoreError>,
+    seal: fn() -> Result<RetirementOutcome, SandboxStoreError>,
+    claimed: fn() -> Result<FoldedRetirement, SandboxStoreError>,
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+impl Application {
+    async fn new() -> Self {
+        let uri = "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=50&connectTimeoutMS=50";
+        let client = Client::with_uri_str(uri).await.unwrap();
+        Self {
+            core: CoreStore::new(client.database("retirement_entry_fixture")),
+            manager: Some("manager-1"),
+            erasing: Some(false),
+            claim_stored: Ok(true),
+            seal: || Ok(RetirementOutcome::Sealed(receipt())),
+            claimed: || Ok(FoldedClaimOutcome::Fallback),
+            seen: Arc::default(),
+        }
+    }
+
+    fn note(&self, text: String) {
+        self.seen.lock().unwrap().push(text);
+    }
+
+    fn take(&self) -> Vec<String> {
+        std::mem::take(&mut self.seen.lock().unwrap())
+    }
+}
+
+/// The driver sends nothing for a transaction without an operation, so its commit is known without a server.
+#[allow(clippy::disallowed_methods)]
+async fn start(session: &mut ClientSession) {
+    session.start_transaction().await.unwrap();
+}
+
+impl Application {
+    fn seal<'a>(
+        self,
+        session: &'a mut ClientSession,
+        request: &'a RetireRequest<'a>,
+    ) -> AttemptFuture<'a, (RetirementOutcome, Sandbox)> {
+        Box::pin(async move {
+            start(session).await;
+            assert_eq!((request.member, request.now_ms), ("manager-1", NOW_MS));
+            assert_eq!(request.owner.as_str(), "owner");
+            self.note(format!("seal {}", request.op_id));
+            let outcome = (self.seal)().map_err(ApplyError::Domain)?;
+            Ok((outcome, sandbox(request.sandbox_id.as_str())))
+        })
+    }
+
+    fn seal_with_claim<'a>(
+        self,
+        session: &'a mut ClientSession,
+        request: &'a RetireRequest<'a>,
+    ) -> AttemptFuture<'a, FoldedRetirement> {
+        Box::pin(async move {
+            start(session).await;
+            assert_eq!((request.member, request.now_ms), ("manager-1", NOW_MS));
+            assert_eq!(request.owner.as_str(), "owner");
+            assert_eq!(request.sandbox_id.as_str(), "sbx_own");
+            assert_eq!(request.op_id, owner_key("sbx_own"));
+            self.note("seal with claim".into());
+            Ok((self.claimed)().map_err(ApplyError::Domain)?)
+        })
+    }
+
+    fn read_claim(&self) -> ReadbackFuture<bool> {
+        self.note("read claim".into());
+        let stored = self.claim_stored.clone();
+        Box::pin(async { stored })
+    }
+
+    /// Notes the read when it runs, not when it is handed over.
+    async fn read_account(&self) -> Option<bool> {
+        self.note("account".into());
+        self.erasing
+    }
+}
+
+fn receipt() -> RetirementReceipt {
+    RetirementReceipt {
+        sandbox_id: SandboxId("sbx_own".into()),
+        owner: SubjectId("owner".into()),
+        op_id: "operation".into(),
+        op_fence: 3,
+        accepted_at_ms: NOW_MS,
+    }
+}
+
+fn retired() -> RetirementOutcome {
+    RetirementOutcome::Retired {
+        receipt: receipt(),
+        purge_after: NOW.into(),
+    }
+}
+
+fn owner_key(sandbox: &str) -> String {
+    DeterministicKeyTree::ingress_scope_key("owner", "retire_sandbox", sandbox)
+}
+
+async fn retire(
+    app: &Application,
+    at: &str,
+    snapshot: Option<&Sandbox>,
+) -> Result<Sandbox, SandboxStoreError> {
+    let (owner, sandbox_id) = (SubjectId("owner".into()), SandboxId("sbx_own".into()));
+    let retirement = SandboxRetirement {
+        owner: &owner,
+        sandbox_id: &sandbox_id,
+        requested_at: at,
+        manager: app.manager,
+    };
+    let wake = |id: &SandboxId, outcome: &RetirementOutcome| {
+        assert_eq!(outcome.receipt(), &receipt());
+        app.note(format!("wake {}", id.as_str()));
+    };
+    retire_sandbox(
+        &app.core,
+        retirement,
+        snapshot,
+        |session, request| app.clone().seal(session, request),
+        |_| panic!("a known commit needs no confirmation"),
+        wake,
+    )
+    .await
+}
+
+async fn retire_claimed(
+    app: &Application,
+    at: &str,
+) -> Result<DirectRetireWithClaim, SandboxStoreError> {
+    let (owner, sandbox_id) = (SubjectId("owner".into()), SandboxId("sbx_own".into()));
+    let retirement = SandboxRetirement {
+        owner: &owner,
+        sandbox_id: &sandbox_id,
+        requested_at: at,
+        manager: app.manager,
+    };
+    retire_sandbox_with_claim(
+        &app.core,
+        retirement,
+        |session, request| app.clone().seal_with_claim(session, request),
+        || app.read_claim(),
+        app.read_account(),
+        |id, _| app.note(format!("wake {}", id.as_str())),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn an_operator_retires_only_the_sandbox_of_its_snapshot() {
+    use RetirementSource::{Conflict, Operator, Owner};
+    for (snapshot, source) in [
+        (None, Owner),
+        (Some(("owner", "sbx_own")), Operator),
+        (Some(("other", "sbx_own")), Conflict),
+        (Some(("owner", "sbx_other")), Conflict),
+        (Some(("sbx_own", "owner")), Conflict),
+    ] {
+        assert_eq!(retirement_source(snapshot, "owner", "sbx_own"), source);
+    }
+
+    let app = Application::new().await;
+    retire(&app, NOW, None).await.unwrap();
+    let own = format!("seal {}", owner_key("sbx_own"));
+    assert_eq!(app.take(), [own, "wake sbx_own".into()]);
+
+    let expected = sandbox("sbx_own");
+    retire(&app, NOW, Some(&expected)).await.unwrap();
+    let key = operator_retirement_operation_id(&expected);
+    assert_ne!(key, owner_key("sbx_own"));
+    assert_eq!(app.take()[0], format!("seal {key}"));
+
+    let mut foreign = sandbox("sbx_own");
+    foreign.owner = SubjectId("other".into());
+    for snapshot in [foreign, sandbox("sbx_other")] {
+        let refused = retire(&app, NOW, Some(&snapshot)).await;
+        assert_eq!(refused.unwrap_err(), SandboxStoreError::Conflict);
+        assert!(app.take().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a_seal_wakes_the_cleanup_only_while_there_is_one() {
+    assert!(wakes_cleanup(SealKind::Sealed));
+    assert!(wakes_cleanup(SealKind::Replayed));
+    assert!(!wakes_cleanup(SealKind::Retired));
+    let mut app = Application::new().await;
+    let seals: [(fn() -> _, usize); 3] = [
+        (|| Ok(RetirementOutcome::Sealed(receipt())), 2),
+        (|| Ok(RetirementOutcome::Replayed(receipt())), 2),
+        (|| Ok(retired()), 1),
+    ];
+    for (seal, steps) in seals {
+        app.seal = seal;
+        let stored = retire(&app, NOW, None).await.unwrap();
+        assert_eq!(stored.id.as_str(), "sbx_own");
+        assert_eq!(app.take().len(), steps);
+    }
+    app.seal = || Err(SandboxStoreError::NotFound);
+    let refused = retire(&app, NOW, None).await;
+    assert_eq!(refused.unwrap_err(), SandboxStoreError::NotFound);
+    assert_eq!(app.take().len(), 1);
+}
+
+#[tokio::test]
+async fn an_invalid_time_or_a_missing_manager_seals_nothing() {
+    let mut app = Application::new().await;
+    let time = SandboxStoreError::InvalidTransaction("invalid retirement timestamp");
+    for at in ["", "yesterday", "2026-01-01"] {
+        assert_eq!(retire(&app, at, None).await.unwrap_err(), time);
+        assert!(app.take().is_empty());
+        assert_eq!(retire_claimed(&app, at).await, Err(time.clone()));
+        assert_eq!(app.take(), ["account"]);
+    }
+    app.manager = None;
+    let manager = SandboxStoreError::InvalidTransaction("owner retirement has no manager identity");
+    assert_eq!(retire(&app, NOW, None).await.unwrap_err(), manager);
+    assert!(app.take().is_empty());
+    let answer = retire_claimed(&app, NOW).await;
+    assert_eq!(answer, Ok(DirectRetireWithClaim::Fallback));
+    assert_eq!(app.take(), ["account"]);
+}
+
+#[tokio::test]
+async fn a_claimed_retirement_checks_the_account_before_it_answers() {
+    use DirectRetireWithClaim::{Completed, Fallback, FingerprintMismatch};
+    assert_eq!(retirement_account(Some(false)), RetirementAccount::Open);
+    assert_eq!(retirement_account(Some(true)), RetirementAccount::Erasing);
+    assert_eq!(retirement_account(None), RetirementAccount::Unreadable);
+
+    let committed: [fn() -> Result<FoldedRetirement, SandboxStoreError>; 2] = [
+        || {
+            let outcome = RetirementOutcome::Sealed(receipt());
+            Ok(FoldedClaimOutcome::Committed {
+                outcome,
+                encoded: vec![7],
+            })
+        },
+        || {
+            let outcome = retired();
+            Ok(FoldedClaimOutcome::Committed {
+                outcome,
+                encoded: vec![7],
+            })
+        },
+    ];
+    let mut app = Application::new().await;
+    for (claimed, wakes) in committed.into_iter().zip([true, false]) {
+        // A committed retirement answers also when the account could not be read.
+        (app.claimed, app.erasing) = (claimed, None);
+        assert_eq!(retire_claimed(&app, NOW).await, Ok(Completed(vec![7])));
+        let mut steps = vec!["seal with claim"];
+        steps.extend(wakes.then_some("wake sbx_own"));
+        assert_eq!(app.take(), steps);
+    }
+    app.claimed = || Err(SandboxStoreError::AccountDeletionInProgress);
+    let erased = retire_claimed(&app, NOW).await;
+    assert_eq!(erased, Err(SandboxStoreError::AccountDeletionInProgress));
+    assert_eq!(app.take(), ["seal with claim"]);
+
+    let checked: [(fn() -> _, _); 5] = [
+        (
+            || Ok(FoldedClaimOutcome::Replayed(vec![9])),
+            Ok(Completed(vec![9])),
+        ),
+        (
+            || Ok(FoldedClaimOutcome::FingerprintMismatch),
+            Ok(FingerprintMismatch),
+        ),
+        (|| Ok(FoldedClaimOutcome::Fallback), Ok(Fallback)),
+        (|| Err(SandboxStoreError::NotFound), Ok(Fallback)),
+        (
+            || Err(SandboxStoreError::Duplicate),
+            Err(SandboxStoreError::Duplicate),
+        ),
+    ];
+    let unread = SandboxStoreError::Unavailable("account standing unavailable".into());
+    for (claimed, answer) in checked {
+        app.claimed = claimed;
+        for (erasing, expected) in [
+            (Some(false), answer),
+            (
+                Some(true),
+                Err(SandboxStoreError::AccountDeletionInProgress),
+            ),
+            (None, Err(unread.clone())),
+        ] {
+            app.erasing = erasing;
+            assert_eq!(retire_claimed(&app, NOW).await, expected);
+            assert_eq!(app.take(), ["seal with claim", "account"]);
+        }
+    }
+}
+
+#[tokio::test]
+async fn only_a_written_claim_is_read_back() {
+    use ClaimConfirmation::{Keep, Read, Unconfirmed};
+    for stored in [None, Some(false), Some(true)] {
+        assert_eq!(claim_confirmation(false, stored), Keep);
+    }
+    assert_eq!(claim_confirmation(true, None), Read);
+    assert_eq!(claim_confirmation(true, Some(true)), Keep);
+    assert_eq!(claim_confirmation(true, Some(false)), Unconfirmed);
+
+    let mut app = Application::new().await;
+    let lost = SandboxStoreError::Unavailable("lost".into());
+    for (stored, kept) in [
+        (Ok(true), Ok(true)),
+        (Ok(false), Ok(false)),
+        (Err(lost.clone()), Err(lost)),
+    ] {
+        app.claim_stored = stored;
+        let outcome = RetirementOutcome::Sealed(receipt());
+        let written = FoldedClaimOutcome::Committed {
+            outcome,
+            encoded: vec![7],
+        };
+        let result = confirm_claimed(&|| app.read_claim(), written).await;
+        assert_eq!(result.map(|result| result.is_some()), kept);
+        assert_eq!(app.take(), ["read claim"]);
+        for unwritten in [
+            FoldedClaimOutcome::Replayed(vec![7]),
+            FoldedClaimOutcome::FingerprintMismatch,
+            FoldedClaimOutcome::Fallback,
+        ] {
+            let result = confirm_claimed(&|| app.read_claim(), unwritten).await;
+            assert!(result.unwrap().is_some());
+            assert!(app.take().is_empty());
+        }
+    }
+}
+
+#[test]
+fn each_end_of_the_attempts_keeps_its_place() {
+    let outcome = RetirementOutcome::Replayed(receipt());
+    let committed = FoldedClaimOutcome::Committed {
+        outcome: outcome.clone(),
+        encoded: vec![7],
+    };
+    let erasing = SandboxStoreError::AccountDeletionInProgress;
+    for (ended, end) in [
+        (
+            Ok(committed),
+            ClaimedEnd::Committed {
+                outcome,
+                encoded: vec![7],
+            },
+        ),
+        (
+            Ok(FoldedClaimOutcome::Replayed(vec![9])),
+            ClaimedEnd::Replayed(vec![9]),
+        ),
+        (
+            Ok(FoldedClaimOutcome::FingerprintMismatch),
+            ClaimedEnd::FingerprintMismatch,
+        ),
+        (Ok(FoldedClaimOutcome::Fallback), ClaimedEnd::Fallback),
+        (Err(erasing.clone()), ClaimedEnd::Erasing(erasing)),
+    ] {
+        assert_eq!(attempts_end(ended), end);
+    }
+    let busy = SandboxStoreError::LifecycleBusy {
+        status: SandboxStatus::Retired,
+        reason: SandboxLifecycleBlocker::NotActive,
+    };
+    let transition = "sandbox cannot transition to retirement";
+    for refused in [
+        SandboxStoreError::NotFound,
+        SandboxStoreError::Conflict,
+        busy,
+        SandboxStoreError::InvalidTransaction(transition),
+    ] {
+        assert_eq!(attempts_end(Err(refused)), ClaimedEnd::Refused);
+    }
+    for failed in [
+        SandboxStoreError::InvalidTransaction("another transition"),
+        SandboxStoreError::Unavailable(transition.into()),
+        SandboxStoreError::Corrupt("fixture".into()),
+        SandboxStoreError::SequenceConflict,
+    ] {
+        assert_eq!(
+            attempts_end(Err(failed.clone())),
+            ClaimedEnd::Failed(failed)
+        );
+    }
+
+    // The answer of each end, with plain values.
+    type End = ClaimedEnd<u8, u8, u8>;
+    let step = |end: End| {
+        let step = claimed_retirement(end);
+        (step.check_account, step.committed, step.answer)
+    };
+    let committed = End::Committed {
+        outcome: 1,
+        encoded: 2,
+    };
+    assert_eq!(
+        step(committed),
+        (false, Some(1), ClaimedAnswer::Completed(2))
+    );
+    assert_eq!(
+        step(End::Erasing(3)),
+        (false, None, ClaimedAnswer::Error(3))
+    );
+    assert_eq!(
+        step(End::InvalidTime(3)),
+        (true, None, ClaimedAnswer::Error(3))
+    );
+    assert_eq!(step(End::Failed(3)), (true, None, ClaimedAnswer::Error(3)));
+    assert_eq!(
+        step(End::Replayed(2)),
+        (true, None, ClaimedAnswer::Completed(2))
+    );
+    let mismatch = (true, None, ClaimedAnswer::FingerprintMismatch);
+    assert_eq!(step(End::FingerprintMismatch), mismatch);
+    for end in [End::NoManager, End::Fallback, End::Refused] {
+        assert_eq!(step(end), (true, None, ClaimedAnswer::Fallback));
+    }
+}

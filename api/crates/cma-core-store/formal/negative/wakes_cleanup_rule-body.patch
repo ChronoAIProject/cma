@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/retirement_entry/rules.rs
++++ b/src/sandbox_transactions/retirement_entry/rules.rs
+@@ -44,3 +44,3 @@
+ pub fn wakes_cleanup(kind: SealKind) -> bool {
+-    !matches!(kind, SealKind::Retired)
++    !matches!(kind, SealKind::Replayed)
+ }

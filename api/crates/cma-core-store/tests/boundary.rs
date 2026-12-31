@@ -1419,3 +1419,6 @@ mod creation_legacy;
 
 #[path = "boundary/retirement_writes.rs"]
 mod retirement_writes;
+
+#[path = "boundary/retirement_entry.rs"]
+mod retirement_entry;

@@ -908,6 +908,7 @@ mod retained_provider_readback_client;
 mod retained_revive_agents_client;
 
 mod retirement_attempts_client;
+mod retirement_entry_client;
 mod retirement_writes_client;
 
 mod retirement_prefetch_client;
