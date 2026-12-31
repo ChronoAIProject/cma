@@ -16,9 +16,48 @@ pub const SERVER_TIME_MS: i64 = 1_800_000_000_000;
 
 type Answer = dyn Fn(&Document) -> Option<Document> + Send + Sync;
 
+/// What one complete scan of a log asked for: the Agent, and whether its reads name a snapshot.
+pub type Scan = (String, bool);
+
+/// The answer to the complete scans of a log, and the scans that have asked for it.
+#[derive(Default)]
+struct Script {
+    log: Option<Document>,
+    scans: Vec<Scan>,
+}
+
+impl Script {
+    /// Answer the read of a whole log. The scan has read its Agent just before, and both reads
+    /// leave the commands of the test.
+    fn answer(&mut self, command: &Document, commands: &mut Vec<Document>) -> Option<Document> {
+        let whole = command.contains_key("sort") && command.get_str("find") == Ok("agent_log");
+        if !whole {
+            return None;
+        }
+        let filter = command.get_document("filter").unwrap();
+        let agent = filter
+            .get_str("agent_id")
+            .ok()
+            .filter(|_| filter.len() == 1)?;
+        let log = self.log.clone()?;
+        let read = commands.pop().expect("the scan reads its Agent first");
+        assert_eq!(read.get_str("find"), Ok("agents"), "{read}");
+        let snapshot = |read: &Document| read.contains_key("readConcern");
+        assert_eq!(
+            snapshot(&read),
+            snapshot(command),
+            "one snapshot for both reads"
+        );
+        self.scans.push((agent.to_owned(), snapshot(command)));
+        Some(log)
+    }
+}
+
+#[derive(Clone)]
 pub struct Peer {
     pub client: Client,
     commands: Arc<Mutex<Vec<Document>>>,
+    script: Arc<Mutex<Script>>,
 }
 
 impl Peer {
@@ -29,11 +68,12 @@ impl Peer {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
         let commands = Arc::<Mutex<Vec<Document>>>::default();
-        let observed = Arc::clone(&commands);
+        let script = Arc::<Mutex<Script>>::default();
+        let observed = (Arc::clone(&commands), Arc::clone(&script));
         let answer: Arc<Answer> = Arc::new(answer);
         tokio::spawn(async move {
             while let Ok((socket, _)) = listener.accept().await {
-                tokio::spawn(serve(socket, Arc::clone(&observed), Arc::clone(&answer)));
+                tokio::spawn(serve(socket, observed.clone(), Arc::clone(&answer)));
             }
         });
         let mut options = ClientOptions::parse(format!("mongodb://{address}/"))
@@ -41,11 +81,33 @@ impl Peer {
             .unwrap();
         options.server_selection_timeout = Some(Duration::from_secs(5));
         let client = Client::with_options(options).unwrap();
-        Self { client, commands }
+        Self {
+            client,
+            commands,
+            script,
+        }
     }
 
     pub fn store(&self) -> CoreStore {
         CoreStore::new(self.client.database(DATABASE))
+    }
+
+    /// Answer every complete scan of a log with these rows. An Agent that the test does not store
+    /// is absent for the scan.
+    pub fn log(&self, rows: Vec<Document>) {
+        let command = doc! {"find": "agent_log"};
+        self.script.lock().unwrap().log = found(&command, rows);
+    }
+
+    /// Refuse every complete scan of a log with this text.
+    pub fn refuse_log(&self, text: &str) {
+        let refused = doc! {"ok": 0, "code": 8000, "errmsg": text};
+        self.script.lock().unwrap().log = Some(refused);
+    }
+
+    /// Take the complete scans since the last call.
+    pub fn scans(&self) -> Vec<Scan> {
+        std::mem::take(&mut self.script.lock().unwrap().scans)
     }
 
     /// Take the commands since the last call, in the order of their arrival.
@@ -63,7 +125,9 @@ pub fn found(command: &Document, rows: Vec<Document>) -> Option<Document> {
     }})
 }
 
-async fn serve(mut socket: TcpStream, observed: Arc<Mutex<Vec<Document>>>, answer: Arc<Answer>) {
+type Observed = (Arc<Mutex<Vec<Document>>>, Arc<Mutex<Script>>);
+
+async fn serve(mut socket: TcpStream, (observed, script): Observed, answer: Arc<Answer>) {
     let mut header = [0_u8; 16];
     while socket.read_exact(&mut header).await.is_ok() {
         let length = i32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
@@ -80,9 +144,7 @@ async fn serve(mut socket: TcpStream, observed: Arc<Mutex<Vec<Document>>>, answe
                 "localTime": DateTime::from_millis(SERVER_TIME_MS),
             }
         } else {
-            let reply = answer(&command);
-            observed.lock().unwrap().push(command);
-            reply.unwrap_or_else(|| doc! {"ok": 1, "n": 1_i32, "nModified": 1_i32})
+            reply(command, &observed, &script, &*answer)
         };
         let bson = mongodb::bson::serialize_to_vec(&reply).unwrap();
         let mut message = Vec::new();
@@ -96,6 +158,23 @@ async fn serve(mut socket: TcpStream, observed: Arc<Mutex<Vec<Document>>>, answe
             return;
         }
     }
+}
+
+/// Answer one command by the script of the scans, by the test, or as a write that matches one row.
+fn reply(
+    command: Document,
+    observed: &Mutex<Vec<Document>>,
+    script: &Mutex<Script>,
+    answer: &Answer,
+) -> Document {
+    let (mut observed, mut script) = (observed.lock().unwrap(), script.lock().unwrap());
+    if let Some(log) = script.answer(&command, &mut observed) {
+        return log;
+    }
+    let absent = script.log.is_some() && command.get_str("find") == Ok("agents");
+    let reply = answer(&command).or_else(|| absent.then(|| found(&command, vec![]))?);
+    observed.push(command);
+    reply.unwrap_or_else(|| doc! {"ok": 1, "n": 1_i32, "nModified": 1_i32})
 }
 
 /// Read the command, and put the rows of a separate section back under their field name.

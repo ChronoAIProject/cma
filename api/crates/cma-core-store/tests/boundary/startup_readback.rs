@@ -134,7 +134,7 @@ async fn answered(
     let store = StartedStore::on(peer.client.clone());
     let mut session = peer.client.start_session().await.unwrap();
     let core = peer.store();
-    let source = (&store, &READBACK);
+    let source = (store.logs(), &READBACK);
     let answer = core
         .read_startup_receipt(source, claim, &proof(claim), (row, current), &mut session)
         .await;

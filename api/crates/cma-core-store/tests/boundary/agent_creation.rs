@@ -233,6 +233,7 @@ impl Case {
             read_sandbox: |_| Ok(sandbox()),
             reuse: ReuseWork {
                 core: &core,
+                log: store.logs(),
                 evidence: evidence.rows(),
                 reservation: reservation(&store, evidence.rows(), &policies),
                 advance_sandbox: |_, _, _, _, _| panic!("no Agent is taken over"),

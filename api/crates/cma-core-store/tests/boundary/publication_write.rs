@@ -15,7 +15,7 @@ use cma_core_store::{
         writer_plan::AppendCapacity,
         NORMAL_AGENT_LOG_BYTES, STOP_RESERVE_BYTES,
     },
-    agent_log_storage::{summary::LogSummary, INTEGRITY_FIELD},
+    agent_log_storage::INTEGRITY_FIELD,
     agent_worker_capacity::{publication_capacity, rules::CapacityLog},
     agent_worker_transaction::{
         publication_history::{read, AttemptHistory, History, PublishedWork, Selection},
@@ -28,8 +28,7 @@ use cma_core_store::{
 use layer2_core::sandbox::{
     lifecycle::MajorOpKind,
     store::{AgentWorkMutation, SandboxStoreError, VersionedWorktree},
-    Agent, AgentLogCheckpoint, AgentLogEntry, AgentLogKind, AgentStatus, AgentWorkLease,
-    SandboxEventKind,
+    Agent, AgentLogEntry, AgentLogKind, AgentStatus, AgentWorkLease, SandboxEventKind,
 };
 use mongodb::bson::{doc, Binary, Bson, Document};
 use std::sync::Arc;
@@ -295,7 +294,7 @@ struct Stop {
     current: Agent,
     mutation: AgentWorkMutation,
     bytes: usize,
-    /// The complete scan returns the checkpoint of its entries.
+    /// The row holds a proof of its log, with this size. Another log is scanned.
     proved: bool,
     /// The answer to the write of the Agent.
     written: Document,
@@ -325,16 +324,7 @@ async fn append(stop: Stop) -> (Result<(), ApplyError>, Vec<Document>) {
         proved,
         written,
     } = stop;
-    let row = agent_document(&current).unwrap();
-    let stored = row.clone();
-    let peer = Peer::start(move |command| {
-        if command.contains_key("update") {
-            return Some(written.clone());
-        }
-        command.get_str("find").ok()?;
-        found(command, vec![stored.clone()])
-    })
-    .await;
+    let mut row = agent_document(&current).unwrap();
     let kinds = [
         AgentLogKind::Created {
             workspace_id: current.workspace_id.clone(),
@@ -352,14 +342,27 @@ async fn append(stop: Stop) -> (Result<(), ApplyError>, Vec<Document>) {
         kind,
     };
     let entries: Vec<_> = (1..).zip(kinds).map(entry).collect();
-    let checkpoint = AgentLogCheckpoint::from_entries(&current, &entries).unwrap();
-    assert!(checkpoint.valid, "the log belongs to its Agent");
-    let log = HistoryLog::new(&peer, Ok(entries)).summarized(LogSummary {
-        entry_count: 2,
-        encoded_bytes: bytes,
-        head_hash: [7; 32],
-        semantic: proved.then_some(checkpoint),
-    });
+    let mut proof = super::agent_log_legacy_proof::proved(&current, &entries);
+    assert!(proof.semantic.valid, "the log belongs to its Agent");
+    proof.encoded_bytes = bytes;
+    if proved {
+        row.insert(INTEGRITY_FIELD, proof.to_document().unwrap());
+    }
+    let (stored, tail) = (row.clone(), log_document(&entries[1]).unwrap());
+    let peer = Peer::start(move |command| {
+        if command.contains_key("update") {
+            return Some(written.clone());
+        }
+        let point = command.get_document("filter").ok()?.contains_key("_id");
+        let rows = match (command.get_str("find").ok()?, point) {
+            ("agent_log", true) => vec![tail.clone()],
+            ("agent_log", false) => vec![],
+            _ => vec![stored.clone()],
+        };
+        found(command, rows)
+    })
+    .await;
+    let log = HistoryLog::new(&peer, Ok(entries));
     let mut session = peer.client.start_session().await.unwrap();
     let work = PublishedWork {
         current: &current,
@@ -375,7 +378,9 @@ async fn append(stop: Stop) -> (Result<(), ApplyError>, Vec<Document>) {
         audits: &RetryAudits::default(),
     };
     let mut attempt = AttemptHistory::default();
-    let history: Arc<History> = read(&log, work, &mut attempt, &mut session).await.unwrap();
+    let history: Arc<History> = read(log.logs(), work, &mut attempt, &mut session)
+        .await
+        .unwrap();
     peer.sent();
     let source = PublishedAgent {
         row: &row,
@@ -385,7 +390,7 @@ async fn append(stop: Stop) -> (Result<(), ApplyError>, Vec<Document>) {
     let (next, logs) = final_work(source).unwrap();
     let core = peer.store();
     let written = (&next, logs.as_slice());
-    let answer = append_history((&log, &core), source, written, &history, &mut session).await;
+    let answer = append_history((log.logs(), &core), source, written, &history, &mut session).await;
     let mut sent = peer.sent();
     sent.retain(|command| !command.contains_key("find"));
     (answer, sent)

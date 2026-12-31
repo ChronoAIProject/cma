@@ -1,5 +1,5 @@
 use super::{
-    agent_log_legacy_proof::UnansweredStore,
+    agent_log_legacy_proof::LentStore,
     agent_startup_claim::operation,
     command_row_authority::command,
     scripted_server::{accepted, server},
@@ -360,7 +360,7 @@ static COMMAND: Mutex<Option<StartupCommandWitness>> = Mutex::new(None);
 static FAILED: Mutex<Option<(u64, AdmissionReceipt, Option<String>)>> = Mutex::new(None);
 
 fn read_command<'a>(
-    _: &'a UnansweredStore,
+    _: &'a LentStore,
     _: &'a Document,
     agent: &'a Agent,
     _: &'a mut ClientSession,
@@ -372,7 +372,7 @@ fn read_command<'a>(
 }
 
 fn fail_command<'a>(
-    _: &'a UnansweredStore,
+    _: &'a LentStore,
     _: &'a mut ClientSession,
     fence: u64,
     command: &'a AdmissionReceipt,
@@ -389,7 +389,7 @@ fn fail_command<'a>(
 #[tokio::test]
 async fn a_startup_ends_only_with_its_claimed_command() {
     let (client, _) = server(|_, _| accepted()).await;
-    let store = UnansweredStore::on(client.clone(), true);
+    let store = LentStore::on(client.clone(), "cma", true);
     let mut session = client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let (mut claim, context) = operation();

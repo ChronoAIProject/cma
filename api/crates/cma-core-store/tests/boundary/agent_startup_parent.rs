@@ -7,7 +7,6 @@ use super::{
 };
 use cma_core_store::{
     agent_log_segments::{
-        log_store::SegmentLogStore,
         startup_failure::parent::{bootstrap_failure, fail_bootstrap, rules::*},
         transaction_scope::TransactionScope,
     },
@@ -98,10 +97,19 @@ impl Create {
         let mut store = StartedStore::on(client);
         store.entries.clone_from(&self.entries);
         change(&mut store);
-        let mut session = store.client().start_session().await.unwrap();
+        let mut session = store.base.client.start_session().await.unwrap();
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
         let (end, parent) = (startup_end(), &self.parent);
-        let ended = fail_bootstrap(&store, &end, &mut scope, parent, workspace, CREATE, AT).await;
+        let ended = fail_bootstrap(
+            store.logs(),
+            &end,
+            &mut scope,
+            parent,
+            workspace,
+            CREATE,
+            AT,
+        )
+        .await;
         (ended, commands, store.base.effects())
     }
 }

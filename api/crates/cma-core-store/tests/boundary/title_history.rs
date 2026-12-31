@@ -43,7 +43,8 @@ fn titled(claim: &AgentStartupClaim) -> Agent {
     agent
 }
 
-fn title(seq: u64, title: &str, source: &str, at: &str) -> AgentLogEntry {
+/// One title entry of the fixture Agent.
+pub(super) fn title(seq: u64, title: &str, source: &str, at: &str) -> AgentLogEntry {
     AgentLogEntry {
         agent_id: AgentId("agt_fixture".into()),
         seq,
@@ -79,9 +80,12 @@ async fn compare(
     Vec<(ScanCaller, String, u64, &'static str)>,
 ) {
     let peer = Peer::start(|_| None).await;
+    // The log of an Agent starts with its first entry. The claim has read these two before.
+    let first = [1, 2].map(|seq| title(seq, "Older", "generated", EARLIER));
+    let log = log.map(|log| first.into_iter().chain(log).collect());
     let store = HistoryLog::new(&peer, log);
     let mut session = peer.client.start_session().await.unwrap();
-    let answer = matches(&store, row, agent, claim, valid, &mut session).await;
+    let answer = matches(store.logs(), row, agent, claim, valid, &mut session).await;
     assert!(peer.sent().is_empty(), "only the scan reads a legacy log");
     (answer, store.scans())
 }
@@ -224,7 +228,7 @@ async fn only_owner_titles_follow_the_claim() {
     ] {
         let (answer, scans) = compare(&legacy(), &agent, &claim, Ok(log)).await;
         assert_eq!(answer.unwrap(), expected, "{case}");
-        let scan = (ScanCaller::Other, "agt_fixture".into(), 5, "report");
+        let scan = (ScanCaller::Other, "agt_fixture".into(), 5, "transaction");
         assert_eq!(scans, [scan], "{case}");
     }
 

@@ -7,6 +7,7 @@ use crate::agent_log_segments::log_store::AgentLogs;
 use crate::{
     agent_log_segments::{read_format, read_observation::ReadPort, reads::certified, Head},
     agent_log_storage::legacy_proof::read::{check_creation_in, legacy_proof},
+    agent_stop_evidence::rules::required_value,
     segment_response::LegacyHead,
 };
 use layer2_core::{
@@ -110,15 +111,14 @@ impl<'s, A: Sync, P: ReadPort> LogReadIntegrity<AgentLogs<'s, A, P>> for Capture
     }
 }
 
-// formal: blocked — Read the head and its Agent and report an absent Agent as not found. | MongoDB driver | Only an absent row is refused here. The head of a present row names its own rules. | agent_log_window::a_public_window_refuses_before_its_snapshot
+// formal: core — Read the head and its Agent and report an absent Agent as not found. | MongoDB driver | The head of a present row names its own rules. | agent_stop_evidence::rules::required_value
 pub async fn read_response_head<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent_id: &AgentId,
     session: &mut ClientSession,
 ) -> Result<(ReadHead, Agent), SandboxStoreError> {
-    read_head(store, agent_id, session, None)
-        .await?
-        .ok_or(SandboxStoreError::NotFound)
+    let head = read_head(store, agent_id, session, None).await?;
+    required_value(head, SandboxStoreError::NotFound)
 }
 
 // formal: core — Bind the stored Agent to the captured one before its log head is read. | BSON and MongoDB driver | An absent Agent is not found only for a captured Agent, and the stored format selects the segmented head or the legacy proof. | agent_log_reads::rules::continues_prefix

@@ -93,6 +93,7 @@ pub(super) fn claim() -> AgentStartupClaim {
     ]))
     .unwrap();
     let mut sandbox = super::retained_decisions::sandbox();
+    sandbox.credential.delivered = false;
     sandbox.runtime = Some(
         serde_json::from_value(json!({
             "runtime_id":"runtime-abc", "runtime_version":"v4",

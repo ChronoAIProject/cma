@@ -2,7 +2,7 @@ use super::{
     agent_startup_application::{
         claimed_rows, failure_steps, hold_steps, read_sessions, write_sessions,
     },
-    agent_startup_projection::{StartedStore, SETTLED},
+    agent_startup_projection::{stored_end, Rows, StartedStore, SETTLED},
     agent_startup_refusal::{failed, purged},
     agent_startup_reservation::{custody, reserving, Reserving, PURGE},
     scripted_server::{accepted, failure, found, matched, names, server, Commands, UNANSWERED},
@@ -50,7 +50,8 @@ struct Server {
 enum Stored {
     Nothing,
     Asked,
-    Row(Document),
+    /// The whole failure of this startup.
+    Ended(Rows),
 }
 
 impl Server {
@@ -90,12 +91,22 @@ impl Server {
     /// A read-back asks for the write itself. Every other read asks for the claimed row.
     fn find(&self, command: &Document) -> Document {
         let filter = command.get_document("filter").unwrap();
+        let on_agents = command.get_str("find") == Ok("agents");
         let asked = [PURGE, STARTUP_HOLD]
             .iter()
             .find_map(|field| Some((*field, filter.get(*field)?)));
         let failed = filter
             .get_str("status")
             .is_ok_and(|status| status == "failed");
+        if let (Stored::Ended(rows), true) = (&self.stored, failed || !on_agents) {
+            return found(match command.get_str("find").unwrap() {
+                "agents" => rows.agent.clone(),
+                "sandbox_events" => rows.event.clone(),
+                "worktrees" => rows.tree.clone(),
+                "agent_log" => rows.log.clone(),
+                other => panic!("{other} is not read back"),
+            });
+        }
         match (&self.stored, asked) {
             (Stored::Nothing, Some(_)) => found([]),
             (Stored::Nothing, None) if failed => found([]),
@@ -104,7 +115,6 @@ impl Server {
                 row.insert(field, sent.clone());
                 found([row])
             }
-            (Stored::Row(row), _) if failed => found([row.clone()]),
             _ => found(self.row.clone()),
         }
     }
@@ -460,6 +470,12 @@ async fn an_overtaken_failure_is_read_back() {
     assert_eq!(published.unwrap(), Confirmed::Superseded);
     let aborts = commands.iter().filter(|name| *name == "abortTransaction");
     assert_eq!(aborts.count(), 2);
+
+    // The writer was this startup itself, and its first answer was lost.
+    let bound = start.row.get_document(PURGE).unwrap();
+    let own = stored_end(&start.claim, &start.context, bound);
+    let (published, ..) = publish(overtaken(Stored::Ended(own)), &start).await;
+    assert_eq!(published.unwrap(), Confirmed::Replayed(()));
 }
 
 fn last_update(commands: &Commands) -> Document {
@@ -849,7 +865,7 @@ async fn a_deadline_hands_the_session_to_its_cleanup() {
     let (sessions, claimed) = (write_sessions(), claimed_rows());
     let late = custody.reserve_purge(&store, &sessions, &claimed, deadline());
     let late = join_cleanup(late).await;
-    assert!(matches!(late, Err(SandboxStoreError::Conflict)));
+    assert_eq!(late.err(), Some(SandboxStoreError::Conflict));
     let sent = custody.reservation().unwrap();
     let read = &sessions.read_back;
     let late = custody.reconcile_reservation(&store, read, &claimed, &sent, deadline());

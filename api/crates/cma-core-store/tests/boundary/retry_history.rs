@@ -1,6 +1,6 @@
 //! The history of a retried Stop, with a real Agent, a real kept summary and the log rows of a peer.
 use super::{
-    history_log::{summary, HistoryLog},
+    history_log::HistoryLog,
     mongo_peer::{found, Peer},
 };
 use cma_core_store::{
@@ -156,14 +156,14 @@ impl Case {
             bounded: self.enabled,
             audits: &audits,
         };
-        let history = legacy_history(&store, retry, &mut session).await;
+        let history = legacy_history(store.logs(), retry, &mut session).await;
         (history, store.scans(), peer.sent().len())
     }
 }
 
 fn publication() -> Scans {
     let caller = ScanCaller::WorkerPublication(MajorOpKind::StopAgent);
-    vec![(caller, "agt_fixture".into(), 1, "quarantine")]
+    vec![(caller, "agt_fixture".into(), 1, "transaction")]
 }
 
 fn refusal(history: History) -> &'static str {
@@ -275,7 +275,7 @@ async fn an_unproved_summary_leads_to_the_complete_scan() {
         let (proved, audited_at) = history.unwrap();
         assert_eq!(scans, publication(), "{name}");
         assert_eq!(reads, points, "{name}");
-        assert_eq!(proved.entry_count, summary().entry_count, "{name}");
+        assert_eq!(proved.entry_count, 1, "{name}");
         assert_eq!(proved.semantic().map(|semantic| semantic.valid), Some(true));
         assert!(audited_at.is_some(), "{name}");
     }
@@ -358,5 +358,5 @@ async fn a_full_log_is_scanned_for_its_capacity() {
     case.observed = Some(marker);
     let (_, scans, _) = case.run(&agent).await;
     let caller = ScanCaller::CapacitySettlement(MajorOpKind::StopAgent);
-    assert_eq!(scans, [(caller, "agt_fixture".into(), 1, "quarantine")]);
+    assert_eq!(scans, [(caller, "agt_fixture".into(), 1, "transaction")]);
 }

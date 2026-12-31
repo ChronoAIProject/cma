@@ -1,38 +1,30 @@
 use super::{
-    agent_log_legacy_proof::PlainScan,
+    agent_log_legacy_proof::proved,
     agent_startup_projection::{starting, StartedStore},
     scripted_server::{accepted, failure, found, matched, server, Commands},
 };
 use cma_core_store::{
     agent_log_codec::log_document,
-    agent_log_segments::{log_store::SegmentLogStore, TransactionLogError},
+    agent_log_segments::TransactionLogError,
     agent_log_storage::{
         append::{append, append_in_transaction, rules::*, unsent, Appended},
-        append_readback::CompleteLogReader,
-        complete_scan::{CompleteLogAudit, IntegrityFailurePolicy},
-        legacy_proof::{LegacyProofStore, LogVisit},
         parse_integrity,
-        scan::CompleteScan,
-        scan_options::ScanOptions,
-        semantic_audit::SemanticAuditTerminal,
-        summary::LogSummary,
+        scan_telemetry::ScanCaller,
+        INTEGRITY_FIELD, QUARANTINE_FIELD,
     },
     conversation_checkpoint_storage::{read, FIELD},
     sandbox_storage::agent_records::agent_document,
 };
 use cma_kit_mongo::transactions::CommitResolution;
 use futures_util::future::BoxFuture;
-use layer2_core::{
-    sandbox::{
-        store::{AgentMessageCheckpoint, SandboxStoreError},
-        Agent, AgentLogCheckpoint, AgentLogEntry, AgentLogKind, AgentUpdateOutcome,
-    },
-    AgentId,
+use layer2_core::sandbox::{
+    store::{AgentMessageCheckpoint, SandboxStoreError},
+    Agent, AgentLogEntry, AgentLogKind, AgentUpdateOutcome,
 };
 use mongodb::{
     bson::{doc, serialize_to_bson, Document, Timestamp},
     error::Error,
-    ClientSession, Collection,
+    ClientSession,
 };
 
 const TIME: &str = "2026-12-31T00:00:00Z";
@@ -93,6 +85,21 @@ impl Server {
         (StartedStore::on(client), commands)
     }
 
+    /// The same rows, with or without a stored proof of the log.
+    fn with(&self, proof: Proof) -> Self {
+        let mut server = self.clone();
+        if let (Proof::Complete, Some(row)) = (proof, server.row.as_mut()) {
+            let stored = proved(&self.agent, std::slice::from_ref(&self.created));
+            row.insert(INTEGRITY_FIELD, stored.to_document().unwrap());
+        }
+        server
+    }
+
+    fn asks_beyond(&self, command: &Document) -> bool {
+        let filter = command.get_document("filter").unwrap();
+        filter.get_document("seq").is_ok()
+    }
+
     fn find(&self, command: &Document) -> Option<Document> {
         match command.get_str("find").unwrap() {
             "agents" if command.contains_key("projection") => {
@@ -100,6 +107,8 @@ impl Server {
                 self.other_version.then_some(id)
             }
             "agents" => self.row.clone(),
+            // A proof asks for a later row, and there is none.
+            "agent_log" if self.asks_beyond(command) => None,
             "agent_log" => self.log.clone(),
             other => panic!("{other} is not read"),
         }
@@ -124,116 +133,11 @@ fn count(commands: &Commands, step: &str) -> usize {
     trace(commands).iter().filter(|seen| *seen == step).count()
 }
 
-/// What the application's proof of the log says.
+/// The Agent row holds a proof of its log, or the log is scanned.
 #[derive(Clone, Copy)]
 enum Proof {
     Missing,
-    WithoutCheckpoint,
     Complete,
-}
-
-struct Audit<'a> {
-    store: &'a StartedStore,
-    created: &'a AgentLogEntry,
-    proof: Proof,
-}
-
-impl CompleteScan for PlainScan {
-    async fn checkpoint(&mut self) {}
-}
-
-impl SemanticAuditTerminal for Audit<'_> {
-    fn abort<'a>(&'a self, _: &'a mut ClientSession) -> BoxFuture<'a, ()> {
-        Box::pin(async { self.store.base.effect("abort") })
-    }
-    fn quarantine<'a>(&'a self, _: &'a Document) -> BoxFuture<'a, Result<(), TransactionLogError>> {
-        Box::pin(async {
-            self.store.base.effect("quarantine");
-            Ok(())
-        })
-    }
-}
-
-impl CompleteLogAudit for Audit<'_> {
-    type Observation = PlainScan;
-
-    fn agents(&self) -> &Collection<Document> {
-        self.store.agents()
-    }
-    fn source(&self) -> &Collection<Document> {
-        self.store.agent_log()
-    }
-    fn scan_options(&self, snapshot: bool) -> ScanOptions {
-        assert!(!snapshot, "the scan reads in the transaction of its append");
-        ScanOptions::new(snapshot, false)
-    }
-    fn batch_size(&self) -> Option<u32> {
-        None
-    }
-    fn begin_scan(&self) -> PlainScan {
-        PlainScan
-    }
-    fn hash_head(&self) -> fn(&[u8]) -> [u8; 32] {
-        self.store.hash_head()
-    }
-    fn validate_summary<'a>(
-        &'a self,
-        _: &'a Agent,
-        _: &'a Document,
-        _: &'a mut ClientSession,
-        _: bool,
-    ) -> BoxFuture<'a, Result<(), TransactionLogError>> {
-        Box::pin(async {
-            self.store.base.effect("validate");
-            Ok(())
-        })
-    }
-    fn trusted_summary<'a>(
-        &'a self,
-        agent: &'a Agent,
-        _: &'a Document,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<Option<LogSummary>, TransactionLogError>> {
-        Box::pin(async move {
-            let checkpoint =
-                AgentLogCheckpoint::from_entries(agent, std::slice::from_ref(self.created))?;
-            let summary = LogSummary {
-                entry_count: 1,
-                encoded_bytes: 100,
-                ..LogSummary::default()
-            };
-            Ok(match self.proof {
-                Proof::Missing => None,
-                Proof::WithoutCheckpoint => Some(summary),
-                Proof::Complete => Some(summary.with_semantic(checkpoint)),
-            })
-        })
-    }
-}
-
-impl CompleteLogReader for StartedStore {
-    fn scan_complete<'a>(
-        &'a self,
-        _: bool,
-        _: &'a AgentId,
-        _: u64,
-        _: &'a mut ClientSession,
-        _: &'a mut LogVisit<'a>,
-    ) -> BoxFuture<'a, Result<LogSummary, TransactionLogError>> {
-        unreachable!("an absent Agent has no log")
-    }
-
-    fn scan_in_transaction<'a>(
-        &'a self,
-        _: bool,
-        _: &'a AgentId,
-        _: u64,
-        _: &'a mut ClientSession,
-        _: IntegrityFailurePolicy,
-        _: &'a mut LogVisit<'a>,
-    ) -> BoxFuture<'a, Result<LogSummary, TransactionLogError>> {
-        unreachable!("an absent Agent has no log")
-    }
 }
 
 /// Note the Agent and the entry that ask for suggestions.
@@ -262,13 +166,9 @@ struct Run {
 }
 
 async fn run(server: &Server, proof: Proof, kind: &AgentLogKind) -> Run {
-    let (store, commands) = server.start().await;
-    let audit = Audit {
-        store: &store,
-        created: &server.created,
-        proof,
-    };
-    let appended = append(&store, &audit, &server.agent.id, TIME, kind, enqueue);
+    let (store, commands) = server.with(proof).start().await;
+    let caller = ScanCaller::Other;
+    let appended = append(store.logs(), caller, &server.agent.id, TIME, kind, enqueue);
     let ended = sendable(appended).await;
     let effects = store.base.effects();
     Run {
@@ -278,7 +178,16 @@ async fn run(server: &Server, proof: Proof, kind: &AgentLogKind) -> Run {
     }
 }
 
-const WRITTEN: [&str; 3] = ["find agents", "update agents", "insert agent_log"];
+/// A stored proof reads the last row and the place behind it. Then the entry is written.
+const WRITTEN: [&str; 5] = [
+    "find agents",
+    "find agent_log",
+    "find agent_log",
+    "update agents",
+    "insert agent_log",
+];
+/// Without a proof the scan reads the Agent again, and then every row.
+const SCANNED: [&str; 3] = ["find agents", "find agents", "find agent_log"];
 
 fn unavailable(run: &Run) -> &str {
     match &run.ended {
@@ -372,7 +281,7 @@ async fn an_append_repeats_only_what_kept_nothing() {
     let (store, _) = absent.start().await;
     let text = format!("agent log commit remained unknown: {}", unknown.error);
     assert_eq!(
-        unknown.read_back(&store, false).await,
+        unknown.read_back(store.logs(), ScanCaller::Other).await,
         Err(SandboxStoreError::Unavailable(text))
     );
 }
@@ -401,15 +310,11 @@ async fn an_append_writes_above_exactly_the_head_it_read() {
         appended_at: TIME.into(),
         kind: message(),
     };
-    for (proof, reads, effects) in [
-        (Proof::Complete, 1, &[][..]),
-        (Proof::Missing, 2, &["validate"][..]),
-    ] {
+    for (proof, reads) in [(Proof::Complete, &WRITTEN[..3]), (Proof::Missing, &SCANNED)] {
         let run = run(&server, proof, &entry.kind).await;
         assert!(matches!(&run.ended, Ok(Appended::Stored(stored)) if *stored == entry));
-        assert_eq!(count(&run.commands, "find agents"), reads);
-        assert_eq!(count(&run.commands, "find agent_log"), reads - 1);
-        assert_eq!(run.effects, effects);
+        assert_eq!(&trace(&run.commands)[..3], reads);
+        assert!(run.effects.is_empty());
 
         let commands = run.commands.lock().unwrap();
         let sent = |name: &str, field: &str| {
@@ -443,7 +348,8 @@ async fn an_append_writes_above_exactly_the_head_it_read() {
     let run_moved = run(&moved, Proof::Complete, &entry.kind).await;
     let conflict = Some(SandboxStoreError::SequenceConflict);
     assert_eq!(run_moved.ended.err(), conflict);
-    let steps = ["find agents", "update agents", "abortTransaction"];
+    let mut steps = WRITTEN[..4].to_vec();
+    steps.push("abortTransaction");
     assert_eq!(trace(&run_moved.commands), steps);
 
     // A taken log position is a conflict. Another failed insert is the driver's own error.
@@ -466,16 +372,26 @@ async fn an_append_writes_above_exactly_the_head_it_read() {
         assert_eq!(count(&run.commands, "abortTransaction"), 1);
     }
 
-    let bare = run(&server, Proof::WithoutCheckpoint, &entry.kind).await;
-    assert!(matches!(bare.ended, Err(SandboxStoreError::Corrupt(_))));
+    // A log without its rows ends the transaction, and then only the quarantine is written.
     let damaged = Server {
         log: None,
         ..server.clone()
     };
     let run = run(&damaged, Proof::Missing, &entry.kind).await;
     assert!(run.ended.is_err());
-    assert_eq!(run.effects, ["validate", "abort", "quarantine"]);
-    assert_eq!(count(&run.commands, "update agents"), 0);
+    let mut steps = SCANNED.to_vec();
+    steps.extend(["abortTransaction", "update agents"]);
+    assert_eq!(trace(&run.commands), steps);
+    let commands = run.commands.lock().unwrap();
+    let written = commands
+        .iter()
+        .find(|command| command.contains_key("update"));
+    let written = written.unwrap().get_array("updates").unwrap()[0].as_document();
+    let change = written.unwrap().get_document("u").unwrap();
+    assert!(change
+        .get_document("$set")
+        .unwrap()
+        .contains_key(QUARANTINE_FIELD));
 }
 
 #[tokio::test]
@@ -537,17 +453,20 @@ async fn every_event_but_a_reply_carries_the_stored_checkpoint() {
 #[tokio::test]
 async fn the_caller_ends_the_transaction_of_one_entry() {
     let server = Server::new();
-    let (store, commands) = server.start().await;
-    let audit = Audit {
-        store: &store,
-        created: &server.created,
-        proof: Proof::Complete,
-    };
-    let mut session = store.client().start_session().await.unwrap();
+    let (store, commands) = server.with(Proof::Complete).start().await;
+    let mut session = store.base.client.start_session().await.unwrap();
     session.start_transaction().await.unwrap();
     let id = &server.agent.id;
     let kind = message();
-    let written = append_in_transaction(&store, &audit, &mut session, id, TIME, &kind, enqueue);
+    let written = append_in_transaction(
+        store.logs(),
+        ScanCaller::Other,
+        &mut session,
+        id,
+        TIME,
+        &kind,
+        enqueue,
+    );
     assert!(matches!(written.await, Ok(entry) if entry.seq == 2));
     assert_eq!(trace(&commands), WRITTEN);
     session.abort_transaction().await.unwrap();

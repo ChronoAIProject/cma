@@ -17,7 +17,7 @@ use cma_core_store::{
     agent_control_lineage::snapshot::{LineageError, LineageReaders},
     agent_control_transaction::insert_renewed_lease_filter,
     agent_log_codec::log_document,
-    agent_log_segments::{log_store::SegmentLogStore, transaction_scope::TransactionScope},
+    agent_log_segments::transaction_scope::TransactionScope,
     agent_log_storage::INTEGRITY_FIELD,
     agent_restart_dispatch::{
         live_restart_expression, rules::EffectOrigin, PinnedRestartDispatch,
@@ -384,7 +384,7 @@ async fn settle_at(
     let scope = TransactionScope::start(&mut session).await.unwrap();
     peer.sent();
     let restart = fixture.admitted_at(at).unwrap();
-    let settled = restart.settle((&log, &core), &STEPS, scope).await;
+    let settled = restart.settle((log.logs(), &core), &STEPS, scope).await;
     assert!(log.scans().is_empty(), "the proved log is not scanned");
     (settled, writes(&peer))
 }
@@ -423,7 +423,7 @@ async fn a_reopened_agent_is_published_with_its_log_its_connection_and_its_event
         named.insert("document_schema_version", DOCUMENT_SCHEMA_VERSION);
         let peer = Peer::start(|_| None).await;
         let log = HistoryLog::new(&peer, Ok(vec![]));
-        assert_eq!(filter, &for_collection(log.agents(), named).unwrap());
+        assert_eq!(filter, &for_collection(&log.base.agents, named).unwrap());
 
         let agent = fixture.ready();
         assert_eq!(change.len(), 1);
@@ -805,7 +805,7 @@ async fn an_unknown_publication_is_applied_only_with_its_agent_and_its_log() {
         })
         .await;
         let (store, core) = (HistoryLog::new(&peer, Ok(vec![])), peer.store());
-        let answer = restart.finish((&store, &core), completion).await;
+        let answer = restart.finish((store.logs(), &core), completion).await;
         match (answer, expected) {
             (Ok(answer), Ok(expected)) => assert_eq!(answer, expected, "{index}"),
             (Err(SandboxStoreError::Unavailable(detail)), Err(expected)) => {
@@ -835,7 +835,9 @@ async fn an_unknown_publication_is_applied_only_with_its_agent_and_its_log() {
     let peer =
         Peer::start(|command| command.get_str("find").ok().map(|_| refused("no read"))).await;
     let (store, core) = (HistoryLog::new(&peer, Ok(vec![])), peer.store());
-    let answer = restart.finish((&store, &core), unknown(Some(at))).await;
+    let answer = restart
+        .finish((store.logs(), &core), unknown(Some(at)))
+        .await;
     match answer {
         Err(SandboxStoreError::Unavailable(detail)) => {
             assert!(detail.contains("no read"), "{detail}");

@@ -415,7 +415,7 @@ async fn a_published_restart_is_stored_entry_by_entry() {
         let store = HistoryLog::new(&peer, Ok(vec![]));
         let mut session = peer.client.start_session().snapshot(true).await.unwrap();
         let recorded = RecordedRestart::Legacy(log(&agent));
-        let result = recorded.verify(&store, &mut session).await;
+        let result = recorded.verify(store.logs(), &mut session).await;
         match name {
             "stored" => assert_eq!(result, Ok(())),
             "another entry" => assert!(result.is_err()),
@@ -423,7 +423,7 @@ async fn a_published_restart_is_stored_entry_by_entry() {
         }
         assert_eq!(peer.sent().len(), reads, "{name}");
         let empty = RecordedRestart::Legacy(vec![]);
-        assert_eq!(empty.verify(&store, &mut session).await, Ok(()));
+        assert_eq!(empty.verify(store.logs(), &mut session).await, Ok(()));
         assert_eq!(peer.sent().len(), 0);
     }
 }
@@ -446,7 +446,10 @@ async fn an_other_or_unreadable_entry_refuses_the_restart() {
         let store = HistoryLog::new(&peer, Ok(vec![]));
         let mut session = peer.client.start_session().snapshot(true).await.unwrap();
         let recorded = RecordedRestart::Legacy(log(&agent));
-        let error = recorded.verify(&store, &mut session).await.unwrap_err();
+        let error = recorded
+            .verify(store.logs(), &mut session)
+            .await
+            .unwrap_err();
         let found = match error {
             AgentControlStoreError::Corrupt(_) => "corrupt",
             AgentControlStoreError::Unavailable(text) if text.contains("refused") => "driver",
@@ -462,7 +465,7 @@ async fn an_other_or_unreadable_entry_refuses_the_restart() {
 async fn restart_receipts_are_kept_with_the_operations() {
     let peer = Peer::start(|_| None).await;
     let store = HistoryLog::new(&peer, Ok(vec![]));
-    let collection = records(&store);
+    let collection = records(store.logs());
     assert_eq!(
         collection.namespace().to_string(),
         "peer_fixture.operation_claims"

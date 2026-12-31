@@ -70,11 +70,11 @@ async fn close(agent: &Agent, command: &AdmittedAgentCommand, rows: StoredRows, 
     let store = HistoryLog::new(&peer, Ok(log(agent, None)));
     let binding = Store::new(&peer);
     let work = ClosingWork {
-        store: &store,
+        store: store.logs(),
         binding: binding.rows(),
         fence_agent: |store: &HistoryLog, id, session| {
             Box::pin(async move {
-                let fences = log_database(store).collection::<Document>("fence");
+                let fences = log_database(store.logs()).collection::<Document>("fence");
                 let held = fences.find_one(doc! {"_id": id.as_str()}).session(session);
                 match held.await.map_err(TransactionLogError::Driver)? {
                     Some(_) => Err(SandboxStoreError::Conflict.into()),
@@ -107,7 +107,7 @@ async fn a_command_that_never_ran_closes_its_message() {
             ScanCaller::ConversationPublication,
             "agt_fixture".to_owned(),
             LAST,
-            "quarantine",
+            "transaction",
         );
         assert_eq!(closed.scans, [scan]);
         assert_eq!(finds(&closed.sent)[..3], ["agents", COLLECTION, "fence"]);

@@ -1,12 +1,11 @@
 use super::{
-    agent_log_legacy_proof::{agent_at, UnansweredStore},
+    agent_log_legacy_proof::{agent_at, LentStore},
     agent_log_window::refusal,
     scripted_server::{accepted, found, server, Commands},
 };
 use cma_core_store::{
     agent_log_codec::log_document,
     agent_log_reads::{integrity::ReadHead, read_bound_prefix},
-    agent_log_segments::log_store::SegmentLogStore,
     agent_log_store::{
         command_points, point, point_at, rules::*, verify_command_at, visit_head, visit_page,
     },
@@ -69,7 +68,7 @@ fn foreign(agent: &Agent, seq: u64) -> Document {
 }
 
 /// A store whose server holds this Agent and answers each read of its log with these rows.
-async fn holding(agent: Option<&Agent>, rows: Vec<Document>) -> (UnansweredStore, Commands) {
+async fn holding(agent: Option<&Agent>, rows: Vec<Document>) -> (LentStore, Commands) {
     let last = agent.map(
         |agent| doc! {"document_schema_version": 1_i64, "last": agent.conversation.last_seq as i64},
     );
@@ -79,7 +78,7 @@ async fn holding(agent: Option<&Agent>, rows: Vec<Document>) -> (UnansweredStore
         _ => accepted(),
     })
     .await;
-    (UnansweredStore::on(client, false), commands)
+    (LentStore::on(client, "cma", false), commands)
 }
 
 /// The reads of the log that the server got.
@@ -93,18 +92,26 @@ type Page = (u64, u64, u16, bool);
 
 /// Visit one page below this head and return the positions that the visitor saw.
 async fn visit(
-    store: &UnansweredStore,
+    store: &LentStore,
     agent: &Agent,
     head: Option<&ReadHead>,
     page: Page,
 ) -> (Vec<u64>, &'static str) {
-    let mut session = store.client().start_session().await.unwrap();
+    let mut session = store.client.start_session().await.unwrap();
     let mut seen = vec![];
     let mut visitor = |row: AgentLogEntry| {
         seen.push(row.seq);
         Ok(())
     };
-    let read = visit_head(store, &agent.id, head, page, &mut session, &mut visitor).await;
+    let read = visit_head(
+        store.logs(),
+        &agent.id,
+        head,
+        page,
+        &mut session,
+        &mut visitor,
+    )
+    .await;
     (seen, refusal(read))
 }
 
@@ -125,7 +132,7 @@ async fn a_visit_starts_and_ends_inside_the_captured_log() {
     // An unproved log is scanned from its start. Only the visited rows reach the visitor.
     let agent = agent_at(4);
     let head = ReadHead::from_agent(&agent, false);
-    let mut store = UnansweredStore::new(true).await;
+    let mut store = LentStore::new(true).await;
     store.rows = (1..=4).map(|seq| row(&agent, seq)).collect();
     let cases: [(Page, &[u64], &str); 9] = [
         ((0, 4, 200, false), &[1, 2, 3, 4], "read"),
@@ -148,7 +155,7 @@ async fn a_visit_starts_and_ends_inside_the_captured_log() {
     assert_eq!(absent, (vec![], "changed"));
 
     // The refusal of a visitor ends the visit.
-    let mut session = store.client().start_session().await.unwrap();
+    let mut session = store.client.start_session().await.unwrap();
     let mut calls = 0;
     let mut visitor = |_: AgentLogEntry| {
         calls += 1;
@@ -156,7 +163,15 @@ async fn a_visit_starts_and_ends_inside_the_captured_log() {
     };
     let page = (0, 4, 9, false);
     let id = &agent.id;
-    let read = visit_head(&store, id, Some(&head), page, &mut session, &mut visitor).await;
+    let read = visit_head(
+        store.logs(),
+        id,
+        Some(&head),
+        page,
+        &mut session,
+        &mut visitor,
+    )
+    .await;
     assert_eq!(read, Err(SandboxStoreError::CaptureAdvanced));
     assert_eq!(calls, 1);
 
@@ -173,15 +188,15 @@ async fn a_visit_starts_and_ends_inside_the_captured_log() {
 #[tokio::test]
 async fn a_page_is_checked_before_its_snapshot() {
     let agent = agent_at(4);
-    let store = UnansweredStore::new(true).await;
-    let page = async |store: &UnansweredStore, after, through, limit| {
+    let store = LentStore::new(true).await;
+    let page = async |store: &LentStore, after, through, limit| {
         let mut seen = vec![];
         let mut visitor = |row: AgentLogEntry| {
             seen.push(row.seq);
             Ok(())
         };
         let id = &agent.id;
-        let read = visit_page(store, id, after, through, limit, false, &mut visitor).await;
+        let read = visit_page(store.logs(), id, after, through, limit, false, &mut visitor).await;
         (seen, refusal(read))
     };
     for (after, through, limit, expected) in [
@@ -244,17 +259,17 @@ async fn a_point_is_read_only_inside_the_captured_log() {
     }
     let agent = agent_at(4);
     let id = &agent.id;
-    let store = UnansweredStore::new(true).await;
-    assert_eq!(point(&store, id, 0).await, Ok(None));
-    assert_eq!(refusal(point(&store, id, 2).await), "unavailable");
+    let store = LentStore::new(true).await;
+    assert_eq!(point(store.logs(), id, 0).await, Ok(None));
+    assert_eq!(refusal(point(store.logs(), id, 2).await), "unavailable");
     let (store, _) = holding(None, vec![]).await;
-    assert_eq!(point(&store, id, 2).await, Ok(None));
+    assert_eq!(point(store.logs(), id, 2).await, Ok(None));
 
     let (store, commands) = holding(Some(&agent), stored(&agent, &[2])).await;
-    assert_eq!(point(&store, id, 2).await, Ok(Some(row(&agent, 2))));
+    assert_eq!(point(store.logs(), id, 2).await, Ok(Some(row(&agent, 2))));
     let filter = doc! {"agent_id": id.as_str(), "seq": 2_i64};
     assert_eq!(reads(&commands)[0].get_document("filter").unwrap(), &filter);
-    assert_eq!(point(&store, id, 5).await, Ok(None));
+    assert_eq!(point(store.logs(), id, 5).await, Ok(None));
     assert_eq!(reads(&commands).len(), 1);
 
     let head = ReadHead::from_agent(&agent, false);
@@ -267,8 +282,8 @@ async fn a_point_is_read_only_inside_the_captured_log() {
     ] {
         let missing = rows.is_empty();
         let (store, _) = holding(Some(&agent), rows).await;
-        let mut session = store.client().start_session().await.unwrap();
-        let read = point_at(&store, id, sequence, &head, &mut session).await;
+        let mut session = store.client.start_session().await.unwrap();
+        let read = point_at(store.logs(), id, sequence, &head, &mut session).await;
         assert_eq!(missing, read == Ok(None));
         assert_eq!(refusal(read), expected);
     }
@@ -307,7 +322,7 @@ async fn a_command_reads_only_its_operation_and_its_turn() {
     let both = (Some(row(&agent, 2)), Some(row(&agent, 3)));
     for rows in [[2, 3], [3, 2]] {
         let (store, commands) = holding(Some(&agent), stored(&agent, &rows)).await;
-        let points = command_points(&store, &binding(&agent, 3)).await;
+        let points = command_points(store.logs(), &binding(&agent, 3)).await;
         assert_eq!(points.as_ref(), Ok(&both));
         let sent = &reads(&commands)[0];
         let filter = doc! {"agent_id": agent.id.as_str(), "seq": {"$in": [2_i64, 3_i64]}};
@@ -316,12 +331,12 @@ async fn a_command_reads_only_its_operation_and_its_turn() {
     }
     // A turn beyond the captured log is not asked for.
     let (store, commands) = holding(Some(&agent), stored(&agent, &[2])).await;
-    let points = command_points(&store, &binding(&agent, 5)).await;
+    let points = command_points(store.logs(), &binding(&agent, 5)).await;
     assert_eq!(points, Ok((both.0.clone(), None)));
     let filter = doc! {"agent_id": agent.id.as_str(), "seq": {"$in": [2_i64]}};
     assert_eq!(reads(&commands)[0].get_document("filter").unwrap(), &filter);
     let (store, _) = holding(None, vec![]).await;
-    let points = command_points(&store, &binding(&agent, 3)).await;
+    let points = command_points(store.logs(), &binding(&agent, 3)).await;
     assert_eq!(points, Ok((None, None)));
 
     let head = ReadHead::from_agent(&agent, false);
@@ -335,14 +350,14 @@ async fn a_command_reads_only_its_operation_and_its_turn() {
     ] {
         let (mut store, _) = holding(Some(&agent), rows).await;
         let command = binding(&agent, 3);
-        let mut session = store.client().start_session().await.unwrap();
-        let turn = verify_command_at(&store, &command, &head, &mut session).await;
+        let mut session = store.client.start_session().await.unwrap();
+        let turn = verify_command_at(store.logs(), &command, &head, &mut session).await;
         assert_eq!(turn.is_ok(), turn == Ok(row(&agent, 3)));
         assert_eq!(refusal(turn), expected);
 
         // The prefix of a command is read only after the same check.
         store.rows = (1..=4).map(|seq| row(&agent, seq)).collect();
-        let prefix = read_bound_prefix(&store, &agent, &command).await;
+        let prefix = read_bound_prefix(store.logs(), &agent, &command).await;
         assert_eq!(prefix.is_ok(), prefix.as_ref() == Ok(&store.rows));
         assert_eq!(refusal(prefix), expected);
     }

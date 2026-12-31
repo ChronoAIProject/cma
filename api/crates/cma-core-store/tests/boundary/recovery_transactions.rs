@@ -202,7 +202,7 @@ async fn accepted(call: Call) -> (String, Vec<String>) {
     .await;
     let (log, core, collections) = (PeerLog::new(&peer), peer.store(), Collections::new(&peer));
     let store = RecoveryStore {
-        log: &log,
+        log: log.logs(),
         core: &core,
         lineage: collections.records(),
     };

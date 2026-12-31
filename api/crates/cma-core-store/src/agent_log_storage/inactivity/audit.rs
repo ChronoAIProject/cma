@@ -27,6 +27,7 @@ use crate::{
         scan_options::PHYSICAL_AGENT_LOG_BYTES,
         INTEGRITY_FIELD, INTEGRITY_HASH_BYTES as HASH_BYTES,
     },
+    agent_stop_evidence::rules::required_value,
 };
 use cma_kit_mongo::signed;
 use layer2_core::sandbox::{
@@ -421,7 +422,7 @@ async fn read_page<A: Sync, P: ReadPort>(
     Ok(())
 }
 
-// formal: core — Read one named row with its digest and encoded length. | MongoDB driver | Refuse an absent row like one of another Agent or position. | agent_log_storage::inactivity::audit::rules::audited_row
+// formal: core — Read one named row with its digest and encoded length. | MongoDB driver | An absent row is refused like one of another Agent or position. A present row is decided by agent_log_storage::inactivity::audit::rules::audited_row. | agent_stop_evidence::rules::required_value
 async fn read_raw<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent: &Agent,
@@ -434,8 +435,8 @@ async fn read_raw<A: Sync, P: ReadPort>(
         .find_one(doc! { "_id": log_id(&agent.id, seq), "agent_id": agent.id.as_str() })
         .session(session)
         .await
-        .map_err(TransactionLogError::Driver)?
-        .ok_or_else(invalid)?;
+        .map_err(TransactionLogError::Driver)?;
+    let raw = required_value(raw, invalid())?;
     let entry = decode(&raw, agent, seq)?;
     Ok((entry, hash_raw(raw.as_bytes()), raw.as_bytes().len()))
 }

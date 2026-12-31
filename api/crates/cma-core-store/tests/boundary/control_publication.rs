@@ -11,14 +11,13 @@ use cma_core_store::{
     },
     agent_log_codec::log_document,
     agent_log_segments::{
-        log_store::SegmentLogStore,
         publication::{result_digest, PublicationIdentity},
         transaction_scope::TransactionScope,
         writer_commit::{AggregateUpdate, PublicationInput},
         writer_plan::AppendCapacity,
         TransactionLogError, FORMAT,
     },
-    agent_log_storage::{scan_telemetry::ScanCaller, summary::LogSummary, INTEGRITY_FIELD},
+    agent_log_storage::{scan_telemetry::ScanCaller, INTEGRITY_FIELD},
     agent_restart_receipt::RecordedRestart,
     control_publication_error::PublicationError,
     sandbox_storage::agent_records::agent_replacement_fields,
@@ -119,17 +118,6 @@ async fn peer(control: &Control, own: Option<(&'static str, Document)>) -> Peer 
     .await
 }
 
-/// The store whose complete scan returns this log.
-fn scanned(peer: &Peer, history: Vec<AgentLogEntry>) -> HistoryLog {
-    let entry_count = history.len() as u64;
-    HistoryLog::new(peer, Ok(history)).summarized(LogSummary {
-        entry_count,
-        encoded_bytes: 500,
-        head_hash: [7; 32],
-        semantic: None,
-    })
-}
-
 /// The budget of one turn, as a row of the caller's transaction.
 fn settle<'a>(
     store: &'a HistoryLog,
@@ -137,7 +125,7 @@ fn settle<'a>(
     at: &'a str,
     session: &'a mut ClientSession,
 ) -> BoxFuture<'a, Result<(), TransactionLogError>> {
-    let rows = store.client().database("peer_fixture");
+    let rows = store.base.client.database("peer_fixture");
     let budget = doc! {"_id": current.id.as_str(), "at": at};
     Box::pin(async move {
         rows.collection::<Document>("budgets")
@@ -164,7 +152,8 @@ async fn publish(
     let mut session = peer.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     peer.sent();
-    let recorded = record_in_scope((log, &core), settle, &mut scope, row, input, update).await;
+    let recorded =
+        record_in_scope((log.logs(), &core), settle, &mut scope, row, input, update).await;
     let mut sent = peer.sent();
     sent.retain(|command| !command.contains_key("find"));
     (recorded, sent)
@@ -234,7 +223,7 @@ async fn an_interrupted_turn_ends_behind_its_proved_log() {
     let proved = stored(&control.current, &control.history);
     for (row, scans) in [(proved, 0), (unproved(), 1)] {
         let peer = peer(&control, None).await;
-        let log = scanned(&peer, control.history.clone());
+        let log = HistoryLog::new(&peer, Ok(control.history.clone()));
         let (recorded, sent) = publish(&control, &row, &peer, &log).await;
         let Ok(Some(RecordedRestart::Legacy(entries))) = recorded else {
             panic!("the end of the turn is not recorded");
@@ -242,7 +231,12 @@ async fn an_interrupted_turn_ends_behind_its_proved_log() {
         assert_eq!(entries, control.end);
         assert_eq!(steps(&sent), WRITES);
         // Only a log without a valid proof is read again, and damage is only reported.
-        let scan = (ScanCaller::RecoveryProof, "agt_fixture".into(), 4, "report");
+        let scan = (
+            ScanCaller::RecoveryProof,
+            "agt_fixture".into(),
+            4,
+            "transaction",
+        );
         assert_eq!(log.scans(), vec![scan; scans]);
 
         let budget = sent[0].get_array("documents").unwrap();
@@ -253,7 +247,7 @@ async fn an_interrupted_turn_ends_behind_its_proved_log() {
             "_id": "agt_fixture", "revision": 5_i64,
             "document_schema_version": DOCUMENT_SCHEMA_VERSION,
         };
-        assert_eq!(filter, &for_collection(log.agents(), named).unwrap());
+        assert_eq!(filter, &for_collection(&log.base.agents, named).unwrap());
         assert_eq!(fields.get_i64("last_seq").unwrap(), 5);
         let proof = fields.get_document(INTEGRITY_FIELD).unwrap();
         assert_eq!(proof.get_i64("head_seq").unwrap(), 5);
@@ -284,7 +278,7 @@ async fn a_turn_is_not_ended_behind_an_unproved_log() {
     other.end[0].kind = AgentLogKind::TurnInterrupted { turn_sequence: 2 };
     for control in [foreign, other] {
         let peer = peer(&control, None).await;
-        let log = scanned(&peer, control.history.clone());
+        let log = HistoryLog::new(&peer, Ok(control.history.clone()));
         let (recorded, sent) = publish(&control, &unproved(), &peer, &log).await;
         assert!(matches!(
             recorded,
@@ -309,7 +303,7 @@ async fn a_control_without_an_entry_carries_its_proof() {
     control.next.revision = 6;
     let row = stored(&control.current, &control.history);
     let peer = peer(&control, None).await;
-    let log = scanned(&peer, control.history.clone());
+    let log = HistoryLog::new(&peer, Ok(control.history.clone()));
     let (recorded, sent) = publish(&control, &row, &peer, &log).await;
     assert!(matches!(recorded, Ok(None)));
     assert_eq!(steps(&sent), WRITES[1..2]);
@@ -327,7 +321,7 @@ async fn a_lost_agent_keeps_its_log() {
     let row = stored(&control.current, &control.history);
     let missed = doc! {"ok": 1, "n": 0, "nModified": 0};
     let own = peer(&control, Some((WRITES[1], missed.clone()))).await;
-    let log = scanned(&own, vec![]);
+    let log = HistoryLog::new(&own, Ok(vec![]));
     let (recorded, sent) = publish(&control, &row, &own, &log).await;
     assert!(matches!(recorded, Err(PublicationError::LegacyConflict)));
     assert_eq!(steps(&sent), WRITES[..2]);
@@ -335,13 +329,13 @@ async fn a_lost_agent_keeps_its_log() {
     // The same refusal reaches a caller that gives up its scope. Otherwise it gets its session back.
     for (answer, conflict) in [(Some((WRITES[1], missed)), true), (None, false)] {
         let own = peer(&control, answer).await;
-        let (log, core) = (scanned(&own, vec![]), own.store());
+        let (log, core) = (HistoryLog::new(&own, Ok(vec![])), own.store());
         let operation = operation();
         let (input, update) = publication(&control, &operation);
         let mut session = own.client.start_session().await.unwrap();
         let id = session.id().clone();
         let scope = TransactionScope::start(&mut session).await.unwrap();
-        match record((&log, &core), settle, scope, &row, input, update).await {
+        match record((log.logs(), &core), settle, scope, &row, input, update).await {
             Ok((Some(RecordedRestart::Legacy(entries)), session)) => {
                 assert!(!conflict);
                 assert_eq!(entries, control.end);
@@ -369,7 +363,7 @@ async fn a_failed_write_keeps_its_driver_error() {
         (2, taken, "E11000"),
     ] {
         let peer = peer(&control, Some((WRITES[index], answer))).await;
-        let log = scanned(&peer, vec![]);
+        let log = HistoryLog::new(&peer, Ok(vec![]));
         let (recorded, sent) = publish(&control, &row, &peer, &log).await;
         driver(recorded, text);
         assert_eq!(steps(&sent), WRITES[..=index]);
@@ -386,7 +380,7 @@ async fn a_control_with_segments_is_not_scanned() {
     });
     let answer = doc! {"ok": 0, "code": 13_i32, "codeName": "Fixture", "errmsg": "no Agent"};
     let peer = peer(&control, Some(("find agents", answer))).await;
-    let log = scanned(&peer, vec![]);
+    let log = HistoryLog::new(&peer, Ok(vec![]));
     let (recorded, sent) = publish(&control, &row, &peer, &log).await;
     driver(recorded, "no Agent");
     assert_eq!(steps(&sent), WRITES[..1]);

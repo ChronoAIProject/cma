@@ -142,7 +142,7 @@ impl Case {
         let log = HistoryLog::new(&peer, self.log);
         let core = peer.store();
         let rows = PublicationRows {
-            log: &log,
+            log: log.logs(),
             core: &core,
             read_sandbox,
             caller: ScanCaller::UnknownCommitProof,
@@ -196,7 +196,7 @@ async fn a_whole_publication_is_confirmed_in_one_snapshot() {
     let log = HistoryLog::new(&peer, Ok(vec![]));
     let core = peer.store();
     let rows = PublicationRows {
-        log: &log,
+        log: log.logs(),
         core: &core,
         read_sandbox,
         caller: ScanCaller::UnknownCommitProof,

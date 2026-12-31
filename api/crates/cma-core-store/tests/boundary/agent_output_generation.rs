@@ -117,7 +117,7 @@ fn reads(peer: &Peer) -> Vec<String> {
 #[tokio::test]
 async fn an_unchanged_legacy_agent_is_named_by_its_stored_row() {
     let peer = peer(vec![("agents", legacy(4))]).await;
-    let generation = read(&PeerLog::new(&peer), &agent_at(4)).await;
+    let generation = read(PeerLog::new(&peer).logs(), &agent_at(4)).await;
     let expected = Sha256::digest(legacy(4).to_vec().unwrap()).to_vec();
     assert_eq!(generation, Ok(Some(expected)));
     let sent = peer.sent();
@@ -137,14 +137,14 @@ async fn an_unchanged_legacy_agent_is_named_by_its_stored_row() {
 async fn the_source_of_an_agent_is_named_by_its_stored_row() {
     let peer = peer(vec![("agents", segmented())]).await;
     let store = PeerLog::new(&peer);
-    let generation = read_source(&store, &agent_at(1)).await;
+    let generation = read_source(store.logs(), &agent_at(1)).await;
     let expected = Sha256::digest(segmented().to_vec().unwrap()).to_vec();
     assert_eq!(generation, Ok(Some(expected)));
     assert_eq!(reads(&peer), ["agents"], "the log is not read");
-    assert_eq!(read_source(&store, &agent_at(2)).await, Ok(None));
+    assert_eq!(read_source(store.logs(), &agent_at(2)).await, Ok(None));
 
     let empty = super::agent_output_generation::peer(vec![]).await;
-    let missing = read_source(&PeerLog::new(&empty), &agent_at(1)).await;
+    let missing = read_source(PeerLog::new(&empty).logs(), &agent_at(1)).await;
     assert_eq!(missing, Err(SandboxStoreError::NotFound));
 }
 
@@ -152,14 +152,14 @@ async fn the_source_of_an_agent_is_named_by_its_stored_row() {
 async fn a_changed_agent_has_no_generation() {
     let peer = peer(complete()).await;
     let store = PeerLog::new(&peer);
-    assert_eq!(read(&store, &agent_at(2)).await, Ok(None));
+    assert_eq!(read(store.logs(), &agent_at(2)).await, Ok(None));
     assert_eq!(reads(&peer), ["agents"], "nothing else is read");
 }
 
 #[tokio::test]
 async fn a_missing_agent_is_not_found() {
     let peer = peer(vec![]).await;
-    let missing = read(&PeerLog::new(&peer), &agent_at(4)).await;
+    let missing = read(PeerLog::new(&peer).logs(), &agent_at(4)).await;
     assert_eq!(missing, Err(SandboxStoreError::NotFound));
 }
 
@@ -170,7 +170,7 @@ async fn a_segmented_log_adds_its_head_and_projection() {
     let mut bytes = segmented().to_vec().unwrap();
     bytes.extend(serde_json::to_vec(&(head(), projection().record)).unwrap());
     let expected = Sha256::digest(bytes).to_vec();
-    assert_eq!(read(&store, &agent_at(1)).await, Ok(Some(expected)));
+    assert_eq!(read(store.logs(), &agent_at(1)).await, Ok(Some(expected)));
     let reads = reads(&peer);
     assert_eq!(reads.first().unwrap(), "agents");
     assert_eq!(reads.last().unwrap(), PROJECTIONS);
@@ -195,7 +195,7 @@ async fn an_audited_or_incomplete_segmented_log_has_no_generation() {
         ("no projection", without(PROJECTIONS)),
     ] {
         let peer = peer(rows).await;
-        let refused = read(&PeerLog::new(&peer), &agent_at(1)).await;
+        let refused = read(PeerLog::new(&peer).logs(), &agent_at(1)).await;
         assert!(
             matches!(refused, Err(SandboxStoreError::Corrupt(_))),
             "{case}: {refused:?}"
@@ -211,7 +211,7 @@ async fn a_refused_read_is_unavailable() {
             .then(|| doc! {"ok": 0, "code": 13, "codeName": "Unauthorized", "errmsg": "refused"})
     };
     let peer = Peer::start(refuse).await;
-    let refused = read(&PeerLog::new(&peer), &agent_at(4)).await;
+    let refused = read(PeerLog::new(&peer).logs(), &agent_at(4)).await;
     assert!(
         matches!(refused, Err(SandboxStoreError::Unavailable(text)) if text.contains("refused"))
     );

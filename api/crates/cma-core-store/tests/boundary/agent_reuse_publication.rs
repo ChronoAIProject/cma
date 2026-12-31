@@ -132,7 +132,7 @@ impl Reuse {
         let store = PeerLog::new(&peer);
         let mut session = peer.client.start_session().await.unwrap();
         let answer = require(
-            &store,
+            store.logs(),
             &self.admission,
             &self.agent,
             &self.row(),

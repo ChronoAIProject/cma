@@ -531,7 +531,7 @@ async fn a_retry_ends_the_same_proved_log() {
         ("another head", &agent, &elsewhere, Some(&last), false, 0),
         ("no proof", &agent, &Document::new(), Some(&last), false, 0),
     ] {
-        let matches = legacy_publication_matches(&store, agent, row, expected, &mut session)
+        let matches = legacy_publication_matches(store.logs(), agent, row, expected, &mut session)
             .await
             .unwrap();
         assert_eq!((matches, peer.sent().len()), (kept, reads), "{name}");
@@ -539,7 +539,7 @@ async fn a_retry_ends_the_same_proved_log() {
     let mut without = row.clone();
     without.remove(RETRY_FIELD);
     let refused =
-        legacy_publication_matches(&store, &agent, &without, Some(&last), &mut session).await;
+        legacy_publication_matches(store.logs(), &agent, &without, Some(&last), &mut session).await;
     assert!(matches!(refused, Err(SandboxStoreError::Corrupt(_))));
 }
 
@@ -580,7 +580,7 @@ async fn an_unknown_commit_is_read_at_its_own_time() {
         })
         .await;
         let result = reconcile_control(
-            (&HistoryLog::new(&peer, Ok(vec![])), &peer.store()),
+            (HistoryLog::new(&peer, Ok(vec![])).logs(), &peer.store()),
             READERS,
             (&operation, &agent),
             &[RecordedRestart::Legacy(vec![log[0].clone()])],

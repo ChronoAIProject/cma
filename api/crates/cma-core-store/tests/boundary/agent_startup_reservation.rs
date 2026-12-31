@@ -5,7 +5,6 @@ use super::{
 };
 use cma_core_store::{
     agent_log_segments::{
-        log_store::SegmentLogStore,
         startup_failure::{
             attempt::rules::with_value,
             claim::{StartupCustody, StartupHierarchy},
@@ -322,12 +321,12 @@ async fn a_purge_is_reserved_once_for_its_operation() {
         rows.agent = (!start.row.is_empty()).then(|| start.row.clone());
         let (store, commands) = started(rows).await;
         store.parents.lock().unwrap().push(start.parents());
-        let mut session = store.client().start_session().await.unwrap();
+        let mut session = store.base.client.start_session().await.unwrap();
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
         let custody = custody(&start.claim, &start.context);
         let reservation = custody.reservation().unwrap();
         let reserved = custody
-            .write_reservation(&store, &claimed_rows(), &mut scope, &reservation)
+            .write_reservation(store.logs(), &claimed_rows(), &mut scope, &reservation)
             .await;
         let reserved = reserved.unwrap();
         let find = ("find", "agents");
@@ -362,14 +361,14 @@ async fn a_purge_is_reserved_once_for_its_operation() {
     // An operation that is no longer current asks for nothing.
     let start = reserving();
     let (store, commands) = started(Rows::default()).await;
-    let mut session = store.client().start_session().await.unwrap();
+    let mut session = store.base.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let ended = StartupCustody {
         scope_is_current: &|| false,
         ..custody(&start.claim, &start.context)
     };
     let reserved = ended
-        .write_reservation(&store, &claimed_rows(), &mut scope, &doc! {})
+        .write_reservation(store.logs(), &claimed_rows(), &mut scope, &doc! {})
         .await
         .unwrap();
     assert_eq!(reserved, Confirmed::Superseded);
@@ -439,16 +438,20 @@ async fn a_purge_is_sent_only_for_its_stored_reservation() {
         })
         .await;
         store.parents.lock().unwrap().push(start.parents());
-        let mut session = store.client().start_session().await.unwrap();
+        let mut session = store.base.client.start_session().await.unwrap();
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
         let custody = custody(&start.claim, &start.context);
         let seen = custody
-            .read_reservation(&store, &claimed_rows(), &mut scope, &sent)
+            .read_reservation(store.logs(), &claimed_rows(), &mut scope, &sent)
             .await;
         match seen.unwrap() {
             Some(Confirmed::Replayed(plan)) => {
                 assert!(found, "{what}");
-                assert_eq!((plan.authority_fence, plan.open_payload_sha256), (2, None));
+                // The plan keeps the request that the stored reservation was bound to.
+                let bound = sent.get_str("open_payload_sha256").ok();
+                assert!(bound.is_some_and(|digest| digest.len() == 64));
+                assert_eq!(plan.authority_fence, 2);
+                assert_eq!(plan.open_payload_sha256.as_deref(), bound);
             }
             // Without a row its fence is already gone.
             Some(Confirmed::Superseded) => assert_eq!(what, "no row"),
@@ -472,11 +475,11 @@ async fn a_purge_is_sent_only_for_its_stored_reservation() {
         ..Rows::default()
     })
     .await;
-    let mut session = store.client().start_session().await.unwrap();
+    let mut session = store.base.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let custody = custody(&start.claim, &start.context);
     let seen = custody
-        .read_reservation(&store, &claimed_rows(), &mut scope, &sent)
+        .read_reservation(store.logs(), &claimed_rows(), &mut scope, &sent)
         .await;
     assert!(seen.unwrap().is_none());
     assert_eq!(store.base.effects(), read);
@@ -504,12 +507,12 @@ async fn hold(
     .await;
     store.entries = vec![start.created.clone()];
     store.parents.lock().unwrap().push(start.parents());
-    let mut session = store.client().start_session().await.unwrap();
+    let mut session = store.base.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let mut context = start.context.clone();
     context.lease.phase = OpExecPhase::Executing;
     let held = custody(&start.claim, &context)
-        .write_hold(&store, &hold_steps(), &mut scope, until)
+        .write_hold(store.logs(), &hold_steps(), &mut scope, until)
         .await;
     (held, store, commands)
 }

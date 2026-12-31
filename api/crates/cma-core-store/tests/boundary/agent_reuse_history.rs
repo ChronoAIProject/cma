@@ -2,8 +2,7 @@
 use super::{
     adoption_store::refusal,
     agent_admission::{first_message, request},
-    agent_log_legacy_proof::{agent_at, PlainScan},
-    agent_log_writer_commit::Unstarted,
+    agent_log_legacy_proof::agent_at,
     agent_output_generation::{complete, peer},
     history_log::HistoryLog,
     mongo_peer::{found, Peer},
@@ -16,11 +15,9 @@ use cma_core_store::{
     agent_admission_errors::ApplyError,
     agent_log_codec::log_document,
     agent_log_segments::{
-        capture::CaptureStore,
         digest,
         publication::{request_digest, result_digest},
-        transaction_scope::{TransactionIdentity, TransactionScope},
-        writer_commit::PublicationStore,
+        transaction_scope::TransactionScope,
         TransactionLogError, HEADS, PROJECTIONS,
     },
     agent_log_storage::{parse_integrity, scan_telemetry::ScanCaller, INTEGRITY_FIELD},
@@ -32,24 +29,6 @@ use layer2_core::sandbox::{
     Agent, AgentLogEntry, AgentLogKind,
 };
 use mongodb::bson::{doc, Document};
-
-impl CaptureStore for HistoryLog {
-    type Identity = TransactionIdentity;
-    type Scan = PlainScan;
-    const OTHER: ScanCaller = ScanCaller::Other;
-
-    fn begin_scan(_: ScanCaller) -> PlainScan {
-        PlainScan
-    }
-}
-
-impl PublicationStore for HistoryLog {
-    type Transactions = Unstarted;
-
-    fn replacement_fields(agent: &Agent) -> Result<Document, SandboxStoreError> {
-        agent_replacement_fields(agent)
-    }
-}
 
 /// The length of the log that the scan of the fixture store reports.
 pub(super) const LAST: u64 = 11;
@@ -147,7 +126,7 @@ async fn an_owner_message_anywhere_in_the_log_is_input() {
             ScanCaller::CommandAdmission,
             agent.id.to_string(),
             LAST,
-            "quarantine",
+            "transaction",
         );
         assert_eq!(store.scans(), [scan]);
     }
@@ -243,7 +222,9 @@ impl Change {
         let read = History::read(&store, &agent, &legacy_row(&agent), &mut scope).await;
         let history = read.ok().unwrap();
         peer.sent();
-        let answer = history.publish(&store, self.reuse(), &mut scope).await;
+        let answer = history
+            .publish(store.logs(), self.reuse(), &mut scope)
+            .await;
         let answer = answer.map(|recorded| assert!(recorded.is_none()));
         (answer, peer.sent())
     }
@@ -358,7 +339,9 @@ async fn a_segmented_reuse_names_its_request() {
     let read = History::read(&store, &change.current, &row, &mut scope).await;
     let history = read.ok().unwrap();
     peer.sent();
-    let published = history.publish(&store, change.reuse(), &mut scope).await;
+    let published = history
+        .publish(store.logs(), change.reuse(), &mut scope)
+        .await;
     let recorded = published.map_err(refusal).ok().unwrap().unwrap();
     let fingerprint = change.admission.fingerprint().unwrap();
     let publication = &recorded.publication;

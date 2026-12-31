@@ -1,5 +1,5 @@
 use super::{
-    agent_log_legacy_proof::{agent_at, UnansweredStore},
+    agent_log_legacy_proof::{agent_at, LentStore},
     agent_log_segment_readback::published,
     retained_decisions::agent,
 };
@@ -8,7 +8,6 @@ use cma_core_store::agent_log_segments::{
         points::{read_with_tail, AuditTail},
         rules::*,
     },
-    log_store::SegmentLogStore,
     TransactionLogError,
 };
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind};
@@ -183,7 +182,7 @@ fn evidence_rows_stay_bounded_and_failures_keep_their_scope() {
 /// The database never answers, so only already proved rows can be returned.
 #[tokio::test]
 async fn an_audit_tail_is_shared_only_after_its_proof() {
-    let store = UnansweredStore::new(true).await;
+    let store = LentStore::new(true).await;
     let agent = agent_at(4);
     let (head, _) = published(&agent);
     let row = |seq| {
@@ -196,26 +195,26 @@ async fn an_audit_tail_is_shared_only_after_its_proof() {
         (seq, entry)
     };
     let requested = [Some(2), None, Some(4)];
-    let mut session = store.client().start_session().await.unwrap();
+    let mut session = store.client.start_session().await.unwrap();
 
     let mut proved = AuditTail::Verified([2, 3, 4].map(row).into());
-    let rows = read_with_tail(&store, &head, requested, &mut proved, &mut session).await;
+    let rows = read_with_tail(store.logs(), &head, requested, &mut proved, &mut session).await;
     assert_eq!(rows.ok().unwrap(), BTreeMap::from([2, 4].map(row)));
     let mut partial = AuditTail::Verified([2, 3].map(row).into());
-    let rows = read_with_tail(&store, &head, requested, &mut partial, &mut session).await;
+    let rows = read_with_tail(store.logs(), &head, requested, &mut partial, &mut session).await;
     assert!(matches!(
         rows.err().unwrap(),
         TransactionLogError::Domain(SandboxStoreError::Corrupt(_))
     ));
 
     let mut full = AuditTail::OverBudget;
-    let rows = read_with_tail(&store, &head, requested, &mut full, &mut session).await;
+    let rows = read_with_tail(store.logs(), &head, requested, &mut full, &mut session).await;
     assert!(matches!(
         rows.err().unwrap(),
         TransactionLogError::Driver(_)
     ));
     let mut pending = AuditTail::new([2, 4].into_iter());
-    let rows = read_with_tail(&store, &head, requested, &mut pending, &mut session).await;
+    let rows = read_with_tail(store.logs(), &head, requested, &mut pending, &mut session).await;
     assert!(matches!(
         rows.err().unwrap(),
         TransactionLogError::Driver(_)

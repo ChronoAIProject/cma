@@ -13,7 +13,6 @@ use cma_core_store::{
             claim::Claim,
             Attempt,
         },
-        log_store::SegmentLogStore,
         publication::PublicationIdentity,
         transaction_scope::TransactionScope,
         writer_admission::AdmissionKind,
@@ -180,7 +179,7 @@ pub(super) async fn admission_of(segmented: bool) -> (Option<AdmissionKind>, u64
     let server = Server::new(segmented);
     let agent = server.agent.clone();
     let (store, _) = server.start().await;
-    let read = source(&store, &agent.id, &operation(), &message()).await;
+    let read = source(store.logs(), &agent.id, &operation(), &message()).await;
     let (current, entry, admission) = read.unwrap();
     assert_eq!((current, entry.agent_id), (agent.clone(), agent.id));
     assert_eq!((entry.appended_at.as_str(), entry.kind), (TIME, message()));
@@ -199,7 +198,7 @@ async fn an_append_ends_when_its_attempts_are_used() {
     let mut invalid = identity();
     invalid.key.clear();
     let kind = message();
-    let refused = append(&store, writer(), &id, &invalid, &kind, never).await;
+    let refused = append(store.logs(), writer(), &id, &invalid, &kind, never).await;
     assert!(matches!(refused, Err(SandboxStoreError::Corrupt(_))));
     assert_eq!(
         (locks.load(Ordering::SeqCst), commands.lock().unwrap().len()),
@@ -208,7 +207,7 @@ async fn an_append_ends_when_its_attempts_are_used() {
 
     // The claim is stored before the publication starts and released after its abort.
     let identity = identity();
-    let appended = append(&store, writer(), &id, &identity, &kind, never);
+    let appended = append(store.logs(), writer(), &id, &identity, &kind, never);
     let Err(SandboxStoreError::Unavailable(text)) = sendable(appended).await else {
         panic!("an attempt without a claim was published")
     };
@@ -234,14 +233,14 @@ async fn settle<T>(
     };
     let claim = Claim::acquire(&store, &agent, &operation, &entry).await;
     let claimed = Claimed {
-        store: &store,
+        store: store.logs(),
         operation: &operation,
         entry: &entry,
         claim: claim.unwrap(),
     };
-    let mut session = store.client().start_session().await.unwrap();
+    let mut session = store.base.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let row = scope.find_one(store.agents(), doc! {"_id": agent.id.as_str()});
+    let row = scope.find_one(&store.base.agents, doc! {"_id": agent.id.as_str()});
     assert!(row.await.unwrap().is_some());
     let ended = end(&claimed, scope.release()).await;
     (ended, trace(&commands))
@@ -266,7 +265,7 @@ async fn a_failed_start_releases_only_a_known_abort() {
         (labelled(&[UNKNOWN, TRANSIENT]).await, "unavailable", false),
     ] {
         let (ended, trace) = settle(Server::new(true), async |claimed, _| {
-            let session = claimed.store.client().start_session().await.unwrap();
+            let session = claimed.store.base.client.start_session().await.unwrap();
             claimed.failed_start(session, error).await
         })
         .await;

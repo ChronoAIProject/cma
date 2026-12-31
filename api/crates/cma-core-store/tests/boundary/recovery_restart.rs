@@ -99,7 +99,7 @@ async fn route(held: Option<Held>) -> (Result<RestartDecision, RecoveryError>, V
     .await;
     let (log, core, collections) = (PeerLog::new(&peer), peer.store(), Collections::new(&peer));
     let store = RecoveryStore {
-        log: &log,
+        log: log.logs(),
         core: &core,
         lineage: collections.records(),
     };

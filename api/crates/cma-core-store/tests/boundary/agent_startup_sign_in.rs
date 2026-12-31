@@ -9,7 +9,6 @@ use super::{
 use cma_core_store::{
     agent_log_codec::log_document,
     agent_log_segments::{
-        log_store::SegmentLogStore,
         startup_failure::{
             claim::{StartupCustody, StartupHierarchy},
             notice::{
@@ -162,7 +161,7 @@ async fn publish(
         value
     }
     let lent = notice_steps();
-    let answer = sendable(custody.publish_notice(&store, &lent, &notice, deadline)).await;
+    let answer = sendable(custody.publish_notice(store.logs(), &lent, &notice, deadline)).await;
     Seen {
         answer,
         effects: store.base.effects(),
@@ -763,7 +762,7 @@ async fn a_ready_agent_completes_the_sign_in_of_its_sandbox() {
         (SandboxSignInState::Complete, 0),
     ] {
         let (store, commands) = Server::holds(&start.row).start().await;
-        let mut session = store.client().start_session().await.unwrap();
+        let mut session = store.base.client.start_session().await.unwrap();
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
         let sandbox = waiting(&start, state).sandbox;
         let (current, lease) = (&start.claim.agent, &start.claim.lease);

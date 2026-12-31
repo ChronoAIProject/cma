@@ -1,6 +1,5 @@
 use super::{
-    agent_log_legacy_proof::{PlainScan, UnansweredStore, Uncounted},
-    agent_log_writer_commit::Unstarted,
+    agent_log_legacy_proof::{LentStore, Uncounted},
     agent_startup_application::{failure_reads, read_binding, starting_log},
     agent_startup_claim::operation,
     agent_startup_refusal::{failed, purged, refused},
@@ -11,9 +10,8 @@ pub(super) use cma_core_store::agent_failure_pacing::ownership::SETTLED_OPERATIO
 use cma_core_store::{
     agent_log_codec::log_document,
     agent_log_segments::{
-        capture::CaptureStore,
         digest,
-        log_store::SegmentLogStore,
+        log_store::AgentLogs,
         publication,
         read_observation::ReadPort,
         startup_failure::{
@@ -23,18 +21,12 @@ use cma_core_store::{
                 publish_starting_change, rules::*, FailedProjection, WITNESS,
             },
         },
-        transaction_scope::{TransactionIdentity, TransactionScope},
-        writer_commit::{AggregateUpdate, PublicationInput, PublicationStore},
+        transaction_scope::TransactionScope,
+        writer_commit::{AggregateUpdate, PublicationInput},
         writer_plan::AppendCapacity,
-        SegmentCollections, TransactionLogError, FORMAT,
+        FORMAT,
     },
-    agent_log_storage::{
-        legacy_proof::{LegacyProofStore, LogVisit},
-        publication_admission::PublicationIdentity,
-        semantic_audit::SemanticAuditTerminal,
-        summary::LogSummary,
-        INTEGRITY_FIELD,
-    },
+    agent_log_storage::{publication_admission::PublicationIdentity, INTEGRITY_FIELD},
     sandbox_storage::{
         agent_records::{agent_document, agent_replacement_fields, read_agent, AgentRowRepairs},
         event_records::event_document,
@@ -45,22 +37,18 @@ use cma_core_store::{
 };
 use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext, RollbackCause};
 use cma_sandbox_domain::status::WorktreeStatus;
-use futures_util::future::BoxFuture;
-use layer2_core::{
-    sandbox::{
-        agent_io::{AdmissionReceipt, TriggerFirstMessageBinding},
-        store::{AgentStartupClaim, SandboxStoreError},
-        Agent, AgentLogEntry, AgentLogKind, AgentStatus, FirstMessageRecord, SandboxEvent,
-    },
-    AgentId,
+use layer2_core::sandbox::{
+    agent_io::{AdmissionReceipt, TriggerFirstMessageBinding},
+    store::{AgentStartupClaim, SandboxStoreError},
+    Agent, AgentLogEntry, AgentLogKind, AgentStatus, FirstMessageRecord, SandboxEvent,
 };
 use mongodb::{
     bson::{deserialize_from_document, doc, serialize_to_bson, Bson, Document},
-    Client, ClientSession, Collection, Database,
+    Client, Database,
 };
 use std::{
     future::{Future, IntoFuture},
-    sync::{atomic::AtomicBool, Arc, Mutex},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -98,7 +86,7 @@ impl ReadPort for AgentRows {
 
 /// The store of an application whose server answers with the rows of one test.
 pub(super) struct StartedStore {
-    pub(super) base: UnansweredStore,
+    pub(super) base: LentStore,
     /// The log that a complete scan reads.
     pub(super) entries: Vec<AgentLogEntry>,
     /// The parents that the application reads, one for each read.
@@ -120,7 +108,7 @@ impl StartedStore {
     pub(super) fn on(client: Client) -> Self {
         Self {
             cleanup: Arc::new(QuarantineCapacity::with_fallback_client(client.clone())),
-            base: UnansweredStore::on(client, true),
+            base: LentStore::on(client, "cma", true),
             entries: Vec::new(),
             parents: Arc::default(),
             admission: Duration::ZERO,
@@ -129,6 +117,11 @@ impl StartedStore {
             pending: false,
             held: (true, true),
         }
+    }
+
+    /// The log of this application.
+    pub(super) fn logs(&self) -> AgentLogs<'_, Self, AgentRows> {
+        self.base.lend(self, |_, _| true)
     }
 
     /// The same application on another client. Both keep one list of effects.
@@ -144,90 +137,6 @@ impl StartedStore {
             pending: self.pending,
             held: self.held,
         }
-    }
-}
-
-impl SegmentLogStore for StartedStore {
-    type Reads = AgentRows;
-
-    fn client(&self) -> &Client {
-        self.base.client()
-    }
-    fn agents(&self) -> &Collection<Document> {
-        self.base.agents()
-    }
-    fn agent_log(&self) -> &Collection<Document> {
-        self.base.agent_log()
-    }
-    fn segments(&self) -> &SegmentCollections {
-        self.base.segments()
-    }
-    fn source_key_index(&self) -> &AtomicBool {
-        self.base.source_key_index()
-    }
-    fn active_log_proofs(&self) -> bool {
-        true
-    }
-}
-
-impl SemanticAuditTerminal for StartedStore {
-    fn abort<'a>(&'a self, _: &'a mut ClientSession) -> BoxFuture<'a, ()> {
-        unreachable!("the scanned log is sound")
-    }
-    fn quarantine<'a>(&'a self, _: &'a Document) -> BoxFuture<'a, Result<(), TransactionLogError>> {
-        unreachable!("the scanned log is sound")
-    }
-}
-
-impl LegacyProofStore for StartedStore {
-    type Caller = bool;
-
-    fn bounded_log_enabled(&self, _: &AgentId) -> bool {
-        true
-    }
-    fn hash_head(&self) -> fn(&[u8]) -> [u8; 32] {
-        self.base.hash_head()
-    }
-    fn disposition_caller() -> bool {
-        true
-    }
-    fn audit_corruption<'a>(
-        &'a self,
-        _: &'a Agent,
-        _: bool,
-        _: &'a mut ClientSession,
-        _: bool,
-    ) -> BoxFuture<'a, ()> {
-        unreachable!("the stored proof is sound")
-    }
-    fn scan_log<'a>(
-        &'a self,
-        _: bool,
-        _: &'a AgentId,
-        _: u64,
-        _: &'a mut ClientSession,
-        _: bool,
-        _: &'a mut LogVisit<'a>,
-    ) -> BoxFuture<'a, Result<LogSummary, TransactionLogError>> {
-        unreachable!("a startup reads its log without a quarantine")
-    }
-}
-
-impl CaptureStore for StartedStore {
-    type Identity = TransactionIdentity;
-    type Scan = PlainScan;
-    const OTHER: bool = false;
-
-    fn begin_scan(_: bool) -> PlainScan {
-        PlainScan
-    }
-}
-
-impl PublicationStore for StartedStore {
-    type Transactions = Unstarted;
-
-    fn replacement_fields(agent: &Agent) -> Result<Document, SandboxStoreError> {
-        agent_replacement_fields(agent)
     }
 }
 
@@ -339,7 +248,7 @@ async fn a_starting_change_is_written_with_its_log() {
         })
         .await;
         store.entries = vec![created.clone()];
-        let mut session = store.client().start_session().await.unwrap();
+        let mut session = store.client.start_session().await.unwrap();
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
         let written = end
             .publish_agent(
@@ -401,7 +310,7 @@ async fn a_starting_change_is_written_with_its_log() {
         ..Rows::default()
     })
     .await;
-    let mut session = store.client().start_session().await.unwrap();
+    let mut session = store.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let log = starting_log(&store);
     publish_starting_change(&log, &mut scope, &row, change(&[]), aggregate())
@@ -424,7 +333,7 @@ async fn a_starting_change_is_written_with_its_log() {
         "agent_log_head_revision": 1_i64,
     });
     let (store, commands) = started(Rows::default()).await;
-    let mut session = store.client().start_session().await.unwrap();
+    let mut session = store.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let published = publish_starting_change(
         &starting_log(&store),
@@ -477,10 +386,10 @@ async fn only_a_worktree_in_creation_fails_with_its_startup() {
             ..Rows::default()
         })
         .await;
-        let mut session = store.client().start_session().await.unwrap();
+        let mut session = store.client.start_session().await.unwrap();
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
         let written = end
-            .publish_worktree(&store, &mut scope, &claim.worktree)
+            .publish_worktree(store.logs(), &mut scope, &claim.worktree)
             .await;
         assert_eq!(conflict(written), refused);
         assert_eq!(steps(&commands), expected(&[("update", "worktrees")]));
@@ -519,36 +428,45 @@ impl Ended {
     }
 }
 
-/// End this startup and store what its transaction writes.
-fn ended(command: Option<(AdmissionReceipt, bool)>) -> Ended {
-    let (mut claim, context, _) = starting();
-    claim.first_command = command.as_ref().map(|(receipt, _)| receipt.clone());
-    let proof = purged(&context);
-    let reservation = doc! {"operation_id": "start-test", "authority_fence": 2_i64};
-    let mut bound = reservation.clone();
-    bound.insert("open_payload_sha256", Bson::Null);
-    let failure = failed(&claim, &context, &proof, RollbackCause::Deadline);
-    let end = FailedProjection::new(&claim.agent, &claim.worktree, &failure, &bound).unwrap();
+/// What the transaction that ends this startup leaves in the database.
+pub(super) fn stored_end(
+    claim: &AgentStartupClaim,
+    context: &OperationContext,
+    bound: &Document,
+) -> Rows {
+    let proof = purged(context);
+    let failure = failed(claim, context, &proof, RollbackCause::Deadline);
+    let end = FailedProjection::new(&claim.agent, &claim.worktree, &failure, bound).unwrap();
     let event = SandboxEvent {
         sandbox_id: claim.agent.sandbox_id.clone(),
         seq: 5,
         appended_at: AT.into(),
         kind: end.event_kind(),
     };
-    let mut witness = end.witness(&failure, &bound).unwrap();
+    let mut witness = end.witness(&failure, bound).unwrap();
     witness.insert("sandbox_event", serialize_to_bson(&event).unwrap());
     let mut row = agent_document(&end.agent).unwrap();
     row.insert(SETTLED, witness.get(SETTLED).unwrap().clone());
     row.insert(WITNESS, witness);
     row.insert("op_lease", doc! {"op_fence": 1_i64});
+    Rows {
+        agent: Some(row),
+        event: Some(event_document(&event).unwrap()),
+        tree: Some(worktree_document(&end.worktree).unwrap()),
+        log: Some(log_document(&end.log).unwrap()),
+        matched: 0,
+    }
+}
+
+/// End this startup and store what its transaction writes.
+fn ended(command: Option<(AdmissionReceipt, bool)>) -> Ended {
+    let (mut claim, context, _) = starting();
+    claim.first_command = command.as_ref().map(|(receipt, _)| receipt.clone());
+    let reservation = doc! {"operation_id": "start-test", "authority_fence": 2_i64};
+    let mut bound = reservation.clone();
+    bound.insert("open_payload_sha256", Bson::Null);
     Ended {
-        rows: Rows {
-            agent: Some(row),
-            event: Some(event_document(&event).unwrap()),
-            tree: Some(worktree_document(&end.worktree).unwrap()),
-            log: Some(log_document(&end.log).unwrap()),
-            matched: 0,
-        },
+        rows: stored_end(&claim, &context, &bound),
         claim,
         context,
         reservation,
@@ -560,7 +478,7 @@ fn ended(command: Option<(AdmissionReceipt, bool)>) -> Ended {
 async fn confirmed(ended: &Ended) -> (&'static str, Vec<(String, String)>, Vec<&'static str>) {
     let (mut store, commands) = started(ended.rows.clone()).await;
     store.command.clone_from(&ended.command);
-    let mut session = store.client().start_session().await.unwrap();
+    let mut session = store.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let proof = purged(&ended.context);
     let mut later = failed(
@@ -571,7 +489,12 @@ async fn confirmed(ended: &Ended) -> (&'static str, Vec<(String, String)>, Vec<&
     );
     later.appended_at = "2026-09-05T00:07:00Z".into();
     let read = later
-        .read_witness(&store, &failure_reads(), &mut scope, &ended.reservation)
+        .read_witness(
+            store.logs(),
+            &failure_reads(),
+            &mut scope,
+            &ended.reservation,
+        )
         .await;
     let seen = match read {
         Ok(None) => "unconfirmed",
@@ -830,7 +753,7 @@ async fn a_first_message_keeps_its_claimed_binding() {
     };
     let (own, other) = (Some(own), Some(other));
     let (mut store, _) = started(Rows::default()).await;
-    let mut session = store.client().start_session().await.unwrap();
+    let mut session = store.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     for (held, claimed, permanent, kept, read) in [
         (&None, &None, &None, true, true),

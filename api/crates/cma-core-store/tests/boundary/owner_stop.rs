@@ -14,8 +14,7 @@ use cma_core_store::{
     agent_control_lineage::snapshot::{load_control_snapshot, LineageReaders},
     agent_log_codec::log_document,
     agent_log_segments::{
-        log_store::SegmentLogStore, read_observation::ReadPort,
-        transaction_scope::TransactionScope, TransactionLogError,
+        read_observation::ReadPort, transaction_scope::TransactionScope, TransactionLogError,
     },
     agent_log_storage::INTEGRITY_FIELD,
     agent_stop_evidence::{OwnerStopAcknowledgement, OWNER_STOP_ACKNOWLEDGEMENT},
@@ -171,7 +170,7 @@ fn insert<'a>(
     row: Document,
     session: &'a mut ClientSession,
 ) -> BoxFuture<'a, Result<(), Error>> {
-    let database = store.client().database("peer_fixture");
+    let database = store.base.client.database("peer_fixture");
     let rows = database.collection::<Document>(rows);
     Box::pin(async move {
         rows.insert_one(row)
@@ -289,7 +288,7 @@ async fn settle(fixture: &Fixture, lineage: [Document; 4], own: Own) -> (Settled
     let scope = TransactionScope::start(&mut session).await.unwrap();
     peer.sent();
     let stop = fixture.admitted_at(AT).unwrap();
-    let settled = stop.settle((&log, &core), &STEPS, scope).await;
+    let settled = stop.settle((log.logs(), &core), &STEPS, scope).await;
     let mut sent = peer.sent();
     sent.retain(|command| {
         let name = command.keys().next().unwrap();
@@ -439,7 +438,7 @@ async fn a_stop_ends_its_agent_its_log_and_its_worktree_together() {
         named.insert("document_schema_version", DOCUMENT_SCHEMA_VERSION);
         let peer = Peer::start(|_| None).await;
         let log = HistoryLog::new(&peer, Ok(vec![]));
-        assert_eq!(filter, &for_collection(log.agents(), named).unwrap());
+        assert_eq!(filter, &for_collection(&log.base.agents, named).unwrap());
         let mut fields = change.get_document("$set").unwrap().clone();
         let proof = fields.remove(INTEGRITY_FIELD).unwrap();
         let proof = proof.as_document().unwrap();
@@ -740,7 +739,7 @@ async fn an_unknown_commit_is_applied_only_with_its_stopped_agent() {
         .await;
         let (log, core) = (HistoryLog::new(&peer, Ok(vec![])), peer.store());
         let stop = fixture.admitted_at(AT).unwrap();
-        let answer = stop.finish((&log, &core), LINEAGE, completion).await;
+        let answer = stop.finish((log.logs(), &core), LINEAGE, completion).await;
         match (answer, expected) {
             (Ok(answer), Ok(expected)) => assert_eq!(answer, expected, "{index}"),
             (Err(SandboxStoreError::Unavailable(detail)), Err(expected)) => {
@@ -770,7 +769,9 @@ async fn an_unknown_commit_is_applied_only_with_its_stopped_agent() {
     .await;
     let (log, core) = (HistoryLog::new(&peer, Ok(vec![])), peer.store());
     let stop = fixture.admitted_at(AT).unwrap();
-    let answer = stop.finish((&log, &core), LINEAGE, unknown(Some(9))).await;
+    let answer = stop
+        .finish((log.logs(), &core), LINEAGE, unknown(Some(9)))
+        .await;
     let Err(SandboxStoreError::Unavailable(detail)) = answer else {
         panic!("a failed read is not reported");
     };

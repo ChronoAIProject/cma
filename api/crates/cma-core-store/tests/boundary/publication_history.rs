@@ -1,17 +1,14 @@
 //! The history of one publication, with a real Agent, a real kept summary and the log rows of a peer.
 use super::{
     agent_log_events::every_event,
-    history_log::{summary, HistoryLog},
+    agent_log_legacy_proof::proved,
+    history_log::HistoryLog,
     mongo_peer::{found, Peer},
 };
 use cma_core_store::{
     agent_log_codec::log_document,
     agent_log_segments::{writer_plan::AppendCapacity, TransactionLogError},
-    agent_log_storage::{
-        metadata::{hash_raw, history_identity},
-        scan_telemetry::ScanCaller,
-        LogIntegrity, INTEGRITY_FIELD, QUARANTINE_FIELD,
-    },
+    agent_log_storage::{scan_telemetry::ScanCaller, INTEGRITY_FIELD, QUARANTINE_FIELD},
     agent_worker_transaction::{
         publication_history::{
             logged_step, publication_operation, read, rules, scan_caller, snapshot_key,
@@ -27,11 +24,11 @@ use cma_kit_mongo::record_bson;
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
     store::{plan_agent_repeated_failure, AgentWorkMutation, SandboxStoreError},
-    Agent, AgentLogCheckpoint, AgentLogEntry, AgentLogKind, AgentStatus,
+    Agent, AgentLogEntry, AgentLogKind, AgentStatus,
 };
 use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
 use mongodb::{
-    bson::{doc, serialize_to_bson, Bson, Document, RawDocumentBuf},
+    bson::{doc, serialize_to_bson, Bson, Document},
     ClientSession,
 };
 use rules::*;
@@ -127,19 +124,7 @@ pub(super) fn stopping() -> (Agent, Vec<AgentLogEntry>) {
 
 /// The Agent row, with a stored proof of this log.
 pub(super) fn stored(agent: &Agent, log: &[AgentLogEntry]) -> Document {
-    let raw: Vec<_> = log
-        .iter()
-        .map(|entry| RawDocumentBuf::try_from(&log_document(entry).unwrap()).unwrap())
-        .collect();
-    let proof = LogIntegrity {
-        head_seq: agent.conversation.last_seq,
-        entry_count: agent.conversation.last_seq,
-        encoded_bytes: raw.iter().map(|raw| raw.as_bytes().len()).sum(),
-        head_hash: hash_raw(raw.last().unwrap().as_bytes()),
-        bound_agent_revision: agent.revision,
-        history_identity: history_identity(agent),
-        semantic: AgentLogCheckpoint::from_entries(agent, log).unwrap(),
-    };
+    let proof = proved(agent, log);
     doc! {
         "document_schema_version": 1_i64,
         INTEGRITY_FIELD: proof.to_document().unwrap(),
@@ -277,7 +262,7 @@ impl Attempt {
             bounded_retries: case.bounded,
             audits: &self.audits,
         };
-        read(&self.store, work, &mut self.cache, &mut self.session).await
+        read(self.store.logs(), work, &mut self.cache, &mut self.session).await
     }
 
     /// The callers of the complete scans and the number of single reads since the last call.
@@ -286,7 +271,7 @@ impl Attempt {
         for (_, agent, through, policy) in &scans {
             assert_eq!(
                 (agent.as_str(), *through, *policy),
-                ("agt_fixture", 2, "quarantine")
+                ("agt_fixture", 2, "transaction")
             );
         }
         let callers = scans.into_iter().map(|(caller, ..)| caller).collect();
@@ -877,7 +862,7 @@ async fn every_other_read_scans_the_complete_log_for_its_reason() {
         let mut attempt = case.start().await;
         let history = attempt.read().await.unwrap();
         assert_eq!(attempt.reads(), (vec![STOP], points), "{name}");
-        assert_eq!(history.summary.entry_count(), summary().entry_count());
+        assert_eq!(history.summary.entry_count(), 2);
         assert_eq!(history.entries, log, "{name}");
         assert_eq!(history.last, Some(head), "{name}");
         let expected = decision.map(one).unwrap_or_default();

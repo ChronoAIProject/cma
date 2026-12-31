@@ -21,7 +21,7 @@ use cma_core_store::{
         ADMISSION_INPUT,
     },
     agent_admission_errors::ApplyError,
-    agent_log_segments::{log_store::SegmentLogStore, transaction_scope::TransactionScope},
+    agent_log_segments::transaction_scope::TransactionScope,
     worktrees::worktree_document,
 };
 use cma_kit_mongo::record_bson;
@@ -182,6 +182,7 @@ impl Case {
         let sandbox = sandbox();
         let work = ReuseWork {
             core: &core,
+            log: store.logs(),
             evidence: evidence.rows(),
             reservation: reservation(&store, evidence.rows(), &policies),
             advance_sandbox: |store, admission, sandbox, workspace, scope| {

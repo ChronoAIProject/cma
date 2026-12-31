@@ -3,6 +3,7 @@ use super::{
     admission_records::{created, receipt, reused, unknown, written, Rows, EVIDENCE},
     adoption_store::PeerLog,
     agent_admission::request,
+    agent_log_legacy_proof::FixtureReads,
     mongo_peer::{found, Peer},
     store_errors::every_store_error,
 };
@@ -72,8 +73,9 @@ async fn driver_error(labels: &'static [&'static str]) -> Error {
 }
 
 /// The steps of an admission in these tests.
-static STEPS: AdmissionSteps<PeerLog> = AdmissionSteps {
+static STEPS: AdmissionSteps<PeerLog, FixtureReads> = AdmissionSteps {
     evidence: &EVIDENCE,
+    logs: PeerLog::logs,
     apply,
     wait,
     agent_admitted: |store, sandbox| wake(store, sandbox, "agent"),
@@ -92,7 +94,7 @@ fn apply<'a>(
     scope: &'a mut TransactionScope<'_>,
 ) -> BoxFuture<'a, Result<AdmissionReceipt, ApplyError>> {
     Box::pin(async move {
-        let bodies = agent_database(store).collection::<Document>("body");
+        let bodies = agent_database(store.logs()).collection::<Document>("body");
         let filter = doc! {
             "creation_key": &admission.creation_key,
             "reuse": options.reuse_existing,
@@ -122,7 +124,7 @@ fn wait<'a>(
     read: BoxFuture<'static, AdmissionAnswer>,
 ) -> BoxFuture<'a, Result<AdmissionAnswer, String>> {
     Box::pin(async move {
-        let waits = agent_database(store).collection::<Document>("wait");
+        let waits = agent_database(store.logs()).collection::<Document>("wait");
         let late = waits.find_one(doc! {"context": context}).await.unwrap();
         match late {
             Some(_) => Err("the bound ended".into()),

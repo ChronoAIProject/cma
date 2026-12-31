@@ -276,6 +276,7 @@ async fn the_rows_are_read_on_one_session() {
     // Each parent has its own name, so a swapped row cannot pass.
     expected.sandbox.name = "the sandbox".into();
     expected.worktree.name = "the worktree".into();
+    expected.fields = vec![(CHOICE, Some("kept".into()))];
     let (agent, sandbox) = (expected.agent.clone(), expected.sandbox.clone());
     let (worktree, attached) = (
         expected.worktree.clone(),
@@ -311,6 +312,10 @@ async fn the_rows_are_read_on_one_session() {
     assert!(witness.sandbox == sandbox);
     assert!(witness.worktree == worktree);
     assert!(witness.attachment == attached);
+    // The application reads its choice from the same Agent row.
+    assert_eq!(witness.choice.observation, Some("kept".into()));
+    let revision = witness.choice.application_revision;
+    assert_eq!(revision, Some(agent.revision));
 
     let peer = Peer::start(|command| {
         let failed = doc! {"ok": 0, "code": 2, "codeName": "BadValue", "errmsg": "no answer"};

@@ -109,7 +109,7 @@ async fn source(
     let mut session = peer.client.start_session().await.unwrap();
     let core = peer.store();
     let answer = core
-        .verify_startup_source((&store, &STEPS), claim, &proof(claim), &mut session)
+        .verify_startup_source((store.logs(), &STEPS), claim, &proof(claim), &mut session)
         .await;
     (answer, peer.sent())
 }

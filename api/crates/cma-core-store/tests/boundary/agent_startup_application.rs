@@ -1,5 +1,5 @@
 //! What the application of a test lends to a startup. Every step leaves its name in the store.
-use super::agent_startup_projection::{StartedStore, AT};
+use super::agent_startup_projection::{AgentRows, StartedStore, AT};
 use cma_core_store::{
     agent_commands::ApplyError as CommandApplyError,
     agent_log_segments::{
@@ -198,7 +198,7 @@ fn open_session<'a>(
         assert_eq!(member, "holder");
         store.base.effect(operation);
         tokio::time::sleep(store.admission).await;
-        let session = store.client().start_session().await.unwrap();
+        let session = store.base.client.start_session().await.unwrap();
         Ok((GuardedSession::new(session, false), None))
     })
 }
@@ -213,15 +213,16 @@ fn in_publication_scope<'a, T: Send + 'static>(
     })
 }
 
-pub(super) fn read_sessions<R: Send + 'static>() -> ReadSessions<StartedStore, R> {
+pub(super) fn read_sessions<R: Send + 'static>() -> ReadSessions<StartedStore, AgentRows, R> {
     ReadSessions {
         cleanup: |store| &store.cleanup,
         on_client: StartedStore::on_client,
+        logs: StartedStore::logs,
         publication_scope: in_publication_scope,
     }
 }
 
-pub(super) fn write_sessions<W, R>() -> WriteSessions<StartedStore, W, R>
+pub(super) fn write_sessions<W, R>() -> WriteSessions<StartedStore, AgentRows, W, R>
 where
     W: Send + 'static,
     R: Send + 'static,
@@ -252,9 +253,9 @@ pub(super) fn startup_end() -> StartupEnd<StartedStore> {
     }
 }
 
-pub(super) fn starting_log(store: &StartedStore) -> StartingLog<'_, StartedStore> {
+pub(super) fn starting_log(store: &StartedStore) -> StartingLog<'_, StartedStore, AgentRows> {
     StartingLog {
-        store,
+        store: store.logs(),
         complete: complete_log,
     }
 }
@@ -302,9 +303,9 @@ pub(super) fn notice_steps() -> NoticeSteps<StartedStore> {
     }
 }
 
-pub(super) fn sign_in_rows(store: &StartedStore) -> SignInRows<'_, StartedStore> {
+pub(super) fn sign_in_rows(store: &StartedStore) -> SignInRows<'_, StartedStore, AgentRows> {
     SignInRows {
-        store,
+        store: store.logs(),
         schema: SANDBOX_ROWS,
         record_saved,
     }

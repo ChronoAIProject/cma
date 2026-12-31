@@ -4,15 +4,16 @@ use super::{
     history_log::HistoryLog,
     mongo_peer::{found, Peer},
     startup_ready::{claim, ready, sent_row},
+    title_history::title,
 };
 use cma_core_store::{
     agent_log_codec::log_document,
     agent_log_segments::{
         publication::request_digest, startup_failure::lineage::startup_write_filter,
         transaction_scope::TransactionScope, writer_plan::AppendCapacity, TransactionLogError,
-        FORMAT, NORMAL_AGENT_LOG_BYTES,
+        FORMAT,
     },
-    agent_log_storage::{scan_telemetry::ScanCaller, summary::LogSummary, INTEGRITY_FIELD},
+    agent_log_storage::{scan_telemetry::ScanCaller, INTEGRITY_FIELD},
     agent_worker_transaction::{
         publication_write::rules::startup_space,
         startup_ready::{ReadyState, READY_RECEIPT},
@@ -21,22 +22,15 @@ use cma_core_store::{
     guarded::{GuardedWriteError, TransitionOutcome},
 };
 use layer2_core::sandbox::{
-    store::{AgentStartupClaim, SandboxStoreError},
-    AgentLogCheckpoint, AgentStatus,
+    store::{SandboxStoreError, NORMAL_AGENT_LOG_ENTRIES},
+    AgentStatus,
 };
 use mongodb::bson::{doc, Bson, Document};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// The log of the claimed Agent, with this many bytes.
-fn scanned(peer: &Peer, claim: &AgentStartupClaim, bytes: usize) -> HistoryLog {
-    let entries = vec![starting().2];
-    let checkpoint = AgentLogCheckpoint::from_entries(&claim.agent, &entries).unwrap();
-    HistoryLog::new(peer, Ok(entries)).summarized(LogSummary {
-        entry_count: 1,
-        encoded_bytes: bytes,
-        head_hash: [7; 32],
-        semantic: Some(checkpoint),
-    })
+/// A store whose scan finds the first entry of the claimed Agent.
+fn scanned(peer: &Peer) -> HistoryLog {
+    HistoryLog::new(peer, Ok(vec![starting().2]))
 }
 
 /// Answer the write with this number, counted from zero, as a missed one.
@@ -87,7 +81,7 @@ async fn publish(peer: &Peer, log: &HistoryLog, row: &Document) -> (Written, Vec
     let mut session = peer.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     peer.sent();
-    let written = write_startup_ready((log, &core), write, &mut scope).await;
+    let written = write_startup_ready((log.logs(), &core), write, &mut scope).await;
     (written, peer.sent())
 }
 
@@ -103,7 +97,7 @@ async fn a_ready_agent_is_written_over_its_claimed_row() {
     let claim = claim();
     let row = sent_row(&claim);
     let peer = missing(None).await;
-    let log = scanned(&peer, &claim, 100);
+    let log = scanned(&peer);
     let (written, sent) = publish(&peer, &log, &row).await;
     assert_eq!(written.unwrap(), TransitionOutcome::Applied);
     let order = [
@@ -117,7 +111,7 @@ async fn a_ready_agent_is_written_over_its_claimed_row() {
         ScanCaller::UnknownCommitProof,
         "agt_fixture".into(),
         1,
-        "report",
+        "transaction",
     );
     assert_eq!(log.scans(), [scan]);
 
@@ -149,7 +143,7 @@ async fn a_lost_row_supersedes_a_startup() {
     let row = sent_row(&claim);
     for missed in [0, 1] {
         let peer = missing(Some(missed)).await;
-        let log = scanned(&peer, &claim, 100);
+        let log = scanned(&peer);
         let (written, sent) = publish(&peer, &log, &row).await;
         assert_eq!(written.unwrap(), TransitionOutcome::Superseded);
         assert_eq!(sent.len(), missed + 1);
@@ -175,7 +169,7 @@ async fn a_startup_with_segments_is_not_scanned() {
         found(command, vec![])
     })
     .await;
-    let log = scanned(&peer, &claim, 100);
+    let log = scanned(&peer);
     let (written, sent) = publish(&peer, &log, &row).await;
     assert!(
         matches!(written, Err(GuardedWriteError::Mongo(error)) if error.to_string().contains("no Agent"))
@@ -226,13 +220,22 @@ async fn a_failed_startup_uses_the_stop_reserve() {
         };
         assert_eq!(startup_space(status), expected);
     }
-    let claim = claim();
-    let ready = ready(&claim);
+    let mut claim = claim();
+    let mut ready = ready(&claim);
+    // The ordinary space is used up, and only the reserve is left.
+    let full = NORMAL_AGENT_LOG_ENTRIES;
+    let later = (2..=full).map(|seq| title(seq, "Old", "generated", "2026-12-31T00:00:00Z"));
+    let log: Vec<_> = std::iter::once(starting().2).chain(later).collect();
+    claim.agent.conversation.last_seq = full;
+    for (entry, seq) in ready.logs.iter_mut().zip(full + 1..) {
+        entry.seq = seq;
+    }
+    ready.next.conversation.last_seq = full + 2;
     for (status, fits) in [(AgentStatus::Failed, true), (AgentStatus::Ready, false)] {
         let mut next = ready.next.clone();
         next.status = status;
         let peer = missing(None).await;
-        let log = scanned(&peer, &claim, NORMAL_AGENT_LOG_BYTES);
+        let log = HistoryLog::new(&peer, Ok(log.clone()));
         let core = peer.store();
         let mut session = peer.client.start_session().await.unwrap();
         let append = StartupAppend {
@@ -242,7 +245,7 @@ async fn a_failed_startup_uses_the_stop_reserve() {
             fields: doc! {"status": status.name()},
             filter: doc! {"_id": "agt_fixture"},
         };
-        let written = append_startup((&log, &core), append, &mut session).await;
+        let written = append_startup((log.logs(), &core), append, &mut session).await;
         let sent = peer.sent();
         if fits {
             assert_eq!(written.unwrap(), TransitionOutcome::Applied);

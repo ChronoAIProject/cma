@@ -9,7 +9,7 @@ use super::{
 use cma_core_store::{
     agent_admission::parent::{rules::*, ChildParent, ChildRevival},
     agent_admission_errors::ApplyError,
-    agent_log_segments::{log_store::SegmentLogStore, transaction_scope::TransactionScope},
+    agent_log_segments::transaction_scope::TransactionScope,
     sandbox_storage::event_records::event_document,
     sandbox_transactions, CoreStore,
 };
@@ -136,7 +136,7 @@ async fn advance(
     .await;
     let core = CoreStore::new(client.database("cma"));
     let store = StartedStore::on(client);
-    let mut session = store.client().start_session().await.unwrap();
+    let mut session = store.base.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let mut parent = ChildParent {
         store: &store,

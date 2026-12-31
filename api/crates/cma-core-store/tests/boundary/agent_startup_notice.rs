@@ -1,5 +1,5 @@
 use super::{
-    agent_log_legacy_proof::UnansweredStore,
+    agent_log_legacy_proof::LentStore,
     agent_startup_claim::admitted,
     scripted_server::{accepted, found, server},
     startup_open_codec::{claim, historical_skill, payload},
@@ -128,11 +128,11 @@ fn a_number_beyond_bson_is_refused_in_its_own_words() {
         notice.insert("prior_revision", prior);
         runtime.block_on(async {
             let (client, _) = server(|_, _| accepted()).await;
-            let store = UnansweredStore::on(client.clone(), true);
+            let store = LentStore::on(client.clone(), "cma", true);
             let mut session = client.start_session().await.unwrap();
             let mut scope = TransactionScope::start(&mut session).await.unwrap();
             let read = starting_agent_for_failed_readback(
-                &store,
+                store.logs(),
                 &mut scope,
                 &row,
                 &claim.agent,
@@ -301,11 +301,11 @@ async fn recorded(row: AgentLogEntry, expected: &str) -> (bool, Vec<Document>) {
         _ => accepted(),
     })
     .await;
-    let store = UnansweredStore::on(client.clone(), true);
+    let store = LentStore::on(client.clone(), "cma", true);
     let mut session = client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let witness = doc! {"notice_sha256": expected, "log_head": 4_i64};
-    let matches = notice_log_matches(&store, &mut scope, &agent, &witness, expected)
+    let matches = notice_log_matches(store.logs(), &mut scope, &agent, &witness, expected)
         .await
         .unwrap();
     let sent = commands.lock().unwrap().clone();
@@ -385,7 +385,7 @@ async fn a_readback_continues_only_at_its_own_notice() {
         _ => accepted(),
     })
     .await;
-    let store = UnansweredStore::on(client.clone(), true);
+    let store = LentStore::on(client.clone(), "cma", true);
     let mut session = client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
 
@@ -411,7 +411,7 @@ async fn a_readback_continues_only_at_its_own_notice() {
         let (mut row, mut reservation) = (row.clone(), reservation.clone());
         change(&mut row, &mut reservation);
         let read = starting_agent_for_failed_readback(
-            &store,
+            store.logs(),
             &mut scope,
             &row,
             &persisted,

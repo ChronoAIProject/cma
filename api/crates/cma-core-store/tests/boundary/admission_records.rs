@@ -65,7 +65,7 @@ async fn asked(
     session: &mut ClientSession,
     snapshot: bool,
 ) -> mongodb::error::Result<Option<Document>> {
-    let rows = agent_database(store).collection::<Document>(name);
+    let rows = agent_database(store.logs()).collection::<Document>(name);
     let find = rows.find_one(filter);
     let find = if snapshot {
         find.read_concern(ReadConcern::snapshot())
@@ -724,7 +724,13 @@ pub(super) fn written(receipt: &CreatedReceipt) -> Rows {
 
 async fn confirmed(rows: Rows, receipt: &CreatedReceipt) -> Result<bool, SandboxStoreError> {
     let peer = rows.peer().await;
-    reconcile_created(&PeerLog::new(&peer), &EVIDENCE, receipt, None::<Timestamp>).await
+    reconcile_created(
+        PeerLog::new(&peer).logs(),
+        &EVIDENCE,
+        receipt,
+        None::<Timestamp>,
+    )
+    .await
 }
 
 #[tokio::test]
@@ -948,7 +954,7 @@ async fn an_existing_agent_is_confirmed_only_exactly() {
         let read = |at| {
             let store = PeerLog::new(&peer);
             existing_admission_reader(
-                store,
+                (store, PeerLog::logs),
                 &EVIDENCE.replay,
                 admission.clone(),
                 expected.clone(),
@@ -1014,7 +1020,7 @@ async fn a_reuse_is_confirmed_only_with_its_publication() {
                 recorded: record.clone(),
             });
             reused_admission_reader(
-                PeerLog::new(&peer),
+                (PeerLog::new(&peer), PeerLog::logs),
                 &EVIDENCE.replay,
                 admission.clone(),
                 receipt,

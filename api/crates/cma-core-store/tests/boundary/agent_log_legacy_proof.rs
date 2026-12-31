@@ -93,8 +93,17 @@ impl LentStore {
     }
 
     pub(super) fn logs(&self) -> AgentLogs<'_, Self, FixtureReads> {
+        self.lend(self, |store, _| store.bounded)
+    }
+
+    /// Lend these handles to the application that holds this store.
+    pub(super) fn lend<'a, A, P>(
+        &'a self,
+        application: &'a A,
+        bounded: fn(&A, &AgentId) -> bool,
+    ) -> AgentLogs<'a, A, P> {
         AgentLogs {
-            application: self,
+            application,
             client: &self.client,
             agents: &self.agents,
             agent_log: &self.agent_log,
@@ -104,7 +113,7 @@ impl LentStore {
             cooperation: Policy::default(),
             counters: Arc::<Counters>::default,
             hash_head: hash_raw,
-            bounded: |store, _| store.bounded,
+            bounded,
             reads: PhantomData,
         }
     }
@@ -243,6 +252,23 @@ pub(super) fn integrity(agent: &Agent, head: u64, valid: bool) -> LogIntegrity {
     }
 }
 
+/// The proof that an append stores for exactly this log.
+pub(super) fn proved(agent: &Agent, log: &[AgentLogEntry]) -> LogIntegrity {
+    let raw: Vec<_> = log
+        .iter()
+        .map(|entry| RawDocumentBuf::try_from(&log_document(entry).unwrap()).unwrap())
+        .collect();
+    LogIntegrity {
+        head_seq: log.len() as u64,
+        entry_count: log.len() as u64,
+        encoded_bytes: raw.iter().map(|raw| raw.as_bytes().len()).sum(),
+        head_hash: hash_raw(raw.last().unwrap().as_bytes()),
+        bound_agent_revision: agent.revision,
+        history_identity: history_identity(agent),
+        semantic: AgentLogCheckpoint::from_entries(agent, log).unwrap(),
+    }
+}
+
 pub(super) fn row(last: u64, integrity: Option<LogIntegrity>) -> Document {
     let mut row = doc! { "last": last as i64 };
     if let Some(integrity) = integrity {
@@ -374,12 +400,20 @@ async fn a_stored_prefix_proves_only_its_own_agent_and_rows() {
         LentStore::ended(session, &server).await;
     }
     // An unanswered tail is a refusal of the driver, not damage.
-    let mut session = played.transaction(&server).await;
+    let mut unanswered = played.transaction(&server).await;
     server.lock().unwrap().find("agent_log", refused());
     let unread = row(4, Some(integrity(&agent, 4, false)));
-    let read = trusted_summary(played.logs(), &agent, &unread, Other, &mut session, false).await;
+    let read = trusted_summary(
+        played.logs(),
+        &agent,
+        &unread,
+        Other,
+        &mut unanswered,
+        false,
+    )
+    .await;
     assert_eq!((kind(read), steps(&server)), ("driver", vec![AUDIT.into()]));
-    LentStore::ended(session, &server).await;
+    LentStore::ended(unanswered, &server).await;
 
     // One caller proves its whole log in one batch, every other one takes the default.
     for (caller, batch) in [(CommandReconciliation, Some(8_258)), (Other, None)] {

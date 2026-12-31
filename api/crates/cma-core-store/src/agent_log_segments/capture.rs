@@ -23,6 +23,7 @@ use crate::{
         },
         ACTIVE_PROOFS,
     },
+    agent_stop_evidence::rules::required_value,
     segment_response::IndexedCapture,
 };
 use cma_kit_mongo::majority_collection;
@@ -342,7 +343,7 @@ pub async fn capture_transaction<A: Sync, P: ReadPort>(
     capture_transaction_for(store, current, scope, ScanCaller::Other).await
 }
 
-// formal: core — Read the Agent row in the exclusive transaction. | MongoDB driver | Report an absent row as corrupt and capture only the unchanged Agent of the row. | agent_log_storage::legacy_proof::rules::agent_unchanged
+// formal: core — Read the Agent row in the exclusive transaction and report an absent row as corrupt. | MongoDB driver | The capture of a present row names its own rules. | agent_stop_evidence::rules::required_value
 pub async fn capture_transaction_for<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     current: &Agent,
@@ -352,8 +353,8 @@ pub async fn capture_transaction_for<A: Sync, P: ReadPort>(
     let row = scope
         .find_agent(store.agents, doc! {"_id":current.id.as_str()})
         .await
-        .map_err(TransactionLogError::Driver)?
-        .ok_or_else(corrupt)?;
+        .map_err(TransactionLogError::Driver)?;
+    let row = required_value(row, corrupt())?;
     capture_transaction_row(store, current, &row, scope, caller).await
 }
 

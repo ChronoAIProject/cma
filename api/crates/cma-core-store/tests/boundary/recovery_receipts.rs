@@ -228,7 +228,7 @@ async fn answered(
     peer.sent();
     let log = PeerLog::new(&peer);
     let answer = read(
-        &log,
+        log.logs(),
         &peer.store(),
         &agent(),
         &wanted.work.request,
@@ -337,7 +337,7 @@ async fn only_a_completed_result_may_prove_a_later_agent() {
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
         peer.sent();
         let log = PeerLog::new(&peer);
-        let answer = require_current_result(&log, &current, stored, &mut scope).await;
+        let answer = require_current_result(log.logs(), &current, stored, &mut scope).await;
         assert_eq!(answer.is_ok(), proved, "{case}");
         let sent = peer.sent();
         let agents = |command: &Document| command.get_str("find").ok() == Some("agents");
@@ -427,7 +427,7 @@ async fn a_receipt_after_a_seal_names_exactly_that_seal() {
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
         peer.sent();
         let log = PeerLog::new(&peer);
-        let answer = require_source(&log, &head, receipt, &mut scope).await;
+        let answer = require_source(log.logs(), &head, receipt, &mut scope).await;
         let refused = matches!(
             answer,
             Err(TransactionLogError::Domain(SandboxStoreError::Conflict))

@@ -10,9 +10,7 @@ use cma_core_store::{
         settlement::{rules::*, *},
         COLLECTION,
     },
-    agent_log_segments::{
-        log_store::SegmentLogStore, transaction_scope::TransactionScope, TransactionLogError,
-    },
+    agent_log_segments::{transaction_scope::TransactionScope, TransactionLogError},
 };
 use futures_util::future::BoxFuture;
 use layer2_core::{
@@ -95,7 +93,7 @@ pub(super) fn live_agents<'a>(
     scope: &'a mut TransactionScope<'_>,
 ) -> BoxFuture<'a, Result<u64, TransactionLogError>> {
     Box::pin(async move {
-        let counts = log.client().database("peer_fixture").collection(LIVE);
+        let counts = log.base.client.database("peer_fixture").collection(LIVE);
         let filter = doc! {"sandbox": sandbox.as_str(), "workspace": workspace.as_str()};
         let row: Document = scope.find_one(&counts, filter).await.unwrap().unwrap();
         Ok(row.get_i64("live").unwrap() as u64)
@@ -171,7 +169,7 @@ async fn refused(call: Call, accepted: RecoveryRequest) -> (TransactionLogError,
     let peer = peer(rows(), 0).await;
     let (log, core, collections) = (PeerLog::new(&peer), peer.store(), Collections::new(&peer));
     let store = RecoveryStore {
-        log: &log,
+        log: log.logs(),
         core: &core,
         lineage: collections.records(),
     };
@@ -266,7 +264,7 @@ async fn step(next: AgentStatus, live: i64) -> (Result<(), TransactionLogError>,
     let peer = peer(rows, live).await;
     let (log, core, collections) = (PeerLog::new(&peer), peer.store(), Collections::new(&peer));
     let store = RecoveryStore {
-        log: &log,
+        log: log.logs(),
         core: &core,
         lineage: collections.records(),
     };

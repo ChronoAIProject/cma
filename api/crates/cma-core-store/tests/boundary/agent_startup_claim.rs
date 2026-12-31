@@ -1,5 +1,5 @@
 use super::{
-    agent_log_legacy_proof::UnansweredStore,
+    agent_log_legacy_proof::LentStore,
     scripted_server::{accepted, server},
     startup_open_codec::claim as stored_claim,
 };
@@ -195,6 +195,7 @@ fn every_fact_of_the_claim_must_match() {
 pub(super) fn operation() -> (AgentStartupClaim, OperationContext) {
     let mut claim = stored_claim();
     claim.agent.status = AgentStatus::Starting;
+    claim.agent.ready_at = None;
     claim.receiver_epoch = Some(4);
     claim.sandbox_fence = Some(6);
     let mut lease = claim.lease.clone();
@@ -357,7 +358,7 @@ fn rows(facts: &[u64; 6]) -> StartupParents<'_, u64, u64, u64, u64> {
 /// The parents that the application would read, and the step that it refuses.
 static PARENTS: Mutex<Option<StartupHierarchy>> = Mutex::new(None);
 static REFUSED: Mutex<&str> = Mutex::new("");
-fn parent_hold() -> ParentHold<UnansweredStore> {
+fn parent_hold() -> ParentHold<LentStore> {
     ParentHold {
         read: |store, agent, _| {
             Box::pin(async move {
@@ -393,7 +394,7 @@ fn parent_hold() -> ParentHold<UnansweredStore> {
 #[tokio::test]
 async fn the_receiver_is_fenced_before_its_parents_are_pinned() {
     let (client, _) = server(|_, _| accepted()).await;
-    let store = UnansweredStore::on(client.clone(), true);
+    let store = LentStore::on(client.clone(), "cma", true);
     let mut session = client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let (claim, context) = operation();

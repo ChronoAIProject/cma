@@ -125,7 +125,9 @@ async fn asked(record: &Recorded, rows: Rows) -> (Result<bool, SandboxStoreError
     let peer = rows.peer().await;
     let start = peer.client.start_session().snapshot(true);
     let mut session = start.await.unwrap();
-    let answer = record.matches(&PeerLog::new(&peer), &mut session).await;
+    let answer = record
+        .matches(PeerLog::new(&peer).logs(), &mut session)
+        .await;
     (answer, peer.sent().len())
 }
 
