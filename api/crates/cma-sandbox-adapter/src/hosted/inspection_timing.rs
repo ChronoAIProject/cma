@@ -26,7 +26,7 @@ impl Drop for Phase<'_> {
     }
 }
 
-// formal: core — Time the original future and report completed and successful from its observed Result tag. | inspection_trace_fields
+// formal: core — Time the original future and report completed and successful from its observed Result tag. | hosted::inspection_timing_policy::inspection_trace_fields
 pub async fn measure<T, E>(
     sandbox_id: &str,
     phase: &'static str,

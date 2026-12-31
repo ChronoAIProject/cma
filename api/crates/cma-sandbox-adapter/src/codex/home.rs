@@ -34,7 +34,7 @@ const BASELINE_SKILLS: [(&str, &str); 2] = [
     ),
 ];
 
-// formal: core — Render the original Agent slot under the fixed provider Home root. | prepared_paths::prepared_agent_home
+// formal: core — Render the original Agent slot under the fixed provider Home root. | codex::prepared_paths::prepared_agent_home
 pub fn expected_home(slot: &AgentSlot) -> String {
     super::prepared_paths::prepared_agent_home(AGENT_HOME_ROOT, &slot.0)
 }
@@ -199,7 +199,7 @@ fn credential_plan(options: &RuntimeOptions) -> Result<CodexLaunchPlan> {
     })
 }
 
-// formal: core — Refuse an invalid Agent slot before rendering or excluding a path. | codex_home_component
+// formal: core — Refuse an invalid Agent slot before rendering or excluding a path. | codex::home_identity::codex_home_component
 fn validate_slot(slot: &AgentSlot) -> Result<()> {
     if codex_home_component(slot.0.as_bytes()) {
         Ok(())
@@ -208,7 +208,7 @@ fn validate_slot(slot: &AgentSlot) -> Result<()> {
     }
 }
 
-// formal: core — Keep empty and dot components and expose a seventh part for any excess path. | codex_worktree_shape
+// formal: core — Keep empty and dot components and expose a seventh part for any excess path. | codex::home_identity::codex_worktree_shape
 fn valid_worktree_path(value: &str) -> bool {
     let parts: Vec<_> = value.splitn(7, '/').collect();
     codex_worktree_shape(&parts)
