@@ -2499,6 +2499,36 @@ pub fn worker_sandbox_read_deferred(status: SandboxStatus) -> bool {
     matches!(status, SandboxStatus::Pausing)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxOriginView<'a> {
+    Manual,
+    Trigger(&'a str),
+    Lifecycle(&'a str),
+}
+
+// Rule — Require the right Sandbox origin and the requested machine lane while the frozen publisher is present.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures worker_sandbox_origin_result(origin, reused, launch, publisher_deleted, requested_machine, image, allowed)))]
+pub fn worker_sandbox_origin(
+    origin: SandboxOriginView<'_>,
+    reused: bool,
+    launch: &str,
+    publisher_deleted: bool,
+    requested_machine: Option<bool>,
+    image: Option<&str>,
+) -> bool {
+    if !publisher_deleted && matches!(requested_machine, Some(true)) != image.is_some() {
+        return false;
+    }
+    match origin {
+        SandboxOriginView::Trigger(source) if !reused => source == launch,
+        SandboxOriginView::Trigger(source) | SandboxOriginView::Lifecycle(source) => {
+            reused && worker_origin_text_allowed(source)
+        }
+        SandboxOriginView::Manual => reused,
+    }
+}
+
 // Rule — The service reported by the Sandbox must appear exactly once in the Launch requirements.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures worker_service_repair_scope_result(service, required, allowed)))]
 pub fn worker_service_repair_allowed(service: &str, required: &[&str]) -> bool {

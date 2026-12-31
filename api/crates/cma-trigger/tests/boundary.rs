@@ -2772,6 +2772,70 @@ fn sandbox_read_waits_for_pausing_to_settle_before_revival() {
 }
 
 #[test]
+fn sandbox_origin_requires_the_frozen_lane_and_original_launch() {
+    use SandboxOriginView::{Lifecycle, Manual, Trigger};
+    assert!(worker_sandbox_origin(
+        Manual, true, "original", false, None, None
+    ));
+    assert!(!worker_sandbox_origin(
+        Manual,
+        true,
+        "original",
+        false,
+        Some(true),
+        None
+    ));
+    assert!(!worker_sandbox_origin(
+        Manual,
+        true,
+        "original",
+        false,
+        Some(false),
+        Some("image")
+    ));
+    assert!(worker_sandbox_origin(
+        Manual,
+        true,
+        "original",
+        true,
+        Some(true),
+        None
+    ));
+    assert!(worker_sandbox_origin(
+        Trigger("original"),
+        false,
+        "original",
+        false,
+        Some(true),
+        Some("image")
+    ));
+    assert!(!worker_sandbox_origin(
+        Trigger("foreign"),
+        false,
+        "original",
+        true,
+        None,
+        None
+    ));
+    assert!(worker_sandbox_origin(
+        Trigger("earlier"),
+        true,
+        "original",
+        false,
+        None,
+        None
+    ));
+    assert!(!worker_sandbox_origin(
+        Lifecycle("\n"),
+        true,
+        "original",
+        false,
+        None,
+        None
+    ));
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

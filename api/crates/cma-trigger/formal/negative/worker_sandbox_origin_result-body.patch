@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2519,3 +2519,3 @@
+ ) -> bool {
+-    if !publisher_deleted && matches!(requested_machine, Some(true)) != image.is_some() {
++    if publisher_deleted && matches!(requested_machine, Some(true)) != image.is_some() {
+         return false;

@@ -816,6 +816,21 @@ pub open spec fn worker_sandbox_read_deferred_result(status: SandboxStatus, defe
     &&& status is Pausing ==> defer
 }
 
+pub open spec fn worker_sandbox_origin_result(
+    origin: SandboxOriginView, reused: bool, launch: &str, publisher_deleted: bool,
+    requested_machine: Option<bool>, image: Option<&str>, allowed: bool,
+) -> bool {
+    let lane = publisher_deleted || ((requested_machine == Some(true)) == (image is Some));
+    let custody = match origin {
+        SandboxOriginView::Manual => reused,
+        SandboxOriginView::Lifecycle(operation) => reused && worker_origin_text_result(operation, true),
+        SandboxOriginView::Trigger(source) => (reused && worker_origin_text_result(source, true))
+            || (!reused && source@ == launch@),
+    };
+    &&& allowed ==> lane && custody
+    &&& lane && custody ==> allowed
+}
+
 pub open spec fn worker_service_repair_prefix(
     service: &str, required: Seq<&str>, end: int, found: Option<usize>,
 ) -> bool {

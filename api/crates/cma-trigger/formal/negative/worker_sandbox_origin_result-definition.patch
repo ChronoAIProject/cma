@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -829,3 +829,3 @@
+     };
+-    &&& allowed ==> lane && custody
++    &&& allowed ==> custody
+     &&& lane && custody ==> allowed

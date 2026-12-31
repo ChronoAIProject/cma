@@ -11,15 +11,15 @@ use layer2_core::trigger_domain::{
 
 use crate::rules::{
     discovered_workspace_target, frozen_resource_pin_matches, launch_resource_identity_matches,
-    worker_agent_readback, worker_discover_workspace, worker_resource_origin,
+    worker_agent_readback, worker_discover_workspace, worker_sandbox_origin,
     worker_sandbox_read_deferred, worker_service_repair_allowed, worker_service_repair_observation,
     worker_wait_sandbox_progress, worker_workspace_origin, worker_workspace_profile_matches,
-    DiscoveredWorkspaceTarget, LaunchProfilePin, LaunchResourceIdentity, WaitSandboxProgress,
-    WorkerResourceOrigin, WorkerServiceRepair, WorkerServiceStatus,
+    DiscoveredWorkspaceTarget, LaunchProfilePin, LaunchResourceIdentity, SandboxOriginView,
+    WaitSandboxProgress, WorkerServiceRepair, WorkerServiceStatus,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
-use super::support::{domain_error, missing_resource, resource_assignment, valid_origin_id};
+use super::support::{domain_error, missing_resource, resource_assignment};
 use super::workspace::{profile_view, workspace_origin_view};
 use super::{FrozenLaunchContext, LaunchWorker, LaunchWorkerError};
 
@@ -251,14 +251,9 @@ fn valid_sandbox(
 ) -> bool {
     let profile = &context.profiles.sandbox;
     let origin = match &sandbox.origin {
-        SandboxOrigin::Manual => WorkerResourceOrigin::Manual,
-        SandboxOrigin::Lifecycle { operation_id } => WorkerResourceOrigin::Lifecycle {
-            valid: reused && valid_origin_id(operation_id),
-        },
-        SandboxOrigin::Trigger { launch_id } => WorkerResourceOrigin::Trigger {
-            launch: launch_id,
-            valid: reused && valid_origin_id(launch_id),
-        },
+        SandboxOrigin::Manual => SandboxOriginView::Manual,
+        SandboxOrigin::Lifecycle { operation_id } => SandboxOriginView::Lifecycle(operation_id),
+        SandboxOrigin::Trigger { launch_id } => SandboxOriginView::Trigger(launch_id),
     };
     launch_resource_identity_matches(
         LaunchResourceIdentity {
@@ -285,10 +280,20 @@ fn valid_sandbox(
             digest: &sandbox.profile.digest,
         },
         sandbox.profile.content == profile.content,
-    ) && (context.revision.publisher_deleted
-        || sandbox.trigger_machine_image().is_some()
-            == context.revision.content.target.machine_included())
-        && worker_resource_origin(origin, reused, launch.id.as_str())
+    ) && worker_sandbox_origin(
+        origin,
+        reused,
+        launch.id.as_str(),
+        context.revision.publisher_deleted,
+        context
+            .revision
+            .content
+            .target
+            .inline
+            .as_ref()
+            .map(|inline| inline.machine_included),
+        sandbox.trigger_machine_image(),
+    )
 }
 
 // formal: core — Use the original frozen nested profile references to decide rediscovery. | rules::worker_discover_workspace

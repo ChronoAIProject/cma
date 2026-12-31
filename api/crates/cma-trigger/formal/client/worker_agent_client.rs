@@ -20,7 +20,8 @@ use cma_trigger::rules::{
     worker_workspace_origin, ResolveWorkspaceAction, WaitWorkspaceAction, WaitWorkspaceTarget,
     WorkspaceLocationView, WorkspaceOriginView, WorkspaceProfileView, worker_workspace_profile_matches,
     worker_discover_workspace, worker_service_repair_allowed, worker_service_repair_observation,
-    WorkerServiceRepair, WorkerServiceStatus, worker_sandbox_read_deferred,
+    WorkerServiceRepair, WorkerServiceStatus, worker_sandbox_read_deferred, worker_sandbox_origin,
+    SandboxOriginView,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -197,6 +198,23 @@ pub fn check_worker_sandbox_read_deferred(status: SandboxStatus) {
     assert(pausing && (observed <==> status is Pausing)); // checks worker_sandbox_read_deferred_result with check_worker_sandbox_read_deferred in sandbox_read_waits_for_pausing_to_settle_before_revival
     let paused = worker_sandbox_read_deferred(SandboxStatus::Paused);
     assert(!paused);
+}
+
+pub fn check_worker_sandbox_origin(
+    origin: SandboxOriginView, reused: bool, launch: &str, erased: bool,
+    machine: Option<bool>, image: Option<&str>,
+) {
+    proof {
+        reveal_strlit("foreign");
+        reveal_strlit("original");
+    }
+    let mismatched = worker_sandbox_origin(SandboxOriginView::Manual, true, "original", false, Some(true), None);
+    let actual = worker_sandbox_origin(origin, reused, launch, erased, machine, image);
+    assert(!mismatched && (actual && !erased ==> ((machine == Some(true)) == (image is Some)))); // checks worker_sandbox_origin_result with check_worker_sandbox_origin in sandbox_origin_requires_the_frozen_lane_and_original_launch
+    let erased_publisher = worker_sandbox_origin(SandboxOriginView::Manual, true, "original", true, Some(true), None);
+    assert(erased_publisher);
+    let crossed = worker_sandbox_origin(SandboxOriginView::Trigger("foreign"), false, "original", true, None, None);
+    assert(!crossed);
 }
 
 pub fn check_worker_service_repair_scope() {
