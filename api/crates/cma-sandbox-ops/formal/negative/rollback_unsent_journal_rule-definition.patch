@@ -1,0 +1,12 @@
+--- a/src/outbox_pool_rollback_rules_spec.rs
++++ b/src/outbox_pool_rollback_rules_spec.rs
+@@ -57,3 +57,3 @@
+ ) -> bool {
+-    qualified == match (original.operation, original.fence, guard, dispatch) {
++    (match (original.operation, original.fence, guard, dispatch) {
+         (Some(operation), Some(fence), Some(guard), Some(dispatch)) =>
+@@ -69,3 +69,3 @@
+         _ => false,
+-    }
++    }) ==> qualified
+ }

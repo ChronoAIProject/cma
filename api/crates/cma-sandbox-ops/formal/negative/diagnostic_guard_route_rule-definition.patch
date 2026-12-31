@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_claim_diagnostic_rules_spec.rs
++++ b/src/outbox_pool_claim_diagnostic_rules_spec.rs
+@@ -25,3 +25,3 @@
+         DiagnosticGuardRoute::Describe(guard) => observed matches Some(Some((claim, original)))
+-            && claim@ == expected@ && guard == original,
++            && guard == original,
+     }

@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules.rs
++++ b/src/outbox_pool_rollback_rules.rs
+@@ -101,3 +101,3 @@
+     };
+-    operation && fence
++    operation || fence
+ }

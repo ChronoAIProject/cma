@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules_spec.rs
++++ b/src/outbox_pool_rollback_rules_spec.rs
+@@ -96,3 +96,3 @@
+ pub open spec fn rollback_journal_match_rule(count: u64, confirmed: bool) -> bool {
+-    confirmed <==> count == 1
++    count == 1 ==> confirmed
+ }

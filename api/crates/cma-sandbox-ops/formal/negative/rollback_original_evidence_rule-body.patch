@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules.rs
++++ b/src/outbox_pool_rollback_rules.rs
+@@ -33,3 +33,3 @@
+ pub fn rollback_original_evidence(evidence: &str) -> Option<&str> {
+-    if evidence.is_empty() || evidence == POOL_CLAIM_ADOPTED_EVIDENCE {
++    if evidence.is_empty() {
+         None

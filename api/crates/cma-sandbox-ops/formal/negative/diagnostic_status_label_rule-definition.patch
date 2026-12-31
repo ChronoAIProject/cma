@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_claim_diagnostic_rules_spec.rs
++++ b/src/outbox_pool_claim_diagnostic_rules_spec.rs
+@@ -38,3 +38,3 @@
+         Some(status) => cma_types::operation_keys::outbox_label(status, label),
+-        None => label@ == "unknown"@,
++        None => true,
+     }

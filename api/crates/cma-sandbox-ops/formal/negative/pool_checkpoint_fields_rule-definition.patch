@@ -1,0 +1,6 @@
+--- a/src/outbox_pool_rollback_rules_spec.rs
++++ b/src/outbox_pool_rollback_rules_spec.rs
+@@ -84,2 +84,3 @@
+         + checkpoint_entry("payload.last_known_pvc_uid", observed.pvc_uid)
++    || fields@ =~= checkpoint_entry("payload.claim_uid", observed.claim_uid) + checkpoint_entry("payload.last_known_sandbox_name", observed.sandbox_name) + checkpoint_entry("payload.last_known_sandbox_uid", observed.sandbox_uid)
+ }

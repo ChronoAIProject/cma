@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules_spec.rs
++++ b/src/outbox_pool_rollback_rules_spec.rs
+@@ -104,3 +104,3 @@
+ pub open spec fn rollback_settlement_key_rule(actual: &str, expected: &str, admitted: bool) -> bool {
+-    admitted <==> actual@ == expected@
++    actual@ == expected@ ==> admitted
+ }

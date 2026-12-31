@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_claim_diagnostic_rules_spec.rs
++++ b/src/outbox_pool_claim_diagnostic_rules_spec.rs
+@@ -32,3 +32,3 @@
+     &&& (label@ == "provision_sandbox"@ <==> refill == Some(false))
+-    &&& (label@ == "unknown"@ <==> refill is None)
++    &&& (label@ == "unknown"@ ==> refill is None)
+ }

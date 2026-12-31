@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules_spec.rs
++++ b/src/outbox_pool_rollback_rules_spec.rs
+@@ -87,3 +87,3 @@
+ pub open spec fn rollback_checkpoint_required_rule(count: usize, write: bool) -> bool {
+-    !write <==> count == 0
++    !write ==> count == 0
+ }

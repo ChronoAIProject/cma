@@ -1,0 +1,8 @@
+--- a/src/outbox_pool_rollback_rules_spec.rs
++++ b/src/outbox_pool_rollback_rules_spec.rs
+@@ -125,3 +125,4 @@
+     match start {
+-        Some(start) => recognized && start == offset,
++        Some(start) => start == offset && crate::rules::prefix_matches(evidence@, absence)
++            && crate::rules::prefix_matches(after_claim, uid) && offset < evidence@.len(),
+         None => !recognized,

@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules_spec.rs
++++ b/src/outbox_pool_rollback_rules_spec.rs
+@@ -131,3 +131,3 @@
+ pub open spec fn rollback_activation_commit_rule(state: &RollbackClaimGuardState, commit: bool) -> bool {
+-    commit <==> state is ActivatedPending
++    state is ActivatedPending ==> commit
+ }

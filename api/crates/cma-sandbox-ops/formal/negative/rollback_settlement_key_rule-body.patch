@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules.rs
++++ b/src/outbox_pool_rollback_rules.rs
+@@ -223,3 +223,3 @@
+ pub fn rollback_settlement_key(actual: &str, expected: &str) -> bool {
+-    actual == expected
++    actual != expected
+ }

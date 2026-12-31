@@ -2719,3 +2719,8 @@ mod outbox_retire_plan;
 
 #[path = "boundary/outbox_row_state.rs"]
 mod outbox_row_state;
+
+#[path = "boundary/outbox_pool_claim_diagnostic.rs"]
+mod outbox_pool_claim_diagnostic;
+#[path = "boundary/outbox_pool_rollback.rs"]
+mod outbox_pool_rollback;

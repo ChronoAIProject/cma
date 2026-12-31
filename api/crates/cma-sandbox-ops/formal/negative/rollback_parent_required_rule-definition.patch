@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules_spec.rs
++++ b/src/outbox_pool_rollback_rules_spec.rs
+@@ -135,3 +135,3 @@
+ pub open spec fn rollback_parent_required_rule(prepared_refill: bool, required: bool) -> bool {
+-    required <==> !prepared_refill
++    !prepared_refill ==> required
+ }

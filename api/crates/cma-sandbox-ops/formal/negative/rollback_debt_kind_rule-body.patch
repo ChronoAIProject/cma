@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules.rs
++++ b/src/outbox_pool_rollback_rules.rs
+@@ -217,3 +217,3 @@
+ pub fn rollback_debt_kind(kind: CompensationDebtKind) -> bool {
+-    matches!(kind, CompensationDebtKind::PoolClaimCleanup)
++    matches!(kind, CompensationDebtKind::PoolClaimCleanup | CompensationDebtKind::HomeStorageRelease)
+ }

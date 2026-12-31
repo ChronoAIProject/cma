@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules.rs
++++ b/src/outbox_pool_rollback_rules.rs
+@@ -59,3 +59,3 @@
+ ) -> bool {
+-    stored.key == expected.key && stored.name == expected.name
++    stored.key == expected.key
+ }

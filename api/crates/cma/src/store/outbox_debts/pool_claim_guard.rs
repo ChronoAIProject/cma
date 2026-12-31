@@ -22,10 +22,11 @@ use crate::store::{
 };
 use layer3_adapter::agent_sandbox::AbortedClaimCheckpoint;
 
+#[path = "pool_claim_guard/rollback_port.rs"]
 mod rollback;
 pub(crate) use rollback::RollbackClaimGuardState;
 
-pub(crate) const POOL_CLAIM_ADOPTED_EVIDENCE: &str = "pool_claim_adopted";
+pub(crate) use cma_sandbox_ops::outbox_pool_rollback_rules::POOL_CLAIM_ADOPTED_EVIDENCE;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

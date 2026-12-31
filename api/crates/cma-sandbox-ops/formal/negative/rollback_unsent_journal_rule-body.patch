@@ -1,0 +1,7 @@
+--- a/src/outbox_pool_rollback_rules.rs
++++ b/src/outbox_pool_rollback_rules.rs
+@@ -149,3 +149,3 @@
+         && guard.fence == fence as u64
+-        && dispatch.version == Some(1)
++        && dispatch.version.is_some()
+         && dispatch.origin.operation == Some(operation)

@@ -437,6 +437,7 @@ mod fields;
 mod home_state;
 use layer2_core::sandbox::RetirementAuthorityVersion;
 mod identity;
+#[path = "outbox_debts/pool_claim_diagnostic_port.rs"]
 mod pool_claim_diagnostic;
 mod pool_claim_guard;
 #[path = "outbox_debts/prepared_home_port.rs"]
