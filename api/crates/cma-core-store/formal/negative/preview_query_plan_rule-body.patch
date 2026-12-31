@@ -1,7 +1,7 @@
 --- a/src/agent_log_segments/preview_budget/rules.rs
 +++ b/src/agent_log_segments/preview_budget/rules.rs
-@@ -70,3 +70,3 @@
+@@ -79,3 +79,3 @@
          QueryKind::CallerOffset(offset) => QueryPlan {
 -            offset: *offset,
 +            offset: *offset / 2,
-             sequence_descending: false,
+             sort_override: None,
