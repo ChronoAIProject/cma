@@ -9,8 +9,8 @@ use std::{
 use crate::connections::subscription_store::checked_subscription_record;
 
 use super::{
-    CodexSubscriptions, SecretValue, SubjectId, SubscriptionError, SubscriptionRecord,
-    SubscriptionTokens, REFRESH_LEASE,
+    observed_clock_nanos, CodexSubscriptions, SecretValue, SubjectId, SubscriptionError,
+    SubscriptionRecord, SubscriptionTokens, REFRESH_LEASE,
 };
 
 #[path = "subscriptions_refresh_admitted.rs"]
@@ -32,7 +32,7 @@ pub(super) trait RefreshPort: Sync {
     type Tokens: Borrow<SubscriptionTokens> + Send;
     type Error: From<SubscriptionError> + Send;
 
-    fn is_sign_in_required(error: &Self::Error) -> bool;
+    fn domain_error(error: &Self::Error) -> Option<SubscriptionError>;
     fn get(
         &self,
         owner: &SubjectId,
@@ -66,11 +66,12 @@ pub(super) fn cache(record: &SubscriptionRecord) -> Result<&SecretValue, Subscri
     rules::refresh_cached_value(record.cache.as_ref(), SubscriptionError::SignInRequired)
 }
 
+// formal: core — Check the exact requested owner on the port's original read. | rules::subscription_record_owner
 async fn record<P: RefreshPort>(port: &P, owner: &SubjectId) -> Result<P::Record, P::Error> {
     checked_subscription_record(port.get(owner).await, owner)
 }
 
-// formal: blocked — RefreshPort, borrowed SecretValue, SystemTime and Tokio sleep supply cache, lease and CAS observations. refresh_cached_value, subscription_cache_changed, reusable_token, wait_for_refresh, owns_refresh, subscription_write and refresh_publication choose reuse, reread or publication. | connections::subscriptions::tests::refresh_cases::completion_cas_is_bounded_and_unknown_write_is_never_retried
+// formal: core — Apply the account, lease, cache and publication rules to observations from the refresh port and clock. | rules::refresh_cache_update
 pub(super) async fn tokens_within<P: RefreshPort>(
     port: &P,
     owner: &SubjectId,
@@ -82,9 +83,10 @@ pub(super) async fn tokens_within<P: RefreshPort>(
         let current = record(port, owner).await?;
         let current_cache = cache(current.borrow())?;
         let tokens = port.decode_record(&current)?;
-        if previous_account.is_some_and(|account| {
-            !crate::rules::account_matches(account, &tokens.borrow().account_id)
-        }) {
+        if !rules::previous_subscription_account_matches(
+            previous_account,
+            &tokens.borrow().account_id,
+        ) {
             return Err(SubscriptionError::SignInRequired.into());
         }
         let refreshed_elsewhere = rules::subscription_cache_changed(
@@ -103,13 +105,14 @@ pub(super) async fn tokens_within<P: RefreshPort>(
         if original_cache.is_none() {
             original_cache = Some(port.retain_cache(&current)?);
         }
-        let lease_remaining = current
-            .borrow()
-            .refresh_lease
-            .as_ref()
-            .and_then(|lease| lease.expires_at.duration_since(SystemTime::now()).ok())
-            .map(|remaining| remaining.as_nanos());
-        if rules::wait_for_refresh(lease_remaining) {
+        let lease = current.borrow().refresh_lease.as_ref().map(|lease| {
+            let now = SystemTime::now();
+            (
+                observed_clock_nanos(now),
+                observed_clock_nanos(lease.expires_at),
+            )
+        });
+        if rules::wait_for_refresh(lease) {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             continue;
         }
@@ -149,10 +152,8 @@ pub(super) async fn tokens_within<P: RefreshPort>(
             ) {
                 return Err(SubscriptionError::Changed.into());
             }
-            let change = rules::refresh_cache_update(
-                &refreshed,
-                refreshed.as_ref().err().is_some_and(P::is_sign_in_required),
-            );
+            let outcome = refreshed.as_ref().map_err(P::domain_error);
+            let change = rules::refresh_cache_update(outcome);
             if let CacheUpdate::Replace(cache) = &change {
                 port.decode_cache(cache)?;
             }

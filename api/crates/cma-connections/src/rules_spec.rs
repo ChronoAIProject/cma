@@ -199,8 +199,8 @@ pub open spec fn refresh_authority_rule(
         && current_holder->Some_0@ == claimed_holder->Some_0@)
 }
 
-pub open spec fn refresh_wait_rule(remaining: Option<u128>, result: bool) -> bool {
-    result <==> (remaining is Some && remaining->Some_0 != 0)
+pub open spec fn refresh_wait_rule(lease: Option<(i128, i128)>, result: bool) -> bool {
+    result <==> (lease is Some && lease->Some_0.0 < lease->Some_0.1)
 }
 
 pub open spec fn delivered_generation_rule(
@@ -490,14 +490,13 @@ pub open spec fn binding_runtime_rule(
     result <==> (agent is Some && provisioned == Some(agent->Some_0) && scope != Some(false))
 }
 
-pub open spec fn refresh_cache_rule<T, E>(
-    outcome: &Result<T, E>, sign_in_required: bool, result: CacheUpdate<'_, T>,
+pub open spec fn refresh_cache_rule<T>(
+    outcome: Result<&T, Option<SubscriptionError>>, result: CacheUpdate<'_, T>,
 ) -> bool {
-    match result {
-        CacheUpdate::Replace(cache) => outcome is Ok && *cache == outcome->Ok_0,
-        CacheUpdate::Clear => outcome is Err && sign_in_required,
-        CacheUpdate::Keep => outcome is Err && !sign_in_required,
-    }
+    let clears = outcome == Err(Some(SubscriptionError::SignInRequired));
+    &&& (result is Replace) <==> outcome is Ok
+    &&& (result is Replace) ==> result->Replace_0 == outcome->Ok_0
+    &&& (result is Clear) <==> clears
 }
 
 pub open spec fn refresh_publication_rule<T, E>(
@@ -1168,6 +1167,29 @@ pub open spec fn initial_repository_selection_rule<T>(
 pub open spec fn github_binding_selection_rule<T>(valid: bool, selected: Option<(&str, &T)>, result: Option<&T>) -> bool {
     &&& (result is Some) <==> (valid && selected is Some && selected->Some_0.0@ == "api-github"@)
     &&& (result is Some) ==> result == Some(selected->Some_0.1)
+}
+
+pub open spec fn subscription_sign_in_required_rule(error: SubscriptionError, result: bool) -> bool {
+    !result <==> error != SubscriptionError::SignInRequired
+}
+
+pub open spec fn subscription_refresh_timeout_rule<T>(
+    observed: Option<Result<T, SubscriptionError>>,
+    result: Result<T, SubscriptionError>,
+) -> bool {
+    &&& (observed is None) ==> result == Err(SubscriptionError::Unavailable)
+    &&& (observed is Some) ==> result == observed->Some_0
+}
+
+pub open spec fn previous_subscription_account_rule(expected: Option<&str>, observed: &str, result: bool) -> bool {
+    !result <==> (expected is Some && expected->Some_0@ != observed@)
+}
+
+pub open spec fn refresh_domain_error_rule<D, S>(
+    observed: &RefreshSourceFailure<D, S>, result: Option<&D>,
+) -> bool {
+    &&& (result is Some) <==> observed is Domain
+    &&& (result is Some) ==> *result->Some_0 == observed->Domain_0
 }
 
 }

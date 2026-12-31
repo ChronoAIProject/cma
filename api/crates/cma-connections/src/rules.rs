@@ -470,9 +470,12 @@ pub fn owns_refresh(
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_wait_rule(remaining, result)))]
-pub fn wait_for_refresh(remaining: Option<u128>) -> bool {
-    matches!(remaining, Some(nanos) if nanos > 0)
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_wait_rule(lease, result)))]
+pub fn wait_for_refresh(lease: Option<(i128, i128)>) -> bool {
+    match lease {
+        Some((now, expiry)) => expiry > now,
+        None => false,
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures delivered_generation_rule(active, delivered, pending, generation, floor, current, result)))]
@@ -1179,14 +1182,13 @@ pub type LoginRecord<O, I, C, A, D, T, W, S, L> =
     SubscriptionRecord<O, I, C, PendingLogin<A, D, T, W, S>, L>;
 pub type LoginUpdate<O, I, C, A, D, T, W, S, L> = Option<LoginRecord<O, I, C, A, D, T, W, S, L>>;
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_cache_rule(outcome, sign_in_required, result)))]
-pub fn refresh_cache_update<T, E>(
-    outcome: &Result<T, E>,
-    sign_in_required: bool,
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_cache_rule(outcome, result)))]
+pub fn refresh_cache_update<T>(
+    outcome: Result<&T, Option<SubscriptionError>>,
 ) -> CacheUpdate<'_, T> {
     match outcome {
         Ok(cache) => CacheUpdate::Replace(cache),
-        Err(_) if sign_in_required => CacheUpdate::Clear,
+        Err(Some(error)) if subscription_sign_in_required(error) => CacheUpdate::Clear,
         Err(_) => CacheUpdate::Keep,
     }
 }
@@ -2101,5 +2103,52 @@ pub fn github_binding_selection<'a, T>(valid: bool, selected: Option<(&str, &'a 
     match selected {
         Some((service, selected)) if valid && service == "api-github" => Some(selected),
         _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubscriptionError {
+    #[cfg_attr(not(verus_keep_ghost), error("Sign in with Codex subscription to continue"))]
+    SignInRequired,
+    #[cfg_attr(not(verus_keep_ghost), error("Codex subscription sign-in expired; please try again"))]
+    Expired,
+    #[cfg_attr(not(verus_keep_ghost), error("Codex subscription sign-in was cancelled"))]
+    Cancelled,
+    #[cfg_attr(not(verus_keep_ghost), error("Codex subscription connection is temporarily unavailable"))]
+    Unavailable,
+    #[cfg_attr(not(verus_keep_ghost), error("Codex subscription returned an unusable account"))]
+    InvalidAccount,
+    #[cfg_attr(not(verus_keep_ghost), error("Codex subscription connection changed; please retry"))]
+    Changed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_sign_in_required_rule(error, result)))]
+pub fn subscription_sign_in_required(error: SubscriptionError) -> bool {
+    matches!(error, SubscriptionError::SignInRequired)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_refresh_timeout_rule(observed, result)))]
+pub fn subscription_refresh_timeout<T>(observed: Option<Result<T, SubscriptionError>>) -> Result<T, SubscriptionError> {
+    match observed {
+        Some(result) => result,
+        None => Err(SubscriptionError::Unavailable),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures previous_subscription_account_rule(expected, observed, result)))]
+pub fn previous_subscription_account_matches(expected: Option<&str>, observed: &str) -> bool {
+    match expected {
+        Some(account) => account_matches(account, observed),
+        None => true,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_domain_error_rule(observed, result)))]
+pub fn refresh_domain_error<'a, D, S>(observed: &'a RefreshSourceFailure<D, S>) -> Option<&'a D> {
+    match observed {
+        RefreshSourceFailure::Domain(error) => Some(error),
+        RefreshSourceFailure::Source(_) => None,
     }
 }

@@ -1,15 +1,8 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -405,11 +405,7 @@
- pub open spec fn refresh_cache_rule<T, E>(
-     outcome: &Result<T, E>, sign_in_required: bool, result: CacheUpdate<'_, T>,
- ) -> bool {
--    match result {
--        CacheUpdate::Replace(cache) => outcome is Ok && *cache == outcome->Ok_0,
--        CacheUpdate::Clear => outcome is Err && sign_in_required,
--        CacheUpdate::Keep => outcome is Err && !sign_in_required,
--    }
+@@ -496,4 +496,1 @@
+-    let clears = outcome == Err(Some(SubscriptionError::SignInRequired));
+-    &&& (result is Replace) <==> outcome is Ok
+-    &&& (result is Replace) ==> result->Replace_0 == outcome->Ok_0
+-    &&& (result is Clear) <==> clears
 +    true
- }
-
- pub open spec fn refresh_publication_rule<T, E>(

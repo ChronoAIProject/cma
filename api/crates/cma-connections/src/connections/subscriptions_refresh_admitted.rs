@@ -101,8 +101,9 @@ impl RefreshPort for Admitted<'_> {
     type Tokens = Retained<SubscriptionTokens>;
     type Error = Error;
 
-    fn is_sign_in_required(error: &Error) -> bool {
-        matches!(error, Error::Domain(SubscriptionError::SignInRequired))
+    // formal: core — Carry the exact domain error from the admitted error envelope. | rules::refresh_domain_error
+    fn domain_error(error: &Error) -> Option<SubscriptionError> {
+        crate::rules::refresh_domain_error(error).copied()
     }
 
     // formal: core — Compare the exact retained and requested subjects before polling; check the operation, result and record domains. | rules::subscription_record_owner
@@ -128,6 +129,7 @@ impl RefreshPort for Admitted<'_> {
         }
     }
 
+    // formal: no decision — Pass the cache selected by the retained path to the existing checked decoder.
     fn decode_record(&self, record: &Self::Record) -> Result<Self::Tokens, Error> {
         self.decode_cache(&self.retain_cache(record)?)
     }

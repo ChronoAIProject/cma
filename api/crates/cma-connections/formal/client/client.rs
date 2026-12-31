@@ -349,8 +349,12 @@ pub fn check_first_service_index_rule() {
 }
 
 pub fn check_refresh_wait_rule() {
-    let actual = wait_for_refresh(Some(0));
-    assert(!actual); // checks refresh_wait_rule with check_refresh_wait_rule in connections::subscriptions::tests::refresh_cases::forced_refresh_accepts_a_different_cache_published_while_waiting
+    let future = wait_for_refresh(Some((-7, -6)));
+    let equal = wait_for_refresh(Some((-7, -7)));
+    let past = wait_for_refresh(Some((2, 1)));
+    let absent = wait_for_refresh(None);
+    assert(!past && !absent);
+    assert(future && !equal); // checks refresh_wait_rule with check_refresh_wait_rule in connections::subscriptions::tests::refresh_cases::forced_refresh_accepts_a_different_cache_published_while_waiting
 }
 
 pub fn check_repository_actions_rule() {
@@ -518,7 +522,12 @@ pub fn check_native_reply_rule() {
 }
 
 pub fn check_refresh_cache_rule() {
-    let actual = refresh_cache_update(&Err::<u64, u64>(7), false);
+    let actual = refresh_cache_update::<u64>(Err(Some(SubscriptionError::Expired)));
+    let source = refresh_cache_update::<u64>(Err(None));
+    let clear = refresh_cache_update::<u64>(Err(Some(SubscriptionError::SignInRequired)));
+    let value = 17u64;
+    let replace = refresh_cache_update(Ok(&value));
+    assert(source is Keep && clear is Clear && replace == CacheUpdate::Replace(&value));
     assert(actual is Keep); // checks refresh_cache_rule with check_refresh_cache_rule in connections::subscriptions::tests::refresh_cases::completion_cas_is_bounded_and_unknown_write_is_never_retried
 }
 
@@ -1016,11 +1025,9 @@ pub fn descriptor_matching_preserves_the_named_service(id: &str, reported: &[&st
     assert(absent is None);
 }
 
-pub fn refresh_waiting_requires_positive_lease_time(nanoseconds: u128) {
-    let wait = wait_for_refresh(Some(nanoseconds));
-    assert(wait <==> (nanoseconds > 0));
-    let active = wait_for_refresh(Some(1));
-    assert(active);
+pub fn refresh_wait_requires_a_future_expiry(now: i128, expiry: i128) {
+    let wait = wait_for_refresh(Some((now, expiry)));
+    assert(wait == (now < expiry));
 }
 
 pub fn repository_actions_require_actual_inventory(inventory: bool, scope: bool, observe: bool) {
@@ -1446,12 +1453,10 @@ pub fn publishing_a_login_keeps_device_worker_and_expiration(observed_at: u64, o
 }
 
 pub fn a_refresh_candidate_preserves_the_exact_successful_cache(cache: u64, previous: u64) {
-    let outcome = Ok::<u64, u64>(cache);
-    let next = refresh_cache_update(&outcome, false);
+    let next = refresh_cache_update(Ok(&cache));
     let installed = apply_refresh_cache(Some(previous), next, copy_token_value);
     assert(installed == Some(cache));
-    let outcome = Err::<u64, u64>(7);
-    let next = refresh_cache_update(&outcome, true);
+    let next = refresh_cache_update::<u64>(Err(Some(SubscriptionError::SignInRequired)));
     let removed = apply_refresh_cache(Some(11), next, copy_token_value);
     assert(removed is None);
 }
@@ -1922,6 +1927,47 @@ pub fn check_github_binding_selection() {
     let invalid = github_binding_selection(false, Some(("api-github", &value)));
     let other = github_binding_selection(true, Some(("api-other", &value)));
     assert(exact == Some(&value) && invalid is None && other is None); // checks github_binding_selection_rule with check_github_binding_selection in connections::targets::scope::github_binding::tests::binding_requires_delivery_for_the_current_scope_generation
+}
+
+pub fn check_subscription_sign_in_required() {
+    let sign_in = subscription_sign_in_required(SubscriptionError::SignInRequired);
+    let expired = subscription_sign_in_required(SubscriptionError::Expired);
+    let changed = subscription_sign_in_required(SubscriptionError::Changed);
+    let cancelled = subscription_sign_in_required(SubscriptionError::Cancelled);
+    let unavailable = subscription_sign_in_required(SubscriptionError::Unavailable);
+    let invalid = subscription_sign_in_required(SubscriptionError::InvalidAccount);
+    assert(!expired && !changed && !cancelled && !unavailable && !invalid);
+    assert(sign_in); // checks subscription_sign_in_required_rule with check_subscription_sign_in_required in connections::subscriptions::tests::refresh_cases::native_domain_errors_clear_only_the_original_lease_and_required_cache
+}
+
+pub fn check_subscription_refresh_timeout() {
+    let late = subscription_refresh_timeout::<u64>(None);
+    let denied = subscription_refresh_timeout::<u64>(Some(Err(SubscriptionError::SignInRequired)));
+    let ready = subscription_refresh_timeout(Some(Ok(19u64)));
+    assert(late == Err(SubscriptionError::Unavailable));
+    assert(denied == Err(SubscriptionError::SignInRequired) && ready == Ok(19));
+}
+
+pub fn check_subscription_refresh_timeout_control() {
+    let late = subscription_refresh_timeout::<u64>(None);
+    assert(late == Err(SubscriptionError::Unavailable)); // checks subscription_refresh_timeout_rule with check_subscription_refresh_timeout_control in connections::subscriptions::tests::refresh_cases::refresh_deadline_cancels_native_wait_without_releasing_authority
+}
+
+pub fn check_previous_subscription_account() {
+    proof { reveal_strlit("before"); reveal_strlit("different"); }
+    let same = previous_subscription_account_matches(Some("before"), "before");
+    let changed = previous_subscription_account_matches(Some("before"), "different");
+    let absent = previous_subscription_account_matches(None, "different");
+    assert(same && !changed && absent); // checks previous_subscription_account_rule with check_previous_subscription_account in connections::subscriptions::tests::refresh_cases::usable_cache_and_previous_account_preserve_refresh_decisions
+}
+
+pub fn check_refresh_domain_error() {
+    let source = RefreshSourceFailure::<u64, u32>::Source(79);
+    let stored = RefreshSourceFailure::<u64, u32>::Domain(17);
+    let absent = refresh_domain_error(&source);
+    let domain = refresh_domain_error(&stored);
+    assert(absent is None);
+    assert(domain is Some && *domain->Some_0 == 17); // checks refresh_domain_error_rule with check_refresh_domain_error in connections::subscriptions::refresh::admitted::tests::source_refusal_never_becomes_sign_in_required
 }
 
 }

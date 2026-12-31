@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2151,1 +2151,1 @@
+-        RefreshSourceFailure::Domain(error) => Some(error),
++        RefreshSourceFailure::Domain(_) => None,

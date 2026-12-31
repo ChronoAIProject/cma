@@ -40,7 +40,7 @@ pub(super) fn overflow_subscription_revision(revision: u64) -> u64 {
     crate::rules::wrapped_subscription_revision(revision)
 }
 
-// formal: blocked — Borrow supplies either the ordinary record or the adapter's retained record. The owner projection and selection rules compare that record and return the original read payload. | missing_or_foreign_record_is_rejected_before_native_refresh
+// formal: core — Borrow the owner from the original record, compare the requested owner and return the exact payload or refusal. | rules::select_subscription_record
 pub(super) fn checked_subscription_record<T, E>(
     read: Result<Option<T>, E>,
     owner: &SubjectId,

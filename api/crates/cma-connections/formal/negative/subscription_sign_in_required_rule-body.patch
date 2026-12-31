@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2127,1 +2127,1 @@
+-    matches!(error, SubscriptionError::SignInRequired)
++    matches!(error, SubscriptionError::SignInRequired | SubscriptionError::Expired)

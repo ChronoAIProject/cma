@@ -313,20 +313,22 @@ impl CodexSubscriptions {
         Err(SubscriptionError::Changed)
     }
 
+    // formal: core — Preserve the engine's original tokens or domain error and map elapsed timeout to Unavailable. | rules::subscription_refresh_timeout
     pub async fn tokens(
         &self,
         owner: &SubjectId,
         force: bool,
         previous_account: Option<&str>,
     ) -> Result<SubscriptionTokens, SubscriptionError> {
-        tokio::time::timeout(
+        let observed = tokio::time::timeout(
             REFRESH_BUDGET,
             self.tokens_within(owner, force, previous_account),
         )
-        .await
-        .map_err(|_| SubscriptionError::Unavailable)?
+        .await;
+        crate::rules::subscription_refresh_timeout(observed.ok())
     }
 
+    // formal: no decision — Forward the original owner, force request and prior account to the engine.
     async fn tokens_within(
         &self,
         owner: &SubjectId,
@@ -350,13 +352,14 @@ impl CodexSubscriptions {
         }
     }
 
+    // formal: core — Check the original store payload against the exact requested owner. | rules::subscription_record_owner
     async fn record(&self, owner: &SubjectId) -> Result<SubscriptionRecord, SubscriptionError> {
         checked_subscription_record(self.store.get(owner).await, owner)
     }
 }
 
 // formal: blocked — SystemTime::duration_since exposes the platform clock offset. login_clock_nanos represents that offset as an exact signed instant. | subscription_status_and_cancel_keep_terminal_and_foreign_intents
-fn observed_clock_nanos(time: SystemTime) -> i128 {
+pub(super) fn observed_clock_nanos(time: SystemTime) -> i128 {
     let (before_epoch, offset) = match time.duration_since(SystemTime::UNIX_EPOCH) {
         Ok(offset) => (false, offset),
         Err(error) => (true, error.duration()),

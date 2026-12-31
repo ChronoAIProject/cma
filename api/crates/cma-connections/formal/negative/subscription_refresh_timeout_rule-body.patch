@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2134,1 +2134,1 @@
+-        None => Err(SubscriptionError::Unavailable),
++        None => Err(SubscriptionError::SignInRequired),

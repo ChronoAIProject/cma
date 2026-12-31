@@ -1,0 +1,5 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1174,1 +1174,1 @@
+-    !result <==> error != SubscriptionError::SignInRequired
++    result ==> error == SubscriptionError::SignInRequired
