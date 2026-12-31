@@ -83,8 +83,13 @@ pub(super) fn segmented(agent: &Agent, has_input: bool) -> Vec<(&'static str, Do
     rows
 }
 
+/// The stored row of an Agent whose log has no segments.
 pub(super) fn legacy_row(agent: &Agent) -> Document {
-    doc! {"_id": agent.id.as_str(), "record": record_bson(agent).unwrap()}
+    doc! {
+        "_id": agent.id.as_str(),
+        "document_schema_version": 1_i64,
+        "record": record_bson(agent).unwrap(),
+    }
 }
 
 /// A peer with one Agent without segments. It answers every write with this document.
