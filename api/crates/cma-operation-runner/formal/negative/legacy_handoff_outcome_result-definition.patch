@@ -1,0 +1,7 @@
+--- a/src/legacy_drain_spec.rs
++++ b/src/legacy_drain_spec.rs
+@@ -8,3 +8,3 @@
+     &&& (receipt matches Err(expected) ==> (outcome matches LegacyHandoffOutcome::Failed { phase, error }
+-        && error == expected && crate::receiver::drain_failure_phase_result(receivers_settled, phase)))
++        && error == expected))
+ }

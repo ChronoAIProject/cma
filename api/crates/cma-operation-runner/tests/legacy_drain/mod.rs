@@ -1,4 +1,7 @@
-use cma_operation_runner::legacy_drain::{legacy_drain_confirmation, lifecycle_drain_budget_ns};
+use cma_operation_runner::legacy_drain::{
+    legacy_drain_confirmation, legacy_handoff_outcome, lifecycle_drain_budget_ns,
+    LegacyHandoffOutcome,
+};
 
 #[test]
 fn uses_the_exact_lifecycle_budget() {
@@ -23,4 +26,30 @@ fn receiver_failure_precedes_lease_failure() {
         legacy_drain_confirmation::<(), &str, &str>(&[], &Ok(())),
         Ok(())
     );
+}
+
+#[test]
+fn handoff_result_keeps_exact_failure_and_release_evidence() {
+    assert!(matches!(
+        legacy_handoff_outcome(Ok::<(), u8>(()), false),
+        LegacyHandoffOutcome::AlreadyComplete
+    ));
+    assert!(matches!(
+        legacy_handoff_outcome(Ok::<(), u8>(()), true),
+        LegacyHandoffOutcome::Released
+    ));
+    assert!(matches!(
+        legacy_handoff_outcome(Err(17), true),
+        LegacyHandoffOutcome::Failed {
+            phase: "durable_release",
+            error: 17
+        }
+    ));
+    assert!(matches!(
+        legacy_handoff_outcome(Err(13), false),
+        LegacyHandoffOutcome::Failed {
+            phase: "receiver_revocation",
+            error: 13
+        }
+    ));
 }

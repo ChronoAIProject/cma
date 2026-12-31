@@ -16,7 +16,31 @@ pub struct HandoffFailure {
     error: OwnershipError,
 }
 
-// formal: core — Await revocation and its admitted retry before release, then attribute any failure through drain_failure_phase. | receiver::drain_revocation
+/// The disposition after the original coordinator handoff returns.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LegacyHandoffOutcome<Error> {
+    AlreadyComplete,
+    Released,
+    Failed { phase: &'static str, error: Error },
+}
+
+/// Rule — Report release only after a settled receiver and confirmed handoff. Preserve the exact failure and phase.
+#[cfg_attr(verus_keep_ghost, verus_spec(outcome => ensures legacy_handoff_outcome_result(receipt, receivers_settled, outcome)))]
+pub fn legacy_handoff_outcome<Error>(
+    receipt: Result<(), Error>,
+    receivers_settled: bool,
+) -> LegacyHandoffOutcome<Error> {
+    match receipt {
+        Ok(()) if receivers_settled => LegacyHandoffOutcome::Released,
+        Ok(()) => LegacyHandoffOutcome::AlreadyComplete,
+        Err(error) => LegacyHandoffOutcome::Failed {
+            phase: drain_failure_phase(receivers_settled),
+            error,
+        },
+    }
+}
+
+// formal: core — Report the confirmed release or the exact failure after the coordinator handoff completes. | legacy_drain::legacy_handoff_outcome
 pub async fn handoff<F: Future<Output = Result<(), OwnershipError>>>(
     coordinator: &OwnershipCoordinator,
     authority: &Arc<Authority>,
@@ -24,41 +48,48 @@ pub async fn handoff<F: Future<Output = Result<(), OwnershipError>>>(
     mut revoke: impl FnMut() -> F,
 ) -> Result<(), HandoffFailure> {
     let mut receivers_settled = false;
-    let result = coordinator
+    let receipt = coordinator
         .handoff_during_drain(
             authority,
-            async {
-                // Revoke carries the exact owner token. A retry after an
-                // unconfirmed result revisits only unsettled receivers.
-                match drain_revocation(revoke().await) {
-                    DrainRevocation::Confirmed => {}
-                    DrainRevocation::Retry => revoke().await?,
-                    DrainRevocation::Refused(error) => return Err(error),
-                }
-                receivers_settled = true;
-                Ok(())
-            },
+            settle_receivers(&mut revoke, &mut receivers_settled),
             until,
         )
         .await;
-    if result.is_ok() && receivers_settled {
-        let correlation = authority.receiver_correlation();
-        tracing::info!(parent: None, stage = "durable_release", outcome = "released",
-            agent_sha256 = %correlation.agent_sha256, instance_sha256 = %correlation.instance_sha256,
-            epoch = authority.token.epoch, "Agent Manager drain handoff confirmed");
+    match legacy_handoff_outcome(receipt, receivers_settled) {
+        LegacyHandoffOutcome::AlreadyComplete => Ok(()),
+        LegacyHandoffOutcome::Released => {
+            let correlation = authority.receiver_correlation();
+            tracing::info!(parent: None, stage = "durable_release", outcome = "released",
+                agent_sha256 = %correlation.agent_sha256, instance_sha256 = %correlation.instance_sha256,
+                epoch = authority.token.epoch, "Agent Manager drain handoff confirmed");
+            Ok(())
+        }
+        LegacyHandoffOutcome::Failed { phase, error } => {
+            let failure = HandoffFailure { phase, error };
+            authority.log_receiver_handoff_failure(
+                failure.phase,
+                &failure.error,
+                "Agent Manager drain handoff failed",
+            );
+            Err(failure)
+        }
     }
-    result.map_err(|error| {
-        let failure = HandoffFailure {
-            phase: drain_failure_phase(receivers_settled),
-            error,
-        };
-        authority.log_receiver_handoff_failure(
-            failure.phase,
-            &failure.error,
-            "Agent Manager drain handoff failed",
-        );
-        failure
-    })
+}
+
+// formal: core — Retry the original revocation only when its first result allows it. | receiver::drain_revocation
+async fn settle_receivers<F: Future<Output = Result<(), OwnershipError>>>(
+    revoke: &mut impl FnMut() -> F,
+    receivers_settled: &mut bool,
+) -> Result<(), OwnershipError> {
+    // Revoke carries the exact owner token. A retry after an
+    // unconfirmed result revisits only unsettled receivers.
+    match drain_revocation(revoke().await) {
+        DrainRevocation::Confirmed => {}
+        DrainRevocation::Retry => revoke().await?,
+        DrainRevocation::Refused(error) => return Err(error),
+    }
+    *receivers_settled = true;
+    Ok(())
 }
 
 /// Cap lifecycle shutdown at five seconds and retain every shorter sampled budget.

@@ -1,7 +1,18 @@
-use cma_operation_runner::legacy_drain::{legacy_drain_confirmation, lifecycle_drain_budget_ns};
+use cma_operation_runner::legacy_drain::{legacy_drain_confirmation, legacy_handoff_outcome, lifecycle_drain_budget_ns, LegacyHandoffOutcome};
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_legacy_handoff_outcome(receipt: Result<(), u8>, settled: bool) {
+    let outcome = legacy_handoff_outcome(receipt, settled);
+    assert(outcome is Released <==> receipt is Ok && settled);
+    let release_failed = legacy_handoff_outcome(Err(17u8), true);
+    assert(release_failed matches LegacyHandoffOutcome::Failed { phase, error } && phase@ == "durable_release"@ && error == 17); // checks legacy_handoff_outcome_result with check_legacy_handoff_outcome in legacy_drain::handoff_result_keeps_exact_failure_and_release_evidence
+    let revoke_failed = legacy_handoff_outcome(Err(13u8), false);
+    assert(revoke_failed matches LegacyHandoffOutcome::Failed { phase, error } && phase@ == "receiver_revocation"@ && error == 13);
+    let already_complete = legacy_handoff_outcome(Ok::<(), u8>(()), false);
+    assert(already_complete is AlreadyComplete);
+}
 
 pub fn check_lifecycle_drain_budget(remaining_ns: u128) {
     let budget = lifecycle_drain_budget_ns(remaining_ns);

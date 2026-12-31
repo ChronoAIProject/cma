@@ -1,0 +1,7 @@
+--- a/src/legacy_drain.rs
++++ b/src/legacy_drain.rs
+@@ -36,3 +36,3 @@
+         Err(error) => LegacyHandoffOutcome::Failed {
+-            phase: drain_failure_phase(receivers_settled),
++            phase: drain_failure_phase(!receivers_settled),
+             error,
