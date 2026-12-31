@@ -131,6 +131,7 @@ pub use guild_shares::{
 #[cfg(test)]
 mod history_export_tests;
 pub mod image_manager_retirement;
+pub mod telemetry;
 pub mod openapi;
 #[cfg(test)]
 use crate::rest_composition as composition;

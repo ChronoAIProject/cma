@@ -1,0 +1,7 @@
+--- a/src/browser_diagnostics_rules.rs
++++ b/src/browser_diagnostics_rules.rs
+@@ -19,3 +19,3 @@
+         Ok(_) => BrowserAdmission::Accept,
+-        Err(_) => BrowserAdmission::Limited("1"),
++        Err(_) => BrowserAdmission::Accept,
+     }

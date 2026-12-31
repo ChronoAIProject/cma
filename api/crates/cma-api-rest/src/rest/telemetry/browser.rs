@@ -7,10 +7,17 @@ use axum::{
     Router,
 };
 use governor::{Quota, RateLimiter};
-use layer1_public::rest::BrowserFault;
 use std::{num::NonZeroU32, sync::Arc};
+
+use crate::{
+    browser_diagnostics_rules::{browser_admission, BrowserAdmission},
+    rest::{browser_telemetry_router, BrowserFault},
+};
+
 type Budget = governor::DefaultDirectRateLimiter;
-pub(crate) fn initialize() {
+
+// formal: no decision — Initialize the fixed browser diagnostic counter labels to zero.
+pub fn initialize() {
     for kind in [
         "uncaught_error",
         "unhandled_rejection",
@@ -22,21 +29,27 @@ pub(crate) fn initialize() {
     }
     metrics::counter!("cma_browser_fault_reports_limited_total").absolute(0);
 }
-pub(crate) fn router() -> Router {
+
+// formal: no decision — Attach the fixed quota, counters and middleware to the browser router.
+pub fn router() -> Router {
     let budget = Arc::new(RateLimiter::direct(Quota::per_second(
         NonZeroU32::new(20).unwrap(),
     )));
-    layer1_public::rest::browser_telemetry_router(|fault: BrowserFault| {
+    browser_telemetry_router(|fault: BrowserFault| {
         metrics::counter!("cma_browser_fault_reports_total", "kind" => fault.as_str()).increment(1);
     })
     .layer(middleware::from_fn_with_state(budget, limit))
 }
+
+// formal: core — Observe the rate check once and preserve the limited response before reading the request. | browser_diagnostics_rules::browser_admission
 async fn limit(State(budget): State<Arc<Budget>>, request: Request, next: Next) -> Response {
-    if budget.check().is_err() {
-        metrics::counter!("cma_browser_fault_reports_limited_total").increment(1);
-        return (StatusCode::TOO_MANY_REQUESTS, [("retry-after", "1")]).into_response();
+    match browser_admission(budget.check()) {
+        BrowserAdmission::Accept => next.run(request).await,
+        BrowserAdmission::Limited(retry_after) => {
+            metrics::counter!("cma_browser_fault_reports_limited_total").increment(1);
+            (StatusCode::TOO_MANY_REQUESTS, [("retry-after", retry_after)]).into_response()
+        }
     }
-    next.run(request).await
 }
 #[cfg(test)]
 mod tests {
