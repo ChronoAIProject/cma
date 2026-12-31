@@ -8,6 +8,7 @@
 //! a transaction, and no other write replaces the row, so it survives every
 //! other target update.
 use async_trait::async_trait;
+use cma_pools::mutation_permit_bridge::MutationPermitStore;
 use layer2_core::warm_pool::{PermitAdmission, PoolMutationPermit, PoolOpLease};
 use mongodb::bson::{doc, Bson, Document};
 
@@ -20,37 +21,10 @@ pub(crate) const PERMIT_FIELD: &str = "mutation_permit";
 /// Statuses in which a provider reconcile may be admitted.
 const ADMITTING_STATUSES: [&str; 3] = ["preparing", "active", "draining"];
 
-/// Admission, settlement and reading of the one permit a target may record.
-#[async_trait]
-pub(crate) trait MutationPermitStore: Send + Sync {
-    /// Record `permit` for `lease` only while the target is Preparing, Active
-    /// or Draining, names exactly that lease with `margin_ms` left at
-    /// `now_ms`, carries no greater fence and records no other permit.
-    async fn admit_mutation(
-        &self,
-        pool_id: &str,
-        lease: &PoolOpLease,
-        permit: &PoolMutationPermit,
-        margin_ms: i64,
-        now_ms: i64,
-    ) -> Result<PermitAdmission, WarmPoolV2StoreError>;
-
-    /// Clear exactly `permit_id`; `false` when the target records another or none.
-    async fn settle_mutation(
-        &self,
-        pool_id: &str,
-        permit_id: &str,
-    ) -> Result<bool, WarmPoolV2StoreError>;
-
-    /// The permit the target records, if any.
-    async fn mutation_permit(
-        &self,
-        pool_id: &str,
-    ) -> Result<Option<PoolMutationPermit>, WarmPoolV2StoreError>;
-}
-
 #[async_trait]
 impl MutationPermitStore for MongoWarmPoolV2Store {
+    type Error = WarmPoolV2StoreError;
+
     async fn admit_mutation(
         &self,
         pool_id: &str,

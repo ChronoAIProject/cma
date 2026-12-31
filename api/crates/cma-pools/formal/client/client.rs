@@ -1,3 +1,5 @@
+use cma_pools::mutation_permit_bridge::{permit_admission_args, permit_read_target, permit_settlement_args, MutationRequest};
+use cma_pools::warm_pool::PoolMutationPermit;
 use cma_pools::abort_cleanup::{abort_cleanup_action, AbortCleanupAction};
 use cma_pools::canary_key::{admission_key, is_reserved, operation_id, profile_key};
 use cma_pools::checked::{
@@ -141,6 +143,33 @@ pub fn check_legacy_drain() {
     let active = legacy_pool_can_drain(1, "old", Some((1, "old")));
     let different = legacy_pool_can_drain(1, "old", Some((0, "new")));
     assert(empty && !absent && !inactive && active && different); // checks legacy_drain_rule with check_legacy_drain in legacy_pool_drain_preserves_nonzero_demand_until_a_distinct_selection
+}
+
+pub fn check_permit_admission_fields(lease: &PoolOpLease, permit: &PoolMutationPermit) {
+    let request = MutationRequest {
+        pool_id: "pool-a",
+        lease,
+        permit,
+        margin_ms: 2500,
+        now_ms: 10_000,
+    };
+    let args = permit_admission_args(&request);
+    assert(args.0@ == "pool-a"@ && args.3 == 2500 && args.4 == 10_000); // checks permit_admission_fields with check_permit_admission_fields in provider_mutation_permit_bridge_forwards_exactly_once
+    assert(args.1 == lease && args.2 == permit);
+}
+
+pub fn check_permit_settlement_fields(pool: &str, permit: &str) {
+    let exact = permit_settlement_args("pool-a", "permit-b");
+    assert(exact.0@ == "pool-a"@ && exact.1@ == "permit-b"@); // checks permit_settlement_fields with check_permit_settlement_fields in provider_mutation_permit_bridge_forwards_exactly_once
+    let args = permit_settlement_args(pool, permit);
+    assert(args.0@ == pool@ && args.1@ == permit@);
+}
+
+pub fn check_permit_read_field(pool: &str) {
+    let exact = permit_read_target("pool-c");
+    assert(exact@ == "pool-c"@); // checks permit_read_field with check_permit_read_field in provider_mutation_permit_bridge_forwards_exactly_once
+    let args = permit_read_target(pool);
+    assert(args@ == pool@);
 }
 
 pub fn check_authority_observation(target: &WarmPoolTarget, lease: &PoolOpLease)

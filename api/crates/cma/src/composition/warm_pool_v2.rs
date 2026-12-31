@@ -171,8 +171,7 @@ pub(super) fn attach(
     #[cfg(feature = "qualification-hooks")]
     let target_bytes: Arc<dyn crate::warm_pools_v2::qual_ctl::stale::TargetBytes> =
         mongo_v2.clone();
-    let permits: Arc<dyn crate::store::warm_pools_v2::mutation_permits::MutationPermitStore> =
-        mongo_v2.clone();
+    let permits = mongo_v2.clone();
     let v2_store: Arc<dyn WarmPoolV2Store> = mongo_v2.clone();
     let l3_control: Arc<dyn NativePoolControlV2> = pools.clone();
     let planner: Arc<dyn PoolPlanner> = pools;

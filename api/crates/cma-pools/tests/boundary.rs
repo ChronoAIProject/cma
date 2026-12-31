@@ -26,6 +26,100 @@ mod released_runtime;
 mod warm_pool;
 
 #[test]
+fn provider_mutation_permit_bridge_forwards_exactly_once() {
+    use async_trait::async_trait;
+    use cma_pools::mutation_permit_bridge::{
+        admit_permit, recorded_permit, settle_permit, MutationPermitStore, MutationRequest,
+    };
+    use cma_pools::warm_pool::{PermitAdmission, PoolMutationPermit, PoolOpLease};
+    use std::future::Future;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::task::{Context, Poll, Waker};
+
+    struct Store {
+        calls: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl MutationPermitStore for Store {
+        type Error = &'static str;
+
+        async fn admit_mutation(
+            &self,
+            pool_id: &str,
+            lease: &PoolOpLease,
+            permit: &PoolMutationPermit,
+            margin_ms: i64,
+            now_ms: i64,
+        ) -> Result<PermitAdmission, Self::Error> {
+            assert_eq!(self.calls.fetch_add(1, Ordering::Relaxed), 0);
+            assert_eq!(pool_id, "pool-a");
+            assert_eq!((margin_ms, now_ms), (2500, 10_000));
+            assert_eq!(lease.op_id, "op-a");
+            assert_eq!(permit.permit_id, "permit-b");
+            Ok(PermitAdmission::Pending(permit.clone()))
+        }
+
+        async fn settle_mutation(
+            &self,
+            pool_id: &str,
+            permit_id: &str,
+        ) -> Result<bool, Self::Error> {
+            assert_eq!(self.calls.fetch_add(1, Ordering::Relaxed), 1);
+            assert_eq!((pool_id, permit_id), ("pool-a", "permit-b"));
+            Ok(false)
+        }
+
+        async fn mutation_permit(
+            &self,
+            pool_id: &str,
+        ) -> Result<Option<PoolMutationPermit>, Self::Error> {
+            assert_eq!(self.calls.fetch_add(1, Ordering::Relaxed), 2);
+            assert_eq!(pool_id, "pool-c");
+            Err("read failed")
+        }
+    }
+
+    let store = Store {
+        calls: AtomicUsize::new(0),
+    };
+    let lease = PoolOpLease::successor(
+        None,
+        "op-a".into(),
+        PoolOpKind::ResizePool,
+        "member".into(),
+        10_000,
+    )
+    .unwrap();
+    let permit = PoolMutationPermit {
+        permit_id: "permit-b".into(),
+        op_id: "op-a".into(),
+        op_fence: 1,
+        owner_member: "member".into(),
+        admitted_at_ms: 10_000,
+        target_replicas: 3,
+    };
+    let request = MutationRequest {
+        pool_id: "pool-a",
+        lease: &lease,
+        permit: &permit,
+        margin_ms: 2500,
+        now_ms: 10_000,
+    };
+    let cx = &mut Context::from_waker(Waker::noop());
+    let admitted = std::pin::pin!(admit_permit(&store, &request));
+    assert_eq!(
+        admitted.poll(cx),
+        Poll::Ready(Ok(PermitAdmission::Pending(permit.clone())))
+    );
+    let settled = std::pin::pin!(settle_permit(&store, "pool-a", "permit-b"));
+    assert_eq!(settled.poll(cx), Poll::Ready(Ok(false)));
+    let recorded = std::pin::pin!(recorded_permit(&store, "pool-c"));
+    assert_eq!(recorded.poll(cx), Poll::Ready(Err("read failed")));
+    assert_eq!(store.calls.load(Ordering::Relaxed), 3);
+}
+
+#[test]
 fn provider_authority_keeps_receipt_and_refusal_order() {
     use cma_pools::custody::Refusal;
     use cma_pools::provider_authority::Authority;

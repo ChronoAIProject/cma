@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+async-trait.workspace = true
 cma-sandbox-domain.workspace = true
 cma-types.workspace = true
 serde.workspace = true
@@ -473,6 +474,24 @@ items = [
     "custody::decide",
     "custody::has_provider_margin",
     "custody::remaining_ms",
+    "mutation_permit_bridge",
+    "mutation_permit_bridge::MutationRequest",
+    "mutation_permit_bridge::MutationRequest::pool_id",
+    "mutation_permit_bridge::MutationRequest::lease",
+    "mutation_permit_bridge::MutationRequest::permit",
+    "mutation_permit_bridge::MutationRequest::margin_ms",
+    "mutation_permit_bridge::MutationRequest::now_ms",
+    "mutation_permit_bridge::MutationPermitStore",
+    "mutation_permit_bridge::MutationPermitStore::Error",
+    "mutation_permit_bridge::MutationPermitStore::admit_mutation",
+    "mutation_permit_bridge::MutationPermitStore::settle_mutation",
+    "mutation_permit_bridge::MutationPermitStore::mutation_permit",
+    "mutation_permit_bridge::admit_permit",
+    "mutation_permit_bridge::settle_permit",
+    "mutation_permit_bridge::recorded_permit",
+    "mutation_permit_bridge::permit_admission_args",
+    "mutation_permit_bridge::permit_settlement_args",
+    "mutation_permit_bridge::permit_read_target",
     "provider_authority",
     "provider_authority::Authority",
     "provider_authority::Authority::BEFORE_PROVIDER",
