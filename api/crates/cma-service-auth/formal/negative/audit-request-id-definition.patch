@@ -1,0 +1,7 @@
+--- a/src/request_audit_spec.rs
++++ b/src/request_audit_spec.rs
+@@ -6,3 +6,3 @@
+         | Event::Bind { request_id, .. }
+-        | Event::Finish { request_id, .. } => result@ == request_id@,
++        | Event::Finish { request_id, .. } => result@ == request_id@ || result == "",
+     }

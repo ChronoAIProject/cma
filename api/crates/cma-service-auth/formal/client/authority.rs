@@ -5,6 +5,7 @@ use cma_service_auth::{
     allows_permission, nonzero_service_id_digit, permission_result, service_id_byte,
     service_id_spelling, valid_service_id, Service,
 };
+use cma_service_auth::request_audit::Event;
 use vstd::prelude::*;
 
 verus! {
@@ -17,6 +18,23 @@ pub fn check_service_slug() {
 pub fn check_service_permission_prefix() {
     let prefix = Service::EventGateway.permission_prefix();
     assert(prefix == "cma-eg"); // checks service_permission_prefix_rule as service-permission-prefix with authority::check_service_permission_prefix in authority::gateway_resource_and_permission_labels_are_distinct
+}
+
+pub fn check_audit_request_id(event: &Event) {
+    let observed = event.request_id();
+    let ghost expected = match event {
+        Event::Reserve { request_id, .. } => request_id@,
+        Event::Bind { request_id, .. } => request_id@,
+        Event::Finish { request_id, .. } => request_id@,
+    };
+    assert(observed@ == expected); // checks audit_request_id_rule as audit-request-id with authority::check_audit_request_id in request_audit::audit_event_public_values_round_trip_with_exact_wire_fields
+}
+
+pub fn audit_request_id_keeps_literal_bytes() {
+    let event = Event::Finish { request_id: " Finish-C ".to_owned(), status: 65535 };
+    let observed = event.request_id();
+    proof { reveal_strlit(" Finish-C "); }
+    assert(observed@ == " Finish-C "@);
 }
 
 pub fn check_authority_mode(value: Option<&str>) {

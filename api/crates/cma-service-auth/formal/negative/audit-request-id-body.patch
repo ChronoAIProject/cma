@@ -1,0 +1,10 @@
+--- a/src/request_audit.rs
++++ b/src/request_audit.rs
+@@ -43,3 +43,6 @@
+             | Self::Bind { request_id, .. }
+-            | Self::Finish { request_id, .. } => request_id,
++            | Self::Finish { request_id, .. } => {
++                let _ = request_id;
++                ""
++            },
+         }
