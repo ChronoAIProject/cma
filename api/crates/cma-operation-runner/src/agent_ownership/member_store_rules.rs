@@ -207,3 +207,19 @@ pub fn live_remaining_ms(remaining_ms: i64) -> Option<u64> {
         None
     }
 }
+
+/// Rule — An owner's lease lasts no longer than the lease of its member.
+#[cfg_attr(verus_keep_ghost, verus_spec(left => ensures owned_lease_result(member_ms, owner_ms, left)))]
+pub fn owned_lease_ms(member_ms: u64, owner_ms: u64) -> u64 {
+    if member_ms < owner_ms {
+        member_ms
+    } else {
+        owner_ms
+    }
+}
+
+/// Rule — A heartbeat write keeps its own cutoff only if that is not later than the cutoff of the whole call.
+#[cfg_attr(verus_keep_ghost, verus_spec(first => ensures write_first_result(write_ns, call_ns, first)))]
+pub fn write_ends_first(write_ns: i128, call_ns: i128) -> bool {
+    write_ns <= call_ns
+}

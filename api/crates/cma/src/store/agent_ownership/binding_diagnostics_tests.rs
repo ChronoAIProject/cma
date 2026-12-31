@@ -71,7 +71,7 @@ async fn bounded_membership_is_read_only_and_excludes_expired_without_ttl_cleanu
                 .try_collect()
                 .await
                 .unwrap();
-            let page = store.binding_diagnostic_members().await.unwrap();
+            let page = store.observed_members(MAX_REPORTERS).await.unwrap();
             assert_eq!(page.members.len(), MAX_REPORTERS);
             assert!(page.truncated);
             assert!(!page
@@ -79,15 +79,15 @@ async fn bounded_membership_is_read_only_and_excludes_expired_without_ttl_cleanu
                 .iter()
                 .any(|member| member.instance_id == "expired"));
             store
-                .check_binding_diagnostic_members("member-0", "member-1")
+                .require_live_members("member-0", "member-1")
                 .await
                 .unwrap();
             assert!(store
-                .check_binding_diagnostic_members("member-0", "expired")
+                .require_live_members("member-0", "expired")
                 .await
                 .is_err());
             assert!(store
-                .check_binding_diagnostic_members("missing", "member-1")
+                .require_live_members("missing", "member-1")
                 .await
                 .is_err());
             let after: Vec<Document> = store
@@ -106,7 +106,7 @@ async fn bounded_membership_is_read_only_and_excludes_expired_without_ttl_cleanu
                 .await
                 .unwrap();
             assert!(store
-                .check_binding_diagnostic_members("member-0", "member-1")
+                .require_live_members("member-0", "member-1")
                 .await
                 .is_err());
             store
@@ -118,11 +118,11 @@ async fn bounded_membership_is_read_only_and_excludes_expired_without_ttl_cleanu
                 .await
                 .unwrap();
             assert!(store
-                .check_binding_diagnostic_members("member-0", "member-1")
+                .require_live_members("member-0", "member-1")
                 .await
                 .is_err());
             assert!(store
-                .check_binding_diagnostic_members("member-1", "member-0")
+                .require_live_members("member-1", "member-0")
                 .await
                 .is_err());
         })
@@ -142,19 +142,19 @@ async fn projected_current_owners_refuse_unknown_schema_and_large_fields_without
     ]).await.unwrap();
     let ids: Vec<_> = ["one","two","three","deleted"].into_iter().map(|id| SandboxId(id.into())).collect();
     let before: Vec<Document> = sandboxes.find(doc! {}).sort(doc! {"_id":1}).await.unwrap().try_collect().await.unwrap();
-    let owners = current_owners(&sandboxes, &ids).await.unwrap();
+    let owners = observed_owners(&sandboxes, &ids, MAX_HOLDS, require).await.unwrap();
     assert_eq!(owners.len(), 3);
     assert_eq!(owners.get(&SandboxId("two".into())), Some(&SubjectId("owner-b".into())));
     assert!(!owners.contains_key(&SandboxId("deleted".into())));
     let after: Vec<Document> = sandboxes.find(doc! {}).sort(doc! {"_id":1}).await.unwrap().try_collect().await.unwrap();
     assert_eq!(before, after);
     sandboxes.update_one(doc! {"_id":"two"},doc! {"$set":{"document_schema_version":99_i64}}).await.unwrap();
-    assert!(current_owners(&sandboxes, &ids).await.is_err());
+    assert!(observed_owners(&sandboxes, &ids, MAX_HOLDS, require).await.is_err());
     sandboxes.update_one(doc! {"_id":"two"},doc! {"$set":{"document_schema_version":3_i64,"owner":"界".repeat(10_000)}}).await.unwrap();
-    assert!(current_owners(&sandboxes, &ids).await.is_err());
+    assert!(observed_owners(&sandboxes, &ids, MAX_HOLDS, require).await.is_err());
     sandboxes.update_one(doc! {"_id":"two"},doc! {"$set":{"owner":["owner-b"]}}).await.unwrap();
-    assert!(current_owners(&sandboxes, &ids).await.is_err());
+    assert!(observed_owners(&sandboxes, &ids, MAX_HOLDS, require).await.is_err());
     let excess = vec![SandboxId("one".into()); MAX_REPORTERS * MAX_HOLDS_PER_REPORTER + 1];
-    assert!(current_owners(&sandboxes, &excess).await.is_err());
+    assert!(observed_owners(&sandboxes, &excess, MAX_HOLDS, require).await.is_err());
     })).await;
 }

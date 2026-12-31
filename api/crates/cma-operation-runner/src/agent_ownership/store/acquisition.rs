@@ -193,6 +193,16 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
         }
     }
 
+    // formal: core — Renew one exact owner and report a missing permit as an unavailable store. | MongoDB driver and tokio clock | The renewal returns nothing only without a permit. | agent_ownership::store_renewal_rules::renewal_failure
+    pub(super) async fn renew_admitted_owner(
+        &self,
+        token: &OwnershipToken,
+    ) -> Result<OwnershipLease, OwnershipError> {
+        self.renew_owner_until(token, None)
+            .await?
+            .ok_or_else(|| unavailable("renewal admission deadline exceeded"))
+    }
+
     // formal: core — Renew one exact owner until the caller's cutoff and record how it ended. | MongoDB driver and tokio clock | The timeout bounds the wait itself. | agent_ownership::store_renewal_rules::renewal_failure
     pub(super) async fn renew_owner_until(
         &self,

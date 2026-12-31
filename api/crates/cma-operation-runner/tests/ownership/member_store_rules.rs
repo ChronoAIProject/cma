@@ -2,9 +2,9 @@ use cma_operation_runner::agent_ownership::{
     heartbeat_diagnostics::MONGO_MAX_TIME_MS_EXPIRED,
     member_store_rules::{
         heartbeat_budget_ms, heartbeat_has_ended, heartbeat_match, heartbeat_read_ns,
-        live_remaining_ms, member_change, member_expiry, member_serves, readback_expiry,
-        renewal_proof, unreadable_member, HeartbeatMatch, HeartbeatValue, MemberChange,
-        MemberExpiry, RenewalProof, UnreadableMember,
+        live_remaining_ms, member_change, member_expiry, member_serves, owned_lease_ms,
+        readback_expiry, renewal_proof, unreadable_member, write_ends_first, HeartbeatMatch,
+        HeartbeatValue, MemberChange, MemberExpiry, RenewalProof, UnreadableMember,
     },
     HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION,
 };
@@ -130,4 +130,21 @@ fn a_live_lease_has_time_left() {
     assert_eq!(live_remaining_ms(1), Some(1));
     assert_eq!(live_remaining_ms(0), None);
     assert_eq!(live_remaining_ms(i64::MIN), None);
+}
+
+#[test]
+fn an_owner_never_outlives_its_member() {
+    assert_eq!(owned_lease_ms(3, 7), 3);
+    assert_eq!(owned_lease_ms(7, 3), 3);
+    assert_eq!(owned_lease_ms(7, 7), 7);
+}
+
+#[test]
+fn a_heartbeat_write_ends_with_its_call() {
+    assert!(write_ends_first(3, 7));
+    assert!(write_ends_first(7, 7));
+    assert!(!write_ends_first(8, 7));
+    // Both cutoffs have passed. The earlier one still counts.
+    assert!(write_ends_first(-3, -1));
+    assert!(!write_ends_first(-1, -3));
 }

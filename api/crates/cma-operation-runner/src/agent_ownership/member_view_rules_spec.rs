@@ -1,0 +1,19 @@
+verus! {
+
+pub open spec fn observed_name_result(length: usize, max: usize, has_control: bool, valid: bool) -> bool {
+    valid <==> 0 < length <= max && !has_control
+}
+
+pub open spec fn full_page_result(taken: usize, limit: usize, full: bool) -> bool {
+    full <==> taken >= limit
+}
+
+pub open spec fn live_pair_result(found: usize, readable: usize, named: usize, live: bool) -> bool {
+    live <==> found == named && readable == named
+}
+
+pub open spec fn owner_row_result(requested: bool, repeated: bool, counts: bool) -> bool {
+    counts <==> requested && !repeated
+}
+
+} // verus!

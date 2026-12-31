@@ -1,8 +1,8 @@
 use cma_operation_runner::agent_ownership::{
     member_store_rules::{
         heartbeat_budget_ms, heartbeat_has_ended, heartbeat_match, heartbeat_read_ns,
-        live_remaining_ms, member_change, member_expiry, member_serves, readback_expiry, renewal_proof,
-        unreadable_member, HeartbeatMatch, HeartbeatValue, MemberExpiry, RenewalProof,
+        live_remaining_ms, member_change, member_expiry, member_serves, owned_lease_ms, readback_expiry, renewal_proof,
+        unreadable_member, write_ends_first, HeartbeatMatch, HeartbeatValue, MemberExpiry, RenewalProof,
         UnreadableMember,
     },
 };
@@ -81,6 +81,16 @@ pub fn check_member_rows() {
     let left = live_remaining_ms(1);
     let ended = live_remaining_ms(0);
     assert(left == Some(1u64) && ended is None); // checks live_remaining_result with check_member_rows in member_store_rules::a_live_lease_has_time_left
+}
+
+pub fn check_store_leases() {
+    let member = owned_lease_ms(3, 7);
+    let owner = owned_lease_ms(7, 3);
+    assert(member == 3 && owner == 3); // checks owned_lease_result with check_store_leases in member_store_rules::an_owner_never_outlives_its_member
+    let write = write_ends_first(3, 7);
+    let same = write_ends_first(7, 7);
+    let call = write_ends_first(8, 7);
+    assert(write && same && !call); // checks write_first_result with check_store_leases in member_store_rules::a_heartbeat_write_ends_with_its_call
 }
 
 }

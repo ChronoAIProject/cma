@@ -1,6 +1,6 @@
-use cma_operation_runner::agent_ownership::membership_lifecycle::lifecycle_renewal_sets;
 use super::*;
 use crate::agent_manager::shard_router::preferred_member;
+use cma_operation_runner::agent_ownership::membership_lifecycle::lifecycle_renewal_sets;
 use layer2_core::agent_ownership::{ParentPlacement as _, RenewalBatch};
 use mongodb::options::ClientOptions;
 
@@ -9,7 +9,8 @@ const INSTANCE: &str = "batch-member";
 fn lifecycle_collection_name(resource: LifecycleResource) -> &'static str {
     cma_operation_runner::agent_ownership::membership_lifecycle::lifecycle_collection(
         resource,
-        <crate::store::transaction_terminal::GuardedSession as store::OwnershipSession>::TABLES)
+        <crate::store::transaction_terminal::GuardedSession as store::OwnershipSession>::TABLES,
+    )
 }
 
 async fn seed_agent(store: &MongoAgentOwnership, id: &AgentId, parent: &SandboxId) {
@@ -650,11 +651,10 @@ async fn captured_effects_share_one_member_fence_and_match_every_exact_owner() {
     commands.lock().unwrap().clear();
     let mut reversed = tokens.to_vec();
     reversed.reverse();
-    assert!(
-        super::super::effects::fence_captured_tokens(&store, reversed, &mut session)
-            .await
-            .is_ok()
-    );
+    assert!(store
+        .fence_captured_tokens(reversed, &mut session)
+        .await
+        .is_ok());
     let trace = std::mem::take(&mut *commands.lock().unwrap());
     assert_eq!(
         trace,
@@ -675,7 +675,7 @@ async fn captured_effects_share_one_member_fence_and_match_every_exact_owner() {
 #[tokio::test]
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn partial_capture_and_later_drain_rollback_the_entire_effect() {
-    use super::super::effects::{fence_captured_tokens, CapturedFenceError};
+    use super::super::CapturedFenceError;
     let store = fixture().await;
     let tokens = owners(&store).await;
     let mut session = store.client.start_session().await.unwrap();
@@ -690,7 +690,7 @@ async fn partial_capture_and_later_drain_rollback_the_entire_effect() {
         }
         let before = snapshots(&store, &tokens).await;
         start_transaction(&mut session).await.unwrap();
-        let result = fence_captured_tokens(&store, captured, &mut session).await;
+        let result = store.fence_captured_tokens(captured, &mut session).await;
         assert!(
             matches!(
                 result,

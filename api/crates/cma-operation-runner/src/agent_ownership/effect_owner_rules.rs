@@ -1,0 +1,114 @@
+//! Decide which captured owner covers an effect, which member permit it needs and which work a member may take.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("effect_owner_rules_spec.rs");
+
+/// What the authority of the running task says about one Agent.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AuthorityState {
+    Uncaptured,
+    Revoked,
+    Current,
+}
+
+/// Whether this process may take a discovered Agent, or why it leaves it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiscoveredWork {
+    Take,
+    ForeignOwner,
+    ActiveClaim,
+    AssignedElsewhere,
+}
+
+/// Rule — A captured owner covers an effect only if it owns exactly that Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(covers => ensures owner_covers_result(owned, agent, covers)))]
+pub fn owner_covers(owned: Option<&str>, agent: &str) -> bool {
+    match owned {
+        Some(owned) => owned == agent,
+        None => false,
+    }
+}
+
+/// Rule — The authority of another Agent says nothing about this one. An own authority counts only while it is not revoked.
+#[cfg_attr(verus_keep_ghost, verus_spec(state => ensures authority_state_result(owned, agent, current, state)))]
+pub fn authority_state(owned: Option<&str>, agent: &str, current: bool) -> AuthorityState {
+    match owned {
+        Some(owned) if owned == agent => {
+            if current {
+                AuthorityState::Current
+            } else {
+                AuthorityState::Revoked
+            }
+        }
+        _ => AuthorityState::Uncaptured,
+    }
+}
+
+/// Rule — An effect opens its session under a member permit only if admission is enabled, the owner's member has a name and that member is not this process's own.
+#[cfg_attr(verus_keep_ghost, verus_spec(needed => ensures effect_permit_result(member, admitted, needed)))]
+pub fn effect_needs_permit(member: &str, admitted: Option<&str>) -> bool {
+    match admitted {
+        Some(own) => !member.is_empty() && own != member,
+        None => false,
+    }
+}
+
+/// Rule — A captured owner is fenced only after its member's permit is held, unless admission is off or the member has no name.
+#[cfg_attr(verus_keep_ghost, verus_spec(missing => ensures missing_permit_result(member, admitted, held, missing)))]
+pub fn permit_is_missing(member: &str, admitted: Option<&str>, held: bool) -> bool {
+    match admitted {
+        Some(_) => !member.is_empty() && !held,
+        None => false,
+    }
+}
+
+/// Rule — A stored work claim belongs to the current owner only if it carries exactly the owner's epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(same => ensures work_epoch_result(stored, epoch, same)))]
+pub fn claim_has_epoch(stored: Option<i64>, epoch: u64) -> bool {
+    match stored {
+        Some(stored) => stored >= 0 && stored as u64 == epoch,
+        None => false,
+    }
+}
+
+/// Rule — Work of a live owner belongs to that owner. This process leaves its own work alone only while a claim of the same epoch runs.
+#[cfg_attr(verus_keep_ghost, verus_spec(work => ensures owned_work_result(owner, instance, same_epoch, claim_runs, work)))]
+pub fn owned_work(
+    owner: &str,
+    instance: &str,
+    same_epoch: bool,
+    claim_runs: bool,
+) -> DiscoveredWork {
+    if owner != instance {
+        DiscoveredWork::ForeignOwner
+    } else if same_epoch && claim_runs {
+        DiscoveredWork::ActiveClaim
+    } else {
+        DiscoveredWork::Take
+    }
+}
+
+/// Rule — Work without a live owner goes to the member that placement prefers, if it can claim a slot. A full member may still take back an Agent that it owned last, because that needs no new slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(work => ensures unowned_work_result(preferred, instance, can_claim, owned_last, is_full, work)))]
+pub fn unowned_work(
+    preferred: Option<&str>,
+    instance: &str,
+    can_claim: bool,
+    owned_last: bool,
+    is_full: bool,
+) -> DiscoveredWork {
+    match preferred {
+        Some(preferred) if preferred == instance => {
+            if can_claim || (owned_last && is_full) {
+                DiscoveredWork::Take
+            } else {
+                DiscoveredWork::AssignedElsewhere
+            }
+        }
+        _ => DiscoveredWork::AssignedElsewhere,
+    }
+}

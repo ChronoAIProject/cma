@@ -8,9 +8,9 @@ use crate::agent_ownership::{
     member_session_rules::member_update_retries,
     member_store_rules::{
         heartbeat_budget_ms, heartbeat_has_ended, heartbeat_match, heartbeat_read_ns,
-        live_remaining_ms, member_expiry, member_serves, readback_expiry, renewal_proof,
-        unreadable_member, HeartbeatMatch, HeartbeatValue, MemberExpiry, RenewalProof,
-        UnreadableMember,
+        live_remaining_ms, member_expiry, member_serves, owned_lease_ms, readback_expiry,
+        renewal_proof, unreadable_member, write_ends_first, HeartbeatMatch, HeartbeatValue,
+        MemberExpiry, RenewalProof, UnreadableMember,
     },
     member_turns::waiter_is_live,
     membership_lifecycle::prior_incarnation_write,
@@ -434,6 +434,51 @@ impl<S: OwnershipSession> MongoAgentOwnership<S> {
             }
             attempt += 1;
         }
+    }
+
+    // formal: core — End the write with the call at the latest, and use the heartbeat client if one is configured. | tokio clock | One clock sample compares both cutoffs. | agent_ownership::member_store_rules::write_ends_first
+    pub(super) async fn heartbeat_on_its_client(
+        &self,
+        instance_id: &str,
+        write_until: Instant,
+        read_until: Instant,
+    ) -> Result<(Instant, Membership), HeartbeatError> {
+        let now = Instant::now();
+        let write_first = write_ends_first(
+            remaining_ns(write_until, now),
+            remaining_ns(read_until, now),
+        );
+        let write_until = if write_first { write_until } else { read_until };
+        match &self.heartbeat_client {
+            Some(client) => {
+                let store = self.with_client(client);
+                store
+                    .bounded_heartbeat(instance_id, write_until, read_until)
+                    .await
+            }
+            None => {
+                self.bounded_heartbeat(instance_id, write_until, read_until)
+                    .await
+            }
+        }
+    }
+
+    // formal: core — Read the remaining lease of the live member and of its exact owner and return the shorter one. | MongoDB driver | The server subtracts its own clock. | agent_ownership::member_store_rules::owned_lease_ms
+    pub(super) async fn owner_lease_remaining_ms(
+        &self,
+        token: &OwnershipToken,
+    ) -> Result<u64, OwnershipError> {
+        let member = stored_remaining_ms(
+            &self.members,
+            doc! {
+                "_id": &token.instance_id, "draining": false,
+                "protocol": i64::from(PROTOCOL_VERSION),
+                "$expr": {"$gt": ["$expires_at", "$$NOW"]},
+            },
+        )
+        .await?;
+        let owner = stored_remaining_ms(&self.owners, token_filter(token)?).await?;
+        Ok(owned_lease_ms(member, owner))
     }
 
     // formal: core — Return the sample only while the read deadline is still ahead. | MongoDB driver and tokio clock | The timeout bounds the wait itself. | agent_ownership::member_turns::waiter_is_live

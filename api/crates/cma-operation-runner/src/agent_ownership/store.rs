@@ -29,8 +29,10 @@ use std::{marker::PhantomData, sync::Arc, time::Duration};
 use tokio::time::{error::Elapsed, Instant};
 
 mod acquisition;
+pub mod effects;
 mod fence;
 mod lifecycle_renewal;
+pub mod member_view;
 mod membership;
 mod port;
 mod renewal_batch;
@@ -256,21 +258,14 @@ impl<S: OwnershipSession> OwnershipStore for MongoAgentOwnership<S> {
             .await
     }
 
-    // formal: blocked — Await bounded_heartbeat on the heartbeat client, or on the store's own client, in the boxed future of the store trait. | store_forwards::an_unreachable_database_is_never_an_answer
+    // formal: blocked — Await heartbeat_on_its_client in the boxed future of the store trait. | store_forwards::an_unreachable_database_is_never_an_answer
     async fn heartbeat_with_readback(
         &self,
         instance_id: &str,
         write_until: Instant,
         read_until: Instant,
     ) -> Result<(Instant, Membership), HeartbeatError> {
-        let store = self
-            .heartbeat_client
-            .as_ref()
-            .map(|client| self.with_client(client));
-        store
-            .as_ref()
-            .unwrap_or(self)
-            .bounded_heartbeat(instance_id, write_until.min(read_until), read_until)
+        self.heartbeat_on_its_client(instance_id, write_until, read_until)
             .await
     }
 
@@ -358,11 +353,9 @@ impl<S: OwnershipSession> OwnershipStore for MongoAgentOwnership<S> {
             .await
     }
 
-    // formal: blocked — Await renew_for_custody and refuse a renewal without a permit in the boxed future of the store trait. | store_forwards::an_unreachable_database_is_never_an_answer
+    // formal: blocked — Await renew_admitted_owner in the boxed future of the store trait. | store_forwards::an_unreachable_database_is_never_an_answer
     async fn renew(&self, token: &OwnershipToken) -> Result<OwnershipLease, OwnershipError> {
-        self.renew_for_custody(token)
-            .await?
-            .ok_or_else(|| unavailable("renewal admission deadline exceeded"))
+        self.renew_admitted_owner(token).await
     }
 
     // formal: blocked — Await renew_owner_until in the boxed future of the store trait. | store_forwards::an_unreachable_database_is_never_an_answer
@@ -436,19 +429,9 @@ impl<S: OwnershipSession> OwnershipStore for MongoAgentOwnership<S> {
         self.check_owner(token).await
     }
 
-    // formal: blocked — Await both remaining times and return the shorter one in the boxed future of the store trait. | store_forwards::an_unreachable_database_is_never_an_answer
+    // formal: blocked — Await owner_lease_remaining_ms in the boxed future of the store trait. | store_forwards::an_unreachable_database_is_never_an_answer
     async fn live_lease_remaining_ms(&self, token: &OwnershipToken) -> Result<u64, OwnershipError> {
-        let member = membership::stored_remaining_ms(
-            &self.members,
-            doc! {
-                "_id": &token.instance_id, "draining": false,
-                "protocol": i64::from(PROTOCOL_VERSION),
-                "$expr": {"$gt": ["$expires_at", "$$NOW"]},
-            },
-        )
-        .await?;
-        let owner = membership::stored_remaining_ms(&self.owners, token_filter(token)?).await?;
-        Ok(member.min(owner))
+        self.owner_lease_remaining_ms(token).await
     }
 
     // formal: blocked — Await record_failure in the boxed future of the store trait. | store_forwards::an_unreachable_database_is_never_an_answer

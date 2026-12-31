@@ -72,4 +72,14 @@ pub open spec fn live_remaining_result(remaining_ms: i64, left: Option<u64>) -> 
     &&& (left matches Some(left) ==> left == remaining_ms)
 }
 
+pub open spec fn owned_lease_result(member_ms: u64, owner_ms: u64, left: u64) -> bool {
+    &&& left <= member_ms
+    &&& left <= owner_ms
+    &&& (left == member_ms || left == owner_ms)
+}
+
+pub open spec fn write_first_result(write_ns: i128, call_ns: i128, first: bool) -> bool {
+    first <==> write_ns <= call_ns
+}
+
 }
