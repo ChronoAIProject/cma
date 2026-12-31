@@ -77,6 +77,38 @@ async fn browser_observation_is_disabled_by_default_and_fences_the_runtime_boot(
 }
 
 #[tokio::test]
+async fn browser_identity_is_checked_before_runtime_credential_admission() {
+    let fixture = FilesystemFixture(std::env::temp_dir().join(format!(
+        "cma-browser-admission-{}",
+        uuid::Uuid::new_v4().simple()
+    )));
+    let config = RuntimeConfig::for_test(fixture.0.clone());
+    let sandbox = config.sandbox_id.clone();
+    let generation = config.generation;
+    let supervisor = Supervisor::new(config, SupervisorBoundary::default()).unwrap();
+    let router = crate::link::router(Arc::clone(&supervisor));
+
+    let request = json!({"t":"browser", "sandbox_id":sandbox, "runtime_generation":generation,
+        "boot_id":supervisor.boot_id, "agent_id":"agent-a", "operation":"status"});
+    for (field, value) in [
+        ("sandbox_id", json!("sandbox-other")),
+        ("runtime_generation", json!(generation + 1)),
+        ("boot_id", json!("0".repeat(32))),
+        ("agent_id", json!(".hidden")),
+    ] {
+        let mut other = request.clone();
+        other[field] = value;
+        let refused = exchange(&router, other).await;
+        assert_eq!(refused["code"], "browser_identity", "{field}");
+        assert_eq!(refused["detail"], "Browser request names a different runtime");
+    }
+    assert_eq!(
+        exchange(&router, request).await["code"],
+        "credential_not_installed"
+    );
+}
+
+#[tokio::test]
 async fn browser_observation_discards_a_mediator_with_closed_transport() {
     use std::os::unix::fs::PermissionsExt;
 

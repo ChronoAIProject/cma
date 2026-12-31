@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -37,3 +37,3 @@
+         BrowserLaunch::AgentAbsent
+-    } else if active_browsers != 0 {
++    } else if active_browsers > 1 {
+         BrowserLaunch::Capacity

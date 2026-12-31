@@ -1,0 +1,6 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -21,3 +21,2 @@
+ pub open spec fn browser_eviction_rule(transport_closed: bool, disable: bool, completed: bool, remove: bool) -> bool {
+-    &&& (remove ==> transport_closed || (disable && completed))
+     &&& (transport_closed ==> remove)

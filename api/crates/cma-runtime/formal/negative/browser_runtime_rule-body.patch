@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -21,3 +21,3 @@
+         && generation == runtime_generation
+-        && exact_bytes(boot, runtime_boot)
++        && exact_bytes(boot, boot)
+ }

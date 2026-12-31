@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -47,3 +47,3 @@
+ pub fn browser_evict(transport_closed: bool, disable: bool, completed: bool) -> bool {
+-    transport_closed || (disable && completed)
++    transport_closed && disable && completed
+ }

@@ -1,0 +1,6 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -27,3 +27,2 @@
+ pub open spec fn browser_start_rule(enable: bool, has_instance: bool, start: bool) -> bool {
+-    &&& (start ==> enable && !has_instance)
+     &&& (enable && !has_instance ==> start)

@@ -1,0 +1,6 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -15,3 +15,2 @@
+ pub open spec fn browser_launch_rule(agent_present: bool, active_browsers: usize, action: BrowserLaunch) -> bool {
+-    &&& (!agent_present ==> action is AgentAbsent)
+     &&& (agent_present && active_browsers > 0 ==> action is Capacity)

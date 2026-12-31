@@ -1912,3 +1912,6 @@ mod fs_durability_rules;
 
 #[path = "boundary/control_credentials.rs"]
 mod control_credentials;
+
+#[path = "boundary/browser_policy.rs"]
+mod browser_policy;

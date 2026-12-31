@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -53,3 +53,3 @@
+ pub fn browser_needs_start(enable: bool, has_instance: bool) -> bool {
+-    enable && !has_instance
++    enable || !has_instance
+ }

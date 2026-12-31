@@ -51,6 +51,21 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decide Runtime browser identity binding, launch capacity and mediator retention."
+items = [
+    "browser_policy",
+    "browser_policy::browser_runtime_matches",
+    "browser_policy::BrowserLaunch",
+    "browser_policy::BrowserLaunch::AgentAbsent",
+    "browser_policy::BrowserLaunch::Capacity",
+    "browser_policy::BrowserLaunch::Start",
+    "browser_policy::browser_launch",
+    "browser_policy::browser_evict",
+    "browser_policy::browser_needs_start",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide exact direct Runtime control credential format, health path exemptions and header cardinality."
 items = [
     "control_credentials",

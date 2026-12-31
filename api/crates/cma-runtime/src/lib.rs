@@ -31,3 +31,5 @@ pub mod install_state_rules;
 pub mod fs_durability_rules;
 
 pub mod control_credentials;
+
+pub mod browser_policy;
