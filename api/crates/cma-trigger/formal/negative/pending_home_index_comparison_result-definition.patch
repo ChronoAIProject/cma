@@ -1,9 +1,11 @@
 --- a/src/pending_home_readiness_rules_spec.rs
 +++ b/src/pending_home_readiness_rules_spec.rs
-@@ -25,4 +25,4 @@
+@@ -25,4 +25,6 @@
      &&& (result == Ok(())) == (compared == Ok(0usize))
 -    &&& (result == Err(PendingHomeReadinessError::IndexMissing))
 -        == (compared is Ok && compared->Ok_0 > 0)
 +    &&& result == Err(PendingHomeReadinessError::IndexMissing)
 +        ==> compared is Ok && compared->Ok_0 > 0
++    &&& compared is Ok && compared->Ok_0 > 1
++        ==> result == Err(PendingHomeReadinessError::IndexMissing)
      &&& (result == Err(PendingHomeReadinessError::IndexMismatch)) == (compared is Err)

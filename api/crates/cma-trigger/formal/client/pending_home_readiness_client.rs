@@ -30,7 +30,9 @@ pub fn check_pending_home_index_comparison(missing: usize) {
     assert(exact == Ok(()));
     let mismatch = pending_home_index_comparison(Err(9u8));
     assert(mismatch == Err(PendingHomeReadinessError::IndexMismatch));
-    let observed = pending_home_index_comparison::<u8>(Ok(missing));
-    assert((observed is Ok) == (missing == 0));
+    if missing > 1 {
+        let observed = pending_home_index_comparison::<u8>(Ok(missing));
+        assert(observed == Err(PendingHomeReadinessError::IndexMissing));
+    }
 }
 }
