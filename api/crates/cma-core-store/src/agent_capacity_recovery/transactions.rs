@@ -6,7 +6,7 @@ use super::{
     commit_result::{recovery_commit_result, RecoveryCommit},
     observations, receipts,
     records::result_phase,
-    settlement::{self, ClaimRequest, SettlementStore},
+    settlement::{self, ClaimRequest, LiveAgents},
 };
 use crate::{
     agent_log_segments::{
@@ -114,20 +114,22 @@ pub async fn reconcile<S: CaptureStore<Identity = TransactionIdentity>>(
 }
 
 // formal: core — Propose a claim only after its commit. | MongoDB driver | Claim in one exclusive transaction and report a known abort as unavailable. | agent_capacity_recovery::transactions::rules::claim_answer
-pub async fn claim<S: SettlementStore>(
+pub async fn claim<S: PublicationStore<Identity = TransactionIdentity>>(
     store: &RecoveryStore<'_, S>,
+    live_agents: LiveAgents<S>,
     input: ClaimRequest<'_>,
 ) -> Result<ClaimOutcome, RecoveryError> {
     let mut session = start_session(store.log).await?;
     let mut scope = begin(&mut session).await?;
-    let result = settlement::claim(store, input, &mut scope).await;
+    let result = settlement::claim(store, live_agents, input, &mut scope).await;
     let commit = resolve(scope.release(), result).await?;
     claim_answer(commit, ClaimOutcome::Unknown).map_err(|_| RecoveryError::Unavailable)
 }
 
 // formal: no decision — Complete the work in one exclusive transaction and count its outcome.
-pub async fn complete<S: SettlementStore>(
+pub async fn complete<S: PublicationStore<Identity = TransactionIdentity>>(
     store: &RecoveryStore<'_, S>,
+    live_agents: LiveAgents<S>,
     authorized: &dyn RecoveryAuthority,
     claim: &RecoveryClaim,
     confirmation: &RecoveryConfirmation,
@@ -135,16 +137,25 @@ pub async fn complete<S: SettlementStore>(
 ) -> Result<CommitOutcome<RecoveryWork>, RecoveryError> {
     let mut session = start_session(store.log).await?;
     let mut scope = begin(&mut session).await?;
-    let result =
-        settlement::complete(store, authorized, claim, confirmation, now, &mut scope).await;
+    let result = settlement::complete(
+        store,
+        live_agents,
+        authorized,
+        claim,
+        confirmation,
+        now,
+        &mut scope,
+    )
+    .await;
     let outcome = finish(scope.release(), result).await;
     observations::commit(observations::Stage::Completed, &outcome);
     outcome
 }
 
 // formal: no decision — Give the lease back in one exclusive transaction.
-pub async fn retry<S: SettlementStore>(
+pub async fn retry<S: PublicationStore<Identity = TransactionIdentity>>(
     store: &RecoveryStore<'_, S>,
+    live_agents: LiveAgents<S>,
     authorized: &dyn RecoveryAuthority,
     claim: &RecoveryClaim,
     now: &str,
@@ -152,7 +163,16 @@ pub async fn retry<S: SettlementStore>(
 ) -> Result<CommitOutcome<RecoveryWork>, RecoveryError> {
     let mut session = start_session(store.log).await?;
     let mut scope = begin(&mut session).await?;
-    let result = settlement::retry(store, authorized, claim, now, retry_at, &mut scope).await;
+    let result = settlement::retry(
+        store,
+        live_agents,
+        authorized,
+        claim,
+        now,
+        retry_at,
+        &mut scope,
+    )
+    .await;
     finish(scope.release(), result).await
 }
 

@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules.rs
++++ b/src/agent_lifecycle_operations/rules.rs
+@@ -21,3 +21,3 @@
+         (Some((holder, fence)), Some((stored_holder, stored_fence))) => {
+-            same_token && stored_holder == holder && stored_fence == fence
++            same_token && stored_holder == holder
+         }

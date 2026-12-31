@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/observer/rules.rs
++++ b/src/agent_observation_lease/observer/rules.rs
+@@ -88,3 +88,3 @@
+         RouteSeen::NoLiveCustody if acquires => RouteStep::Acquire,
+-        RouteSeen::MemberMissing if acquires => RouteStep::Replace,
++        RouteSeen::MemberMissing => RouteStep::Replace,
+         _ => RouteStep::Answer,

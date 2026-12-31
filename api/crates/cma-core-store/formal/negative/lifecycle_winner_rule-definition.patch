@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules_spec.rs
++++ b/src/agent_lifecycle_operations/rules_spec.rs
+@@ -60,3 +60,3 @@
+         Some(winner) => answer == Ok::<R, NotVisible>(winner),
+-        None => answer is Err,
++        None => true,
+     }

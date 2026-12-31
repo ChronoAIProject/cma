@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_readback/rules.rs
++++ b/src/agent_worker_transaction/startup_readback/rules.rs
+@@ -80,3 +80,3 @@
+         AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
+-    ) && opened
++    )
+ }

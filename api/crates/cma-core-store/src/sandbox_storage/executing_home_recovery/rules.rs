@@ -147,9 +147,10 @@ pub enum LegacyPublication {
 #[cfg_attr(verus_keep_ghost, verus_spec(published => ensures recovery_legacy_publication_rule(target, event, published)))]
 pub fn recovery_legacy_event_published(target: Option<u64>, event: LegacyPublication) -> bool {
     match (target, event) {
-        (Some(target), LegacyPublication::Opened(observed) | LegacyPublication::Retired(observed)) => {
-            observed >= target
-        }
+        (
+            Some(target),
+            LegacyPublication::Opened(observed) | LegacyPublication::Retired(observed),
+        ) => observed >= target,
         _ => false,
     }
 }

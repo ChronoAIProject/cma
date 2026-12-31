@@ -319,8 +319,10 @@ pub(super) async fn reconcile(
         {
             return Err(Domain::WorktreeRecoveryConflict.into());
         }
-        if !super::agent_control_transaction::same_agent_incarnation(&current, &expected.agent)
-            || current.revision < expected.agent.revision
+        if !cma_core_store::agent_control_transaction::same_agent_incarnation(
+            &current,
+            &expected.agent,
+        ) || current.revision < expected.agent.revision
             || (current.revision == expected.agent.revision
                 && current.operation_lease() != expected.agent.operation_lease())
             || current.work.worktree_recoveries != expected.agent.work.worktree_recoveries

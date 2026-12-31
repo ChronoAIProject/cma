@@ -107,7 +107,11 @@ async fn hold(
 }
 
 // formal: blocked — Select the parent at the compared revision without a cleanup. | BSON document builder and Kit integer conversion | Both cleanup fields must be absent. A revision above Int64 is a conflict. | skill_result_fence::every_parent_is_read_compared_and_held
-fn unchanged(rows: &Collection<Document>, id: &str, revision: u64) -> Result<Document, ApplyError> {
+pub(super) fn unchanged(
+    rows: &Collection<Document>,
+    id: &str,
+    revision: u64,
+) -> Result<Document, ApplyError> {
     let revision = signed(revision, "skill parent revision")
         .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
     let filter = doc! {
@@ -119,7 +123,7 @@ fn unchanged(rows: &Collection<Document>, id: &str, revision: u64) -> Result<Doc
 }
 
 // formal: blocked — Name the store error of a refusal. | Layer 2 store error | A wrong guard is a conflict, a missing parent is not found. | skill_result_fence::each_refusal_has_its_own_error
-fn refused(refusal: SkillResultRefusal) -> ApplyError {
+pub(super) fn refused(refusal: SkillResultRefusal) -> ApplyError {
     ApplyError::Domain(match refusal {
         SkillResultRefusal::GuardMismatch => SandboxStoreError::Conflict,
         SkillResultRefusal::ParentMissing => SandboxStoreError::NotFound,

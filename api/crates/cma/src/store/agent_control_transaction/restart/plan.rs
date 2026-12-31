@@ -5,12 +5,12 @@ use crate::store::agent_control_attempt::{Body, Completion, Stage};
 use crate::store::{
     agent_control_receipt::read_owner_stop_acknowledgement, agent_log_segments::capture,
 };
-use cma_core_store::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
-};
 pub(in crate::store) use cma_core_store::agent_restart_dispatch::{
     PinnedRestartDispatch, ACTIVE_RESTART_RELAY_PREDECESSOR, ACTIVE_RESTART_STREAM,
     PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH,
+};
+use cma_core_store::guarded::{
+    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
 use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, SandboxStatus, WorkspaceStatus};
 use layer3_adapter::wire::v4::RestartAgentRequest;

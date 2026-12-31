@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules.rs
++++ b/src/agent_lifecycle_operations/rules.rs
+@@ -121,3 +121,3 @@
+     match found {
+-        Some(winner) => Ok(winner),
++        Some(_) => Err(NotVisible),
+         None => Err(NotVisible),

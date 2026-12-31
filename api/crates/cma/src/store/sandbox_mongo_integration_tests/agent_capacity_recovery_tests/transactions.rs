@@ -79,6 +79,7 @@ async fn capacity_transaction_absence_is_unknown_across_restart_and_claim_aborts
     assert!(matches!(
         transactions::claim(
             &recovery_store(&store),
+            settlement::live_agents,
             settlement::ClaimRequest {
                 authorized: &authorized,
                 request: &request,

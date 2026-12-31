@@ -1,6 +1,5 @@
 //! First adoption belongs to the original lifecycle publication and live lease.
 use super::*;
-use crate::store::agent_log_segments::{capture, writer_admission::PENDING_WORKER_PREFIX};
 use crate::store::sandboxes::read_sandbox;
 use cma_core_store::agent_worker_transaction::pending_adoption::{
     selection::{self, AdoptionStore, Selection},
@@ -15,7 +14,7 @@ pub(in crate::store) use cma_core_store::agent_worker_transaction::pending_adopt
 pub(crate) mod test_hooks;
 
 // formal: no decision — Supply the application's handles, its adoption switch and its row readers.
-fn adoption_store(store: &MongoSandboxStore) -> AdoptionStore<'_, MongoSandboxStore> {
+pub(super) fn adoption_store(store: &MongoSandboxStore) -> AdoptionStore<'_, MongoSandboxStore> {
     AdoptionStore {
         log: store,
         core: store.core(),
@@ -61,27 +60,4 @@ pub(super) async fn prepare(
     #[cfg(test)]
     test_hooks::stop(database, test_hooks::Boundary::Admitted).await;
     staging::stage(&store, source, admitted).await.map(Some)
-}
-
-// formal: no decision — Capture the staged source in the transaction of its publication.
-pub(super) async fn capture_prepared(
-    store: &MongoSandboxStore,
-    row: &Document,
-    current: &Agent,
-    mutation: &AgentWorkMutation,
-    prepared: &Prepared,
-    scope: &mut TransactionScope<'_>,
-) -> Result<capture::CapturedLog, ApplyError> {
-    let store = adoption_store(store);
-    Ok(prepared
-        .capture(&store, row, current, mutation, scope)
-        .await?)
-}
-
-impl PublicationReceipt {
-    pub(in crate::store) fn pending_adoption(&self) -> bool {
-        self.segmented
-            .as_ref()
-            .is_some_and(|receipt| receipt.operation.key.starts_with(PENDING_WORKER_PREFIX))
-    }
 }

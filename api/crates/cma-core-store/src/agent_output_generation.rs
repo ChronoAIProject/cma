@@ -46,6 +46,28 @@ pub async fn read<S: LegacyProofStore>(
     Ok(Some(digest.finalize().to_vec()))
 }
 
+/// Identify the stored row of this unchanged Agent. The row includes its format, its source and
+/// proof generations and its quarantine, so no cached result survives a change of them.
+// formal: core — Name a generation only for the unchanged Agent. | BSON, SHA-256 and MongoDB driver | Digest the bytes of the row that was compared. | agent_log_segments::writer_commit::rules::stored_exactly
+pub async fn read_source<S: LegacyProofStore>(
+    store: &S,
+    agent: &Agent,
+) -> Result<Option<Vec<u8>>, SandboxStoreError> {
+    let row = store
+        .agents()
+        .find_one(doc! {"_id": agent.id.as_str()})
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+        .ok_or(SandboxStoreError::NotFound)?;
+    let current = S::Reads::read_agent(&row)?;
+    if !stored_exactly(Some(&current), agent, <Agent as PartialEq>::eq) {
+        return Ok(None);
+    }
+    Ok(Some(
+        Sha256::digest(row.to_vec().map_err(unreadable)?).to_vec(),
+    ))
+}
+
 #[doc(hidden)]
 // formal: blocked — Report a value that cannot be encoded as corrupt. | BSON and Serde error text | The library's text is kept. | agent_output_generation::an_unreadable_value_keeps_its_text
 pub fn unreadable(error: impl std::fmt::Display) -> SandboxStoreError {

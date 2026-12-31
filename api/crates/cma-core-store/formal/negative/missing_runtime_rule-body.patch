@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/retired_sandbox/rules.rs
++++ b/src/agent_worker_transaction/retired_sandbox/rules.rs
+@@ -36,3 +36,3 @@
+ pub fn refuses_missing_runtime(stop: &AbsentRuntime) -> bool {
+-    stop.stops && !stop.process_absent && stop.runtime_missing && !stop.accepted
++    stop.stops && stop.runtime_missing && !stop.accepted
+ }

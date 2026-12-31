@@ -1,15 +1,15 @@
 //! CMA callbacks for the persisted Agent startup Open codecs.
 use crate::sandbox::worker::fenced_timeout::OperationContext;
-use cma_core_store::guarded::GuardedWriteError;
 use cma_core_store::startup_open;
+#[cfg(test)]
+pub(crate) use cma_core_store::startup_open::startup_open_provenance;
 pub(crate) use cma_core_store::startup_open::{
-    record_skills, startup_command_operation, startup_open_provenance, StartupSkillFailure,
-    StartupWorktreeRefusal, INVALID_SKILL_PIN, RECORD_SKILLS, RESOLVED_SKILLS, SKILL_FAILURE,
-    WORKTREE_REFUSAL,
+    record_skills, startup_command_operation, StartupSkillFailure, StartupWorktreeRefusal,
+    INVALID_SKILL_PIN, RECORD_SKILLS, RESOLVED_SKILLS, SKILL_FAILURE, WORKTREE_REFUSAL,
 };
-use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
+use layer2_core::sandbox::store::{AgentStartupClaim, SandboxStoreError};
 use layer2_core::sandbox::{Agent, ResolvedAgentSkill};
-use layer3_adapter::wire::v4::{MutationProvenance, OpenAgentCompletePayload};
+use layer3_adapter::wire::v4::OpenAgentCompletePayload;
 use mongodb::bson::Document;
 
 pub(crate) use cma_core_store::agent_log_segments::startup_failure::worktree_refusal::StartupRollbackProof;
@@ -47,12 +47,4 @@ pub(crate) fn resolved_skills(
         supplied,
         crate::sandbox::validate_skill_selection,
     )
-}
-
-pub(super) fn startup_attachment(
-    claim: &AgentStartupClaim,
-    proof: &AgentStartupReady,
-    provenance: &MutationProvenance,
-) -> Result<Document, GuardedWriteError> {
-    startup_open::startup_attachment(claim, proof, provenance).map_err(GuardedWriteError::Invalid)
 }

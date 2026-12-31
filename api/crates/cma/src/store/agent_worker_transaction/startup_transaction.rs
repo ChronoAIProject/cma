@@ -255,18 +255,3 @@ pub(in crate::store) fn unavailable(error: impl std::fmt::Display) -> SandboxSto
 pub(crate) fn deadline_error() -> SandboxStoreError {
     unavailable(DEADLINE)
 }
-
-pub(in crate::store) async fn confirm_starting_postimage(
-    store: &MongoSandboxStore,
-    filter: mongodb::bson::Document,
-) -> Result<bool, SandboxStoreError> {
-    use mongodb::options::{ReadConcern, ReadPreference};
-    store
-        .agents
-        .find_one(filter)
-        .read_concern(ReadConcern::majority())
-        .selection_criteria(ReadPreference::Primary.into())
-        .await
-        .map(|row| row.is_some())
-        .map_err(unavailable)
-}

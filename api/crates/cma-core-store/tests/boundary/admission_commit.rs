@@ -1,6 +1,6 @@
 //! An admission is repeated only after a known abort, and an unknown commit is read back.
 use super::{
-    admission_records::{created, receipt, unknown, written, Known, Rows},
+    admission_records::{created, receipt, reused, unknown, written, Rows, EVIDENCE},
     adoption_store::PeerLog,
     agent_admission::request,
     mongo_peer::{found, Peer},
@@ -12,7 +12,9 @@ use cma_core_store::{
         records::{AdmissionReceipt, ReusedReceipt},
     },
     agent_admission_errors::ApplyError,
-    agent_log_segments::{log_store::agent_database, transaction_scope::TransactionScope},
+    agent_log_segments::{
+        log_store::agent_database, transaction_scope::TransactionScope, PUBLICATIONS,
+    },
     transaction_terminal::publication::{publication_scope, PublicationFence},
 };
 use cma_kit_mongo::transactions::CommitResolution;
@@ -29,7 +31,6 @@ use mongodb::{
 };
 use std::{
     collections::VecDeque,
-    future::Future,
     sync::{Arc, Mutex},
 };
 
@@ -70,65 +71,64 @@ async fn driver_error(labels: &'static [&'static str]) -> Error {
     error
 }
 
-impl AdmissionCommit for PeerLog {
-    type Publication = Known;
+/// The steps of an admission in these tests.
+static STEPS: AdmissionSteps<PeerLog> = AdmissionSteps {
+    evidence: &EVIDENCE,
+    apply,
+    wait,
+    agent_admitted: |store, sandbox| wake(store, sandbox, "agent"),
+    command_admitted: |store, sandbox| wake(store, sandbox, "command"),
+};
 
-    fn apply<'a>(
-        &'a self,
-        admission: &'a AgentAdmission,
-        options: &'a AdmissionOptions,
-        scope: &'a mut TransactionScope<'_>,
-    ) -> BoxFuture<'a, Result<AdmissionReceipt<Known>, ApplyError>> {
-        Box::pin(async move {
-            let bodies = agent_database(self).collection::<Document>("body");
-            let filter = doc! {
-                "creation_key": &admission.creation_key,
-                "reuse": options.reuse_existing,
-                "catalogue": options.catalogue,
-                "launch": options.initiation.as_ref().map(|launch| launch.launch_id().as_str()),
-                "token": options.lifecycle_token.as_deref(),
-            };
-            let row = scope.find_one(&bodies, filter).await;
-            let row = row.map_err(ApplyError::Driver)?.unwrap();
-            let creation = created(admission);
-            Ok(match row.get_str("body").unwrap() {
-                "created" => AdmissionReceipt::Created(Box::new(receipt(false))),
-                "existing" => AdmissionReceipt::Existing(Box::new(creation)),
-                "reused" => AdmissionReceipt::Reused(Box::new(ReusedReceipt {
-                    creation,
-                    recorded: Known,
-                })),
-                "lost" => return Err(ApplyError::AgentDuplicate),
-                _ => return Err(ApplyError::Domain(SandboxStoreError::Conflict)),
-            })
+fn wake(store: &PeerLog, sandbox: &SandboxId, worker: &'static str) {
+    assert_eq!(sandbox.as_str(), "sbx_lifecycle");
+    store.woken.lock().unwrap().push(worker);
+}
+
+fn apply<'a>(
+    store: &'a PeerLog,
+    admission: &'a AgentAdmission,
+    options: &'a AdmissionOptions,
+    scope: &'a mut TransactionScope<'_>,
+) -> BoxFuture<'a, Result<AdmissionReceipt, ApplyError>> {
+    Box::pin(async move {
+        let bodies = agent_database(store).collection::<Document>("body");
+        let filter = doc! {
+            "creation_key": &admission.creation_key,
+            "reuse": options.reuse_existing,
+            "catalogue": options.catalogue,
+            "launch": options.initiation.as_ref().map(|launch| launch.launch_id().as_str()),
+            "token": options.lifecycle_token.as_deref(),
+        };
+        let row = scope.find_one(&bodies, filter).await;
+        let row = row.map_err(ApplyError::Driver)?.unwrap();
+        let creation = created(admission);
+        Ok(match row.get_str("body").unwrap() {
+            "created" => AdmissionReceipt::Created(Box::new(receipt(false))),
+            "existing" => AdmissionReceipt::Existing(Box::new(creation)),
+            "reused" => AdmissionReceipt::Reused(Box::new(ReusedReceipt {
+                recorded: reused(&creation).0,
+                creation,
+            })),
+            "lost" => return Err(ApplyError::AgentDuplicate),
+            _ => return Err(ApplyError::Domain(SandboxStoreError::Conflict)),
         })
-    }
+    })
+}
 
-    fn wait<T: Send + 'static>(
-        &self,
-        context: &'static str,
-        read: impl Future<Output = T> + Send + 'static,
-    ) -> impl Future<Output = Result<T, String>> + Send {
-        let store = self.clone();
-        async move {
-            let waits = agent_database(&store).collection::<Document>("wait");
-            let late = waits.find_one(doc! {"context": context}).await.unwrap();
-            match late {
-                Some(_) => Err("the bound ended".into()),
-                None => Ok(read.await),
-            }
+fn wait<'a>(
+    store: &'a PeerLog,
+    context: &'static str,
+    read: BoxFuture<'static, AdmissionAnswer>,
+) -> BoxFuture<'a, Result<AdmissionAnswer, String>> {
+    Box::pin(async move {
+        let waits = agent_database(store).collection::<Document>("wait");
+        let late = waits.find_one(doc! {"context": context}).await.unwrap();
+        match late {
+            Some(_) => Err("the bound ended".into()),
+            None => Ok(read.await),
         }
-    }
-
-    fn agent_admitted(&self, sandbox: &SandboxId) {
-        assert_eq!(sandbox.as_str(), "sbx_lifecycle");
-        self.woken.lock().unwrap().push("agent");
-    }
-
-    fn command_admitted(&self, sandbox: &SandboxId) {
-        assert_eq!(sandbox.as_str(), "sbx_lifecycle");
-        self.woken.lock().unwrap().push("command");
-    }
+    })
 }
 
 /// What the peer answers. The last body, commit and fence repeat.
@@ -223,7 +223,7 @@ fn plain() -> AdmissionOptions {
 async fn run(script: Script, options: AdmissionOptions) -> Ended {
     let peer = script.peer().await;
     let store = PeerLog::new(&peer);
-    let answer = admit_agent(&store, request(), options).await;
+    let answer = admit_agent(&store, &STEPS, request(), options).await;
     let woken = store.woken.lock().unwrap().clone();
     Ended {
         answer,
@@ -409,8 +409,7 @@ async fn an_unknown_commit_is_read_back_and_never_repeated() {
     let new = receipt(false);
     let old = created(&request());
     let all = written(&new);
-    let mut reused = Rows::of(&old);
-    reused.0.push(("known_reuse", doc! {"_id": "publication"}));
+    let (_, reused) = reused(&old);
     let lost = |context: &str, rows: Rows, missing: &str, answer: SandboxStoreError| {
         (context.to_owned(), rows.without(missing), Err(answer))
     };
@@ -455,7 +454,7 @@ async fn an_unknown_commit_is_read_back_and_never_repeated() {
         ),
         (
             "reused",
-            lost("segmented Agent reuse", reused, "known_reuse", reuse),
+            lost("segmented Agent reuse", reused, PUBLICATIONS, reuse),
         ),
     ];
     for (body, (context, rows, answer)) in cases {

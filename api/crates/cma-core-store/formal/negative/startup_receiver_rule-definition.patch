@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/startup_parents/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_parents/rules_spec.rs
+@@ -49,3 +49,2 @@
+             &&& served.epoch is Some && served.epoch == asked.epoch
+-            &&& spoken == protocol
+         },

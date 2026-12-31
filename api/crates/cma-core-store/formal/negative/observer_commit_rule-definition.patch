@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules_spec.rs
++++ b/src/agent_observation_lease/acquisition/rules_spec.rs
+@@ -41,3 +41,3 @@
+         CommitResolution::Retry(_) => Ok::<Option<T>, E>(None),
+-        CommitResolution::Unknown(error) => Err::<Option<T>, E>(error),
++        CommitResolution::Unknown(error) => result,
+         CommitResolution::Failed(error) => Err::<Option<T>, E>(error),

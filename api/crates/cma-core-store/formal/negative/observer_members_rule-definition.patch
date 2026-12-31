@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules_spec.rs
++++ b/src/agent_observation_lease/acquisition/rules_spec.rs
+@@ -29,3 +29,3 @@
+         Some(holder) => Some((holder, instance)),
+-        None => None::<(T, T)>,
++        None => members,
+     }

@@ -13,7 +13,7 @@ use layer3_adapter::{
     },
     AgentOpenRequest,
 };
-use mongodb::bson::{deserialize_from_bson, Bson, Document};
+use mongodb::bson::{deserialize_from_bson, doc, Bson, Document};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 pub mod rules;
@@ -26,6 +26,21 @@ pub const PINNED_RESTART_DISPATCH: &str = "agent_restart_dispatch";
 pub const SETTLED_RESTART_DISPATCH: &str = "agent_restart_open_qualification";
 pub const ACTIVE_RESTART_STREAM: &str = "control_restart_stream_v1";
 pub const ACTIVE_RESTART_RELAY_PREDECESSOR: &str = "control_restart_relay_predecessor";
+
+/// The numbered lease of an Agent ends after the time of the server.
+// formal: no decision — Compare the end of the lease on the server.
+pub fn live_lease_expression() -> Document {
+    doc! {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]}
+}
+
+/// The numbered lease and the deadline of a Restart end after the time of the server.
+// formal: no decision — Compare the end of the lease and the deadline on the server.
+pub fn live_restart_expression() -> Document {
+    doc! {"$and": [
+        live_lease_expression(),
+        {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
+    ]}
+}
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

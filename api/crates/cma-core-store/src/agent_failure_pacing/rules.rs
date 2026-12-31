@@ -65,6 +65,15 @@ pub struct PacedWork<'a> {
     pub attempts: u32,
 }
 
+/// How a stored hint changes the claim of its Agent.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decision {
+    Ordinary,
+    Hold,
+    Wake,
+}
+
 // Rule — A missing command counter is zero; only a nonnegative 64-bit value is a counter.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pacing_command_counter_rule(stored, result)))]
 pub fn command_counter(stored: CommandCounter) -> Option<u64> {
@@ -216,4 +225,14 @@ pub fn agent_unchanged(
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pacing_parent_unchanged_rule(observed, envelope, record, result)))]
 pub fn parent_unchanged(observed: i64, envelope: Option<i64>, record: Option<i64>) -> bool {
     envelope == Some(observed) && record == Some(observed)
+}
+
+// Rule — A held Agent has no ready time. A woken one is ready now, and any other keeps its stored time.
+#[cfg_attr(verus_keep_ghost, verus_spec(ready => ensures paced_ready_rule(decision, stored, now, ready)))]
+pub fn paced_ready<T>(decision: Decision, stored: T, now: T) -> Option<T> {
+    match decision {
+        Decision::Ordinary => Some(stored),
+        Decision::Wake => Some(now),
+        Decision::Hold => None,
+    }
 }

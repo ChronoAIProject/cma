@@ -1,8 +1,11 @@
 use super::*;
 use crate::store::{
     agent_ownership::MongoAgentOwnership,
+    sandbox_mongo::{is_confirmed_body_retry, start_transaction},
     sandbox_mongo_integration_tests::resource_access_tests::fixture,
+    transaction_terminal::GuardedTerminal as _,
 };
+use cma_core_store::agent_observation_lease::acquisition::AcquisitionError as Error;
 use layer2_core::agent_ownership::{Member, PROTOCOL_VERSION};
 
 #[path = "acquisition_fence_tests.rs"]

@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules_spec.rs
++++ b/src/agent_observation_lease/acquisition/rules_spec.rs
+@@ -77,3 +77,3 @@
+ pub open spec fn observer_serves_rule(live: bool, draining: bool, serves: bool) -> bool {
+-    serves == (live && !draining)
++    serves ==> live
+ }

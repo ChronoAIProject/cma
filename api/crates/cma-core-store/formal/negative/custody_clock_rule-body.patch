@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_custody/rules.rs
++++ b/src/agent_worker_transaction/startup_custody/rules.rs
+@@ -45,3 +45,3 @@
+         Some(CustodyClock::LeaseOnly)
+-    } else if matches!(phase, OpExecPhase::Executing) {
++    } else if matches!(phase, OpExecPhase::Executing | OpExecPhase::FencingRollback) {
+         Some(CustodyClock::UntilDeadline)

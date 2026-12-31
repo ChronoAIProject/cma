@@ -13,8 +13,7 @@ use mongodb::bson::Document;
 
 mod owner_stop;
 pub(super) use owner_stop::{
-    matches_stop_effect, observe_owner_stop_receipt, read_owner_stop_acknowledgement,
-    read_stop_evidence, settlement_predicate, stop_parts, OwnerStopAcknowledgement,
+    observe_owner_stop_receipt, read_owner_stop_acknowledgement, read_stop_evidence, stop_parts,
     OWNER_STOP_ACKNOWLEDGEMENT,
 };
 

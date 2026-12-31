@@ -181,6 +181,7 @@ async fn assert_stale_and_superseded() {
     start_transaction(&mut session).await.unwrap();
     assert_eq!(
         store
+            .core()
             .pin_startup_claim(
                 &agent,
                 u64::try_from(fence).unwrap(),
@@ -214,6 +215,7 @@ async fn assert_stale_and_superseded() {
     start_transaction(&mut session).await.unwrap();
     assert_eq!(
         store
+            .core()
             .pin_startup_claim(
                 &agent,
                 u64::try_from(fence + 1).unwrap(),

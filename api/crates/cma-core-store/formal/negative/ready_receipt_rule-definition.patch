@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_readback/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_readback/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn ready_receipt_rule(stored: ReadyReceipt<'_>, claimed: ReadyClaim<'_>, named: bool) -> bool {
+-    named <==> {
++    named ==> {
+         &&& (stored.operation matches Some(operation) && operation@ == claimed.operation@)

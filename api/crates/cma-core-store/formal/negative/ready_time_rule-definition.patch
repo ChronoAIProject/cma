@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_ready/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_ready/rules_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn ready_time_rule(changed: Option<u64>, now: Option<u64>, later: bool) -> bool {
+-    later <==> (changed matches Some(changed) && (now matches Some(now) ==> changed > now))
++    later ==> (changed matches Some(changed) && (now matches Some(now) ==> changed > now))
+ }

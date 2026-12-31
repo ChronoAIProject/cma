@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/writes/rules.rs
++++ b/src/agent_lifecycle_operations/writes/rules.rs
+@@ -101,3 +101,3 @@
+         if event.phase == phase && (event.status == status || event.status == "ready") {
+-            return true;
++            return false;
+         }

@@ -65,6 +65,19 @@ impl CoreStore {
         cma_kit_mongo::majority_collection(&self.database, "agent_reuse_bindings")
     }
 
+    // formal: blocked — Construct the existing majority handle for the read custody of Agents. | MongoDB driver handle | The Kit constructor receives the fixed collection name. | observation_acquisition::a_first_lease_starts_empty
+    pub(crate) fn observation_rows(&self) -> Collection<Document> {
+        cma_kit_mongo::majority_collection(
+            &self.database,
+            crate::agent_observation_lease::COLLECTION,
+        )
+    }
+
+    // formal: blocked — Construct the majority handle for a collection that the application names. | MongoDB driver handle | The Kit constructor receives the name unchanged. | observation_acquisition::a_takeover_fences_both_members
+    pub(crate) fn named_rows(&self, name: &str) -> Collection<Document> {
+        cma_kit_mongo::majority_collection(&self.database, name)
+    }
+
     // formal: no decision — Construct the existing majority handle for owned Agent log rows.
     pub(crate) fn agent_log_rows(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(&self.database, "agent_log")

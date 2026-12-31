@@ -4,7 +4,7 @@ use super::{
     agent_admission::request,
     control_lineage::parents,
     mongo_peer::{found, Peer},
-    retained_decisions,
+    recorded_publication, retained_decisions,
 };
 use cma_core_store::{
     agent_admission::{
@@ -15,15 +15,13 @@ use cma_core_store::{
     agent_admission_errors::{helper_error::HelperError, rules::StepError},
     agent_admission_replay_source::{ReplayRead, ReplaySourcePlan, ReplaySourcePort},
     agent_log_segments::{
-        log_store::{agent_database, SegmentLogStore},
-        startup_failure::claim::StartupCommandWitness,
-        TransactionLogError,
+        log_store::agent_database, startup_failure::claim::StartupCommandWitness,
+        writer_commit::Recorded, TransactionLogError, PUBLICATIONS,
     },
     guarded::GuardedWriteError,
     sandbox_storage::event_records::event_document,
     workspaces::workspace_document,
     worktrees::worktree_document,
-    CoreStore,
 };
 use cma_kit_mongo::record_bson;
 use futures_util::future::BoxFuture;
@@ -32,7 +30,7 @@ use layer2_core::{
     resource_access::ResourceOwner,
     sandbox::{
         store::{AgentAdmission, AgentAdmissionResult, AgentCreation, SandboxStoreError},
-        Agent, AgentCreationOrigin, AgentCreationProvenance, AgentLogEntry, AgentLogKind, Sandbox,
+        Agent, AgentCreationOrigin, AgentCreationProvenance, AgentLogEntry, AgentLogKind,
         SandboxEvent, SandboxEventKind,
     },
 };
@@ -98,87 +96,89 @@ impl ReplaySourcePort for PeerLog {
     }
 }
 
-impl AdmissionRecords for PeerLog {
-    fn core_store(&self) -> &CoreStore {
-        self.core()
-    }
+/// The evidence that the application of these tests adds.
+pub(super) static EVIDENCE: CreatedEvidence<PeerLog> = CreatedEvidence {
+    replay: ReplayEvidence {
+        core: PeerLog::core,
+        startup_witness,
+        require_publication,
+        require_command_receipt,
+    },
+    read_sandbox: read,
+    creation_provenance,
+};
 
-    fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError> {
-        read(row)
-    }
-
-    fn startup_witness<'a>(
-        &'a self,
-        agent_row: &'a Document,
-        agent: &'a Agent,
-        session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<StartupCommandWitness, GuardedWriteError>> {
-        Box::pin(async move {
-            assert_eq!(agent_row.get_str("_id").ok(), Some(agent.id.as_str()));
-            let snapshot = session.snapshot_time().is_some();
-            let row = asked(self, "startup_witness", doc! {}, session, snapshot).await;
-            let row = row
-                .map_err(GuardedWriteError::Mongo)?
-                .ok_or_else(|| GuardedWriteError::Invalid("no startup command".into()))?;
-            Ok(StartupCommandWitness {
-                receipt: None,
-                hold: row.get_str("hold").ok().map(str::to_owned),
-                pending: false,
-            })
+fn startup_witness<'a>(
+    store: &'a PeerLog,
+    agent_row: &'a Document,
+    agent: &'a Agent,
+    session: &'a mut ClientSession,
+) -> BoxFuture<'a, Result<StartupCommandWitness, GuardedWriteError>> {
+    Box::pin(async move {
+        assert_eq!(agent_row.get_str("_id").ok(), Some(agent.id.as_str()));
+        let snapshot = session.snapshot_time().is_some();
+        let row = asked(store, "startup_witness", doc! {}, session, snapshot).await;
+        let row = row
+            .map_err(GuardedWriteError::Mongo)?
+            .ok_or_else(|| GuardedWriteError::Invalid("no startup command".into()))?;
+        Ok(StartupCommandWitness {
+            receipt: None,
+            hold: row.get_str("hold").ok().map(str::to_owned),
+            pending: false,
         })
-    }
+    })
+}
 
-    fn require_publication<'a>(
-        &'a self,
-        replay: BoundReplay<'a>,
-        session: &'a mut ClientSession,
-        snapshot: bool,
-    ) -> BoxFuture<'a, Result<(), TransactionLogError>> {
-        Box::pin(async move {
-            let filter = doc! {
-                "agent_id": replay.agent.id.as_str(),
-                "row": replay.agent_row.get_str("_id").unwrap(),
-                "binding": replay.binding.get_str("_id").unwrap(),
-                "creation_key": &replay.admission.creation_key,
-            };
-            let row = asked(self, "publication", filter, session, snapshot).await;
-            match row.map_err(TransactionLogError::Driver)? {
-                Some(_) => Ok(()),
-                None => Err(SandboxStoreError::SequenceConflict.into()),
-            }
-        })
-    }
+fn require_publication<'a>(
+    store: &'a PeerLog,
+    replay: BoundReplay<'a>,
+    session: &'a mut ClientSession,
+    snapshot: bool,
+) -> BoxFuture<'a, Result<(), TransactionLogError>> {
+    Box::pin(async move {
+        let filter = doc! {
+            "agent_id": replay.agent.id.as_str(),
+            "row": replay.agent_row.get_str("_id").unwrap(),
+            "binding": replay.binding.get_str("_id").unwrap(),
+            "creation_key": &replay.admission.creation_key,
+        };
+        let row = asked(store, "publication", filter, session, snapshot).await;
+        match row.map_err(TransactionLogError::Driver)? {
+            Some(_) => Ok(()),
+            None => Err(SandboxStoreError::SequenceConflict.into()),
+        }
+    })
+}
 
-    fn require_command_receipt<'a>(
-        &'a self,
-        agent: &'a Agent,
-        session: &'a mut ClientSession,
-        snapshot: bool,
-    ) -> BoxFuture<'a, Result<(), SandboxStoreError>> {
-        Box::pin(async move {
-            let filter = doc! {"agent_id": agent.id.as_str()};
-            match asked(self, "command_receipt", filter, session, snapshot).await {
-                Ok(Some(_)) => Ok(()),
-                Ok(None) => Err(SandboxStoreError::Duplicate),
-                Err(error) => Err(SandboxStoreError::Unavailable(error.to_string())),
-            }
-        })
-    }
+fn require_command_receipt<'a>(
+    store: &'a PeerLog,
+    agent: &'a Agent,
+    session: &'a mut ClientSession,
+    snapshot: bool,
+) -> BoxFuture<'a, Result<(), SandboxStoreError>> {
+    Box::pin(async move {
+        let filter = doc! {"agent_id": agent.id.as_str()};
+        match asked(store, "command_receipt", filter, session, snapshot).await {
+            Ok(Some(_)) => Ok(()),
+            Ok(None) => Err(SandboxStoreError::Duplicate),
+            Err(error) => Err(SandboxStoreError::Unavailable(error.to_string())),
+        }
+    })
+}
 
-    fn creation_provenance<'a>(
-        &'a self,
-        agent_id: &'a str,
-        session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<Option<AgentCreationProvenance>, SandboxStoreError>> {
-        Box::pin(async move {
-            let filter = doc! {"_id": agent_id};
-            let row = asked(self, "provenance", filter, session, true).await;
-            row.map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-                .as_ref()
-                .map(read)
-                .transpose()
-        })
-    }
+fn creation_provenance<'a>(
+    store: &'a PeerLog,
+    agent_id: &'a str,
+    session: &'a mut ClientSession,
+) -> BoxFuture<'a, Result<Option<AgentCreationProvenance>, SandboxStoreError>> {
+    Box::pin(async move {
+        let filter = doc! {"_id": agent_id};
+        let row = asked(store, "provenance", filter, session, true).await;
+        row.map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+            .as_ref()
+            .map(read)
+            .transpose()
+    })
 }
 
 /// What the fixture request created.
@@ -234,18 +234,35 @@ impl Rows {
     }
 
     /// A peer that answers each find from these rows, by the identity when the filter names one.
-    async fn peer(self) -> Peer {
+    pub(super) async fn peer(self) -> Peer {
         Peer::start(move |command| self.answer(command)).await
     }
 
     pub(super) fn answer(&self, command: &Document) -> Option<Document> {
         let collection = command.get_str("find").ok()?;
-        let id = command.get_document("filter").unwrap().get("_id");
-        let rows = self
-            .0
-            .iter()
-            .filter(|(name, row)| *name == collection && (id.is_none() || row.get("_id") == id));
-        found(command, rows.map(|(_, row)| row.clone()).collect())
+        let filter = command.get_document("filter").unwrap();
+        let matching = self.0.iter().filter(|(name, row)| {
+            let id = filter.get("_id");
+            let key = filter.get("creation_key").zip(row.get("creation_key"));
+            *name == collection
+                && (id.is_none() || row.get("_id") == id)
+                && key.is_none_or(|(asked, stored)| asked == stored)
+                && (collection != "agent_log" || at_position(filter, row))
+        });
+        found(command, matching.map(|(_, row)| row.clone()).collect())
+    }
+}
+
+/// Whether a read of the segmented log asks for this row. A probe for a damaged key finds none.
+fn at_position(filter: &Document, row: &Document) -> bool {
+    let seq = row.get_i64("seq").unwrap();
+    match filter.get("seq") {
+        Some(Bson::Int64(position)) => *position == seq,
+        Some(Bson::Document(range)) => {
+            let bound = |name| range.get_i64(name).unwrap();
+            (bound("$gte")..=bound("$lte")).contains(&seq)
+        }
+        _ => false,
     }
 }
 
@@ -262,7 +279,7 @@ fn binding(admission: &AgentAdmission) -> Document {
     }
 }
 
-fn collections(commands: &[Document]) -> Vec<&str> {
+pub(super) fn collections(commands: &[Document]) -> Vec<&str> {
     let names = commands.iter().map(|command| command.get_str("find"));
     names.map(Result::unwrap).collect()
 }
@@ -281,7 +298,7 @@ async fn load(rows: Rows, admission: &AgentAdmission, read: ReplayRead) -> (Load
     let snapshot = read != ReplayRead::Transaction;
     let start = peer.client.start_session().snapshot(snapshot);
     let mut session = start.await.unwrap();
-    let loaded = load_replay(&store, admission, &mut session, read).await;
+    let loaded = load_replay(&store, &EVIDENCE.replay, admission, &mut session, read).await;
     let commands = peer.sent();
     for command in &commands {
         assert_eq!(reads_at_snapshot(command), snapshot, "{command:?}");
@@ -337,12 +354,12 @@ async fn a_replay_reads_in_the_mode_of_its_caller() {
     let peer = rows.clone().peer().await;
     let store = PeerLog::new(&peer);
     let mut session = peer.client.start_session().await.unwrap();
-    let replay = replay_in_transaction(&store, &admission, &mut session).await;
+    let replay = replay_in_transaction(&store, &EVIDENCE.replay, &admission, &mut session).await;
     assert_eq!(existing(replay), creation);
     assert!(!peer.sent().iter().any(reads_at_snapshot));
     let start = peer.client.start_session().snapshot(true);
     let mut session = start.await.unwrap();
-    let replay = replay_at_snapshot(&store, &admission, &mut session).await;
+    let replay = replay_at_snapshot(&store, &EVIDENCE.replay, &admission, &mut session).await;
     assert_eq!(
         replay,
         Ok(Some(AgentAdmissionResult::Existing(creation.clone())))
@@ -360,7 +377,7 @@ async fn a_lost_insert_reads_the_winner_at_its_time() {
         time: 4,
         increment: 1,
     };
-    let replay = replay_after_duplicate(&store, &admission, time).await;
+    let replay = replay_after_duplicate(&store, &EVIDENCE.replay, &admission, time).await;
     assert_eq!(replay, Ok(Some(AgentAdmissionResult::Existing(creation))));
     let commands = peer.sent();
     assert_eq!(collections(&commands), PLAIN);
@@ -378,12 +395,12 @@ async fn a_replay_without_an_answer_is_unavailable() {
     let admission = request();
     let start = peer.client.start_session().snapshot(true);
     let mut session = start.await.unwrap();
-    match replay_at_snapshot(&store, &admission, &mut session).await {
+    match replay_at_snapshot(&store, &EVIDENCE.replay, &admission, &mut session).await {
         Err(SandboxStoreError::Unavailable(detail)) => assert!(detail.contains("no answer")),
         other => panic!("{other:?}"),
     }
     let mut session = peer.client.start_session().await.unwrap();
-    let replay = replay_in_transaction(&store, &admission, &mut session).await;
+    let replay = replay_in_transaction(&store, &EVIDENCE.replay, &admission, &mut session).await;
     assert!(matches!(replay, Err(StepError::Driver(_))));
 }
 
@@ -704,7 +721,7 @@ pub(super) fn written(receipt: &CreatedReceipt) -> Rows {
 
 async fn confirmed(rows: Rows, receipt: &CreatedReceipt) -> Result<bool, SandboxStoreError> {
     let peer = rows.peer().await;
-    reconcile_created(&PeerLog::new(&peer), receipt, None::<Timestamp>).await
+    reconcile_created(&PeerLog::new(&peer), &EVIDENCE, receipt, None::<Timestamp>).await
 }
 
 #[tokio::test]
@@ -717,7 +734,10 @@ async fn an_unknown_admission_reads_every_record_that_it_wrote() {
         let receipt = receipt(revived);
         let peer = written(&receipt).peer().await;
         let store = PeerLog::new(&peer);
-        assert_eq!(reconcile_created(&store, &receipt, at).await, Ok(true));
+        assert_eq!(
+            reconcile_created(&store, &EVIDENCE, &receipt, at).await,
+            Ok(true)
+        );
         let commands = peer.sent();
         let mut order = vec![
             "workspaces",
@@ -866,7 +886,11 @@ fn every_receipt_reports_its_own_creation() {
         (
             AdmissionReceipt::Reused(Box::new(ReusedReceipt {
                 creation: creation("agt_reused"),
-                recorded: "publication",
+                recorded: recorded_publication::recorded(
+                    &creation("agt_reused").agent,
+                    "reuse",
+                    &[],
+                ),
             })),
             "existing",
             "agt_reused",
@@ -920,7 +944,13 @@ async fn an_existing_agent_is_confirmed_only_exactly() {
         let peer = rows.peer().await;
         let read = |at| {
             let store = PeerLog::new(&peer);
-            existing_admission_reader(store, admission.clone(), expected.clone(), at)
+            existing_admission_reader(
+                store,
+                &EVIDENCE.replay,
+                admission.clone(),
+                expected.clone(),
+                at,
+            )
         };
         assert_eq!(read(None).err(), unresolved().err());
         assert!(peer.sent().is_empty());
@@ -930,24 +960,14 @@ async fn an_existing_agent_is_confirmed_only_exactly() {
     }
 }
 
-/// A publication that stands when the peer knows it.
-pub(super) struct Known;
-
-impl ReusePublication for Known {
-    async fn stands<S: SegmentLogStore>(
-        &self,
-        store: &S,
-        session: &mut ClientSession,
-    ) -> Result<bool, SandboxStoreError> {
-        let rows = agent_database(store).collection::<Document>("known_reuse");
-        let find = rows
-            .find_one(doc! {})
-            .read_concern(ReadConcern::snapshot())
-            .session(session);
-        let row = find.await;
-        let row = row.map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        Ok(row.is_some())
-    }
+/// The rows of an Agent that this publication took over, with its segmented log.
+pub(super) fn reused(creation: &AgentCreation) -> (Recorded, Rows) {
+    let record = recorded_publication::recorded(&creation.agent, "reuse", &[]);
+    let mut rows = Rows::of(creation).without("agents").without("ordinary_log");
+    let agent = recorded_publication::agent_row(&creation.agent);
+    rows.0.push(("agents", agent));
+    rows.0.extend(recorded_publication::stored(&record));
+    (record, rows)
 }
 
 #[tokio::test]
@@ -958,8 +978,10 @@ async fn a_reuse_is_confirmed_only_with_its_publication() {
     };
     let admission = request();
     let creation = created(&admission);
-    let mut rows = Rows::of(&creation);
-    rows.0.push(("known_reuse", doc! {"_id": "publication"}));
+    let (record, rows) = reused(&creation);
+    // The replay looks for the key of the admission and finds another Agent.
+    let mut replaced = rows.clone();
+    replaced.row("agents").insert("creation_key", "another");
     let changes: [fn(&mut AgentCreation); 3] = [
         |other| other.agent.id.0 = "agt_other".into(),
         |other| other.worktree.id.0 = "wkt_other".into(),
@@ -972,8 +994,8 @@ async fn a_reuse_is_confirmed_only_with_its_publication() {
     let mut cases = vec![
         (rows.clone(), creation.clone(), Ok(creation.clone())),
         (rows.clone(), later.clone(), Ok(later)),
-        (rows.without("known_reuse"), creation.clone(), unresolved()),
-        (rows.without("agents"), creation.clone(), unresolved()),
+        (rows.without(PUBLICATIONS), creation.clone(), unresolved()),
+        (replaced, creation.clone(), unresolved()),
     ];
     for change in changes {
         let mut other = creation.clone();
@@ -981,14 +1003,20 @@ async fn a_reuse_is_confirmed_only_with_its_publication() {
         cases.push((rows.clone(), other, Err(SandboxStoreError::Conflict)));
     }
     for (rows, selected, answer) in cases {
-        let published = rows.0.iter().any(|(name, _)| *name == "known_reuse");
+        let published = rows.0.iter().any(|(name, _)| *name == PUBLICATIONS);
         let peer = rows.peer().await;
         let read = |at| {
             let receipt = Box::new(ReusedReceipt {
                 creation: selected.clone(),
-                recorded: Known,
+                recorded: record.clone(),
             });
-            reused_admission_reader(PeerLog::new(&peer), admission.clone(), receipt, at)
+            reused_admission_reader(
+                PeerLog::new(&peer),
+                &EVIDENCE.replay,
+                admission.clone(),
+                receipt,
+                at,
+            )
         };
         assert_eq!(read(None).err(), unresolved().err());
         assert!(peer.sent().is_empty());
@@ -996,7 +1024,7 @@ async fn a_reuse_is_confirmed_only_with_its_publication() {
         assert_eq!(read(Some(time)).ok().unwrap().await, answer);
         let commands = peer.sent();
         assert!(read_at(&commands, time));
-        assert_eq!(collections(&commands)[0], "known_reuse");
+        assert_eq!(collections(&commands)[0], PUBLICATIONS);
         // Without its publication the admission is not replayed at all.
         assert_eq!(commands.len() > 1, published);
     }

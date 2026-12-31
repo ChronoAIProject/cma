@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_ready/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_ready/rules_spec.rs
+@@ -14,3 +14,3 @@
+ ) -> bool {
+-    proved <==> {
++    proved ==> {
+         &&& tree.path@ == path@ && tree.branch@ == branch@

@@ -13,7 +13,7 @@ use layer2_core::sandbox::store::StartupWorkFilter;
 use layer2_core::AgentId;
 use std::time::SystemTime;
 
-pub(super) fn context(store: &MongoSandboxStore) -> DiscoveryContext {
+pub(in crate::store) fn context(store: &MongoSandboxStore) -> DiscoveryContext {
     DiscoveryContext {
         inspection_park: store.agent_inspection_parking,
         ownership_hints: store.ownership_retry_hints_active(),
@@ -81,6 +81,7 @@ pub(in crate::store) fn filtered_pipeline(
     filtered_pipeline_scoped(store, now, limit, filter, scope)
 }
 
+#[cfg(test)]
 pub(in crate::store) fn filtered_pipeline_scoped(
     store: &MongoSandboxStore,
     now: &str,

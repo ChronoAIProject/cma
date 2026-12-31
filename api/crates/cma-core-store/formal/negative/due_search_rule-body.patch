@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/due_work/rules.rs
++++ b/src/agent_worker_store/due_work/rules.rs
+@@ -30,3 +30,3 @@
+ pub fn search_unrestricted(startups: StartupReach, cooldowns: bool) -> bool {
+-    matches!(startups, StartupReach::Every) && !cooldowns
++    matches!(startups, StartupReach::Every)
+ }

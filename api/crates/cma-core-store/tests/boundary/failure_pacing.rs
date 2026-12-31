@@ -1,10 +1,11 @@
 use cma_core_store::agent_failure_pacing::{
     command_generation,
     rules::{
-        agent_unchanged, connection_failure_step, failure_evidence, latest_delay, pacing_applies,
-        pacing_base, pacing_delay, pacing_repeats, parent_unchanged, FailedRetry, FailureEvidence,
-        LatestDelay, ObservedParents, PacedWork, StoredPacing,
+        agent_unchanged, connection_failure_step, failure_evidence, latest_delay, paced_ready,
+        pacing_applies, pacing_base, pacing_delay, pacing_repeats, parent_unchanged, FailedRetry,
+        FailureEvidence, LatestDelay, ObservedParents, PacedWork, StoredPacing,
     },
+    Decision,
 };
 use mongodb::bson::{doc, Bson, Document};
 
@@ -276,4 +277,12 @@ fn only_a_quiet_running_agent_reattaches() {
     assert!(!held(MajorOpKind::Turn, OpExecPhase::Executing, 4));
     assert!(!held(MajorOpKind::Turn, OpExecPhase::FencingRollback, 3));
     assert!(!held(MajorOpKind::StopAgent, OpExecPhase::Executing, 3));
+}
+
+#[test]
+fn a_hint_sets_the_ready_time() {
+    let ready = |decision| paced_ready(decision, "stored", "now");
+    assert_eq!(ready(Decision::Ordinary), Some("stored"));
+    assert_eq!(ready(Decision::Wake), Some("now"));
+    assert_eq!(ready(Decision::Hold), None);
 }

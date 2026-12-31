@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_rollback/rules.rs
++++ b/src/agent_control_transaction/restart_rollback/rules.rs
+@@ -199,3 +199,3 @@
+ pub fn keeps_closed_stop(current: AgentStatus, next: AgentStatus) -> bool {
+-    matches!(current, AgentStatus::Restarting) && matches!(next, AgentStatus::Deleting)
++    matches!(current, AgentStatus::Restarting)
+ }

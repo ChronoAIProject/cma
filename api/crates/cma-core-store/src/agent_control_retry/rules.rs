@@ -348,3 +348,12 @@ pub fn history_proved(
 ) -> bool {
     digest_kept(tail, last) && digest_kept(raw, head) && proved == sequence
 }
+
+// Rule — A retry ends the log with its own last entry, or keeps the observed one when it writes none.
+#[cfg_attr(verus_keep_ghost, verus_spec(end => ensures published_end_rule(written, observed, end)))]
+pub fn published_end<T>(written: Option<T>, observed: Option<T>) -> Option<T> {
+    match written {
+        Some(entry) => Some(entry),
+        None => observed,
+    }
+}

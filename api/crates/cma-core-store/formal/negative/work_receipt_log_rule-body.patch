@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_receipt/rules.rs
++++ b/src/agent_worker_transaction/publication_receipt/rules.rs
+@@ -81,3 +81,3 @@
+ pub fn log_whole(read: usize, published: usize) -> bool {
+-    read == published
++    read <= published
+ }

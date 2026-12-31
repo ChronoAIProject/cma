@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_custody/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_custody/rules_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn startup_epoch_rule(stored: StoredEpoch, claimed: StoredEpoch, same: bool) -> bool {
+-    same <==> {
++    same ==> {
+         ||| stored is Null && claimed is Null

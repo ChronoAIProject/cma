@@ -1216,6 +1216,8 @@ mod agent_log_transcript_header;
 #[path = "boundary/recovery_carrier_shape.rs"]
 mod recovery_carrier_shape;
 
+#[path = "boundary/recorded_publication.rs"]
+mod recorded_publication;
 #[path = "boundary/recovery_accepted_authority.rs"]
 mod recovery_accepted_authority;
 #[path = "boundary/recovery_admission.rs"]
@@ -1367,6 +1369,10 @@ mod agent_tool_open_identity;
 #[path = "boundary/suggestions.rs"]
 mod suggestions;
 
+#[path = "boundary/observation_acquisition.rs"]
+mod observation_acquisition;
+#[path = "boundary/observation_reads.rs"]
+mod observation_reads;
 #[path = "boundary/open_reply_loss.rs"]
 mod open_reply_loss;
 
@@ -1398,6 +1404,8 @@ mod snapshot_hierarchy;
 mod snapshot_sandbox_read;
 #[path = "boundary/stale_turn_evidence.rs"]
 mod stale_turn_evidence;
+#[path = "boundary/work_claim.rs"]
+mod work_claim;
 #[path = "boundary/work_claim_authority.rs"]
 mod work_claim_authority;
 #[path = "boundary/work_envelope.rs"]
@@ -1484,6 +1492,10 @@ mod agent_admission_replay_source;
 mod agent_connection_observations;
 #[path = "boundary/agent_control_errors.rs"]
 mod agent_control_errors;
+#[path = "boundary/agent_displaced_lease.rs"]
+mod agent_displaced_lease;
+#[path = "boundary/agent_due_work.rs"]
+mod agent_due_work;
 #[path = "boundary/agent_inspection_park.rs"]
 mod agent_inspection_park;
 #[path = "boundary/agent_lifecycle_startup.rs"]
@@ -1514,6 +1526,7 @@ mod attachment_witness;
 mod control_attempt;
 #[path = "boundary/control_lineage.rs"]
 mod control_lineage;
+#[path = "boundary/control_parents.rs"]
 mod control_parents;
 #[path = "boundary/control_preparation.rs"]
 mod control_preparation;
@@ -1521,6 +1534,12 @@ mod control_preparation;
 mod control_records;
 #[path = "boundary/control_retry.rs"]
 mod control_retry;
+#[path = "boundary/control_retry_record.rs"]
+mod control_retry_record;
+#[path = "boundary/control_publication.rs"]
+mod control_publication;
+#[path = "boundary/control_transaction.rs"]
+mod control_transaction;
 #[path = "boundary/creation_admission.rs"]
 mod creation_admission;
 #[path = "boundary/creation_coverage.rs"]
@@ -1567,10 +1586,22 @@ mod pending_adoption;
 mod pending_interrupt_pickup;
 #[path = "boundary/publication_contention.rs"]
 mod publication_contention;
+#[path = "boundary/owner_stop.rs"]
+mod owner_stop;
+#[path = "boundary/restart_rollback.rs"]
+mod restart_rollback;
 #[path = "boundary/publication_history.rs"]
 mod publication_history;
 #[path = "boundary/publication_log.rs"]
 mod publication_log;
+#[path = "boundary/publication_parents.rs"]
+mod publication_parents;
+#[path = "boundary/publication_receipt.rs"]
+mod publication_receipt;
+#[path = "boundary/publication_step.rs"]
+mod publication_step;
+#[path = "boundary/publication_write.rs"]
+mod publication_write;
 #[path = "boundary/recovery_discovery.rs"]
 mod recovery_discovery;
 #[path = "boundary/recovery_observations.rs"]
@@ -1589,6 +1620,8 @@ mod retained_provider_readback;
 mod retained_retry;
 #[path = "boundary/retained_revive_agents.rs"]
 mod retained_revive_agents;
+#[path = "boundary/retired_sandbox.rs"]
+mod retired_sandbox;
 #[path = "boundary/retirement_credential_marker.rs"]
 mod retirement_credential_marker;
 #[path = "boundary/retirement_parent_custody.rs"]
@@ -1625,8 +1658,22 @@ mod sign_in_publication;
 mod skill_claim;
 #[path = "boundary/skill_result_fence.rs"]
 mod skill_result_fence;
+#[path = "boundary/startup_claim.rs"]
+mod startup_claim;
 #[path = "boundary/startup_containment.rs"]
 mod startup_containment;
+#[path = "boundary/startup_custody.rs"]
+mod startup_custody;
+#[path = "boundary/startup_parents.rs"]
+mod startup_parents;
+#[path = "boundary/startup_readback.rs"]
+mod startup_readback;
+#[path = "boundary/startup_ready.rs"]
+mod startup_ready;
+#[path = "boundary/startup_source.rs"]
+mod startup_source;
+#[path = "boundary/startup_write.rs"]
+mod startup_write;
 #[path = "boundary/stop_evidence.rs"]
 mod stop_evidence;
 #[path = "boundary/store_errors.rs"]
@@ -1696,12 +1743,18 @@ mod image_update_request;
 #[path = "boundary/launch_repair_readback.rs"]
 mod launch_repair_readback;
 #[path = "boundary/launch_repair_receipt.rs"]
+#[path = "boundary/lifecycle_claims.rs"]
+mod lifecycle_claims;
 #[path = "boundary/lifecycle_cleanup.rs"]
 mod lifecycle_cleanup;
 #[path = "boundary/lifecycle_publication.rs"]
 mod lifecycle_publication;
 #[path = "boundary/lifecycle_readback.rs"]
 mod lifecycle_readback;
+#[path = "boundary/lifecycle_winner.rs"]
+mod lifecycle_winner;
+#[path = "boundary/lifecycle_writes.rs"]
+mod lifecycle_writes;
 #[path = "boundary/lost_revive.rs"]
 mod lost_revive;
 #[path = "boundary/message_feedback.rs"]

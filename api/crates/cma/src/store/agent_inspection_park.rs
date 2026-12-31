@@ -24,7 +24,7 @@ use mongodb::ClientSession;
 mod confirm;
 pub(super) use confirm::confirm;
 pub(super) mod recovery;
-pub(super) use cma_core_store::agent_inspection_park::{has_marker, ClaimPark, CLAIM_PROOF, FIELD};
+pub(super) use cma_core_store::agent_inspection_park::{ClaimPark, CLAIM_PROOF, FIELD};
 pub(crate) use recovery::command;
 
 impl MongoSandboxStore {

@@ -1,7 +1,14 @@
 //! The log store of an application whose complete scan returns the entries of one test.
-use super::{agent_log_legacy_proof::FixtureReads, mongo_peer::Peer};
+use super::{
+    agent_log_legacy_proof::{FixtureReads, PlainScan},
+    agent_log_writer_commit::Unstarted,
+    mongo_peer::Peer,
+};
 use cma_core_store::{
-    agent_log_segments::{log_store::SegmentLogStore, SegmentCollections, TransactionLogError},
+    agent_log_segments::{
+        capture::CaptureStore, log_store::SegmentLogStore, transaction_scope::TransactionIdentity,
+        writer_commit::PublicationStore, SegmentCollections, TransactionLogError,
+    },
     agent_log_storage::{
         append_readback::CompleteLogReader,
         complete_scan::IntegrityFailurePolicy,
@@ -11,11 +18,12 @@ use cma_core_store::{
         semantic_audit::SemanticAuditTerminal,
         summary::LogSummary,
     },
+    sandbox_storage::agent_records::agent_replacement_fields,
 };
 use futures_util::future::BoxFuture;
 use layer2_core::{
     ids::AgentId,
-    sandbox::{Agent, AgentLogEntry},
+    sandbox::{store::SandboxStoreError, Agent, AgentLogEntry},
 };
 use mongodb::{bson::Document, Client, ClientSession, Collection};
 use std::sync::{atomic::AtomicBool, Mutex};
@@ -30,6 +38,7 @@ pub(super) struct HistoryLog {
     source_keys: AtomicBool,
     cohort: bool,
     log: Mutex<Option<Scanned>>,
+    summary: Mutex<Option<LogSummary>>,
     scans: Mutex<Vec<(ScanCaller, String, u64, &'static str)>>,
 }
 
@@ -37,6 +46,12 @@ impl HistoryLog {
     /// The same store, with this choice for the Agents whose logs are read in part.
     pub(super) fn in_cohort(self, cohort: bool) -> Self {
         Self { cohort, ..self }
+    }
+
+    /// Give the next complete scan this summary instead of the common one.
+    pub(super) fn summarized(self, summary: LogSummary) -> Self {
+        *self.summary.lock().unwrap() = Some(summary);
+        self
     }
 
     /// Give the next complete scan this result.
@@ -55,8 +70,27 @@ impl HistoryLog {
             source_keys: AtomicBool::new(true),
             cohort: true,
             log: Mutex::new(Some(log)),
+            summary: Mutex::default(),
             scans: Mutex::default(),
         }
+    }
+
+    fn visit_all(
+        &self,
+        caller: ScanCaller,
+        agent_id: &AgentId,
+        through: u64,
+        policy: &'static str,
+        visit: &mut LogVisit<'_>,
+    ) -> Result<LogSummary, TransactionLogError> {
+        let scan = (caller, agent_id.to_string(), through, policy);
+        self.scans.lock().unwrap().push(scan);
+        let log = self.log.lock().unwrap().take().expect("one scan");
+        for entry in log? {
+            visit(entry).map_err(TransactionLogError::Domain)?;
+        }
+        let own = self.summary.lock().unwrap().take();
+        Ok(own.unwrap_or_else(summary))
     }
 
     /// The caller, the Agent, the end and the damage policy of every scan.
@@ -144,13 +178,14 @@ impl LegacyProofStore for HistoryLog {
 impl CompleteLogReader for HistoryLog {
     fn scan_complete<'a>(
         &'a self,
-        _: ScanCaller,
-        _: &'a AgentId,
-        _: u64,
-        _: &'a mut ClientSession,
-        _: &'a mut LogVisit<'a>,
+        caller: ScanCaller,
+        agent_id: &'a AgentId,
+        through: u64,
+        session: &'a mut ClientSession,
+        visit: &'a mut LogVisit<'a>,
     ) -> BoxFuture<'a, Result<LogSummary, TransactionLogError>> {
-        Box::pin(async { unreachable!("a history is read outside a snapshot") })
+        assert!(session.snapshot_time().is_some(), "the scan has a snapshot");
+        Box::pin(async move { self.visit_all(caller, agent_id, through, "snapshot", visit) })
     }
 
     fn scan_in_transaction<'a>(
@@ -162,18 +197,28 @@ impl CompleteLogReader for HistoryLog {
         failure_policy: IntegrityFailurePolicy,
         visit: &'a mut LogVisit<'a>,
     ) -> BoxFuture<'a, Result<LogSummary, TransactionLogError>> {
-        Box::pin(async move {
-            let policy = match failure_policy {
-                IntegrityFailurePolicy::Quarantine => "quarantine",
-                IntegrityFailurePolicy::ReportOnly => "report",
-            };
-            let scan = (caller, agent_id.to_string(), through, policy);
-            self.scans.lock().unwrap().push(scan);
-            let log = self.log.lock().unwrap().take().expect("one scan");
-            for entry in log? {
-                visit(entry).map_err(TransactionLogError::Domain)?;
-            }
-            Ok(summary())
-        })
+        let policy = match failure_policy {
+            IntegrityFailurePolicy::Quarantine => "quarantine",
+            IntegrityFailurePolicy::ReportOnly => "report",
+        };
+        Box::pin(async move { self.visit_all(caller, agent_id, through, policy, visit) })
+    }
+}
+
+impl CaptureStore for HistoryLog {
+    type Identity = TransactionIdentity;
+    type Scan = PlainScan;
+    const OTHER: ScanCaller = ScanCaller::Other;
+
+    fn begin_scan(_: ScanCaller) -> PlainScan {
+        PlainScan
+    }
+}
+
+impl PublicationStore for HistoryLog {
+    type Transactions = Unstarted;
+
+    fn replacement_fields(agent: &Agent) -> Result<Document, SandboxStoreError> {
+        agent_replacement_fields(agent)
     }
 }

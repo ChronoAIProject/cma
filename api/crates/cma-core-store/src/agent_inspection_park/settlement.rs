@@ -1,11 +1,18 @@
 //! Settle one confirmation through a bounded number of transactions.
+use super::InspectionConfirmation;
 use crate::{
     sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts,
-    sandbox_transactions::ApplyError, transaction_terminal::publication::CommitOutcome,
+    sandbox_transactions::ApplyError,
+    transaction_terminal::{
+        guarded::{AdmittedTransaction, GuardedSession, GuardedTerminal as _},
+        publication::{commit_transaction, start_transaction, CommitOutcome},
+    },
+    CoreStore,
 };
 use cma_kit_mongo::{retry::transient_retry_delay, transactions::is_transient};
-use layer2_core::{agent_ownership::OwnershipError, sandbox::store::SandboxStoreError};
-use mongodb::error::Error;
+use futures_util::future::BoxFuture;
+use layer2_core::{agent_ownership::OwnershipError, sandbox::store::SandboxStoreError, AgentId};
+use mongodb::{error::Error, ClientSession};
 use std::{fmt::Display, future::Future};
 
 pub mod rules;
@@ -13,35 +20,35 @@ use rules::{
     applied_step, commit_step, read_back, start_repeats, Applied, AppliedStep, CommitStep,
 };
 
-/// The transactions of one admitted member. The application opens and fences them.
-pub trait ConfirmTransaction {
-    type Session: Send;
-    fn start(&mut self) -> impl Future<Output = Result<Self::Session, Error>> + Send;
-    /// Write the confirmation. `false` means that its claim is no longer stored.
-    fn apply(
-        &mut self,
-        session: &mut Self::Session,
-    ) -> impl Future<Output = Result<bool, ApplyError>> + Send;
-    fn abort(
-        &mut self,
-        session: &mut Self::Session,
-    ) -> impl Future<Output = Result<(), Error>> + Send;
-    fn commit(&mut self, session: &mut Self::Session)
-        -> impl Future<Output = CommitOutcome> + Send;
-    /// Read whether the confirmation is stored.
-    fn confirmed(&mut self) -> impl Future<Output = Result<bool, SandboxStoreError>> + Send;
+/// An open session, with the admission of its member while the transaction runs.
+pub type AdmittedSession = (GuardedSession, Option<AdmittedTransaction>);
+
+/// Open a session that may write for this Agent. The application owns the admission and its wait.
+pub type OpenSession<S> =
+    for<'a> fn(&'a S, &'a AgentId) -> BoxFuture<'a, Result<AdmittedSession, Error>>;
+
+/// Fence the effect of this Agent in the transaction. The application owns the fence.
+pub type FenceAgent<S> =
+    for<'a> fn(&'a S, &'a AgentId, &'a mut ClientSession) -> BoxFuture<'a, Result<(), ApplyError>>;
+
+/// One claimed park to confirm, with the two steps that the application still owns.
+pub struct ClaimedPark<'a, S> {
+    pub store: &'a S,
+    pub core: &'a CoreStore,
+    pub agent: &'a AgentId,
+    pub confirmation: &'a InspectionConfirmation,
+    pub open: OpenSession<S>,
+    pub fence: FenceAgent<S>,
 }
 
 /// Confirm once, and repeat only what is known to have left nothing behind.
-// formal: core — Repeat a known abort within the attempts, and read an unknown commit back. | MongoDB driver, clock and the transactions of the caller | The first attempt does not wait. Also decided by agent_inspection_park::settlement::rules::start_repeats, agent_inspection_park::settlement::rules::commit_step, agent_inspection_park::settlement::rules::read_back, sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts. | agent_inspection_park::settlement::rules::applied_step
-pub async fn settle_confirmation<T: ConfirmTransaction + Send>(
-    transaction: &mut T,
-) -> Result<(), OwnershipError> {
+// formal: core — Repeat a known abort within the attempts, and read an unknown commit back. | MongoDB driver, clock and the session and fence of the caller | The first attempt does not wait. Also decided by agent_inspection_park::settlement::rules::start_repeats, agent_inspection_park::settlement::rules::commit_step, agent_inspection_park::settlement::rules::read_back, sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts. | agent_inspection_park::settlement::rules::applied_step
+pub async fn settle_confirmation<S: Sync>(park: &ClaimedPark<'_, S>) -> Result<(), OwnershipError> {
     for attempt in retirement_receipt_attempts() {
         if attempt > 0 {
             tokio::time::sleep(transient_retry_delay(attempt)).await;
         }
-        let mut session = match transaction.start().await {
+        let mut session = match start(park).await {
             Ok(session) => session,
             Err(error) => {
                 if start_repeats(is_transient(&error)) {
@@ -50,20 +57,21 @@ pub async fn settle_confirmation<T: ConfirmTransaction + Send>(
                 return Err(unavailable(error));
             }
         };
-        let applied = transaction.apply(&mut session).await;
+        let applied = write(park, &mut session).await;
         let step = applied_step(Applied::from(&applied));
         if step == AppliedStep::Commit {
-            match commit_step(transaction.commit(&mut session).await) {
+            match commit_step(commit(&mut session).await) {
                 CommitStep::Confirmed => return Ok(()),
                 CommitStep::Repeat => continue,
                 CommitStep::ReadBack => {
                     drop(session);
-                    return read_back(transaction.confirmed().await.map_err(unavailable)?);
+                    let stored = park.core.inspection_confirmed(park.confirmation).await;
+                    return read_back(stored.map_err(unavailable)?);
                 }
                 CommitStep::Fail(error) => return Err(unavailable(error)),
             }
         }
-        transaction.abort(&mut session).await.map_err(unavailable)?;
+        abort(&mut session).await.map_err(unavailable)?;
         match (step, applied) {
             (AppliedStep::Repeat, _) => continue,
             (AppliedStep::Fail, Err(error)) => return Err(refused(error)),
@@ -73,6 +81,62 @@ pub async fn settle_confirmation<T: ConfirmTransaction + Send>(
     Err(OwnershipError::Unavailable(
         "inspection park confirmation transaction did not settle".into(),
     ))
+}
+
+// formal: blocked — Open a session of the application and begin its transaction. | MongoDB driver and the admission of the caller | A transaction that does not begin gives its admission back, and the error stays the original one. | inspection_settlement::an_admission_is_held_for_one_transaction
+async fn start<S: Sync>(park: &ClaimedPark<'_, S>) -> Result<AdmittedSession, Error> {
+    let (mut session, mut admission) = (park.open)(park.store, park.agent).await?;
+    let begun = admitted(admission.as_ref(), start_transaction(&mut session)).await;
+    if let Err(error) = begun {
+        release(&mut admission);
+        return Err(error);
+    }
+    Ok((session, admission))
+}
+
+/// Write the confirmation. `false` means that its claim is no longer stored.
+// formal: no decision — Fence the Agent, then write both exact rows on the same session.
+async fn write<S: Sync>(
+    park: &ClaimedPark<'_, S>,
+    (session, admission): &mut AdmittedSession,
+) -> Result<bool, ApplyError> {
+    let fenced = async {
+        (park.fence)(park.store, park.agent, session).await?;
+        let confirmation = park.confirmation;
+        park.core
+            .confirm_inspected_work(confirmation, session)
+            .await
+    };
+    admitted(admission.as_ref(), fenced).await
+}
+
+// formal: no decision — Commit in the scope of the admission, then give the admission back.
+async fn commit((session, admission): &mut AdmittedSession) -> CommitOutcome {
+    let outcome = admitted(admission.as_ref(), commit_transaction(session)).await;
+    release(admission);
+    outcome
+}
+
+// formal: no decision — Abort in the scope of the admission, then give the admission back.
+async fn abort((session, admission): &mut AdmittedSession) -> Result<(), Error> {
+    let ended = admitted(admission.as_ref(), session.abort_guarded()).await;
+    release(admission);
+    ended
+}
+
+// formal: blocked — Run one step, in the scope of the admission when the member has one. | tokio task local | Both ways run the same step exactly once. | inspection_settlement::an_admission_is_held_for_one_transaction
+async fn admitted<T>(admission: Option<&AdmittedTransaction>, step: impl Future<Output = T>) -> T {
+    match admission {
+        Some(admitted) => admitted.scope(step).await,
+        None => step.await,
+    }
+}
+
+// formal: blocked — Give the admission back once. | Admission guard | The server has settled the transaction, so no session is ended. | inspection_settlement::an_admission_is_held_for_one_transaction
+fn release(admission: &mut Option<AdmittedTransaction>) {
+    if let Some(admitted) = admission.take() {
+        admitted.disarm();
+    }
 }
 
 impl From<&Result<bool, ApplyError>> for Applied {

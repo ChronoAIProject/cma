@@ -1,13 +1,13 @@
 //! Qualify and persist the receiver acknowledgement for a retained Agent Stop.
 
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
-use cma_core_store::guarded::GuardedWriteError;
+#[cfg(test)]
+use cma_core_store::agent_worker_transaction::owner_stop::settlement_predicate;
 #[cfg(test)]
 use cma_core_store::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
+    check_fence, transition_with_fence_where, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
-use cma_core_store::sandbox_transactions::stop_settlement::StopWriteOverflow;
-use cma_core_store::sandbox_transactions::stop_settlement_query::{self, StopWriteIdentity};
+#[cfg(test)]
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{AgentRuntimeLineage, SandboxStore, SandboxStoreError};
 use layer2_core::sandbox::{Agent, Sandbox};
@@ -20,9 +20,7 @@ use mongodb::options::ReadConcern;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 
 use cma_core_store::agent_stop_evidence as stop_evidence;
-pub(in crate::store) use cma_core_store::agent_stop_evidence::{
-    matches_stop_effect, OWNER_STOP_ACKNOWLEDGEMENT,
-};
+pub(in crate::store) use cma_core_store::agent_stop_evidence::OWNER_STOP_ACKNOWLEDGEMENT;
 
 /// The acknowledgement keeps the receipt type of the runtime owner.
 pub(crate) type OwnerStopAcknowledgement =
@@ -191,29 +189,6 @@ pub(in crate::store) fn read_stop_evidence(
     agent: &Agent,
 ) -> Result<Option<OwnerStopAcknowledgement>, SandboxStoreError> {
     stop_evidence::read_stop_evidence(row, agent, stop_parts)
-}
-
-pub(in crate::store) fn settlement_predicate(
-    agent: &Agent,
-    lease: &ActiveOpLease,
-) -> Result<Document, GuardedWriteError> {
-    stop_settlement_query::settlement_predicate(
-        StopWriteIdentity {
-            owner: agent.owner.as_str(),
-            workspace: agent.workspace_id.as_str(),
-            sandbox: agent.sandbox_id.as_str(),
-            worktree: agent.worktree_id.as_str(),
-        },
-        agent.revision,
-        lease,
-    )
-    .map_err(|overflow| {
-        let field = match overflow {
-            StopWriteOverflow::Revision => "owner Stop revision",
-            StopWriteOverflow::OriginFence => "originating Stop fence",
-        };
-        GuardedWriteError::Invalid(format!("{field} exceeds the BSON integer range"))
-    })
 }
 
 /// Qualify the Stop acknowledgement from the snapshot used for Restart admission.

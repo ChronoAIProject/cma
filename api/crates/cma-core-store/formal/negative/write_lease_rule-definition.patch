@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_write/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_write/rules_spec.rs
+@@ -32,3 +32,3 @@
+     } else {
+-        lease is None
++        true
+     }

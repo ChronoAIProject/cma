@@ -261,6 +261,7 @@ impl RecoveryService {
         let authorized = self.authorize(caller, &request.agent_id).await?;
         transactions::claim(
             &authority::store(&self.store),
+            settlement::live_agents,
             settlement::ClaimRequest {
                 authorized: &authorized,
                 request,
@@ -282,6 +283,7 @@ impl RecoveryService {
         let authorized = self.authorize(caller, &claim.work.request.agent_id).await?;
         transactions::complete(
             &authority::store(&self.store),
+            settlement::live_agents,
             &authorized,
             claim,
             confirmation,
@@ -300,6 +302,7 @@ impl RecoveryService {
         let authorized = self.authorize(caller, &claim.work.request.agent_id).await?;
         transactions::retry(
             &authority::store(&self.store),
+            settlement::live_agents,
             &authorized,
             claim,
             now,

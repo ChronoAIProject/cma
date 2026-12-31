@@ -108,4 +108,12 @@ pub open spec fn pacing_latest_rule(now: &str, seconds: Option<u64>, result: Lat
     }
 }
 
+pub open spec fn paced_ready_rule<T>(decision: Decision, stored: T, now: T, ready: Option<T>) -> bool {
+    match decision {
+        Decision::Ordinary => ready == Some(stored),
+        Decision::Wake => ready == Some(now),
+        Decision::Hold => ready is None,
+    }
+}
+
 }

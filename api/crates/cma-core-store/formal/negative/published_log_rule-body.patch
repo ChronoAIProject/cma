@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/publication_write/rules.rs
++++ b/src/agent_worker_transaction/publication_write/rules.rs
+@@ -35,3 +35,2 @@
+         Some(staged) => PublishedLog::Adopted(staged),
+-        None if segmented => PublishedLog::Segmented,
+         None => PublishedLog::Legacy,

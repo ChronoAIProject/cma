@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/owner_stop/rules_spec.rs
++++ b/src/agent_worker_transaction/owner_stop/rules_spec.rs
+@@ -17,3 +17,3 @@
+         &&& budget is Settle || budget is Refused
+-        &&& receipt.ensures((), budget is Settle)
++        &&& budget is Settle ==> receipt.ensures((), true)
+     }

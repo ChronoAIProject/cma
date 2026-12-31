@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/observer/rules.rs
++++ b/src/agent_observation_lease/observer/rules.rs
+@@ -216,3 +216,3 @@
+     } else if answered {
+-        RefreshStep::Read(left)
++        RefreshStep::Kept(left)
+     } else {

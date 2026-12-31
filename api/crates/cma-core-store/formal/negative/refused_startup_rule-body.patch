@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/publication_parents/rules.rs
++++ b/src/agent_worker_transaction/publication_parents/rules.rs
+@@ -61,3 +61,2 @@
+         && step.starts
+-        && step.debts == 0
+         && named

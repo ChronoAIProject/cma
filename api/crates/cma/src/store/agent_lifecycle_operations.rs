@@ -7,17 +7,26 @@
 
 use std::time::{Duration, SystemTime};
 
-use cma_core_store::agent_lifecycle_startup;
+pub(crate) use cma_core_store::agent_lifecycle_operations::claims::DISCOVERY_BATCH;
+pub(crate) use cma_core_store::agent_lifecycle_operations::writes::LifecycleEvent;
+#[cfg(test)]
+use cma_core_store::agent_lifecycle_operations::writes::MAX_EVENTS;
+use cma_core_store::{
+    agent_lifecycle_operations::{claims::due_or_unset, OperationError},
+    agent_lifecycle_startup,
+};
 use futures_util::TryStreamExt;
 use layer1_public::rest::{
     AgentLifecycleConnectionRequired, AgentLifecycleCreateRequest, AgentLifecycleEventView,
     AgentLifecycleOperationView,
 };
-use layer2_core::{now_rfc3339, Capability, StoreError, SubjectId};
+#[cfg(test)]
+use layer2_core::now_rfc3339;
+use layer2_core::{Capability, StoreError, SubjectId};
 use mongodb::{
     bson::{doc, Bson, DateTime},
     error::{Error, ErrorKind, WriteFailure},
-    options::{IndexOptions, ReturnDocument},
+    options::IndexOptions,
     Collection, Database, IndexModel,
 };
 use serde::{Deserialize, Serialize};
@@ -39,12 +48,7 @@ pub(super) use admission::pending_filter;
 pub(crate) use admission::LifecycleCreateError;
 
 pub(crate) const COLLECTION: &str = "agent_lifecycle_operations";
-// Renewable claims advance a durable fence on every acquisition. A
-// crashed worker becomes eligible for periodic discovery after this bound.
-const LEASE: Duration = Duration::from_secs(5);
 pub(crate) const HEARTBEAT: Duration = Duration::from_secs(1);
-pub(crate) const DISCOVERY_BATCH: usize = 16;
-const MAX_EVENTS: i32 = 32;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -129,15 +133,6 @@ impl From<(LifecycleInput, Option<layer2_core::SandboxId>)> for LifecycleAdmissi
             selection: None,
         }
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct LifecycleEvent {
-    pub sequence: u64,
-    pub phase: String,
-    pub status: String,
-    pub message: String,
-    pub occurred_at: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -404,22 +399,16 @@ fn driver(error: Error) -> StoreError {
     StoreError::Unavailable(format!("Agent lifecycle operation store: {error}"))
 }
 
+fn store_error(error: OperationError) -> StoreError {
+    match error {
+        OperationError::Refused(error) => error,
+        OperationError::Driver(error) => driver(error),
+    }
+}
+
 fn is_duplicate_key(error: &Error) -> bool {
     matches!(
         error.kind.as_ref(),
         ErrorKind::Write(WriteFailure::WriteError(write)) if write.code == 11_000
     )
-}
-
-// Expression type checks require a scalar date. Query $type/null predicates
-// traverse arrays, which must not turn a malformed lease into authority.
-fn due_or_unset(field: &str) -> mongodb::bson::Document {
-    let path = format!("${field}");
-    doc! { "$or": [
-        { "$in": [{ "$type": &path }, ["missing", "null"]] },
-        { "$and": [
-            { "$eq": [{ "$type": &path }, "date"] },
-            { "$lte": [&path, "$$NOW"] },
-        ] },
-    ] }
 }

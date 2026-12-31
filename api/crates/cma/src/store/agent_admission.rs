@@ -2,18 +2,17 @@
 
 use std::future::Future;
 
-use cma_core_store::agent_admission::commit::{admit_agent, AdmissionCommit, AdmissionOptions};
-use cma_core_store::agent_log_segments::writer_commit::Recorded;
+use cma_core_store::agent_admission::commit::{admit_agent, AdmissionOptions, AdmissionSteps};
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::{
     AgentAdmission, AgentAdmissionResult, AgentAdmissionStore, SandboxStoreError,
 };
-use layer2_core::{trigger_domain::LaunchInitiation, SandboxId};
+use layer2_core::trigger_domain::LaunchInitiation;
 use mongodb::bson::doc;
 
 #[cfg(test)]
 use super::agent_admission_records::reconcile_created;
-use super::agent_admission_records::AdmissionReceipt;
+use super::agent_admission_records::{AdmissionReceipt, EVIDENCE};
 use super::sandbox_mongo::{wait_for_reconciliation, MongoSandboxStore};
 
 pub(in crate::store) use cma_core_store::agent_admission::{
@@ -37,41 +36,30 @@ pub(in crate::store) use cma_core_store::agent_admission_errors::ApplyError;
 #[path = "agent_admission/error_port.rs"]
 mod errors;
 
-impl AdmissionCommit for MongoSandboxStore {
-    type Publication = Recorded;
+/// The steps of an admission that still belong to this package.
+pub(in crate::store) static ADMISSION: AdmissionSteps<MongoSandboxStore> = AdmissionSteps {
+    evidence: &EVIDENCE,
+    apply: apply_in_scope,
+    wait: |_, context, read| Box::pin(wait_for_reconciliation(context, read)),
+    agent_admitted: MongoSandboxStore::notify_agent_admitted,
+    command_admitted: MongoSandboxStore::notify_agent_command_admitted_for_sandbox,
+};
 
-    fn apply<'a>(
-        &'a self,
-        admission: &'a AgentAdmission,
-        options: &'a AdmissionOptions,
-        scope: &'a mut TransactionScope<'_>,
-    ) -> BoxFuture<'a, Result<AdmissionReceipt, ApplyError>> {
-        Box::pin(apply_catalogue(
-            self,
-            admission,
-            options.reuse_existing,
-            options.catalogue,
-            options.initiation.as_ref(),
-            options.lifecycle_token.as_deref(),
-            scope,
-        ))
-    }
-
-    fn wait<T: Send + 'static>(
-        &self,
-        context: &'static str,
-        read: impl Future<Output = T> + Send + 'static,
-    ) -> impl Future<Output = Result<T, String>> + Send {
-        wait_for_reconciliation(context, read)
-    }
-
-    fn agent_admitted(&self, sandbox: &SandboxId) {
-        self.notify_agent_admitted(sandbox);
-    }
-
-    fn command_admitted(&self, sandbox: &SandboxId) {
-        self.notify_agent_command_admitted_for_sandbox(sandbox);
-    }
+fn apply_in_scope<'a>(
+    store: &'a MongoSandboxStore,
+    admission: &'a AgentAdmission,
+    options: &'a AdmissionOptions,
+    scope: &'a mut TransactionScope<'_>,
+) -> BoxFuture<'a, Result<AdmissionReceipt, ApplyError>> {
+    Box::pin(apply_catalogue(
+        store,
+        admission,
+        options.reuse_existing,
+        options.catalogue,
+        options.initiation.as_ref(),
+        options.lifecycle_token.as_deref(),
+        scope,
+    ))
 }
 
 impl MongoSandboxStore {
@@ -88,7 +76,7 @@ impl MongoSandboxStore {
             initiation,
             lifecycle_token: None,
         };
-        Box::pin(admit_agent(self, admission, options))
+        Box::pin(admit_agent(self, &ADMISSION, admission, options))
     }
 
     fn admit_claimed_agent(
@@ -102,7 +90,7 @@ impl MongoSandboxStore {
             initiation: None,
             lifecycle_token: Some(token),
         };
-        Box::pin(admit_agent(self, admission, options))
+        Box::pin(admit_agent(self, &ADMISSION, admission, options))
     }
 }
 

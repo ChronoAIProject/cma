@@ -140,4 +140,11 @@ fn the_latest_delay_ends_in_five_minutes() {
     assert((usual matches LatestDelay::Second(end) && end == 400) && (last matches LatestDelay::Second(end) && end == u64::MAX) && (unread matches LatestDelay::Unread(now) && now@ == "12:00"@)); // checks pacing_latest_rule with failure_pacing_client::the_latest_delay_ends_in_five_minutes in failure_pacing::the_latest_delay_ends_in_five_minutes
 }
 
+fn a_hint_sets_the_ready_time() {
+    let ordinary = paced_ready(Decision::Ordinary, 5u8, 9u8);
+    let woken = paced_ready(Decision::Wake, 5u8, 9u8);
+    let held = paced_ready(Decision::Hold, 5u8, 9u8);
+    assert(ordinary == Some(5u8) && woken == Some(9u8) && held is None); // checks paced_ready_rule with failure_pacing_client::a_hint_sets_the_ready_time in failure_pacing::a_hint_sets_the_ready_time
+}
+
 }

@@ -42,7 +42,7 @@ const BEFORE: &str = "2026-12-31T00:00:00Z";
 const AT: &str = "2026-12-31T00:01:00Z";
 const READY: &str = "2026-12-31T00:02:00Z";
 
-const OPERATIONS: [MajorOpKind; 13] = [
+pub(super) const OPERATIONS: [MajorOpKind; 13] = [
     MajorOpKind::ClaimPreparedSandbox,
     MajorOpKind::ProvisionSandbox,
     MajorOpKind::CreateWorkspace,
@@ -64,7 +64,7 @@ const AGENT_OPERATIONS: [MajorOpKind; 5] = [
     MajorOpKind::RestartAgent,
     MajorOpKind::DeleteAgent,
 ];
-const STATUSES: [AgentStatus; 11] = [
+pub(super) const STATUSES: [AgentStatus; 11] = [
     AgentStatus::Starting,
     AgentStatus::Ready,
     AgentStatus::Working,
@@ -108,7 +108,7 @@ fn failed_close() -> AgentLogKind {
 }
 
 /// A stopping Agent with its log: the creation, and one failed close.
-fn stopping() -> (Agent, Vec<AgentLogEntry>) {
+pub(super) fn stopping() -> (Agent, Vec<AgentLogEntry>) {
     let mut agent = super::retained_decisions::agent();
     agent.status = AgentStatus::Stopping;
     agent.revision = 5;
@@ -125,7 +125,7 @@ fn stopping() -> (Agent, Vec<AgentLogEntry>) {
 }
 
 /// The Agent row, with a stored proof of this log.
-fn stored(agent: &Agent, log: &[AgentLogEntry]) -> Document {
+pub(super) fn stored(agent: &Agent, log: &[AgentLogEntry]) -> Document {
     let raw: Vec<_> = log
         .iter()
         .map(|entry| RawDocumentBuf::try_from(&log_document(entry).unwrap()).unwrap())

@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/rules.rs
++++ b/src/agent_control_transaction/rules.rs
+@@ -182,3 +182,3 @@
+     match stored {
+-        Some(fence) => OriginGuard::Equal(fence),
++        Some(_) => OriginGuard::Absent,
+         None => OriginGuard::Absent,

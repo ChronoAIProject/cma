@@ -35,7 +35,7 @@ use rules::{
     binding_is_request, bound_agent, reads_snapshot, replay_answer, startup_proof, BindingRefusal,
     ReplayAnswer, ReplayFact, ReuseBinding, StartupProof,
 };
-pub use unknown::{existing_admission_reader, reused_admission_reader, ReusePublication};
+pub use unknown::{existing_admission_reader, reused_admission_reader};
 
 /// Everything that the admission of a new Agent wrote.
 pub struct CreatedReceipt {
@@ -51,19 +51,19 @@ pub struct CreatedReceipt {
 }
 
 /// An Agent that an admission took over, with the publication that recorded it.
-pub struct ReusedReceipt<Publication = Recorded> {
+pub struct ReusedReceipt {
     pub creation: AgentCreation,
-    pub recorded: Publication,
+    pub recorded: Recorded,
 }
 
 /// What one admission transaction did.
-pub enum AdmissionReceipt<Publication = Recorded> {
+pub enum AdmissionReceipt {
     Created(Box<CreatedReceipt>),
     Existing(Box<AgentCreation>),
-    Reused(Box<ReusedReceipt<Publication>>),
+    Reused(Box<ReusedReceipt>),
 }
 
-impl<Publication> AdmissionReceipt<Publication> {
+impl AdmissionReceipt {
     // formal: blocked — Report a new Agent as created and every other one as existing. | Layer 2 admission result | Each of the three receipts keeps its own creation and its category. | admission_records::every_receipt_reports_its_own_creation
     pub fn result(&self) -> AgentAdmissionResult {
         match self {
@@ -83,52 +83,66 @@ pub struct BoundReplay<'a> {
     pub binding: &'a Document,
 }
 
-/// The application's readers for the evidence that a replay needs besides its own rows.
-pub trait AdmissionRecords: LegacyProofStore + ReplaySourcePort {
-    fn core_store(&self) -> &CoreStore;
-
-    fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError>;
-
-    /// The first command of a startup, proved by the rows of the same session.
-    fn startup_witness<'a>(
-        &'a self,
-        agent_row: &'a Document,
-        agent: &'a Agent,
-        session: &'a mut ClientSession,
+/// Prove the first command of a startup by the rows of the same session.
+pub type ProveStartup<S> =
+    for<'a> fn(
+        &'a S,
+        &'a Document,
+        &'a Agent,
+        &'a mut ClientSession,
     ) -> BoxFuture<'a, Result<StartupCommandWitness, GuardedWriteError>>;
 
-    /// Refuse a reused Agent whose log does not hold the bound publication.
-    fn require_publication<'a>(
-        &'a self,
-        replay: BoundReplay<'a>,
-        session: &'a mut ClientSession,
-        snapshot: bool,
-    ) -> BoxFuture<'a, Result<(), TransactionLogError>>;
+/// Refuse a reused Agent whose log does not hold the bound publication. The last argument says
+/// whether the read names the snapshot of its session.
+pub type RequirePublication<S> = for<'a> fn(
+    &'a S,
+    BoundReplay<'a>,
+    &'a mut ClientSession,
+    bool,
+) -> BoxFuture<'a, Result<(), TransactionLogError>>;
 
-    /// Refuse an Agent whose Trigger command does not match its first message.
-    fn require_command_receipt<'a>(
-        &'a self,
-        agent: &'a Agent,
-        session: &'a mut ClientSession,
-        snapshot: bool,
-    ) -> BoxFuture<'a, Result<(), SandboxStoreError>>;
+/// Refuse an Agent whose Trigger command does not match its first message. The last argument says
+/// whether the read names the snapshot of its session.
+pub type RequireCommandReceipt<S> = for<'a> fn(
+    &'a S,
+    &'a Agent,
+    &'a mut ClientSession,
+    bool,
+) -> BoxFuture<'a, Result<(), SandboxStoreError>>;
 
-    /// Who created this Agent, read in the snapshot of the session.
-    fn creation_provenance<'a>(
-        &'a self,
-        agent_id: &'a str,
-        session: &'a mut ClientSession,
+/// Read who created this Agent in the snapshot of the session.
+pub type ReadProvenance<S> =
+    for<'a> fn(
+        &'a S,
+        &'a str,
+        &'a mut ClientSession,
     ) -> BoxFuture<'a, Result<Option<AgentCreationProvenance>, SandboxStoreError>>;
+
+/// The evidence of a replay that the application still reads, each on the session of its caller.
+pub struct ReplayEvidence<S> {
+    pub core: fn(&S) -> &CoreStore,
+    pub startup_witness: ProveStartup<S>,
+    pub require_publication: RequirePublication<S>,
+    pub require_command_receipt: RequireCommandReceipt<S>,
+}
+
+/// The evidence of a new Agent that the application still reads, besides that of a replay.
+pub struct CreatedEvidence<S> {
+    pub replay: ReplayEvidence<S>,
+    pub read_sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
+    pub creation_provenance: ReadProvenance<S>,
 }
 
 // formal: blocked — Load an earlier admission inside the transaction of the new one. | MongoDB driver | Every read stays on the caller's session, without a snapshot read concern. | admission_records::a_replay_reads_in_the_mode_of_its_caller
-pub async fn replay_in_transaction<S: AdmissionRecords>(
+pub async fn replay_in_transaction<S: LegacyProofStore + ReplaySourcePort>(
     store: &S,
+    evidence: &ReplayEvidence<S>,
     admission: &AgentAdmission,
     session: &mut ClientSession,
 ) -> Result<Option<AdmissionReceipt>, HelperError> {
     Box::pin(load_replay(
         store,
+        evidence,
         admission,
         session,
         ReplayRead::Transaction,
@@ -137,20 +151,28 @@ pub async fn replay_in_transaction<S: AdmissionRecords>(
 }
 
 // formal: blocked — Load an earlier admission in the caller's snapshot. | MongoDB driver | Every read names the snapshot, and a driver error is unavailable. | admission_records::a_replay_reads_in_the_mode_of_its_caller
-pub async fn replay_at_snapshot<S: AdmissionRecords>(
+pub async fn replay_at_snapshot<S: LegacyProofStore + ReplaySourcePort>(
     store: &S,
+    evidence: &ReplayEvidence<S>,
     admission: &AgentAdmission,
     session: &mut ClientSession,
 ) -> Result<Option<AgentAdmissionResult>, SandboxStoreError> {
-    Box::pin(load_replay(store, admission, session, ReplayRead::Snapshot))
-        .await
-        .map(|receipt| receipt.map(|receipt| receipt.result()))
-        .map_err(load_error)
+    Box::pin(load_replay(
+        store,
+        evidence,
+        admission,
+        session,
+        ReplayRead::Snapshot,
+    ))
+    .await
+    .map(|receipt| receipt.map(|receipt| receipt.result()))
+    .map_err(load_error)
 }
 
 // formal: blocked — Load the admission that won this key, at the time of the lost insert. | MongoDB driver | The snapshot session names the supplied time, and a driver error is unavailable. | admission_records::a_lost_insert_reads_the_winner_at_its_time
-pub async fn replay_after_duplicate<S: AdmissionRecords>(
+pub async fn replay_after_duplicate<S: LegacyProofStore + ReplaySourcePort>(
     store: &S,
+    evidence: &ReplayEvidence<S>,
     admission: &AgentAdmission,
     snapshot_time: Timestamp,
 ) -> Result<Option<AgentAdmissionResult>, SandboxStoreError> {
@@ -161,18 +183,20 @@ pub async fn replay_after_duplicate<S: AdmissionRecords>(
         .snapshot_time(snapshot_time)
         .await
         .map_err(unavailable)?;
-    replay_at_snapshot(store, admission, &mut session).await
+    replay_at_snapshot(store, evidence, admission, &mut session).await
 }
 
 // formal: core — Load the Agent of this key with its Worktree and first log entry, and accept it only as the replay of the same request. | MongoDB driver and the Layer 2 creation | Read the binding, the Agent, its input, startup, publication, command, Worktree and first entry in this order on the caller's session, then hand over the facts. Also decided by agent_admission::records::rules::reads_snapshot. | agent_admission::records::rules::replay_answer
-pub async fn load_replay<S: AdmissionRecords>(
+pub async fn load_replay<S: LegacyProofStore + ReplaySourcePort>(
     store: &S,
+    evidence: &ReplayEvidence<S>,
     admission: &AgentAdmission,
     session: &mut ClientSession,
     read: ReplayRead,
 ) -> Result<Option<AdmissionReceipt>, HelperError> {
     let key = binding_id(admission)?;
-    let bindings = store.core_store().reuse_binding_rows();
+    let core = (evidence.core)(store);
+    let bindings = core.reuse_binding_rows();
     let binding = read_one(&bindings, doc! { "_id": key }, read)
         .session(&mut *session)
         .await
@@ -197,7 +221,7 @@ pub async fn load_replay<S: AdmissionRecords>(
     };
     let agent = S::Reads::read_agent(&row)?;
     require_replay_input(admission, &agent, binding.as_ref().unwrap_or(&row))?;
-    require_startup(store, &row, &agent, session).await?;
+    require_startup(store, evidence.startup_witness, &row, &agent, session).await?;
     let snapshot = reads_snapshot(read);
     if let Some(binding) = &binding {
         let replay = BoundReplay {
@@ -206,12 +230,10 @@ pub async fn load_replay<S: AdmissionRecords>(
             agent_row: &row,
             binding,
         };
-        store.require_publication(replay, session, snapshot).await?;
+        (evidence.require_publication)(store, replay, session, snapshot).await?;
     }
-    store
-        .require_command_receipt(&agent, session, snapshot)
-        .await?;
-    let worktrees = store.core_store().worktree_rows();
+    (evidence.require_command_receipt)(store, &agent, session, snapshot).await?;
+    let worktrees = core.worktree_rows();
     let worktree = read_one(&worktrees, doc! { "_id": agent.worktree_id.as_str() }, read)
         .session(&mut *session)
         .await
@@ -284,8 +306,9 @@ pub fn bound_query(
 }
 
 // formal: core — Prove the first command of a startup, and refuse an unfinished start without one. | BSON Agent row | Read the command field and the kind of the held operation, and ask the application only for a recorded command. | agent_admission::records::rules::startup_proof
-async fn require_startup<S: AdmissionRecords>(
+async fn require_startup<S: Sync>(
     store: &S,
+    prove: ProveStartup<S>,
     row: &Document,
     agent: &Agent,
     session: &mut ClientSession,
@@ -296,7 +319,7 @@ async fn require_startup<S: AdmissionRecords>(
         .and_then(|lease| lease.get_str("op_kind").ok());
     match startup_proof(row.contains_key("startup_command"), operation) {
         StartupProof::Witness => {
-            store.startup_witness(row, agent, session).await?;
+            prove(store, row, agent, session).await?;
             Ok(())
         }
         StartupProof::Refused => Err(SandboxStoreError::Conflict.into()),
@@ -305,7 +328,7 @@ async fn require_startup<S: AdmissionRecords>(
 }
 
 // formal: blocked — Take the first log entry from the segments, or from the ordinary log without them. | MongoDB driver | The range before entry one is asked first, and only an Agent without segments is scanned. Decided by agent_admission::records::rules::reads_snapshot and agent_admission_replay_source::rules::replay_source_plan. | admission_records::the_first_entry_comes_from_the_ordinary_log_without_segments
-async fn initial_log<S: AdmissionRecords>(
+async fn initial_log<S: LegacyProofStore + ReplaySourcePort>(
     store: &S,
     agent: &Agent,
     session: &mut ClientSession,

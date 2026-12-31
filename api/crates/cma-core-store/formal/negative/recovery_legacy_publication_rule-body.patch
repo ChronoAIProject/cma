@@ -1,7 +1,7 @@
 --- a/src/sandbox_storage/executing_home_recovery/rules.rs
 +++ b/src/sandbox_storage/executing_home_recovery/rules.rs
-@@ -150,3 +150,3 @@
-         (Some(target), LegacyPublication::Opened(observed) | LegacyPublication::Retired(observed)) => {
--            observed >= target
-+            observed > target
-         }
+@@ -152,3 +152,3 @@
+             LegacyPublication::Opened(observed) | LegacyPublication::Retired(observed),
+-        ) => observed >= target,
++        ) => observed > target,
+         _ => false,

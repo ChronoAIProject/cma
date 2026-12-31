@@ -18,17 +18,17 @@ use crate::store::{
     sandbox_mongo::{record_bson, TRANSACTION_ATTEMPTS},
     transaction_terminal::with_member_permit,
 };
+use cma_core_store::agent_control_retry::history::{legacy_history, RetriedControl};
 use cma_core_store::guarded::{
     lifecycle_admission_filter, FenceCheck, GuardedWriteError, TransitionOutcome,
 };
-use cma_core_store::agent_control_retry::history::{legacy_history, RetriedControl};
 use layer2_core::sandbox::{lifecycle::ActiveOpLease, AgentLogEntry};
 use mongodb::{
     bson::{Bson, Document, RawDocumentBuf, Timestamp},
     options::ReadConcern,
     ClientSession,
 };
-use std::time::{Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 enum RetryAttemptError {
     Transient,
@@ -39,6 +39,10 @@ impl From<SandboxStoreError> for RetryAttemptError {
     fn from(error: SandboxStoreError) -> Self {
         Self::Store(error)
     }
+}
+
+fn database_error(error: mongodb::error::Error) -> SandboxStoreError {
+    SandboxStoreError::Unavailable(error.to_string())
 }
 
 fn attempt_driver(error: mongodb::error::Error) -> RetryAttemptError {
@@ -59,7 +63,9 @@ fn attempt_log(error: TransactionLogError) -> RetryAttemptError {
 fn attempt_guard(error: GuardedWriteError) -> RetryAttemptError {
     match error {
         GuardedWriteError::Mongo(error) => attempt_driver(error),
-        other => RetryAttemptError::Store(guard_error(other)),
+        GuardedWriteError::Invalid(detail) => {
+            RetryAttemptError::Store(SandboxStoreError::Corrupt(detail))
+        }
     }
 }
 

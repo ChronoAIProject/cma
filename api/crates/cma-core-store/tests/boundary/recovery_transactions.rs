@@ -4,6 +4,7 @@ use super::agent_log_legacy_proof::agent_at;
 use super::mongo_peer::{found, Peer};
 use super::recovery_authority::{granted, rows, Collections, ORDER};
 use super::recovery_carrier_fixture::work;
+use super::recovery_settlement::live_agents;
 use super::store_errors::every_store_error;
 use cma_core_store::{
     agent_capacity_recovery::{
@@ -232,7 +233,7 @@ async fn accepted(call: Call) -> (String, Vec<String>) {
                 now: NOW,
                 expires_at: LATER,
             };
-            format!("{:?}", claim(&store, input).await.err())
+            format!("{:?}", claim(&store, live_agents, input).await.err())
         }
         Call::Complete => {
             let confirmation = RecoveryConfirmation {
@@ -241,11 +242,12 @@ async fn accepted(call: Call) -> (String, Vec<String>) {
                 authority_fence: 8,
                 native_state: ConfirmedNativeState::Idle,
             };
-            let answer = complete(&store, &Unanswered, &held, &confirmation, NOW).await;
+            let answer =
+                complete(&store, live_agents, &Unanswered, &held, &confirmation, NOW).await;
             format!("{:?}", answer.err())
         }
         Call::Retry => {
-            let answer = retry(&store, &Unanswered, &held, NOW, LATER).await;
+            let answer = retry(&store, live_agents, &Unanswered, &held, NOW, LATER).await;
             format!("{:?}", answer.err())
         }
     };

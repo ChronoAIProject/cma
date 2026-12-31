@@ -1,15 +1,6 @@
 //! Complete the sibling writes in the caller's Delete publication transaction.
 
 use super::*;
-use cma_core_store::{
-    delete_publication::{
-        checkout::{same_checkout_identity, CheckoutIdentity},
-        offline_path::offline_delete_slot,
-        retained_startup::offline_startup_provenance_matches,
-        PurgeProvenance,
-    },
-    rules::lower_hex_64,
-};
 use crate::store::{
     workspace_removal::{IncarnationPath, TombstoneParent},
     worktrees::worktree_replacement_fields,
@@ -19,6 +10,8 @@ use cma_core_store::{
     delete_publication::{
         checkout::{same_checkout_identity, CheckoutIdentity},
         offline_path::offline_delete_slot,
+        retained_startup::offline_startup_provenance_matches,
+        PurgeProvenance,
     },
     rules::lower_hex_64,
 };

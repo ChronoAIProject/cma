@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/rules.rs
++++ b/src/agent_control_transaction/rules.rs
+@@ -190,3 +190,3 @@
+ pub fn next_control_fence(fence: u64) -> Option<u64> {
+-    if fence < i64::MAX as u64 {
++    if fence <= i64::MAX as u64 {
+         Some(fence + 1)

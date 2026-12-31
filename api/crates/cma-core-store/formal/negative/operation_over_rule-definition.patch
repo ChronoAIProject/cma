@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/rules_spec.rs
++++ b/src/agent_control_transaction/rules_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn operation_over_rule(kind: MajorOpKind, status: AgentStatus, over: bool) -> bool {
+-    over <==> (kind is StopAgent && status is Stopped) || (kind is DeleteAgent && status is Deleted)
++    over ==> (kind is StopAgent && status is Stopped) || (kind is DeleteAgent && status is Deleted)
+ }

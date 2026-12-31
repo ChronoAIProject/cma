@@ -29,7 +29,7 @@ fn stored(status: AgentStatus, kind: MajorOpKind) -> Agent {
     agent
 }
 
-fn publish(current: &Agent, next: Agent, logs: Vec<AgentLogKind>) -> AgentWorkMutation {
+pub(super) fn publish(current: &Agent, next: Agent, logs: Vec<AgentLogKind>) -> AgentWorkMutation {
     AgentWorkMutation {
         expected_agent_revision: current.revision,
         holder: "worker".into(),
@@ -42,7 +42,7 @@ fn publish(current: &Agent, next: Agent, logs: Vec<AgentLogKind>) -> AgentWorkMu
     }
 }
 
-fn stopped() -> (Agent, AgentWorkMutation) {
+pub(super) fn stopped() -> (Agent, AgentWorkMutation) {
     let mut current = stored(AgentStatus::Stopping, MajorOpKind::StopAgent);
     current.requested_stop_reason = Some(AgentStopReason::Owner);
     let mut next = current.clone();

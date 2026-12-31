@@ -18,11 +18,11 @@ use layer2_core::sandbox::{
     store::{AgentControlTarget, AgentRestartDispatch, AgentRestartWork},
     AgentCleanupDebt, AgentStatus, SandboxStatus, WorkspaceStatus,
 };
-use mongodb::{
-    bson::{Document, Timestamp},
-    options::ReadConcern,
-};
+use mongodb::{bson::Timestamp, options::ReadConcern};
 
+pub(in crate::store) use cma_core_store::agent_restart_dispatch::{
+    live_lease_expression, live_restart_expression,
+};
 use cma_core_store::agent_restart_work::valid_open;
 pub(in crate::store) use cma_core_store::agent_restart_work::{read_work, DISPATCH_FIELD};
 
@@ -304,17 +304,6 @@ async fn fence_dispatch_owner(
                 DispatchError::Driver(error)
             }
         })
-}
-
-pub(in crate::store) fn live_lease_expression() -> Document {
-    doc! {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]}
-}
-
-pub(in crate::store) fn live_restart_expression() -> Document {
-    doc! {"$and": [
-        live_lease_expression(),
-        {"$gt": ["$op_lease.deadline_at_ms", {"$toLong": "$$NOW"}]},
-    ]}
 }
 
 async fn reconcile(

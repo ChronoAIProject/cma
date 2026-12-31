@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_step/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_step/rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn published_stop_rule(current: AgentStatus, next: AgentStatus, numbered: bool, stops: bool) -> bool {
+-    stops <==> current is Stopping && next is Stopped && numbered
++    stops ==> current is Stopping && next is Stopped && numbered
+ }

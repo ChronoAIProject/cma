@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/observer/rules.rs
++++ b/src/agent_observation_lease/observer/rules.rs
+@@ -158,3 +158,3 @@
+         if names[index].as_str() == name {
+-            return Some(index);
++            return None;
+         }

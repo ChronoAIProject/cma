@@ -32,7 +32,7 @@ fn overdue() -> Agent {
 }
 
 /// The peer's row carries the revision and may drop the work lease.
-fn read_agent(row: &Document) -> Result<Agent, SandboxStoreError> {
+pub(super) fn read_agent(row: &Document) -> Result<Agent, SandboxStoreError> {
     let mut agent = overdue();
     agent.revision =
         row.get_i64("revision")
@@ -47,7 +47,7 @@ fn witness() -> Witness {
     admitted(&overdue())
 }
 
-fn stored() -> Document {
+pub(super) fn stored() -> Document {
     let agent = overdue();
     doc! {
         "_id": agent.id.as_str(), "revision": agent.revision as i64,

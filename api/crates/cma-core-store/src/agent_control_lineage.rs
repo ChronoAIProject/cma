@@ -227,7 +227,7 @@ pub fn runs_stop(agent: &Agent, operation_id: &str) -> bool {
 }
 
 // formal: blocked — Borrow the lineage of one Agent. | Layer 2 Agent | Each text is borrowed unchanged. | control_lineage::a_control_is_refused_for_its_first_difference
-fn subject(agent: &Agent) -> ControlSubject<'_> {
+pub(crate) fn subject(agent: &Agent) -> ControlSubject<'_> {
     ControlSubject {
         agent: agent.id.as_str(),
         worktree: agent.worktree_id.as_str(),

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_parents/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_parents/rules_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn settled_startup_lease_rule(outcome: TransitionOutcome, settled: bool) -> bool {
+-    settled <==> outcome is Applied
++    settled ==> outcome is Applied
+ }

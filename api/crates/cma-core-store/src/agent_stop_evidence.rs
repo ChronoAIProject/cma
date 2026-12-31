@@ -240,7 +240,10 @@ fn decoded<T: DeserializeOwned>(value: &Bson) -> Result<T, SandboxStoreError> {
 }
 
 // formal: core — Decode one field that the row must have. | BSON document lookup | A missing field is a conflict; the answer of the decoder is returned unchanged. | agent_stop_evidence::rules::required_value
-fn required<T: DeserializeOwned>(row: &Document, field: &str) -> Result<T, SandboxStoreError> {
+pub(crate) fn required<T: DeserializeOwned>(
+    row: &Document,
+    field: &str,
+) -> Result<T, SandboxStoreError> {
     decoded(required_value(row.get(field), SandboxStoreError::Conflict)?)
 }
 
@@ -269,7 +272,7 @@ fn stop_time(completed: &str) -> StopTime<'_> {
 }
 
 // formal: blocked — Borrow the runtime's answer to a Stop. | Runtime Wire response and provenance | Each text is borrowed and each number is copied unchanged. | stop_evidence::an_owner_stop_is_read_back_from_its_own_reply
-fn stop_reply<'a>(
+pub(crate) fn stop_reply<'a>(
     (provenance, response): (&'a MutationProvenance, &'a StopAgentResponse),
 ) -> StopReply<'a> {
     StopReply {

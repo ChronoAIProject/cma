@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/writes/rules_spec.rs
++++ b/src/agent_lifecycle_operations/writes/rules_spec.rs
+@@ -5,2 +5,4 @@
+         result is Ok
++    } else if matched > 1 {
++        true
+     } else {
