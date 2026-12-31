@@ -14,6 +14,9 @@ use serde::{Deserialize, Serialize};
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
 pub mod rules;
+mod store;
+
+pub use store::MongoMessageFeedbackStore;
 
 use rules::{
     feedback_detail_fields, feedback_detail_presence, feedback_expanded, feedback_identity_parts,

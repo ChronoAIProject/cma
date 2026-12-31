@@ -1,53 +1,36 @@
+//! Message feedback port over the majority-durable Core Store rows.
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use cma_core_store::{message_feedback, CoreStore};
 use layer2_core::sandbox::message_feedback::{
     FeedbackDetails, FeedbackReasonError, FeedbackReasonRequest, MessageFeedback,
     MessageFeedbackStore, MessageVote,
 };
 use layer2_core::sandbox::task_experience::TaskExperiencePolicy;
-use layer2_core::{sandbox::AgentReadError, AgentId, StoreError, SubjectId};
-use mongodb::{bson::Document, Database};
+use layer2_core::{sandbox::AgentReadError, AgentId, SubjectId};
+use mongodb::Database;
 
-use super::{durability::majority_collection, schema};
-pub(super) use message_feedback::COLLECTION;
+use crate::CoreStore;
 
 #[derive(Clone)]
-pub(crate) struct MongoMessageFeedbackStore {
+pub struct MongoMessageFeedbackStore {
     core: CoreStore,
-    pub(crate) writer_policy: Arc<TaskExperiencePolicy>,
-    #[cfg(test)]
-    records: mongodb::Collection<Document>,
+    pub writer_policy: Arc<TaskExperiencePolicy>,
 }
 
 impl MongoMessageFeedbackStore {
-    #[cfg(test)]
-    pub(crate) async fn open(database: &Database) -> Result<Self, StoreError> {
-        Self::prepare_schema(database).await?;
-        Ok(Self::handles(database))
-    }
-
-    pub(super) async fn prepare_schema(database: &Database) -> Result<(), StoreError> {
-        schema::ensure_collections(database, &[COLLECTION]).await?;
-        let rows = majority_collection::<Document>(database, COLLECTION);
-        schema::startup_indexes(&rows, [message_feedback::index()])
-            .await
-            .map_err(|_| StoreError::Unavailable("initialize message feedback index".into()))
-    }
-
-    pub(super) fn handles(database: &Database) -> Self {
+    // formal: no decision — Bind the original database handle and the default writer policy.
+    pub fn handles(database: &Database) -> Self {
         Self {
             core: CoreStore::new(database.clone()),
             writer_policy: Arc::default(),
-            #[cfg(test)]
-            records: majority_collection(database, COLLECTION),
         }
     }
 }
 
 #[async_trait]
 impl MessageFeedbackStore for MongoMessageFeedbackStore {
+    // formal: core — Return the details of the exact qualified row through the proved read scope. | message_feedback::rules::feedback_read_scope
     async fn get(
         &self,
         owner: &SubjectId,
@@ -57,6 +40,7 @@ impl MessageFeedbackStore for MongoMessageFeedbackStore {
         self.core.message_feedback(owner, agent, sequence).await
     }
 
+    // formal: core — Pass the unchanged request and the retained writer policy to the proved reason attempt. | message_feedback::rules::feedback_reason_attempt
     async fn set_reasons(
         &self,
         owner: &SubjectId,
@@ -69,6 +53,7 @@ impl MessageFeedbackStore for MongoMessageFeedbackStore {
             .await
     }
 
+    // formal: core — Pass the exclusive lower and inclusive upper sequence and the limit to the proved list query. | message_feedback::rules::feedback_list_query
     async fn list(
         &self,
         owner: &SubjectId,
@@ -82,6 +67,7 @@ impl MessageFeedbackStore for MongoMessageFeedbackStore {
             .await
     }
 
+    // formal: core — Pass the requested vote and the retained writer policy to the proved vote transition. | message_feedback::rules::feedback_vote_retry
     async fn set(
         &self,
         owner: &SubjectId,
@@ -94,19 +80,3 @@ impl MessageFeedbackStore for MongoMessageFeedbackStore {
             .await
     }
 }
-
-#[cfg(test)]
-use {mongodb::bson::doc, serde::Deserialize};
-
-#[cfg(test)]
-fn identity(
-    owner: &SubjectId,
-    agent: &AgentId,
-    sequence: u64,
-) -> Result<String, layer2_core::profiles::ProfileError> {
-    layer2_core::profiles::content_digest(&(owner, agent, sequence))
-}
-
-#[cfg(test)]
-#[path = "message_feedback_tests.rs"]
-mod tests;

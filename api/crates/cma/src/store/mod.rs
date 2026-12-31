@@ -169,6 +169,8 @@ mod marketplace_query;
 mod marketplace_support;
 mod marketplace_visibility;
 pub(crate) mod measured_capture;
+#[cfg(test)]
+#[path = "message_feedback_test_fixture.rs"]
 mod message_feedback;
 pub(crate) mod migrations;
 pub mod mongo;
