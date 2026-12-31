@@ -1,0 +1,7 @@
+--- a/src/skill_custody_spec.rs
++++ b/src/skill_custody_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn exchange_owned_rule(observation: Option<(u64, u64)>, result: bool) -> bool {
+-    result <==> observation is Some && observation->Some_0.0 == observation->Some_0.1
++    result ==> observation is Some && observation->Some_0.0 == observation->Some_0.1
+ }

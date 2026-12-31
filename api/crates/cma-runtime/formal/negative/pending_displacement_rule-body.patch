@@ -1,0 +1,7 @@
+--- a/src/skill_custody.rs
++++ b/src/skill_custody.rs
+@@ -39,3 +39,3 @@
+     match record {
+-        Some((true, _)) => (true, None),
++        Some((true, displaced)) => (true, displaced),
+         Some((false, displaced)) => (true, displaced),

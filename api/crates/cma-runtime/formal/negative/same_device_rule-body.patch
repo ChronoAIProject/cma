@@ -1,0 +1,7 @@
+--- a/src/skill_custody.rs
++++ b/src/skill_custody.rs
+@@ -8,3 +8,3 @@
+ pub fn same_device(source: u64, destination: u64) -> bool {
+-    source == destination
++    source != destination
+ }

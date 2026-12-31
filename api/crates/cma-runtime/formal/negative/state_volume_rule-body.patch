@@ -1,0 +1,7 @@
+--- a/src/skill_custody.rs
++++ b/src/skill_custody.rs
+@@ -55,3 +55,3 @@
+ pub fn state_volume(entry: &str) -> bool {
+-    entry == "extract"
++    entry != "extract"
+ }

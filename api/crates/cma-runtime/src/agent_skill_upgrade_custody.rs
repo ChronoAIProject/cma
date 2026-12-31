@@ -9,6 +9,7 @@ use crate::{
     agent_skill_install::{io_error, publish_record, rejected, replace_record},
     failure::{Result, RuntimeError},
 };
+use cma_runtime::skill_custody::{allocation_name, missing_entry, state_volume, vacant_directory};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
@@ -30,8 +31,9 @@ fn blocked() -> RuntimeError {
 }
 
 impl Stage {
+    // formal: core — Select the state volume only for the extraction entry. | skill_custody::state_volume
     fn entry_volume(&self, entry: &str) -> &Path {
-        if entry == "extract" {
+        if state_volume(entry) {
             self.evidence.parent().expect("state root")
         } else {
             &self.home
@@ -63,6 +65,7 @@ impl Stage {
         (&self.private, self.cleanup_name(&format!("copy-{entry}")))
     }
 
+    // formal: core — Read a private identity and map only the missing file code to absent evidence. | skill_custody::missing_entry
     fn recorded_entry(&self, entry: &str) -> Result<Option<DirectoryIdentity>> {
         let record = self.entry_record(entry);
         let state = tree::directory(record.parent().expect("evidence parent"))?;
@@ -70,7 +73,7 @@ impl Stage {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map(Some)
                 .map_err(|_| rejected("invalid skill entry custody")),
-            Err(error) if error.code == "file_not_found" => Ok(None),
+            Err(error) if missing_entry(&error.code) => Ok(None),
             Err(error) => Err(error),
         }
     }
@@ -79,6 +82,7 @@ impl Stage {
         self.entry_record(entry).with_extension("allocate")
     }
 
+    // formal: core — Decode the saved allocation and check its exact name before opening the recorded parent. | skill_custody::allocation_name
     fn allocation(&self, entry: &str, parent: &File, name: &str) -> Result<bool> {
         let path = self.allocation_path(entry);
         let state = tree::directory(path.parent().expect("evidence parent"))?;
@@ -87,13 +91,14 @@ impl Stage {
                 if {
                     let saved: Allocation =
                         serde_json::from_slice(&bytes).map_err(|_| blocked())?;
-                    saved.name == name && saved.parent.matches(self.entry_volume(entry), parent)?
+                    allocation_name(&saved.name, name)
+                        && saved.parent.matches(self.entry_volume(entry), parent)?
                 } =>
             {
                 Ok(true)
             }
             Ok(_) => Err(blocked()),
-            Err(error) if error.code == "file_not_found" => Ok(false),
+            Err(error) if missing_entry(&error.code) => Ok(false),
             Err(error) => Err(error),
         }
     }
@@ -107,7 +112,7 @@ impl Stage {
         if !self.allocation(entry, parent, name)? {
             match fd::stat(parent, name) {
                 Ok(_) => return Err(blocked()),
-                Err(error) if error.code == "file_not_found" => {}
+                Err(error) if missing_entry(&error.code) => {}
                 Err(error) => return Err(error),
             }
             let record = Allocation {
@@ -131,7 +136,7 @@ impl Stage {
         }
         parent.sync_all().map_err(io_error)?;
         let directory = open_entry(parent, name)?.ok_or_else(blocked)?;
-        if !fd::names(&directory)?.is_empty() {
+        if !vacant_directory(fd::names(&directory)?.len()) {
             return Err(blocked());
         }
         self.remember_entry(entry, &directory)?;
@@ -149,14 +154,14 @@ impl Stage {
                     return Err(blocked());
                 }
             } else {
-                if !fd::names(&directory)?.is_empty() {
+                if !vacant_directory(fd::names(&directory)?.len()) {
                     return Err(blocked());
                 }
                 self.remember_entry(entry, &directory)?;
             }
         } else {
             match fd::stat(parent, name) {
-                Err(error) if error.code == "file_not_found" => {}
+                Err(error) if missing_entry(&error.code) => {}
                 Ok(_) => return Err(blocked()),
                 Err(error) => return Err(error),
             }
@@ -230,7 +235,7 @@ impl Stage {
             )?;
             if let Some(directory) = open_entry(parent, candidate)? {
                 if expected.matches(&self.home, &directory)? {
-                    if fd::names(&directory)?.is_empty() {
+                    if vacant_directory(fd::names(&directory)?.len()) {
                         if isolate(&self.home, parent, candidate, private, &cleanup, expected)? {
                             remove_empty(&self.home, private, &cleanup, expected)?;
                         }
@@ -337,10 +342,9 @@ impl Stage {
     pub(in crate::agent_skill_upgrade) fn clean_empty(&self, evidence: &Path) -> Result<()> {
         let cleanup = self.cleanup_name("settled");
         let expected = DirectoryIdentity(self.identity.device, self.identity.inode);
-        if self
-            .open()
-            .is_ok_and(|directory| fd::names(&directory).is_ok_and(|entries| entries.is_empty()))
-        {
+        if self.open().is_ok_and(|directory| {
+            fd::names(&directory).is_ok_and(|entries| vacant_directory(entries.len()))
+        }) {
             let _ = isolate(
                 &self.home,
                 &self.parent,
@@ -372,9 +376,10 @@ impl Stage {
     }
 }
 
+// formal: core — Observe the recorded directory before listing it and unlink only an empty match. | skill_custody::vacant_directory
 fn remove_empty(home: &Path, parent: &File, name: &str, expected: DirectoryIdentity) -> Result<()> {
     if let Some(directory) = open_entry(parent, name)? {
-        if expected.matches(home, &directory)? && fd::names(&directory)?.is_empty() {
+        if expected.matches(home, &directory)? && vacant_directory(fd::names(&directory)?.len()) {
             unlink(parent, name, libc::AT_REMOVEDIR)?;
             parent.sync_all().map_err(io_error)?;
         }

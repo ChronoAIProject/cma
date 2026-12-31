@@ -1,0 +1,7 @@
+--- a/src/skill_custody_spec.rs
++++ b/src/skill_custody_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn state_volume_rule(entry: &str, result: bool) -> bool {
+-    result <==> entry@ == "extract"@
++    result ==> entry@ == "extract"@
+ }

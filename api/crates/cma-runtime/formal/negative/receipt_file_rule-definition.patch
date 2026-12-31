@@ -1,0 +1,7 @@
+--- a/src/skill_custody_spec.rs
++++ b/src/skill_custody_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn receipt_file_rule(regular: bool, links: u64, length: u64, result: bool) -> bool {
+-    result <==> (length < 4097 && links == 1 && regular)
++    result ==> (length < 4097 && links == 1 && regular)
+ }

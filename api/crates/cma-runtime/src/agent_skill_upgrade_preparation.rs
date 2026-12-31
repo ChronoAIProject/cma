@@ -7,6 +7,9 @@ use crate::{
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
 };
+use cma_runtime::skill_custody::{
+    missing_entry, recorded_inode, same_device, stage_record, vacant_directory, volume_directory,
+};
 use cma_runtime_wire::agent_skill_install::{
     AgentSkillInstallRequest, MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS as LIMIT,
 };
@@ -48,7 +51,7 @@ pub(super) fn used(
         let path = evidence.with_extension(format!("attempt-{index}"));
         let name = path.file_name().unwrap().to_str().unwrap();
         match fd::stat(&directory, name) {
-            Err(error) if error.code == "file_not_found" => absent = true,
+            Err(error) if missing_entry(&error.code) => absent = true,
             Err(error) => return Err(error),
             Ok(_) => {
                 if absent {
@@ -118,6 +121,7 @@ impl StageIdentity {
         })
     }
 
+    // formal: core — Forward the recorded inode to the checked on-volume comparison. | skill_custody::recorded_inode
     fn matches(self, home: &Path, directory: &File) -> Result<bool> {
         DirectoryIdentity(self.device, self.inode).matches(home, directory)
     }
@@ -127,17 +131,24 @@ impl StageIdentity {
 pub(crate) struct DirectoryIdentity(pub(super) u64, pub(super) u64);
 
 impl DirectoryIdentity {
+    // formal: core — Read the held entry and root metadata, then check their kind and volume. | skill_custody::volume_directory
     pub(super) fn on_volume(root: &Path, directory: &File) -> Result<Self> {
         let metadata = directory.metadata().map_err(io_error)?;
         let volume = fs::symlink_metadata(root).map_err(io_error)?;
-        if !volume.is_dir() || !metadata.is_dir() || volume.dev() != metadata.dev() {
+        if !volume_directory(
+            volume.is_dir(),
+            metadata.is_dir(),
+            volume.dev(),
+            metadata.dev(),
+        ) {
             return Err(stage_changed());
         }
         Ok(Self(metadata.dev(), metadata.ino()))
     }
 
+    // formal: core — Check the recorded inode on the validated current volume. | skill_custody::recorded_inode
     pub(super) fn matches(self, root: &Path, directory: &File) -> Result<bool> {
-        Ok(self.1 == Self::on_volume(root, directory)?.1)
+        Ok(recorded_inode(self.1, Self::on_volume(root, directory)?.1))
     }
 
     pub(crate) fn from_file(file: &File) -> Result<Self> {
@@ -201,7 +212,7 @@ impl Stage {
             Err(error) => return Err(io_error(error)),
         };
         let metadata = file.metadata().map_err(io_error)?;
-        if !metadata.is_file() || metadata.nlink() != 1 || metadata.len() > 1024 {
+        if !stage_record(metadata.is_file(), metadata.nlink(), metadata.len()) {
             return Err(rejected("invalid skill stage reservation"));
         }
         let mut bytes = Vec::new();
@@ -250,16 +261,17 @@ impl Stage {
         let allocation = evidence.with_extension("allocate");
         let private = directory(pending.parent().expect("skill staging root"))?;
         let destination = directory(parent)?;
-        if private.metadata().map_err(io_error)?.dev()
-            != destination.metadata().map_err(io_error)?.dev()
-        {
+        if !same_device(
+            private.metadata().map_err(io_error)?.dev(),
+            destination.metadata().map_err(io_error)?.dev(),
+        ) {
             return Err(rejected("skill destination is on another filesystem"));
         }
         let pending_name = path_name(&pending)?;
         if !validate_allocation(&config.home, evidence, &private)? {
             match fd::stat(&private, pending_name) {
                 Ok(_) => return Err(rejected("skill allocation name is already occupied")),
-                Err(error) if error.code == "file_not_found" => {}
+                Err(error) if missing_entry(&error.code) => {}
                 Err(error) => return Err(error),
             }
             publish_record(&allocation, &allocation_record(&config.home, &private)?)?;
@@ -281,7 +293,7 @@ impl Stage {
             libc::O_RDONLY | libc::O_DIRECTORY,
             0,
         )?;
-        if !fd::names(&candidate)?.is_empty() {
+        if !vacant_directory(fd::names(&candidate)?.len()) {
             return Err(rejected("unpublished skill allocation is not empty"));
         }
         let cursor = evidence.with_extension("cursor");
@@ -293,7 +305,7 @@ impl Stage {
             let name = staging_name(prefix, attempt);
             match fd::stat(&destination, &name) {
                 Ok(_) => continue,
-                Err(error) if error.code == "file_not_found" => {}
+                Err(error) if missing_entry(&error.code) => {}
                 Err(error) => return Err(error),
             }
             let path = parent.join(&name);
@@ -334,6 +346,7 @@ impl Stage {
         ))
     }
 
+    // formal: core — Open the staged directory and reject a missing or substituted entry through the recorded identity check. | skill_custody::recorded_inode
     pub(crate) fn open(&self) -> Result<File> {
         let dir = open_entry(&self.parent, path_name(&self.path)?)?.ok_or_else(stage_changed)?;
         if !self.identity.matches(&self.home, &dir)? {
@@ -415,7 +428,7 @@ fn validate_allocation(home: &Path, evidence: &Path, private: &File) -> Result<b
         Ok(_) => Err(rejected(
             "skill allocation belongs to a different staging root",
         )),
-        Err(error) if error.code == "file_not_found" => Ok(false),
+        Err(error) if missing_entry(&error.code) => Ok(false),
         Err(error) => Err(error),
     }
 }
@@ -441,7 +454,7 @@ fn read_cursor(path: &Path) -> Result<usize> {
             .ok()
             .and_then(|index| index.parse().ok())
             .ok_or_else(|| rejected("invalid skill stage search cursor")),
-        Err(error) if error.code == "file_not_found" => Ok(0),
+        Err(error) if missing_entry(&error.code) => Ok(0),
         Err(error) => Err(error),
     }
 }
