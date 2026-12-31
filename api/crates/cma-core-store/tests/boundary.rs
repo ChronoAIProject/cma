@@ -1327,3 +1327,6 @@ mod runtime_selection;
 
 #[path = "boundary/runtime_cutover.rs"]
 mod runtime_cutover;
+
+#[path = "boundary/creation_coverage.rs"]
+mod creation_coverage;
