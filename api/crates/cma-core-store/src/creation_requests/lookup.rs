@@ -1,186 +1,203 @@
-use super::*;
-use cma_core_store::creation_evidence::{
-    linked_pending, lookup_allows_coverage, lookup_matches_record, permits_created,
-    retained_owner_day_coverage, unlinked_pending, PendingEvidence,
+//! Lookup of the durable answer to one creation request.
+
+use layer2_core::{account_deletion::subject_hash, seconds_from_rfc3339, SubjectId};
+use mongodb::{
+    bson::{doc, DateTime, Document},
+    ClientSession, Database,
 };
-use contract::UnknownReason;
-use layer2_core::account_deletion::subject_hash;
+use serde::de::DeserializeOwned;
 
-impl CreationOutcomes {
-    pub(super) async fn resolve(
-        &self,
-        identity: &Identity<'_>,
-        query: &LookupRequest,
-    ) -> Result<Outcome, StatusCode> {
-        let (snapshot, mut session) = self.read_snapshot().await?;
-        self.resolve_snapshot(&snapshot, identity, query, &mut session)
-            .await
+use super::rules::{
+    absence_gap, direct_progress, lookup_route, operation_progress, owner_day, proof_answer,
+    AbsenceSeen, CreationOutcome, CreationPeriod, CreationRefusal, LookupFacts, LookupRoute,
+    ProofAnswer, ProofRow,
+};
+use super::{
+    read_record, read_snapshot, status_row, unavailable, CreationRecord, CreationRequest,
+    CreationRequests,
+};
+use crate::creation_legacy::{LegacyOutcome, LegacyRefusal, LegacyRequest};
+use crate::creation_startup::COLLECTION;
+use crate::DOCUMENT_SCHEMA_VERSION;
+
+impl<Code> From<LegacyOutcome> for CreationOutcome<Code> {
+    fn from(outcome: LegacyOutcome) -> Self {
+        match outcome {
+            LegacyOutcome::Gap(gap) => Self::Unknown(gap),
+            LegacyOutcome::InProgress { operation_id } => Self::InProgress { operation_id },
+            LegacyOutcome::Created {
+                reference,
+                sandbox_id,
+                operation_id,
+            } => Self::Created {
+                generation: reference,
+                sandbox_id,
+                operation_id,
+            },
+        }
     }
+}
 
-    pub(super) async fn read_snapshot(&self) -> Result<(Database, ClientSession), StatusCode> {
-        let client = self.database.client();
-        let session = client
-            .start_session()
-            .snapshot(true)
-            .await
-            .map_err(unavailable)?;
-        // The driver keeps an inherited read concern level when it adds the
-        // session's snapshot time. Supply snapshot explicitly on this handle.
-        let snapshot = client.database_with_options(
-            self.database.name(),
-            mongodb::options::DatabaseOptions::builder()
-                .read_concern(mongodb::options::ReadConcern::snapshot())
-                .selection_criteria(mongodb::options::SelectionCriteria::ReadPreference(
-                    mongodb::options::ReadPreference::Primary,
-                ))
-                .build(),
-        );
-        Ok((snapshot, session))
+impl From<LegacyRefusal> for CreationRefusal {
+    fn from(refusal: LegacyRefusal) -> Self {
+        match refusal {
+            LegacyRefusal::Unavailable => Self::Unavailable,
+            LegacyRefusal::Conflict => Self::Conflict,
+        }
     }
+}
 
-    async fn resolve_snapshot(
+impl CreationRequests<'_> {
+    pub async fn lookup<Code: DeserializeOwned>(
         &self,
-        snapshot: &Database,
-        identity: &Identity<'_>,
-        query: &LookupRequest,
-        session: &mut ClientSession,
-    ) -> Result<Outcome, StatusCode> {
-        let Some(period) = identity.period().map_err(identity_error)? else {
-            return self.legacy(snapshot, identity, query, session).await;
-        };
-        let records = snapshot.collection(COLLECTION);
-        if let Some(row) = Self::read_record(&records, identity, session).await? {
-            if !lookup_matches_record(
-                query.claim_id.as_deref(),
-                query.operation_id.as_deref(),
-                row.operation_id.as_deref(),
-            ) {
-                return Err(StatusCode::CONFLICT);
+        request: &CreationRequest<'_>,
+        asked: LegacyRequest<'_>,
+    ) -> Result<CreationOutcome<Code>, CreationRefusal> {
+        let (snapshot, mut session) = read_snapshot(self.coverage.database).await?;
+        match lookup_route(request.period)? {
+            LookupRoute::Legacy => {
+                let outcome = self.legacy.resolve(&snapshot, asked, &mut session).await?;
+                Ok(outcome.into())
             }
-            return match row.state {
-                Evidence::Created { sandbox_id }
-                    if permits_created(
-                        &sandbox_id,
-                        identity.operation == Operation::Sandbox,
-                        row.operation_id.is_some(),
-                    ) =>
-                {
-                    Ok(Outcome::created(
-                        &row.identity,
-                        &row.generation,
-                        sandbox_id,
-                        row.operation_id,
-                    ))
-                }
-                Evidence::Created { .. } => Err(StatusCode::SERVICE_UNAVAILABLE),
-                Evidence::Refused { code } => Ok(Outcome::refused(
-                    &row.identity,
-                    &row.generation,
-                    code,
-                    row.operation_id,
-                )),
-                Evidence::Pending if period.epoch == self.config.epoch => {
-                    Self::pending(snapshot, &row, session).await
-                }
-                Evidence::Pending => Ok(unknown(UnknownReason::CoverageUnavailable)),
-            };
-        }
-        if !lookup_allows_coverage(query.claim_id.as_deref(), query.operation_id.as_deref()) {
-            return Ok(unknown(UnknownReason::NoDurableEvidence));
-        }
-        if self.is_closed(&records, &period, session).await?
-            && owner_day_covered(snapshot, identity.owner, period.day, session).await?
-        {
-            Ok(Outcome::never_received(&identity.digest(), &period))
-        } else {
-            Ok(unknown(UnknownReason::CoverageUnavailable))
+            LookupRoute::Proof(period) => {
+                self.lookup_proof(&snapshot, request, period, asked, &mut session)
+                    .await
+            }
         }
     }
 
-    async fn pending(
+    async fn lookup_proof<Code: DeserializeOwned>(
+        &self,
         snapshot: &Database,
-        row: &Record,
+        request: &CreationRequest<'_>,
+        period: CreationPeriod<'_>,
+        asked: LegacyRequest<'_>,
         session: &mut ClientSession,
-    ) -> Result<Outcome, StatusCode> {
-        if let Some(id) = &row.operation_id {
-            let operation = snapshot
-                .collection::<Document>(super::super::agent_lifecycle_operations::COLLECTION)
-                .find_one(doc! {"_id": id, "owner": &row.owner})
-                .projection(doc! {"status":1,"document_schema_version":1})
-                .max_time(IO_BUDGET)
-                .session(session)
-                .await
-                .map_err(unavailable)?
-                .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-            schema::require_current(
-                operation
-                    .get_i64("document_schema_version")
-                    .map_err(unavailable)?,
-            )
-            .map_err(unavailable)?;
-            return match linked_pending(operation.get_str("status").map_err(unavailable)?) {
-                PendingEvidence::InProgress => Ok(Outcome::InProgress {
-                    operation_id: Some(id.clone()),
-                }),
-                PendingEvidence::RecoveryRequired => Ok(unknown(UnknownReason::RecoveryRequired)),
-                PendingEvidence::InvalidOperationStatus => Err(StatusCode::SERVICE_UNAVAILABLE),
-            };
-        }
-        if unlinked_pending(
-            row.lease_until.timestamp_millis(),
-            DateTime::now().timestamp_millis(),
-        ) {
-            Ok(Outcome::InProgress { operation_id: None })
-        } else {
-            Ok(unknown(UnknownReason::RecoveryRequired))
+    ) -> Result<CreationOutcome<Code>, CreationRefusal> {
+        let records = snapshot.collection(COLLECTION);
+        let row = read_record::<Code>(&records, self, request, period, session).await?;
+        match row {
+            Some(row) => {
+                self.stored_answer(snapshot, request, row, asked, session)
+                    .await
+            }
+            None => {
+                self.absent(snapshot, request.owner, period, asked, session)
+                    .await
+            }
         }
     }
+
+    async fn stored_answer<Code>(
+        &self,
+        snapshot: &Database,
+        request: &CreationRequest<'_>,
+        row: CreationRecord<Code>,
+        asked: LegacyRequest<'_>,
+        session: &mut ClientSession,
+    ) -> Result<CreationOutcome<Code>, CreationRefusal> {
+        let lookup = LookupFacts {
+            operation: request.operation,
+            claim: asked.claim_id,
+            requested: asked.operation_id,
+            epoch: &row.epoch,
+            configured: self.coverage.epoch,
+        };
+        let proof = ProofRow {
+            generation: row.generation,
+            operation_id: row.operation_id,
+            state: row.state,
+        };
+        match proof_answer(proof, lookup)? {
+            ProofAnswer::Final(outcome) => Ok(outcome),
+            ProofAnswer::Linked(id) => {
+                self.linked_progress(snapshot, request.owner, id, session)
+                    .await
+            }
+            ProofAnswer::Direct => Ok(lease_progress(row.lease_until)),
+        }
+    }
+
+    async fn linked_progress<Code>(
+        &self,
+        snapshot: &Database,
+        owner: &SubjectId,
+        id: String,
+        session: &mut ClientSession,
+    ) -> Result<CreationOutcome<Code>, CreationRefusal> {
+        let row = snapshot
+            .collection::<Document>(self.legacy.operations)
+            .find_one(doc! {"_id": &id, "owner": owner.as_str()})
+            .projection(doc! {"status":1,"document_schema_version":1})
+            .max_time(self.coverage.io_budget)
+            .session(session)
+            .await
+            .map_err(unavailable)?;
+        operation_progress(row.as_ref().map(status_row), DOCUMENT_SCHEMA_VERSION, id)
+    }
+
+    async fn absent<Code>(
+        &self,
+        snapshot: &Database,
+        owner: &SubjectId,
+        period: CreationPeriod<'_>,
+        asked: LegacyRequest<'_>,
+        session: &mut ClientSession,
+    ) -> Result<CreationOutcome<Code>, CreationRefusal> {
+        let (claim, operation) = (asked.claim_id, asked.operation_id);
+        if let Some(gap) = absence_gap(AbsenceSeen::Asked { claim, operation }) {
+            return Ok(CreationOutcome::Unknown(gap));
+        }
+        let records = snapshot.collection(COLLECTION);
+        let closed = self
+            .coverage
+            .is_closed(&records, period.epoch, period.day, session)
+            .await
+            .map_err(unavailable)?;
+        if let Some(gap) = absence_gap(AbsenceSeen::Day { closed }) {
+            return Ok(CreationOutcome::Unknown(gap));
+        }
+        let covered = owner_day_covered(snapshot, self, owner, period.day, session).await?;
+        if let Some(gap) = absence_gap(AbsenceSeen::OwnerDay { covered }) {
+            return Ok(CreationOutcome::Unknown(gap));
+        }
+        Ok(CreationOutcome::NeverReceived {
+            epoch: period.epoch.to_owned(),
+            day: period.day,
+        })
+    }
+}
+
+fn lease_progress<Code>(lease_until: DateTime) -> CreationOutcome<Code> {
+    let now = DateTime::now();
+    direct_progress(lease_until.timestamp_millis(), now.timestamp_millis())
 }
 
 pub(super) async fn owner_day_covered(
     database: &Database,
+    requests: &CreationRequests<'_>,
     owner: &SubjectId,
     day: i64,
     session: &mut ClientSession,
-) -> Result<bool, StatusCode> {
+) -> Result<bool, CreationRefusal> {
     let row = database
-        .collection::<Document>(super::super::account_deletions::RECORDS)
+        .collection::<Document>(requests.deletions)
         .find_one(doc! {"subject_hash":subject_hash(owner)})
         .sort(doc! {"requested_at":-1})
         .projection(doc! {"requested_at":1,"status":1,"document_schema_version":1})
-        .max_time(IO_BUDGET)
+        .max_time(requests.coverage.io_budget)
         .session(session)
         .await
         .map_err(unavailable)?;
-    let Some(row) = row else { return Ok(true) };
-    let version = row
-        .get_i64("document_schema_version")
-        .map_err(unavailable)?;
-    schema::require_current(version).map_err(unavailable)?;
-    retained_owner_day_coverage(day, row.get_str("status").ok(), || {
-        layer2_core::seconds_from_rfc3339(row.get_str("requested_at").ok()?)
+    let row = row.as_ref();
+    owner_day(row.map(status_row), DOCUMENT_SCHEMA_VERSION, day, || {
+        seconds_from_rfc3339(row?.get_str("requested_at").ok()?)
     })
-    .ok_or(StatusCode::SERVICE_UNAVAILABLE)
-}
-
-pub(super) fn unknown(reason: UnknownReason) -> Outcome {
-    Outcome::Unknown { reason }
-}
-
-pub(super) fn outcome_name(result: &Result<Outcome, StatusCode>) -> &'static str {
-    match result {
-        Ok(Outcome::Created { .. }) => "created",
-        Ok(Outcome::Refused { .. }) => "refused",
-        Ok(Outcome::NeverReceived { .. }) => "never_received",
-        Ok(Outcome::InProgress { .. }) => "in_progress",
-        Ok(Outcome::Unknown { .. }) => "unknown",
-        Err(_) => "error",
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    use cma_core_store::creation_evidence::valid_sandbox_id;
+    use crate::creation_evidence::valid_sandbox_id;
 
     #[test]
     fn sandbox_id_is_an_exact_ascii_namespace_with_an_inclusive_suffix_limit() {

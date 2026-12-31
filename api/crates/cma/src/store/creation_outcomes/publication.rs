@@ -64,17 +64,6 @@ pub(in crate::store) async fn publish_sandbox(
     .await
 }
 
-pub(super) async fn refuse_validation(
-    records: &Collection<Document>,
-    owner: &SubjectId,
-    fence: &CreationFence,
-    session: &mut ClientSession,
-) -> Result<bool, mongodb::error::Error> {
-    let code = RefusalCode::CreationFailed.code();
-    cma_core_store::creation_publication::refuse_validation(records, owner, fence, code, session)
-        .await
-}
-
 pub(super) async fn refuse_direct(
     database: &Database,
     owner: &SubjectId,
