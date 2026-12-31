@@ -323,3 +323,32 @@ async fn inventory_is_scoped_paginated_and_includes_failed_and_deleting_views() 
         assert_eq!(fixture.finish().await.len(), 2);
     }
 }
+
+#[tokio::test]
+async fn view_release_requires_a_version_and_a_complete_later_observation() {
+    let expected = observation(true).receipt;
+    let mut missing_version = claim("view-one", true);
+    missing_version.metadata.resource_version = Some(String::new());
+    let fixture = serve(vec![row(missing_version)]).await;
+    assert!(matches!(
+        fixture.store.remove_view(&request(), Some(&expected)).await,
+        Err(AdapterError::Rejected(_))
+    ));
+    let requests = fixture.finish().await;
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].starts_with("GET "));
+
+    let mut deleting = claim("view-one", true);
+    deleting.metadata.deletion_timestamp =
+        serde_json::from_value(json!("2026-12-31T00:00:00Z")).unwrap();
+    let mut incomplete = claim("other", false);
+    incomplete.metadata.uid = Some(String::new());
+    let fixture = serve(vec![row(deleting), row(incomplete)]).await;
+    assert!(matches!(
+        fixture.store.remove_view(&request(), Some(&expected)).await,
+        Err(AdapterError::Unavailable(_))
+    ));
+    let requests = fixture.finish().await;
+    assert_eq!(requests.len(), 2);
+    assert!(requests.iter().all(|request| request.starts_with("GET ")));
+}

@@ -8,7 +8,6 @@ use cma_sandbox_adapter::{
 };
 use k8s_openapi::api::core::v1::PersistentVolumeClaim;
 
-pub(super) use cma_sandbox_adapter::home_snapshot_view_identity::LABEL;
 
 use super::super::export_authority_fields::export_authority_fields;
 use crate::{

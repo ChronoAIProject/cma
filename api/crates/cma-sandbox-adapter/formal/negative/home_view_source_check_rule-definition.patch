@@ -1,0 +1,7 @@
+--- a/src/provider/home_view_lifecycle_policy_spec.rs
++++ b/src/provider/home_view_lifecycle_policy_spec.rs
+@@ -7,3 +7,3 @@
+         check is ConfirmSource
+-    } else if observed is Some && prior->Some_0@ == observed->Some_0@ {
++    } else if observed is Some {
+         check is SameBinding

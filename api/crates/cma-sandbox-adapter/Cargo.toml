@@ -2749,3 +2749,37 @@ items = [
     "home_snapshot_capture_progress::CaptureProgress::RecheckSource",
     "home_snapshot_capture_progress::CaptureProgress::RecheckSource::reject_prior_ready",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Manage the exact restored Home view through inventory, creation, binding and release."
+items = [
+    "home_view_lifecycle_policy",
+    "home_snapshot_views",
+    "home_view_lifecycle_policy::home_view_source_check",
+    "home_view_lifecycle_policy::HomeViewSourceCheck",
+    "home_view_lifecycle_policy::HomeViewSourceCheck::ConfirmSource",
+    "home_view_lifecycle_policy::HomeViewSourceCheck::SameBinding",
+    "home_view_lifecycle_policy::HomeViewSourceCheck::ChangedBinding",
+    "home_snapshot_views::inventory_home_views",
+    "home_snapshot_views::create_home_view",
+    "home_snapshot_views::release_home_view",
+    "home_snapshot_views::HomeViewInventoryError",
+    "home_snapshot_views::HomeViewInventoryError::Provider",
+    "home_snapshot_views::HomeViewInventoryError::Provider::0",
+    "home_snapshot_views::HomeViewInventoryError::Record",
+    "home_snapshot_views::HomeViewInventoryError::Record::0",
+    "home_snapshot_views::HomeViewInventoryError::Conflict",
+    "home_snapshot_views::HomeViewCreateError",
+    "home_snapshot_views::HomeViewCreateError::Read",
+    "home_snapshot_views::HomeViewCreateError::Read::0",
+    "home_snapshot_views::HomeViewCreateError::Provider",
+    "home_snapshot_views::HomeViewCreateError::Provider::0",
+    "home_snapshot_views::HomeViewReleaseError",
+    "home_snapshot_views::HomeViewReleaseError::Conflict",
+    "home_snapshot_views::HomeViewReleaseError::Provider",
+    "home_snapshot_views::HomeViewReleaseError::Provider::0",
+    "home_snapshot_views::HomeViewReleaseError::Observe",
+    "home_snapshot_views::HomeViewReleaseError::Observe::0",
+    "home_snapshot_views::HomeViewReleaseError::Pending",
+]

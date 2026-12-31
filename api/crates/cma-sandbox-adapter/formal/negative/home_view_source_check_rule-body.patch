@@ -1,0 +1,7 @@
+--- a/src/provider/home_view_lifecycle_policy.rs
++++ b/src/provider/home_view_lifecycle_policy.rs
+@@ -17,3 +17,3 @@
+         HomeViewSourceCheck::ConfirmSource
+-    } else if prior == observed {
++    } else if prior != observed {
+         HomeViewSourceCheck::SameBinding

@@ -1041,3 +1041,6 @@ mod native_suspend_handoff;
 
 #[path = "boundary/home_snapshot_capture_progress.rs"]
 mod home_snapshot_capture_progress;
+
+#[path = "boundary/home_view_lifecycle.rs"]
+mod home_view_lifecycle;

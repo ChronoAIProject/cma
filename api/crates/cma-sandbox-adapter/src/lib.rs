@@ -40,6 +40,8 @@ mod provider {
     pub mod home_snapshot_capture_progress;
     pub mod home_snapshot_identity_policy;
     pub mod home_snapshot_view_identity;
+    pub mod home_snapshot_views;
+    pub mod home_view_lifecycle_policy;
     pub mod home_snapshot_view_policy;
     pub mod home_snapshot_jobs;
     pub mod home_export_observation_policy;
@@ -71,6 +73,7 @@ pub use provider::{
     home_snapshot_identity, home_snapshot_identity_policy,
     home_snapshots, home_snapshot_capture_progress,
     home_snapshot_view_identity, home_snapshot_view_policy,
+    home_snapshot_views, home_view_lifecycle_policy,
     home_snapshot_jobs, home_export_observation_policy,
     home_snapshot_job_transfer, home_export_transfer_policy,
     home_export_job_shape, home_export_phase, home_export_pod_identity, home_snapshot_job_identity,

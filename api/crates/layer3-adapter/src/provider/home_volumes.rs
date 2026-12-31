@@ -20,7 +20,7 @@ mod finality_receipts;
 #[path = "home_snapshots_caller.rs"]
 mod snapshots;
 
-#[path = "home_snapshot_views.rs"]
+#[path = "home_snapshot_views_caller.rs"]
 mod snapshot_views;
 #[path = "home_snapshot_job_authority_fields.rs"]
 mod export_authority_fields;
