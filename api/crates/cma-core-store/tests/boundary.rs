@@ -1200,3 +1200,6 @@ mod suggestions;
 
 #[path = "boundary/open_reply_loss.rs"]
 mod open_reply_loss;
+
+#[path = "boundary/legacy_history.rs"]
+mod legacy_history;

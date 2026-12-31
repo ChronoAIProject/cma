@@ -210,6 +210,7 @@ fn check_legacy_policy(
     }
 }
 
+// formal: no decision — Render the existing error without selecting a replacement.
 fn unavailable(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
