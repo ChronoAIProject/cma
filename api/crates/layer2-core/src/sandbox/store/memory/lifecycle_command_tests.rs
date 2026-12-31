@@ -728,7 +728,7 @@ async fn expired_pause_refuses_a_changed_same_fence_row_before_claiming() {
 async fn pause_admission_records_only_newly_parked_agents_with_their_write_fences() {
     use crate::sandbox::lifecycle_test_support::agent;
     use crate::sandbox::store::{AgentLogStore, AgentStore};
-    use crate::sandbox::{AgentLogKind, AgentStatus};
+    use crate::sandbox::{AgentLogKind, AgentStatus, FirstMessageDelivery, FirstMessageRecord};
 
     let store = InMemorySandboxStore::default();
     let parent = stored_sandbox();
@@ -737,6 +737,9 @@ async fn pause_admission_records_only_newly_parked_agents_with_their_write_fence
     working.revision = 1;
     working.status = AgentStatus::Working;
     working.conversation.active_turn = Some(7);
+    let mut first = FirstMessageRecord::new("request", "first work", NOW).unwrap();
+    first.fence_dispatch(7, 1, NOW.into()).unwrap();
+    working.conversation.first_message = Some(first);
     working.hydrate_operation_fence(11);
     working.work.next_fence = 41;
     store.create_agent(working.clone()).await.unwrap();
@@ -751,6 +754,13 @@ async fn pause_admission_records_only_newly_parked_agents_with_their_write_fence
     starting.revision = 1;
     starting.status = AgentStatus::Starting;
     store.create_agent(starting.clone()).await.unwrap();
+    let mut outside = ready.clone();
+    outside.sandbox_id = "sbx_outside".into();
+    let outside_key = crate::ids::AgentId::new("agt_outside_key");
+    store
+        .lock()
+        .agents
+        .insert(outside_key.clone(), outside.clone());
 
     let command = SandboxLifecycleCommand::pause(parent.id.clone(), parent.owner, NOW.into(), None);
     let SandboxLifecycleCommandResult::Accepted(outcome) = store
@@ -770,6 +780,7 @@ async fn pause_admission_records_only_newly_parked_agents_with_their_write_fence
     );
     assert_eq!(store.get_agent(&starting.id).await.unwrap(), Some(starting));
     assert_eq!(store.get_agent(&paused.id).await.unwrap(), Some(paused));
+    assert_eq!(store.lock().agents.get(&outside_key), Some(&outside));
     for (id, fence) in &parking.agents {
         let parked = store.get_agent(id).await.unwrap().unwrap();
         assert_eq!(parked.status, AgentStatus::Paused);
@@ -787,7 +798,7 @@ async fn pause_admission_records_only_newly_parked_agents_with_their_write_fence
             .next_fence,
         42
     );
-    assert_eq!(log.len(), 2);
+    assert_eq!(log.len(), 3);
     assert_eq!(log[0].seq, 1);
     assert_eq!(log[0].appended_at, NOW);
     assert_eq!(
@@ -798,13 +809,36 @@ async fn pause_admission_records_only_newly_parked_agents_with_their_write_fence
     assert_eq!(log[1].appended_at, NOW);
     assert_eq!(
         log[1].kind,
+        AgentLogKind::FirstMessageChanged {
+            state: FirstMessageDelivery::Failed,
+            recovery_generation: 0,
+        }
+    );
+    assert_eq!(log[2].seq, 3);
+    assert_eq!(log[2].appended_at, NOW);
+    assert_eq!(
+        log[2].kind,
         AgentLogKind::StatusChanged {
             from: AgentStatus::Working,
             to: AgentStatus::Paused,
         }
     );
+    let written = store.get_agent(&working.id).await.unwrap().unwrap();
+    assert_eq!(written.conversation.last_seq, 3);
+    assert_eq!(
+        written.conversation.first_message.unwrap().state,
+        FirstMessageDelivery::Failed
+    );
     let before_retry = store.sandbox_events(&parent.id, 0, 10).await.unwrap();
     assert_eq!(before_retry.len(), 3);
+    assert_eq!(
+        before_retry[2].kind,
+        SandboxEventKind::AgentStatusChanged {
+            agent_id: working.id.clone(),
+            from: AgentStatus::Working,
+            to: AgentStatus::Paused,
+        }
+    );
     assert!(before_retry.iter().all(|event| event.appended_at == NOW));
     let SandboxLifecycleCommandResult::Accepted(retry) =
         store.schedule_sandbox_lifecycle(command).await.unwrap()
@@ -835,6 +869,7 @@ async fn pause_admission_refusal_leaves_parent_agents_and_both_event_streams_unc
     store.create_agent(first.clone()).await.unwrap();
     let mut missing_log = agent("agt_y", "conversation-y", 1);
     missing_log.revision = 1;
+    missing_log.hydrate_operation_fence(u64::MAX);
     store.create_agent(missing_log.clone()).await.unwrap();
     let mut foreign = agent("agt_z", "conversation-z", 0);
     foreign.revision = 1;
@@ -843,6 +878,18 @@ async fn pause_admission_refusal_leaves_parent_agents_and_both_event_streams_unc
 
     let command =
         SandboxLifecycleCommand::pause(parent.id.clone(), parent.owner.clone(), NOW.into(), None);
+    let corrupt_key = crate::ids::AgentId::new("agt_corrupt_key");
+    store
+        .lock()
+        .agents
+        .insert(corrupt_key.clone(), foreign.clone());
+    assert_eq!(
+        store.schedule_sandbox_lifecycle(command.clone()).await,
+        Err(SandboxStoreError::Corrupt(
+            "stored Agent key disagrees with its identity".into()
+        ))
+    );
+    store.lock().agents.remove(&corrupt_key);
     assert_eq!(
         store.schedule_sandbox_lifecycle(command).await,
         Err(SandboxStoreError::SequenceConflict)

@@ -85,26 +85,13 @@ impl Sandbox {
     }
 
     /// Check the exact next fence and the original execution deadline.
+    // formal: core — Test the actual prior and staged lease for the requested kind. | cma_sandbox_domain::lease::ActiveOpLease::is_admission_successor
     pub fn validate_operation_successor(
         &self,
         lease: &ActiveOpLease,
         kind: MajorOpKind,
     ) -> Result<(), SandboxModelError> {
-        // Admission uses the store clock and a fresh five-second lease. This
-        // reconstructs the successor without changing its original deadline.
-        let lease_ms = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis())
-            .expect("the fixed lease duration fits in i64");
-        let admitted_at = lease.lease_until_ms.checked_sub(lease_ms);
-        let expected = admitted_at.filter(|time| *time >= 0).and_then(|time| {
-            ActiveOpLease::successor(
-                self.operation_lease(),
-                lease.op_id.clone(),
-                kind,
-                lease.owner_member.clone(),
-                time,
-            )
-        });
-        if expected.as_ref() != Some(lease) {
+        if !lease.is_admission_successor(self.operation_lease(), kind) {
             return Err(SandboxModelError::invalid_value("sandbox.operation_lease"));
         }
         Ok(())

@@ -125,3 +125,56 @@ fn rollback_publication_requires_the_exact_cause_and_original_cohort() {
     assert!(!pause_rollback_cohort_matches(("other", 4), ("pause", 4)));
     assert!(!pause_rollback_cohort_matches(("pause", 5), ("pause", 4)));
 }
+
+#[test]
+fn pause_roster_checks_only_agents_of_this_parent() {
+    use layer2_core::sandbox::store::pause_child::{pause_roster_entry, PauseRosterEntry};
+
+    assert_eq!(
+        pause_roster_entry("p", "p", "one", "one"),
+        PauseRosterEntry::Include
+    );
+    assert_eq!(
+        pause_roster_entry("p", "p", "two", "one"),
+        PauseRosterEntry::KeyMismatch
+    );
+    assert_eq!(
+        pause_roster_entry("p", "p-other", "two", "one"),
+        PauseRosterEntry::OutsideParent
+    );
+}
+
+#[test]
+fn pause_parking_guard_keeps_tail_and_fence_order() {
+    use layer2_core::sandbox::store::pause_fences::{pause_parking_guard, PauseParkingGuard};
+
+    assert_eq!(
+        pause_parking_guard(None, 1, u64::MAX, 12),
+        PauseParkingGuard::TailMismatch
+    );
+    assert_eq!(
+        pause_parking_guard(Some(7), 7, 4, u64::MAX),
+        PauseParkingGuard::FenceOverflow
+    );
+    assert_eq!(
+        pause_parking_guard(None, 0, u64::MAX, 12),
+        PauseParkingGuard::FenceOverflow
+    );
+    assert_eq!(
+        pause_parking_guard(Some(7), 7, 4, 12),
+        PauseParkingGuard::Stage {
+            tail: 7,
+            operation_fence: 5,
+            work_fence: 13
+        },
+    );
+}
+
+#[test]
+fn pause_parking_status_preserves_the_original_status() {
+    use cma_sandbox_domain::status::AgentStatus::{Paused, Ready, Working};
+    use layer2_core::sandbox::store::pause_fences::pause_parking_status;
+
+    assert_eq!(pause_parking_status(Working), (Working, Paused));
+    assert_eq!(pause_parking_status(Ready), (Ready, Paused));
+}

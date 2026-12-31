@@ -1,0 +1,9 @@
+--- a/src/sandbox/store/memory/transactions/pause_fences.rs
++++ b/src/sandbox/store/memory/transactions/pause_fences.rs
+@@ -50,5 +50,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_parking_status_rule(prior, result)))]
+ pub fn pause_parking_status(prior: AgentStatus) -> (AgentStatus, AgentStatus) {
+-    (prior, AgentStatus::Paused)
++    (AgentStatus::Paused, AgentStatus::Paused)
+ }
+ 

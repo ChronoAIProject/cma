@@ -1,5 +1,7 @@
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
 
+use super::pause_logs::pause_log_tail;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -9,6 +11,45 @@ include!("pause_fences_spec.rs");
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_fences_result(operation, work, result)))]
 pub fn advance_pause_fences(operation: u64, work: u64) -> Option<(u64, u64)> {
     Some((operation.checked_add(1)?, work.checked_add(1)?))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PauseParkingGuard {
+    TailMismatch,
+    FenceOverflow,
+    Stage {
+        tail: u64,
+        operation_fence: u64,
+        work_fence: u64,
+    },
+}
+
+/// Check the original journal tail before reserving either Agent write fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_parking_guard_rule(observed, recorded, operation, work, result)))]
+pub fn pause_parking_guard(
+    observed: Option<u64>,
+    recorded: u64,
+    operation: u64,
+    work: u64,
+) -> PauseParkingGuard {
+    let Some(tail) = pause_log_tail(observed, recorded) else {
+        return PauseParkingGuard::TailMismatch;
+    };
+    let Some((operation_fence, work_fence)) = advance_pause_fences(operation, work) else {
+        return PauseParkingGuard::FenceOverflow;
+    };
+    PauseParkingGuard::Stage {
+        tail,
+        operation_fence,
+        work_fence,
+    }
+}
+
+/// Use the same original status and Paused destination for the write and both journals.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_parking_status_rule(prior, result)))]
+pub fn pause_parking_status(prior: AgentStatus) -> (AgentStatus, AgentStatus) {
+    (prior, AgentStatus::Paused)
 }
 
 /// Rule — Only an Active Sandbox entering Pausing creates a new parked cohort.

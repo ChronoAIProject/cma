@@ -1,5 +1,15 @@
 vstd::prelude::verus! {
 
+pub open spec fn pause_roster_entry_rule(
+    parent: &str, row_parent: &str, key: &str, id: &str, result: PauseRosterEntry,
+) -> bool {
+    match result {
+        PauseRosterEntry::Include => row_parent@ == parent@ && key@ == id@,
+        PauseRosterEntry::KeyMismatch => row_parent@ == parent@ && key@ != id@,
+        PauseRosterEntry::OutsideParent => row_parent@ != parent@,
+    }
+}
+
 pub open spec fn parkable(status: AgentStatus) -> bool {
     status is Ready || status is Working || status is WaitingApproval
 }

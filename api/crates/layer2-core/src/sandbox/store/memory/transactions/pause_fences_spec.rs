@@ -8,6 +8,24 @@ pub open spec fn pause_fences_result(operation: u64, work: u64, result: Option<(
     }
 }
 
+pub open spec fn pause_parking_guard_rule(
+    observed: Option<u64>, recorded: u64, operation: u64, work: u64, result: PauseParkingGuard,
+) -> bool {
+    let actual = match observed { Some(tail) => tail, None => 0u64 };
+    let exact = actual == recorded;
+    match result {
+        PauseParkingGuard::TailMismatch => !exact,
+        PauseParkingGuard::FenceOverflow => exact && (operation == u64::MAX || work == u64::MAX),
+        PauseParkingGuard::Stage { tail, operation_fence, work_fence } => exact && tail == actual
+            && operation_fence as int == operation as int + 1
+            && work_fence as int == work as int + 1,
+    }
+}
+
+pub open spec fn pause_parking_status_rule(prior: AgentStatus, result: (AgentStatus, AgentStatus)) -> bool {
+    result == (prior, AgentStatus::Paused)
+}
+
 pub open spec fn pause_cohort_starts_rule(prior: SandboxStatus, proposed: SandboxStatus, result: bool) -> bool {
     result == ((prior, proposed) == (SandboxStatus::Active, SandboxStatus::Pausing))
 }

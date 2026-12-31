@@ -1,5 +1,5 @@
 use cma_sandbox_domain::status::AgentStatus;
-use layer2_core::sandbox::store::pause_child::{pause_child, pause_child_plan, PauseChildRecord};
+use layer2_core::sandbox::store::pause_child::{pause_child, pause_child_plan, pause_roster_entry, PauseChildRecord, PauseRosterEntry};
 
 verus! {
 
@@ -35,6 +35,20 @@ pub fn check_pause_child_plan(first: &u8, middle: &u8, last: &u8) {
     assert(steps@[0].row == first && steps@[0].action is Park);
     assert(steps@[1].row == middle && steps@[1].action is ForeignOwner);
     assert(steps@[2].row == last && steps@[2].action is Preserve);
+}
+
+pub fn check_pause_roster_entry(parent: &str, row_parent: &str, key: &str, id: &str) {
+    let observed = pause_roster_entry(parent, row_parent, key, id);
+    let ghost exact = match observed {
+        PauseRosterEntry::OutsideParent => row_parent@ != parent@,
+        PauseRosterEntry::KeyMismatch => row_parent@ == parent@ && key@ != id@,
+        PauseRosterEntry::Include => row_parent@ == parent@ && key@ == id@,
+    };
+    proof { reveal_strlit("p"); reveal_strlit("q"); }
+    let included = pause_roster_entry("p", "p", "id", "id");
+    let bad_key = pause_roster_entry("p", "p", "p", "q");
+    let outside = pause_roster_entry("p", "q", "p", "q");
+    assert(exact && included is Include && bad_key is KeyMismatch && outside is OutsideParent); // checks pause_roster_entry_rule with check_pause_roster_entry in pause_roster_checks_only_agents_of_this_parent
 }
 
 } // verus!

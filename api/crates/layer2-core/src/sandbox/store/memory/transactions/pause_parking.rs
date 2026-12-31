@@ -2,12 +2,14 @@ use super::super::super::pause_authority::{
     pause_admission_lease, pause_claim_lease, PauseAdmissionLease,
 };
 use super::super::super::pause_child::{pause_child_plan, PauseChild, PauseChildRecord};
+use super::super::super::pause_fences::{
+    pause_parking_guard, pause_parking_status, PauseParkingGuard,
+};
 use super::super::super::pause_marker::pause_cancellation_for_leases;
 use super::*;
-use crate::sandbox::AgentStatus;
 
 /// Stage only the Agents parked by this admission in the caller's candidate state.
-// formal: open — Bind the fresh Pause predecessor and the exact parked Agent set to the receipt.
+// formal: core — Validate the exact admitted lease, read and order the checked parent roster, then stage in rule order and record only successful writes. | sandbox::store::pause_child::pause_child_plan
 pub(in crate::sandbox::store::memory) fn stage_admission(
     candidate: &mut State,
     previous: &Sandbox,
@@ -48,8 +50,7 @@ pub(in crate::sandbox::store::memory) fn stage_admission(
             }
             PauseChild::ActiveTurn => return Err(SandboxStoreError::Conflict),
             PauseChild::Park => {
-                let fence = park_agent(candidate, step.row, at)?;
-                parked.push((step.row.id.clone(), fence));
+                parked.push(park_agent(candidate, step.row, at)?);
             }
         }
     }
@@ -57,6 +58,7 @@ pub(in crate::sandbox::store::memory) fn stage_admission(
 }
 
 /// Record the cohort and the original retained runtime after admission has been staged.
+// formal: core — Borrow the actual admitted Pause lease and store its operation ID, original fence and supplied cohort. | sandbox::store::pause_authority::pause_claim_lease
 pub(in crate::sandbox::store::memory) fn record_admission(
     candidate: &mut State,
     sandbox_id: &SandboxId,
@@ -145,19 +147,32 @@ pub(in crate::sandbox::store::memory) fn record_cancellation(
     Ok(())
 }
 
-// formal: open — Project the interrupted turn, first-message outcome and status change into the ordered append.
-fn park_agent(candidate: &mut State, agent: &Agent, at: &str) -> Result<u64, SandboxStoreError> {
-    use super::super::super::pause_logs::pause_log_tail;
+// formal: core — Check the actual journal tail before both fences, then publish the checked append and the same Paused transition in both journals. | sandbox::store::pause_fences::pause_parking_guard
+fn park_agent(
+    candidate: &mut State,
+    agent: &Agent,
+    at: &str,
+) -> Result<(AgentId, u64), SandboxStoreError> {
+    use super::super::super::lifecycle_write::{lifecycle_agent_revision, LifecycleWriteRefusal};
+    use super::super::super::pause_logs::{pause_log_append, pause_log_order};
 
     let observed =
         super::super::maintenance::newest_agent_log(candidate, agent)?.map(|entry| entry.seq);
-    let last_seq = pause_log_tail(observed, agent.conversation.last_seq)
-        .ok_or(SandboxStoreError::SequenceConflict)?;
-    let (operation_fence, work_fence) = super::super::super::pause_fences::advance_pause_fences(
+    let (tail, operation_fence, work_fence) = match pause_parking_guard(
+        observed,
+        agent.conversation.last_seq,
         agent.operation_fence(),
         agent.work.next_fence,
-    )
-    .ok_or(SandboxStoreError::Conflict)?;
+    ) {
+        PauseParkingGuard::TailMismatch => return Err(SandboxStoreError::SequenceConflict),
+        PauseParkingGuard::FenceOverflow => return Err(SandboxStoreError::Conflict),
+        PauseParkingGuard::Stage {
+            tail,
+            operation_fence,
+            work_fence,
+        } => (tail, operation_fence, work_fence),
+    };
+    let (from, to) = pause_parking_status(agent.status);
     let mut next = agent.clone();
     let interrupted = next.conversation.interrupt_active_turn();
     next.conversation.drop_unresolved_operation();
@@ -166,22 +181,18 @@ fn park_agent(candidate: &mut State, agent: &Agent, at: &str) -> Result<u64, San
         .fail_interrupted_first_message(at)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     next.conversation.turn_timeout = None;
-    next.transition(AgentStatus::Paused, at.to_owned(), None)
+    next.transition(to, at.to_owned(), None)
         .map_err(|_| SandboxStoreError::Conflict)?;
-    let logs = super::super::super::pause_logs::pause_log_order(
+    let logs = pause_log_order(
         interrupted,
         first_message,
-        AgentLogKind::StatusChanged {
-            from: agent.status,
-            to: AgentStatus::Paused,
-        },
+        AgentLogKind::StatusChanged { from, to },
     );
     next.work.settle(at.to_owned());
     next.work.next_fence = work_fence;
     next.hydrate_operation_fence(operation_fence);
 
-    let append = super::super::super::pause_logs::pause_log_append(last_seq, &logs)
-        .ok_or(SandboxStoreError::SequenceConflict)?;
+    let append = pause_log_append(tail, &logs).ok_or(SandboxStoreError::SequenceConflict)?;
     next.conversation.last_seq = append.last_sequence;
     let entries = candidate.agent_logs.entry(agent.id.clone()).or_default();
     for entry in append.entries {
@@ -203,16 +214,26 @@ fn park_agent(candidate: &mut State, agent: &Agent, at: &str) -> Result<u64, San
             .agent_message_checkpoints
             .insert(agent.id.clone(), checkpoint);
     }
-    save_record!(candidate, agents, agent.id.clone(), agent.revision, next)?;
+    lifecycle_agent_revision(
+        candidate.agents.get(&agent.id).map(|row| row.revision),
+        agent.revision,
+        next.revision,
+    )
+    .map_err(|refusal| match refusal {
+        LifecycleWriteRefusal::Missing => SandboxStoreError::NotFound,
+        LifecycleWriteRefusal::Conflict => SandboxStoreError::Conflict,
+    })?;
+    let parked = (next.id.clone(), next.operation_fence());
+    candidate.agents.insert(agent.id.clone(), next);
     append_sandbox_event(
         candidate,
         &agent.sandbox_id,
         at.to_owned(),
         SandboxEventKind::AgentStatusChanged {
             agent_id: agent.id.clone(),
-            from: agent.status,
-            to: AgentStatus::Paused,
+            from,
+            to,
         },
     )?;
-    Ok(operation_fence)
+    Ok(parked)
 }

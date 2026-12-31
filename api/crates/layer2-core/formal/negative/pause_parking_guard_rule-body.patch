@@ -1,0 +1,9 @@
+--- a/src/sandbox/store/memory/transactions/pause_fences.rs
++++ b/src/sandbox/store/memory/transactions/pause_fences.rs
+@@ -37,5 +37,5 @@
+         return PauseParkingGuard::TailMismatch;
+     };
+-    let Some((operation_fence, work_fence)) = advance_pause_fences(operation, work) else {
++    let Some((operation_fence, work_fence)) = advance_pause_fences(work, work) else {
+         return PauseParkingGuard::FenceOverflow;
+     };

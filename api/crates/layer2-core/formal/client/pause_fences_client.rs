@@ -1,6 +1,6 @@
 use cma_sandbox_domain::status::{AgentStatus as CohortAgentStatus, SandboxStatus as CohortSandboxStatus};
 use layer2_core::sandbox::store::pause_fences::{pause_cohort_agent, pause_cohort_starts, PauseCohortAgent};
-use layer2_core::sandbox::store::pause_fences::advance_pause_fences;
+use layer2_core::sandbox::store::pause_fences::{advance_pause_fences, pause_parking_guard, pause_parking_status, PauseParkingGuard};
 
 verus! {
 
@@ -40,6 +40,28 @@ pub fn check_pause_cohort_agent(prior: CohortAgentStatus, proposed: CohortAgentS
         PauseCohortAgent::Parked(successor) => selected && successor as int == fence as int + 1,
     };
     assert(exact && parked == PauseCohortAgent::Parked(8u64) && keep == PauseCohortAgent::Unchanged && skipped == PauseCohortAgent::Unchanged && overflow == PauseCohortAgent::FenceOverflow); // checks pause_cohort_agent_rule with check_pause_cohort_agent in pause_cohort_uses_only_newly_parked_agents
+}
+
+pub fn check_pause_parking_guard(observed: Option<u64>, recorded: u64, op: u64, work: u64) {
+    let actual = pause_parking_guard(observed, recorded, op, work);
+    let mismatch = pause_parking_guard(None, 1, u64::MAX, 12);
+    let overflow = pause_parking_guard(Some(7), 7, 4, u64::MAX);
+    let checked = pause_parking_guard(Some(7), 7, 4, 12);
+    let ghost actual_tail = match observed { Some(tail) => tail, None => 0u64 };
+    let ghost exact = match actual {
+        PauseParkingGuard::TailMismatch => actual_tail != recorded,
+        PauseParkingGuard::FenceOverflow => actual_tail == recorded && (op == u64::MAX || work == u64::MAX),
+        PauseParkingGuard::Stage { tail, operation_fence, work_fence } => tail == actual_tail && tail == recorded
+            && operation_fence as int == op as int + 1 && work_fence as int == work as int + 1,
+    };
+    assert(exact && mismatch is TailMismatch && overflow is FenceOverflow && checked == (PauseParkingGuard::Stage { tail: 7, operation_fence: 5, work_fence: 13 })); // checks pause_parking_guard_rule with check_pause_parking_guard in pause_parking_guard_keeps_tail_and_fence_order
+}
+
+pub fn check_pause_parking_status(prior: CohortAgentStatus) {
+    let actual = pause_parking_status(prior);
+    let working = pause_parking_status(CohortAgentStatus::Working);
+    let ready = pause_parking_status(CohortAgentStatus::Ready);
+    assert(actual.0 == prior && actual.1 is Paused && working == (CohortAgentStatus::Working, CohortAgentStatus::Paused) && ready == (CohortAgentStatus::Ready, CohortAgentStatus::Paused)); // checks pause_parking_status_rule with check_pause_parking_status in pause_parking_status_preserves_the_original_status
 }
 
 } // verus!

@@ -14,6 +14,26 @@ pub enum PauseChild {
     ActiveTurn,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PauseRosterEntry {
+    OutsideParent,
+    KeyMismatch,
+    Include,
+}
+
+/// Include only this Sandbox's Agents, and check the actual map key before staging any writes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_roster_entry_rule(parent, row_parent, key, id, result)))]
+pub fn pause_roster_entry(parent: &str, row_parent: &str, key: &str, id: &str) -> PauseRosterEntry {
+    if row_parent != parent {
+        PauseRosterEntry::OutsideParent
+    } else if key != id {
+        PauseRosterEntry::KeyMismatch
+    } else {
+        PauseRosterEntry::Include
+    }
+}
+
 /// Keep Startup and previously Paused Agents in place, but refuse unsettled turn custody.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_child_result(status, agent_owner, sandbox_owner, turn, timeout_present, result)))]
 pub fn pause_child(
