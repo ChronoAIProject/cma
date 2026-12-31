@@ -185,6 +185,8 @@ fn a_planned_takeover_compares_the_stored_fence_and_takes_the_next() {
     for (row, current, fence) in [
         (doc! {}, None, 1_i64),
         (doc! { "op_lease": null }, None, 1),
+        // A row at fence zero is taken only at zero, never as a row without a lease.
+        (doc! { "op_lease": { "op_fence": 0_i64 } }, Some(0), 1),
         (doc! { "op_lease": { "op_fence": 4_i32 } }, Some(4_i64), 5),
         (doc! { "op_lease": { "op_fence": 4_i64 } }, Some(4), 5),
     ] {
@@ -216,6 +218,15 @@ fn a_planned_takeover_compares_the_stored_fence_and_takes_the_next() {
         doc! { "op_lease": { "op_fence": -1_i64 } },
     ] {
         assert!(stored_fence(&row).is_err(), "{row}");
+    }
+    for negative in [-1, i64::MIN] {
+        let stored = stored_fence(&doc! { "op_lease": { "op_fence": negative } });
+        let change = doc! { "$set": { "status": "closed" } };
+        let planned = planned_preemption(&SCHEMA, "record", Some(negative), lease.clone(), change);
+        let (Err(stored), Err(planned)) = (stored, planned) else {
+            panic!("a takeover was planned over the fence {negative}");
+        };
+        assert_eq!(planned.to_string(), stored.to_string());
     }
     for (current, mutation, refusal) in [
         (

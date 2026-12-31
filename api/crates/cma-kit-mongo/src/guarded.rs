@@ -312,6 +312,13 @@ pub async fn preempt_with_known_fence(
     preempt_cas(coll, session, id, current, planned).await
 }
 
+/// Refuse a fence that no row can have, before a write is planned with it.
+// formal: core — Accept only the nonnegative fences that the row decoder accepts. | guarded::rules::guarded_lease_integer
+fn readable_fence(fence: i64) -> Result<i64, GuardedWriteError> {
+    rules::guarded_lease_integer(Some(fence))
+        .map_err(|message| GuardedWriteError::Invalid(message.into()))
+}
+
 /// Plan the takeover of a nonterminal document whose stored fence is `current`.
 /// The write takes the row only while it still has that fence.
 // formal: core — Protect the lease, take the next fence and exclude the caller's terminal statuses. | BSON boundary | Read the exact $set field presence. BSON encodes the filter and the update. | guarded::rules::guarded_preemption_write
@@ -323,6 +330,7 @@ pub fn planned_preemption(
     mut mutation: Document,
 ) -> Result<PlannedPreemption, GuardedWriteError> {
     validate_mutation(&mutation, &[LEASE])?;
+    let current = current.map(readable_fence).transpose()?;
     let plan = rules::guarded_preemption_write(current, mutation.contains_key("$set")).ok_or_else(
         || GuardedWriteError::Invalid("op_fence exceeds the BSON integer range".into()),
     )?;
