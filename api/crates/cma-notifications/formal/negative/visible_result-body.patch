@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -61,3 +61,3 @@
+     !item.withdrawn
+-        && now < item.expires_at
++        && now <= item.expires_at
+         && audience_includes(item.audience, subject, registration)

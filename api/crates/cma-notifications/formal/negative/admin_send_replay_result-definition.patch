@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -82,3 +82,3 @@
+     match result {
+-        Ok(None) => !wrong_slot && !active_send,
++        Ok(None) => wrong_slot || !active_send,
+         Ok(Some(id)) => !wrong_slot && active_send && record.payload@ == payload@

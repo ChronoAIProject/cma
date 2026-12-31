@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -201,3 +201,3 @@
+         Some(position) => Ok(position),
+-        None => Err(SendError::Corrupt),
++        None => Ok(0),
+     }

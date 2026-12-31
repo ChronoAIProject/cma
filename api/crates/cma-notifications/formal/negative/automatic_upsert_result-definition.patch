@@ -1,0 +1,6 @@
+--- a/src/triggers_spec.rs
++++ b/src/triggers_spec.rs
+@@ -122,3 +122,2 @@
+                 &&& write.upsert
+-                &&& write.insert_only@ == "$setOnInsert"@
+             },

@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -16,3 +16,4 @@
+ pub open spec fn visible_result(item: Visibility<'_>, subject: &str, registration: Option<Registration<'_>>, now: i64, result: bool) -> bool {
+-    result == (audience_member(item.audience, subject, registration) && !item.withdrawn && now < item.expires_at)
++    let available = audience_member(item.audience, subject, registration) && now < item.expires_at;
++    (result ==> available) && (!item.withdrawn ==> result == available)
+ }

@@ -52,6 +52,7 @@ allow = [
     "cma-kit-http",
     "cma-kit-mongo",
     "cma-kit-telemetry",
+    "cma-notifications",
     "cma-operation-runner",
     "cma-ops",
     "cma-platform",
@@ -623,6 +624,14 @@ manifest = "api/crates/cma-api-conversation/Cargo.toml"
 service = "agent-manager"
 layer = "api-protocol"
 allow = ["cma-api-rest"]
+
+[[packages]]
+id = "cma-notifications"
+name = "cma-notifications"
+manifest = "api/crates/cma-notifications/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-kit-mongo", "cma-types"]
 
 [[packages]]
 id = "cma-api-rest"

@@ -1,0 +1,7 @@
+--- a/src/triggers_spec.rs
++++ b/src/triggers_spec.rs
+@@ -134,3 +134,3 @@
+         (AutomaticKind::SandboxPaused, _) => result == Some(AutomaticCopy::SandboxPaused),
+-        (AutomaticKind::FirstReminder, DeletionPolicy::Off) => result == Some(AutomaticCopy::FirstReminder),
++        (AutomaticKind::FirstReminder, DeletionPolicy::Off) => result is Some,
+         (AutomaticKind::FirstReminder, DeletionPolicy::On { .. }) => result == Some(AutomaticCopy::FirstReminderWithDeletion),

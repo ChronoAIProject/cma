@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -79,3 +79,3 @@
+ pub open spec fn send_key_result(key: Seq<u8>, result: bool) -> bool {
+-    result == (1 <= key.len() <= 128 && visible_key_prefix(key, key.len() as int))
++    ((1 <= key.len() <= 128 && visible_key_prefix(key, key.len() as int)) ==> result) && (key.len() == 0 ==> !result)
+ }

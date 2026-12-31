@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -66,3 +66,3 @@
+             &&& publication.reply.recipients == recipients
+-            &&& publication.stored_recipients as int == recipients as int
++            &&& (publication.stored_recipients == 0 || publication.stored_recipients as int == recipients as int)
+             &&& publication.expires_at_millis == plan.expires_at_millis

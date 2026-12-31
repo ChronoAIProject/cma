@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -244,3 +244,3 @@
+ pub fn presentation_item_id(id: &str) -> Option<&str> {
+-    if id == plan_notification_position().row_id {
++    if id != plan_notification_position().row_id {
+         None

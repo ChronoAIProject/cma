@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -53,3 +53,3 @@
+             &&& (match plan.command_expires_at_millis {
+-                Some(expiry) => expiry as int == command_expiry,
++                Some(expiry) => expiry as int == command_expiry || expiry as int == item_expiry,
+                 None => command_expiry > i64::MAX,

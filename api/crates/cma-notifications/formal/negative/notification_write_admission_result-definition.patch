@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -57,3 +57,3 @@
+     match result {
+-        Ok(()) => standing == Ok(RecipientStanding::Clear),
++        Ok(()) => standing is Ok,
+         Err(StoreFailure::Domain(reason)) => standing == Ok(RecipientStanding::Erasing)

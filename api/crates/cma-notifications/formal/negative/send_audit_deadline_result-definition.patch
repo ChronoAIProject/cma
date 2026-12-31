@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -147,3 +147,3 @@
+         Ok(at) => deadline == Some(at),
+-        Err(SendError::Invalid) => deadline is None,
++        Err(SendError::Invalid) => true,
+         _ => false,
