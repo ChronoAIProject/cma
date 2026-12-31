@@ -41,20 +41,20 @@ pub(crate) fn create_dir(path: &Path) -> io::Result<()> {
 }
 
 /// Rename an entry and persist removal from its old parent and insertion in its new parent.
-// formal: core — Rename the original entry and apply the checked parent synchronization. | durability_distinct_parents
+// formal: core — Rename the original entry and apply the checked parent synchronization. | fs_durability_rules::durability_distinct_parents
 pub(crate) fn rename(source: &Path, destination: &Path) -> io::Result<()> {
     std::fs::rename(source, destination)?;
     sync_distinct_parents(source, destination)
 }
 
 /// Publish a new name atomically without replacing an existing directory.
-// formal: core — Publish without replacement, then apply the checked parent synchronization. | durability_distinct_parents
+// formal: core — Publish without replacement, then apply the checked parent synchronization. | fs_durability_rules::durability_distinct_parents
 pub(crate) fn rename_noreplace(source: &Path, destination: &Path) -> io::Result<()> {
     rename_noreplace_entry(source, destination)?;
     sync_renamed_entry(source, destination)
 }
 
-// formal: core — Read the rename syscall result using the exact success code. | durable_rename_succeeded
+// formal: core — Read the rename syscall result using the exact success code. | fs_durability_rules::durable_rename_succeeded
 pub(crate) fn rename_noreplace_entry(source: &Path, destination: &Path) -> io::Result<()> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
@@ -90,7 +90,7 @@ pub(crate) fn rename_noreplace_entry(source: &Path, destination: &Path) -> io::R
     Ok(())
 }
 
-// formal: core — Apply the checked parent synchronization after the rename. | durability_distinct_parents
+// formal: core — Apply the checked parent synchronization after the rename. | fs_durability_rules::durability_distinct_parents
 pub(crate) fn sync_renamed_entry(source: &Path, destination: &Path) -> io::Result<()> {
     #[cfg(all(test, target_os = "linux"))]
     if let Some(error) = RENAME_SYNC_ERRORS.lock().unwrap().remove(source) {
@@ -184,7 +184,7 @@ pub(crate) fn hard_link(source: &Path, destination: &Path) -> io::Result<()> {
     sync_parent(destination)
 }
 
-// formal: core — Persist written bytes and sync the parent if the observed entry was new. | sync_new_entry
+// formal: core — Persist written bytes and sync the parent if the observed entry was new. | fs_durability_rules::sync_new_entry
 pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let existed = std::fs::symlink_metadata(path).is_ok();
     let mut file = OpenOptions::new()
@@ -201,7 +201,7 @@ pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// Publish a complete replacement record using an exclusive temporary entry.
-// formal: core — Open and publish an exclusive staging file with the checked retry order. | durability_stage_retry
+// formal: core — Open and publish an exclusive staging file with the checked retry order. | fs_durability_rules::durability_stage_retry
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use sha2::{Digest, Sha256};
     use std::os::unix::fs::OpenOptionsExt;
@@ -248,12 +248,12 @@ pub(crate) fn sync_parent(path: &Path) -> io::Result<()> {
     sync_directory(parent)
 }
 
-// formal: core — Open the supplied file and sync it through the checked handle rule. | durability_sync_target
+// formal: core — Open the supplied file and sync it through the checked handle rule. | fs_durability_rules::durability_sync_target
 pub(crate) fn sync_file(path: &Path) -> io::Result<()> {
     sync_file_with(path, &mut File::sync_all)
 }
 
-// formal: core — Observe the opened handle and sync it only as the checked file type. | durability_sync_target
+// formal: core — Observe the opened handle and sync it only as the checked file type. | fs_durability_rules::durability_sync_target
 pub(crate) fn sync_file_with(
     path: &Path,
     sync: &mut impl FnMut(&File) -> io::Result<()>,
@@ -307,7 +307,7 @@ pub(crate) fn sync_file_and_dirs(file: &File, dirs: &[&Path]) -> io::Result<()> 
     })
 }
 
-// formal: core — Walk filesystem entries around the checked tree participation. | durability_tree_entry
+// formal: core — Walk filesystem entries around the checked tree participation. | fs_durability_rules::durability_tree_entry
 pub(crate) fn collect_tree(
     root: &Path,
     files: &mut Vec<PathBuf>,
@@ -351,7 +351,7 @@ pub(crate) fn collect_tree(
     Ok(())
 }
 
-// formal: core — Join worker threads and fold their errors into the checked first failure. | durability_worker_failure
+// formal: core — Join worker threads and fold their errors into the checked first failure. | fs_durability_rules::durability_worker_failure
 pub(crate) fn sync_batch<T: Sync>(
     items: &[T],
     sync: impl Fn(&T) -> io::Result<()> + Sync,
@@ -393,7 +393,7 @@ pub(crate) fn sync_batch<T: Sync>(
 }
 
 /// Persist a complete regular-file/directory tree and its entry in its parent.
-// formal: core — Walk and sync the filesystem using the checked tree participation. | durability_tree_entry
+// formal: core — Walk and sync the filesystem using the checked tree participation. | fs_durability_rules::durability_tree_entry
 pub(crate) fn sync_tree(root: &Path) -> io::Result<()> {
     let kind = std::fs::symlink_metadata(root)?.file_type();
     match durability_tree_entry(true, kind.is_dir(), kind.is_file(), kind.is_symlink()) {
@@ -438,7 +438,7 @@ pub(crate) fn sync_tree(root: &Path) -> io::Result<()> {
     sync_parent(root)
 }
 
-// formal: core — Observe the opened handle and sync it only as the checked directory type. | durability_sync_target
+// formal: core — Observe the opened handle and sync it only as the checked directory type. | fs_durability_rules::durability_sync_target
 pub(crate) fn sync_directory(path: &Path) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options.read(true);
@@ -498,7 +498,7 @@ pub(crate) fn sync_directory_chain(
     Ok(())
 }
 
-// formal: core — Sync the checked parent set and wait for both observed results. | durability_parent_result
+// formal: core — Sync the checked parent set and wait for both observed results. | fs_durability_rules::durability_parent_result
 fn sync_distinct_parents(left: &Path, right: &Path) -> io::Result<()> {
     let left_parent = parent(left)?;
     let right_parent = parent(right)?;
