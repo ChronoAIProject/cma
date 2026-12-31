@@ -25,12 +25,14 @@ use crate::deliverable_integrity::{
 };
 use crate::deliverable_lookup::first_encoded_reference;
 use crate::deliverable_read_target::{
-    deliverable_file_read_limit, deliverable_receipt_path_agrees, deliverable_revision_cursor,
-    deliverable_revision_index,
+    deliverable_file_read_limit, deliverable_revision_cursor, deliverable_revision_index,
 };
 use crate::deliverable_status::deliverable_revision_status;
 use cma_types::AgentId;
-use status::{deliverable_service_status, retained_file_read_changed};
+use status::{
+    deliverable_file_target, deliverable_read_port, deliverable_service_status,
+    retained_file_read_changed,
+};
 use std::sync::Arc;
 
 pub struct AnswerDeliverableService<P: DeliverablePorts> {
@@ -91,6 +93,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
         })
     }
 
+    // formal: core — Require the original Agent and selected resource, then apply the revision and receipt checks before emitting the marker. | deliverable_read_target::deliverable_revision_index
     pub async fn describe(
         &self,
         access: &DeliverableAccess<'_, Context<P>>,
@@ -139,10 +142,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
             DeliverableResource::Document { id, revision } => {
                 let after =
                     deliverable_revision_cursor(*revision).ok_or(DeliverableError::Invalid)?;
-                let documents = self
-                    .documents
-                    .as_ref()
-                    .ok_or(DeliverableError::Unavailable)?;
+                let documents = deliverable_read_port(self.documents.as_ref())?;
                 let mut rows = documents
                     .revisions(access.caller, id, access.document_token, after, 1)
                     .await?
@@ -243,6 +243,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
         })
     }
 
+    // formal: core — Apply the port, revision and metadata rules to the supplied reference. | deliverable_integrity::deliverable_metadata_agrees
     async fn metadata(
         &self,
         access: &DeliverableAccess<'_, Context<P>>,
@@ -251,9 +252,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
     ) -> Result<DeliverableStatus, Error<P>> {
         let (name, media_type, size_bytes, sha256, status) = match &reference.resource {
             DeliverableResource::LiveFile { path } => {
-                self.files
-                    .as_ref()
-                    .ok_or(DeliverableError::Unavailable)?
+                deliverable_read_port(self.files.as_ref())?
                     .check_read(
                         access.caller,
                         access.context,
@@ -280,10 +279,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
                 )
             }
             DeliverableResource::Document { id, revision } => {
-                let documents = self
-                    .documents
-                    .as_ref()
-                    .ok_or(DeliverableError::Unavailable)?;
+                let documents = deliverable_read_port(self.documents.as_ref())?;
                 let after =
                     deliverable_revision_cursor(*revision).ok_or(DeliverableError::Invalid)?;
                 let mut rows = documents
@@ -408,10 +404,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
                 (bytes, DeliverableStatus::Ready)
             }
             DeliverableResource::Document { id, revision } => {
-                let documents = self
-                    .documents
-                    .as_ref()
-                    .ok_or(DeliverableError::Unavailable)?;
+                let documents = deliverable_read_port(self.documents.as_ref())?;
                 let source = documents
                     .source(access.caller, id, access.document_token, Some(*revision))
                     .await?;
@@ -447,6 +440,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
         })
     }
 
+    // formal: core — Require the configured file port and the exact requested path before reading receipt contents. | answer_deliverables::status::deliverable_file_target
     async fn file(
         &self,
         access: &DeliverableAccess<'_, Context<P>>,
@@ -454,7 +448,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
         path: &str,
         max_bytes: u64,
     ) -> Result<(u64, String, Vec<u8>), Error<P>> {
-        let files = self.files.as_ref().ok_or(DeliverableError::Unavailable)?;
+        let files = deliverable_read_port(self.files.as_ref())?;
         let receipt = files
             .read(
                 access.caller,
@@ -467,9 +461,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
             .await
             .map_err(DeliverableError::File)?;
         let (actual_path, size_bytes, sha256) = files.receipt(&receipt);
-        if !deliverable_receipt_path_agrees(path, actual_path) {
-            return Err(DeliverableError::Invalid);
-        }
+        deliverable_file_target(path, actual_path)?;
         let bytes = files.content(&receipt).map_err(DeliverableError::File)?;
         Ok((size_bytes, sha256.into(), bytes))
     }

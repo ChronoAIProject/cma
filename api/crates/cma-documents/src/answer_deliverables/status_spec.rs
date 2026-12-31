@@ -1,4 +1,31 @@
 verus! {
+pub(crate) open spec fn deliverable_read_port_result<T, A, R, F>(
+    port: Option<T>,
+    result: Result<T, DeliverableError<A, R, F>>,
+) -> bool {
+    result == match port {
+        Some(port) => Ok(port),
+        None => Err(DeliverableError::Unavailable),
+    }
+}
+
+pub(crate) open spec fn deliverable_file_target_result<A, R, F>(
+    requested: &str,
+    received: &str,
+    result: Result<(), DeliverableError<A, R, F>>,
+) -> bool {
+    result == if requested@ == received@ { Ok(()) } else { Err(DeliverableError::Invalid) }
+}
+
+pub(crate) open spec fn deliverable_runtime_refusal_result<A, R, F>(
+    refusal: DeliverableRuntimeRefusal,
+    result: DeliverableError<A, R, F>,
+) -> bool {
+    result == match refusal {
+        DeliverableRuntimeRefusal::Unavailable => DeliverableError::Unavailable,
+        DeliverableRuntimeRefusal::NotFound => DeliverableError::NotFound,
+    }
+}
 
 #[verifier::prophetic]
 pub(crate) open spec fn deliverable_service_status_result<'a, A, R, F, File, Artifact>(

@@ -1,8 +1,9 @@
 //! Classify observed Answer Deliverable outcomes for status and file reads.
 
-use super::DeliverableError;
+use super::{DeliverableError, DeliverableRuntimeRefusal};
 use crate::{
     deliverable_path_policy::deliverable_fallback,
+    deliverable_read_target::deliverable_receipt_path_agrees,
     deliverable_reference::DeliverableStatus,
     deliverable_status::{deliverable_read_status, ObservedDeliverableFailure},
     document_artifacts::DocumentError,
@@ -12,6 +13,38 @@ use crate::{
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("status_spec.rs");
+
+/// A caller can read a resource only through the configured port.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deliverable_read_port_result(port, result)))]
+pub(crate) fn deliverable_read_port<T, A, R, F>(
+    port: Option<T>,
+) -> Result<T, DeliverableError<A, R, F>> {
+    port.ok_or(DeliverableError::Unavailable)
+}
+
+/// A file reader must return a receipt for the exact requested path.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deliverable_file_target_result(requested, received, result)))]
+pub(crate) fn deliverable_file_target<A, R, F>(
+    requested: &str,
+    received: &str,
+) -> Result<(), DeliverableError<A, R, F>> {
+    if deliverable_receipt_path_agrees(requested, received) {
+        Ok(())
+    } else {
+        Err(DeliverableError::Invalid)
+    }
+}
+
+/// Preserve the runtime refusal when it reaches the deliverable service.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deliverable_runtime_refusal_result(refusal, result)))]
+pub(crate) fn deliverable_runtime_refusal<A, R, F>(
+    refusal: DeliverableRuntimeRefusal,
+) -> DeliverableError<A, R, F> {
+    match refusal {
+        DeliverableRuntimeRefusal::Unavailable => DeliverableError::Unavailable,
+        DeliverableRuntimeRefusal::NotFound => DeliverableError::NotFound,
+    }
+}
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires
@@ -90,6 +123,40 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn deliverable_reads_require_the_original_port_and_path() {
+        assert!(matches!(
+            deliverable_read_port::<_, u8, u8, u8>(Some(17)),
+            Ok(17)
+        ));
+        assert!(matches!(
+            deliverable_read_port::<u8, u8, u8, u8>(None),
+            Err(DeliverableError::Unavailable)
+        ));
+        for received in ["report", "other/report.md", "report.MD", "report.md/old"] {
+            assert!(matches!(
+                deliverable_file_target::<u8, u8, u8>("report.md", received),
+                Err(DeliverableError::Invalid)
+            ));
+        }
+        assert!(matches!(
+            deliverable_file_target::<u8, u8, u8>("report.md", "report.md"),
+            Ok(())
+        ));
+    }
+
+    #[test]
+    fn deliverable_runtime_refusals_keep_their_public_result() {
+        assert!(matches!(
+            deliverable_runtime_refusal::<u8, u8, u8>(DeliverableRuntimeRefusal::NotFound),
+            DeliverableError::NotFound
+        ));
+        assert!(matches!(
+            deliverable_runtime_refusal::<u8, u8, u8>(DeliverableRuntimeRefusal::Unavailable),
+            DeliverableError::Unavailable
+        ));
+    }
 
     #[test]
     fn deliverable_service_classifies_actual_errors() {

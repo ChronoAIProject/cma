@@ -1,0 +1,7 @@
+--- a/src/answer_deliverables/status_spec.rs
++++ b/src/answer_deliverables/status_spec.rs
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    result == if requested@ == received@ { Ok(()) } else { Err(DeliverableError::Invalid) }
++    result == if requested@ != received@ { Ok(()) } else { Err(DeliverableError::Invalid) }
+ }

@@ -13,6 +13,26 @@ mod live_deletion_client;
 #[path = "live_permissions_client.rs"]
 mod live_permissions_client;
 
+verus! {
+pub fn check_deliverable_read_port() {
+    use crate::answer_deliverables::{status::deliverable_read_port, DeliverableError};
+    let available = deliverable_read_port::<_, u8, u8, u8>(Some(17u8));
+    let missing = deliverable_read_port::<u8, u8, u8, u8>(None);
+    assert(available == Ok(17u8) && missing == Err(DeliverableError::Unavailable)); // checks deliverable_read_port_result with check_deliverable_read_port in answer_deliverables::status::tests::deliverable_reads_require_the_original_port_and_path
+}
+
+pub fn check_deliverable_file_target(requested: &str, received: &str) {
+    use crate::answer_deliverables::{status::deliverable_file_target, DeliverableError};
+    let result = deliverable_file_target::<u8, u8, u8>(requested, received);
+    assert(result == if requested@ == received@ { Ok(()) } else { Err(DeliverableError::Invalid) }); // checks deliverable_file_target_result with check_deliverable_file_target in answer_deliverables::status::tests::deliverable_reads_require_the_original_port_and_path
+}
+pub fn check_deliverable_runtime_refusal(refusal: crate::answer_deliverables::DeliverableRuntimeRefusal) {
+    use crate::answer_deliverables::{status::deliverable_runtime_refusal, DeliverableError, DeliverableRuntimeRefusal};
+    let result = deliverable_runtime_refusal::<u8, u8, u8>(refusal);
+    assert(result == match refusal { DeliverableRuntimeRefusal::NotFound => DeliverableError::NotFound, DeliverableRuntimeRefusal::Unavailable => DeliverableError::Unavailable }); // checks deliverable_runtime_refusal_result with check_deliverable_runtime_refusal in answer_deliverables::status::tests::deliverable_runtime_refusals_keep_their_public_result
+}
+}
+
 use cma_documents::rules::*;
 use cma_documents::document_artifacts::{DocumentSourceFence, DocumentSourceWrite, DocumentListing, DocumentQuery, listed_owner_visibility, listing_page};
 use vstd::prelude::*;

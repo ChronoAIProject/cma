@@ -1,0 +1,7 @@
+--- a/src/answer_deliverables/status.rs
++++ b/src/answer_deliverables/status.rs
+@@ -30,3 +30,3 @@
+ ) -> Result<(), DeliverableError<A, R, F>> {
+-    if deliverable_receipt_path_agrees(requested, received) {
++    if !deliverable_receipt_path_agrees(requested, received) {
+         Ok(())

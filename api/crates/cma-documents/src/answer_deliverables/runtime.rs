@@ -1,9 +1,11 @@
-use super::status::runtime_file_fallback;
+use super::status::{deliverable_runtime_refusal, runtime_file_fallback};
 use super::*;
 use crate::deliverable_path_policy::{
     deliverable_home_offset, deliverable_path_route, DeliverablePathRoute,
 };
 use cma_types::{Authorization, Caller, Capability, SubjectId};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 use crate::deliverable_runtime_authority::{
     deliverable_runtime_authority, runtime_deliverable_route, DeliverableRuntimeIdentity,
@@ -22,6 +24,7 @@ pub struct DeliverableRuntimeLineage<'a> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum DeliverableRuntimeRefusal {
     NotFound,
     Unavailable,
@@ -59,7 +62,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
         let identity = auth
             .authenticate(capability)
             .await
-            .map_err(authority_error::<P>)?;
+            .map_err(|refusal| -> Error<P> { deliverable_runtime_refusal(refusal) })?;
         let requester = auth.requester(&identity);
         let caller = Caller::new(
             requester.owner.clone(),
@@ -98,7 +101,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
         let refreshed = auth
             .authenticate(capability)
             .await
-            .map_err(authority_error::<P>)?;
+            .map_err(|refusal| -> Error<P> { deliverable_runtime_refusal(refusal) })?;
         if !auth.matches_readback(&identity, &refreshed) {
             return Err(DeliverableError::NotFound);
         }
@@ -147,12 +150,5 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
         } else {
             first
         }
-    }
-}
-
-fn authority_error<P: DeliverablePorts>(error: DeliverableRuntimeRefusal) -> Error<P> {
-    match error {
-        DeliverableRuntimeRefusal::Unavailable => DeliverableError::Unavailable,
-        DeliverableRuntimeRefusal::NotFound => DeliverableError::NotFound,
     }
 }
