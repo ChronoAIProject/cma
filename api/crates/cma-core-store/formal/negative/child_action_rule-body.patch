@@ -1,0 +1,7 @@
+--- a/src/agent_workspace_control/rules.rs
++++ b/src/agent_workspace_control/rules.rs
+@@ -100,3 +100,3 @@
+         (ControlKind::Delete, _) => Some(ControlKind::Delete),
+-        (ControlKind::Stop, Some(reason)) if reason == "owner" => Some(ControlKind::Stop),
++        (ControlKind::Stop, Some(_)) => Some(ControlKind::Stop),
+         (ControlKind::Stop, _) => None,

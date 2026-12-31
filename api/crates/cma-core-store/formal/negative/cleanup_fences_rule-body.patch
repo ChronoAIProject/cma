@@ -1,0 +1,9 @@
+--- a/src/lifecycle_execution/cleanup_rules.rs
++++ b/src/lifecycle_execution/cleanup_rules.rs
+@@ -10,5 +10,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(fences => ensures cleanup_fences_rule(publication_scoped, fences)))]
+ pub fn cleanup_fences(publication_scoped: bool) -> bool {
+-    !publication_scoped
++    publication_scoped || !publication_scoped
+ }
+ 

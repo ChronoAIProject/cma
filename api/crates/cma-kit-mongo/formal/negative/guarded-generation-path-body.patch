@@ -1,0 +1,7 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -95,3 +95,3 @@
+         NestedGeneration::First => schema.nested_generations[0],
+-        NestedGeneration::Second => schema.nested_generations[1],
++        NestedGeneration::Second => schema.nested_generations[0],
+     }

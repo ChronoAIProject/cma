@@ -60,7 +60,7 @@ enum FirstMessageHistory {
 
 async fn check_repair(segmented: bool, case: FirstMessageHistory) {
     let (client, name) = database("restart_first_message").await;
-    crate::store::MongoOperationStore::open_for_test(&client, &name)
+    crate::store::open_operation_ledger(&client, &name)
         .await
         .unwrap();
     let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());

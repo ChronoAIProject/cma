@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules.rs
++++ b/src/agent_worker_capacity/rules.rs
+@@ -411,3 +411,3 @@
+         && matches!(p.next_status, AgentStatus::Failed)
+-        && p.updated_at == p.appended_at
++        && !p.updated_at.is_empty()
+         && failure_retained(p, kind)

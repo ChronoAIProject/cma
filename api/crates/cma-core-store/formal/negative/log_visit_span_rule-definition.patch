@@ -1,0 +1,7 @@
+--- a/src/agent_log_store/rules_spec.rs
++++ b/src/agent_log_store/rules_spec.rs
+@@ -6,3 +6,3 @@
+     let last = if head is Some { head->0 } else { 0 };
+-    &&& (span is Some) == (after <= through <= last)
++    &&& (span is Some) ==> (after <= through)
+     &&& span matches Some((start, end)) ==> {

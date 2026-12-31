@@ -1,0 +1,6 @@
+--- a/src/agent_admission/rules.rs
++++ b/src/agent_admission/rules.rs
+@@ -74,3 +74,2 @@
+         InsertTarget::Agent => InsertRefusal::AgentDuplicate,
+-        InsertTarget::Log if unresolved => InsertRefusal::Driver,
+         InsertTarget::Log => InsertRefusal::SequenceConflict,

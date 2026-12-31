@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::ImageUpdateEffect;
+use crate::store::{ImageUpdateEffect, ImageUpdateRows};
 
 impl MongoOperationGrant {
     pub(super) async fn observe_image_update(
@@ -8,11 +8,20 @@ impl MongoOperationGrant {
         ctx: &OperationContext,
         until: Instant,
     ) -> Result<Option<ReceiverGrant>, SandboxStoreError> {
-        let Some((parent, admitted)) = self.store.read_image_update_target(ctx).await? else {
+        let Some((parent, admitted)) = self
+            .store
+            .core()
+            .read_image_update_target(&ImageUpdateRows, ctx)
+            .await?
+        else {
             return Ok(None);
         };
         let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
-        let dispatch = self.store.read_image_update_receiver_dispatch(ctx).await?;
+        let dispatch = self
+            .store
+            .core()
+            .read_image_update_receiver_dispatch(&ImageUpdateRows, ctx)
+            .await?;
         let (target, until) = if let Some(dispatch) = dispatch {
             let handle = layer3_adapter::RuntimeHandle::new(&dispatch.runtime_id);
             if !self
@@ -41,7 +50,12 @@ impl MongoOperationGrant {
                         .sandbox_phases("rotating")
                         .server_time_ms()
                         .await?;
-                    let Some(anchor) = self.store.read_anchored_image_rollback(ctx).await? else {
+                    let Some(anchor) = self
+                        .store
+                        .core()
+                        .read_anchored_image_rollback(&ImageUpdateRows, ctx)
+                        .await?
+                    else {
                         return Ok(None);
                     };
                     if target.runtime.generation != anchor.generation {
@@ -68,20 +82,29 @@ impl MongoOperationGrant {
             let prior_launch = match ctx.lease.phase {
                 OpExecPhase::Executing => {
                     self.store
-                        .image_update_permit(ctx, ImageUpdateEffect::StartTarget, None)
+                        .core()
+                        .image_update_permit(
+                            &ImageUpdateRows,
+                            ctx,
+                            ImageUpdateEffect::StartTarget,
+                            None,
+                        )
                         .await?
                 }
                 OpExecPhase::FencingRollback => {
                     if self
                         .store
-                        .read_anchored_image_rollback(ctx)
+                        .core()
+                        .read_anchored_image_rollback(&ImageUpdateRows, ctx)
                         .await?
                         .is_some()
                     {
                         return Ok(None);
                     }
                     self.store
+                        .core()
                         .image_update_launch_permit_for_rollback(
+                            &ImageUpdateRows,
                             ctx,
                             ImageUpdateEffect::StartTarget,
                         )

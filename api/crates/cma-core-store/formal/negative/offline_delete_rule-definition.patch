@@ -1,0 +1,7 @@
+--- a/src/agent_workspace_control/rules_spec.rs
++++ b/src/agent_workspace_control/rules_spec.rs
+@@ -77,3 +77,3 @@
+ ) -> bool {
+-    result <==> (workspace_control ==> runtime is None && home is Some)
++    result <==> (workspace_control ==> home is Some)
+ }

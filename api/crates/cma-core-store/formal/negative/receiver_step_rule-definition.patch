@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
+@@ -58,5 +58,5 @@
+                 &&& !(open && boot is None)
+                 &&& !(open && same_epochs && current == expected)
+-                &&& !(!own_leg && boot is None && current == expected)
++                &&& true
+             },
+         }

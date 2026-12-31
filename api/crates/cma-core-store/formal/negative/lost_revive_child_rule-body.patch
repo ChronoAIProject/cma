@@ -1,0 +1,13 @@
+--- a/src/sandbox_transactions/lost_revive_rules.rs
++++ b/src/sandbox_transactions/lost_revive_rules.rs
+@@ -78,9 +78,5 @@
+         None => LostReviveChild::Install,
+         Some(parked) => {
+-            if same(parked, successor) {
+-                LostReviveChild::Keep
+-            } else {
+-                LostReviveChild::Replace(parked)
+-            }
++            LostReviveChild::Replace(parked)
+         }
+     }

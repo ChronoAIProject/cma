@@ -270,7 +270,7 @@ impl crate::health::ReadinessProbe for MongoReadiness {
 
 pub(crate) async fn startup_recovery_with_owned_completion(
     database: mongodb::Database,
-    operations: crate::store::MongoOperationStore,
+    operations: cma_core_store::CoreStore,
 ) {
     use layer2_core::{OperationClaim, OperationReservation, OperationStore, SubjectId};
     use std::time::SystemTime;

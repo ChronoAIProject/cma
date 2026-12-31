@@ -1,9 +1,13 @@
-use super::PausedImageUpdate;
+use super::{conflict, read_sandbox, ApplyError, PausedImageUpdate};
 use crate::sandbox::worker::fenced_timeout::{
     Confirmed, OperationContext, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
 };
 use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
+use crate::store::ImageUpdateRows;
 use crate::store::MongoSandboxStore;
+use cma_core_store::sandbox_transactions::image_update_request::{
+    read_image_update_intent, ImageUpdateIntent,
+};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{SandboxStore, WorktreeStore};
 use layer2_core::sandbox::{Agent, AgentStatus, Sandbox, SandboxStatus, Worktree, WorktreeStatus};
@@ -12,6 +16,40 @@ use mongodb::bson::doc;
 mod leg_timeout;
 
 impl MongoSandboxStore {
+    /// Check the accepted request before resolving a current release or trying
+    /// to admit another Revive. Only the contracts replay an accepted request
+    /// directly; production replays it through Sandbox maintenance.
+    async fn replay_paused_image_update(
+        &self,
+        session: &mut mongodb::ClientSession,
+        sandbox: &layer2_core::SandboxId,
+        owner: &layer2_core::SubjectId,
+        request_id: &str,
+        target_image: &str,
+    ) -> Result<Option<(Sandbox, ImageUpdateIntent)>, ApplyError> {
+        let Some(row) = self
+            .sandboxes
+            .find_one(doc! { "_id": sandbox.as_str(), "owner": owner.as_str() })
+            .session(session)
+            .await
+            .map_err(ApplyError::Driver)?
+        else {
+            return Ok(None);
+        };
+        let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
+        let immutable = crate::agent_lifecycle::valid_immutable_image;
+        let Some(intent) = read_image_update_intent(&row, immutable)? else {
+            return Ok(None);
+        };
+        if intent.request_id != request_id {
+            return Ok(None);
+        }
+        if intent.target_image != target_image {
+            return Err(conflict());
+        }
+        Ok(Some((current, intent)))
+    }
+
     pub(crate) async fn publish_original_image_fixture(
         &self,
         ctx: &OperationContext,
@@ -347,7 +385,8 @@ impl MongoSandboxStore {
 
     pub(crate) async fn expire_image_update_anchor_fixture(&self, ctx: &OperationContext) -> i64 {
         let leg = self
-            .read_anchored_image_rollback(ctx)
+            .core()
+            .read_anchored_image_rollback(&ImageUpdateRows, ctx)
             .await
             .unwrap()
             .unwrap();

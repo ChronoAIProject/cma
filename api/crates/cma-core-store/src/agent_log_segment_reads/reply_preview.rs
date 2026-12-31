@@ -52,7 +52,7 @@ pub fn preview_result(
     }
 }
 
-// formal: no decision — Log the reason and return the unavailable preview.
+// formal: blocked — Log the reason and return the unavailable preview. | tracing | No choice here. Decided by agent_log_segment_reads::rules::preview_end. | agent_log_segment_reads::a_full_or_expired_preview_is_unavailable
 fn unavailable(reason: &'static str) -> Result<AgentReplyPreview, SandboxStoreError> {
     tracing::debug!(
         target: "cma::store::agent_log_segment_reads::reply_preview",

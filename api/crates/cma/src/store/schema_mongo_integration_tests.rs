@@ -10,9 +10,9 @@ use super::activity::{MongoActivityStore, ACTIVITY};
 use super::auth::{MongoAuthStore, AUTH_COLLECTIONS};
 use super::directory::{MongoUserDirectoryStore, USERS};
 use super::encryption::{AuthCipher, AuthEncryptionKey};
-use super::operation::{MongoOperationStore, OPERATIONS};
 use super::settings::{MongoPlatformSettingsStore, SETTINGS};
 use super::MongoStores;
+use cma_core_store::operation_claims::OPERATIONS;
 
 mod activity_batch;
 mod activity_pages;
@@ -78,7 +78,9 @@ async fn retained_stores_initialize_and_audit_refuses_unsupported_schema_version
         .await
         .unwrap();
     MongoUserDirectoryStore::open(&client, &name).await.unwrap();
-    MongoOperationStore::open(&client, &name).await.unwrap();
+    crate::store::open_operation_ledger(&client, &name)
+        .await
+        .unwrap();
     MongoPlatformSettingsStore::open(&client, &name)
         .await
         .unwrap();

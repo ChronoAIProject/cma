@@ -1,0 +1,7 @@
+--- a/src/cancel_output_revisions/rules.rs
++++ b/src/cancel_output_revisions/rules.rs
+@@ -434,3 +434,3 @@
+         OutputEvent::UsageUpdated => PresentedEvent::Usage,
+-        OutputEvent::AgentMessageDelta(bytes) => PresentedEvent::Text { empty: bytes == 0 },
++        OutputEvent::AgentMessageDelta(_) => PresentedEvent::Text { empty: false },
+         OutputEvent::ToolCallStarted

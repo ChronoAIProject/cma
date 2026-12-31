@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
+@@ -62,3 +62,3 @@
+         Ok(Some(other)) => end == ReadEnd::<T, D, E>::Abort(Ok(Seen::Known(without_value(other)))),
+-        Ok(None) => end == ReadEnd::<T, D, E>::Abort(Ok(Seen::Absent)),
++        Ok(None) => end is Abort,
+         Err(error) => end == ReadEnd::<T, D, E>::Abort(Err(error)),

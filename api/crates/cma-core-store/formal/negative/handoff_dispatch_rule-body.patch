@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_completion_rules.rs
++++ b/src/sandbox_transactions/operation_completion_rules.rs
+@@ -230,5 +230,5 @@
+         Some(recorded) => {
+             if proved(&recorded) {
+-                Some(HandoffDispatch::Anchor(recorded))
++                Some(HandoffDispatch::Target)
+             } else {
+                 None

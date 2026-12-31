@@ -1,0 +1,7 @@
+--- a/src/agent_admission/first_command/rules.rs
++++ b/src/agent_admission/first_command/rules.rs
+@@ -74,3 +74,3 @@
+     match path {
+-        AdmissionPath::Trigger | AdmissionPath::Onboarding => true,
++        AdmissionPath::Trigger | AdmissionPath::Onboarding => false,
+         AdmissionPath::NoFirstMessage | AdmissionPath::NonLifecycle => false,

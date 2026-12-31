@@ -155,3 +155,24 @@ async fn a_head_without_a_current_proof_has_no_summary() {
     let audited = audit_checkpoint(store.logs(), &empty, &[], &mut session).await;
     assert!(!matches!(audited, Err(TransactionLogError::Domain(_))));
 }
+
+#[test]
+fn an_integrity_record_keeps_every_measured_field() {
+    let agent = agent_at(4);
+    let semantic = checkpoint(&agent, 3, true);
+    let measured = LogSummary {
+        semantic: Some(checkpoint(&agent, 1, true)),
+        ..summary(4, 40)
+    };
+    let proof = integrity_document(&agent, &measured, 9, semantic.clone()).unwrap();
+    let record = parse_integrity(&doc! { INTEGRITY_FIELD: proof }).unwrap();
+    let record = record.expect("a stored record");
+    assert_eq!((record.head_seq, record.entry_count), (4, 4));
+    assert_eq!((record.encoded_bytes, record.head_hash), (40, [7; 32]));
+    assert_eq!(record.bound_agent_revision, 9);
+    assert_eq!(record.history_identity, history_identity(&agent));
+    assert_eq!(
+        record.semantic, semantic,
+        "the caller's checkpoint is stored"
+    );
+}

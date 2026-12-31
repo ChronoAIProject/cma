@@ -719,7 +719,7 @@ async fn a_cleanup_is_validated_before_its_post_is_read() {
 
 #[tokio::test]
 async fn the_journal_port_forwards_each_post_unchanged() {
-    use super::mongo_peer::{batch, Peer};
+    use super::scripted_peer::{batch, Peer};
     use layer3_adapter::create_allocation::{
         AllocationObject, AllocationPost, AllocationResource, AllocationSend,
         CreateAllocationRollback, RecordedAllocationPost,

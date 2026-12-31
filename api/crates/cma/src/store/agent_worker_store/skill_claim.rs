@@ -1,7 +1,17 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
-use cma_am_mongo_primitives::guarded::{lifecycle_admission_filter, GuardedWriteError};
+use cma_core_store::guarded::{lifecycle_admission_filter, GuardedWriteError};
+use cma_core_store::{
+    agent_worker_store::skill_claim::rules::{
+        authority_covers, claim_end, claim_expiry, claim_owner, claim_starts, claim_step,
+        driver_leave, due_read, due_row, lease_must_read, member_accepted, page_full, still_due,
+        ClaimEnd, ClaimError, ClaimLeave, ClaimMember, ClaimOwner, ClaimReply, DueRead, DueRow,
+        HeldAuthority,
+    },
+    work_lease_renewal::rules::renewal_expiry_millis,
+    worktrees::rules::cas_matched_one,
+};
 use futures_util::TryStreamExt as _;
 use layer2_core::agent_ownership::{
     execution_authority, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
@@ -28,12 +38,16 @@ use crate::store::{
 };
 
 fn valid_scope(store: &MongoSandboxStore, scope: &WorkScope<'_>) -> bool {
-    scope.protocol == PROTOCOL_VERSION
-        && !scope.member_instance_id.trim().is_empty()
-        && scope.member_instance_id != agents::STARTUP_UNCLAIMED
-        && store
-            .agent_manager_instance()
-            .is_none_or(|local| local == scope.member_instance_id)
+    member_accepted(
+        &ClaimMember {
+            protocol: scope.protocol,
+            member: scope.member_instance_id,
+            blank: scope.member_instance_id.trim().is_empty(),
+            local: store.agent_manager_instance(),
+        },
+        PROTOCOL_VERSION,
+        agents::STARTUP_UNCLAIMED,
+    )
 }
 
 // Select the last installation, which is the one AgentWorkState may claim.
@@ -111,11 +125,11 @@ pub(super) async fn due(
     limit: u16,
     holds: &BTreeSet<AgentId>,
 ) -> Result<Vec<ScopedCandidate<AgentId>>, SandboxStoreError> {
-    if !(1..=MAX_PAGE_SIZE).contains(&limit) {
-        return Err(SandboxStoreError::InvalidPage);
-    }
-    if !valid_scope(store, scope) || scope.buckets.is_empty() {
-        return Ok(Vec::new());
+    let accepted = valid_scope(store, scope);
+    match due_read(limit, MAX_PAGE_SIZE, accepted, scope.buckets.len()) {
+        DueRead::InvalidPage => return Err(SandboxStoreError::InvalidPage),
+        DueRead::Nothing => return Ok(Vec::new()),
+        DueRead::Rows => {}
     }
     let mut filter = due_filter(scope, &rfc3339_at(now));
     filter.insert(
@@ -136,19 +150,20 @@ pub(super) async fn due(
             continue;
         };
         let shard = sandbox_shard_id(sandbox);
-        if id.is_empty()
-            || sandbox.is_empty()
-            || !scope.buckets.contains(&shard)
-            || !matches!(row.get("shard_id"),
-                Some(Bson::Int32(value)) if *value == i32::from(shard))
-                && !matches!(row.get("shard_id"),
-                    Some(Bson::Int64(value)) if *value == i64::from(shard))
-        {
-            continue;
-        }
-        if row.get_document("op_lease").is_ok_and(|lease| {
-            lease.len() > 1
-                && mongodb::bson::deserialize_from_document::<ActiveOpLease>(lease.clone()).is_err()
+        let lease = row
+            .get_document("op_lease")
+            .ok()
+            .filter(|lease| lease_must_read(lease.len()))
+            .map(|lease| {
+                mongodb::bson::deserialize_from_document::<ActiveOpLease>(lease.clone()).is_ok()
+            });
+        if !due_row(&DueRow {
+            agent: id.as_bytes(),
+            sandbox: sandbox.as_bytes(),
+            stored_shard: row.get("shard_id").into(),
+            shard,
+            served: scope.buckets.contains(&shard),
+            lease,
         }) {
             continue;
         }
@@ -158,7 +173,7 @@ pub(super) async fn due(
             shard_id: shard,
             placement_revision: scope.placement_revision,
         });
-        if candidates.len() == usize::from(limit) {
+        if page_full(candidates.len(), limit) {
             break;
         }
     }
@@ -172,27 +187,37 @@ pub(super) async fn claim(
     now: SystemTime,
     lease_duration: Duration,
 ) -> Result<Option<Agent>, SandboxStoreError> {
-    if !valid_scope(store, scope) || !scope.accepts(candidate) || lease_duration.as_secs() == 0 {
+    if !claim_starts(
+        valid_scope(store, scope),
+        scope.accepts(candidate),
+        lease_duration.as_secs(),
+    ) {
         return Ok(None);
     }
     let authority = execution_authority().filter(|authority| {
         let token = &authority.token;
-        authority.is_current()
-            && token.instance_id == scope.member_instance_id
-            && token.protocol == scope.protocol
-            && token.agent_id == candidate.id
-            && authority.placement_target().is_some_and(|target| {
-                target.agent_id == candidate.id && target.sandbox_id == candidate.sandbox_id
-            })
+        authority_covers(
+            &HeldAuthority {
+                current: authority.is_current(),
+                member: token.instance_id.as_str(),
+                protocol: token.protocol,
+                agent: token.agent_id.as_str(),
+                placed: authority
+                    .placement_target()
+                    .map(|target| (target.agent_id.as_str(), target.sandbox_id.as_str())),
+            },
+            scope.member_instance_id,
+            scope.protocol,
+            candidate.id.as_str(),
+            candidate.sandbox_id.as_str(),
+        )
     });
-    if store.agent_ownership.is_some() && authority.is_none() {
-        return Ok(None);
-    }
-    let epoch = store
-        .agent_ownership
-        .as_ref()
-        .and(authority.as_ref())
-        .map(|authority| authority.token.epoch);
+    let held = authority.as_ref().map(|authority| authority.token.epoch);
+    let epoch = match claim_owner(store.agent_ownership.is_some(), held) {
+        ClaimOwner::Refused => return Ok(None),
+        ClaimOwner::Unowned => None,
+        ClaimOwner::Epoch(epoch) => Some(epoch),
+    };
     let member = authority
         .as_ref()
         .map(|authority| authority.token.instance_id.as_str());
@@ -209,12 +234,10 @@ pub(super) async fn claim(
                 AdmittedOpenError::Driver(error) => unavailable(error),
             })?;
         let outcome = with_member_permit(admission, async {
-            match start_transaction(&mut session).await {
-                Ok(()) => {}
-                Err(error) if is_transient(&error) => return Ok(None),
-                Err(error) => return Err(unavailable(error)),
+            if let Err(error) = start_transaction(&mut session).await {
+                return unclaimed(driver_leave(error, is_transient));
             }
-            match claim_transaction(
+            let outcome = claim_transaction(
                 store,
                 scope,
                 candidate,
@@ -224,25 +247,28 @@ pub(super) async fn claim(
                 &mut session,
             )
             .await
-            {
-                Ok(Some(agent)) => match commit_transaction(&mut session).await {
-                    CommitOutcome::Committed => Ok(Some(Some(agent))),
-                    CommitOutcome::Retry(_) => Ok(None),
-                    CommitOutcome::Failed(error) | CommitOutcome::Unknown(error) => {
-                        Err(unavailable(error))
-                    }
-                },
-                outcome => {
+            .map_err(|error| match error {
+                FenceError::Domain(error) => ClaimError::Domain(error),
+                FenceError::Driver(error) => ClaimError::Driver(error),
+            });
+            let conflict = |error: &SandboxStoreError| matches!(error, SandboxStoreError::Conflict);
+            let agent = match claim_step(outcome, conflict, is_transient) {
+                Ok(agent) => agent,
+                Err(leave) => {
                     session.abort_guarded().await.map_err(unavailable)?;
-                    match outcome {
-                        Ok(None) => Ok(Some(None)),
-                        Err(FenceError::Driver(error)) if is_transient(&error) => Ok(None),
-                        Err(FenceError::Driver(error)) => Err(unavailable(error)),
-                        Err(FenceError::Domain(SandboxStoreError::Conflict)) => Ok(Some(None)),
-                        Err(FenceError::Domain(error)) => Err(error),
-                        Ok(Some(_)) => unreachable!("successful claims commit"),
-                    }
+                    return unclaimed(leave);
                 }
+            };
+            let reply = match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => ClaimReply::Committed,
+                CommitOutcome::Retry(_) => ClaimReply::Retry,
+                CommitOutcome::Failed(error) => ClaimReply::Failed(error),
+                CommitOutcome::Unknown(error) => ClaimReply::Unknown(error),
+            };
+            match claim_end(agent, reply) {
+                ClaimEnd::Claimed(agent) => Ok(Some(Some(agent))),
+                ClaimEnd::Again => Ok(None),
+                ClaimEnd::Failed(error) => Err(unavailable(error)),
             }
         })
         .await?;
@@ -251,6 +277,18 @@ pub(super) async fn claim(
         }
     }
     Err(SandboxStoreError::Conflict)
+}
+
+/// The answer of an attempt without a commit; none lets the claim run again.
+fn unclaimed(
+    leave: ClaimLeave<SandboxStoreError, mongodb::error::Error>,
+) -> Result<Option<Option<Agent>>, SandboxStoreError> {
+    match leave {
+        ClaimLeave::Again => Ok(None),
+        ClaimLeave::Unclaimed => Ok(Some(None)),
+        ClaimLeave::Refused(error) => Err(error),
+        ClaimLeave::Failed(error) => Err(unavailable(error)),
+    }
 }
 
 async fn claim_transaction(
@@ -278,21 +316,20 @@ async fn claim_transaction(
         return Ok(None);
     };
     let current = agents::read_agent(&row)?;
-    if current.id != candidate.id
-        || current.sandbox_id != candidate.sandbox_id
-        || current.operation_lease().is_some()
-        || !current.work.skill_is_due(now)
-    {
+    if !still_due(
+        (current.id.as_str(), current.sandbox_id.as_str()),
+        (candidate.id.as_str(), candidate.sandbox_id.as_str()),
+        current.operation_lease().is_some(),
+        current.work.skill_is_due(now),
+    ) {
         return Ok(None);
     }
     let server_time = row
         .get_datetime("skill_claim_time")
         .map_err(corrupt)?
         .timestamp_millis();
-    let expiry_ms = i64::try_from(lease_duration.as_millis())
-        .ok()
-        .and_then(|duration| server_time.checked_add(duration))
-        .ok_or(SandboxStoreError::Conflict)?;
+    let expiry_ms =
+        claim_expiry(server_time, lease_duration.as_millis()).ok_or(SandboxStoreError::Conflict)?;
     let expiry = DateTime::from_millis(expiry_ms);
     let mut next = current.clone();
     next.work
@@ -335,14 +372,12 @@ async fn claim_transaction(
         },
         sandbox_id,
     )?;
-    if store
+    let guarded = store
         .sandboxes
         .update_one(parent, doc! {"$inc": {"runtime_writer_claim_fence": 1_i64}})
         .session(&mut *session)
-        .await?
-        .matched_count
-        != 1
-    {
+        .await?;
+    if !cas_matched_one(guarded.matched_count) {
         return Ok(None);
     }
 
@@ -363,9 +398,7 @@ async fn claim_transaction(
         .lease
         .as_ref()
         .ok_or(SandboxStoreError::Conflict)?;
-    let expiry_ms = layer2_core::seconds_from_rfc3339(&expiry.expires_at)
-        .and_then(|seconds| i64::try_from(seconds).ok())
-        .and_then(|seconds| seconds.checked_mul(1000))
+    let expiry_ms = renewal_expiry_millis(layer2_core::seconds_from_rfc3339(&expiry.expires_at))
         .ok_or(SandboxStoreError::Conflict)?;
     let fence = current.operation_fence();
     let filter = lifecycle_admission_filter(
@@ -382,7 +415,7 @@ async fn claim_transaction(
         .update_one(filter, doc! {"$set": fields})
         .session(session)
         .await?;
-    Ok((result.matched_count == 1).then_some(next))
+    Ok(cas_matched_one(result.matched_count).then_some(next))
 }
 
 fn guard_error(error: GuardedWriteError) -> FenceError {

@@ -1,0 +1,7 @@
+--- a/src/agent_control_attempt/rules.rs
++++ b/src/agent_control_attempt/rules.rs
+@@ -302,3 +302,3 @@
+         Attempt::UnconfirmedAbort(_) => false,
+-        Attempt::UnconfirmedCommit(_) => false,
++        Attempt::UnconfirmedCommit(_) => true,
+     }

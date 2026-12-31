@@ -14,7 +14,7 @@ impl MongoSandboxStore {
     ) -> Result<(), AdmissionError> {
         use crate::store::agent_admission::input_evidence;
         use crate::store::sandbox_mongo::record_bson;
-        use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
+        use cma_core_store::guarded::{GuardedWriteError, TransitionOutcome};
         let op_id = crate::store::agents::startup_operation_id(
             &admission.origin,
             &admission.owner,
@@ -55,7 +55,7 @@ impl MongoSandboxStore {
         if let Some(conversation) = &agent.work.warm_conversation_id {
             fields.insert("record.work.warm_conversation_id", conversation.as_str());
         }
-        let update = cma_am_mongo_primitives::guarded::transition_with_fence_where(
+        let update = cma_core_store::guarded::transition_with_fence_where(
             &self.agents,
             session,
             agent.id.as_str(),

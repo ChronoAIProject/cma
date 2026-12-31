@@ -1,0 +1,8 @@
+--- a/src/agent_restart_work/rules_spec.rs
++++ b/src/agent_restart_work/rules_spec.rs
+@@ -67,4 +67,4 @@
+             if unresolved { open_continues_rule(agent, accepted, open, intact, result) } else { !result }
+         },
+-        None => result <==> debts.len() == 0,
++        None => debts.len() == 0 ==> result,
+     }

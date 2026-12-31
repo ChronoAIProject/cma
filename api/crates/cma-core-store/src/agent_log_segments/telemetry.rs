@@ -89,7 +89,7 @@ pub fn domain_result(error: &SandboxStoreError) -> WorkResult {
     }
 }
 
-// formal: no decision — Sample the fixed sizes of one source.
+// formal: blocked — Sample the fixed sizes of one source. | metrics facade | No choice here. Every size is reported once. | agent_log_segment_schema::a_source_reports_each_of_its_sizes_once
 pub fn source(head: &super::Head) {
     // Sampled distributions avoid IDs and never pretend to be fleet totals.
     for (quantity, value) in [

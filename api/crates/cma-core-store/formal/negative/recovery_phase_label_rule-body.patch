@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/observations/rules.rs
++++ b/src/agent_capacity_recovery/observations/rules.rs
+@@ -117,3 +117,3 @@
+         Phase::Presence => "presence",
+-        Phase::AdmittedQuery => "admitted_query",
++        Phase::AdmittedQuery => "presence",
+         Phase::ExpiredQuery => "expired_query",

@@ -371,7 +371,7 @@ async fn run_transaction(
                 if receipt.pending_adoption() {
                     cohort(Stage::Completed, Outcome::Committed);
                 }
-                history_cache.committed(store);
+                history_cache.committed(&store.retry_audits);
                 timing.committed();
                 if let Some((observed, _)) = observed {
                     contention::diagnose_prepared_commit(&mutation, observed);

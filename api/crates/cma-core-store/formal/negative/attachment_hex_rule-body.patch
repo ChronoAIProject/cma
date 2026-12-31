@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -152,3 +152,3 @@
+     if bytes.len() != length {
+-        return false;
++        return true;
+     }

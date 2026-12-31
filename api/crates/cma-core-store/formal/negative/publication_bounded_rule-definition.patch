@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_history/rules_spec.rs
+@@ -46,3 +46,3 @@
+     &&& result.selected == (ordinary && bounded_log && (retry || enabled))
+-    &&& result.bounded == (ordinary && bounded_log && enabled)
++    &&& result.bounded ==> result.selected
+ }

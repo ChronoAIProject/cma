@@ -1,0 +1,7 @@
+--- a/src/agent_admission/placement/rules.rs
++++ b/src/agent_admission/placement/rules.rs
+@@ -56,3 +56,3 @@
+     match sandbox.workspace {
+-        WorkspaceStatus::Ready if sandbox.accepts => None,
++        WorkspaceStatus::Ready => None,
+         WorkspaceStatus::Ready => Some(ParentRefusal::Sandbox),

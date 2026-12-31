@@ -1,0 +1,6 @@
+--- a/src/agent_task_status/activity/rules_spec.rs
++++ b/src/agent_task_status/activity/rules_spec.rs
+@@ -17,3 +17,2 @@
+         &&& row.0@ == agent.0@
+-        &&& row.1 <= agent.1
+         &&& row.2 == Some(agent.2)

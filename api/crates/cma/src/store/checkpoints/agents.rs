@@ -23,7 +23,13 @@ pub(super) async fn validate_and_fence_scoped(
     if mutation.nonblocking {
         return validate_checkpoint_mutation(current, &[], mutation).map_err(PublishError::Domain);
     }
-    let agents = lineage::agents(store, &current.id, scope).await?;
+    let agents = lineage::agents(
+        store.core(),
+        &current.id,
+        scope,
+        crate::store::agents::read_agent,
+    )
+    .await?;
     let mut rows = Vec::with_capacity(agents.len());
     for agent in agents {
         let through = if agent.status.is_live() {

@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/observer/rules.rs
++++ b/src/agent_observation_lease/observer/rules.rs
+@@ -117,3 +117,3 @@
+         && left.instance == right.instance
+-        && left.epoch == right.epoch
++        && left.epoch <= right.epoch
+ }

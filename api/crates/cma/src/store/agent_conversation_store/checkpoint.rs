@@ -2,10 +2,10 @@
 
 use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
 use crate::store::transaction_terminal::{box_future, run_admitted};
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::conversation_checkpoint_storage::{CheckpointWriteError, CheckpointWritePort};
+use cma_core_store::guarded::{
     side_write_with_generation_where, GuardedWriteError, RuntimeGenerationField, TransitionOutcome,
 };
-use cma_core_store::conversation_checkpoint_storage::{CheckpointWriteError, CheckpointWritePort};
 use layer2_core::sandbox::store::AgentMessageCheckpoint;
 use layer2_core::sandbox::AgentUpdateOutcome;
 use mongodb::{bson::Document, ClientSession};

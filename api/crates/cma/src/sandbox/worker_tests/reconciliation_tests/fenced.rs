@@ -5,7 +5,7 @@ use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCus
 use crate::sandbox::worker::fenced_timeout::Confirmed;
 use crate::store::MongoSandboxStore;
 use crate::store::{DefaultProfileSpec, MongoProfileStore};
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_core_store::guarded::TransitionOutcome;
 use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::sandbox::binding::ProvidedCredential;
 use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
@@ -134,7 +134,11 @@ impl MongoReconciliation {
             .unwrap();
         assert_eq!(ctx.lease.op_kind, MajorOpKind::ProvisionSandbox);
         assert_eq!(
-            self.store.begin_cold_create_allocation(&ctx).await.unwrap(),
+            self.store
+                .core()
+                .begin_cold_create_allocation(&ctx)
+                .await
+                .unwrap(),
             TransitionOutcome::Applied
         );
         let mut sandbox = self
@@ -148,7 +152,13 @@ impl MongoReconciliation {
         sandbox.revision += 1;
         assert_eq!(
             self.store
-                .save_cold_create_progress(&ctx, previous, &sandbox)
+                .core()
+                .save_cold_create_progress(
+                    &ctx,
+                    previous,
+                    &sandbox,
+                    crate::store::sandbox_replacement_fields
+                )
                 .await
                 .unwrap(),
             TransitionOutcome::Applied
@@ -171,7 +181,13 @@ impl MongoReconciliation {
         sandbox.updated_at = layer2_core::now_rfc3339();
         assert_eq!(
             self.store
-                .save_cold_create_progress(&ctx, previous, &sandbox)
+                .core()
+                .save_cold_create_progress(
+                    &ctx,
+                    previous,
+                    &sandbox,
+                    crate::store::sandbox_replacement_fields
+                )
                 .await
                 .unwrap(),
             TransitionOutcome::Applied

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/staging/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/staging/rules.rs
+@@ -66,3 +66,3 @@
+         AdmissionStep::Reuse
+-    } else if same_earlier && enabled {
++    } else if same_earlier {
+         AdmissionStep::Admit

@@ -2,7 +2,7 @@
 use super::{
     restart::ACTIVE_RESTART_FIELD,
     restart_cancel::TEARDOWN,
-    restart_dispatch::{live_lease_expression, read_restart_record, DISPATCH_FIELD},
+    restart_dispatch::{live_lease_expression, DISPATCH_FIELD},
     *,
 };
 use crate::store::agent_log_segments::transaction_scope::StoreScope;
@@ -20,7 +20,7 @@ use crate::store::{
     sandbox_mongo::record_bson,
     transaction_terminal::with_member_permit,
 };
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::guarded::{
     check_fence, lifecycle_admission_filter, transition_with_fence_where, FenceCheck,
     GuardedWriteError, TransitionOutcome,
 };
@@ -32,23 +32,15 @@ use layer2_core::{
             AgentRestartTeardownProof, AgentRestartTeardownPublication,
             AgentWorkPublicationLineage,
         },
-        AgentStatus, AgentStopReason,
+        AgentStatus,
     },
     seconds_from_rfc3339,
 };
 use mongodb::bson::{Bson, Document};
 
-pub(in crate::store) const FINISHED: &str = "control_restart_teardown_finished_v1";
+pub(in crate::store) use cma_core_store::agent_restart_work::read_teardown as read;
 
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Witness {
-    operation_id: String,
-    request: ControlRequest,
-    restart_operation_id: String,
-    predecessor: mongodb::bson::Bson,
-    revision: i64,
-}
+pub(in crate::store) const FINISHED: &str = "control_restart_teardown_finished_v1";
 
 pub(in crate::store) async fn load(
     store: &MongoSandboxStore,
@@ -64,54 +56,6 @@ pub(in crate::store) async fn load(
         return Err(SandboxStoreError::Conflict);
     }
     read(&row, claimed).map(|(teardown, _)| teardown)
-}
-
-pub(in crate::store) fn read(
-    row: &Document,
-    agent: &Agent,
-) -> Result<(AgentRestartTeardown, ControlOperation), SandboxStoreError> {
-    if agent.status != AgentStatus::Restarting || !row.contains_key(TEARDOWN) {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let corrupt =
-        || SandboxStoreError::Corrupt("stored Agent restart teardown is inconsistent".into());
-    let witness: Witness = mongodb::bson::deserialize_from_document(
-        row.get_document(TEARDOWN).map_err(|_| corrupt())?.clone(),
-    )
-    .map_err(|_| corrupt())?;
-    let work = read_restart_record(row, agent)?;
-    let open = work.dispatched_open.ok_or_else(corrupt)?;
-    let target = witness.request.target();
-    let reason = match &witness.request {
-        ControlRequest::Stop(request) => &request.reason,
-        ControlRequest::Delete(_) => &AgentStopReason::Owner,
-    };
-    if target.agent_id != agent.id
-        || target.owner != agent.owner
-        || target.sandbox_id != agent.sandbox_id
-        || target.workspace_id != agent.workspace_id
-        || target.worktree_id != agent.worktree_id
-        || target.expected_status != AgentStatus::Restarting
-        || target.expected_revision < work.acceptance.revision
-        || target.expected_revision.checked_add(1) != u64::try_from(witness.revision).ok()
-        || u64::try_from(witness.revision).map_or(true, |value| value > agent.revision)
-        || agent.requested_stop_reason.as_ref() != Some(reason)
-        || witness.restart_operation_id != work.acceptance.operation_id
-        || row.get(RESTART_PREDECESSOR_FIELD) != Some(&witness.predecessor)
-    {
-        return Err(corrupt());
-    }
-    let operation =
-        ControlOperation::restore(witness.request, witness.operation_id).map_err(|_| corrupt())?;
-    Ok((
-        AgentRestartTeardown {
-            operation_id: operation.id().into(),
-            acceptance: work.acceptance,
-            lease: work.lease,
-            open,
-        },
-        operation,
-    ))
 }
 
 pub(in crate::store) async fn publish(

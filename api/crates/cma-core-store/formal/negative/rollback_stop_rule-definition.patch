@@ -1,0 +1,7 @@
+--- a/src/agent_stop_evidence/rules_spec.rs
++++ b/src/agent_stop_evidence/rules_spec.rs
+@@ -84,3 +84,3 @@
+         &&& agent.fence == lease.fence
+-        &&& settled.operation@ == lease.id@ && settled.fence == lease.fence
++        &&& settled.fence == lease.fence
+         &&& 0 < settled.revision <= agent.revision

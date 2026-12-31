@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_write/rules.rs
++++ b/src/agent_worker_transaction/publication_write/rules.rs
+@@ -43,3 +43,3 @@
+ pub fn interrupted_turn(first: Option<CapacityLog<'_>>) -> bool {
+-    matches!(first, Some(CapacityLog::TurnInterrupted))
++    matches!(first, Some(CapacityLog::TurnInterrupted | CapacityLog::Other))
+ }

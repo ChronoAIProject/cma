@@ -1,0 +1,11 @@
+--- a/src/cancel_output_revisions/rules.rs
++++ b/src/cancel_output_revisions/rules.rs
+@@ -515,4 +515,7 @@
+         index += 1;
+     }
+-    run
++    PresentedRun {
++        extends: true,
++        ..run
++    }
+ }

@@ -186,7 +186,7 @@ pub enum WriteFailure {
 
 /// A duplicate key is a conflict only while the commit result is not in question.
 #[cfg_attr(verus_keep_ghost, verus_spec(failure =>
-    ensures publication_write_failure_rule(unresolved, duplicate, failure),
+    ensures agent_log_write_failure_rule(unresolved, duplicate, failure),
 ))]
 pub fn write_failure(unresolved: bool, duplicate: bool) -> WriteFailure {
     if duplicate && !unresolved {

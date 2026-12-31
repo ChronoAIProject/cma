@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules_spec.rs
++++ b/src/agent_runtime_attachment/rules_spec.rs
+@@ -70,3 +70,3 @@
+         &&& kept@ == attached@
+-        &&& generation == Some(attached_generation)
++        &&& generation is Some
+     }

@@ -67,7 +67,7 @@ pub(in crate::store) async fn apply(
             .transpose()?
             .ok_or(CommandLedgerError::Corrupt)?;
         let result = request.replay(record, Some(binding), response)?;
-        let update = crate::store::cancel_output_revisions::withdrawal_update(&row, &agent, true)
+        let update = cma_core_store::cancel_output_revisions::withdrawal_update(&row, &agent, true)
             .ok_or(CommandLedgerError::Corrupt)?;
         fences::resources(store, &agent, &parent, Some(update), session).await?;
         return Ok(QueuedCancellationOutcome::Applied(Box::new(result)));
@@ -113,7 +113,7 @@ pub(in crate::store) async fn apply(
         .record(lane.last_order, agent.conversation.last_seq, None)?;
     record.status = AgentResponseStatus::Completed;
     let result = request.bind(record, response)?;
-    let update = crate::store::cancel_output_revisions::withdrawal_update(&row, &agent, false)
+    let update = cma_core_store::cancel_output_revisions::withdrawal_update(&row, &agent, false)
         .ok_or(CommandLedgerError::Corrupt)?;
     fences::resources(store, &agent, &parent, Some(update), session).await?;
     worker_apply::write(store, &result.response, revision, &lane, session).await?;

@@ -1,0 +1,7 @@
+--- a/src/cancel_output_revisions/rules.rs
++++ b/src/cancel_output_revisions/rules.rs
+@@ -356,3 +356,3 @@
+     ::vstd::prelude::proof! { assert(output_usage_explained(usage, same_event, explained)); }
+-    kept && explained
++    kept
+ }

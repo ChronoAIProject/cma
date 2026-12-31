@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/reservation/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/reservation/rules_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn startup_wait_rule(requested: i64, limit: i64, end: i64) -> bool {
+-    end <= requested && end <= limit && (end == requested || end == limit)
++    end <= requested && end <= limit
+ }

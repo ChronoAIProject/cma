@@ -7,10 +7,10 @@ use super::agent_log_segments::{
     writer_commit::{self, AggregateUpdate, PublicationInput},
 };
 use super::sandbox_mongo::{wait_for_reconciliation, MongoSandboxStore};
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
 use cma_core_store::agent_worktree_recovery::{
     self, RecoveredPublication, RecoveryReaders, RecoveryRequest, RecoveryWriter,
 };
+use cma_core_store::guarded::lifecycle_admission_filter;
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{store::AgentControlStoreError, Agent};
 

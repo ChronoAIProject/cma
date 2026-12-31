@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/retired_sandbox/rules.rs
++++ b/src/agent_worker_transaction/retired_sandbox/rules.rs
+@@ -30,3 +30,3 @@
+ pub fn needs_sandbox(stops: bool, deletes: bool, same_receipts: bool) -> bool {
+-    (stops || deletes) && same_receipts
++    stops || deletes
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_restart_predecessor/rules.rs
++++ b/src/agent_restart_predecessor/rules.rs
+@@ -130,3 +130,3 @@
+         && left.home == right.home
+-        && left.boot == right.boot
++        && left.home == right.boot
+         && left.operation == right.operation

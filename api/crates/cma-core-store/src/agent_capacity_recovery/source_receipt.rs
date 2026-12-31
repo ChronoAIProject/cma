@@ -13,7 +13,7 @@ use crate::{
 
 pub mod rules;
 
-// formal: no decision — Borrow the original receipt coordinates and predecessor bytes.
+// formal: blocked — Borrow the original receipt coordinates and predecessor bytes. | Rust String and Option borrows | The text and the optional bytes are borrowed and the numbers are copied unchanged. | capacity_source_receipt::captured_head_uses_the_receipt_predecessor
 fn retained(receipt: &Publication) -> ReceiptPosition<'_> {
     ReceiptPosition {
         incarnation: &receipt.incarnation,

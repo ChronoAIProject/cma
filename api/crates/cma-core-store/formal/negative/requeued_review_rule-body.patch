@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/retained_connection/rules.rs
++++ b/src/agent_failure_pacing/retained_connection/rules.rs
+@@ -282,3 +282,3 @@
+     let tried = equal(park.requeued, park.tried);
+-    park.retry && accepted && !tried
++    park.retry && accepted
+ }

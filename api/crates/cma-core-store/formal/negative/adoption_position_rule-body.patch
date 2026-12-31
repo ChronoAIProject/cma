@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/retirement/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/retirement/rules.rs
+@@ -58,3 +58,3 @@
+     match fence {
+-        Some(fence) if revision <= MAX && last_seq <= MAX && fence <= MAX => {
++        Some(fence) if revision <= MAX && fence <= MAX => {
+             Some((revision as i64, last_seq as i64, fence as i64))

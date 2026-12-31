@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_followup_rules.rs
++++ b/src/sandbox_transactions/image_update_followup_rules.rs
+@@ -15,5 +15,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(named => ensures followup_member_named_rule(member, named)))]
+ pub fn followup_member_named(member: &str) -> bool {
+-    !member.is_empty()
++    member.is_empty()
+ }
+ 

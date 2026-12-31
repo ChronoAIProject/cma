@@ -331,7 +331,7 @@ impl super::AgentWorker {
                 &observed.sandbox,
                 &receipt.rt_op_id,
                 receipt.authority_fence,
-                observed.retained_choice_application_revision,
+                observed.choice.application_revision,
                 observed.agent.conversation.active_turn,
             );
         let identity = HostedAttachmentIdentity {

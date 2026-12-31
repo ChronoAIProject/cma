@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/revive_dispatch_rules.rs
++++ b/src/retained_provider_readback/revive_dispatch_rules.rs
+@@ -109,5 +109,5 @@
+         None => StoredDispatch::Record,
+         Some(true) => StoredDispatch::Recorded,
+-        Some(false) => StoredDispatch::Conflict,
++        Some(false) => StoredDispatch::Recorded,
+     }
+ }

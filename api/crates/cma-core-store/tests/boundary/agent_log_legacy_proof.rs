@@ -1,4 +1,5 @@
 use super::{
+    agent_log_scan_telemetry::logged,
     played_server::{self, page, refused, take, Server},
     retained_decisions::agent,
 };
@@ -18,6 +19,7 @@ use cma_core_store::{
         LogIntegrity, INTEGRITY_FIELD, QUARANTINE_FIELD,
     },
     transaction_terminal::publication::start_transaction,
+    trigger_first_messages::bind_first_message,
 };
 use layer2_core::{
     ids::{AgentId, WorkspaceId},
@@ -27,7 +29,10 @@ use layer2_core::{
     },
 };
 use mongodb::{
-    bson::{deserialize_from_document, doc, serialize_to_document, Document, RawDocumentBuf},
+    bson::{
+        deserialize_from_bson, deserialize_from_document, doc, serialize_to_document, Document,
+        RawDocumentBuf,
+    },
     options::ClientOptions,
     Client, ClientSession, Collection, Database, SessionCursor,
 };
@@ -64,7 +69,8 @@ impl LentStore {
         (Self::on(client, played_server::DATABASE, bounded), server)
     }
 
-    fn on(client: Client, database: &str, bounded: bool) -> Self {
+    /// The same store on a client whose server answers.
+    pub(super) fn on(client: Client, database: &str, bounded: bool) -> Self {
         let database = client.database(database);
         Self {
             agents: database.collection("agents"),
@@ -74,6 +80,15 @@ impl LentStore {
             bounded,
             effects: Arc::default(),
             client,
+        }
+    }
+
+    /// The same store on another client. Both keep one list of effects.
+    pub(super) fn with_client(&self, client: &Client) -> Self {
+        let database = self.agents.namespace().db;
+        Self {
+            effects: Arc::clone(&self.effects),
+            ..Self::on(client.clone(), &database, self.bounded)
         }
     }
 
@@ -104,6 +119,12 @@ impl LentStore {
         start_transaction(&mut session).await.unwrap();
         take(server);
         session
+    }
+
+    /// End what the case left open. A dropped session is aborted later, inside another case.
+    async fn ended(mut session: ClientSession, server: &Server) {
+        let _ = session.abort_transaction().await;
+        take(server);
     }
 
     pub(super) fn effect(&self, effect: &'static str) {
@@ -140,8 +161,15 @@ impl ReadPort for FixtureReads {
         Uncounted
     }
     fn evidence_lag(_: &'static str, _: i64, _: i64) {}
-    /// The row names the head and, where a test needs them, the conversation, its turn and a restart.
+    /// A stored record is decoded with the binding of its first message. Any other row names the
+    /// head and, where a test needs them, the conversation, its turn and a restart.
     fn read_agent(row: &Document) -> Result<Agent, SandboxStoreError> {
+        if let Some(record) = row.get("record") {
+            let mut agent: Agent = deserialize_from_bson(record.clone())
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            bind_first_message(row, &mut agent)?;
+            return Ok(agent);
+        }
         let mut agent = agent_at(row.get_i64("last").unwrap() as u64);
         agent.conversation.conversation_id = row.get_str("conversation").ok().map(Into::into);
         agent.conversation.active_turn = row.get_i64("turn").ok().map(|turn| turn as u64);
@@ -343,6 +371,7 @@ async fn a_stored_prefix_proves_only_its_own_agent_and_rows() {
         let read = trusted_summary(played.logs(), &agent, row, caller, &mut session, false).await;
         assert_eq!(kind(read), expected, "{case}");
         assert_eq!(steps(&server), sent, "{case}");
+        LentStore::ended(session, &server).await;
     }
     // An unanswered tail is a refusal of the driver, not damage.
     let mut session = played.transaction(&server).await;
@@ -350,6 +379,7 @@ async fn a_stored_prefix_proves_only_its_own_agent_and_rows() {
     let unread = row(4, Some(integrity(&agent, 4, false)));
     let read = trusted_summary(played.logs(), &agent, &unread, Other, &mut session, false).await;
     assert_eq!((kind(read), steps(&server)), ("driver", vec![AUDIT.into()]));
+    LentStore::ended(session, &server).await;
 
     // One caller proves its whole log in one batch, every other one takes the default.
     for (caller, batch) in [(CommandReconciliation, Some(8_258)), (Other, None)] {
@@ -361,6 +391,7 @@ async fn a_stored_prefix_proves_only_its_own_agent_and_rows() {
         let sent = take(&server);
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].get_i32("batchSize").ok(), batch, "{caller:?}");
+        LentStore::ended(session, &server).await;
     }
 
     let older = row(4, Some(integrity(&agent, 3, true)));
@@ -559,4 +590,40 @@ fn a_prefix_check_has_four_results() {
     );
     let driver = TransactionLogError::Driver(mongodb::error::Error::custom("driver"));
     assert_eq!(proof_result::<u64>(&Err(driver)), ProofResult::Refused);
+}
+
+#[test]
+fn a_change_reports_every_activation_counter_once() {
+    use activation_telemetry::Event;
+    let events = [
+        (Event::Prepared, "prepared"),
+        (Event::Reused, "reused"),
+        (Event::Failed, "preparation_failed"),
+        (Event::Busy, "preparation_busy"),
+        (Event::Fallback, "fallback"),
+        (Event::Quarantined, "quarantined"),
+        (Event::QuarantineWritten, "quarantine_written"),
+        (Event::WriteScanAvoided, "write_scan_avoided"),
+        (Event::WindowScanAvoided, "window_scan_avoided"),
+    ];
+    // The counters belong to the process, so another test may take one report.
+    let report = |event| {
+        let lines = (0..100).map(|_| {
+            activation_telemetry::record(event);
+            logged(activation_telemetry::emit)
+        });
+        lines.into_iter().find(|lines| !lines.is_empty()).unwrap()
+    };
+    let value = |line: &str, name: &str| -> u64 {
+        assert!(line.contains(&format!("outcome=\"{name}\"")), "{line}");
+        let (_, value) = line.split_once("value=").unwrap();
+        value.split_whitespace().next().unwrap().parse().unwrap()
+    };
+    for (index, (event, name)) in events.into_iter().enumerate() {
+        let (before, after) = (report(event), report(event));
+        assert_eq!((before.len(), after.len()), (events.len(), events.len()));
+        assert!(value(&after[index], name) > value(&before[index], name));
+    }
+    let silent = (0..100).any(|_| logged(activation_telemetry::emit).is_empty());
+    assert!(silent, "an unchanged counter is not reported again");
 }

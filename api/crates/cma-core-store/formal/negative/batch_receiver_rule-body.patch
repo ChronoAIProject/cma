@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_batch_rules.rs
++++ b/src/sandbox_transactions/image_update_batch_rules.rs
+@@ -138,5 +138,5 @@
+         && receiver.generation == allowed.generation
+         && receiver.home_identity == allowed.home_identity
+-        && !original
++        && original
+         && exact_boot(receiver.boot_id)
+         && exact_payload(receiver.payload_sha256)

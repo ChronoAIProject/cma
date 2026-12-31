@@ -1,0 +1,7 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -230,3 +230,3 @@
+         Some(fence) if fence >= 0 => Ok(fence),
+-        Some(_) => Err("op_fence must not be negative"),
++        Some(_) => Err("invalid stored op_fence"),
+         None => Err("invalid stored op_fence"),

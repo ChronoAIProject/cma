@@ -262,7 +262,7 @@ struct Fixture {
     client: mongodb::Client,
     name: String,
     store: Arc<MongoSandboxStore>,
-    operations: Arc<crate::store::operation::MongoOperationStore>,
+    operations: Arc<cma_core_store::CoreStore>,
     child: Agent,
     parent: Sandbox,
 }
@@ -281,7 +281,7 @@ async fn fixture(id: &'static str, legacy_child: bool) -> Fixture {
     };
     let parent = store.get_sandbox(&child.sandbox_id).await.unwrap().unwrap();
     let operations = Arc::new(
-        crate::store::operation::MongoOperationStore::open(&client, &name)
+        crate::store::open_operation_ledger(&client, &name)
             .await
             .unwrap(),
     );

@@ -56,7 +56,7 @@ pub type HeadActivity = fn(&Document, &Agent, &AgentLogEntry) -> SandboxAgentLog
 /// The filter that matches only this unchanged Agent row.
 pub type EnvelopeFilter = fn(&Agent, &Document) -> Result<Document, SandboxStoreError>;
 
-// formal: no decision — Start at zero with the identity of the observed Agent.
+// formal: core — Start at zero with the identity of the observed Agent. | agent_log_storage::metadata::rules::history_digest_input
 pub fn start_progress(agent: &Agent, integrity: Option<Digest>) -> Progress {
     Progress {
         revision: agent.revision,
@@ -421,7 +421,7 @@ async fn read_page<A: Sync, P: ReadPort>(
     Ok(())
 }
 
-// formal: no decision — Read one named row with its digest and encoded length.
+// formal: core — Read one named row with its digest and encoded length. | MongoDB driver | Refuse an absent row like one of another Agent or position. | agent_log_storage::inactivity::audit::rules::audited_row
 async fn read_raw<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent: &Agent,

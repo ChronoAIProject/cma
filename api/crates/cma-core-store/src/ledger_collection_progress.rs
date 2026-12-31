@@ -184,7 +184,7 @@ pub async fn update(
     Ok(next)
 }
 
-// formal: no decision — Read the matching parent and decode it. | MongoDB driver | Report another or an absent parent as a conflict.
+// formal: blocked — Read the matching parent and decode it. | MongoDB driver | Report another or an absent parent as a conflict. | ledger_collection_progress::an_unread_parent_is_never_held_or_changed
 async fn parent_at(
     sandboxes: &Collection<Document>,
     read_sandbox: ReadSandbox,
@@ -222,7 +222,7 @@ async fn set_marker(
     Ok(())
 }
 
-// formal: no decision — Name one parent at its expected revision. | BSON | Refuse a revision above the signed range.
+// formal: blocked — Name one parent at its expected revision. | BSON | Refuse a revision above the signed range. | ledger_collection_progress::an_unread_parent_is_never_held_or_changed
 fn parent_filter(sandbox: &SandboxId, revision: u64) -> Result<Document, SandboxStoreError> {
     Ok(
         doc! {"_id":sandbox.as_str(),"document_schema_version":DOCUMENT_SCHEMA_VERSION,

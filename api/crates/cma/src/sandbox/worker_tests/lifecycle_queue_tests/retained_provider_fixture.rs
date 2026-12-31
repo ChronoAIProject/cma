@@ -183,7 +183,7 @@ pub(in crate::sandbox::worker_tests) async fn bind_reopen_fixture(
     sandbox: &layer2_core::sandbox::Sandbox,
 ) -> RuntimeIdentity {
     use crate::dependency_test_support::owner_epoch_contract::{owner, replacement};
-    use crate::store::receiver_incarnation::ReceiverIncarnationTarget;
+    use cma_core_store::sandbox_transactions::receiver_incarnation::ReceiverIncarnationTarget;
     use layer3_adapter::owner_protocol::{SandboxOwnerRecord, SandboxOwnerWatermark};
 
     let claim = store

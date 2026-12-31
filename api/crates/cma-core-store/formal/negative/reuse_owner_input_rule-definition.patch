@@ -1,0 +1,7 @@
+--- a/src/agent_admission/reuse_history/rules_spec.rs
++++ b/src/agent_admission/reuse_history/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn reuse_owner_input_rule(owner_messages: Seq<bool>, wrote: bool) -> bool {
+-    wrote <==> exists |entry: int| 0 <= entry < owner_messages.len() && #[trigger] owner_messages[entry]
++    wrote ==> exists |entry: int| 0 <= entry < owner_messages.len() && #[trigger] owner_messages[entry]
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/publication/rules.rs
++++ b/src/agent_log_segments/startup_failure/notice/publication/rules.rs
+@@ -187,3 +187,3 @@
+     }
+-    if head == Some(next as i64) {
++    if head.is_some() {
+         Ok(next)

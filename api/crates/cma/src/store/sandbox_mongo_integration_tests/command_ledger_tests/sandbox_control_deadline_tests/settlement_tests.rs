@@ -59,7 +59,7 @@ async fn fresh_pause_response_keeps_admission_when_the_worker_settles_before_pro
     let lease = moving.in_flight_operation().unwrap();
     assert_eq!(lease.op_id, id.as_str());
     let operations = Arc::new(
-        crate::store::MongoOperationStore::open_for_test(&client, &name)
+        crate::store::open_operation_ledger(&client, &name)
             .await
             .unwrap(),
     );
@@ -132,7 +132,7 @@ async fn fresh_pause_response_keeps_admission_when_the_worker_settles_before_pro
     let app = router_with_operations(
         reopened.clone(),
         Arc::new(
-            crate::store::MongoOperationStore::open_for_test(&client, &name)
+            crate::store::open_operation_ledger(&client, &name)
                 .await
                 .unwrap(),
         ),

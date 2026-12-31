@@ -7,13 +7,13 @@ use crate::store::{
     agent_log_integrity::TransactionLogError,
     agent_log_telemetry::ScanCaller,
     agent_ownership::FenceError,
-    cancel_output_revisions,
     sandbox_mongo::MongoSandboxStore,
 };
 use cma_core_store::agent_log_segments::conversation::{
     self as shared, ConversationWork, ReplayFence, SegmentWork, UnsegmentedPublication,
     WriterOwnership,
 };
+use cma_core_store::cancel_output_revisions;
 use futures_util::future::BoxFuture;
 use layer2_core::{
     agent_ownership::OwnershipToken,

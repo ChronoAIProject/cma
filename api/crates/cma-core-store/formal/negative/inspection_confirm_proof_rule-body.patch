@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules.rs
++++ b/src/agent_inspection_park/rules.rs
+@@ -783,3 +783,3 @@
+             binding: true,
+-        } if marker => ConfirmPlan::Confirm,
++        } => ConfirmPlan::Confirm,
+         _ => ConfirmPlan::Conflict,

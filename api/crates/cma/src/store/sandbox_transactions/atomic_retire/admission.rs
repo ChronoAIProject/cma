@@ -1,6 +1,6 @@
 use std::ops::ControlFlow;
 
-use cma_am_mongo_primitives::guarded::{preempt_with_known_fence, PreemptionOutcome};
+use cma_core_store::guarded::{preempt_with_known_fence, PreemptionOutcome};
 use cma_core_store::operation_claims::folded_retirement::{
     evaluate_prefetched_claim, FoldedClaim, FoldedClaimDecision, FoldedClaimOutcome,
 };

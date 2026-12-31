@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/custody_rules.rs
++++ b/src/agent_observation_lease/custody_rules.rs
+@@ -90,3 +90,3 @@
+     let remaining = until as i128 - membership.now_ms as i128;
+-    if remaining <= 0 {
++    if remaining < 0 {
+         return Err(LeaseRefusal::Expired);

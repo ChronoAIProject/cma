@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/startup_failure/reservation/rules.rs
++++ b/src/agent_log_segments/startup_failure/reservation/rules.rs
+@@ -58,3 +58,2 @@
+         && stored.workspace == claimed.workspace
+-        && stored.worktree == claimed.worktree
+         && same(receiver.0, receiver.1)

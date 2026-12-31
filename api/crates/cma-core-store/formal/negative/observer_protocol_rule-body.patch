@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules.rs
++++ b/src/agent_observation_lease/acquisition/rules.rs
+@@ -157,3 +157,3 @@
+ pub fn protocol_supported(protocol: u32, own: u32) -> bool {
+-    protocol == own
++    protocol >= own
+ }

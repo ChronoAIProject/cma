@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules_spec.rs
++++ b/src/agent_worker_capacity/rules_spec.rs
+@@ -145,3 +145,3 @@
+     valid <==> {
+-        &&& p.status is Starting && p.next_status is Failed && p.updated_at@ == p.appended_at@
++        &&& p.status is Starting && p.next_status is Failed
+         &&& capacity_failure_retained_rule(p, capacity_kind(p.lease), true)

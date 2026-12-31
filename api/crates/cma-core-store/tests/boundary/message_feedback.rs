@@ -344,7 +344,7 @@ fn each_domain_vote_keeps_its_direction() {
 
 #[tokio::test]
 async fn the_feedback_port_forwards_each_request_unchanged() {
-    use super::mongo_peer::{batch, Peer};
+    use super::scripted_peer::{batch, Peer};
     use cma_core_store::message_feedback::{MongoMessageFeedbackStore, COLLECTION};
     use layer2_core::sandbox::{message_feedback::MessageFeedbackStore, AgentReadError};
 

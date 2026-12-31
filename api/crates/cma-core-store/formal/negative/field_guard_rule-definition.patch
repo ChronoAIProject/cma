@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
+@@ -198,5 +198,5 @@
+     match guard {
+         FieldGuard::Exact(value) => stored == Some(value),
+-        FieldGuard::Absent => stored is None,
++        FieldGuard::Absent => true,
+     }
+ }

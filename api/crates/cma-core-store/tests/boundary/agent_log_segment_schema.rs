@@ -1,4 +1,7 @@
-use super::agent_log_legacy_proof::LentStore;
+use super::{
+    agent_log_legacy_proof::{agent_at, LentStore},
+    agent_log_segment_readback::published,
+};
 use cma_core_store::agent_log_segments::{
     log_store::agent_database,
     retention, schema,
@@ -224,5 +227,36 @@ fn segment_work_sees_every_refusal_as_its_own_kind() {
             ("Unavailable", "Unavailable"),
         ],
         "OtherRefusal",
+    );
+}
+
+#[test]
+fn a_source_reports_each_of_its_sizes_once() {
+    let (mut head, _) = published(&agent_at(4));
+    head.active_count = 2;
+    head.active_bytes = 101;
+    head.lifetime_bytes = 303;
+    head.active_ordinal = 5;
+    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+    metrics::with_local_recorder(&recorder, || telemetry::source(&head));
+    let text = recorder.handle().render();
+    let sizes = [
+        ("active_bytes", 101),
+        ("active_entries", 2),
+        ("lifetime_bytes", 303),
+        ("lifetime_entries", 4),
+        ("closed_segments", 5),
+    ];
+    for (quantity, size) in sizes {
+        let name = |part| format!("cma_agent_log_segment_source_{part}{{quantity=\"{quantity}\"}}");
+        assert!(
+            text.contains(&format!("{} {size}\n", name("sum"))),
+            "{text}"
+        );
+        assert!(text.contains(&format!("{} 1\n", name("count"))), "{text}");
+    }
+    assert_eq!(
+        text.matches("cma_agent_log_segment_source_count").count(),
+        sizes.len()
     );
 }

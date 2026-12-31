@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/startup_parents/rules.rs
++++ b/src/agent_worker_transaction/startup_parents/rules.rs
+@@ -125,3 +125,2 @@
+                 && same_epoch
+-                && spoken == protocol
+         }

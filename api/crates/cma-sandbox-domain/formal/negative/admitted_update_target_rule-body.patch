@@ -1,0 +1,9 @@
+--- a/src/runtime_image.rs
++++ b/src/runtime_image.rs
+@@ -66,5 +66,5 @@
+     let rotating = matches!(status, SandboxStatus::Rotating) && operation_owns_work(status, kind);
+     let open = request.completed_at.is_none() && request.failed_at.is_none();
+-    if rotating && open && request.started_at.is_some() {
++    if rotating && open {
+         Some(request.target)
+     } else {

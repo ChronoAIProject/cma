@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/retained_connection/rules_spec.rs
++++ b/src/agent_failure_pacing/retained_connection/rules_spec.rs
+@@ -107,3 +107,3 @@
+             &ParkPair { stored: current.connection, current: expected.connection }, equal, connection)
+-        &&& #[trigger] equal.ensures((current.binding, expected.binding), binding)
++        &&& (connection || #[trigger] equal.ensures((current.binding, expected.binding), binding))
+         &&& (result <==> (current.id == expected.id ==> connection && binding && current.confirmed))

@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -274,3 +274,3 @@
+     matches!(stored.lease_fence, Some(kept) if kept == fence)
+-        && !stored.lease_has_operation
++        && (stored.lease_has_operation || !stored.lease_has_operation)
+         && matches!(stored.settled_fence, Some(kept) if kept == fence)

@@ -1,0 +1,7 @@
+--- a/src/agent_admission/first_command/rules_spec.rs
++++ b/src/agent_admission/first_command/rules_spec.rs
+@@ -76,3 +76,3 @@
+ pub open spec fn first_command_source_rule(source: CommandSource<'_>, operation: &str, admitted: bool) -> bool {
+-    admitted <==> source_admitted(source, operation)
++    admitted ==> source_admitted(source, operation)
+ }

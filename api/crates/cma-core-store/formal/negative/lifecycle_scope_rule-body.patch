@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules.rs
++++ b/src/agent_lifecycle_operations/rules.rs
+@@ -47,3 +47,3 @@
+     if connection_wait {
+-        ClaimScope::Connection
++        ClaimScope::Work
+     } else {

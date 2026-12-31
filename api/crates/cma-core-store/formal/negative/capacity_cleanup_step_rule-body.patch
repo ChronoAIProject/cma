@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules.rs
++++ b/src/agent_worker_capacity/rules.rs
+@@ -494,3 +494,3 @@
+         || !custody_unchanged(p)
+-        || p.logs.len() != 0
++        || p.logs.len() > 1
+     {

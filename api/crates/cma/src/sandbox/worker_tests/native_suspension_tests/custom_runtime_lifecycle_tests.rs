@@ -4,6 +4,7 @@ use crate::sandbox::worker::fenced_timeout::{
 };
 use crate::sandbox::worker_tests::native_suspension_tests::runtime_update_tests::worker_fixture::MigrationRuntime;
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
+use crate::store::ImageUpdateRows;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
@@ -344,7 +345,8 @@ impl CustomMongo {
         assert_executing(&rotating, &update, MajorOpKind::UpdateSandboxImage);
         let (persisted, target) = self
             .store
-            .read_image_update_target(&update)
+            .core()
+            .read_image_update_target(&ImageUpdateRows, &update)
             .await
             .unwrap()
             .unwrap();
@@ -466,7 +468,8 @@ async fn custom_runtime_supported_paused_migration_preserves_home_and_conversati
     let next = runtime.retry(&retry).await;
     let dispatch = f
         .store
-        .read_image_update_receiver_dispatch(&next)
+        .core()
+        .read_image_update_receiver_dispatch(&ImageUpdateRows, &next)
         .await
         .unwrap()
         .unwrap();
@@ -506,7 +509,8 @@ async fn custom_runtime_supported_paused_migration_preserves_home_and_conversati
     );
     assert_eq!(
         f.store
-            .read_image_update_target(&next)
+            .core()
+            .read_image_update_target(&ImageUpdateRows, &next)
             .await
             .unwrap()
             .unwrap()
@@ -636,7 +640,8 @@ async fn custom_runtime_active_migration_failed_restart_keeps_exact_target_phase
     assert_executing(&admitted, &claim, MajorOpKind::UpdateSandboxImage);
     let (_, target) = f
         .store
-        .read_image_update_target(&claim)
+        .core()
+        .read_image_update_target(&ImageUpdateRows, &claim)
         .await
         .unwrap()
         .unwrap();
@@ -673,7 +678,8 @@ async fn custom_runtime_active_migration_failed_restart_keeps_exact_target_phase
     assert_eq!(retry.keys(), claim.keys());
     assert_eq!(
         f.store
-            .read_image_update_target(&retry)
+            .core()
+            .read_image_update_target(&ImageUpdateRows, &retry)
             .await
             .unwrap()
             .unwrap()
@@ -755,7 +761,8 @@ async fn custom_runtime_active_migration_failed_restart_keeps_exact_target_phase
 
     let (_, successor_target) = f
         .store
-        .read_image_update_target(&successor)
+        .core()
+        .read_image_update_target(&ImageUpdateRows, &successor)
         .await
         .unwrap()
         .unwrap();

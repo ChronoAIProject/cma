@@ -7,7 +7,7 @@ use crate::agent_log_segments::read_observation::ReadPort;
 use layer2_core::sandbox::{Agent, AgentLogProjectionState};
 use mongodb::ClientSession;
 
-// formal: no decision — Read the original projection without a preview budget.
+// formal: core — Read the original projection without a preview budget. | agent_log_segments::projection::identity::plan_projection_read
 pub async fn read<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent: &Agent,
@@ -17,7 +17,7 @@ pub async fn read<A: Sync, P: ReadPort>(
     read_budgeted(store, agent, head, session, None).await
 }
 
-// formal: no decision — Supply the original projection handle and the caller's budget.
+// formal: core — Supply the original projection handle and the caller's budget. | agent_log_segments::projection::identity::plan_projection_read
 pub async fn read_budgeted<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent: &Agent,
@@ -28,7 +28,7 @@ pub async fn read_budgeted<A: Sync, P: ReadPort>(
     super::read_budgeted::<P>(&store.segments.projections, agent, head, session, budget).await
 }
 
-// formal: no decision — Read the original evidence point without a preview budget.
+// formal: core — Read the original evidence point without a preview budget. | agent_log_segments::evidence::header::record_allowed
 pub async fn evidence<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     head: &Head,
@@ -39,7 +39,7 @@ pub async fn evidence<A: Sync, P: ReadPort>(
     evidence_budgeted(store, head, kind, key, session, None).await
 }
 
-// formal: no decision — Supply the original evidence handle and the caller's budget.
+// formal: core — Supply the original evidence handle and the caller's budget. | agent_log_segments::evidence::header::record_allowed
 pub async fn evidence_budgeted<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     head: &Head,

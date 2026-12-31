@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_parents/rules.rs
++++ b/src/agent_worker_transaction/startup_parents/rules.rs
+@@ -78,3 +78,3 @@
+ pub fn owned_commit(workspace_owner: &str, sandbox_owner: &str, resolved: bool) -> bool {
+-    workspace_owner == sandbox_owner && resolved
++    workspace_owner == sandbox_owner
+ }

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_followup_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_followup_rules_spec.rs
+@@ -2,5 +2,5 @@
+ 
+ pub open spec fn followup_member_named_rule(member: &str, named: bool) -> bool {
+-    named == (member@.len() > 0)
++    named ==> (member@.len() > 0)
+ }
+ 

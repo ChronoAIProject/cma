@@ -296,7 +296,7 @@ pub(crate) async fn transfer_rollback_custody(
 ) {
     use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
     use crate::store::transaction_terminal::GuardedTerminal as _;
-    use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+    use cma_core_store::guarded::{preempt_with_fence, PreemptionOutcome};
 
     let incumbent = claim.lease.clone();
     let successor = incumbent
@@ -635,7 +635,7 @@ async fn reconcile_reservation_rejects_expired_or_delayed_db_without_authorizing
     let store = crate::store::MongoSandboxStore::audit_handles(&client, "cma_purge_witness_unit");
     let (claim, context) = synthetic_purge_claim_and_context(MEMBER);
     let current = || true;
-    let rollback = super::Rollback {
+    let rollback = super::StartupCustody {
         claim: &claim,
         context: &context,
         scope_is_current: &current,

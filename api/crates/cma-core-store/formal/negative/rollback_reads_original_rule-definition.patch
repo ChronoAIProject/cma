@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rollback_home_rules_spec.rs
++++ b/src/create_rollback/rollback_home_rules_spec.rs
+@@ -45,5 +45,5 @@
+ 
+ pub open spec fn rollback_reads_original_rule(kind: MajorOpKind, custody: RollbackHomeCustody, reads: bool) -> bool {
+-    reads <==> kind is ProvisionSandbox && custody == (RollbackHomeCustody::Unbound { pending: true })
++    reads <== kind is ProvisionSandbox && custody == (RollbackHomeCustody::Unbound { pending: true })
+ }
+ 

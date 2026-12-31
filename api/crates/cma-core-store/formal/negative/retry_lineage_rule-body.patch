@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/retained_connection/rules.rs
++++ b/src/agent_failure_pacing/retained_connection/rules.rs
+@@ -161,3 +161,2 @@
+         && lineage.worktree_sandbox == lineage.sandbox
+-        && lineage.worktree_workspace == lineage.workspace
+         && lineage.worktree_agent == Some(lineage.agent)

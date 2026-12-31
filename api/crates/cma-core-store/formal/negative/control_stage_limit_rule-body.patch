@@ -1,0 +1,7 @@
+--- a/src/agent_control_attempt/rules.rs
++++ b/src/agent_control_attempt/rules.rs
+@@ -105,3 +105,3 @@
+             if deadline_at_ms < lease_until_ms {
+-                deadline_at_ms
++                lease_until_ms
+             } else {

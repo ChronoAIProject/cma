@@ -1,0 +1,7 @@
+--- a/src/agent_connection_observations/rules_spec.rs
++++ b/src/agent_connection_observations/rules_spec.rs
+@@ -6,3 +6,3 @@
+         CacheUse::Bypass => !named,
+-        CacheUse::Replace => named && row_bytes > 256 * 1024,
++        CacheUse::Replace => named,
+         CacheUse::Keep => named && row_bytes <= 256 * 1024,

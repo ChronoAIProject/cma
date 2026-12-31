@@ -1,0 +1,9 @@
+--- a/src/create_rollback/home_dispatch_rules_spec.rs
++++ b/src/create_rollback/home_dispatch_rules_spec.rs
+@@ -65,5 +65,5 @@
+ 
+ pub open spec fn home_marker_sent_rule(marker: HomeMarker, sent: bool) -> bool {
+-    !sent == (marker is Foreign)
++    !sent ==> (marker is Foreign)
+ }
+ 

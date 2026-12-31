@@ -1,0 +1,7 @@
+--- a/src/agent_connection_observations/rules_spec.rs
++++ b/src/agent_connection_observations/rules_spec.rs
+@@ -22,3 +22,3 @@
+         None => !reuse,
+-        Some((remaining_ns, bytes)) => if remaining_ns == 0 { !reuse } else { equal.ensures((bytes, row), reuse) },
++        Some((_, bytes)) => equal.ensures((bytes, row), reuse),
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_admission/rules_spec.rs
++++ b/src/agent_admission/rules_spec.rs
+@@ -13,3 +13,3 @@
+         InsertRefusal::AgentDuplicate => duplicate && target is Agent,
+-        InsertRefusal::SequenceConflict => duplicate && target is Log && !unresolved,
++        InsertRefusal::SequenceConflict => duplicate && target is Log,
+         InsertRefusal::Driver => !duplicate || (target is Log && unresolved),

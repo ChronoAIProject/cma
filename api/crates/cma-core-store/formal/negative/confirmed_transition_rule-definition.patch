@@ -1,0 +1,10 @@
+--- a/src/sandbox_transactions/operation_phase_rules_spec.rs
++++ b/src/sandbox_transactions/operation_phase_rules_spec.rs
+@@ -3,6 +3,5 @@
+ pub open spec fn confirmed_transition_rule(outcome: TransitionOutcome, confirmed: Confirmed<()>) -> bool {
+     &&& (confirmed is Applied) == (outcome is Applied)
+-    &&& (confirmed is StaleFence) == (outcome is StaleFence)
+-    &&& (confirmed is Superseded) == (outcome is Superseded)
++    &&& (confirmed is Superseded) ==> !(outcome is Applied)
+ }
+ 

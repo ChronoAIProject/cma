@@ -1,0 +1,8 @@
+--- a/src/agent_control_lineage/rules.rs
++++ b/src/agent_control_lineage/rules.rs
+@@ -155,4 +155,4 @@
+         && stored_text(settled.operation, lease.id)
+         && stored_number(settled.fence, lease.fence)
+-        && stored_number(settled.generation, revision)
++        && stored_number(settled.generation, lease.fence)
+ }

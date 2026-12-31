@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -353,3 +353,3 @@
+ pub fn tree_proved(stored: (&str, &str, &str), proved: (&str, &str, &str)) -> bool {
+-    stored.0 == proved.0 && stored.1 == proved.1 && stored.2 == proved.2
++    stored.0 == proved.0 && stored.1 == proved.1 && stored.1 == proved.1
+ }

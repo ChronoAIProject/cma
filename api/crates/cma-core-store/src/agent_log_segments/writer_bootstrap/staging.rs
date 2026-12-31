@@ -207,7 +207,7 @@ impl<A: Sync, P: ReadPort> Lease<'_, A, P> {
         }
     }
 
-    // formal: no decision — Check the stored admission, renew the lease and write the rows in this order.
+    // formal: core — Write a batch only under its unchanged stored admission. | MongoDB driver | Renew the lease before the rows are written. The lease and the rows name their own rules. | agent_log_segments::writer_commit::rules::stored_exactly
     async fn write(
         &self,
         permit: &Permit,

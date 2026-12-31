@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/rules_spec.rs
++++ b/src/agent_lifecycle_operations/rules_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn lifecycle_outcome_rule(claimed: bool, outcome: &'static str) -> bool {
+-    outcome@ == if claimed { "applied"@ } else { "superseded"@ }
++    claimed ==> outcome@ == "applied"@
+ }

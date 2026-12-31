@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/restart_rollback/rules.rs
++++ b/src/agent_control_transaction/restart_rollback/rules.rs
+@@ -192,3 +192,3 @@
+         Completion::Committed(_) => RollbackEnd::Answer(TransitionOutcome::Applied),
+-        Completion::Unknown { write, .. } => RollbackEnd::ReadBack(write),
++        Completion::Unknown { .. } => RollbackEnd::Answer(TransitionOutcome::Applied),
+     }

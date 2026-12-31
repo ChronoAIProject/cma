@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rollback_home_rules_spec.rs
++++ b/src/create_rollback/rollback_home_rules_spec.rs
+@@ -40,5 +40,5 @@
+             None => !matches,
+         },
+-        _ => matches == (receipt is Some),
++        _ => matches <== (receipt is Some),
+     }
+ }

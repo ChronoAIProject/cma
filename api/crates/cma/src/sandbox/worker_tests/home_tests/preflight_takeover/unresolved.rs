@@ -127,6 +127,7 @@ async fn exercise(journaled: bool) {
     );
     assert!(
         !store
+            .core()
             .confirm_undispatched_create_rollback(&ctx)
             .await
             .unwrap(),
@@ -352,6 +353,7 @@ async fn assert_ambiguous_and_bound_refused(
             1
         );
         assert!(!store
+            .core()
             .confirm_undispatched_create_rollback(ctx)
             .await
             .unwrap());

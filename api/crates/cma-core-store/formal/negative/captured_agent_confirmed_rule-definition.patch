@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/checkpoint_receipt_rules_spec.rs
++++ b/src/lifecycle_transaction/checkpoint_receipt_rules_spec.rs
+@@ -41,5 +41,5 @@
+         Ok(false) => same_agent.ensures((actual, recorded.agent), false)
+             || (kept && (bound(false) || (bound(true) && stored != Some(recorded.fence)))),
+-        Err(error) => kept && source.ensures((), Err::<S, E>(error)),
++        Err(error) => kept,
+     }
+ }

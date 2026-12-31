@@ -24,7 +24,7 @@ pub mod open_reply_loss;
 pub mod operation_readback;
 pub mod receiver_incarnation_readback;
 pub mod record_rules;
-mod records;
+pub mod records;
 pub mod reopen_futures;
 pub mod reopen_history;
 pub mod reopen_receipt;

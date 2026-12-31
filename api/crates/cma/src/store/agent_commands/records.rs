@@ -1,4 +1,4 @@
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, GuardedWriteError};
+use cma_core_store::guarded::{check_fence, FenceCheck, GuardedWriteError};
 use layer2_core::sandbox::agent_io::{AdmittedAgentCommand, CommandLedgerError};
 use layer2_core::sandbox::Agent;
 use mongodb::bson::{doc, Document};

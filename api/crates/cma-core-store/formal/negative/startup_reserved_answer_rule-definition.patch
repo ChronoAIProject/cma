@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
+@@ -111,3 +111,3 @@
+         Settled::Committed(stored) => {
+-            ||| answer == Reserved::Send(stored) && current.ensures((), true)
++            ||| answer == Reserved::Send(stored)
+             ||| answer is Nothing && current.ensures((), false)

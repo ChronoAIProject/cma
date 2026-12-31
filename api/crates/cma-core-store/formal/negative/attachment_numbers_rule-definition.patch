@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules_spec.rs
++++ b/src/agent_runtime_attachment/rules_spec.rs
+@@ -8,3 +8,3 @@
+     result == {
+-        &&& numbers.version == Some(1i64)
++        &&& numbers.version is Some
+         &&& attachment_positive(numbers.provision_generation)

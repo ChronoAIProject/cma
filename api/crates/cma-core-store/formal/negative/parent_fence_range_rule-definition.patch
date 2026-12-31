@@ -1,0 +1,6 @@
+--- a/src/agent_failure_pacing/retained_connection/rules_spec.rs
++++ b/src/agent_failure_pacing/retained_connection/rules_spec.rs
+@@ -135,3 +135,2 @@
+     &&& result.from == 0
+-    &&& result.below == i64::MAX
+ }

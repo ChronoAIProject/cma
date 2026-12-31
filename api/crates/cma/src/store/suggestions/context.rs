@@ -166,10 +166,8 @@ pub(super) async fn current_lineage(
     Ok(work_is_current(work, &agent, &sandbox, &tail, newer).then_some((agent, sandbox)))
 }
 
-pub(super) fn guard_error(
-    error: cma_am_mongo_primitives::guarded::GuardedWriteError,
-) -> ContextError {
-    use cma_am_mongo_primitives::guarded::GuardedWriteError;
+pub(super) fn guard_error(error: cma_core_store::guarded::GuardedWriteError) -> ContextError {
+    use cma_core_store::guarded::GuardedWriteError;
 
     match error {
         GuardedWriteError::Mongo(error) => ContextError::Driver(error),

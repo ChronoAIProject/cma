@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules.rs
++++ b/src/agent_worker_capacity/rules.rs
+@@ -450,3 +450,3 @@
+             next.renews(current)
+-                && current.renews(next)
++                && current.observe().fence == next.observe().fence
+                 && held.fence == p.fence

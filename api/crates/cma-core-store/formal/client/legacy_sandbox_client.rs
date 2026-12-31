@@ -1,4 +1,6 @@
-use cma_core_store::legacy_sandbox::rules::{ordinary, ordinary_retention_result, ordinary_sandbox_lookup, CredentialMarkers};
+use cma_core_store::legacy_sandbox::rules::{
+    ordinary, ordinary_retention_result, ordinary_sandbox_lookup, CredentialMarkers,
+};
 use vstd::prelude::*;
 
 verus! {

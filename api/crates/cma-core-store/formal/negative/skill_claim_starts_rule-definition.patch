@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/skill_claim/rules_spec.rs
++++ b/src/agent_worker_store/skill_claim/rules_spec.rs
+@@ -46,3 +46,3 @@
+ pub open spec fn skill_claim_starts_rule(accepted: bool, in_scope: bool, lease_seconds: u64, result: bool) -> bool {
+-    result == (accepted && in_scope && lease_seconds >= 1)
++    result == (accepted && in_scope && lease_seconds > 1)
+ }

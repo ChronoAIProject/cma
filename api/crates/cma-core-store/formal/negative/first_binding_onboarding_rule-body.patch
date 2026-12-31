@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/replay/rules.rs
++++ b/src/trigger_first_messages/replay/rules.rs
+@@ -29,3 +29,3 @@
+         && proof.same_owner
+-        && proof.same_creator
++        && (proof.same_creator || proof.same_owner)
+ }

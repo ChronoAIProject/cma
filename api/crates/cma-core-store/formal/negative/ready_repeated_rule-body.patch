@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/startup_readback/rules.rs
++++ b/src/agent_worker_transaction/startup_readback/rules.rs
+@@ -71,3 +71,2 @@
+         && stored.first_command
+-        && stored.first_command_hold
+ }

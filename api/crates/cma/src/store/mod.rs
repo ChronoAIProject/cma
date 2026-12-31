@@ -15,13 +15,11 @@ mod agent_access_tools;
 mod agent_admission;
 mod agent_admission_records;
 pub(crate) mod agent_capacity_recovery;
-mod agent_capacity_recovery_presence;
 mod agent_channel_usage;
 mod agent_commands;
 pub(crate) use agent_commands::reconcile_park::recovery as command_reconciliation_recovery;
 pub(crate) use agent_commands::reconcile_park::Block as CommandReconciliationBlock;
 pub(crate) use agent_commands::ApplyError as AgentCommandApplyError;
-mod agent_connection_observations;
 mod agent_control_attempt;
 mod agent_control_lineage;
 mod agent_control_receipt;
@@ -31,7 +29,6 @@ mod agent_conversation_store;
 pub(crate) mod agent_failure_pacing;
 pub(crate) mod agent_inspection_park;
 mod agent_lifecycle_operations;
-mod cancel_output_revisions;
 pub(crate) use agent_lifecycle_operations::released::managed_lifecycle_release_lane;
 mod agent_log;
 mod agent_log_integrity {
@@ -61,7 +58,8 @@ mod agent_log_integrity {
 
     #[cfg(test)]
     pub(super) use cma_core_store::{
-        agent_log_segments::DELETE_RESERVE_BYTES, agent_log_storage::parse_semantic,
+        agent_log_segments::DELETE_RESERVE_BYTES,
+        agent_log_storage::{legacy_append::empty_summary, parse_semantic},
     };
     pub(super) use cma_core_store::{
         agent_log_segments::{
@@ -70,9 +68,9 @@ mod agent_log_integrity {
         },
         agent_log_storage::{
             legacy_append::{
-                audit_checkpoint, carry_integrity_for_revision, empty_summary,
-                ensure_append_capacity, ensure_reopen_capacity, ensure_reopen_capacity_for,
-                integrity_document, prepare_append, trusted_summary_at_head, PreparedAppend,
+                audit_checkpoint, carry_integrity_for_revision, ensure_append_capacity,
+                ensure_reopen_capacity, ensure_reopen_capacity_for, integrity_document,
+                prepare_append, trusted_summary_at_head, PreparedAppend,
             },
             parse_integrity,
             scan_options::PHYSICAL_AGENT_LOG_BYTES,
@@ -80,14 +78,14 @@ mod agent_log_integrity {
             INTEGRITY_FIELD, QUARANTINE_FIELD,
         },
     };
-    pub(super) use layer2_core::sandbox::{
-        store::NORMAL_AGENT_LOG_ENTRIES, AgentLogCheckpoint as SemanticCheckpoint,
-    };
-    pub(super) use proof::{trusted_summary, trusted_summary_and_tail_at_head};
+    #[cfg(test)]
+    pub(super) use layer2_core::sandbox::store::NORMAL_AGENT_LOG_ENTRIES;
+    pub(super) use layer2_core::sandbox::AgentLogCheckpoint as SemanticCheckpoint;
+    pub(super) use proof::trusted_summary;
     pub(super) use scan::{
         publication_summary, scan_collection, scan_complete_log_with_policy,
         scan_complete_log_with_session, scan_complete_log_with_snapshot_policy,
-        scan_complete_log_with_snapshot_session, IntegrityFailurePolicy, ScanOptions,
+        scan_complete_log_with_snapshot_session, Audit, IntegrityFailurePolicy, ScanOptions,
     };
 
     #[cfg(not(test))]
@@ -165,12 +163,8 @@ mod agent_log_integrity {
     mod tests;
 }
 mod agent_log_reads {
-    //! Bind the shared public windows to the application's scans and command evidence.
-    use super::{agent_log_store, sandbox_mongo::MongoSandboxStore};
+    //! Name the shared public windows for the existing application callers.
     use cma_core_store::agent_log_reads as shared;
-    use futures_util::future::BoxFuture;
-    use layer2_core::sandbox::{agent_io::CommandOutputBinding, store::SandboxStoreError};
-    use mongodb::ClientSession;
 
     #[cfg(test)]
     pub(super) use shared::read_with_integrity;
@@ -190,20 +184,6 @@ mod agent_log_reads {
         #[cfg(test)]
         pub(in crate::store) use legacy_tests::LegacyIntegrity;
     }
-
-    // formal: no decision — Verify the command with the application's bounded evidence read.
-    pub(super) fn verify_command<'a>(
-        store: &'a MongoSandboxStore,
-        binding: &'a CommandOutputBinding,
-        head: &'a integrity::ReadHead,
-        session: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Result<(), SandboxStoreError>> {
-        Box::pin(async move {
-            agent_log_store::verify_command_at(store, binding, head, session)
-                .await
-                .map(|_| ())
-        })
-    }
 }
 pub(crate) mod agent_log_segment_reads {
     //! Bind the shared segmented readers to the application's legacy opening readers.
@@ -217,8 +197,8 @@ pub(crate) mod agent_log_segment_reads {
     use mongodb::ClientSession;
 
     pub(super) use shared::{
-        output_source, page, projected_transcript, projected_usage, range_transaction,
-        range_with_snapshot, selected, transcript_page, AnswerReader,
+        output_source, page, projected_transcript, projected_usage, range_transaction, selected,
+        transcript_page, AnswerReader,
     };
 
     #[cfg(test)]
@@ -321,7 +301,15 @@ pub(crate) mod agent_log_segment_reads {
     }
 }
 pub(crate) mod agent_log_segments;
-mod agent_log_store;
+mod agent_log_store {
+    //! Name the shared visit, point and command reads for the existing application callers.
+    pub(super) use cma_core_store::agent_log_store::{
+        command_points, point, point_at, verify_command_at, visit_page,
+    };
+
+    #[cfg(test)]
+    pub(super) mod replay_fixture;
+}
 pub(crate) mod agent_log_telemetry;
 mod agent_log_transcript {
     //! Keep the application's rollout switch in front of the shared legacy transcript.
@@ -361,7 +349,15 @@ mod agent_reads;
 pub(crate) mod agent_receiver_pause;
 pub(crate) mod agent_runtime_attachment;
 mod agent_stop_runtime;
-mod agent_task_status;
+#[cfg(test)]
+mod agent_task_status {
+    mod activity {
+        mod tests;
+    }
+    mod batch {
+        mod tests;
+    }
+}
 mod agent_title_claims;
 mod agent_title_effect;
 #[cfg(test)]
@@ -370,7 +366,6 @@ use cma_core_store::agent_title_state;
 mod agent_title_writes;
 mod agent_titles;
 mod agent_tool_open;
-mod agent_worker_capacity;
 mod agent_worker_reconcile;
 mod agent_worker_store;
 pub(crate) mod agent_worker_transaction;
@@ -410,7 +405,6 @@ mod checkpoint_storage;
 mod checkpoints;
 mod child_writer_claims;
 mod codex_subscriptions;
-mod connection_recovery_activity;
 mod contention;
 pub(crate) mod creation_outcomes;
 mod default_profiles;
@@ -431,8 +425,8 @@ pub(crate) mod transaction_terminal {
     pub(crate) use cma_core_store::transaction_terminal::{
         box_future, join_cleanup, kill_session, run_admitted, run_admitted_until_settled,
         session_is_admitted_for, with_member_permit, with_member_permit_until_settled,
-        AdmittedTransaction, GuardedSession, GuardedTerminal, QuarantineCapacity, QuarantineScope,
-        QuarantinedSession, TerminalSession,
+        AdmittedTransaction, GuardedSession, GuardedTerminal, QuarantineCapacity,
+        QuarantinedSession,
     };
 
     #[cfg(test)]
@@ -443,6 +437,8 @@ pub(crate) mod transaction_terminal {
     pub(crate) use cma_core_store::transaction_terminal::quarantine::{
         KillHook, QuarantineCapacityExhausted, DEFAULT_QUARANTINE_CAPACITY,
     };
+    #[cfg(test)]
+    pub(crate) use cma_core_store::transaction_terminal::TerminalSession;
 
     #[cfg(test)]
     mod tests;
@@ -524,7 +520,12 @@ pub(crate) mod mongo_latency;
 pub(crate) mod mongo_read_telemetry;
 pub(crate) mod native_prepared;
 pub(crate) mod native_retirement_action;
-pub mod operation;
+#[cfg(test)]
+#[path = "."]
+mod operation {
+    #[path = "operation_tests.rs"]
+    mod tests;
+}
 mod operator_profiles;
 mod operator_sandboxes;
 pub(crate) mod outbox_debts;
@@ -546,7 +547,6 @@ mod resource_access;
 mod retained_reopen;
 pub(crate) mod retirement_archive;
 mod sandbox_admission;
-pub(crate) use sandbox_admission::atomic_create::HomeDispatch;
 #[cfg(test)]
 pub(crate) mod sandbox_admission_mongo_integration_tests;
 pub(crate) mod sandbox_billing;
@@ -584,16 +584,15 @@ mod sandbox_sessions;
 mod sandbox_transactions;
 pub(crate) use sandbox_transactions::atomic_update::{
     ImageUpdateBatchDispatch, ImageUpdateEffect, ImageUpdatePermit, ImageUpdatePublication,
-    ImageUpdateReopenChanges, ImageUpdateTargetFinality,
+    ImageUpdateReopenChanges, ImageUpdateRows, ImageUpdateTargetFinality,
 };
-pub(crate) use sandbox_transactions::cold_allocation_custody::V2ExecutingHomeRecovery;
-pub(crate) use sandbox_transactions::receiver_incarnation;
 pub(crate) use sandbox_transactions::{LostIssuance, OwnedLeaseRenewal};
 mod sandbox_unpublished_recovery;
 pub(crate) mod sandbox_usage;
 pub(crate) mod sandbox_usage_export;
 mod sandbox_worker_store;
 mod sandboxes;
+pub(crate) use sandboxes::sandbox_replacement_fields;
 #[cfg(test)]
 mod sandboxes_tests;
 pub(crate) mod schema;
@@ -732,8 +731,9 @@ pub(crate) use default_profiles::DefaultProfileSpec;
 pub use directory::MongoUserDirectoryStore;
 pub(crate) use encryption::AuthEncryptionKey;
 pub(crate) use member_write_diagnostics::driver_code;
+#[cfg(test)]
+pub(crate) use mongo::open_operation_ledger;
 pub use mongo::MongoStores;
-pub use operation::MongoOperationStore;
 pub use registration_capacity::MongoRegistrationCapacityStore;
 pub(crate) use sandbox_credentials::{
     custody::finalize_retired_credential_custody, MongoSandboxCredentialStore,

@@ -2,10 +2,8 @@
 
 use std::time::Duration;
 
-use cma_am_mongo_primitives::guarded::{
-    check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
-};
-use cma_am_mongo_primitives::guarded_update;
+use cma_core_store::guarded::{check_fence, FenceCheck, GuardedWriteError, TransitionOutcome};
+use cma_core_store::guarded_update;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind};
@@ -22,8 +20,75 @@ use crate::sandbox::native_retire::{
 use crate::store::native_retirement_action::{
     debt_writer_error, settled_home_fields, validate_expected_debts,
 };
-use crate::store::outbox_debts::{DebtResource, DebtWriter, ExpectedDebtGroups, Origin};
+use crate::store::outbox_debts::{
+    DebtResource, DebtWriter, ExpectedDebtGroups, GuardRef, Origin, WriterError,
+};
 pub(in crate::store) use crate::store::retirement_archive::retirement_allows_removal;
+use cma_core_store::sandbox_transactions::operator_retirement::{
+    CreateGuard, OperatorRetirementRecords,
+};
+
+impl OperatorRetirementRecords for MongoSandboxStore {
+    fn readable_versions(&self) -> Document {
+        crate::store::work_schema::versions()
+    }
+
+    fn decode_sandbox(&self, row: &Document) -> Result<Sandbox, SandboxStoreError> {
+        crate::store::sandboxes::read_sandbox(row)
+    }
+
+    fn has_retirement_action(&self, row: &Document) -> Result<bool, SandboxStoreError> {
+        crate::store::native_retirement_action::action_from(row).map(|action| action.is_some())
+    }
+
+    fn has_detached_authority(&self, row: &Document) -> bool {
+        row.contains_key(crate::store::warm_pools_v2::detached_home::DETACHED_AUTHORITY)
+    }
+
+    fn create_guard<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+        current: &'a Sandbox,
+        create: &'a ActiveOpLease,
+    ) -> futures_util::future::BoxFuture<'a, mongodb::error::Result<CreateGuard>> {
+        let origin = Origin {
+            resource: DebtResource::Sandbox(current.id.clone()),
+            sandbox_id: current.id.clone(),
+            owner_id: current.owner.clone(),
+            op_id: create.op_id.clone(),
+            op_fence: create.originating_fence(),
+            write_fence: create.op_fence,
+        };
+        let guard = GuardRef {
+            debt_key: origin.debt_key(layer2_core::CompensationDebtKind::CredentialRevoke),
+            mint_key: origin.key_tree().credential_issuance_key(),
+            origin,
+        };
+        Box::pin(async move {
+            match self.outbox_debts().read_guard(session, &guard).await {
+                Ok(row) => Ok(CreateGuard::Stored {
+                    debt_key: guard.debt_key,
+                    row,
+                }),
+                Err(WriterError::Missing) => Ok(CreateGuard::Missing),
+                Err(WriterError::Mongo(error)) => Err(error),
+                Err(_) => Ok(CreateGuard::Refused),
+            }
+        })
+    }
+}
+
+impl MongoSandboxStore {
+    pub(in crate::store) async fn check_operator_retirement(
+        &self,
+        session: &mut ClientSession,
+        expected: &Sandbox,
+    ) -> Result<(), ApplyError> {
+        self.core()
+            .check_operator_retirement(self, session, expected)
+            .await
+    }
+}
 
 const SEAL: &str = "retirement_seal";
 const EXPECTED_DEBTS: &str = "retirement_expected_debt_groups";
@@ -68,7 +133,28 @@ impl Parent {
         owner: &SubjectId,
         claim: Option<&layer2_core::OperationClaim>,
     ) -> Result<Option<(Self, RetirePrefetch)>, ApplyError> {
-        retire_prefetch::load_for_seal(store, tx, sandbox_id, owner, claim).await
+        let names = RetirementPrefetchNames {
+            issuance: crate::store::sandbox_credentials::issuance::COLLECTION,
+            credentials: crate::store::sandbox_credentials::SANDBOX_CREDENTIALS,
+            credential_projection:
+                crate::store::sandbox_credentials::retirement_identity::retirement_material_projection(),
+            revocations: crate::store::sandbox_credentials::SANDBOX_CREDENTIAL_REVOCATIONS,
+            account_deletions: crate::store::account_deletions::RECORDS,
+            model_budgets: crate::store::budget::COLLECTION,
+            bindings: crate::store::bindings::BINDINGS,
+            usage: crate::store::sandbox_usage::STATES,
+        };
+        let request = RetirementPrefetchRequest {
+            sandbox_id,
+            owner,
+            claim,
+            segmented: store.segment_logs.observed(),
+            active_proofs: store.active_log_proofs,
+        };
+        store
+            .core()
+            .load_retirement_prefetch(&names, request, Self::from_row, tx)
+            .await
     }
 
     pub(super) fn from_row(row: Document) -> Result<Self, ApplyError> {
@@ -210,15 +296,19 @@ impl Seal {
 
 mod admission;
 mod finish;
+#[cfg(test)]
+mod machine_retirement_tests;
 mod merged_finish;
 pub(in crate::store) mod operator_recovery;
-pub(in crate::store) mod retire_prefetch;
 pub(in crate::store) use admission::{
     prepare_seal, prepare_seal_with_claim, seal_in_transaction, seal_in_transaction_with_claim,
     seal_in_transaction_with_sandbox, PendingSeal, PreparedSeal,
 };
+use cma_core_store::sandbox_storage::retirement_prefetch::RetirementPrefetchNames;
+pub(in crate::store) use cma_core_store::sandbox_storage::retirement_prefetch::{
+    RetirePrefetch, RetirementPrefetchRequest,
+};
 pub(in crate::store) use finish::{finish_seal, finish_seal_with_claim};
-pub(in crate::store) use retire_prefetch::RetirePrefetch;
 
 /// W46. An outbox wake is a hint to recheck MongoDB. Only the worker's durable
 /// exact home release settlement qualifies as physical finality.

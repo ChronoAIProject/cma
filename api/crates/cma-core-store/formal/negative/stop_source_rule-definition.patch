@@ -1,0 +1,7 @@
+--- a/src/agent_stop_evidence/rules_spec.rs
++++ b/src/agent_stop_evidence/rules_spec.rs
+@@ -93,3 +93,3 @@
+     match stored {
+-        Some(value) => acknowledged.ensures((value,), result),
++        Some(value) => acknowledged.ensures((value,), result) || rolled_back.ensures((), result),
+         None => rolled_back.ensures((), result),

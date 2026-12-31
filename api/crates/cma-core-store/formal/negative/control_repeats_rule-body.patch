@@ -1,0 +1,8 @@
+--- a/src/agent_control_attempt/rules.rs
++++ b/src/agent_control_attempt/rules.rs
+@@ -163,4 +163,4 @@
+ pub fn attempt_repeats<D, E, F: Fn(&E) -> bool>(error: &BodyError<D, E>, conflict: F) -> bool {
+     match error {
+-        BodyError::Domain(_) => false,
++        BodyError::Domain(_) => true,
+         BodyError::Driver(source) => conflict(source),

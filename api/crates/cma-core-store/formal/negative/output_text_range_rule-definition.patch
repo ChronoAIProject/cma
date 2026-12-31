@@ -1,0 +1,7 @@
+--- a/src/cancel_output_revisions/rules_spec.rs
++++ b/src/cancel_output_revisions/rules_spec.rs
+@@ -238,3 +238,3 @@
+         Some(range) => stored && range.from as int == first as int && range.through as int == next_revision as int
+-            && range.turn as int == turn->0 as int && range.generation as int == generation->0 as int,
++            && range.generation as int == generation->0 as int,
+         None => !stored,

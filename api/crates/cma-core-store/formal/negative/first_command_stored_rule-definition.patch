@@ -1,0 +1,6 @@
+--- a/src/agent_admission/first_command/rules_spec.rs
++++ b/src/agent_admission/first_command/rules_spec.rs
+@@ -87,3 +87,2 @@
+         &&& stored.agent.0@ == stored.agent.1@
+-        &&& stored.same_receipt
+         &&& source_admitted(stored.source, stored.operation)

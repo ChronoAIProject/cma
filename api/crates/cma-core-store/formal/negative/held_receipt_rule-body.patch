@@ -1,0 +1,6 @@
+--- a/src/agent_control_transaction/rules.rs
++++ b/src/agent_control_transaction/rules.rs
+@@ -82,3 +82,2 @@
+         && kind as u8 == held as u8
+-        && current.revision >= scheduled.revision
+     {

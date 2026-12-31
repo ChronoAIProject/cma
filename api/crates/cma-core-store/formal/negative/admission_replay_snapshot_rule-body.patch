@@ -1,0 +1,9 @@
+--- a/src/agent_admission/records/rules.rs
++++ b/src/agent_admission/records/rules.rs
+@@ -109,4 +109,4 @@
+     match read {
+-        ReplayRead::Transaction => false,
+-        ReplayRead::Snapshot | ReplayRead::UncertainSnapshot => true,
++        ReplayRead::Transaction | ReplayRead::UncertainSnapshot => false,
++        ReplayRead::Snapshot => true,
+     }

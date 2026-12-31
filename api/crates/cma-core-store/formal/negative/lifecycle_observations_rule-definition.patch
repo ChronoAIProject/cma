@@ -1,0 +1,7 @@
+--- a/src/agent_lifecycle_operations/writes/rules_spec.rs
++++ b/src/agent_lifecycle_operations/writes/rules_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn lifecycle_observations_rule(count: usize, fit: bool) -> bool {
+-    fit == (1 <= count <= 2)
++    (1 <= count <= 2) ==> fit
+ }

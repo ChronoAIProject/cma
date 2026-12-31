@@ -310,6 +310,7 @@ pub(in crate::sandbox::worker_tests) async fn assert_cold_allocation_reconciled(
         assert!(previous.lease.deadline_at_ms > now);
         assert!(!restarted
             .store
+            .core()
             .confirm_recorded_cold_allocation(&previous)
             .await
             .unwrap());

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
+@@ -81,5 +81,5 @@
+     &&& next == Ok::<Option<i64>, EpochExhausted>(None) <==> known =~= seq![None, None, None]
+     &&& next matches Ok(Some(epoch)) ==> {
+-        &&& known.contains(Some((epoch - 1) as i64))
++        &&& epoch > i64::MIN
+         &&& forall |i: int| 0 <= i < 3 && #[trigger] known[i] is Some ==> known[i]->0 < epoch
+     }

@@ -1,0 +1,115 @@
+use cma_core_store::{agent_control_receipt::rules::{ControlKind, ControlSubject}, agent_control_transaction::rules::*};
+use cma_sandbox_domain::{lease::{lease_renews_rule, ActiveOpLease, MajorOpKind}, status::AgentStatus};
+use vstd::prelude::*;
+
+verus! {
+
+fn only_a_stop_or_delete_under_way_holds_an_operation() {
+    let stop = held_operation(ControlKind::Stop, AgentStatus::Stopping);
+    let deleting = held_operation(ControlKind::Delete, AgentStatus::Deleting);
+    let deleted = held_operation(ControlKind::Delete, AgentStatus::Deleted);
+    let stopped = held_operation(ControlKind::Stop, AgentStatus::Stopped);
+    let other = held_operation(ControlKind::Delete, AgentStatus::Stopping);
+    assert(stop == Some(MajorOpKind::StopAgent) && deleting == Some(MajorOpKind::DeleteAgent) && deleted == Some(MajorOpKind::DeleteAgent) && stopped is None && other is None); // checks held_operation_rule with control_transaction_client::only_a_stop_or_delete_under_way_holds_an_operation in control_transaction::only_a_stop_or_delete_under_way_holds_an_operation
+}
+
+fn each_operation_has_its_own_end() {
+    let stop = operation_over(MajorOpKind::StopAgent, AgentStatus::Stopped);
+    let delete = operation_over(MajorOpKind::DeleteAgent, AgentStatus::Deleted);
+    let early = operation_over(MajorOpKind::DeleteAgent, AgentStatus::Stopped);
+    let running = operation_over(MajorOpKind::StopAgent, AgentStatus::Stopping);
+    let restart = operation_over(MajorOpKind::RestartAgent, AgentStatus::Stopped);
+    assert(stop && delete && !early && !running && !restart); // checks operation_over_rule with control_transaction_client::each_operation_has_its_own_end in control_transaction::only_a_stop_or_delete_under_way_holds_an_operation
+}
+
+fn a_held_operation_names_its_first_receipt(id: &str, other: &str)
+    requires id@ != other@,
+{
+    let control = ScheduledControl { kind: ControlKind::Stop, operation: id, target_revision: 4 };
+    let last = ScheduledControl { kind: ControlKind::Stop, operation: id, target_revision: u64::MAX };
+    let stopping = AgentState { status: AgentStatus::Stopping, revision: 5 };
+    let earlier = AgentState { status: AgentStatus::Stopping, revision: 4 };
+    let stop = MajorOpKind::StopAgent;
+    let held = held_receipt(stop, &control, Some((id, stop)), (stopping, stopping));
+    let missing = held_receipt(stop, &control, None, (stopping, stopping));
+    let foreign = held_receipt(stop, &control, Some((other, stop)), (stopping, stopping));
+    let kind = held_receipt(stop, &control, Some((id, MajorOpKind::DeleteAgent)), (stopping, stopping));
+    let old = held_receipt(stop, &control, Some((id, stop)), (earlier, stopping));
+    let end = held_receipt(stop, &last, Some((id, stop)), (stopping, stopping));
+    assert(held == Some(5u64) && missing is None && foreign is None && kind is None && old is None && end is None); // checks held_receipt_rule with control_transaction_client::a_held_operation_names_its_first_receipt in control_transaction::a_scheduled_stop_needs_its_operation_and_receipt
+}
+
+fn a_held_operation_is_kept_until_it_is_over() {
+    let stop = MajorOpKind::StopAgent;
+    let delete = MajorOpKind::DeleteAgent;
+    let running = held_outcome(stop, AgentStatus::Stopping, || -> (r: bool) ensures !r { false }, || -> (r: bool) ensures r { true });
+    let changed = held_outcome(stop, AgentStatus::Stopping, || -> (r: bool) ensures r { true }, || -> (r: bool) ensures !r { false });
+    let over = held_outcome(stop, AgentStatus::Stopped, || -> (r: bool) ensures !r { false }, || -> (r: bool) ensures !r { false });
+    let settled = held_outcome(delete, AgentStatus::Deleted, || -> (r: bool) ensures r { true }, || -> (r: bool) ensures !r { false });
+    let unsettled = held_outcome(delete, AgentStatus::Deleted, || -> (r: bool) ensures !r { false }, || -> (r: bool) ensures r { true });
+    assert(running && !changed && over && settled && !unsettled); // checks held_outcome_rule with control_transaction_client::a_held_operation_is_kept_until_it_is_over in control_transaction::a_deleted_agent_needs_its_settled_delete
+}
+
+fn any_other_control_follows_its_workflow() {
+    let same = workflow_outcome(5, 5, || -> (r: bool) ensures r { true }, || -> (r: bool) ensures !r { false });
+    let further = workflow_outcome(6, 5, || -> (r: bool) ensures !r { false }, || -> (r: bool) ensures r { true });
+    let left = workflow_outcome(6, 5, || -> (r: bool) ensures !r { false }, || -> (r: bool) ensures !r { false });
+    let earlier = workflow_outcome(4, 5, || -> (r: bool) ensures r { true }, || -> (r: bool) ensures r { true });
+    assert(same && further && !left && !earlier); // checks workflow_outcome_rule with control_transaction_client::any_other_control_follows_its_workflow in control_transaction::every_other_control_needs_its_workflow
+}
+
+fn another_agent_never_answers_for_this_one(id: &str, other: &str)
+    requires id@ != other@,
+{
+    let subject = ControlSubject { agent: id, worktree: id, workspace: id, sandbox: id, owner: id };
+    let (one, two) = (1u8, 2u8);
+    let agent = Incarnation { subject, creation_key: id, creation_fingerprint: id, created_at: id, profile: &one, origin: &one };
+    let same = same_incarnation(agent, agent, |l: &u8, r: &u8| -> (b: bool) ensures b == (*l == *r) { *l == *r }, |l: &u8, r: &u8| -> (b: bool) ensures b == (*l == *r) { *l == *r });
+    let foreign = Incarnation { subject: ControlSubject { agent: other, ..subject }, ..agent };
+    let foreign = same_incarnation(foreign, agent, |l: &u8, r: &u8| -> (b: bool) ensures b == (*l == *r) { *l == *r }, |l: &u8, r: &u8| -> (b: bool) ensures b == (*l == *r) { *l == *r });
+    let created = Incarnation { created_at: other, ..agent };
+    let created = same_incarnation(created, agent, |l: &u8, r: &u8| -> (b: bool) ensures b == (*l == *r) { *l == *r }, |l: &u8, r: &u8| -> (b: bool) ensures b == (*l == *r) { *l == *r });
+    let origin = Incarnation { origin: &two, ..agent };
+    let origin = same_incarnation(origin, agent, |l: &u8, r: &u8| -> (b: bool) ensures b == (*l == *r) { *l == *r }, |l: &u8, r: &u8| -> (b: bool) ensures b == (*l == *r) { *l == *r });
+    assert(same && !foreign && !created && !origin); // checks incarnation_rule with control_transaction_client::another_agent_never_answers_for_this_one in control_transaction::another_agent_never_answers_for_this_one
+}
+
+fn a_renewed_lease_is_the_only_accepted_change(held: &ActiveOpLease, renewed: &ActiveOpLease, other: &ActiveOpLease)
+    requires lease_renews_rule(held, renewed, true), lease_renews_rule(held, other, false), lease_renews_rule(other, renewed, false),
+{
+    let kept = renewed_agent(Some(renewed), held, None, || -> (r: bool) ensures r { true });
+    let both = renewed_agent(Some(renewed), held, Some(held), || -> (r: bool) ensures r { true });
+    let changed = renewed_agent(Some(renewed), held, Some(held), || -> (r: bool) ensures !r { false });
+    let foreign = renewed_agent(Some(other), held, None, || -> (r: bool) ensures r { true });
+    let unexpected = renewed_agent(Some(renewed), held, Some(other), || -> (r: bool) ensures r { true });
+    let settled = renewed_agent(None, held, None, || -> (r: bool) ensures r { true });
+    assert(kept && both && !changed && !foreign && !unexpected && !settled); // checks renewed_agent_rule with control_transaction_client::a_renewed_lease_is_the_only_accepted_change in control_transaction::a_renewed_lease_is_the_only_accepted_change
+}
+
+fn a_missing_origin_is_asked_for_as_missing() {
+    let stored = origin_guard(Some(9u64));
+    let missing = origin_guard::<u64>(None);
+    assert(stored == OriginGuard::Equal(9u64) && missing == OriginGuard::<u64>::Absent); // checks origin_guard_rule with control_transaction_client::a_missing_origin_is_asked_for_as_missing in control_transaction::a_write_names_every_field_of_its_lease
+}
+
+fn the_next_fence_fits_its_column() {
+    let first = next_control_fence(8);
+    let last = next_control_fence(9_223_372_036_854_775_806);
+    let full = next_control_fence(9_223_372_036_854_775_807);
+    let above = next_control_fence(u64::MAX);
+    assert(first == Some(9u64) && last == Some(9_223_372_036_854_775_807u64) && full is None && above is None); // checks control_fence_rule with control_transaction_client::the_next_fence_fits_its_column in control_transaction::the_next_fence_fits_its_column
+}
+
+fn a_retry_ends_the_same_proved_log(one: &u8, two: &u8)
+    requires *one != *two,
+{
+    let same = proved_tail_kept(Some(Some(one)), Some(one), |l: &u8, r: &u8| -> (b: bool) ensures b == (*l == *r) { *l == *r });
+    let other = proved_tail_kept(Some(Some(one)), Some(two), |l: &u8, r: &u8| -> (b: bool) ensures b == (*l == *r) { *l == *r });
+    let empty = proved_tail_kept(Some(None), None, |l: &u8, r: &u8| -> (b: bool) ensures b == (*l == *r) { *l == *r });
+    let grown = proved_tail_kept(Some(Some(one)), None, |l: &u8, r: &u8| -> (b: bool) ensures b == (*l == *r) { *l == *r });
+    let lost = proved_tail_kept(Some(None), Some(one), |l: &u8, r: &u8| -> (b: bool) ensures b == (*l == *r) { *l == *r });
+    let unproved = proved_tail_kept(None, None, |l: &u8, r: &u8| -> (b: bool) ensures b == (*l == *r) { *l == *r });
+    assert(same && !other && empty && !grown && !lost && !unproved); // checks proved_tail_rule with control_transaction_client::a_retry_ends_the_same_proved_log in control_transaction::a_retry_ends_the_same_proved_log
+}
+
+}

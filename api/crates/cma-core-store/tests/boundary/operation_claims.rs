@@ -435,7 +435,7 @@ fn clock_offset_and_outcome_expiry_keep_their_direction_and_rows() {
 
 #[tokio::test]
 async fn the_store_port_forwards_one_reservation_and_its_completion() {
-    use super::mongo_peer::{batch, Peer};
+    use super::scripted_peer::{batch, Peer};
 
     let claim = OperationClaim::new(
         SubjectId("owner".into()),

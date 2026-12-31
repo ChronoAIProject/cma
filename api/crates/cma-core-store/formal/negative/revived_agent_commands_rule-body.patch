@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/revive_command_settlement_rules.rs
++++ b/src/sandbox_transactions/revive_command_settlement_rules.rs
+@@ -22,5 +22,5 @@
+         AgentStatus::Ready => RevivedAgentCommands::Runnable,
+         AgentStatus::Failed => RevivedAgentCommands::Unavailable,
+-        _ => RevivedAgentCommands::Refused,
++        _ => RevivedAgentCommands::Runnable,
+     }
+ }

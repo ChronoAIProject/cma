@@ -1,8 +1,11 @@
 //! The existing Agent log handles and settings that one application store lends to a call.
 use super::{read_observation::ReadPort, SegmentCollections};
-use crate::agent_log_storage::{
-    scan_telemetry::{cooperative_budget::Policy, Counters},
-    INTEGRITY_HASH_BYTES,
+use crate::{
+    agent_log_storage::{
+        scan_telemetry::{cooperative_budget::Policy, Counters},
+        INTEGRITY_HASH_BYTES,
+    },
+    CoreStore,
 };
 use layer2_core::ids::AgentId;
 use mongodb::{bson::Document, Client, Collection, Database};
@@ -56,4 +59,9 @@ pub fn log_database<A, P>(store: AgentLogs<'_, A, P>) -> Database {
 // formal: no decision — Open the database of the original Agent handle on the same client.
 pub fn agent_database<A, P>(store: AgentLogs<'_, A, P>) -> Database {
     store.client.database(&store.agents.namespace().db)
+}
+
+// formal: no decision — Open the core store in the database of the original Agent handle.
+pub(crate) fn core_store<A, P>(store: AgentLogs<'_, A, P>) -> CoreStore {
+    CoreStore::new(agent_database(store))
 }

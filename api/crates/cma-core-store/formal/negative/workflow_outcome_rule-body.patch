@@ -1,0 +1,7 @@
+--- a/src/agent_control_transaction/rules.rs
++++ b/src/agent_control_transaction/rules.rs
+@@ -122,3 +122,3 @@
+ ) -> bool {
+-    current >= scheduled && (unchanged() || continues())
++    current > scheduled && (unchanged() || continues())
+ }

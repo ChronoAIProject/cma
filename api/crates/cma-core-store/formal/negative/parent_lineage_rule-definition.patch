@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/rules_spec.rs
++++ b/src/agent_control_lineage/rules_spec.rs
+@@ -95,3 +95,3 @@
+         &&& lineage_text_rule(tree.agent, agent.agent, true)
+-        &&& (parents.workspace.0@, parents.workspace.1@, parents.workspace.2@) == (agent.workspace@, agent.sandbox@, agent.owner@)
++        &&& (parents.workspace.0@, parents.workspace.2@) == (agent.workspace@, agent.owner@)
+         &&& (parents.sandbox.0@, parents.sandbox.1@) == (agent.sandbox@, agent.owner@)

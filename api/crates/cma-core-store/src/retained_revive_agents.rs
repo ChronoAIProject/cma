@@ -27,7 +27,7 @@ use rules::{
 };
 pub use settlement::{ready_settlement, RetainedAgentPublication};
 
-const CAPACITY: u32 = {
+pub(crate) const CAPACITY: u32 = {
     assert!(MAX_SANDBOX_LIFECYCLE_AGENTS <= u32::MAX as usize);
     MAX_SANDBOX_LIFECYCLE_AGENTS as u32
 };

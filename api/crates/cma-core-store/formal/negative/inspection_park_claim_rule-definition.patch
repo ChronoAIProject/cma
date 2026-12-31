@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -304,3 +304,3 @@
+     exists |continued: bool|
+-        #[trigger] inspection_park_claimed_rule(marker, binding, equal, incumbent, successor, continued)
++        (continued || #[trigger] inspection_park_claimed_rule(marker, binding, equal, incumbent, successor, continued))
+         && inspection_park_claim(marker, continued, incumbent, successor, result)

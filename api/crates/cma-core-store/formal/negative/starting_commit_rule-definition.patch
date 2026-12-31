@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_parents/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_parents/rules_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn starting_commit_rule(workspace_owner: &str, sandbox_owner: &str, resolved: bool, owned: bool) -> bool {
+-    owned <==> workspace_owner@ == sandbox_owner@ && resolved
++    owned ==> workspace_owner@ == sandbox_owner@
+ }

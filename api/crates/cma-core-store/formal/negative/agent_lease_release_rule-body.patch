@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/displaced_lease/rules.rs
++++ b/src/agent_worker_store/displaced_lease/rules.rs
+@@ -33,3 +33,3 @@
+         LeaseRelease::Unowned
+-    } else if fence > i64::MAX as u64 {
++    } else if fence >= i64::MAX as u64 {
+         LeaseRelease::Unreadable

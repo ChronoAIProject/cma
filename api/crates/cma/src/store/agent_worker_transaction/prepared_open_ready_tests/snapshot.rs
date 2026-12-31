@@ -336,6 +336,29 @@ async fn prepared_open_ready_ineligible_snapshot_leaves_all_publication_records_
     client.database(&name).drop().await.unwrap();
 }
 
+/// Hold the observed parents and the preparation at this revision.
+async fn fence_open(
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    observed: &PreparedAgentOpenContext,
+    revision: u64,
+    session: &mut mongodb::ClientSession,
+) -> Result<(), ApplyError> {
+    let prepared = (crate::store::native_prepared::COLLECTION, revision);
+    let read_sandbox = crate::store::sandboxes::read_sandbox;
+    let written = (agent, &observed.worktree);
+    fence_prepared_open(
+        store.core(),
+        written,
+        observed,
+        prepared,
+        read_sandbox,
+        session,
+    )
+    .await
+    .map_err(ApplyError::from)
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at disposable replica set"]
 async fn prepared_open_ready_preparation_write_conflicts_with_the_consumed_snapshot() {
@@ -356,8 +379,7 @@ async fn prepared_open_ready_preparation_write_conflicts_with_the_consumed_snaps
         .await
         .unwrap();
     assert!(matches!(
-        prepared_open_ready::fence(&store, &agent, &observed.worktree, &observed,
-            revision, &mut session).await,
+        fence_open(&store, &agent, &observed, revision, &mut session).await,
         Err(ApplyError::Driver(error)) if is_transient(&error)
     ));
     session.abort_transaction().await.unwrap();
@@ -399,8 +421,7 @@ async fn prepared_open_ready_refuses_a_worktree_schema_changed_after_snapshot() 
         1
     );
     assert!(matches!(
-        prepared_open_ready::fence(&store, &agent, &observed.worktree, &observed,
-            revision, &mut session).await,
+        fence_open(&store, &agent, &observed, revision, &mut session).await,
         Err(ApplyError::Driver(error)) if is_transient(&error)
     ));
     session.abort_transaction().await.unwrap();

@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules.rs
++++ b/src/agent_inspection_park/rules.rs
+@@ -192,3 +192,3 @@
+         ParkFilter::Unfiltered
+-    } else if matching {
++    } else if !matching {
+         ParkFilter::Parked

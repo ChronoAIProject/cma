@@ -1,0 +1,7 @@
+--- a/src/agent_restart_dispatch/rules.rs
++++ b/src/agent_restart_dispatch/rules.rs
+@@ -165,3 +165,3 @@
+         && effect.write_fence >= lease.origin
+-        && effect.write_fence <= lease.fence
++        && effect.origin.fence <= lease.fence
+         && effect.origin.fence == lease.origin

@@ -1,0 +1,7 @@
+--- a/src/agent_stop_evidence/rules.rs
++++ b/src/agent_stop_evidence/rules.rs
+@@ -264,3 +264,3 @@
+     match stored {
+-        Some(value) => acknowledged(value),
++        Some(_) => rolled_back(),
+         None => rolled_back(),

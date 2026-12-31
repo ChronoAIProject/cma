@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -180,4 +180,2 @@
+             &&& (result is ConsumeRetry <==> held && !prior.flags.inspection_confirmed && prior.flags.retry)
+-            &&& (result is ConsumeProbe
+-                <==> held && !prior.flags.inspection_confirmed && !prior.flags.retry && prior.flags.probe_pending)
+         },

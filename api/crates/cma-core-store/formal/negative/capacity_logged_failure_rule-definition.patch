@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules_spec.rs
++++ b/src/agent_worker_capacity/rules_spec.rs
+@@ -129,3 +129,3 @@
+                     && capacity_preparation_stage_rule(p, stage, true) => Some(failure),
+-            CapacityLog::CapacityExhausted { failure } if operation == Some(MajorOpKind::Turn) => Some(failure),
++            CapacityLog::CapacityExhausted { failure } if operation is Some => Some(failure),
+             _ => None,

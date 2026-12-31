@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/reopen_refusal_rules.rs
++++ b/src/lifecycle_transaction/reopen_refusal_rules.rs
+@@ -72,5 +72,5 @@
+     };
+     match (version(managed, captured), target) {
+-        (Some(active), Some(target)) if active == target => RefusalLane::Hold(captured, managed),
++        (Some(_), Some(_)) => RefusalLane::Hold(captured, managed),
+         _ => RefusalLane::Stale,
+     }

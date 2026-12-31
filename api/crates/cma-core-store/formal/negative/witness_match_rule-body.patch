@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules.rs
+@@ -215,3 +215,3 @@
+     };
+-    if slot_fingerprint_matches(digests.0, digest) && same_lease {
++    if slot_fingerprint_matches(digests.0, digest) {
+         SourceMatch::Matches

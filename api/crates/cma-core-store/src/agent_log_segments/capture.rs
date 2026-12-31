@@ -166,7 +166,7 @@ pub async fn capture<A: Sync, P: ReadPort>(
     .await
 }
 
-// formal: no decision — Forward the Agent collection namespace and the caller session.
+// formal: core — Forward the Agent collection namespace and the caller session. | agent_log_segments::snapshot::rules::snapshot_cursor
 async fn read_snapshot<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     current: &Agent,
@@ -284,14 +284,7 @@ fn pending() -> TransactionLogError {
     .into()
 }
 
-pub struct PrefetchedSegmentedCapture {
-    pub head: Option<Document>,
-    pub projection: Option<Document>,
-    pub corrupt_audit: Option<Document>,
-    pub segments_empty: bool,
-    pub creation_entry: Option<Option<Document>>,
-    pub active_proof: Option<Option<Document>>,
-}
+pub use crate::sandbox_storage::retirement_prefetch::PrefetchedSegmentedCapture;
 
 /// Capture an already-loaded segmented Agent row in the exclusive transaction
 /// scope without repeating its `agents.find_one` read, reusing any prefetched
@@ -340,7 +333,7 @@ pub async fn capture_transaction_segmented_row<A: Sync, P: ReadPort>(
 }
 
 /// Only the exclusive scope can establish transaction identity.
-// formal: no decision — Capture without a named scan purpose.
+// formal: core — Capture without a named scan purpose. | agent_log_storage::legacy_proof::rules::agent_unchanged
 pub async fn capture_transaction<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     current: &Agent,
@@ -349,7 +342,7 @@ pub async fn capture_transaction<A: Sync, P: ReadPort>(
     capture_transaction_for(store, current, scope, ScanCaller::Other).await
 }
 
-// formal: no decision — Read the Agent row in the exclusive transaction and report an absent row as corrupt.
+// formal: core — Read the Agent row in the exclusive transaction. | MongoDB driver | Report an absent row as corrupt and capture only the unchanged Agent of the row. | agent_log_storage::legacy_proof::rules::agent_unchanged
 pub async fn capture_transaction_for<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     current: &Agent,
@@ -496,21 +489,19 @@ pub async fn preview_points<A: Sync, P: ReadPort>(
 struct LegacyPoint<'a, A, P>(AgentLogs<'a, A, P>);
 
 impl<A: Sync, P: ReadPort> LegacyPointContext for LegacyPoint<'_, A, P> {
-    // formal: no decision — Use the original legacy integrity reader and session.
-    fn prove_legacy<'a>(
+    // formal: core — Use the original legacy integrity reader and session. | agent_log_storage::legacy_proof::rules::disclosure
+    async fn prove_legacy<'a>(
         &'a self,
         agent: &'a Agent,
         row: &'a Document,
         session: &'a mut ClientSession,
         snapshot: bool,
-    ) -> BoxFuture<'a, Result<bool, SandboxStoreError>> {
-        Box::pin(legacy_proof_for_context(
-            self.0, agent, row, session, snapshot,
-        ))
+    ) -> Result<bool, SandboxStoreError> {
+        legacy_proof_for_context(self.0, agent, row, session, snapshot).await
     }
 }
 
-// formal: no decision — Read the points without a preview budget.
+// formal: core — Read the points without a preview budget. | agent_log_segments::active_proof::readback::compare_heads
 async fn read_captured_points<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     captured: &CapturedLog<TransactionIdentity>,
@@ -521,7 +512,7 @@ async fn read_captured_points<A: Sync, P: ReadPort>(
     read_captured_points_budgeted(store, captured, sequences, session, snapshot, None).await
 }
 
-// formal: no decision — Supply the captured context and the original handles to the point reader.
+// formal: core — Supply the captured context and the original handles to the point reader. | agent_log_segments::active_proof::readback::compare_heads
 async fn read_captured_points_budgeted<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     captured: &CapturedLog<TransactionIdentity>,

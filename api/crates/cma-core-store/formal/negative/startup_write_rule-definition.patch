@@ -1,0 +1,13 @@
+--- a/src/agent_log_segments/startup_failure/projection/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/projection/rules_spec.rs
+@@ -17,9 +17,3 @@
+ pub open spec fn startup_write_rule(segmented: bool, rows: usize, write: StartingWrite) -> bool {
+-    write == if segmented {
+-        StartingWrite::Segments
+-    } else if rows == 0 {
+-        StartingWrite::Revision
+-    } else {
+-        StartingWrite::Rows
+-    }
++    segmented <==> write is Segments
+ }

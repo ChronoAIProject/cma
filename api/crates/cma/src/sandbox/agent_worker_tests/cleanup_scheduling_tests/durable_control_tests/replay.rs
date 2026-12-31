@@ -60,7 +60,7 @@ impl Fixture {
         let reads = AgentReadService::new(store.clone(), Arc::new(Resources));
         let operations = AgentOperationService::new(store.clone(), registry);
         let ledger = Arc::new(
-            MongoOperationStore::open_for_test(&client, &self.name)
+            crate::store::open_operation_ledger(&client, &self.name)
                 .await
                 .unwrap(),
         );
@@ -255,7 +255,7 @@ async fn exact_key_replay_survives_restart_but_different_subject_target_or_body_
 async fn pending_and_expired_http_claims_never_reexecute_after_restart() {
     for deleting in [false, true] {
         let f = Fixture::new(deleting).await;
-        let ledger = MongoOperationStore::open_for_test(&f.admin, &f.name)
+        let ledger = crate::store::open_operation_ledger(&f.admin, &f.name)
             .await
             .unwrap();
         let key = uuid::Uuid::new_v4().to_string();

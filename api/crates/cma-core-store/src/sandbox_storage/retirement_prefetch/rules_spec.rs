@@ -36,4 +36,55 @@ verus! {
             Err(missing) => agents is None && missing == MissingEvidence::Agents,
         }
     }
+
+    pub open spec fn prefetch_scope_rule(
+        agents: usize, commands: usize, segmented: bool, active_proofs: bool, scope: PrefetchScope,
+    ) -> bool {
+        &&& scope.log_tails == (agents < 64)
+        &&& scope.commands == (agents < 64 && commands < 128)
+        &&& scope.segmented == (agents < 64 && segmented)
+        &&& scope.active_proofs == (agents < 64 && segmented && active_proofs)
+    }
+
+    pub open spec fn single_prefetch_row_rule<R>(
+        first: Option<R>, second: bool, result: Result<Option<R>, SecondSandbox>,
+    ) -> bool {
+        match result {
+            Ok(row) => !second && row == first,
+            Err(_) => second && first is Some,
+        }
+    }
+
+    pub open spec fn requested_lookups_rule<C>(
+        claim: Option<C>, segmented: bool, active_proofs: bool, requested: RequestedLookups<C>,
+    ) -> bool {
+        &&& requested.claim_and_account == claim
+        &&& requested.segmented == segmented
+        &&& requested.active_proofs == (segmented && active_proofs)
+    }
+
+    pub open spec fn claim_evidence_rule<R, D>(
+        read: Option<(Option<R>, Vec<D>)>, evidence: ClaimEvidence<R>,
+    ) -> bool {
+        match read {
+            Some((claim, deletions)) => evidence.operation_claim == claim
+                && evidence.account_erasing == (deletions@.len() > 0),
+            None => evidence.operation_claim is None && !evidence.account_erasing,
+        }
+    }
+
+    pub open spec fn migrated_debt_matches_rule(
+        debt: MigratedDebt<'_>, keys: [&str; 3], fence: i64, matches: bool,
+    ) -> bool {
+        matches == (debt.fence == Some(fence) && !debt.names_operation
+            && !(debt.names_resource_id || debt.names_resource_kind)
+            && debt.id is Some && (debt.id->0@ == keys@[0]@ || debt.id->0@ == keys@[1]@
+                || debt.id->0@ == keys@[2]@))
+    }
+
+    pub open spec fn prefetched_audit_applies_rule(
+        stored: Option<&str>, incarnation: &str, applies: bool,
+    ) -> bool {
+        applies == (stored is Some && stored->0@ == incarnation@)
+    }
 }

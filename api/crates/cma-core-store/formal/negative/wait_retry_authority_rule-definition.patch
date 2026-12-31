@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/work_claim/rules_spec.rs
++++ b/src/agent_worker_store/work_claim/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn wait_retry_authority_rule(current: bool, member: &str, holder: &str, held: bool) -> bool {
+-    held <==> current && member@ == holder@
++    held ==> current && member@ == holder@
+ }

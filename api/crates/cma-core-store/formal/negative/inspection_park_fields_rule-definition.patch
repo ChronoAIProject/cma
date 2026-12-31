@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -154,3 +154,3 @@
+ ) -> bool {
+-    if same { forall |i: int| 0 <= i < fields.len() ==> equal.ensures((stored, current, #[trigger] fields[i]), true) }
++    if same { forall |i: int| 0 <= i < fields.len() - 1 ==> equal.ensures((stored, current, #[trigger] fields[i]), true) }
+     else { exists |i: int| 0 <= i < fields.len() && equal.ensures((stored, current, #[trigger] fields[i]), false) }

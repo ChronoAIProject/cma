@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules.rs
++++ b/src/agent_inspection_park/rules.rs
+@@ -423,3 +423,3 @@
+     while index < fields.len() {
+-        if !equal(stored, current, fields[index]) {
++        if !equal(stored, stored, fields[index]) {
+             return false;

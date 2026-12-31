@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/settlement/rules.rs
++++ b/src/agent_inspection_park/settlement/rules.rs
+@@ -52,3 +52,3 @@
+         Applied::Transient => AppliedStep::Repeat,
+-        Applied::Refused => AppliedStep::Fail,
++        Applied::Refused => AppliedStep::Repeat,
+     }

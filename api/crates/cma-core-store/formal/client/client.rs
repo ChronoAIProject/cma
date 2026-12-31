@@ -7,12 +7,16 @@ mod checkpoint_capture_client;
 mod initial_worktree_claim_client;
 mod child_writer_claim_diagnostics_client;
 mod settled_rollback_finality_client;
+mod active_certificate_rules_client;
 mod agent_access_query_client;
 mod agent_access_requests_client;
 mod agent_access_validation_client;
-mod active_certificate_rules_client;
 mod agent_log_point_rules_client;
+mod agent_restart_receipt_client;
+mod agent_worker_capacity_client;
+mod connection_recovery_activity_client;
 mod agent_log_adoption_pressure_client;
+mod agent_log_append_client;
 mod agent_log_codec_key_client;
 mod agent_log_codec_turn_client;
 mod agent_log_codec_historical_client;
@@ -31,17 +35,18 @@ mod agent_log_segment_range_client;
 mod agent_log_segment_scan_client;
 mod agent_log_segment_routing_client;
 mod agent_log_capture_budget_client;
+mod agent_log_capture_legacy_client;
 mod agent_log_capture_points_client;
 mod agent_log_capture_tail_client;
-mod agent_log_capture_legacy_client;
-mod agent_log_transcript_header_client;
-mod agent_log_transcript_points_client;
-mod agent_log_transcript_messages_client;
 mod agent_log_legacy_preview_client;
 mod agent_log_legacy_suffix_client;
 mod agent_log_publication_record_client;
 mod agent_log_reader_rules_client;
 mod command_control_resources_client;
+mod agent_log_transcript_header_client;
+mod agent_log_transcript_messages_client;
+mod agent_log_transcript_points_client;
+mod checkpoint_receipt_client;
 mod command_review_bounds_client;
 mod conversation_capacity_prefix_client;
 mod conversation_checkpoint_storage_client;
@@ -52,31 +57,34 @@ mod conversation_reopen_fence_client;
 mod conversation_terminal_text_client;
 mod create_rollback_client;
 mod creation_evidence_client;
+mod executing_home_recovery_client;
+mod guarded_schema_client;
 mod creation_expiry_client;
 mod creation_settlement_client;
 mod creation_startup_client;
 mod retirement_log_tail_client;
 mod legacy_reuse_lifecycle_client;
 mod legacy_sandbox_client;
+mod lifecycle_cleanup_client;
+mod lifecycle_publication_client;
 mod outbox_debt_state_client;
+mod pool_claim_parent_client;
 mod reconcile_head_lookup_client;
 mod reconciliation_filter_client;
 mod reconciliation_park_client;
 mod reconciliation_reason_client;
-mod executing_home_recovery_client;
-mod pool_claim_parent_client;
 mod sandbox_colors_client;
 mod sandbox_events_client;
 mod sandbox_transaction_validation_client;
 mod segment_indexed_capture_client;
 mod segment_indexed_turn_client;
-mod segment_source_points_client;
 mod segment_output_page_client;
 mod segment_response_advance_client;
 mod segment_response_boundary_client;
 mod segment_response_client;
 mod segment_response_suffix_client;
 mod segment_response_window_client;
+mod segment_source_points_client;
 mod agent_titles_client;
 mod title_mutation_client;
 mod workspace_worker_store_client;
@@ -689,16 +697,33 @@ mod scoped_evidence_client;
 mod scoped_workspace_page_client;
 
 mod workspace_lease_choice_client;
+mod workspace_control_client;
+mod control_attempt_client;
+mod control_lineage_client;
+mod control_lineage_fence_client;
+mod agent_admission_client;
+mod admission_records_client;
+mod admission_commit_client;
+mod admission_errors_client;
+mod cancel_output_revisions_client;
+mod control_retry_client;
+mod control_transaction_client;
+mod control_publication_client;
+mod runtime_attachment_client;
+mod restart_dispatch_client;
+mod restart_predecessor_client;
+mod restart_work_client;
+mod stop_evidence_client;
 
 mod rollout_gate_client;
 
+mod writer_batch_client;
 mod writer_capacity_client;
-mod writer_rollover_client;
 mod writer_encoding_client;
 mod writer_head_client;
 mod writer_preflight_client;
+mod writer_rollover_client;
 mod writer_seal_client;
-mod writer_batch_client;
 
 mod control_publication_error_client;
 mod stop_settlement_client;
@@ -711,6 +736,13 @@ mod inactivity_certification_client;
 mod inactivity_activity_client;
 mod inactivity_precheck_client;
 mod maintenance_reconciliation_client;
+mod recovery_accepted_authority_client;
+mod recovery_authority_client;
+mod recovery_preparation_client;
+mod recovery_restart_client;
+mod recovery_settlement_client;
+mod recovery_source_client;
+mod recovery_transactions_client;
 mod reopen_history_client;
 mod reopen_receipt_client;
 mod retirement_child_fence_client;
@@ -736,9 +768,20 @@ mod settlement_readback_client;
 
 mod restart_ready_custody_client;
 
-mod writer_evidence_key_client;
-mod source_keys_client;
 mod agent_snapshot_client;
+mod source_keys_client;
+mod writer_evidence_key_client;
+mod agent_purged_message_client;
+mod agent_startup_attempt_client;
+mod agent_startup_claim_client;
+mod agent_startup_failure_class_client;
+mod agent_startup_lineage_client;
+mod agent_startup_notice_client;
+mod agent_startup_parent_client;
+mod agent_startup_projection_client;
+mod agent_startup_refusal_client;
+mod agent_startup_reservation_client;
+mod agent_startup_sign_in_client;
 
 mod startup_open_rules_client;
 
@@ -755,6 +798,9 @@ mod reconciliation_park_write_client;
 mod channel_storage_retention_client;
 
 mod create_allocation_dispatch_client;
+mod cold_receiver_client;
+mod home_dispatch_client;
+mod rollback_home_client;
 
 mod active_certificate_successor_client;
 
@@ -806,6 +852,7 @@ mod receipt_binding_client;
 mod capacity_source_receipt_client;
 
 mod receipt_read_client;
+mod recovery_worker_client;
 
 mod carrier_replace_client;
 
@@ -844,6 +891,8 @@ mod capacity_checkpoint_source_client;
 mod capacity_agent_fence_client;
 
 mod receiver_incarnation_readback_client;
+
+mod receiver_incarnation_client;
 
 mod agent_log_audit_command_client;
 
@@ -915,45 +964,124 @@ mod active_receiver_client;
 mod image_update_ingress_client;
 
 mod image_update_permit_client;
-
 mod sandbox_collections_client;
-
 mod pending_interrupt_pickup_client;
-
 mod launch_repair_receipt_client;
-
 mod message_feedback_client;
-
 mod image_update_admission_client;
-
 mod delete_offline_path_client;
-
 mod delete_checkout_identity_client;
-
 mod checkpoint_tombstone_client;
-
 mod home_backup_codec_client;
-
 mod home_backup_retirement_client;
-
 mod home_backup_retention_client;
-
+mod segment_collection_lookup_client;
+mod agent_admission_parent_client;
+mod agent_admission_placement_client;
+mod agent_admission_replay_source_client;
+mod agent_observation_refresh_round_client;
+mod agent_observation_lease_client;
+mod creation_admission_client;
+mod skill_claim_client;
+mod recovery_observations_client;
+mod recovery_presence_client;
+mod recovery_discovery_client;
+mod agent_inspection_park_client;
+mod retry_audit_client;
+mod publication_history_client;
+mod retry_history_client;
+mod title_history_client;
+mod retry_audit_telemetry_client;
+mod publication_log_client;
+mod publication_receipt_client;
+mod failure_pacing_client;
+mod work_discovery_client;
+mod hold_query_client;
+mod ownership_hold_client;
+mod retained_retry_client;
+mod publication_contention_client;
+mod delete_retained_startup_client;
+mod delete_finality_shape_client;
+mod connection_observations_client;
+mod lifecycle_claims_client;
+mod lifecycle_writes_client;
+mod observation_acquisition_client;
+mod observation_custody_client;
+mod observation_reads_client;
+mod agent_displaced_lease_client;
+mod agent_due_work_client;
+mod owner_stop_client;
+mod restart_rollback_client;
+mod publication_parents_client;
+mod publication_step_client;
+mod publication_write_client;
+mod retired_sandbox_client;
+mod startup_claim_client;
+mod work_claim_client;
+mod startup_custody_client;
+mod startup_parents_client;
+mod startup_readback_client;
+mod startup_ready_client;
+mod startup_source_client;
+mod adoption_witness_client;
+mod task_activity_client;
+mod task_status_client;
+mod skill_result_client;
+mod sign_in_client;
+mod pending_adoption_client;
+mod adoption_retirement_client;
+mod adoption_selection_client;
+mod adoption_staging_client;
+mod inspection_settlement_client;
+mod control_receipt_client;
 mod retained_provider_readback_client;
-
 mod retained_revive_agents_client;
-
 mod retirement_prefetch_client;
-
 mod folded_claim_client;
 
-mod writer_evidence_acceptance_client;
+mod transaction_terminal_client;
 
+mod transaction_publication_client;
+
+mod pause_publication_client;
+mod pause_suspend_source_client;
+
+mod retained_revive_dispatch_client;
+mod retained_revive_readback_client;
+mod retained_settlement_client;
+mod retained_transition_permit_client;
+
+mod command_successor_client;
+mod lifecycle_readback_client;
+mod lost_revive_client;
+mod operator_retirement_client;
+mod reopen_refusal_client;
+mod revive_command_settlement_client;
+
+mod image_update_followup_client;
+mod operation_claim_client;
+mod operation_completion_client;
+mod operation_phase_client;
+mod phase_write_client;
+
+mod launch_repair_provider_client;
+mod launch_repair_readback_client;
+mod image_update_batch_client;
+mod image_update_permits_client;
+mod image_update_recovery_client;
+mod lifecycle_agent_list_client;
+mod recovery_pause_client;
+mod create_progress_client;
+mod cold_allocation_client;
+mod image_update_request_client;
+mod writer_evidence_acceptance_client;
 mod writer_evidence_output_row_client;
 mod retirement_parent_custody_client;
 mod admission_replay_client;
 mod admission_names_client;
 mod control_records_client;
 mod failed_admission_client;
+mod control_authority_client;
 mod control_preparation_client;
 mod runtime_route_client;
 mod agent_operation_client;
@@ -969,11 +1097,7 @@ mod retirement_credential_marker_client;
 mod runtime_selection_client;
 mod runtime_cutover_client;
 
-mod transaction_terminal_client;
-
-mod transaction_publication_client;
 mod transaction_scope_client;
-mod segment_collection_lookup_client;
 mod writer_bootstrap_client;
 mod writer_commit_client;
 mod writer_fields_client;
@@ -1012,6 +1136,18 @@ mod log_checkpoint_client;
 mod compared_client;
 mod ledger_collection_progress_client;
 mod agent_worktree_recovery_client;
-mod lifecycle_agent_list_client;
-
 mod command_ledger_client;
+mod appended_event_client;
+mod keyed_attempt_end_client;
+mod agent_log_store_client;
+mod first_command_client;
+mod reuse_publication_client;
+mod reuse_history_client;
+mod agent_reuse_client;
+mod agent_creation_client;
+mod agent_roster_client;
+mod trigger_first_messages_client;
+mod first_message_replay_client;
+mod first_message_execution_client;
+mod first_message_attachment_client;
+mod first_message_projection_client;

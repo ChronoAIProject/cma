@@ -1,0 +1,7 @@
+--- a/src/cancel_output_revisions/rules.rs
++++ b/src/cancel_output_revisions/rules.rs
+@@ -706,3 +706,3 @@
+ ) -> bool {
+-    equal(agent.rebuilt, agent.published)
++    equal(agent.published, agent.published)
+ }

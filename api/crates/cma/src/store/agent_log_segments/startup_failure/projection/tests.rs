@@ -1,9 +1,15 @@
 use super::super::tests::{synthetic_purge_claim_and_context, synthetic_purge_proof};
-use super::super::{Rollback, RollbackCause};
-use super::*;
+use super::super::{FailedStartup, RollbackCause, StartupCustody};
+use super::{FailedProjection, WITNESS};
 use crate::store::agent_access_tools::fixtures::NOW;
-use crate::store::startup_open::{StartupRollbackProof, StartupWorktreeRefusal};
-use layer2_core::sandbox::{FirstMessageDelivery, FirstMessageRecord};
+use crate::store::agent_failure_pacing::ownership::SETTLED_OPERATION;
+use crate::store::startup_open::{StartupRollbackProof, StartupWorktreeRefusal, WORKTREE_REFUSAL};
+use crate::store::MongoSandboxStore;
+use layer2_core::sandbox::{
+    AgentLogKind, AgentStatus, FirstMessageDelivery, FirstMessageRecord, SandboxEvent,
+    WorktreeStatus,
+};
+use mongodb::bson::{doc, serialize_to_bson, Bson, Document};
 
 #[test]
 fn confirmed_purge_settles_creation_input_and_retained_checkout_preserves_it() {
@@ -12,19 +18,19 @@ fn confirmed_purge_settles_creation_input_and_retained_checkout_preserves_it() {
         FirstMessageRecord::new(&claim.agent.creation_key, "Inspect the workspace", NOW).unwrap();
     claim.agent.conversation.first_message = Some(queued.clone());
     let purged = synthetic_purge_proof(&claim, &context);
-    let rollback = Rollback {
+    let rollback = StartupCustody {
         claim: &claim,
         context: &context,
         scope_is_current: &|| true,
     };
     let reservation = rollback.reservation().unwrap();
-    let failure = Failure {
+    let failure = FailedStartup {
         rollback,
         proof: &purged,
         cause: RollbackCause::EffectRefused,
         appended_at: NOW.into(),
     };
-    let project = |failure: &Failure<'_>, reservation: &Document| {
+    let project = |failure: &FailedStartup<'_>, reservation: &Document| {
         FailedProjection::new(&claim.agent, &claim.worktree, failure, reservation).unwrap()
     };
     let projection = project(&failure, &reservation);
@@ -52,10 +58,17 @@ fn confirmed_purge_settles_creation_input_and_retained_checkout_preserves_it() {
             to: AgentStatus::Failed
         }
     ));
-    let witness = projection.witness(&failure, &reservation).unwrap();
+    let witness = projection
+        .witness::<MongoSandboxStore>(&failure, &reservation)
+        .unwrap();
     let replay = project(&failure, &reservation);
     assert_eq!(replay.agent, projection.agent);
-    assert_eq!(replay.witness(&failure, &reservation).unwrap(), witness);
+    assert_eq!(
+        replay
+            .witness::<MongoSandboxStore>(&failure, &reservation)
+            .unwrap(),
+        witness
+    );
 
     let row = completed_row(&projection, witness);
     let mut historic = projection.agent.clone();
@@ -121,12 +134,14 @@ fn confirmed_purge_settles_creation_input_and_retained_checkout_preserves_it() {
     reservation.insert("open_payload_sha256", &refusal.request_sha256);
     reservation.insert(WORKTREE_REFUSAL, serialize_to_bson(&refusal).unwrap());
     let proof = StartupRollbackProof::Worktree(refusal);
-    let failure = Failure {
+    let failure = FailedStartup {
         proof: &proof,
         ..failure
     };
     let mut retained = project(&failure, &reservation);
-    let witness = retained.witness(&failure, &reservation).unwrap();
+    let witness = retained
+        .witness::<MongoSandboxStore>(&failure, &reservation)
+        .unwrap();
     let row = completed_row(&retained, witness);
     super::super::hydrate_purged_first_message(&row, &mut retained.agent);
     assert_eq!(retained.agent.conversation.first_message, Some(queued));

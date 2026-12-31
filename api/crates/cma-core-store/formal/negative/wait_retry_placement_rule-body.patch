@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/work_claim/rules.rs
++++ b/src/agent_worker_store/work_claim/rules.rs
+@@ -37,3 +37,3 @@
+ pub fn retry_placement(member: &str, revision: u64, holder: &str) -> Option<u64> {
+-    if member == holder {
++    if member != holder {
+         Some(revision)

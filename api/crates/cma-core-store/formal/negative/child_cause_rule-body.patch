@@ -1,0 +1,9 @@
+--- a/src/agent_admission/placement/rules.rs
++++ b/src/agent_admission/placement/rules.rs
+@@ -76,4 +76,4 @@
+     match kind {
+-        AdmissionKind::Trigger => by_trigger,
+-        AdmissionKind::Manual | AdmissionKind::Profile | AdmissionKind::Lifecycle => by_agent,
++        AdmissionKind::Trigger | AdmissionKind::Lifecycle => by_trigger,
++        AdmissionKind::Manual | AdmissionKind::Profile => by_agent,
+     }

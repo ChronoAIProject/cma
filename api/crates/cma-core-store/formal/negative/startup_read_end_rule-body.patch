@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/attempt/rules.rs
++++ b/src/agent_log_segments/startup_failure/attempt/rules.rs
+@@ -137,3 +137,3 @@
+         Ok(Some(Confirmed::Superseded)) => Ok(Seen::Known(Confirmed::Superseded)),
+-        Ok(None) => Ok(Seen::Absent),
++        Ok(None) => Ok(Seen::Expired),
+         Err(error) => Err(error),

@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/startup_parents/rules.rs
++++ b/src/agent_worker_transaction/startup_parents/rules.rs
+@@ -69,3 +69,2 @@
+         && parents.agent_owner == parents.sandbox_owner
+-        && parents.worktree_owner == parents.sandbox_owner
+         && parents.workspace_sandbox == parents.sandbox

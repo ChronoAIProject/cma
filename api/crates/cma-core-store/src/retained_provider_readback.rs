@@ -11,7 +11,19 @@ use mongodb::{
 };
 use serde::{Deserialize, Serialize};
 
+pub mod revive_dispatch;
+#[doc(hidden)]
+pub mod revive_dispatch_rules;
+pub mod revive_readback;
+#[doc(hidden)]
+pub mod revive_readback_rules;
 pub mod rules;
+pub mod settlement;
+#[doc(hidden)]
+pub mod settlement_rules;
+pub mod transition_permit;
+#[doc(hidden)]
+pub mod transition_permit_rules;
 
 use rules::{
     dispatched_loss_rollback_matches, loss_rollback_evidence, loss_rollback_path,

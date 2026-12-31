@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_recovery_rules.rs
++++ b/src/sandbox_transactions/image_update_recovery_rules.rs
+@@ -33,5 +33,5 @@
+         && matches!(operation.kind, MajorOpKind::UpdateSandboxImage)
+         && matches!(operation.phase, OpExecPhase::Executing)
+-        && incumbent
++        && incumbent_fence.is_some()
+ }
+ 

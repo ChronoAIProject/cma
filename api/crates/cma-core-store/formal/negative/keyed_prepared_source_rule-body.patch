@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/keyed/rules.rs
 +++ b/src/agent_log_segments/keyed/rules.rs
-@@ -60,3 +60,3 @@
+@@ -70,3 +70,3 @@
              AdmissionKind::Rollover => PreparedSource::Segmented,
 -            _ => PreparedSource::Refused,
 +            _ => PreparedSource::Segmented,

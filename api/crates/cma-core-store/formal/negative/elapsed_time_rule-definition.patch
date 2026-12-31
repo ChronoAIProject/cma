@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/contention/rules_spec.rs
++++ b/src/agent_worker_transaction/contention/rules_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn elapsed_time_rule(milliseconds: u128, result: u64) -> bool {
+-    result as int == if milliseconds <= u64::MAX { milliseconds as int } else { u64::MAX as int }
++    milliseconds <= u64::MAX ==> result as int == milliseconds
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_step/rules.rs
++++ b/src/agent_worker_transaction/publication_step/rules.rs
+@@ -77,3 +77,3 @@
+         None => false,
+-        Some((expected, next)) => expected == base.stored_revision && !(next == ""),
++        Some((expected, next)) => expected == base.stored_revision,
+     };

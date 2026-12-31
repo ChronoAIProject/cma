@@ -1,0 +1,8 @@
+--- a/src/lifecycle_execution/cleanup_rules_spec.rs
++++ b/src/lifecycle_execution/cleanup_rules_spec.rs
+@@ -30,5 +30,4 @@
+     &&& (refusal is None) == !found
+     &&& (refusal == Some(RemovalRefusal::Unavailable)) == (found && tombstones)
+-    &&& (refusal == Some(RemovalRefusal::Conflict)) == (found && !tombstones)
+ }
+ 

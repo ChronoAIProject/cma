@@ -1,0 +1,7 @@
+--- a/src/agent_control_retry/rules.rs
++++ b/src/agent_control_retry/rules.rs
+@@ -356,3 +356,3 @@
+         Some(entry) => Some(entry),
+-        None => observed,
++        None => None,
+     }

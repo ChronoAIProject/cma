@@ -1,0 +1,7 @@
+--- a/src/agent_inspection_park/rules_spec.rs
++++ b/src/agent_inspection_park/rules_spec.rs
+@@ -165,3 +165,3 @@
+         &&& #[trigger] equal.ensures((prior.binding, binding), same_binding)
+-        &&& held == (same_connection && same_binding)
++        &&& (held ==> same_connection)
+     }

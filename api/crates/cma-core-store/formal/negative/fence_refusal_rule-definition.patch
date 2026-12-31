@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/operation_phase_rules_spec.rs
++++ b/src/sandbox_transactions/operation_phase_rules_spec.rs
+@@ -9,5 +9,4 @@
+ pub open spec fn fence_refusal_rule<T>(fence: FenceCheck, refusal: Option<Confirmed<T>>) -> bool {
+     &&& (refusal is None) == (fence is Current)
+-    &&& fence is StaleFence ==> refusal == Some(Confirmed::<T>::StaleFence)
+     &&& fence is Superseded ==> refusal == Some(Confirmed::<T>::Superseded)
+ }

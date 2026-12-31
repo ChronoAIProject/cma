@@ -2,19 +2,17 @@
 use super::publication_session::{PublicationSession, Reservation};
 use super::{unavailable, CreateSuccessLineage};
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
-use crate::store::agent_log_segments::transaction_scope::CreateScope;
-use crate::store::agent_log_segments::transaction_scope::{
-    create_publication::CreatePublicationBody, TransactionScope,
-};
-use crate::store::sandbox_admission::atomic_create::{
-    settle_create_guard, settle_create_work, CREATE_PUBLICATION_AT,
-};
+use crate::store::agent_log_segments::admission::admit_pinned;
+use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::sandbox_admission::atomic_create::settle_create_guard;
 use crate::store::sandbox_mongo::{
     commit_transaction, confirm_precommit_abort, is_transaction_write_conflict,
     transient_retry_delay, CommitOutcome, MongoSandboxStore,
 };
 use crate::store::sandbox_transactions::{ApplyError, MongoSandboxPhases, SandboxTerminalWrite};
 use crate::store::MongoSandboxCredentialStore;
+use cma_core_store::agent_admission::roster::{self, RosterSteps};
+use cma_core_store::create_progress::{settle_create_work, CREATE_PUBLICATION_AT};
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::{
     Sandbox, SandboxCredentialAuthority, SandboxEventKind, SandboxStatus, SandboxStoreError,
@@ -99,7 +97,11 @@ impl MongoSandboxStore {
                     return Err(unavailable(failure.error));
                 }
             };
-            let staged = scope.publish_create_success(self, &body, pinned).await;
+            let steps = RosterSteps {
+                stage: |body: &CreatePublication<'_>, session| Box::pin(body.stage(session)),
+                admit_agent: admit_pinned,
+            };
+            let staged = roster::publish(self, &body, steps, pinned, &mut scope).await;
             let session = scope.release();
             let result = match staged {
                 Ok(Ok(result)) => Ok(result),
@@ -203,7 +205,8 @@ struct CreatePublication<'a> {
     at: &'a str,
 }
 
-impl CreatePublicationBody for CreatePublication<'_> {
+impl CreatePublication<'_> {
+    /// Stage the parent and Workspace writes on the session of the publication.
     async fn stage(&self, session: &mut ClientSession) -> Result<Confirmed<()>, ApplyError> {
         let Self {
             store,

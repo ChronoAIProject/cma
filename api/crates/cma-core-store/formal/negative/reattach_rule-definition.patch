@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/worker/rules_spec.rs
++++ b/src/agent_capacity_recovery/worker/rules_spec.rs
+@@ -12,3 +12,3 @@
+ pub open spec fn reattach_rule(phase: ResultPhase, result: bool) -> bool {
+-    result <==> phase is Completed
++    phase is Completed ==> result
+ }

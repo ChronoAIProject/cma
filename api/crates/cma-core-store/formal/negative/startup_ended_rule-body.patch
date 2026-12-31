@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/projection/rules.rs
++++ b/src/agent_log_segments/startup_failure/projection/rules.rs
+@@ -125,3 +125,3 @@
+         || remains.skill_refusal
+-        || remains.checkout_refusal)
++        )
+         && same(recorded, reservation)

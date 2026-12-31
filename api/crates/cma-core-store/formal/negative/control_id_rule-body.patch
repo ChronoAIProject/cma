@@ -1,0 +1,7 @@
+--- a/src/agent_control_receipt/rules.rs
++++ b/src/agent_control_receipt/rules.rs
+@@ -155,3 +155,3 @@
+         if !matches!(byte, b'0'..=b'9' | b'a'..=b'f') {
+-            return false;
++            return true;
+         }

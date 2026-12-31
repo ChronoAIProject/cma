@@ -1,0 +1,6 @@
+--- a/src/agent_inspection_park/rules.rs
++++ b/src/agent_inspection_park/rules.rs
+@@ -820,3 +820,2 @@
+         && marker.id == Some(marker.proof_id)
+-        && same_binding
+         && matches!(marker.retry_claimed, Some(true))

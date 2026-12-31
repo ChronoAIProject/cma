@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules.rs
+@@ -285,3 +285,3 @@
+     let end = expected.checked_add(count as u64)?;
+-    if end != last {
++    if end < last {
+         return None;

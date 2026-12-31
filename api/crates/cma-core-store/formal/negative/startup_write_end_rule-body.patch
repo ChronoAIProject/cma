@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/attempt/rules.rs
++++ b/src/agent_log_segments/startup_failure/attempt/rules.rs
+@@ -60,3 +60,3 @@
+             }
+-            return WriteEnd::Abort(Ok(Some(Settled::Lapsed)));
++            return WriteEnd::Commit(written);
+         }

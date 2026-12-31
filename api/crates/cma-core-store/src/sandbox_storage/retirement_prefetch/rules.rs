@@ -80,3 +80,134 @@ pub fn prefetch_batch_evidence<A>(agents: Option<A>) -> Result<A, MissingEvidenc
         None => Err(MissingEvidence::Agents),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const PREFETCH_AGENT_LIMIT: usize = 64;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const PREFETCH_UNFINISHED_COMMANDS_LIMIT: usize = 128;
+
+/// The parts of a batch that are complete enough to replace later reads.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrefetchScope {
+    pub log_tails: bool,
+    pub commands: bool,
+    pub segmented: bool,
+    pub active_proofs: bool,
+}
+
+/// Rule — A list that reached its limit can be cut off, so nothing that depends on it is used.
+#[cfg_attr(verus_keep_ghost, verus_spec(scope => ensures prefetch_scope_rule(agents, commands, segmented, active_proofs, scope)))]
+pub fn prefetch_scope(
+    agents: usize,
+    commands: usize,
+    segmented: bool,
+    active_proofs: bool,
+) -> PrefetchScope {
+    let complete = agents < PREFETCH_AGENT_LIMIT;
+    PrefetchScope {
+        log_tails: complete,
+        commands: complete && commands < PREFETCH_UNFINISHED_COMMANDS_LIMIT,
+        segmented: complete && segmented,
+        active_proofs: complete && segmented && active_proofs,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SecondSandbox;
+
+/// Rule — Without a row there is nothing to retire. A second row is corrupt, so neither row is used.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires second ==> first is Some,
+    ensures single_prefetch_row_rule(first, second, result)
+))]
+pub fn single_prefetch_row<R>(first: Option<R>, second: bool) -> Result<Option<R>, SecondSandbox> {
+    if second {
+        return Err(SecondSandbox);
+    }
+    Ok(first)
+}
+
+/// The optional lookups of one request. The claim is looked up together with the deletions of its account.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RequestedLookups<C> {
+    pub claim_and_account: Option<C>,
+    pub segmented: bool,
+    pub active_proofs: bool,
+}
+
+/// Rule — A claimed request looks up its own claim and account. Active proofs are read only with the segments.
+#[cfg_attr(verus_keep_ghost, verus_spec(requested => ensures requested_lookups_rule(claim, segmented, active_proofs, requested)))]
+pub fn requested_lookups<C>(
+    claim: Option<C>,
+    segmented: bool,
+    active_proofs: bool,
+) -> RequestedLookups<C> {
+    RequestedLookups {
+        claim_and_account: claim,
+        segmented,
+        active_proofs: segmented && active_proofs,
+    }
+}
+
+/// The claim row and the account verdict that a retirement continues with.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClaimEvidence<R> {
+    pub operation_claim: Option<R>,
+    pub account_erasing: bool,
+}
+
+/// Rule — Any deletion row of the claimed account means that it is erasing. A request without a claim has neither.
+#[cfg_attr(verus_keep_ghost, verus_spec(evidence => ensures claim_evidence_rule(read, evidence)))]
+pub fn claim_evidence<R, D>(read: Option<(Option<R>, Vec<D>)>) -> ClaimEvidence<R> {
+    match read {
+        Some((operation_claim, deletions)) => ClaimEvidence {
+            operation_claim,
+            account_erasing: !deletions.is_empty(),
+        },
+        None => ClaimEvidence {
+            operation_claim: None,
+            account_erasing: false,
+        },
+    }
+}
+
+/// The stored fields that identify a debt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy)]
+pub struct MigratedDebt<'a> {
+    pub id: Option<&'a str>,
+    pub fence: Option<i64>,
+    pub names_operation: bool,
+    pub names_resource_id: bool,
+    pub names_resource_kind: bool,
+}
+
+/// Rule — A migrated debt has one of the three expected IDs, the exact fence and no operation or resource of its own.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures migrated_debt_matches_rule(debt, keys, fence, matches)))]
+pub fn migrated_debt_matches(debt: MigratedDebt<'_>, keys: [&str; 3], fence: i64) -> bool {
+    let Some(stored) = debt.fence else {
+        return false;
+    };
+    let Some(id) = debt.id else {
+        return false;
+    };
+    let named = id == keys[0] || id == keys[1] || id == keys[2];
+    named
+        && stored == fence
+        && !debt.names_operation
+        && !debt.names_resource_id
+        && !debt.names_resource_kind
+}
+
+/// Rule — A corrupt audit applies only to the log incarnation that it names.
+#[cfg_attr(verus_keep_ghost, verus_spec(applies => ensures prefetched_audit_applies_rule(stored, incarnation, applies)))]
+pub fn prefetched_audit_applies(stored: Option<&str>, incarnation: &str) -> bool {
+    match stored {
+        Some(stored) => stored == incarnation,
+        None => false,
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/agent_restart_dispatch/rules_spec.rs
++++ b/src/agent_restart_dispatch/rules_spec.rs
+@@ -112,3 +112,3 @@
+ pub open spec fn nullable_field_rule<V>(stored: Option<V>, null: bool, result: Option<V>) -> bool {
+-    result == (if null { None } else { stored })
++    result == stored
+ }

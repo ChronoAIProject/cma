@@ -19,7 +19,6 @@ use super::{
     WorkspaceService,
 };
 use crate::store::sandbox_mongo_integration_tests::workspace_admission_tests::seed_fixture_default_profiles;
-use crate::store::MongoOperationStore;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -60,7 +59,11 @@ async fn sandbox_create_uses_default_tokio_worker_stack() {
     seed_fixture_default_profiles(&store).await;
     store.install_sandbox_admission_routing_fixture().unwrap();
     let profiles = Arc::new(MongoProfileStore::open(&client, &name).await.unwrap());
-    let operations = Arc::new(MongoOperationStore::open(&client, &name).await.unwrap());
+    let operations = Arc::new(
+        crate::store::open_operation_ledger(&client, &name)
+            .await
+            .unwrap(),
+    );
     let state = layer1_public::rest::HierarchyState::new(
         SandboxService::new(
             store.clone(),

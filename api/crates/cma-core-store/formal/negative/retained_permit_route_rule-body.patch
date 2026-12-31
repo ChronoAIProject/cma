@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/transition_permit_rules.rs
++++ b/src/retained_provider_readback/transition_permit_rules.rs
+@@ -68,5 +68,5 @@
+         }),
+         (PermitPurpose::ReviveRollback, MajorOpKind::ReviveSandbox)
+-            if matches!(phase, OpExecPhase::FencingRollback) && newest_generation =>
++            if matches!(phase, OpExecPhase::FencingRollback) =>
+         {
+             Some(RetainedPermitRoute {

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules_spec.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn witness_digest_rule(digest: &Fingerprint, result: bool) -> bool {
+-    result <==> digest.kind is Generic && digest.bytes@.len() == 32
++    result <==> digest.bytes@.len() == 32
+ }

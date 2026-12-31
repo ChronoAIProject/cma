@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/startup_failure/notice/publication/rules.rs
++++ b/src/agent_log_segments/startup_failure/notice/publication/rules.rs
+@@ -165,3 +165,2 @@
+         && message.queued
+-        && message.attempt == 0
+         && message.recovery == 0

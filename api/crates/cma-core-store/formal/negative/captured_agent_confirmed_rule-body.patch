@@ -1,0 +1,10 @@
+--- a/src/lifecycle_transaction/checkpoint_receipt_rules.rs
++++ b/src/lifecycle_transaction/checkpoint_receipt_rules.rs
+@@ -73,6 +73,5 @@
+         Ok(found) => {
+             let fence = recorded.fence;
+-            Ok(same_source(found, recorded.source)
+-                && matches!(stored, Some(stored) if stored == fence))
++            Ok(same_source(found, recorded.source))
+         }
+         Err(error) => Err(error),

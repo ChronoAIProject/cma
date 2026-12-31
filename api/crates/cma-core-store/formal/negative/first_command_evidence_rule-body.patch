@@ -1,0 +1,7 @@
+--- a/src/agent_admission/first_command/rules.rs
++++ b/src/agent_admission/first_command/rules.rs
+@@ -160,3 +160,3 @@
+     }
+-    if stored.has_hold || stored.has_input {
++    if stored.has_hold {
+         FirstEvidence::UnexpectedFunding

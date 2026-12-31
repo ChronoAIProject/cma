@@ -306,7 +306,7 @@ pub fn receiver_owner_identity(owner: &SandboxTransportOwner) -> ReceiverOwnerId
 }
 
 // formal: blocked — Borrow every field of the stored runtime identity. | Wire types without a Verus declaration | No choice here. The complete pattern names each field once. | receiver_incarnation_readback::an_owner_is_compared_with_every_stored_field
-fn receiver_runtime(runtime: &RuntimeIdentity) -> ReceiverRuntime<'_> {
+pub(crate) fn receiver_runtime(runtime: &RuntimeIdentity) -> ReceiverRuntime<'_> {
     let RuntimeIdentity {
         sandbox_id,
         generation,

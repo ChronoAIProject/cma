@@ -1,3 +1,4 @@
+use cma_operation_runner::fenced_timeout::{OperationContext, OperationResource};
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, OpExecPhase},
     store::SandboxStoreError,
@@ -11,6 +12,30 @@ use rules::{
     accepted_operand, integer_type_guard, plan, scalar_guards, PhaseAttempt, PhaseFilterFacts,
     PhaseFilterRefusal, PhaseOwnerEpoch, PhaseTypeGuard,
 };
+
+/// Select the exact numbered Sandbox operation that this context holds.
+// formal: core — Project the held operation into the phase filter. | BSON and Serde | The context supplies its resource, lease, counters and pinned target. | work_schema::numbered_phase::rules::plan
+pub fn operation_phase_filter(
+    status: &str,
+    ctx: &OperationContext,
+    phase: OpExecPhase,
+    require_lease: bool,
+) -> Result<Document, SandboxStoreError> {
+    sandbox_phase_filter(
+        status,
+        &SandboxPhaseContext {
+            is_sandbox: matches!(&ctx.resource, OperationResource::Sandbox),
+            sandbox_id: &ctx.sandbox_id,
+            lease: &ctx.lease,
+            owner_epoch: ctx.owner_epoch,
+            runtime_generation: ctx.runtime_generation,
+            attempt: ctx.attempt,
+            quiescence_target: &ctx.quiescence_target,
+        },
+        phase,
+        require_lease,
+    )
+}
 
 /// The retained operation fields used by the BSON predicate.
 pub struct SandboxPhaseContext<'a, Q> {

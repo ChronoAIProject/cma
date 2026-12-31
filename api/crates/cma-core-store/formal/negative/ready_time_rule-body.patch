@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_ready/rules.rs
++++ b/src/agent_worker_transaction/startup_ready/rules.rs
+@@ -105,3 +105,3 @@
+         (Some(changed), Some(now)) => changed > now,
+-        (Some(_), None) => true,
++        (Some(_), None) => false,
+         (None, _) => false,

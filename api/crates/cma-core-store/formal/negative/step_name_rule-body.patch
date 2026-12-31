@@ -1,0 +1,8 @@
+--- a/src/agent_worker_transaction/retry_audit/telemetry/rules.rs
++++ b/src/agent_worker_transaction/retry_audit/telemetry/rules.rs
+@@ -93,3 +93,4 @@
+     match step {
+-        WorkerStep::CapacitySettlement(name) | WorkerStep::Other(name) => name,
++        WorkerStep::CapacitySettlement(name) => name,
++        WorkerStep::Other(_) => "not_applicable",
+     }

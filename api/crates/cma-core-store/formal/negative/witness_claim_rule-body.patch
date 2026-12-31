@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules.rs
+@@ -330,3 +330,3 @@
+         Some(State::Admitted) => true,
+-        Some(State::Retired) => !adoption,
++        Some(State::Retired) => adoption,
+         Some(State::Published) | None => false,

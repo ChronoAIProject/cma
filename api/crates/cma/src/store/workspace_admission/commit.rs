@@ -3,9 +3,7 @@ use super::*;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::workspace_removal::{apply_removal, IncarnationPath, TombstoneParent};
 use crate::store::workspaces::workspace_replacement_fields;
-use cma_am_mongo_primitives::guarded::{
-    transition_with_fence, GuardedWriteError, TransitionOutcome,
-};
+use cma_core_store::guarded::{transition_with_fence, GuardedWriteError, TransitionOutcome};
 use cma_core_store::workspace_operation_custody::SettlementPort;
 pub(in crate::store) use cma_core_store::workspace_operation_custody::{
     initial_workspace_lease, lease_bson, settle_paused_workspace_removal, settle_workspace_removal,

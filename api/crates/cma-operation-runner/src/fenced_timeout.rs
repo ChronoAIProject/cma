@@ -2,6 +2,8 @@
 
 mod context;
 mod driver;
+pub mod pause;
+pub mod pause_rules;
 
 pub use context::{
     projected_provider_object, OperationContext, OperationResource, ProviderObjectVersion,

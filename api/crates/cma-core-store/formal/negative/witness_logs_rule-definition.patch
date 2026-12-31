@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules_spec.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules_spec.rs
+@@ -135,3 +135,3 @@
+             &&& positions@.len() == count
+-            &&& forall |i: int| 0 <= i < count ==> #[trigger] positions@[i] == expected + i + 1
++            &&& forall |i: int| 0 <= i < count ==> #[trigger] positions@[i] > expected
+         },

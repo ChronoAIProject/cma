@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
+@@ -66,5 +66,5 @@
+ pub open spec fn other_incarnation_field_rule(phase: OpExecPhase, field: &str) -> bool {
+     &&& phase is Executing ==> field@ == "op_rollback_receiver_incarnation"@
+-    &&& phase is FencingRollback ==> field@ == "op_receiver_incarnation"@
++    &&& phase is FencingRollback ==> field@.len() > 0
+ }
+ 

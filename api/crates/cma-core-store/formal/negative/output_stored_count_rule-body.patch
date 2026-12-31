@@ -1,0 +1,7 @@
+--- a/src/cancel_output_revisions/rules.rs
++++ b/src/cancel_output_revisions/rules.rs
+@@ -322,3 +322,3 @@
+     match value {
+-        Some(value) if value >= 0 => Some(value as u64),
++        Some(value) if value > 0 => Some(value as u64),
+         _ => None,

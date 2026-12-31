@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules_spec.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules_spec.rs
+@@ -12,3 +12,2 @@
+         &&& witness_digest_rule(&witness.source, true)
+-        &&& witness_digest_rule(&witness.effect, true)
+         &&& witness.expires is Some

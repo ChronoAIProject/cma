@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/launch_repair_readback/rules_spec.rs
++++ b/src/sandbox_transactions/launch_repair_readback/rules_spec.rs
+@@ -85,5 +85,5 @@
+ 
+     pub open spec fn launch_reservation_free_rule<R>(occupied: Option<R>, free: bool) -> bool {
+-        free == (occupied is None)
++        occupied is None ==> free
+     }
+ 

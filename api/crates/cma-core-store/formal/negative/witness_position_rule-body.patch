@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/adoption_witness/rules.rs
++++ b/src/agent_worker_transaction/adoption_witness/rules.rs
+@@ -189,3 +189,2 @@
+     witness.incarnation == current.incarnation
+-        && witness.revision == current.revision
+         && witness.last_seq == current.last_seq

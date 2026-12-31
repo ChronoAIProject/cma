@@ -1,0 +1,7 @@
+--- a/src/agent_workspace_control/rules_spec.rs
++++ b/src/agent_workspace_control/rules_spec.rs
+@@ -86,3 +86,3 @@
+             StorageFailure::Conflict => result is Conflict,
+-            StorageFailure::SandboxNotReady => result is Conflict,
++            StorageFailure::SandboxNotReady => true,
+             StorageFailure::Unavailable => result is Unavailable,

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/staging/rules_spec.rs
++++ b/src/agent_worker_transaction/pending_adoption/staging/rules_spec.rs
+@@ -38,3 +38,3 @@
+         CommitResolution::Unknown(_) => result.count == Some((Stage::Blocked, Outcome::Unknown)),
+-        CommitResolution::Retry(_) => result.count == Some((Stage::Blocked, Outcome::KnownAbort)),
++        CommitResolution::Retry(_) => true,
+         CommitResolution::Failed(_) => result.count is None,

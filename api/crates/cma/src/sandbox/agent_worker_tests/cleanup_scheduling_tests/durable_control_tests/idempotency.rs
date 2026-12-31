@@ -4,7 +4,7 @@ use layer2_core::{OperationClaim, OperationReservation, OperationStore, StoreErr
 /// Cancel at the post-admission HTTP ledger boundary; production persistence is
 /// still delegated to the real Mongo operation store without changing its result.
 pub(super) struct CancelAfterAdmission {
-    pub inner: Arc<MongoOperationStore>,
+    pub inner: Arc<cma_core_store::CoreStore>,
     pub authority: Arc<Authority>,
     pub cancel: Arc<AtomicBool>,
 }

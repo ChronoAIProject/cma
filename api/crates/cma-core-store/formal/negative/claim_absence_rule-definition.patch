@@ -1,0 +1,8 @@
+--- a/src/create_progress/cold_allocation_rules_spec.rs
++++ b/src/create_progress/cold_allocation_rules_spec.rs
+@@ -98,5 +98,4 @@
+     settlement: GuardSettlement<E>, finality: ClaimFinality<&str>, absent_uid: F, absence: ClaimAbsence,
+ ) -> bool {
+-    &&& absence.notify == (settlement is Pending || settlement is ActivatedPending)
+     &&& match settlement {
+         GuardSettlement::Settled(evidence) => exists|uid: Option<String>| #[trigger] absent_uid.ensures((evidence,), uid)

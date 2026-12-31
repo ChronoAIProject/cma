@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/retained_connection/rules.rs
++++ b/src/agent_failure_pacing/retained_connection/rules.rs
+@@ -320,3 +320,3 @@
+         StoredPark::Document(park) => ParkReadback::Compare(park),
+-        StoredPark::Other => ParkReadback::Corrupt,
++        StoredPark::Other => ParkReadback::Settled,
+     }

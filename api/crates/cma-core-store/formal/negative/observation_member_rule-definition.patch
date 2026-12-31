@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/custody_rules_spec.rs
++++ b/src/agent_observation_lease/custody_rules_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn observation_member_rule(member: &Member, instance: &str, now_ms: i64, result: bool) -> bool {
+-    result <==> observation_member(member, instance, now_ms)
++    result <==> member.instance_id@ == instance@ && !member.draining
+ }

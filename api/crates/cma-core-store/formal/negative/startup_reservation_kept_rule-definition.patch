@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/reservation/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/reservation/rules_spec.rs
+@@ -37,3 +37,3 @@
+     if kept {
+-        !checkout_refused && stored is Some && same.ensures((stored->0, sent), true)
++        stored is Some && same.ensures((stored->0, sent), true)
+     } else {

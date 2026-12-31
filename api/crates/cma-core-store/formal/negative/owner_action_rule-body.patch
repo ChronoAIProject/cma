@@ -1,0 +1,7 @@
+--- a/src/agent_control_receipt/rules.rs
++++ b/src/agent_control_receipt/rules.rs
+@@ -129,3 +129,3 @@
+         }
+-        None => "delete-agent".to_owned(),
++        None => "stop-agent-".to_owned(),
+     }

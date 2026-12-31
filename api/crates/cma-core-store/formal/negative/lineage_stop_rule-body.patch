@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/fence/rules.rs
++++ b/src/agent_control_lineage/fence/rules.rs
+@@ -63,3 +63,3 @@
+         WorkspaceStatus::Ready | WorkspaceStatus::Removing => true,
+-        WorkspaceStatus::Preparing => local_claim && undispatched,
++        WorkspaceStatus::Preparing => local_claim || undispatched,
+         WorkspaceStatus::Failed | WorkspaceStatus::Removed => false,

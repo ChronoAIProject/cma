@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/retained_connection/rules_spec.rs
++++ b/src/agent_failure_pacing/retained_connection/rules_spec.rs
+@@ -76,3 +76,3 @@
+ pub open spec fn retained_inspection_rule(parking: bool, operation: bool, result: bool) -> bool {
+-    result <==> parking && !operation
++    result <==> parking
+ }

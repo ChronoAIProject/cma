@@ -1,0 +1,7 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -88,3 +88,3 @@
+ pub open spec fn guarded_side_write_outcome_rule(matches: u64, result: TransitionOutcome) -> bool {
+-    &&& (result is Applied) <==> matches != 0
++    &&& (result is Applied) ==> matches != 0
+     &&& (result is Superseded) <==> matches == 0

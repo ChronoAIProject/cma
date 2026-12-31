@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_history/rules_spec.rs
+@@ -90,3 +90,3 @@
+ pub open spec fn publication_audit_rule(audited: bool, counted: bool, result: bool) -> bool {
+-    result == (audited && !counted)
++    result ==> audited
+ }

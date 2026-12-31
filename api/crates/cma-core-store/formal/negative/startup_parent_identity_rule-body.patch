@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/lineage/rules.rs
++++ b/src/agent_log_segments/startup_failure/lineage/rules.rs
+@@ -87,3 +87,3 @@
+         (Some(held), Some(claimed)) => (same.0)(held, claimed),
+-        _ => false,
++        _ => true,
+     };

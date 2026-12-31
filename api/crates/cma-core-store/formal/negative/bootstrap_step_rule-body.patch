@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/parent/rules.rs
++++ b/src/agent_log_segments/startup_failure/parent/rules.rs
+@@ -97,3 +97,3 @@
+         AgentStatus::Stopped | AgentStatus::Deleted | AgentStatus::Failed => {
+-            if row.operating || row.message_open {
++            if row.operating {
+                 BootstrapStep::Refuse

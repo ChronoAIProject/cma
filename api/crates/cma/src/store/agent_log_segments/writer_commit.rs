@@ -22,9 +22,11 @@ use mongodb::{
     Namespace,
 };
 
+#[cfg(test)]
+pub(in crate::store) use shared::persist;
 pub(in crate::store) use shared::{
-    persist, prepare, publish_captured, publish_existing, publish_prepared, AggregateUpdate,
-    PublicationInput, Recorded,
+    plan_persist_writes, prepare, publish_captured, publish_existing, publish_prepared,
+    AggregateUpdate, PublicationInput, Recorded,
 };
 pub(in crate::store) type PreparedPublication = shared::PreparedPublication<TransactionIdentity>;
 

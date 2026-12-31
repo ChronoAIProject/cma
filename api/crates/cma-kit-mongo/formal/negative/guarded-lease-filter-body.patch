@@ -1,0 +1,7 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -193,3 +193,3 @@
+     match expected {
+-        Some(fence) => GuardedLeaseFilter::Exact(fence),
++        Some(_) => GuardedLeaseFilter::Exact(0),
+         None => GuardedLeaseFilter::Vacant,

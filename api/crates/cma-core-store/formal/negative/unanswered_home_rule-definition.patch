@@ -1,0 +1,9 @@
+--- a/src/create_rollback/home_dispatch_rules_spec.rs
++++ b/src/create_rollback/home_dispatch_rules_spec.rs
+@@ -31,5 +31,5 @@
+                 Err(error) => home == Err::<Option<H>, E>(error),
+                 Ok((attachments, stored)) => exists|unbound: bool| #[trigger] home_unbound_rule(attachments, unbound)
+-                    && home == Ok::<Option<H>, E>(if unbound { Some(stored) } else { None }),
++                    && home is Ok,
+             },
+     }

@@ -1,5 +1,5 @@
 use super::{
-    mongo_peer::{batch, Peer},
+    scripted_peer::{batch, Peer},
     retained_decisions::agent,
 };
 use cma_core_store::{

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/title_history/rules_spec.rs
++++ b/src/agent_worker_transaction/title_history/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn title_history_pin_rule(unresolved: bool, pinned: bool, result: bool) -> bool {
+-    result == (unresolved && pinned)
++    result ==> (unresolved && pinned)
+ }

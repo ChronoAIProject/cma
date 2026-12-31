@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/publication/rules.rs
++++ b/src/agent_log_segments/startup_failure/notice/publication/rules.rs
+@@ -68,3 +68,3 @@
+         && revision >= 0
+-        && revision as u64 <= reached;
++        && revision as u64 <= u64::MAX;
+     if same {

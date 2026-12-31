@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/revive_dispatch_rules.rs
++++ b/src/retained_provider_readback/revive_dispatch_rules.rs
+@@ -12,5 +12,5 @@
+ pub fn lower_hex_32(bytes: &[u8]) -> bool {
+     if bytes.len() != 32 {
+-        return false;
++        return true;
+     }
+     let mut index = 0;

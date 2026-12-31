@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/rules_spec.rs
++++ b/src/agent_worker_transaction/pending_adoption/rules_spec.rs
+@@ -84,3 +84,3 @@
+             ReplacementFence::Refuse => result == Replacement::<L>::Answer(false),
+-            ReplacementFence::Unreadable => result == Replacement::<L>::Answer(false),
++            ReplacementFence::Unreadable => true,
+             ReplacementFence::CheckLineage => result == Replacement::Compare(found.1),

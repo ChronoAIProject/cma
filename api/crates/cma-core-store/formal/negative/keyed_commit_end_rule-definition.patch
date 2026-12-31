@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/keyed/append/rules_spec.rs
++++ b/src/agent_log_segments/keyed/append/rules_spec.rs
+@@ -28,3 +28,3 @@
+         Sent::Aborted(refusal) => end == CommitEnd::<R, D>::Refuse(refusal),
+-        Sent::Unacknowledged(error) => end == CommitEnd::<R, D>::Keep(error),
++        Sent::Unacknowledged(error) => true,
+     }

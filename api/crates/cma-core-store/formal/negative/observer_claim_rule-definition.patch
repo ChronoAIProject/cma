@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/acquisition/rules_spec.rs
++++ b/src/agent_observation_lease/acquisition/rules_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn observer_claim_rule(stored: &str, created_at: &str, epoch: u64, fits: bool) -> bool {
+-    fits == (stored@ == created_at@ && epoch < i64::MAX)
++    fits ==> stored@ == created_at@
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_control_receipt/rules.rs
++++ b/src/agent_control_receipt/rules.rs
+@@ -62,3 +62,3 @@
+         match self {
+-            Self::Stop(request) => (ControlKind::Stop, stop(request)),
++            Self::Stop(request) => (ControlKind::Delete, stop(request)),
+             Self::Delete(request) => (ControlKind::Delete, delete(request)),

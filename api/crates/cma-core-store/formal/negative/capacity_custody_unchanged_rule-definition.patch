@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules_spec.rs
++++ b/src/agent_worker_capacity/rules_spec.rs
+@@ -172,3 +172,3 @@
+         &&& p.lease matches Some(before) && p.next_lease matches Some(after)
+-            && lease_facts(before) == lease_facts(after)
++            && lease_facts(before).2 == lease_facts(after).2
+             && lease_facts(before).2 == p.fence && lease_facts(before).4 == p.holder@

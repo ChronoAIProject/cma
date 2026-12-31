@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules.rs
++++ b/src/agent_worker_transaction/publication_history/rules.rs
+@@ -262,3 +262,3 @@
+ pub fn is_last_entry(need: MarkerNeed, sequence: u64, head: u64) -> bool {
+-    need.last && sequence == head
++    need.last && sequence <= head
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/rules_spec.rs
++++ b/src/agent_failure_pacing/rules_spec.rs
+@@ -114,3 +114,3 @@
+         Decision::Wake => ready == Some(now),
+-        Decision::Hold => ready is None,
++        Decision::Hold => true,
+     }

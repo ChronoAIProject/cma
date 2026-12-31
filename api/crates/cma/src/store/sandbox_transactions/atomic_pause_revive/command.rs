@@ -5,18 +5,25 @@ use crate::store::{
     contention::backoff,
     sandbox_events,
     sandbox_mongo::{
-        commit_transaction, is_confirmed_body_retry, signed, unsigned, CommitOutcome,
-        MongoSandboxStore, TRANSACTION_ATTEMPTS,
+        commit_transaction, is_confirmed_body_retry, signed, unsigned, wait_for_reconciliation,
+        CommitOutcome, MongoSandboxStore, TRANSACTION_ATTEMPTS,
     },
     sandbox_transactions::ApplyError,
     sandboxes::{read_sandbox, sandbox_replacement_fields},
     transaction_terminal::{with_member_permit, GuardedTerminal as _},
 };
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_core_store::guarded::lifecycle_admission_filter;
 use cma_core_store::retained_provider_readback::settled_loss_rollback;
+use cma_core_store::sandbox_transactions::command_successor::{
+    command_successor, CommandSuccession, LifecycleAdmission, ShardOwner,
+};
+use cma_core_store::sandbox_transactions::lost_revive::{
+    can_recover_lost_revive, LifecycleCommandReceipt, LostReviveRecords,
+};
+use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::control::SandboxControlRecord;
-use layer2_core::sandbox::lifecycle::{AdmissionRequest, MajorOpKind};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, AdmissionRequest, MajorOpKind};
 use layer2_core::sandbox::store::{
     apply_sandbox_lifecycle_command, SandboxLifecycleCommand, SandboxLifecycleCommandApplication,
     SandboxLifecycleCommandDisposition, SandboxLifecycleCommandKind,
@@ -24,7 +31,7 @@ use layer2_core::sandbox::store::{
     SandboxStoreError,
 };
 use layer2_core::sandbox::{
-    Sandbox, SandboxEvent, SandboxEventKind, SandboxReviveCause, SandboxStatus,
+    Agent, Sandbox, SandboxEvent, SandboxEventKind, SandboxReviveCause, SandboxStatus,
 };
 use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::ClientSession;
@@ -44,23 +51,45 @@ type StagedCommand = (
     Option<LifecycleCommandReceipt>,
 );
 
-pub(super) struct LifecycleCommandReceipt {
-    pub(super) event: SandboxEvent,
-    pub(super) digest: String,
+impl LostReviveRecords for MongoSandboxStore {
+    fn revive_child_lease(
+        &self,
+        agent: &Agent,
+        revive: &ActiveOpLease,
+        abandoned: Option<&ActiveOpLease>,
+    ) -> Result<ActiveOpLease, SandboxStoreError> {
+        crate::store::agents::revive_child_lease(agent, revive, abandoned)
+    }
 }
 
-#[derive(Clone, Copy)]
-enum LifecycleAdmission<'a, 'm> {
-    Command,
-    DurableControl(&'a SandboxControlRecord),
-    LostRevive(&'a WorkScope<'m>),
+impl CommandSuccession for MongoSandboxStore {
+    fn shard_owner(&self, shard: u16) -> Option<ShardOwner> {
+        let view = self
+            .sandbox_admission_routing()?
+            .snapshot(tokio::time::Instant::now())?;
+        Some(ShardOwner {
+            member: view.owner_of(shard)?.instance_id.clone(),
+            placement_revision: view.placement_revision(),
+        })
+    }
+
+    fn retained_successor<'a>(
+        &'a self,
+        row: &'a Document,
+        kind: MajorOpKind,
+        operation_id: &'a str,
+        member: &'a str,
+    ) -> BoxFuture<'a, Result<ActiveOpLease, ApplyError>> {
+        Box::pin(MongoSandboxStore::retained_successor(
+            self,
+            row,
+            kind,
+            operation_id,
+            member,
+            None,
+        ))
+    }
 }
-
-#[path = "command_successor.rs"]
-mod successor;
-
-#[path = "lost_revive.rs"]
-mod lost_revive;
 
 impl MongoSandboxStore {
     pub(in crate::store) async fn commit_retained_lifecycle_command(
@@ -77,7 +106,7 @@ impl MongoSandboxStore {
         current: &Sandbox,
         scope: &WorkScope<'_>,
     ) -> Result<bool, SandboxStoreError> {
-        if !lost_revive::can_recover(current) {
+        if !can_recover_lost_revive(current) {
             return Ok(false);
         }
         let command = SandboxLifecycleCommand::revive(
@@ -164,6 +193,22 @@ impl MongoSandboxStore {
             }
         }
         Err(SandboxStoreError::Conflict)
+    }
+
+    async fn confirm_lifecycle_command(
+        &self,
+        session: &ClientSession,
+        receipt: LifecycleCommandReceipt,
+        error: mongodb::error::Error,
+    ) -> Result<(), SandboxStoreError> {
+        let reader = self
+            .core()
+            .lifecycle_command_reader(&receipt, session, &error)?;
+        let row = wait_for_reconciliation("Sandbox lifecycle command", reader)
+            .await
+            .map_err(SandboxStoreError::Unavailable)?
+            .map_err(db_unavailable)?;
+        receipt.confirm(row, error)
     }
 
     pub(in crate::store) async fn stage_owner_lifecycle_command(
@@ -254,10 +299,7 @@ impl MongoSandboxStore {
             _ => None,
         };
         let lease = if let Some((_, kind)) = fresh {
-            Some(
-                self.command_successor(&row, expected, kind, authority)
-                    .await?,
-            )
+            Some(command_successor(self, &row, expected, kind, authority).await?)
         } else {
             None
         };
@@ -337,7 +379,8 @@ impl MongoSandboxStore {
                         )
                         .await?;
                     if matches!(authority, LifecycleAdmission::LostRevive(_)) {
-                        self.readmit_lost_revive_agents(session, expected, &lease)
+                        self.core()
+                            .readmit_lost_revive_agents(self, session, expected, &lease)
                             .await?;
                     }
                     (session, reviving)
@@ -454,14 +497,8 @@ impl MongoSandboxStore {
     }
 }
 
-impl LifecycleCommandReceipt {
-    fn matches_digest(&self, row: &Document) -> bool {
-        row.get_str("lifecycle_command_receipt").ok() == Some(self.digest.as_str())
-    }
-}
-
 pub(in crate::store) fn retained_command_epoch(row: &Document) -> Result<u64, ApplyError> {
-    crate::store::receiver_incarnation::read_epoch(row)
+    cma_core_store::sandbox_transactions::receiver_incarnation::read_epoch(row)
         .map(|epoch| epoch.map_or(0, |value| value as u64))
         .map_err(ApplyError::Domain)
 }

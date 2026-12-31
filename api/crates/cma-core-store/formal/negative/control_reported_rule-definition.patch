@@ -1,0 +1,8 @@
+--- a/src/agent_control_attempt/rules_spec.rs
++++ b/src/agent_control_attempt/rules_spec.rs
+@@ -66,4 +66,4 @@
+         BodyError::Domain(refusal) => result == refusal,
+         BodyError::Driver(source) => driver.ensures((source,), result),
+-        BodyError::Fence(source) => fence.ensures((source,), result),
++        BodyError::Fence(source) => true,
+     }

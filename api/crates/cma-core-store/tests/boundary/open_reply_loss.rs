@@ -62,7 +62,7 @@ async fn the_adapter_port_reports_one_confirmed_claim() {
     use cma_core_store::CoreStore;
     use layer3_adapter::hosted::HostedOpenReplyLoss;
 
-    let peer = super::mongo_peer::Peer::start([
+    let peer = super::scripted_peer::Peer::start([
         doc! {"ok": 1, "n": 1, "nModified": 1},
         doc! {"ok": 1, "n": 0, "nModified": 0},
     ])

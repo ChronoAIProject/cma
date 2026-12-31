@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -248,3 +248,3 @@
+         && stored.created_at == claimed.created_at
+-        && stored.fingerprint == claimed.fingerprint
++        && stored.fingerprint == stored.fingerprint
+         && stored.workspace == claimed.workspace

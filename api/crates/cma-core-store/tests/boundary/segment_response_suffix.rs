@@ -86,7 +86,7 @@ fn encoded_row_size_saturates_without_wrapping() {
 #[tokio::test]
 async fn a_suffix_reads_the_next_turn_and_then_its_own_interval() {
     use super::{
-        mongo_peer::{batch, Peer},
+        scripted_peer::{batch, Peer},
         retained_decisions::agent,
     };
     use cma_core_store::{

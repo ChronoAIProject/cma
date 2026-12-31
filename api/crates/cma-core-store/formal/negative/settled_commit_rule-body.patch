@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/settlement_rules.rs
++++ b/src/retained_provider_readback/settlement_rules.rs
+@@ -37,5 +37,5 @@
+         CommitResolution::Committed => SettledCommit::Applied,
+         CommitResolution::Unknown(error) => SettledCommit::ReadBack(error),
+-        CommitResolution::Retry(error) => SettledCommit::Unavailable(error),
++        CommitResolution::Retry(error) => SettledCommit::ReadBack(error),
+         CommitResolution::Failed(error) => SettledCommit::Unavailable(error),
+     }

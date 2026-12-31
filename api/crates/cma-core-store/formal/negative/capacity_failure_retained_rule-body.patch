@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules.rs
++++ b/src/agent_worker_capacity/rules.rs
+@@ -396,3 +396,3 @@
+         (Some(logged), Some(retained)) => {
+-            logged.class == retained.class && logged.detail == retained.detail
++            logged.class == retained.class
+         }

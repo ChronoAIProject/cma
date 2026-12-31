@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules.rs
++++ b/src/agent_worker_transaction/publication_history/rules.rs
+@@ -268,3 +268,3 @@
+ pub fn counts_audit(audited: bool, counted: bool) -> bool {
+-    audited && !counted
++    audited
+ }

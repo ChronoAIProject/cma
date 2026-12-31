@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/worktree_refusal/rules.rs
++++ b/src/agent_log_segments/startup_failure/worktree_refusal/rules.rs
+@@ -211,3 +211,3 @@
+         (None, None) => hold,
+-        (Some(stored), Some(claimed)) => hold && (pending || !waits) && same(stored, claimed),
++        (Some(stored), Some(claimed)) => hold && same(stored, claimed),
+         _ => false,

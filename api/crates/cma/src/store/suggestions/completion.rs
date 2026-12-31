@@ -2,7 +2,7 @@
 use super::*;
 use crate::store::sandbox_mongo::TRANSACTION_ATTEMPTS;
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::guarded::{
     side_write_with_generation_where, RuntimeGenerationField, TransitionOutcome,
 };
 use cma_core_store::suggestions::{parent::ParentFenceInput, rules::ParentFenceRefusal};

@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/readback_rules.rs
++++ b/src/lifecycle_transaction/readback_rules.rs
+@@ -137,5 +137,5 @@
+     while index < records.len() {
+         if same(&records[index], wanted) {
+-            return Some(index);
++            return None;
+         }
+         index += 1;

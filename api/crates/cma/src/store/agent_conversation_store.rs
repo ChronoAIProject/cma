@@ -358,7 +358,7 @@ async fn replace_agent(
         &mutation.agent,
         &mut fields,
     );
-    super::cancel_output_revisions::record(
+    cma_core_store::cancel_output_revisions::record(
         row,
         current,
         &mutation.agent,

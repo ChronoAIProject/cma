@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/startup_failure/notice/publication/rules.rs
++++ b/src/agent_log_segments/startup_failure/notice/publication/rules.rs
+@@ -91,3 +91,2 @@
+     match recorded {
+-        _ if !required => ReplayStep::Conflict,
+         None => ReplayStep::ReadLog,

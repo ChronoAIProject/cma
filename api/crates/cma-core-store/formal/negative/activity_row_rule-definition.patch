@@ -1,0 +1,7 @@
+--- a/src/agent_task_status/activity/rules_spec.rs
++++ b/src/agent_task_status/activity/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn activity_row_rule(stored: Option<i64>, head: i64, result: bool) -> bool {
+-    result <==> stored == Some(head)
++    result <==> stored is Some
+ }

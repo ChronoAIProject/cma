@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_history/rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn publication_marker_rule(cleanup: bool, marked: bool, entries: usize, result: MarkerNeed) -> bool {
+-    result == MarkerNeed { last: cleanup || marked, repeat: (cleanup || marked) && entries == 0 }
++    result.last == (cleanup || marked)
+ }

@@ -1,0 +1,7 @@
+--- a/src/cancel_output_revisions/rules.rs
++++ b/src/cancel_output_revisions/rules.rs
+@@ -691,3 +691,3 @@
+     match progress_floor {
+-        Some(first) => progressed && first <= expected_revision,
++        Some(first) => first <= expected_revision,
+         None => false,

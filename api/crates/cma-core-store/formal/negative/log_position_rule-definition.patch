@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_log/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_log/rules_spec.rs
+@@ -4,3 +4,3 @@
+ pub open spec fn log_position_rule(last_seq: u64, offset: usize, result: u64) -> bool {
+-    result as int == (last_seq as int + offset as int + 1) % 0x1_0000_0000_0000_0000
++    result as int == (last_seq as int + offset as int + 2) % 0x1_0000_0000_0000_0000
+ }

@@ -73,3 +73,41 @@ fn due_row_requires_original_agent_and_bson_int64() {
         ));
     }
 }
+
+#[tokio::test]
+async fn due_page_without_retained_floor_skips_the_collection() {
+    use cma_core_store::turn_timeout_discovery::page;
+
+    let client =
+        mongodb::Client::with_uri_str("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=50")
+            .await
+            .unwrap();
+    let agents = client
+        .database("opening_timeout_fixture")
+        .collection::<Document>("agents");
+    let cursor = Candidate {
+        id: AgentId("agt-a".into()),
+        deadline_at_ms: 41,
+    };
+    assert!(page(&agents, false, Some(&cursor), 42)
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn a_due_page_keeps_the_driver_text() {
+    use cma_core_store::turn_timeout_discovery::page;
+
+    let client =
+        mongodb::Client::with_uri_str("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=50")
+            .await
+            .unwrap();
+    let agents = client
+        .database("opening_timeout_fixture")
+        .collection::<Document>("agents");
+    assert!(matches!(
+        page(&agents, true, None, 42).await,
+        Err(SandboxStoreError::Unavailable(reason)) if reason.contains("127.0.0.1:1")
+    ));
+}

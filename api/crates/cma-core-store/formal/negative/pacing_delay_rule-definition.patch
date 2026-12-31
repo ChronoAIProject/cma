@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/rules_spec.rs
++++ b/src/agent_failure_pacing/rules_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn pacing_delay_rule(base: u64, repeats: u32, result: u64) -> bool {
+-    result as int == if pacing_doubled(base, repeats) < 300 { pacing_doubled(base, repeats) } else { 300 }
++    result as int == pacing_doubled(base, repeats)
+ }

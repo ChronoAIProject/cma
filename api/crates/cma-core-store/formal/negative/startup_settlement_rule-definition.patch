@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/projection/classification/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/projection/classification/rules_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn startup_settlement_rule(refusal: CommandRefusal, overtaken: bool) -> bool {
+-    overtaken == !(refusal is Other)
++    refusal is Other ==> !overtaken
+ }

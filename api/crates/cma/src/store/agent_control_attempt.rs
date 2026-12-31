@@ -1,6 +1,7 @@
 //! Transaction custody for scoped Agent control effects.
 use super::agent_log_segments::transaction_scope::TransactionScope;
 use super::agent_ownership::FenceError;
+use super::sandbox_events::append_in_transaction;
 use super::sandbox_mongo::{
     commit_transaction, confirm_precommit_abort, is_transaction_write_conflict, CommitOutcome,
     TRANSACTION_ATTEMPTS,
@@ -9,55 +10,49 @@ use super::transaction_terminal::{
     join_cleanup, with_member_permit_until_settled, AdmittedTransaction, GuardedTerminal as _,
 };
 use super::MongoSandboxStore;
+use cma_core_store::agent_control_attempt::{
+    rules::{
+        aborted_attempt, attempt_error, attempt_label, attempt_next, attempt_repeats,
+        attempt_settled, authority_accepted, body_step, committed_attempt, failed_start,
+        last_error, reported_error, stage_label, stage_limit, stage_time, unchanged_attempt,
+        BodyStep, CommitReply, Next,
+    },
+    Attempt,
+};
+pub(super) use cma_core_store::agent_control_attempt::{Body, BodyError, Completion, Stage};
+use cma_core_store::agent_worker_transaction::{
+    owner_stop::FenceEffect, startup_ready::AppendEvent,
+};
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{execution_authority, Authority, STORE_DEADLINE_MS};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{SandboxStoreError, WorkAuthority};
 use layer2_core::AgentId;
-use mongodb::{bson::Timestamp, error::Error, ClientSession};
+use mongodb::{error::Error, ClientSession};
 use std::time::Duration;
 use tokio::time::{sleep, timeout, timeout_at, Instant};
 
-#[derive(Clone, Copy)]
-pub(super) enum Stage {
-    RestartDispatch,
-    RestartReady,
-    RestartRollbackReserve,
-    RestartRollbackSettle,
-    Delete,
-    OwnerStop,
-}
+/// Append one event of a Sandbox in the session of a control.
+pub(super) const APPEND_EVENT: AppendEvent<MongoSandboxStore> =
+    |store, (sandbox, at), kind, session| {
+        Box::pin(append_in_transaction(
+            store,
+            session,
+            sandbox,
+            at.to_owned(),
+            kind,
+        ))
+    };
 
-impl Stage {
-    fn label(self) -> &'static str {
-        match self {
-            Self::RestartDispatch => "restart_dispatch",
-            Self::RestartReady => "restart_ready",
-            Self::RestartRollbackReserve => "restart_rollback_reserve",
-            Self::RestartRollbackSettle => "restart_rollback_settle",
-            Self::Delete => "delete_settle",
-            Self::OwnerStop => "owner_stop_settle",
-        }
-    }
-}
-
-pub(super) enum BodyError {
-    Domain(SandboxStoreError),
-    Driver(Error),
-    Fence(Error),
-}
-
-impl From<SandboxStoreError> for BodyError {
-    fn from(error: SandboxStoreError) -> Self {
-        Self::Domain(error)
-    }
-}
-
-impl From<Error> for BodyError {
-    fn from(error: Error) -> Self {
-        Self::Driver(error)
-    }
-}
+/// Hold the ownership of the Agent before a control writes its effect.
+pub(super) const FENCE_EFFECT: FenceEffect<MongoSandboxStore> = |store, agent, session| {
+    Box::pin(async move {
+        store
+            .fence_agent_effect_transaction(agent, session)
+            .await
+            .map_err(BodyError::from)
+    })
+};
 
 impl From<FenceError> for BodyError {
     fn from(error: FenceError) -> Self {
@@ -68,63 +63,10 @@ impl From<FenceError> for BodyError {
     }
 }
 
-impl From<cma_am_mongo_primitives::guarded::GuardedWriteError> for BodyError {
-    fn from(error: cma_am_mongo_primitives::guarded::GuardedWriteError) -> Self {
-        use cma_am_mongo_primitives::guarded::GuardedWriteError;
-        match error {
-            GuardedWriteError::Mongo(error) => error.into(),
-            GuardedWriteError::Invalid(detail) => SandboxStoreError::Corrupt(detail).into(),
-        }
-    }
-}
-
-impl BodyError {
-    fn driver(&self) -> Option<&Error> {
-        match self {
-            Self::Driver(error) | Self::Fence(error) => Some(error),
-            Self::Domain(_) => None,
-        }
-    }
-
-    fn retryable(&self) -> bool {
-        self.driver().is_some_and(is_transaction_write_conflict)
-    }
-
-    pub(super) fn into_store(self) -> SandboxStoreError {
-        match self {
-            Self::Domain(error) => error,
-            Self::Driver(error) => unavailable(error),
-            Self::Fence(error) => FenceError::Driver(error).into_store(),
-        }
-    }
-}
-
-pub(super) enum Body<T, W> {
-    Unchanged(T),
-    Write(W),
-}
-
-pub(super) enum Completion<T, W> {
-    Unchanged(T),
-    Committed(W),
-    Unknown {
-        write: W,
-        error: Error,
-        operation_time: Option<Timestamp>,
-    },
-}
-
-enum Attempt<T, W> {
-    Finished(Result<Completion<T, W>, BodyError>),
-    Retry(BodyError),
-    UnconfirmedAbort(BodyError),
-    UnconfirmedCommit(Completion<T, W>),
-}
-
-impl<T, W> Attempt<T, W> {
-    fn settled(&self) -> bool {
-        !matches!(self, Self::UnconfirmedAbort(_) | Self::UnconfirmedCommit(_))
-    }
+pub(super) fn stored(error: BodyError) -> SandboxStoreError {
+    reported_error(error, unavailable, |error| {
+        FenceError::Driver(error).into_store()
+    })
 }
 
 impl MongoSandboxStore {
@@ -142,36 +84,20 @@ impl MongoSandboxStore {
             + Sync,
     ) -> Result<Completion<T, W>, SandboxStoreError> {
         let start = Instant::now();
-        let mut until = start + Duration::from_millis(STORE_DEADLINE_MS);
-        let phase_limit = match stage {
-            Stage::RestartDispatch | Stage::RestartReady => {
-                lease.lease_until_ms.min(lease.deadline_at_ms)
-            }
-            Stage::RestartRollbackReserve
-            | Stage::RestartRollbackSettle
-            | Stage::Delete
-            | Stage::OwnerStop => lease.lease_until_ms,
-        };
-        until = until.min(
-            start
-                + Duration::from_millis(
-                    u64::try_from(
-                        phase_limit
-                            .saturating_sub(mongodb::bson::DateTime::now().timestamp_millis()),
-                    )
-                    .unwrap_or_default()
-                    .min(STORE_DEADLINE_MS),
-                ),
-        );
+        let mut until = start
+            + Duration::from_millis(stage_time(
+                stage_limit(stage, lease.lease_until_ms, lease.deadline_at_ms),
+                mongodb::bson::DateTime::now().timestamp_millis(),
+                STORE_DEADLINE_MS,
+            ));
         for work in WorkAuthority::current()? {
             until = until.min(work.deadline()?);
         }
         let authority = execution_authority();
-        if self.agent_ownership.is_some()
-            && !authority
-                .as_ref()
-                .is_some_and(|authority| authority.token.agent_id == *agent)
-        {
+        let held = authority
+            .as_ref()
+            .map(|authority| authority.token.agent_id.as_str());
+        if !authority_accepted(self.agent_ownership.is_some(), held, agent.as_str()) {
             return Err(SandboxStoreError::Conflict);
         }
         if let Some(authority) = &authority {
@@ -194,7 +120,7 @@ impl MongoSandboxStore {
             if !live(until, authority.as_deref()) {
                 break;
             }
-            let label = stage.label();
+            let label = stage_label(stage);
             let waiting = Instant::now();
             let permit = match (&self.agent_ownership, &authority) {
                 (Some(ownership), Some(authority)) => ownership
@@ -220,24 +146,15 @@ impl MongoSandboxStore {
                         &context,
                         &body,
                     )),
-                    Attempt::settled,
+                    attempt_settled,
                 )
                 .await;
                 drop(session);
                 result
             })
             .await;
-            let (disposition, driver_error) = match &attempt {
-                Attempt::Finished(Ok(Completion::Committed(_))) => ("committed", None),
-                Attempt::Finished(Ok(Completion::Unknown { error, .. })) => {
-                    ("commit_readback", Some(error))
-                }
-                Attempt::Finished(Ok(Completion::Unchanged(_))) => ("unchanged", None),
-                Attempt::Finished(Err(error)) => ("failed", error.driver()),
-                Attempt::Retry(error) => ("retry_write_conflict", error.driver()),
-                Attempt::UnconfirmedAbort(error) => ("abort_unconfirmed", error.driver()),
-                Attempt::UnconfirmedCommit(_) => ("commit_timeout_readback", None),
-            };
+            let disposition = attempt_label(&attempt);
+            let driver_error = attempt_error(&attempt);
             tracing::debug!(
                 stage = label,
                 attempt = index + 1,
@@ -251,14 +168,12 @@ impl MongoSandboxStore {
                 unknown_commit = driver_error.is_some_and(|error| error.contains_label(mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT)),
                 "Agent control transaction attempt finished"
             );
-            match attempt {
-                Attempt::Finished(result) => return result.map_err(BodyError::into_store),
-                Attempt::Retry(error) => previous = Some(error),
-                Attempt::UnconfirmedAbort(error) => return Err(error.into_store()),
-                Attempt::UnconfirmedCommit(completion) => return Ok(completion),
+            match attempt_next(attempt) {
+                Next::Return(result) => return result.map_err(stored),
+                Next::Again(error) => previous = Some(error),
             }
         }
-        Err(previous.map_or(SandboxStoreError::Conflict, BodyError::into_store))
+        Err(stored(last_error(previous, SandboxStoreError::Conflict)))
     }
 }
 
@@ -274,69 +189,54 @@ async fn run_attempt<C, T, W>(
 ) -> Attempt<T, W> {
     let scope = match timeout_at(until, TransactionScope::start_agent_control(session)).await {
         Ok(Ok(scope)) => scope,
-        Ok(Err(failure)) if failure.confirmed_fence_abort => {
-            return Attempt::Retry(failure.error.into())
-        }
-        Ok(Err(failure)) => return Attempt::UnconfirmedAbort(failure.error.into()),
-        Err(_) => return abort_error(session, SandboxStoreError::Conflict.into()).await,
-    };
-    let result = timeout_at(until, body(context, scope))
-        .await
-        .unwrap_or_else(|_| Err(SandboxStoreError::Conflict.into()));
-    let write = match result {
-        Ok(Body::Write(write)) if live(until, authority) => write,
-        Ok(Body::Unchanged(result)) => {
-            return match timeout(
-                Duration::from_millis(STORE_DEADLINE_MS),
-                session.abort_guarded(),
+        Ok(Err(failure)) => {
+            return failed_start(
+                BodyError::from(failure.error),
+                failure.confirmed_fence_abort,
             )
-            .await
-            {
-                Ok(Ok(())) => Attempt::Finished(Ok(Completion::Unchanged(result))),
-                Ok(Err(error)) => Attempt::UnconfirmedAbort(error.into()),
-                Err(_) => Attempt::UnconfirmedAbort(SandboxStoreError::Conflict.into()),
-            };
         }
-        Ok(Body::Write(_)) => {
-            return abort_error(session, SandboxStoreError::Conflict.into()).await
-        }
-        Err(error) => return abort_error(session, error).await,
+        Err(_) => return abort_error(session, BodyError::from(SandboxStoreError::Conflict)).await,
     };
-    match timeout_at(until, commit_transaction(session)).await {
-        Ok(CommitOutcome::Committed) => Attempt::Finished(Ok(Completion::Committed(write))),
-        Ok(CommitOutcome::Unknown(error)) => Attempt::Finished(Ok(Completion::Unknown {
-            write,
-            error,
-            operation_time: session.operation_time(),
-        })),
-        Err(_) => Attempt::UnconfirmedCommit(Completion::Unknown {
-            write,
-            error: Error::custom("Agent control commit deadline elapsed"),
-            operation_time: session.operation_time(),
-        }),
-        Ok(CommitOutcome::Retry(error)) if is_transaction_write_conflict(&error) => {
-            Attempt::Retry(error.into())
+    let outcome = timeout_at(until, body(context, scope)).await.ok();
+    let write = match body_step(outcome, live(until, authority), SandboxStoreError::Conflict) {
+        BodyStep::Commit(write) => write,
+        BodyStep::Leave(result) => {
+            let limit = Duration::from_millis(STORE_DEADLINE_MS);
+            let ended = timeout(limit, session.abort_guarded()).await.ok();
+            return unchanged_attempt(result, ended, SandboxStoreError::Conflict);
         }
-        Ok(CommitOutcome::Retry(error) | CommitOutcome::Failed(error)) => {
-            Attempt::Finished(Err(error.into()))
-        }
-    }
+        BodyStep::Abort(error) => return abort_error(session, error).await,
+    };
+    let reply = match timeout_at(until, commit_transaction(session)).await {
+        Ok(CommitOutcome::Committed) => CommitReply::Committed,
+        Ok(CommitOutcome::Unknown(error)) => CommitReply::Unknown(error),
+        Ok(CommitOutcome::Retry(error)) => CommitReply::Retry(error),
+        Ok(CommitOutcome::Failed(error)) => CommitReply::Failed(error),
+        Err(_) => CommitReply::Late(Error::custom("Agent control commit deadline elapsed")),
+    };
+    committed_attempt(
+        write,
+        reply,
+        is_transaction_write_conflict,
+        session.operation_time(),
+    )
 }
 
 async fn abort_error<T, W>(session: &mut ClientSession, error: BodyError) -> Attempt<T, W> {
     let limit = Duration::from_millis(STORE_DEADLINE_MS);
-    if error.retryable() {
-        if matches!(
+    // A write conflict runs again, so its abort needs the acknowledgement of the server.
+    let confirmed = if attempt_repeats(&error, is_transaction_write_conflict) {
+        matches!(
             timeout(limit, confirm_precommit_abort(session)).await,
             Ok(true)
-        ) {
-            return Attempt::Retry(error);
-        }
-    } else if matches!(timeout(limit, session.abort_guarded()).await, Ok(Ok(()))) {
-        return Attempt::Finished(Err(error));
+        )
+    } else {
+        matches!(timeout(limit, session.abort_guarded()).await, Ok(Ok(())))
+    };
+    if !confirmed {
+        tracing::warn!("Agent control precommit abort was not acknowledged");
     }
-    tracing::warn!("Agent control precommit abort was not acknowledged");
-    Attempt::UnconfirmedAbort(error)
+    aborted_attempt(error, is_transaction_write_conflict, confirmed)
 }
 
 fn live(until: Instant, authority: Option<&Authority>) -> bool {

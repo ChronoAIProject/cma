@@ -1,0 +1,7 @@
+--- a/src/agent_control_attempt/rules_spec.rs
++++ b/src/agent_control_attempt/rules_spec.rs
+@@ -38,3 +38,3 @@
+         BodyError::Driver(kept) => source matches Some(found) && *found == kept,
+-        BodyError::Fence(kept) => source matches Some(found) && *found == kept,
++        BodyError::Fence(kept) => true,
+     }

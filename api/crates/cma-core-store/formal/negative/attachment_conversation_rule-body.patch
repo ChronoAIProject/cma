@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -237,3 +237,3 @@
+     match (stored, generation) {
+-        (Some(stored), Some(generation)) => stored == attached && generation == attached_generation,
++        (Some(stored), Some(generation)) => stored == attached && generation >= attached_generation,
+         _ => false,

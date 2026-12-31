@@ -197,7 +197,7 @@ pub(super) async fn snapshot(store: &MongoSandboxStore, original: &RecoveryWork)
         .unwrap();
     let snapshot = Snapshot {
         agent: crate::store::agents::read_agent(&row).unwrap(),
-        carrier: records::collection(store)
+        carrier: records::collection(store.core())
             .find_one(doc! {"_id":&key})
             .session(&mut session)
             .await

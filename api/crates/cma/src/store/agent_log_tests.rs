@@ -1,4 +1,5 @@
 use super::*;
+use mongodb::bson::doc;
 
 fn verify_complete_log(
     agent_id: &AgentId,

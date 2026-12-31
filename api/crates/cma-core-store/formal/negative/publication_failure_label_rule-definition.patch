@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/contention/rules_spec.rs
++++ b/src/agent_worker_transaction/contention/rules_spec.rs
+@@ -32,3 +32,3 @@
+         PublicationFailure::KnownAbortedCas => "known_aborted_cas"@,
+-        PublicationFailure::OwnerAuthorityRefused => "owner_authority_refused"@,
++        PublicationFailure::OwnerAuthorityRefused => name@,
+         PublicationFailure::WorkLeaseChanged => "work_lease_changed"@,

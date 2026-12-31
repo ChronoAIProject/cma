@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules.rs
++++ b/src/agent_runtime_attachment/rules.rs
+@@ -257,3 +257,3 @@
+ pub fn startup_receiver(epoch: Option<u64>, member: &str, owner_epoch: u64, owner: &str) -> bool {
+-    matches!(epoch, Some(epoch) if epoch == owner_epoch) && member == owner
++    matches!(epoch, Some(epoch) if epoch <= owner_epoch) && member == owner
+ }

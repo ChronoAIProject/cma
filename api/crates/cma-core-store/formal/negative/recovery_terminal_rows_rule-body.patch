@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/source/rules.rs
++++ b/src/agent_capacity_recovery/source/rules.rs
+@@ -20,3 +20,3 @@
+     if rows >= 2 {
+-        Some((rows - 2, rows - 1))
++        Some((rows - 1, rows - 1))
+     } else {

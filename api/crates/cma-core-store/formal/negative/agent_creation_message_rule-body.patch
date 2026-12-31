@@ -1,0 +1,7 @@
+--- a/src/agent_admission/creation/rules.rs
++++ b/src/agent_admission/creation/rules.rs
+@@ -37,3 +37,3 @@
+ pub fn keeps_message(path: AdmissionPath) -> bool {
+-    !matches!(path, AdmissionPath::NonLifecycle)
++    !matches!(path, AdmissionPath::NoFirstMessage)
+ }

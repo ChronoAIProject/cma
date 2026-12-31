@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/discovery/rules.rs
++++ b/src/agent_capacity_recovery/discovery/rules.rs
+@@ -127,3 +127,3 @@
+             Ordering::Less => true,
+-            Ordering::Equal => matches!(compare_key_bytes(prior_key, key), Ordering::Less),
++            Ordering::Equal => !matches!(compare_key_bytes(prior_key, key), Ordering::Greater),
+             Ordering::Greater => false,

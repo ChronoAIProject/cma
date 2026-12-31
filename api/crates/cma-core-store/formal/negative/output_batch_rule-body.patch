@@ -1,0 +1,8 @@
+--- a/src/cancel_output_revisions/rules.rs
++++ b/src/cancel_output_revisions/rules.rs
+@@ -295,4 +295,3 @@
+ ) -> bool {
+-    entries > 0
+-        && revision.checked_add(1) == Some(next_revision)
++    revision.checked_add(1) == Some(next_revision)
+         && last_seq.checked_add(entries as u64) == Some(next_last_seq)

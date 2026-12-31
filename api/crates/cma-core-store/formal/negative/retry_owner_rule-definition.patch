@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/retained_connection/rules_spec.rs
++++ b/src/agent_failure_pacing/retained_connection/rules_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn retry_owner_rule(owner: Option<&str>, agent: &str, result: bool) -> bool {
+-    result <==> (owner matches Some(owner) ==> owner@ == agent@)
++    result ==> (owner matches Some(owner) ==> owner@ == agent@)
+ }

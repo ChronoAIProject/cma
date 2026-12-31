@@ -714,7 +714,7 @@ fn retained_native_home(sandbox_id: &str) -> layer2_core::sandbox::SandboxHome {
     home
 }
 
-fn retained_source() -> layer2_core::sandbox::Sandbox {
+pub(super) fn retained_source() -> layer2_core::sandbox::Sandbox {
     use layer2_core::sandbox::{RuntimeBinding, SandboxHomeRecovery};
     let mut sandbox = super::legacy_receipts::sandbox("sbx-retained");
     let home = retained_native_home("sbx-retained");

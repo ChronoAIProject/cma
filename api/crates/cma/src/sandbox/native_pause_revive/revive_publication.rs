@@ -106,7 +106,8 @@ impl RetainedReviveBatch {
 /// target on the Active row, and the reconciler continues it.
 async fn continue_image_update(store: &MongoSandboxStore, ctx: &OperationContext) {
     if let Err(error) = store
-        .continue_image_update_followup(&ctx.sandbox_id, &ctx.lease.owner_member)
+        .core()
+        .continue_image_update_followup(store, &ctx.sandbox_id, &ctx.lease.owner_member)
         .await
     {
         tracing::warn!(

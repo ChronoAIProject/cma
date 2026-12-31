@@ -1,0 +1,7 @@
+--- a/src/agent_admission/records/rules.rs
++++ b/src/agent_admission/records/rules.rs
+@@ -149,3 +149,3 @@
+         Some(agent) => Ok(agent),
+-        None => Err(BindingRefusal::NoAgent),
++        None => Err(BindingRefusal::OtherRequest),
+     }

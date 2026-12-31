@@ -1,0 +1,7 @@
+--- a/src/agent_worker_capacity/rules_spec.rs
++++ b/src/agent_worker_capacity/rules_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn capacity_same_effect_rule(left: CapacityEffect, right: CapacityEffect, same: bool) -> bool {
+-    same <==> left == right
++    same <==> (left == right || left is RemoveHome)
+ }

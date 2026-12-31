@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/observations/rules.rs
++++ b/src/agent_capacity_recovery/observations/rules.rs
+@@ -96,3 +96,3 @@
+         }
+-        _ => (Stage::Blocked, Outcome::Refused),
++        _ => (Stage::Blocked, Outcome::Observed),
+     }

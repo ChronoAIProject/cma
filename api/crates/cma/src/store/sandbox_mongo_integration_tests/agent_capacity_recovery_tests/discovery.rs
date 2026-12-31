@@ -17,7 +17,7 @@ mod bounds;
 async fn capacity_discovery_keysets_are_bounded_separate_and_grant_no_authority() {
     let (client, name) = database("capacity_discovery").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let collection = records::collection(&store);
+    let collection = records::collection(store.core());
     crate::store::agent_log_segments::schema::migrate(&client.database(&name))
         .await
         .unwrap();
@@ -124,7 +124,7 @@ async fn capacity_restart_lookup_includes_completed_work_and_refuses_overflow() 
     crate::store::agent_log_segments::schema::migrate(&client.database(&name))
         .await
         .unwrap();
-    let collection = records::collection(&store);
+    let collection = records::collection(store.core());
     let service = RecoveryService::new(store.clone(), transactions::access(&store));
     let agent_id = records::test_support::work().request.agent_id;
     assert!(service.discover_agent(&agent_id).await.unwrap().is_empty());

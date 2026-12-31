@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_rules_spec.rs
+@@ -194,5 +194,5 @@
+ ) -> bool {
+     match step {
+-        Ok(RefreshStep::Supersede) => later_step.ensures((), true),
++        Ok(RefreshStep::Supersede) => true,
+         Ok(step) => later_step.ensures((), false) && unchanged.ensures((), step is Replay)
+             && exists|valid: Result<(), E>| #[trigger] validate.ensures((), valid) && valid is Ok,

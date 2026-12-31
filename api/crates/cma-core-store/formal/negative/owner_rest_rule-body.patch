@@ -1,0 +1,7 @@
+--- a/src/agent_stop_evidence/rules.rs
++++ b/src/agent_stop_evidence/rules.rs
+@@ -216,3 +216,3 @@
+         && agent.requested.is_none()
+-        && agent.operation.is_none()
++        && agent.requested.is_none()
+         && stored_text(agent.stopped_at, completed.text)

@@ -198,7 +198,7 @@ async fn continue_followup(
     store: &MongoSandboxStore,
     request: &SandboxImageRotationRequest,
 ) -> Result<Option<SandboxMaintenanceOutcome>, SandboxStoreError> {
-    use super::sandbox_transactions::atomic_update::ImageUpdateFollowup;
+    use cma_core_store::sandbox_transactions::image_update_followup::ImageUpdateFollowup;
 
     let Some(current) = store.get_sandbox(&request.sandbox_id).await? else {
         return Ok(None);
@@ -211,7 +211,8 @@ async fn continue_followup(
     let member = store.sandbox_admission_member(&current.id)?;
     Ok(
         match store
-            .continue_image_update_followup(&current.id, &member)
+            .core()
+            .continue_image_update_followup(store, &current.id, &member)
             .await?
         {
             ImageUpdateFollowup::Staged => Some(SandboxMaintenanceOutcome::Scheduled),

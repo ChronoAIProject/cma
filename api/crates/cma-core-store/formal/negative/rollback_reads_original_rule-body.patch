@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rollback_home_rules.rs
++++ b/src/create_rollback/rollback_home_rules.rs
+@@ -102,5 +102,5 @@
+ pub fn rollback_reads_original(kind: MajorOpKind, custody: RollbackHomeCustody) -> bool {
+     match (kind, custody) {
+-        (MajorOpKind::ProvisionSandbox, RollbackHomeCustody::Unbound { pending }) => pending,
++        (MajorOpKind::ProvisionSandbox, RollbackHomeCustody::Unbound { .. }) => true,
+         _ => false,
+     }

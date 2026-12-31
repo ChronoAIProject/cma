@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/ownership/query_rules_spec.rs
++++ b/src/agent_failure_pacing/ownership/query_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn hint_event_level_rule(event: &str, level: EventLevel) -> bool {
+-    level is Warn <==> event@ == "unavailable"@
++    level is Warn ==> event@ == "unavailable"@
+ }

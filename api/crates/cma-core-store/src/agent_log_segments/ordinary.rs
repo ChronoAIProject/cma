@@ -52,7 +52,7 @@ pub struct PrefetchedSource {
     pub tail_witness: Option<Option<RawDocumentBuf>>,
 }
 
-// formal: no decision — Read the source without prefetched rows.
+// formal: core — Read the source without prefetched rows. | agent_log_segments::writer_commit::rules::stored_exactly
 pub async fn source<A: Sync, P: ReadPort>(
     store: AgentLogs<'_, A, P>,
     agent: &Agent,

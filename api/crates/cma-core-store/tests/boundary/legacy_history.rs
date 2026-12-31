@@ -175,7 +175,7 @@ fn the_tombstone_digest_uses_the_exact_three_ordered_values() {
 
 #[tokio::test]
 async fn a_late_tombstone_is_retained_once_under_its_own_policy() {
-    use super::mongo_peer::{batch, Peer};
+    use super::scripted_peer::{batch, Peer};
     use cma_core_store::CoreStore;
     use layer2_core::profiles::content_digest;
     use mongodb::bson::{doc, Bson, Document};

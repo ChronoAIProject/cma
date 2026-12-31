@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/discovery/rules_spec.rs
++++ b/src/agent_capacity_recovery/discovery/rules_spec.rs
+@@ -45,3 +45,3 @@
+     result <==> (previous matches Some((prior_at, prior_key)) ==>
+-        key_before(prior_at@, at@) || (prior_at@ == at@ && key_before(prior_key@, key@)))
++        key_before(prior_at@, at@) || prior_at@ == at@)
+ }

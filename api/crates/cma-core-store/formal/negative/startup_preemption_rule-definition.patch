@@ -1,0 +1,7 @@
+--- a/src/agent_worker_store/startup_claim/rules_spec.rs
++++ b/src/agent_worker_store/startup_claim/rules_spec.rs
+@@ -78,3 +78,3 @@
+ pub open spec fn startup_preemption_rule(outcome: PreemptionOutcome, fence: u64, taken: bool) -> bool {
+-    taken <==> outcome == (PreemptionOutcome::Applied { fence })
++    taken ==> outcome is Applied
+ }

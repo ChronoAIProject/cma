@@ -1,0 +1,6 @@
+--- a/src/agent_admission/first_command/rules_spec.rs
++++ b/src/agent_admission/first_command/rules_spec.rs
+@@ -131,3 +131,2 @@
+         &&& release.names_operation
+-        &&& release.fence == Some(fence)
+         &&& release.status matches Some(status) && after_startup(status@)

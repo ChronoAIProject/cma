@@ -148,9 +148,10 @@ async fn capacity_lineage_refuses_oversized_child_set_before_mutation() {
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     assert!(matches!(
         crate::store::agent_capacity_recovery::lineage::agents(
-            &store,
+            store.core(),
             &original.sandbox_id,
-            &mut scope
+            &mut scope,
+            crate::store::agents::read_agent
         )
         .await,
         Err(
@@ -189,7 +190,7 @@ async fn capacity_lineage_refuses_oversized_workspace_set_before_mutation() {
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     assert!(matches!(
         crate::store::agent_capacity_recovery::lineage::workspaces(
-            &store,
+            store.core(),
             &agent.sandbox_id,
             &mut scope
         )

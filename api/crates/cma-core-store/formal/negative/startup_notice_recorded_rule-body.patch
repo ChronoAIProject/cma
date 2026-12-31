@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/evidence/rules.rs
++++ b/src/agent_log_segments/startup_failure/notice/evidence/rules.rs
+@@ -254,3 +254,3 @@
+ ) -> Result<bool, E> {
+-    if !(agent.0 == agent.1 && position.0 == position.1 && sign_in) {
++    if !(agent.0 == agent.1 && position.0 == position.1) {
+         return Ok(false);

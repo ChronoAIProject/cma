@@ -76,7 +76,7 @@ fn palette_update_and_assignment_acknowledgements_are_exact() {
 
 #[tokio::test]
 async fn the_store_port_reads_and_writes_one_owner_palette() {
-    use super::mongo_peer::{batch, Peer};
+    use super::scripted_peer::{batch, Peer};
     use cma_core_store::CoreStore;
     use layer2_core::{
         sandbox::{

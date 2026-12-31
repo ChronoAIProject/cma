@@ -1,0 +1,7 @@
+--- a/src/agent_control_attempt/rules.rs
++++ b/src/agent_control_attempt/rules.rs
+@@ -187,3 +187,3 @@
+         BodyError::Driver(source) => driver(source),
+-        BodyError::Fence(source) => fence(source),
++        BodyError::Fence(source) => driver(source),
+     }

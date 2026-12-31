@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_ready/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_ready/rules_spec.rs
+@@ -40,3 +40,3 @@
+         FenceCheck::StaleFence => refused == Some(ReadyAnswer::StaleFence),
+-        FenceCheck::Superseded => refused == Some(ReadyAnswer::Superseded),
++        FenceCheck::Superseded => refused is Some,
+     }

@@ -1,0 +1,6 @@
+--- a/src/connection_recovery_activity/rules.rs
++++ b/src/connection_recovery_activity/rules.rs
+@@ -235,3 +235,2 @@
+         || !matches!(next.status, AgentStatus::Ready)
+-        || next.lease.is_some()
+         || !quiet(&next.work)

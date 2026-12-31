@@ -1,0 +1,9 @@
+--- a/src/create_rollback/home_dispatch_rules_spec.rs
++++ b/src/create_rollback/home_dispatch_rules_spec.rs
+@@ -70,5 +70,5 @@
+ pub open spec fn home_replay_rule<A>(marker: HomeMarker, answer: Option<A>, step: HomeReplayStep<A>) -> bool {
+     match step {
+-        HomeReplayStep::Refuse => marker is Foreign,
++        HomeReplayStep::Refuse => true,
+         HomeReplayStep::Observe => !(marker is Foreign) && answer is None,
+         HomeReplayStep::ReadAnswer(read) => !(marker is Foreign) && answer == Some(read),

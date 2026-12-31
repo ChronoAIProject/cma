@@ -1,0 +1,9 @@
+--- a/src/lifecycle_execution/cleanup_rules_spec.rs
++++ b/src/lifecycle_execution/cleanup_rules_spec.rs
+@@ -16,5 +16,5 @@
+ 
+ pub open spec fn cleanup_aborts_rule(result: CleanupResult, aborts: bool) -> bool {
+-    aborts == (result is BodyRefused || result is BodyFailed)
++    aborts == (result is BodyRefused || result is CommitUnresolved)
+ }
+ 

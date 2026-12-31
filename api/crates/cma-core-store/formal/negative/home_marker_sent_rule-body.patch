@@ -1,0 +1,9 @@
+--- a/src/create_rollback/home_dispatch_rules.rs
++++ b/src/create_rollback/home_dispatch_rules.rs
+@@ -139,5 +139,5 @@
+     match marker {
+         HomeMarker::Plain | HomeMarker::Single => true,
+-        HomeMarker::Foreign => false,
++        HomeMarker::Foreign => true,
+     }
+ }

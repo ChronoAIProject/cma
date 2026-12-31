@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules_spec.rs
++++ b/src/agent_runtime_attachment/rules_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn attachment_hex_rule(bytes: Seq<u8>, length: usize, result: bool) -> bool {
+-    result == (bytes.len() == length && forall |i: int| 0 <= i < bytes.len() ==> attachment_hex_digit(#[trigger] bytes[i]))
++    result == (bytes.len() <= length && forall |i: int| 0 <= i < bytes.len() ==> attachment_hex_digit(#[trigger] bytes[i]))
+ }

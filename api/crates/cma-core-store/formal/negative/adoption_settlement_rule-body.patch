@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/retirement/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/retirement/rules.rs
+@@ -68,3 +68,3 @@
+ pub fn retirement_written(retired: Option<bool>) -> bool {
+-    matches!(retired, Some(true))
++    retired.is_some()
+ }

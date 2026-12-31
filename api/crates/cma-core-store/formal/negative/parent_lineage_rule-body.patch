@@ -1,0 +1,7 @@
+--- a/src/agent_control_lineage/rules.rs
++++ b/src/agent_control_lineage/rules.rs
+@@ -254,3 +254,3 @@
+         && parents.workspace.0 == agent.workspace
+-        && parents.workspace.1 == agent.sandbox
++        && parents.worktree.sandbox == agent.sandbox
+         && parents.workspace.2 == agent.owner

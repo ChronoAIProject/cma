@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/retry_audit/rules_spec.rs
++++ b/src/agent_worker_transaction/retry_audit/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn audit_fresh_rule(age_nanos: u128, result: bool) -> bool {
+-    result <==> age_nanos < 3_600_000_000_000
++    result <==> age_nanos <= 3_600_000_000_000
+ }

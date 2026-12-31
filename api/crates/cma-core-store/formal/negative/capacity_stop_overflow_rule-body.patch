@@ -1,0 +1,8 @@
+--- a/src/agent_worker_capacity/rules.rs
++++ b/src/agent_worker_capacity/rules.rs
+@@ -574,4 +574,4 @@
+     matches!(p.status, AgentStatus::Stopping)
+-        && p.requested_stop.is_some()
++        && (empty_retry(p) || p.requested_stop.is_some())
+         && holds_operation(p, true)
+         && (empty_retry(p)

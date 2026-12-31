@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/observer/rules_spec.rs
++++ b/src/agent_observation_lease/observer/rules_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn reading_renewal_rule(acquires: bool, due: bool, renews: bool) -> bool {
+-    renews <==> acquires && due
++    renews ==> due
+ }

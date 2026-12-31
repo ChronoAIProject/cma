@@ -1,6 +1,7 @@
 //! Lend the member admission, the fences and the log proofs to the writer claims in Core Store.
 
 use cma_core_store::agent_log_segments::{Head, TransactionLogError};
+use cma_core_store::agent_worker_transaction::pending_adoption::lineage::fence_replacement;
 use cma_core_store::child_writer_claims::{
     self, ClaimError, ClaimHolds, ClaimLog, ClaimOwner, ClaimReaders, OpenFailure, WriterClaim,
 };
@@ -46,8 +47,13 @@ pub(super) async fn persist_observed(
         },
         holds: ClaimHolds {
             adoption: |store, row, current, parent, session| {
-                Box::pin(witness::fence_replacement(
-                    store, row, current, parent, session,
+                Box::pin(fence_replacement(
+                    store.core(),
+                    row,
+                    current,
+                    parent,
+                    store.segment_adoption_enabled,
+                    session,
                 ))
             },
             adoption_marker: |claimed| (witness::FIELD, witness::pending_step(claimed)),

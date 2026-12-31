@@ -1,0 +1,7 @@
+--- a/src/agent_runtime_attachment/rules_spec.rs
++++ b/src/agent_runtime_attachment/rules_spec.rs
+@@ -94,3 +94,3 @@
+         &&& attached.operation@ == proved.operation@
+-        &&& attached.fence == proved.fence
++        &&& attached.fence >= proved.fence
+         &&& attached.conversation@ == proved.conversation@

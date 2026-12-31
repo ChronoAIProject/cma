@@ -1,0 +1,7 @@
+--- a/src/agent_admission/reuse/rules_spec.rs
++++ b/src/agent_admission/reuse/rules_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn reuse_parents_rule(mode: ReuseMode, advances: bool) -> bool {
+-    advances <==> !(mode is Filled)
++    advances ==> !(mode is Filled)
+ }

@@ -5,67 +5,17 @@ use crate::store::agent_control_attempt::{Body, Completion, Stage};
 use crate::store::{
     agent_control_receipt::read_owner_stop_acknowledgement, agent_log_segments::capture,
 };
-use cma_am_mongo_primitives::guarded::{
+pub(in crate::store) use cma_core_store::agent_restart_dispatch::{
+    PinnedRestartDispatch, ACTIVE_RESTART_RELAY_PREDECESSOR, ACTIVE_RESTART_STREAM,
+    PINNED_RESTART_DISPATCH, SETTLED_RESTART_DISPATCH,
+};
+use cma_core_store::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
 use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, SandboxStatus, WorkspaceStatus};
-use layer3_adapter::wire::v4::{MutationProvenance, RestartAgentPayload, RestartAgentRequest};
+use layer3_adapter::wire::v4::RestartAgentRequest;
 use layer3_adapter::AgentOpenRequest;
 use mongodb::bson::Document;
-use serde::{Deserialize, Serialize};
-
-pub(in crate::store) const PINNED_RESTART_DISPATCH: &str = "agent_restart_dispatch";
-pub(in crate::store) const SETTLED_RESTART_DISPATCH: &str = "agent_restart_open_qualification";
-pub(in crate::store) const ACTIVE_RESTART_STREAM: &str = "control_restart_stream_v1";
-pub(in crate::store) const ACTIVE_RESTART_RELAY_PREDECESSOR: &str =
-    "control_restart_relay_predecessor";
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct PinnedRestartDispatch {
-    pub(crate) operation_id: String,
-    pub(crate) write_fence: u64,
-    pub(crate) payload_sha256: String,
-    pub(crate) payload: RestartAgentPayload,
-    pub(crate) provenance: MutationProvenance,
-    pub(crate) attachment: AgentOpenRequest,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) stream_id: Option<uuid::Uuid>,
-}
-
-impl PinnedRestartDispatch {
-    pub(crate) fn request(&self) -> RestartAgentRequest {
-        RestartAgentRequest::new_v4(
-            self.write_fence,
-            self.payload.clone(),
-            self.provenance.clone(),
-        )
-    }
-
-    pub(super) fn matches(&self, agent: &Agent, lease: &ActiveOpLease) -> bool {
-        let conversation_id: &str = self.payload.agent.conversation_id.0.as_ref();
-        self.operation_id == lease.op_id
-            && self.write_fence >= lease.originating_fence()
-            && self.write_fence <= lease.op_fence
-            && self.provenance.originating_fence == lease.originating_fence()
-            && self.provenance.runtime.sandbox_id == agent.sandbox_id.as_str()
-            && self.provenance.workspace_id.as_deref() == Some(agent.workspace_id.as_str())
-            && self.payload.agent.agent_id.as_str() == agent.id.as_str()
-            && Some(conversation_id) == agent.conversation.conversation_id.as_deref()
-            && self.payload.rt_op_id
-                == lease
-                    .effect_keys(agent.id.as_str())
-                    .supervisor_operation_key("restart_agent")
-                    .as_str()
-            && self.attachment.operation_id == self.payload.rt_op_id
-            && self.attachment.options.slot == self.payload.agent.agent_id
-            && self.attachment.resume_conversation.as_deref() == Some(conversation_id)
-            && self.attachment.has_valid_sha256()
-            && self.stream_id.is_none_or(|id| !id.is_nil())
-            && layer2_core::profiles::content_digest(&self.payload)
-                .is_ok_and(|digest| digest == self.payload_sha256)
-    }
-}
 
 impl MongoSandboxStore {
     pub(crate) async fn pin_scoped_restart_dispatch(
@@ -425,7 +375,7 @@ fn plan_transition(
     // The acceptance reserves the successor; Ready advances the Agent log and
     // the published conversation generation together after verified attachment.
     let acceptance = AgentRestartAcceptance {
-        operation_id: receipts::operation_id(&request.claim),
+        operation_id: restart_operation_id(&request.claim),
         agent_id: agent.id.clone(),
         worktree_id: agent.worktree_id.clone(),
         revision: next.revision,

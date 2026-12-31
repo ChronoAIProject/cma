@@ -1,0 +1,7 @@
+--- a/src/agent_failure_pacing/rules.rs
++++ b/src/agent_failure_pacing/rules.rs
+@@ -182,3 +182,3 @@
+     match seconds {
+-        Some(seconds) if seconds <= u64::MAX - 300 => LatestDelay::Second(seconds + 300),
++        Some(seconds) if seconds <= u64::MAX - 300 => LatestDelay::Second(seconds + 299),
+         Some(_) => LatestDelay::Second(u64::MAX),
