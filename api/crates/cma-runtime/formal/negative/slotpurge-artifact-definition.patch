@@ -1,0 +1,5 @@
+--- a/src/slot_purge_plan_spec.rs
++++ b/src/slot_purge_plan_spec.rs
+@@ -47,1 +47,1 @@
+-    &&& action matches PurgeArtifact::Trash(record, owner) ==> binding == Some(record) && owner == operation
++    &&& true

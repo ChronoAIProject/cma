@@ -1939,3 +1939,5 @@ mod desktop_transport_plan;
 mod desktop_legacy_plan;
 #[path = "boundary/desktop_supervision_plan.rs"]
 mod desktop_supervision_plan;
+#[path = "boundary/slot_purge_plan.rs"]
+mod slot_purge_plan;

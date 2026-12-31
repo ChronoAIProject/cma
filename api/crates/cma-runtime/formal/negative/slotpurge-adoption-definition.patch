@@ -1,0 +1,5 @@
+--- a/src/slot_purge_plan_spec.rs
++++ b/src/slot_purge_plan_spec.rs
+@@ -76,1 +76,1 @@
+-    matched <==> (observed is None || (observed matches Some((owner, populated)) && !populated && same_bytes(owner@, operation@)))
++    true

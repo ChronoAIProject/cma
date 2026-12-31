@@ -1,0 +1,5 @@
+--- a/src/slot_purge_plan_spec.rs
++++ b/src/slot_purge_plan_spec.rs
+@@ -27,1 +27,1 @@
+-    &&& check matches Some(selected) ==> selected == target
++    &&& true

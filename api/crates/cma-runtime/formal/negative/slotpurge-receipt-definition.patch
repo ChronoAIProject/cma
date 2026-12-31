@@ -1,0 +1,5 @@
+--- a/src/slot_purge_plan_spec.rs
++++ b/src/slot_purge_plan_spec.rs
+@@ -58,1 +58,1 @@
+-    &&& receipt.live_processes == 0
++    &&& true

@@ -1,0 +1,5 @@
+--- a/src/slot_purge_plan.rs
++++ b/src/slot_purge_plan.rs
+@@ -113,1 +113,1 @@
+-        Some((record, true)) => Some(record),
++        Some((record, false)) => Some(record),
