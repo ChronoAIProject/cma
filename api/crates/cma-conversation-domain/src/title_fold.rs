@@ -127,16 +127,21 @@ pub fn title_start_row(
     ensures first_title_row_rule(title_events(rows@), setup_turn, result),
 ))]
 pub fn first_title_row(rows: &[TitleTranscriptEvent<'_>], setup_turn: u64) -> Option<usize> {
+    let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant forall |i: int| 0 <= i < index ==>
-            !title_start_after(#[trigger] title_events(rows@)[i], setup_turn),
+        invariant
+            index <= rows@.len(),
+            forall |i: int| 0 <= i < index ==>
+                !title_start_after(#[trigger] title_events(rows@)[i], setup_turn),
+        decreases rows@.len() - index,
     ))]
-    for index in 0..rows.len() {
+    while index < rows.len() {
         if let TitleTranscriptEvent::Start(turn) = rows[index] {
             if turn > setup_turn {
                 return Some(index);
             }
         }
+        index += 1;
     }
     None
 }
