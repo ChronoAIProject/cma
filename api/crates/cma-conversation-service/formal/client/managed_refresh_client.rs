@@ -2,11 +2,44 @@ use vstd::prelude::*;
 use cma_conversation_service::managed_refresh::rules::{
     guidance, guidance_entry, refresh_commit, refresh_cooldown, refresh_failure, refresh_guidance,
     refresh_parent, refresh_pending, refresh_receipt, refresh_source, RefreshAdmission, RefreshCommit,
-    RefreshSource,
+    refresh_writer_operation, refresh_writer_parent, RefreshSource,
 };
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
+use cma_sandbox_domain::status::SandboxStatus;
 
 verus! {
+
+pub fn check_refresh_writer_parent<C>(
+    owner: &str, other: &str, status: SandboxStatus, checkpoint: Option<&C>,
+) {
+    proof { reveal_strlit("owner"); reveal_strlit("other"); }
+    let changed = refresh_writer_parent("owner", "other", SandboxStatus::Active, None::<&u64>);
+    assert(!changed); // checks refresh_writer_parent_rule with managed_refresh_client::check_refresh_writer_parent in managed_refresh::managed_writer_refuses_a_changed_parent_or_operation
+    let current = refresh_writer_parent("owner", "owner", SandboxStatus::Active, None::<&u64>);
+    assert(current);
+    let actual = refresh_writer_parent(owner, other, status, checkpoint);
+    assert(actual <==> owner@ == other@ && status is Active && checkpoint is None);
+}
+
+pub fn check_refresh_writer_operation(
+    sequence: u64, operation: Option<(u64, AgentOperationDelivery, bool)>,
+) {
+    let wrong_sequence = refresh_writer_operation(
+        20, Some((21, AgentOperationDelivery::DispatchFenced, true)),
+    );
+    assert(!wrong_sequence); // checks refresh_writer_operation_rule with managed_refresh_client::check_refresh_writer_operation in managed_refresh::managed_writer_refuses_a_changed_parent_or_operation
+    let current = refresh_writer_operation(
+        20, Some((20, AgentOperationDelivery::DispatchFenced, true)),
+    );
+    assert(current);
+    let actual = refresh_writer_operation(sequence, operation);
+    if actual {
+        assert(operation is Some);
+        assert(operation->Some_0.0 == sequence);
+        assert(operation->Some_0.1 is DispatchFenced);
+        assert(operation->Some_0.2);
+    }
+}
 
 pub fn check_refresh_receipt<R>(origin: &str, receipt: Option<R>) {
     let transport = refresh_receipt(RefreshSource::Transport(origin), Some(37u64));

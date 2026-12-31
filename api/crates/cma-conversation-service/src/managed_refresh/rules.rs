@@ -1,11 +1,35 @@
 //! Validate the current and retained guidance before admitting managed context.
 
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
+use cma_sandbox_domain::status::SandboxStatus;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
+
+// Rule — A managed write needs the original owner on an active parent with no checkpoint capture.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_writer_parent_rule(owner, parent_owner, status, checkpoint, result)))]
+pub fn refresh_writer_parent<C>(
+    owner: &str,
+    parent_owner: &str,
+    status: SandboxStatus,
+    checkpoint: Option<&C>,
+) -> bool {
+    owner == parent_owner && matches!(status, SandboxStatus::Active) && checkpoint.is_none()
+}
+
+// Rule — Admit the original refresh write only while that sequence is dispatch-fenced.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_writer_operation_rule(sequence, operation, result)))]
+pub fn refresh_writer_operation(
+    sequence: u64,
+    operation: Option<(u64, AgentOperationDelivery, bool)>,
+) -> bool {
+    matches!(
+        operation,
+        Some((observed, AgentOperationDelivery::DispatchFenced, true)) if observed == sequence
+    )
+}
 
 // Rule — Maintenance uses the original parent guard only when the parent permits immediate dispatch.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_parent_rule(parent, queued, result)))]

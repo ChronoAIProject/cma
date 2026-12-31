@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules_spec.rs
++++ b/src/managed_refresh/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn refresh_writer_operation_rule(sequence: u64, operation: Option<(u64, AgentOperationDelivery, bool)>, result: bool) -> bool {
+-    result <==> operation == Some((sequence, AgentOperationDelivery::DispatchFenced, true))
++    result <==> operation is Some && operation->Some_0.1 is DispatchFenced && operation->Some_0.2
+ }

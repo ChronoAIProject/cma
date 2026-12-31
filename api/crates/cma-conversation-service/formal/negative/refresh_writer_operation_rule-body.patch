@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules.rs
++++ b/src/managed_refresh/rules.rs
+@@ -29,3 +29,3 @@
+         operation,
+-        Some((observed, AgentOperationDelivery::DispatchFenced, true)) if observed == sequence
++        Some((observed, AgentOperationDelivery::DispatchFenced, true)) if observed >= sequence
+     )

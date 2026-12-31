@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules.rs
++++ b/src/managed_refresh/rules.rs
+@@ -18,3 +18,3 @@
+ ) -> bool {
+-    owner == parent_owner && matches!(status, SandboxStatus::Active) && checkpoint.is_none()
++    owner != parent_owner && matches!(status, SandboxStatus::Active) && checkpoint.is_none()
+ }

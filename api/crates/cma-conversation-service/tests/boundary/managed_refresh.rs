@@ -76,3 +76,23 @@ fn managed_refresh_keeps_receipt_and_selected_origin() {
     );
     assert_eq!(refresh_receipt(RefreshSource::Transport("caller origin"), None::<&str>), None);
 }
+#[test]
+fn managed_writer_refuses_a_changed_parent_or_operation() {
+    use cma_conversation_service::managed_refresh::rules::{
+        refresh_writer_operation, refresh_writer_parent,
+    };
+    use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery::{
+        DispatchFenced, WriteConfirmed,
+    };
+    use cma_sandbox_domain::status::SandboxStatus::{Active, Paused};
+
+    assert!(refresh_writer_parent("owner", "owner", Active, None::<&u64>));
+    assert!(!refresh_writer_parent("owner", "other", Active, None::<&u64>));
+    assert!(!refresh_writer_parent("owner", "owner", Paused, None::<&u64>));
+    assert!(!refresh_writer_parent("owner", "owner", Active, Some(&19u64)));
+    assert!(refresh_writer_operation(20, Some((20, DispatchFenced, true))));
+    assert!(!refresh_writer_operation(20, Some((21, DispatchFenced, true))));
+    assert!(!refresh_writer_operation(20, Some((20, WriteConfirmed, true))));
+    assert!(!refresh_writer_operation(20, Some((20, DispatchFenced, false))));
+    assert!(!refresh_writer_operation(20, None));
+}

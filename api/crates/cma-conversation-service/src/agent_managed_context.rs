@@ -21,9 +21,10 @@ use std::sync::Arc;
 
 use crate::managed_refresh::rules::{
     guidance as valid_guidance, refresh_commit, refresh_cooldown, refresh_failure, refresh_guidance,
-    refresh_parent, refresh_pending, refresh_receipt, refresh_source, RefreshAdmission, RefreshCommit,
-    RefreshSource,
+    refresh_parent, refresh_pending, refresh_receipt, refresh_source, refresh_writer_operation,
+    refresh_writer_parent, RefreshAdmission, RefreshCommit, RefreshSource,
 };
+use crate::settings_replay::rules::{replay_runtime, RuntimeBinding};
 
 impl AgentOperationService {
     pub(super) fn managed_context_input_guard(
@@ -306,6 +307,25 @@ fn context_replay_matches(current: &Agent, operation: &AgentOperationRecord) -> 
         && current.managed_context_for_replay() == Some(operation)
 }
 
+// formal: core — Compare the original Agent, conversation and generation on the observed writer. | settings_replay::rules::replay_runtime
+fn refresh_target_matches(target: &AgentRuntimeTarget, observed: &Agent) -> bool {
+    let Ok(observed) = runtime_target(observed) else {
+        return false;
+    };
+    replay_runtime(
+        RuntimeBinding {
+            agent: target.agent_id.as_str(),
+            conversation: &target.conversation_id,
+            generation: target.runtime_generation,
+        },
+        RuntimeBinding {
+            agent: observed.agent_id.as_str(),
+            conversation: &observed.conversation_id,
+            generation: observed.runtime_generation,
+        },
+    )
+}
+
 struct ContextReplayGuard {
     store: Arc<dyn super::AgentOperationStore>,
     owner: Arc<Authority>,
@@ -332,10 +352,13 @@ impl layer3_adapter::ConversationInputGuard for ContextReplayGuard {
             .ok_or_else(refused)?;
         if !self.owner.is_current()
             || !context_replay_matches(&agent, &self.operation)
-            || runtime_target(&agent).ok().as_ref() != Some(&self.target)
-            || parent.owner != agent.owner
-            || parent.status != super::SandboxStatus::Active
-            || parent.lifecycle.checkpoint_capture.is_some()
+            || !refresh_target_matches(&self.target, &agent)
+            || !refresh_writer_parent(
+                agent.owner.as_str(),
+                parent.owner.as_str(),
+                parent.status,
+                parent.lifecycle.checkpoint_capture.as_ref(),
+            )
         {
             return Err(refused());
         }
@@ -388,6 +411,7 @@ pub(super) struct RefreshInputGuard {
 }
 #[async_trait::async_trait]
 impl layer3_adapter::ConversationInputGuard for RefreshInputGuard {
+    // formal: core — Recheck the exact refresh write and original parent before dispatch. | managed_refresh::rules::refresh_writer_operation
     async fn check(&self) -> layer3_adapter::Result<()> {
         let refused = || {
             layer3_adapter::AdapterError::Unavailable(
@@ -409,15 +433,23 @@ impl layer3_adapter::ConversationInputGuard for RefreshInputGuard {
         let mut idle = agent.clone();
         idle.conversation.operation = None;
         if !super::agent_live_skills::idle(&idle)
-            || runtime_target(&agent).ok().as_ref() != Some(&self.target)
-            || !agent.conversation.operation.as_ref().is_some_and(|op| {
-                op.sequence == self.sequence
-                    && op.state == super::AgentOperationDelivery::DispatchFenced
-                    && matches!(op.intent, AgentOperationIntent::RefreshContext { .. })
-            })
-            || parent.owner != agent.owner
-            || parent.status != super::SandboxStatus::Active
-            || parent.lifecycle.checkpoint_capture.is_some()
+            || !refresh_target_matches(&self.target, &agent)
+            || !refresh_writer_operation(
+                self.sequence,
+                agent.conversation.operation.as_ref().map(|operation| {
+                    (
+                        operation.sequence,
+                        operation.state,
+                        matches!(operation.intent, AgentOperationIntent::RefreshContext { .. }),
+                    )
+                }),
+            )
+            || !refresh_writer_parent(
+                agent.owner.as_str(),
+                parent.owner.as_str(),
+                parent.status,
+                parent.lifecycle.checkpoint_capture.as_ref(),
+            )
         {
             return Err(refused());
         }

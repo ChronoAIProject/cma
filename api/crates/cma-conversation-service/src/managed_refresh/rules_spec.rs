@@ -1,5 +1,13 @@
 verus! {
 
+pub open spec fn refresh_writer_parent_rule<C>(owner: &str, parent_owner: &str, status: SandboxStatus, checkpoint: Option<&C>, result: bool) -> bool {
+    result <==> owner@ == parent_owner@ && status is Active && checkpoint is None
+}
+
+pub open spec fn refresh_writer_operation_rule(sequence: u64, operation: Option<(u64, AgentOperationDelivery, bool)>, result: bool) -> bool {
+    result <==> operation == Some((sequence, AgentOperationDelivery::DispatchFenced, true))
+}
+
 pub open spec fn refresh_parent_rule<P>(parent: P, queued: bool, result: Option<P>) -> bool {
     match result {
         Some(guard) => !queued && guard == parent,
