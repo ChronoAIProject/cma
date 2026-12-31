@@ -220,9 +220,14 @@ pub fn check_retention_rule() {
     assert(actual is Stream); // checks retention_rule with check_retention_rule in serving::tests::http1_response_in_progress_finishes_before_its_aged_connection_closes
 }
 
-pub fn check_accept_retry_rule() {
-    let actual = retry_accept_now(AcceptFailure::Reset);
-    assert(actual); // checks accept_retry_rule with check_accept_retry_rule in serving::tests::only_transient_connection_errors_skip_backoff
+pub fn check_accept_retry_rule(error: AcceptFailure) {
+    let answer = retry_accept_now(error);
+    assert(answer <==> (error is Refused || error is Aborted || error is Reset));
+    let refused = retry_accept_now(AcceptFailure::Refused);
+    let aborted = retry_accept_now(AcceptFailure::Aborted);
+    let reset = retry_accept_now(AcceptFailure::Reset);
+    let other = retry_accept_now(AcceptFailure::Other);
+    assert(refused && aborted && reset && !other); // checks accept_retry_rule with check_accept_retry_rule in serving::tests::only_transient_connection_errors_skip_backoff
 }
 
 pub fn check_body_append_rule() {
@@ -788,5 +793,28 @@ pub fn a_lease_observes_expiry_and_the_first_window_boundary(age: u128, elapsed:
     assert(observation.discard <==> (elapsed is Some));
     let still_live = lease_observation(89_999_999_999, None, &LeaseWindow { arrivals: 4, previous_arrivals: 9 });
     assert(!still_live.discard && !still_live.rotate && still_live.window.previous_arrivals == 9);
+}
+
+pub fn check_queue_poll_order_rule() {
+    let stages = queue_poll_order();
+    assert(stages@[0] is Withdrawal && stages@[1] is Deadline && stages@[2] is Permit); // checks queue_poll_order_rule with check_queue_poll_order_rule in caller_sets_queue_capacity_and_wait
+}
+
+pub fn check_queue_result_rule(permit: u64) {
+    let acquired = queue_result(Ok(permit));
+    assert(acquired == Ok(permit));
+    let withdrawn = queue_result::<u64>(Err(QueueRefusal::Withdrawn));
+    let timed_out = queue_result::<u64>(Err(QueueRefusal::TimedOut));
+    let full = queue_result::<u64>(Err(QueueRefusal::Capacity));
+    assert(withdrawn == Err(Refusal::Draining) && timed_out == Err(Refusal::Limited(1)) && full == Err(Refusal::Limited(1))); // checks queue_result_rule with check_queue_result_rule in caller_sets_queue_capacity_and_wait
+}
+
+pub fn check_anonymous_charge_rule(permit: u64, wait: u64) {
+    let acquired = anonymous_charge(permit, None);
+    assert(acquired == Ok(permit));
+    let refused = anonymous_charge(permit, Some(wait));
+    assert(refused == Err(Refusal::Limited(wait)));
+    let literal = anonymous_charge(7u64, Some(3));
+    assert(literal == Err(Refusal::Limited(3))); // checks anonymous_charge_rule with check_anonymous_charge_rule in an_acquired_slot_still_requires_a_rate_charge
 }
 }
