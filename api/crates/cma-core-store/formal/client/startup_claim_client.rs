@@ -52,7 +52,7 @@ fn a_finished_first_command_ends_the_claim() {
     let without = first_command_waits(false, false);
     let waiting = first_command_waits(true, true);
     let finished = first_command_waits(true, false);
-    assert(without && waiting && !finished); // checks startup_command_rule with startup_claim_client::a_finished_first_command_ends_the_claim in startup_claim::a_finished_first_command_ends_the_claim
+    assert(without && waiting && !finished); // checks first_startup_command_rule with startup_claim_client::a_finished_first_command_ends_the_claim in startup_claim::a_finished_first_command_ends_the_claim
 }
 
 fn only_a_creating_worktree_is_claimed() {

@@ -126,7 +126,7 @@ pub fn retry_admitted(retry: bool, untouched: bool, base_commit: &str) -> bool {
 }
 
 // Rule — A startup with a first command is claimed only while that command still waits.
-#[cfg_attr(verus_keep_ghost, verus_spec(waits => ensures startup_command_rule(has_command, pending, waits)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(waits => ensures first_startup_command_rule(has_command, pending, waits)))]
 pub fn first_command_waits(has_command: bool, pending: bool) -> bool {
     !has_command || pending
 }

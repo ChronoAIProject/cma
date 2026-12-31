@@ -45,7 +45,7 @@ pub open spec fn startup_retry_rule(retry: bool, untouched: bool, base_commit: &
     admitted <==> (retry ==> untouched && base_commit@ == ""@)
 }
 
-pub open spec fn startup_command_rule(has_command: bool, pending: bool, waits: bool) -> bool {
+pub open spec fn first_startup_command_rule(has_command: bool, pending: bool, waits: bool) -> bool {
     waits <==> (has_command ==> pending)
 }
 
