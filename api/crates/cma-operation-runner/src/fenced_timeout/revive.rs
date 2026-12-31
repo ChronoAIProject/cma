@@ -9,8 +9,9 @@ include!("revive_stop_spec.rs");
 
 use super::{
     revive_rules::{
-        revive_continues_image_update, revive_needs_dispatch_read, revive_original_stop,
-        revive_rollback_lookup, ReviveOriginalStop, ReviveRollbackAction,
+        revive_continues_image_update, revive_original_stop, revive_resume_read,
+        revive_resume_route, revive_rollback_lookup, ReviveOriginalStop, ReviveResumeRead,
+        ReviveResumeRoute, ReviveRollbackAction,
     },
     Confirmed, OperationContext, Outcome,
 };
@@ -46,26 +47,32 @@ pub trait RetainedRevivePort: Sync {
     ) -> Result<Self::Receipt, Self::Error>;
 }
 
-// formal: blocked — The async ports read dispatch, reserve current custody, inspect or resume the provider, and verify the same successor. revive_needs_dispatch_read selects whether a fresh stopped predecessor allows skipping dispatch readback. | fenced_timeout::retained_revive::revive_replays_a_dispatched_boot_without_resuming_again
+// formal: blocked — The async ports read dispatch, reserve current custody, inspect or resume the provider, and verify the same successor. revive_resume_read selects the next observation, and revive_resume_route carries the exact dispatch into the selected effect. | fenced_timeout::retained_revive::revive_replays_a_dispatched_boot_without_resuming_again
 pub async fn resume_retained<P: RetainedRevivePort>(
     port: &P,
     target: P::Target,
 ) -> Result<P::Receipt, P::Error> {
     let replay_permit = port.has_resume_permit()?;
-    let fresh_stop = !replay_permit && port.has_stopped_predecessor()?;
-    let dispatch = if revive_needs_dispatch_read(replay_permit, fresh_stop) {
+    let first_read = revive_resume_read(replay_permit, None);
+    let next_read = if first_read == ReviveResumeRead::StoppedPredecessor {
+        revive_resume_read(replay_permit, Some(port.has_stopped_predecessor()?))
+    } else {
+        first_read
+    };
+    let dispatch = if next_read == ReviveResumeRead::Dispatch {
         port.dispatch().await?
     } else {
         None
     };
 
-    let observed = if let Some(dispatch) = dispatch.as_ref() {
-        port.inspect_dispatched(&target, dispatch).await?
-    } else {
-        let launch = port.prepare_resume(target);
-        let permit = port.reserve_resume().await?;
-        port.check_placement()?;
-        port.resume(launch, permit).await?
+    let observed = match revive_resume_route(dispatch.as_ref()) {
+        ReviveResumeRoute::Inspect(retained) => port.inspect_dispatched(&target, retained).await?,
+        ReviveResumeRoute::Resume => {
+            let launch = port.prepare_resume(target);
+            let permit = port.reserve_resume().await?;
+            port.check_placement()?;
+            port.resume(launch, permit).await?
+        }
     };
     port.verify_successor(dispatch.as_ref(), observed)
 }

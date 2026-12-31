@@ -52,6 +52,50 @@ pub fn revive_needs_dispatch_read(replay_permit: bool, stopped_predecessor: bool
     replay_permit || !stopped_predecessor
 }
 
+/// The next read after observing whether this attempt already has a Resume permit.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReviveResumeRead {
+    StoppedPredecessor,
+    Dispatch,
+    SkipDispatch,
+}
+
+// Rule — A retained permit requires dispatch readback. A fresh attempt reads the stopped predecessor first and skips dispatch readback only after a confirmed stop.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures revive_resume_read_result(replay_permit, stopped_predecessor, result),
+))]
+pub fn revive_resume_read(
+    replay_permit: bool,
+    stopped_predecessor: Option<bool>,
+) -> ReviveResumeRead {
+    match stopped_predecessor {
+        None if !replay_permit => ReviveResumeRead::StoppedPredecessor,
+        None => ReviveResumeRead::Dispatch,
+        Some(stopped) if revive_needs_dispatch_read(replay_permit, stopped) => {
+            ReviveResumeRead::Dispatch
+        }
+        Some(_) => ReviveResumeRead::SkipDispatch,
+    }
+}
+
+/// The provider effect selected by the retained dispatch observation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReviveResumeRoute<D> {
+    Inspect(D),
+    Resume,
+}
+
+// Rule — A present dispatch permits inspection of that exact dispatch. An absent dispatch permits Resume.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_resume_route_result(dispatch, result)))]
+pub fn revive_resume_route<D>(dispatch: Option<D>) -> ReviveResumeRoute<D> {
+    match dispatch {
+        Some(retained) => ReviveResumeRoute::Inspect(retained),
+        None => ReviveResumeRoute::Resume,
+    }
+}
+
 /// The next effect authorized by the durable Resume permit lookup during rollback.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum ReviveRollbackAction<P> {

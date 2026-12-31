@@ -17,6 +17,25 @@ pub open spec fn revive_resume_dispatch_read_result(
 }
 
 
+pub open spec fn revive_resume_read_result(
+    replay_permit: bool, stopped_predecessor: Option<bool>, result: ReviveResumeRead,
+) -> bool {
+    match result {
+        ReviveResumeRead::StoppedPredecessor => !replay_permit && stopped_predecessor is None,
+        ReviveResumeRead::Dispatch => replay_permit || stopped_predecessor == Some(false),
+        ReviveResumeRead::SkipDispatch => !replay_permit && stopped_predecessor == Some(true),
+    }
+}
+
+pub open spec fn revive_resume_route_result<D>(
+    dispatch: Option<D>, result: ReviveResumeRoute<D>,
+) -> bool {
+    match result {
+        ReviveResumeRoute::Inspect(retained) => dispatch == Some(retained),
+        ReviveResumeRoute::Resume => dispatch is None,
+    }
+}
+
 pub open spec fn revive_rollback_lookup_result<P>(
     lookup: Confirmed<Option<P>>, result: ReviveRollbackAction<P>,
 ) -> bool {

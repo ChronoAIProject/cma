@@ -226,6 +226,58 @@ async fn revive_replays_a_dispatched_boot_without_resuming_again() {
     );
 }
 
+#[tokio::test]
+async fn revive_dispatch_reads_fail_before_provider_effects() {
+    let port = RecordResume {
+        failure: Some("qualify stopped predecessor"),
+        ..RecordResume::default()
+    };
+    assert_eq!(
+        resume_retained(&port, "same home and image").await,
+        Err("qualify stopped predecessor")
+    );
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        ["qualify permit presence", "qualify stopped predecessor"]
+    );
+
+    let port = RecordResume {
+        failure: Some("read persisted dispatch"),
+        ..RecordResume::default()
+    };
+    assert_eq!(
+        resume_retained(&port, "same home and image").await,
+        Err("read persisted dispatch")
+    );
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [
+            "qualify permit presence",
+            "qualify stopped predecessor",
+            "read persisted dispatch"
+        ]
+    );
+
+    let port = RecordResume {
+        dispatch: Some("new boot"),
+        ..RecordResume::default()
+    };
+    assert_eq!(
+        resume_retained(&port, "same home and image").await,
+        Ok("new boot")
+    );
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [
+            "qualify permit presence",
+            "qualify stopped predecessor",
+            "read persisted dispatch",
+            "inspect pinned boot",
+            "verify exact successor"
+        ]
+    );
+}
+
 use cma_operation_runner::fenced_timeout::{
     revive::{confirm_revive_stop, stop_revive, ReviveRollbackPort, ReviveStopAuthority},
     Confirmed, OperationContext, OperationResource, QuiescenceTarget,

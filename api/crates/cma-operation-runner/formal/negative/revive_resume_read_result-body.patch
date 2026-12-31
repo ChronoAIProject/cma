@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -73,3 +73,3 @@
+         None if !replay_permit => ReviveResumeRead::StoppedPredecessor,
+-        None => ReviveResumeRead::Dispatch,
++        None => ReviveResumeRead::StoppedPredecessor,
+         Some(stopped) if revive_needs_dispatch_read(replay_permit, stopped) => {
