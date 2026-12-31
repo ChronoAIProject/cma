@@ -1,0 +1,7 @@
+--- a/src/child_writer_claims/rules.rs
++++ b/src/child_writer_claims/rules.rs
+@@ -89,3 +89,3 @@
+     };
+-    same_operation && same_fence && !marker.confirmed
++    same_operation && !marker.confirmed
+ }

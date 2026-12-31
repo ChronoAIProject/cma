@@ -890,6 +890,7 @@ mod work_envelope_client;
 mod workspaces_client;
 mod stale_turn_evidence_client;
 mod stale_turn_settlement_client;
+mod child_writer_claims_client;
 mod owner_hierarchy_client;
 mod work_publication_client;
 mod workspace_revival_client;

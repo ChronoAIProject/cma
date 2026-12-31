@@ -10,6 +10,8 @@ mod agent_log_strand_c;
 mod checkpoint_capture;
 #[path = "boundary/child_writer_claim_diagnostics.rs"]
 mod child_writer_claim_diagnostics;
+#[path = "boundary/child_writer_claims.rs"]
+mod child_writer_claims;
 #[path = "boundary/initial_worktree_claim.rs"]
 mod initial_worktree_claim;
 #[path = "boundary/legacy_work_step.rs"]

@@ -16,6 +16,8 @@ pub(super) struct Script {
     pub finds: BTreeMap<&'static str, VecDeque<Document>>,
     /// The collection whose updates match no row.
     pub unmatched: Option<&'static str>,
+    /// The next answers to updates of every collection, before `unmatched` counts.
+    pub updates: VecDeque<Document>,
     pub inserts: VecDeque<Document>,
     pub commits: VecDeque<Document>,
     /// The time that every answer carries.
@@ -62,10 +64,10 @@ impl Script {
                 .get_mut(collection)
                 .and_then(VecDeque::pop_front)
                 .unwrap_or_else(|| page(vec![])),
-            "update" => {
+            "update" => self.updates.pop_front().unwrap_or_else(|| {
                 let matched = i32::from(self.unmatched != Some(collection));
                 doc! {"ok": 1, "n": matched, "nModified": matched}
-            }
+            }),
             "insert" => self
                 .inserts
                 .pop_front()
