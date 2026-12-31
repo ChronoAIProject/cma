@@ -1,6 +1,6 @@
 //! Credit decisions for owner Pause and retained Revive admission.
 
-use crate::{status::SandboxStatus, OpExecPhase};
+use crate::{status::{AgentStatus, SandboxStatus}, OpExecPhase};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -52,6 +52,127 @@ impl CreditPauseEpisode<'_> {
     }
 }
 
+// Rule — Two credit Pause causes describe the same episode only for the same payer, service and restriction start.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures credit_pause_episode_matches_rule(left, right, equal)))]
+pub fn credit_pause_episode_matches(left: OwnerPauseCause<'_>, right: OwnerPauseCause<'_>) -> bool {
+    let (OwnerPauseCause::CreditStop(left), OwnerPauseCause::CreditStop(right)) = (left, right);
+    left.person == right.person
+        && left.service == right.service
+        && left.restricted_since_revision == right.restricted_since_revision
+}
+
+/// The persisted Sandbox incarnation selected in an Active owner scan.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct CreditPauseCoordinates<'a> {
+    pub payer: &'a str,
+    pub sandbox: &'a str,
+    pub created_at: &'a str,
+    pub generation: u64,
+}
+
+/// Runtime observations from one Sandbox read before a fresh drain.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct CreditPauseSnapshot<'a> {
+    pub payer: &'a str,
+    pub sandbox: &'a str,
+    pub created_at: &'a str,
+    pub status: SandboxStatus,
+    pub retired_at: Option<&'a str>,
+    pub generation: Option<u64>,
+    pub generation_high_water: u64,
+}
+
+// Rule — A fresh credit drain can target only the scanned Active Sandbox, payer, birth and positive retained generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures credit_pause_target_rule(target, observed, accepted)))]
+pub fn credit_pause_target_matches(
+    target: CreditPauseCoordinates<'_>,
+    observed: Option<CreditPauseSnapshot<'_>>,
+) -> bool {
+    let Some(sandbox) = observed else {
+        return false;
+    };
+    matches!(sandbox.status, SandboxStatus::Active)
+        && sandbox.retired_at.is_none()
+        && sandbox.payer == target.payer
+        && sandbox.sandbox == target.sandbox
+        && sandbox.created_at == target.created_at
+        && target.generation > 0
+        && sandbox.generation == Some(target.generation)
+        && sandbox.generation_high_water == target.generation
+}
+
+// Rule — Select all observed active turns exactly once in Agent roster order.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures credit_active_turns_rule(turns@, turns@.len() as int, selected@)))]
+pub fn credit_active_turns(turns: &[Option<u64>]) -> Vec<(usize, u64)> {
+    let mut selected = Vec::new();
+    let mut index = 0;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(selected@ =~= Seq::<(usize, u64)>::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= turns@.len(),
+        credit_active_turns_rule(turns@, index as int, selected@),
+        decreases turns@.len() - index,
+    ))]
+    while index < turns.len() {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost previous = selected@; }
+        if let Some(turn) = turns[index] {
+            selected.push((index, turn));
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(selected@ == match turns@[index as int] {
+                Some(turn) => previous.push((index, turn)),
+                None => previous,
+            });
+            assert(credit_active_turns_prefix(turns@, index as int + 1)
+                == selected@);
+        }
+        index += 1;
+    }
+    selected
+}
+
+/// Durable outcome of a targeted interrupt for one Agent incarnation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CreditInterruptProgress<R> {
+    Settled(R),
+    Pending,
+    TargetChanged,
+    StandingUnconfirmed,
+}
+
+/// Whether any previously visited Agent still needs to drain.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CreditDrainState {
+    Clear,
+    Pending,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CreditDrainStep<R> {
+    Continue(CreditDrainState, Option<R>),
+    TargetChanged,
+    StandingUnconfirmed,
+}
+
+// Rule — Preserve each exact settled receipt and any earlier pending drain, and stop on changed custody or standing.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures credit_drain_step_rule(state, progress, step)))]
+pub fn credit_drain_step<R>(
+    state: CreditDrainState,
+    progress: CreditInterruptProgress<R>,
+) -> CreditDrainStep<R> {
+    match progress {
+        CreditInterruptProgress::Settled(receipt) => CreditDrainStep::Continue(state, Some(receipt)),
+        CreditInterruptProgress::Pending => CreditDrainStep::Continue(CreditDrainState::Pending, None),
+        CreditInterruptProgress::TargetChanged => CreditDrainStep::TargetChanged,
+        CreditInterruptProgress::StandingUnconfirmed => CreditDrainStep::StandingUnconfirmed,
+    }
+}
+
 // Rule — Preflight a new Revive, an executing Pause with its runtime still present, or a running Revive with a pending recovery Pause.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures revive_may_write_rule(status, phase, has_runtime, resume_pause, result)
@@ -68,4 +189,26 @@ pub fn revive_may_write(
         SandboxStatus::Reviving => resume_pause && phase.is_some(),
         _ => false,
     }
+}
+
+// Rule — Admit a Ready or Paused Agent only after the turn, timeout, writing and stop request are clear.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures credit_pause_agent_ready_rule(status, turn, timeout, settled_work, stop, unresolved, first_message, result)
+))]
+pub fn credit_pause_agent_ready(
+    status: AgentStatus,
+    turn: Option<u64>,
+    timeout: bool,
+    settled_work: bool,
+    stop: bool,
+    unresolved: bool,
+    first_message: bool,
+) -> bool {
+    matches!(status, AgentStatus::Ready | AgentStatus::Paused)
+        && turn.is_none()
+        && !timeout
+        && settled_work
+        && !stop
+        && !unresolved
+        && !first_message
 }

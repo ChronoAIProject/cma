@@ -1,8 +1,21 @@
-use cma_sandbox_domain::owner_pause::{credit_pause_cause, revive_may_write, OwnerPauseCause};
-use cma_sandbox_domain::{status::SandboxStatus, OpExecPhase};
+use cma_sandbox_domain::owner_pause::{
+    credit_active_turns, credit_pause_agent_ready,
+    credit_drain_step, credit_pause_cause, credit_pause_episode_matches, credit_pause_target_matches, revive_may_write,
+    CreditDrainState, CreditDrainStep, CreditInterruptProgress, CreditPauseCoordinates,
+    CreditPauseSnapshot, OwnerPauseCause,
+};
+use cma_sandbox_domain::{status::{AgentStatus, SandboxStatus}, OpExecPhase};
 use vstd::prelude::*;
 
 verus! {
+
+fn check_credit_pause_agent_ready(status: AgentStatus, turn: Option<u64>, timeout: bool, work: bool, stop: bool, unresolved: bool, first_message: bool) {
+    let actual = credit_pause_agent_ready(status, turn, timeout, work, stop, unresolved, first_message);
+    let idle = credit_pause_agent_ready(AgentStatus::Ready, None, false, true, false, false, false);
+    let live = credit_pause_agent_ready(AgentStatus::Ready, Some(4), false, true, false, false, false);
+    let starting = credit_pause_agent_ready(AgentStatus::Starting, None, false, true, false, false, false);
+    assert(actual == (matches!(status, AgentStatus::Ready | AgentStatus::Paused) && turn.is_none() && !timeout && work && !stop && !unresolved && !first_message) && idle && !live && !starting); // checks credit_pause_agent_ready_rule with owner_pause_client::check_credit_pause_agent_ready in owner_pause::credit_pause_agent_requires_a_settled_turn_and_writer
+}
 
 fn check_credit_pause_cause() {
     let missing = credit_pause_cause("person", "service", 1, None);
@@ -23,6 +36,70 @@ fn check_credit_pause_key() {
     let OwnerPauseCause::CreditStop(episode) = cause.unwrap();
     let key = episode.key();
     assert(key.0@ == "a"@ && key.1@ == "b"@ && key.2 == 5); // checks credit_pause_key_rule with owner_pause_client::check_credit_pause_key in owner_pause::credit_pause_cause_keeps_the_exact_episode
+}
+
+fn check_credit_pause_episode_matches() {
+    proof { reveal_strlit("a"); reveal_strlit("b"); reveal_strlit("s"); reveal_strlit("t"); }
+    let original = credit_pause_cause("a", "s", 6, Some(6)).unwrap();
+    let same = credit_pause_cause("a", "s", 8, Some(6)).unwrap();
+    let newer = credit_pause_cause("a", "s", 8, Some(8)).unwrap();
+    let other_person = credit_pause_cause("b", "s", 6, Some(6)).unwrap();
+    let other_service = credit_pause_cause("a", "t", 6, Some(6)).unwrap();
+    let same = credit_pause_episode_matches(original, same);
+    let newer = credit_pause_episode_matches(original, newer);
+    let other_person = credit_pause_episode_matches(original, other_person);
+    let other_service = credit_pause_episode_matches(original, other_service);
+    assert(same && !newer && !other_person && !other_service); // checks credit_pause_episode_matches_rule with owner_pause_client::check_credit_pause_episode_matches in owner_pause::credit_pause_drain_keeps_one_restriction_episode
+}
+
+fn check_credit_active_turns() {
+    proof { reveal_with_fuel(cma_sandbox_domain::owner_pause::credit_active_turns_prefix, 6); }
+    let turns = [Some(9u64), None, Some(23u64), Some(9u64)];
+    let selected = credit_active_turns(&turns);
+    assert(selected@ =~= seq![(0usize, 9u64), (2usize, 23u64), (3usize, 9u64)]); // checks credit_active_turns_rule with owner_pause_client::check_credit_active_turns in owner_pause::credit_pause_drain_selects_all_observed_active_turns
+}
+
+fn check_credit_drain_step() {
+    let pending = credit_drain_step(CreditDrainState::Clear, CreditInterruptProgress::<u64>::Pending);
+    let CreditDrainStep::Continue(state, _) = pending else {
+        assert(false);
+        return;
+    };
+    let settled = credit_drain_step(state, CreditInterruptProgress::Settled(17u64));
+    let changed = credit_drain_step(state, CreditInterruptProgress::<u64>::TargetChanged);
+    let unknown = credit_drain_step(state, CreditInterruptProgress::<u64>::StandingUnconfirmed);
+    let ghost retained = settled matches CreditDrainStep::Continue(CreditDrainState::Pending, Some(receipt))
+        && receipt == 17;
+    assert(retained && changed is TargetChanged && unknown is StandingUnconfirmed); // checks credit_drain_step_rule with owner_pause_client::check_credit_drain_step in owner_pause::credit_pause_drain_keeps_the_first_pending_control
+}
+
+fn check_credit_pause_target() {
+    proof {
+        reveal_strlit("payer");
+        reveal_strlit("other payer");
+        reveal_strlit("sandbox");
+        reveal_strlit("original birth");
+    }
+    let target = CreditPauseCoordinates {
+        payer: "payer", sandbox: "sandbox", created_at: "original birth", generation: 4,
+    };
+    let observed = CreditPauseSnapshot {
+        payer: "payer", sandbox: "sandbox", created_at: "original birth",
+        status: SandboxStatus::Active, retired_at: None, generation: Some(4),
+        generation_high_water: 4,
+    };
+    let exact = credit_pause_target_matches(target, Some(observed));
+    let wrong_payer = credit_pause_target_matches(target, Some(CreditPauseSnapshot {
+        payer: "other payer", ..observed
+    }));
+    let stale = credit_pause_target_matches(target, Some(CreditPauseSnapshot {
+        generation_high_water: 5, ..observed
+    }));
+    let rolled = credit_pause_target_matches(target, Some(CreditPauseSnapshot {
+        status: SandboxStatus::Pausing, ..observed
+    }));
+    let absent = credit_pause_target_matches(target, None);
+    assert(exact && !wrong_payer && !stale && !rolled && !absent); // checks credit_pause_target_rule with owner_pause_client::check_credit_pause_target in owner_pause::credit_pause_fresh_drain_requires_the_original_active_target
 }
 
 fn check_revive_credit_preflight(status: SandboxStatus, phase: Option<OpExecPhase>, runtime: bool, pending: bool) {

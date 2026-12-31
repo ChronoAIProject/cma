@@ -29,6 +29,64 @@ pub open spec fn credit_pause_key_rule(
     credit_pause_episode_facts(episode) == (result.0@, result.1@, result.2)
 }
 
+pub open spec fn credit_pause_episode_matches_rule(
+    left: OwnerPauseCause<'_>, right: OwnerPauseCause<'_>, equal: bool,
+) -> bool {
+    let OwnerPauseCause::CreditStop(left) = left;
+    let OwnerPauseCause::CreditStop(right) = right;
+    equal <==> credit_pause_episode_facts(&left) == credit_pause_episode_facts(&right)
+}
+
+pub open spec fn credit_pause_target_rule(
+    target: CreditPauseCoordinates<'_>,
+    observed: Option<CreditPauseSnapshot<'_>>,
+    accepted: bool,
+) -> bool {
+    accepted <==> (observed matches Some(sandbox)
+        && (sandbox.payer@, sandbox.sandbox@, sandbox.created_at@)
+            == (target.payer@, target.sandbox@, target.created_at@)
+        && sandbox.status is Active && sandbox.retired_at.is_none()
+        && (sandbox.generation matches Some(generation)
+            && generation == target.generation && generation > 0
+            && sandbox.generation_high_water == generation))
+}
+
+pub open spec fn credit_active_turns_prefix(turns: Seq<Option<u64>>, end: int) -> Seq<(usize, u64)>
+    decreases end
+{
+    if end <= 0 {
+        Seq::empty()
+    } else {
+        let index = end - 1;
+        let previous = credit_active_turns_prefix(turns, index);
+        match turns[index] {
+            Some(turn) => previous.push((index as usize, turn)),
+            None => previous,
+        }
+    }
+}
+
+pub open spec fn credit_active_turns_rule(
+    turns: Seq<Option<u64>>, end: int, selected: Seq<(usize, u64)>,
+) -> bool {
+    selected == credit_active_turns_prefix(turns, end)
+}
+
+pub open spec fn credit_drain_step_rule<R>(
+    state: CreditDrainState,
+    progress: CreditInterruptProgress<R>,
+    step: CreditDrainStep<R>,
+) -> bool {
+    match step {
+        CreditDrainStep::Continue(next, Some(receipt)) =>
+            next == state && progress == CreditInterruptProgress::Settled(receipt),
+        CreditDrainStep::Continue(next, None) =>
+            next is Pending && progress is Pending,
+        CreditDrainStep::TargetChanged => progress is TargetChanged,
+        CreditDrainStep::StandingUnconfirmed => progress is StandingUnconfirmed,
+    }
+}
+
 pub open spec fn revive_may_write_rule(
     status: SandboxStatus,
     phase: Option<OpExecPhase>,
@@ -41,6 +99,20 @@ pub open spec fn revive_may_write_rule(
             && matches!(phase, Some(OpExecPhase::Executing)) && has_runtime)
         || (matches!(status, SandboxStatus::Reviving)
             && phase.is_some() && resume_pause))
+}
+
+pub open spec fn credit_pause_agent_ready_rule(
+    status: AgentStatus,
+    turn: Option<u64>,
+    timeout: bool,
+    settled_work: bool,
+    stop: bool,
+    unresolved: bool,
+    first_message: bool,
+    result: bool,
+) -> bool {
+    result == (matches!(status, AgentStatus::Ready | AgentStatus::Paused)
+        && turn.is_none() && !timeout && settled_work && !stop && !unresolved && !first_message)
 }
 
 }

@@ -57,6 +57,7 @@ pub enum CreditStopAction {
     Interrupt {
         agent: AgentId,
         agent_created_at: String,
+        agent_runtime_generation: u64,
         turn: u64,
     },
     Pause,
@@ -65,6 +66,11 @@ pub enum CreditStopAction {
 /// The composition supplies the standing owner. A caller holds its own transaction.
 #[async_trait]
 pub trait OwnerCreditStanding: Send + Sync {
+    /// The configured Sandbox billing service for credit-stop actions.
+    fn credit_stop_service(&self) -> Option<&str> {
+        None
+    }
+
     /// Refresh outside the transaction when required by the action or cache.
     async fn preflight(&self, payer: &SubjectId, start: CreditStart) -> Result<CreditPreflight>;
 

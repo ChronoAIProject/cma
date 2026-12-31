@@ -1,4 +1,28 @@
-use cma_sandbox_domain::owner_pause::{credit_pause_cause, revive_may_write, OwnerPauseCause};
+use cma_sandbox_domain::owner_pause::{credit_pause_agent_ready, credit_pause_cause, revive_may_write, OwnerPauseCause};
+
+#[test]
+fn credit_pause_agent_requires_a_settled_turn_and_writer() {
+    use cma_sandbox_domain::status::AgentStatus::*;
+
+    for (status, turn, timeout, work, stop, expected) in [
+        (Ready, None, false, true, false, true),
+        (Paused, None, false, true, false, true),
+        (Ready, Some(4), false, true, false, false),
+        (Ready, None, true, true, false, false),
+        (Ready, None, false, false, false, false),
+        (Ready, None, false, true, true, false),
+        (Starting, None, false, true, false, false),
+        (Working, None, false, true, false, false),
+        (WaitingApproval, None, false, true, false, false),
+    ] {
+        assert_eq!(
+            credit_pause_agent_ready(status, turn, timeout, work, stop, false, false),
+            expected,
+        );
+    }
+    assert!(!credit_pause_agent_ready(Ready, None, false, true, false, true, false));
+    assert!(!credit_pause_agent_ready(Ready, None, false, true, false, false, true));
+}
 
 #[test]
 fn credit_pause_cause_keeps_the_exact_episode() {
@@ -46,4 +70,96 @@ fn revive_preflight_keeps_read_only_replay_outside_the_gate() {
             preflight
         );
     }
+}
+
+#[test]
+fn credit_pause_fresh_drain_requires_the_original_active_target() {
+    use cma_sandbox_domain::{
+        owner_pause::{credit_pause_target_matches, CreditPauseCoordinates, CreditPauseSnapshot},
+        status::SandboxStatus,
+    };
+
+    let target = CreditPauseCoordinates {
+        payer: "payer",
+        sandbox: "sandbox",
+        created_at: "original birth",
+        generation: 4,
+    };
+    let observed = CreditPauseSnapshot {
+        payer: "payer",
+        sandbox: "sandbox",
+        created_at: "original birth",
+        status: SandboxStatus::Active,
+        retired_at: None,
+        generation: Some(4),
+        generation_high_water: 4,
+    };
+    assert!(credit_pause_target_matches(target, Some(observed)));
+    assert!(!credit_pause_target_matches(target, None));
+    for moved in [
+        CreditPauseSnapshot { payer: "other payer", ..observed },
+        CreditPauseSnapshot { sandbox: "other sandbox", ..observed },
+        CreditPauseSnapshot { created_at: "replacement birth", ..observed },
+        CreditPauseSnapshot { status: SandboxStatus::Pausing, ..observed },
+        CreditPauseSnapshot { retired_at: Some("retired"), ..observed },
+        CreditPauseSnapshot { generation: None, ..observed },
+        CreditPauseSnapshot { generation: Some(5), ..observed },
+        CreditPauseSnapshot { generation_high_water: 5, ..observed },
+    ] {
+        assert!(!credit_pause_target_matches(target, Some(moved)));
+    }
+    assert!(!credit_pause_target_matches(
+        CreditPauseCoordinates { generation: 0, ..target },
+        Some(CreditPauseSnapshot { generation: Some(0), generation_high_water: 0, ..observed }),
+    ));
+}
+
+#[test]
+fn credit_pause_drain_keeps_the_first_pending_control() {
+    use cma_sandbox_domain::owner_pause::{
+        credit_drain_step, CreditDrainState, CreditDrainStep, CreditInterruptProgress,
+    };
+    let first = credit_drain_step(CreditDrainState::Clear, CreditInterruptProgress::<u64>::Pending);
+    let CreditDrainStep::Continue(state, None) = first else {
+        panic!("the original pending turn is still outstanding");
+    };
+    assert!(matches!(
+        credit_drain_step(state, CreditInterruptProgress::Settled(17)),
+        CreditDrainStep::Continue(CreditDrainState::Pending, Some(17))
+    ));
+    assert!(matches!(
+        credit_drain_step(state, CreditInterruptProgress::<u64>::TargetChanged),
+        CreditDrainStep::TargetChanged
+    ));
+    assert!(matches!(
+        credit_drain_step(state, CreditInterruptProgress::<u64>::StandingUnconfirmed),
+        CreditDrainStep::StandingUnconfirmed
+    ));
+}
+
+#[test]
+fn credit_pause_drain_keeps_one_restriction_episode() {
+    use cma_sandbox_domain::owner_pause::credit_pause_episode_matches;
+    let original = credit_pause_cause("a", "service", 6, Some(6)).unwrap();
+    for (person, service, revision, episode, matches) in [
+        ("a", "service", 6, 6, true),
+        ("a", "service", 8, 6, true),
+        ("a", "service", 8, 8, false),
+        ("a", "other service", 6, 6, false),
+        ("b", "service", 6, 6, false),
+    ] {
+        let refreshed = credit_pause_cause(person, service, revision, Some(episode)).unwrap();
+        assert_eq!(credit_pause_episode_matches(original, refreshed), matches);
+    }
+}
+
+#[test]
+fn credit_pause_drain_selects_all_observed_active_turns() {
+    use cma_sandbox_domain::owner_pause::credit_active_turns;
+    assert_eq!(
+        credit_active_turns(&[Some(9), None, Some(23), Some(9)]),
+        [(0, 9), (2, 23), (3, 9)]
+    );
+    assert!(credit_active_turns(&[None, None]).is_empty());
+    assert!(credit_active_turns(&[]).is_empty());
 }

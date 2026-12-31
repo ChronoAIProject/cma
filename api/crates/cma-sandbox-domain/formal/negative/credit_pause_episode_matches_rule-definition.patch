@@ -1,0 +1,8 @@
+--- a/src/owner_pause_spec.rs
++++ b/src/owner_pause_spec.rs
+@@ -36,3 +36,4 @@
+     let OwnerPauseCause::CreditStop(right) = right;
+-    equal <==> credit_pause_episode_facts(&left) == credit_pause_episode_facts(&right)
++    equal <==> credit_pause_episode_facts(&left).0 == credit_pause_episode_facts(&right).0
++        && credit_pause_episode_facts(&left).1 == credit_pause_episode_facts(&right).1
+ }
