@@ -1212,3 +1212,6 @@ mod legacy_history;
 
 #[path = "boundary/work_lease_renewal.rs"]
 mod work_lease_renewal;
+
+#[path = "boundary/workspace_removal_child_finality.rs"]
+mod workspace_removal_child_finality;

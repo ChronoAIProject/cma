@@ -1,6 +1,8 @@
 //! Read, qualify, and fence the exact Workspace removal victims.
 
-use super::{child_finality, signed, ApplyError, MongoSandboxStore, SandboxStoreError, Workspace};
+use cma_core_store::workspace_removal_child_finality::qualified_child_delete;
+
+use super::{signed, ApplyError, MongoSandboxStore, SandboxStoreError, Workspace};
 use cma_operation_runner::removal::{
     removal_child_belongs, removal_victims_match, RemovalChildScope, RemovalVictims,
 };
@@ -218,10 +220,11 @@ pub(in crate::store) fn parse_removal_children(
             )));
         }
         if child.status == AgentStatus::Deleted
-            && !child_finality::qualified_child_delete(
+            && !qualified_child_delete(
                 &row,
                 &child,
                 children.worktrees.get(&child.worktree_id),
+                crate::store::agent_control_lineage::has_settled_agent_delete,
             )
         {
             return Err(ApplyError::Domain(SandboxStoreError::Conflict));
