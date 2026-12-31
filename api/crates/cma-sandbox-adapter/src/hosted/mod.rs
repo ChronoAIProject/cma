@@ -30,3 +30,5 @@ pub(super) mod acp_ownership_policy;
 #[path = "adapter_attachment.rs"]
 pub mod attachment_upload;
 pub mod attachment_upload_policy;
+pub mod tool_confirmation;
+pub mod tool_confirmation_policy;

@@ -1,0 +1,7 @@
+--- a/src/hosted/tool_confirmation_policy_spec.rs
++++ b/src/hosted/tool_confirmation_policy_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn tool_confirmation_retry_rule(attempt: usize, unavailable: bool, result: bool) -> bool {
+-    result == (unavailable && (attempt == 0 || attempt == 1))
++    result ==> (unavailable && (attempt == 0 || attempt == 1))
+ }

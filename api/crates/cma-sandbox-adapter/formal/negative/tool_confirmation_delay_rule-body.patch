@@ -1,0 +1,7 @@
+--- a/src/hosted/tool_confirmation_policy.rs
++++ b/src/hosted/tool_confirmation_policy.rs
+@@ -9,3 +9,3 @@
+     match attempt {
+-        1 => Some(50),
++        1 => Some(100),
+         2 => Some(100),

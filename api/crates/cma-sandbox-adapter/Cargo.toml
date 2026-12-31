@@ -1378,3 +1378,12 @@ items = [
     "acp_ownership::CapturedRevocation::Legacy", "acp_ownership::CapturedRevocation::Captured",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Confirm completed Agent opens within the original retry and deadline budget."
+items = [
+    "tool_confirmation", "tool_confirmation::confirm",
+    "tool_confirmation::ATTEMPTS", "tool_confirmation::ATTEMPT_DEADLINE", "tool_confirmation::TOTAL_DEADLINE",
+    "tool_confirmation_policy", "tool_confirmation_policy::tool_confirmation_delay_ms",
+    "tool_confirmation_policy::tool_confirmation_retry",
+]

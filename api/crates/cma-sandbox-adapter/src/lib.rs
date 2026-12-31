@@ -120,3 +120,4 @@ pub use agent_sandbox::pool::{native_home_snapshot_policy, native_home_snapshot_
 pub use hosted::memory_preparation;
 pub use hosted::runtime_routing_backend_ingress;
 pub use hosted::acp_ownership;
+pub use hosted::{tool_confirmation, tool_confirmation_policy};

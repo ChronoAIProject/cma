@@ -904,3 +904,6 @@ mod ingress_routing;
 
 #[path = "boundary/acp_ownership.rs"]
 mod acp_ownership;
+
+#[path = "boundary/tool_confirmation.rs"]
+mod tool_confirmation;

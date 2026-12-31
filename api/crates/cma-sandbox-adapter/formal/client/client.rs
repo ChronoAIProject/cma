@@ -527,3 +527,4 @@ mod memory_preparation;
 mod ingress_routing;
 mod acp_ownership;
 mod attachment_upload;
+mod tool_confirmation;
