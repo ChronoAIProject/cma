@@ -529,6 +529,10 @@ pub open spec fn watch_routing_member_result(member: &Member, now_ms: i64, resul
     !result <==> member.draining || member.expires_at_ms <= now_ms
 }
 
+pub open spec fn sorted_membership_ids_repeat_result(ids: Seq<&str>, result: bool) -> bool {
+    result <==> (exists |i: int| 1 <= i < ids.len() && #[trigger] ids[i]@ == ids[i - 1]@)
+}
+
 pub open spec fn membership_watch_result(
     previous: MembershipWatchState, candidate_live: bool, eligibility_changed: bool,
     result: MembershipWatchPlan,

@@ -1,6 +1,9 @@
 use cma_operation_runner::{
     agent_ownership::{Member, PROTOCOL_VERSION},
-    ownership::{membership_watch_state, watch_routing_member, MembershipWatchState},
+    ownership::{
+        membership_watch_state, sorted_membership_ids_repeat, watch_routing_member,
+        MembershipWatchState,
+    },
 };
 
 #[test]
@@ -31,4 +34,13 @@ fn eligibility_requires_a_live_nondraining_member() {
     assert!(!watch_routing_member(&member, 8));
     member.draining = true;
     assert!(!watch_routing_member(&member, 6));
+}
+
+#[test]
+fn sorted_membership_ids_detect_repeated_identity() {
+    assert!(!sorted_membership_ids_repeat(&[]));
+    assert!(!sorted_membership_ids_repeat(&[""]));
+    assert!(!sorted_membership_ids_repeat(&["", "a", "b"]));
+    assert!(sorted_membership_ids_repeat(&["", ""]));
+    assert!(sorted_membership_ids_repeat(&["a", "b", "b"]));
 }

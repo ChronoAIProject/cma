@@ -333,6 +333,55 @@ async fn contradictory_live_membership_refuses_activation_and_withdraws_heartbea
 }
 
 #[tokio::test(start_paused = true)]
+async fn membership_publication_checks_live_duplicates_before_deadline_overflow() {
+    let local = member("local", i64::MIN + 2);
+    let coordinator = OwnershipCoordinator::prepare(
+        Arc::new(crate::agent_ownership::coordination::test_support::MemoryOwnershipStore::default()),
+        local.clone(),
+    );
+    let updates = coordinator.subscribe_membership();
+    let now = Instant::now();
+    let lease_end = now + Duration::from_secs(1);
+    let _member_lock = coordinator.member_deadline.lock().unwrap();
+    let mut membership = Membership {
+        now_ms: i64::MIN,
+        members: vec![
+            member("peer", i64::MAX),
+            local,
+            Member {
+                draining: true,
+                ..member("peer", i64::MIN + 1)
+            },
+        ],
+    };
+
+    assert_eq!(
+        coordinator.publish_membership(now, &membership, lease_end),
+        Err(OwnershipError::Invalid(
+            "duplicate live member incarnation".into(),
+        ))
+    );
+    assert_eq!(updates.borrow().counters(), (0, 0));
+
+    membership.members[2].expires_at_ms = membership.now_ms;
+    assert_eq!(
+        coordinator.publish_membership(now, &membership, lease_end),
+        Err(OwnershipError::Stale)
+    );
+    assert_eq!(updates.borrow().counters(), (0, 0));
+
+    membership.members[0].expires_at_ms = i64::MIN + 3;
+    coordinator
+        .publish_membership(now, &membership, lease_end)
+        .unwrap();
+    let MembershipUpdate::Confirmed(view) = &*updates.borrow() else {
+        panic!("expected confirmed membership");
+    };
+    assert_eq!(view.valid_until, now + Duration::from_millis(2));
+    assert_eq!((view.sequence, view.routing_generation), (1, 1));
+}
+
+#[tokio::test(start_paused = true)]
 async fn membership_publication_ignores_only_a_strictly_older_sample() {
     let local = member("local", 10_000);
     let store = SampleStore::new(sample(vec![local.clone()]));

@@ -2268,6 +2268,7 @@ items = [
     "ownership::local_renewal",
     "ownership::membership_watch_plan",
     "ownership::membership_watch_state",
+    "ownership::sorted_membership_ids_repeat",
     "ownership::watch_routing_member",
     "ownership::missing_receiver_action",
     "ownership::owner_renewal_gate",

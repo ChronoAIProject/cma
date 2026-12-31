@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -1262,3 +1262,3 @@
+         if ids[index - 1] == ids[index] {
+-            return true;
++            return false;
+         }

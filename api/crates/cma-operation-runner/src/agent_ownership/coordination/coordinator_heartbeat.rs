@@ -4,8 +4,8 @@ use super::*;
 use crate::agent_ownership::heartbeat_receipt::{legacy_heartbeat_reply, LegacyHeartbeatReply};
 use crate::ownership::{
     lease_span_is_live, legacy_local_membership, local_member_row, membership_watch_plan,
-    membership_watch_state, watch_routing_member, LegacyMemberReceipt, MembershipWatchPlan,
-    MembershipWatchState,
+    membership_watch_state, renewal_lifetime_ms, sorted_membership_ids_repeat,
+    watch_routing_member, LegacyMemberReceipt, MembershipWatchPlan, MembershipWatchState,
 };
 use std::sync::OnceLock;
 
@@ -427,27 +427,25 @@ impl OwnershipCoordinator {
             return Ok(());
         }
         membership.require_compatible()?;
-        let mut live_ids = std::collections::BTreeSet::new();
-        for member in membership
+        let mut live_ids: Vec<_> = membership
             .members
             .iter()
             .filter(|member| member.is_live(membership.now_ms))
-        {
-            if !live_ids.insert(&member.instance_id) {
-                return Err(OwnershipError::Invalid(
-                    "duplicate live member incarnation".into(),
-                ));
-            }
+            .map(|member| member.instance_id.as_str())
+            .collect();
+        live_ids.sort_unstable();
+        if sorted_membership_ids_repeat(&live_ids) {
+            return Err(OwnershipError::Invalid(
+                "duplicate live member incarnation".into(),
+            ));
         }
         let eligible = eligible_ids(membership);
         let mut valid_until = member_deadline;
         for member in eligible_members(membership) {
-            let remaining = member
-                .expires_at_ms
-                .checked_sub(membership.now_ms)
+            let remaining = renewal_lifetime_ms(membership.now_ms, member.expires_at_ms)
                 .ok_or(OwnershipError::Stale)?;
             let expires = sample_started_at
-                .checked_add(Duration::from_millis(remaining as u64))
+                .checked_add(Duration::from_millis(remaining))
                 .ok_or(OwnershipError::Stale)?;
             valid_until = valid_until.min(expires);
         }

@@ -1247,6 +1247,26 @@ pub fn watch_routing_member(member: &Member, now_ms: i64) -> bool {
     !member.draining && member.is_live(now_ms)
 }
 
+/// A sorted slice repeats an identity exactly when adjacent entries agree.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sorted_membership_ids_repeat_result(ids@, result)))]
+pub fn sorted_membership_ids_repeat(ids: &[&str]) -> bool {
+    let mut index = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant 1 <= index,
+            index <= ids.len() || ids.len() == 0,
+            forall |i: int| 1 <= i < index && i < ids@.len()
+                ==> #[trigger] ids@[i]@ != ids@[i - 1]@,
+        decreases ids.len() as int - index as int,
+    ))]
+    while index < ids.len() {
+        if ids[index - 1] == ids[index] {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
 /// The view to record and the routing generation events it carries.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
