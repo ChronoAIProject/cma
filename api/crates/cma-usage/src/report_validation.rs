@@ -170,7 +170,7 @@ pub fn report_resolution(range: Range, requested: Option<u64>) -> Result<u64, Qu
     }
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
-        proof fn resolution_witness(range: Range, canonical: u64, index: usize, step: Option<u64>,
+        proof fn resolution_success_witness(range: Range, canonical: u64, index: usize, step: Option<u64>,
             result: Result<u64, QueryRefusal>)
             requires
                 canonical == nominal_resolution(range),
@@ -182,7 +182,7 @@ pub fn report_resolution(range: Range, requested: Option<u64>) -> Result<u64, Qu
                 && result == selected_resolution(step, canonical, i));
         }
 
-        resolution_witness(range, canonical, index, requested, Ok(step));
+        resolution_success_witness(range, canonical, index, requested, Ok(step));
     }
     Ok(step)
 }

@@ -954,7 +954,7 @@ fn find_fact(facts: &[FactRef], id: &str) -> bool {
             std::cmp::Ordering::Greater => {
                 #[cfg(verus_keep_ghost)]
                 ::vstd::prelude::proof! {
-                    proof fn lex_transitive(a: Seq<u8>, b: Seq<u8>, c: Seq<u8>)
+                    proof fn upper_lex_transitive(a: Seq<u8>, b: Seq<u8>, c: Seq<u8>)
                         requires lex_before(a, b), lex_before(b, c)
                         ensures lex_before(a, c)
                     {
@@ -989,15 +989,15 @@ fn find_fact(facts: &[FactRef], id: &str) -> bool {
                         }
                     }
 
-                    proof fn fact_precedes(facts: Seq<FactRef>, low: int, high: int)
+                    proof fn upper_fact_precedes(facts: Seq<FactRef>, low: int, high: int)
                         requires 0 <= low < high < facts.len(), canonical_fact_prefix(facts, facts.len() as int)
                         ensures lex_before(encode_utf8(facts[low].fact_id@), encode_utf8(facts[high].fact_id@))
                         decreases high - low
                     {
                         assert(lex_before(encode_utf8(facts[high - 1].fact_id@), encode_utf8(facts[high].fact_id@)));
                         if low < high - 1 {
-                            fact_precedes(facts, low, high - 1);
-                            lex_transitive(encode_utf8(facts[low].fact_id@), encode_utf8(facts[high - 1].fact_id@),
+                            upper_fact_precedes(facts, low, high - 1);
+                            upper_lex_transitive(encode_utf8(facts[low].fact_id@), encode_utf8(facts[high - 1].fact_id@),
                                 encode_utf8(facts[high].fact_id@));
                         }
                     }
@@ -1009,8 +1009,8 @@ fn find_fact(facts: &[FactRef], id: &str) -> bool {
                     {
                         assert forall |i: int| mid <= i < facts.len() implies (#[trigger] facts[i]).fact_id@ != id by {
                             if mid < i {
-                                fact_precedes(facts, mid as int, i);
-                                lex_transitive(encode_utf8(id), encode_utf8(facts[mid as int].fact_id@),
+                                upper_fact_precedes(facts, mid as int, i);
+                                upper_lex_transitive(encode_utf8(id), encode_utf8(facts[mid as int].fact_id@),
                                     encode_utf8(facts[i].fact_id@));
                             }
                         }
