@@ -56,6 +56,7 @@ pub trait LaunchResourceDriver: Send + Sync {
         digest: &str,
     ) -> Result<Option<TriggerRevision>, LaunchResourceError>;
 
+    // formal: no decision — Return the fixed observation for drivers that do not provide an erasure lookup.
     async fn trigger_publisher_erased(
         &self,
         _launch: &layer2_core::trigger_domain::Launch,
@@ -79,6 +80,7 @@ pub trait LaunchResourceDriver: Send + Sync {
     async fn sandbox(&self, id: &SandboxId) -> Result<Option<Sandbox>, LaunchResourceError>;
     async fn workspace(&self, id: &WorkspaceId) -> Result<Option<Workspace>, LaunchResourceError>;
     async fn agent(&self, id: &AgentId) -> Result<Option<Agent>, LaunchResourceError>;
+    // formal: no decision — Return the fixed retryable refusal for drivers without retained-admission lookup.
     async fn admitted_trigger_agent(
         &self,
         _launch: &layer2_core::trigger_domain::Launch,
@@ -164,6 +166,7 @@ impl LaunchResourceDriver for ServiceLaunchResourceDriver {
             .map_err(trigger_error)
     }
 
+    // formal: core — Read the pinned profiles and use the exact reference rule before reusing any Workspace revision. | rules::worker_profile_reference_matches
     async fn frozen_profiles(
         &self,
         target: &TriggerTarget,
@@ -243,6 +246,7 @@ impl LaunchResourceDriver for ServiceLaunchResourceDriver {
         self.resources.get_agent(id).await.map_err(resource_error)
     }
 
+    // formal: core — Forward the supplied Launch to the retained Agent port and preserve its typed refusal. | rules::worker_resolution_failure
     async fn admitted_trigger_agent(
         &self,
         launch: &layer2_core::trigger_domain::Launch,
@@ -253,6 +257,7 @@ impl LaunchResourceDriver for ServiceLaunchResourceDriver {
             .map_err(resolution_error)
     }
 
+    // formal: core — Forward the owner and exact Sandbox and profile IDs and apply the retained-resource refusal. | rules::worker_resolution_failure
     async fn matching_workspace(
         &self,
         owner: &SubjectId,
