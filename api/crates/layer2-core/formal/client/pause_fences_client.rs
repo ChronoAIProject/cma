@@ -1,4 +1,4 @@
-use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
+use cma_sandbox_domain::status::{AgentStatus as CohortAgentStatus, SandboxStatus as CohortSandboxStatus};
 use layer2_core::sandbox::store::pause_fences::{pause_cohort_agent, pause_cohort_starts, PauseCohortAgent};
 use layer2_core::sandbox::store::pause_fences::advance_pause_fences;
 
@@ -19,21 +19,21 @@ pub fn check_pause_fences(operation: u64, work: u64) {
     }
 }
 
-pub fn check_pause_cohort_starts(prior: SandboxStatus, proposed: SandboxStatus) {
+pub fn check_pause_cohort_starts(prior: CohortSandboxStatus, proposed: CohortSandboxStatus) {
     let observed = pause_cohort_starts(prior, proposed);
-    let fresh = pause_cohort_starts(SandboxStatus::Active, SandboxStatus::Pausing);
-    let repeat = pause_cohort_starts(SandboxStatus::Pausing, SandboxStatus::Pausing);
-    let cancellation = pause_cohort_starts(SandboxStatus::Pausing, SandboxStatus::Active);
-    assert(observed == (prior == SandboxStatus::Active && proposed == SandboxStatus::Pausing) && fresh && !repeat && !cancellation); // checks pause_cohort_starts_rule with check_pause_cohort_starts in pause_cohort_uses_only_newly_parked_agents
+    let fresh = pause_cohort_starts(CohortSandboxStatus::Active, CohortSandboxStatus::Pausing);
+    let repeat = pause_cohort_starts(CohortSandboxStatus::Pausing, CohortSandboxStatus::Pausing);
+    let cancellation = pause_cohort_starts(CohortSandboxStatus::Pausing, CohortSandboxStatus::Active);
+    assert(observed == (prior == CohortSandboxStatus::Active && proposed == CohortSandboxStatus::Pausing) && fresh && !repeat && !cancellation); // checks pause_cohort_starts_rule with check_pause_cohort_starts in pause_cohort_uses_only_newly_parked_agents
 }
 
-pub fn check_pause_cohort_agent(prior: AgentStatus, proposed: AgentStatus, fence: u64) {
+pub fn check_pause_cohort_agent(prior: CohortAgentStatus, proposed: CohortAgentStatus, fence: u64) {
     let observed = pause_cohort_agent(prior, proposed, fence);
-    let parked = pause_cohort_agent(AgentStatus::Ready, AgentStatus::Paused, 7);
-    let keep = pause_cohort_agent(AgentStatus::Paused, AgentStatus::Paused, u64::MAX);
-    let skipped = pause_cohort_agent(AgentStatus::Ready, AgentStatus::Ready, u64::MAX);
-    let overflow = pause_cohort_agent(AgentStatus::Ready, AgentStatus::Paused, u64::MAX);
-    let ghost selected = prior != AgentStatus::Paused && proposed == AgentStatus::Paused;
+    let parked = pause_cohort_agent(CohortAgentStatus::Ready, CohortAgentStatus::Paused, 7);
+    let keep = pause_cohort_agent(CohortAgentStatus::Paused, CohortAgentStatus::Paused, u64::MAX);
+    let skipped = pause_cohort_agent(CohortAgentStatus::Ready, CohortAgentStatus::Ready, u64::MAX);
+    let overflow = pause_cohort_agent(CohortAgentStatus::Ready, CohortAgentStatus::Paused, u64::MAX);
+    let ghost selected = prior != CohortAgentStatus::Paused && proposed == CohortAgentStatus::Paused;
     let ghost exact = match observed {
         PauseCohortAgent::Unchanged => !selected,
         PauseCohortAgent::FenceOverflow => selected && fence == u64::MAX,
