@@ -169,6 +169,19 @@ impl MongoSandboxStore {
         )
     }
 
+    pub(crate) fn with_retry_single_marker(mut self, enabled: bool) -> Self {
+        self.retry_single_marker_enabled = enabled;
+        self
+    }
+
+    pub(crate) fn with_bounded_close_retries(mut self, enabled: bool) -> Self {
+        self.bounded_close_retries = enabled;
+        cma_core_store::agent_worker_transaction::retry_audit::telemetry::CloseRetry::initialize(
+            enabled,
+        );
+        self
+    }
+
     #[cfg(test)]
     pub(crate) fn with_machine_runtime_version(mut self, version: Option<String>) -> Self {
         self.managed_machine_runtime_version = version;

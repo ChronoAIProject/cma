@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules.rs
++++ b/src/agent_worker_transaction/publication_history/rules.rs
+@@ -254,3 +254,3 @@
+         HistoryReader::Conversation | HistoryReader::Publication(_) | HistoryReader::Other => {
+-            WorkerStep::Other(step)
++            WorkerStep::CapacitySettlement(step)
+         }

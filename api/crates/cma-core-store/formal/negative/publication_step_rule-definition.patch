@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules_spec.rs
++++ b/src/agent_worker_transaction/publication_history/rules_spec.rs
+@@ -81,3 +81,3 @@
+         WorkerStep::CapacitySettlement(name) => reader is Settlement && name@ == step@,
+-        WorkerStep::Other(name) => !(reader is Settlement) && name@ == step@,
++        WorkerStep::Other(name) => !(reader is Settlement),
+     }

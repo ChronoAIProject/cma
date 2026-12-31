@@ -28,11 +28,22 @@ pub(super) struct HistoryLog {
     agent_log: Collection<Document>,
     segments: SegmentCollections,
     source_keys: AtomicBool,
+    cohort: bool,
     log: Mutex<Option<Scanned>>,
     scans: Mutex<Vec<(ScanCaller, String, u64, &'static str)>>,
 }
 
 impl HistoryLog {
+    /// The same store, with this choice for the Agents whose logs are read in part.
+    pub(super) fn in_cohort(self, cohort: bool) -> Self {
+        Self { cohort, ..self }
+    }
+
+    /// Give the next complete scan this result.
+    pub(super) fn answer(&self, log: Scanned) {
+        *self.log.lock().unwrap() = Some(log);
+    }
+
     /// A store whose one complete scan has this result.
     pub(super) fn new(peer: &Peer, log: Scanned) -> Self {
         let database = peer.client.database("peer_fixture");
@@ -42,6 +53,7 @@ impl HistoryLog {
             agent_log: database.collection("agent_log"),
             segments: SegmentCollections::new(&database),
             source_keys: AtomicBool::new(true),
+            cohort: true,
             log: Mutex::new(Some(log)),
             scans: Mutex::default(),
         }
@@ -99,7 +111,7 @@ impl LegacyProofStore for HistoryLog {
     type Caller = ScanCaller;
 
     fn bounded_log_enabled(&self, _: &AgentId) -> bool {
-        true
+        self.cohort
     }
     fn hash_head(&self) -> fn(&[u8]) -> [u8; 32] {
         hash_raw

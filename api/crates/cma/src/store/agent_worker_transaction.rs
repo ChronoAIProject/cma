@@ -3,14 +3,13 @@
 use crate::store::agent_log_telemetry::ScanCaller;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{
-    agent_cleanup_capacity_retry, validate_agent_cleanup_capacity_log_with_retry,
-    validate_agent_work_mutation, validate_agent_work_mutation_with_sandbox, AgentWorkMutation,
-    AgentWorkPublication, AgentWorkPublicationParents, SandboxStoreError,
+    validate_agent_cleanup_capacity_log_with_retry, validate_agent_work_mutation,
+    validate_agent_work_mutation_with_sandbox, AgentWorkMutation, AgentWorkPublication,
+    AgentWorkPublicationParents, SandboxStoreError,
 };
 use layer2_core::sandbox::{Agent, AgentLogEntry, AgentStatus, Sandbox, SandboxEvent, Worktree};
 use mongodb::bson::{doc, Bson, Document};
 
-use super::agent_log::scan_complete_log_with_session;
 use super::agent_log_integrity::{ensure_append_batch_size, prepare_append, TransactionLogError};
 use super::agents::{agent_replacement_fields, read_agent};
 use super::sandbox_events::{append_in_transaction, TransactionEventError};
@@ -33,7 +32,6 @@ use persistence::{binds_workspace, numbered_publication, publishes_stop};
 mod rebuild_parents;
 use persistence::{advance_agent, advance_worktree};
 pub(super) mod prepared_replay;
-mod publication_history;
 mod publication_transaction;
 pub(super) use publication_transaction::commit_connection as commit_agent_connection_work;
 use publication_transaction::{PreparedPublication, PublicationGuards};
@@ -48,7 +46,9 @@ pub(crate) mod startup_open;
 pub(crate) mod startup_transaction;
 use super::agent_log_segments::transaction_scope::TransactionScope;
 use cma_core_store::agent_worker_transaction::{
-    publication_log::final_agent_and_logs, sign_in, skill_result,
+    publication_history::{self, PublishedWork},
+    publication_log::final_agent_and_logs,
+    sign_in, skill_result,
 };
 #[cfg(test)]
 pub(crate) mod prepared_open_fixture;
@@ -271,13 +271,18 @@ async fn apply_publication_observed(
         Some(
             Box::pin(publication_history::read(
                 store,
-                &current,
-                &current_row,
-                mutation,
-                publication_history::Selection {
-                    ordinary: observed.is_none(),
-                    repeated_marker,
-                    reconciles_connection: guards.observed_connection.is_some(),
+                PublishedWork {
+                    current: &current,
+                    row: &current_row,
+                    mutation,
+                    selection: publication_history::Selection {
+                        ordinary: observed.is_none(),
+                        repeated_marker,
+                        reconciles_connection: guards.observed_connection.is_some(),
+                    },
+                    single_marker: store.retry_single_marker_enabled,
+                    bounded_retries: store.bounded_close_retries,
+                    audits: &store.retry_audits,
                 },
                 history_cache,
                 session,
@@ -491,7 +496,9 @@ async fn apply_publication_observed(
         None => None,
     };
     if let (Some(adoption), Some(event)) = (guards.adoption, &event) {
-        adoption.bind_sandbox_event(store.core(), event, session).await?;
+        adoption
+            .bind_sandbox_event(store.core(), event, session)
+            .await?;
     }
     // The retired StopAgents wake registration was removed from the assembly.
     // Keep the receipt field for the publication transaction's compatibility

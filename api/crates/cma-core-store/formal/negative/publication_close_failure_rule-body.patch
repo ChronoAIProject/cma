@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/publication_history/rules.rs
++++ b/src/agent_worker_transaction/publication_history/rules.rs
+@@ -165,3 +165,3 @@
+         && failure.same_lease
+-        && failure.entries < failure.limit
++        && failure.entries <= failure.limit
+         && !failure.changes_worktree

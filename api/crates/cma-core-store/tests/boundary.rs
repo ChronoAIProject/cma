@@ -1551,6 +1551,8 @@ mod history_log;
 mod retry_audit;
 #[path = "boundary/retry_audit_telemetry.rs"]
 mod retry_audit_telemetry;
+#[path = "boundary/publication_history.rs"]
+mod publication_history;
 #[path = "boundary/retry_history.rs"]
 mod retry_history;
 #[path = "boundary/title_history.rs"]
