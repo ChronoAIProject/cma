@@ -1,0 +1,7 @@
+--- a/src/acp_credit_evidence_spec.rs
++++ b/src/acp_credit_evidence_spec.rs
+@@ -55,3 +55,3 @@
+     &&& new.0 == (if field is Error { matched } else { old.0 })
+-    &&& new.1 == (if field is Code { matched } else { old.1 })
++    &&& (new.1 == (if field is Code { matched } else { old.1 }) || field is Code && !matched && old.1)
+ }

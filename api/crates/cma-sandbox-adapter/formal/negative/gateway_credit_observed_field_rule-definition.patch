@@ -1,0 +1,8 @@
+--- a/src/acp_credit_evidence_spec.rs
++++ b/src/acp_credit_evidence_spec.rs
+@@ -51,4 +51,3 @@
+     exists |matched: bool|
+-        gateway_credit_field_value_rule(field, value, matched)
+-            && gateway_credit_record_field_rule(fields, field, matched, next)
++        gateway_credit_record_field_rule(fields, field, matched, next)
+ }

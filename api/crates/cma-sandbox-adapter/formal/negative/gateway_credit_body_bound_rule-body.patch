@@ -1,0 +1,7 @@
+--- a/src/acp_credit_evidence.rs
++++ b/src/acp_credit_evidence.rs
+@@ -135,3 +135,3 @@
+ pub fn gateway_credit_body_within_bound(bytes: usize) -> bool {
+-    bytes <= 4 * 1024 * 1024
++    bytes < 4 * 1024 * 1024
+ }

@@ -1,0 +1,7 @@
+--- a/src/acp_credit_evidence_spec.rs
++++ b/src/acp_credit_evidence_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn gateway_credit_parsed_rule(parsed: Option<bool>, confirmed: bool) -> bool {
+-    confirmed == (parsed is Some && parsed->0)
++    confirmed ==> parsed is Some && parsed->0
+ }

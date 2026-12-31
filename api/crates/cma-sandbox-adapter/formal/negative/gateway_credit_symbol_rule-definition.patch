@@ -1,0 +1,7 @@
+--- a/src/acp_credit_evidence_spec.rs
++++ b/src/acp_credit_evidence_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn gateway_credit_symbol_rule(error: &str, matches: bool) -> bool {
+-    matches == (error@ == "insufficient_credits"@)
++    error@ == "insufficient_credits"@ ==> matches
+ }

@@ -13,7 +13,7 @@ pub(super) fn classify(message: &str, bounded_json: bool) -> Option<Outcome> {
         .trim_start();
     // The transport can append URL/request diagnostics after the JSON object.
     if bounded_json {
-        if !super::credit_error_json::matches(body) {
+        if !cma_sandbox_adapter::credit_error_json::matches(body) {
             return None;
         }
     } else {

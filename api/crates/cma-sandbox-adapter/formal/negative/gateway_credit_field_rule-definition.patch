@@ -1,0 +1,7 @@
+--- a/src/acp_credit_evidence_spec.rs
++++ b/src/acp_credit_evidence_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn gateway_credit_field_rule(key: &str, field: GatewayCreditField) -> bool {
+-    &&& (field is Error <==> key@ == "error"@)
++    &&& (field is Error ==> key@ == "error"@)
+     &&& (field is Code <==> key@ == "error_code"@)

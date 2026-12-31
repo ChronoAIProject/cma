@@ -12,6 +12,7 @@ cma-runtime-wire = { path = "../cma-runtime-wire" }
 http = "1"
 k8s-openapi = { workspace = true }
 kube = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 tracing = { workspace = true }
@@ -156,6 +157,24 @@ text = "Emit the fixed managed-model credit-refusal warning with the original te
 items = [
     "acp_credit_diagnostic", "acp_credit_diagnostic::trace_credit_refusal",
     "acp_credit_diagnostic_policy", "acp_credit_diagnostic_policy::credit_refusal_prompt",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read bounded managed-gateway credit errors and preserve the last decoded observation of each discriminator."
+items = [
+    "credit_error_json", "credit_error_json::matches",
+    "acp_credit_evidence", "acp_credit_evidence::gateway_credit_symbol",
+    "acp_credit_evidence::gateway_credit_unsigned_code", "acp_credit_evidence::gateway_credit_signed_code",
+    "acp_credit_evidence::GatewayCreditField", "acp_credit_evidence::GatewayCreditField::Error",
+    "acp_credit_evidence::GatewayCreditField::Code", "acp_credit_evidence::GatewayCreditField::Other",
+    "acp_credit_evidence::GatewayCreditValue", "acp_credit_evidence::GatewayCreditValue::Text",
+    "acp_credit_evidence::GatewayCreditValue::Unsigned", "acp_credit_evidence::GatewayCreditValue::Signed",
+    "acp_credit_evidence::GatewayCreditValue::Other",
+    "acp_credit_evidence::gateway_credit_field", "acp_credit_evidence::gateway_credit_field_matches",
+    "acp_credit_evidence::gateway_credit_record_field", "acp_credit_evidence::gateway_credit_fields_match",
+    "acp_credit_evidence::gateway_credit_body_within_bound", "acp_credit_evidence::gateway_credit_parsed",
+    "acp_credit_evidence::gateway_credit_record_observed",
 ]
 
 [[package.metadata.cma.does_not]]

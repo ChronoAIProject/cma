@@ -1,0 +1,7 @@
+--- a/src/acp_credit_evidence_spec.rs
++++ b/src/acp_credit_evidence_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn gateway_credit_signed_code_rule(code: i64, matches: bool) -> bool {
+-    matches == (code == 11_300i64)
++    code == 11_300i64 ==> matches
+ }

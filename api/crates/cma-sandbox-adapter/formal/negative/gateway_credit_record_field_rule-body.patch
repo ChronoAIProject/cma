@@ -1,0 +1,7 @@
+--- a/src/acp_credit_evidence.rs
++++ b/src/acp_credit_evidence.rs
+@@ -123,3 +123,3 @@
+         GatewayCreditField::Error => (matched, fields.1),
+-        GatewayCreditField::Code => (fields.0, matched),
++        GatewayCreditField::Code => fields,
+         GatewayCreditField::Other => fields,

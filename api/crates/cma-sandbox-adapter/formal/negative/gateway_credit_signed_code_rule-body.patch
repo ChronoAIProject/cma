@@ -1,0 +1,7 @@
+--- a/src/acp_credit_evidence.rs
++++ b/src/acp_credit_evidence.rs
+@@ -29,3 +29,3 @@
+ pub fn gateway_credit_signed_code(code: i64) -> bool {
+-    code == INSUFFICIENT_CREDITS_CODE as i64
++    code == INSUFFICIENT_CREDITS_CODE as i64 || code == -11_300
+ }

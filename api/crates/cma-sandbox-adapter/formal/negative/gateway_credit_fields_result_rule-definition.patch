@@ -1,0 +1,7 @@
+--- a/src/acp_credit_evidence_spec.rs
++++ b/src/acp_credit_evidence_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn gateway_credit_fields_result_rule(fields: (bool, bool), confirmed: bool) -> bool {
+-    confirmed == (fields.0 && fields.1)
++    confirmed ==> (fields.0 && fields.1)
+ }

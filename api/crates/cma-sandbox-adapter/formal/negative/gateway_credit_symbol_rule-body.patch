@@ -1,0 +1,7 @@
+--- a/src/acp_credit_evidence.rs
++++ b/src/acp_credit_evidence.rs
+@@ -15,3 +15,3 @@
+ pub fn gateway_credit_symbol(error: &str) -> bool {
+-    error == "insufficient_credits"
++    error == "insufficient_credits" || error == "Insufficient_credits"
+ }

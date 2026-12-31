@@ -1,0 +1,7 @@
+--- a/src/acp_credit_evidence.rs
++++ b/src/acp_credit_evidence.rs
+@@ -101,3 +101,3 @@
+     if key == "error" {
+-        GatewayCreditField::Error
++        GatewayCreditField::Other
+     } else if key == "error_code" {

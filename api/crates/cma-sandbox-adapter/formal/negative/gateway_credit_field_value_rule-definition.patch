@@ -1,0 +1,7 @@
+--- a/src/acp_credit_evidence_spec.rs
++++ b/src/acp_credit_evidence_spec.rs
+@@ -47,3 +47,3 @@
+         (GatewayCreditField::Code, GatewayCreditValue::Signed(code)) => gateway_credit_signed_code_rule(code, matches),
+-        _ => !matches,
++        _ => true,
+     }

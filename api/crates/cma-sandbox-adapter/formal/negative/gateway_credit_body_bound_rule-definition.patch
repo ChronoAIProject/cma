@@ -1,0 +1,7 @@
+--- a/src/acp_credit_evidence_spec.rs
++++ b/src/acp_credit_evidence_spec.rs
+@@ -63,3 +63,3 @@
+ pub open spec fn gateway_credit_body_bound_rule(bytes: usize, admitted: bool) -> bool {
+-    admitted == (bytes <= 4_194_304)
++    admitted ==> (bytes <= 4_194_304)
+ }

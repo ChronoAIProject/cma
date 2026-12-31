@@ -1001,6 +1001,7 @@ dependencies = [
  "http",
  "k8s-openapi",
  "kube",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tracing",

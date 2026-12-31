@@ -1,5 +1,6 @@
 mod acp_correlation_plan_client;
 mod acp_credit_diagnostic_client;
+mod acp_credit_evidence_client;
 mod codex_recovery_redaction;
 mod hosted_identity_policy_client;
 mod native_pool_trace;

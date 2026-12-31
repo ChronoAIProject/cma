@@ -1,0 +1,7 @@
+--- a/src/acp_credit_evidence.rs
++++ b/src/acp_credit_evidence.rs
+@@ -100,3 +100,3 @@
+     let matched = gateway_credit_field_matches(field, value);
+-    gateway_credit_record_field(fields, field, matched)
++    gateway_credit_record_field(fields, field, !matched)
+ }

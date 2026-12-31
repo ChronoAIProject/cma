@@ -1,0 +1,7 @@
+--- a/src/acp_credit_evidence.rs
++++ b/src/acp_credit_evidence.rs
+@@ -90,3 +90,3 @@
+ pub fn gateway_credit_parsed(parsed: Option<bool>) -> bool {
+-    matches!(parsed, Some(true))
++    !matches!(parsed, Some(false))
+ }

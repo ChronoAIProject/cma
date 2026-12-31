@@ -3,6 +3,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod acp_correlation_plan;
+pub mod acp_credit_evidence;
 mod agent_sandbox;
 mod hosted;
 pub mod hosted_identity_policy;
@@ -25,6 +26,7 @@ pub use create::{
     allocation_create_action, create_disposition, AllocationCreateAction, CreateDisposition,
     CreateEvidence, CreatePolicy,
 };
+pub use hosted::credit_error_json;
 pub use retry::{native_pool_write, NATIVE_POOL_API_VERSION};
 pub use scheduling::classes as scheduling_classes;
 

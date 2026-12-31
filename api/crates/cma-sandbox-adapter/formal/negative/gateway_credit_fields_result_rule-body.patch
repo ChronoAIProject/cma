@@ -1,0 +1,7 @@
+--- a/src/acp_credit_evidence.rs
++++ b/src/acp_credit_evidence.rs
+@@ -130,3 +130,3 @@
+ pub fn gateway_credit_fields_match(fields: (bool, bool)) -> bool {
+-    fields.0 && fields.1
++    fields.0 || fields.1
+ }

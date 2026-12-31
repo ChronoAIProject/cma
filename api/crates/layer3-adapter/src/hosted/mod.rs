@@ -36,7 +36,10 @@ mod channel_tools;
 mod checkpoint_store;
 mod context_goal;
 mod control_correlation;
-mod credit_error_json;
+#[cfg(test)]
+mod credit_error_json_allocation_tests;
+#[cfg(test)]
+mod credit_error_json_tests;
 mod deployment;
 mod deployment_request;
 mod home;
