@@ -18,3 +18,43 @@ fn control_indexes_keep_exact_identity_and_bson_types() {
     assert!(!control_index_agrees("queued", Flag(false), Flag(true)));
     assert!(control_index_agrees("record", Unusable, Unusable));
 }
+
+#[test]
+fn pending_custody_uses_a_unique_sandbox_index_only_while_queued() {
+    use cma_core_store::sandbox_control_storage::records::indexes;
+    use mongodb::bson::doc;
+
+    let models = indexes();
+    let names: Vec<_> = models
+        .iter()
+        .map(|model| model.options.as_ref().unwrap().name.as_deref().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "sandbox_control_observations",
+            "sandbox_control_idempotency",
+            "sandbox_control_discovery",
+            "sandbox_control_applied_history",
+            "sandbox_control_pending",
+        ]
+    );
+    let pending = &models[4];
+    let options = pending.options.as_ref().unwrap();
+    assert_eq!(pending.keys, doc! { "sandbox_id": 1 });
+    assert_eq!(options.unique, Some(true));
+    assert_eq!(
+        options.partial_filter_expression,
+        Some(doc! { "queued": true })
+    );
+
+    let history = &models[3];
+    let options = history.options.as_ref().unwrap();
+    let expected = doc! { "sandbox_id": 1, "record.status.at": 1 };
+    assert!(history.keys.iter().eq(expected.iter()));
+    assert_eq!(options.unique, Some(false));
+    assert_eq!(
+        options.partial_filter_expression,
+        Some(doc! { "queued": false })
+    );
+}

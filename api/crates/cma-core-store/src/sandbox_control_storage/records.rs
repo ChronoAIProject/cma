@@ -7,7 +7,7 @@ use mongodb::options::IndexOptions;
 use mongodb::IndexModel;
 
 pub mod rules;
-use rules::{control_index_agrees, IndexValue};
+use rules::{control_index_agrees, control_ledger_index_plan, ControlIndexKeys, IndexValue};
 
 // formal: blocked — Encode the command record and exact indexed projections. | BSON and Sandbox control record | sandbox_controls_index_record_disagreement_and_forged_reservation_fail_closed
 pub fn document(record: &SandboxControlRecord) -> Result<Document, SandboxControlError> {
@@ -48,55 +48,34 @@ fn index_value(value: Option<&Bson>) -> IndexValue<'_> {
     }
 }
 
-// formal: blocked — Preserve the control ledger index names, key order, uniqueness and partial filters. | MongoDB index models | sandbox_control_indexes_preserve_order_keys_and_partial_filters
+// formal: core — Render the five checked ledger indexes in their original order. | MongoDB index models | Encode ascending keys and the exact queued partial predicates. | sandbox_control_storage::records::rules::control_ledger_index_plan
 pub fn indexes() -> Vec<IndexModel> {
-    let mut indexes = Vec::new();
-    for (name, keys, unique, partial) in [
-        (
-            "sandbox_control_observations",
-            doc! { "queued": 1, "record.admitted_at": 1, "queue_deadline": 1 },
-            false,
-            None,
-        ),
-        (
-            "sandbox_control_idempotency",
-            doc! { "scope": 1, "key_sha256": 1 },
-            true,
-            None,
-        ),
-        (
-            "sandbox_control_discovery",
-            doc! { "queued": 1, "_id": 1 },
-            false,
-            None,
-        ),
-        (
-            "sandbox_control_applied_history",
-            doc! { "sandbox_id": 1, "record.status.at": 1 },
-            false,
-            Some(doc! { "queued": false }),
-        ),
-        (
-            "sandbox_control_pending",
-            doc! { "sandbox_id": 1 },
-            true,
-            Some(doc! { "queued": true }),
-        ),
-    ] {
-        indexes.push(
+    control_ledger_index_plan()
+        .into_iter()
+        .map(|plan| {
+            let ascending = plan.direction;
+            let keys = match plan.keys {
+                ControlIndexKeys::Single(first) => doc! { first: ascending },
+                ControlIndexKeys::Pair(first, second) => {
+                    doc! { first: ascending, second: ascending }
+                }
+                ControlIndexKeys::Triple(first, second, third) => {
+                    doc! { first: ascending, second: ascending, third: ascending }
+                }
+            };
+            let partial = plan.partial.map(|(field, value)| doc! { field: value });
             IndexModel::builder()
                 .keys(keys)
                 .options(
                     IndexOptions::builder()
-                        .name(name.to_owned())
-                        .unique(unique)
+                        .name(plan.name.to_owned())
+                        .unique(plan.unique)
                         .partial_filter_expression(partial)
                         .build(),
                 )
-                .build(),
-        );
-    }
-    indexes
+                .build()
+        })
+        .collect()
 }
 
 #[cfg(test)]
