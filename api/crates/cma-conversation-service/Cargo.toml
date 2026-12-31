@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 async-trait = { workspace = true }
+axum = { workspace = true }
 cma-kit-http = { path = "../cma-kit-http" }
 cma-sandbox-domain = { workspace = true }
 layer2-core = { workspace = true }
@@ -18,6 +19,7 @@ tokio = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
+futures-util = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints.rust]
@@ -31,8 +33,17 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Check and prepare admitted Agent commands, dispatch with current authority, pace command reconciliation, and admit immutable media continuations."
+text = "Check and prepare admitted Agent commands, dispatch with current authority, pace command reconciliation, admit immutable media continuations, and bound relay request buffering."
 items = [
+    "body_intake",
+    "body_intake::VerifiedBodyBudget",
+    "body_intake::VerifiedBodyBudget::new",
+    "body_intake::take",
+    "body_intake::reserve",
+    "body_intake::collect",
+    "body_intake::reusable_charge",
+    "body_intake::body_reservation",
+    "body_intake::retained_charge",
     "CommandEntry",
     "CommandEntry::FirstMessage",
     "CommandEntry::RefuseChannel",

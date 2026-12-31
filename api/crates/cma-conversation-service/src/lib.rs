@@ -2,6 +2,8 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+#[doc(hidden)]
+pub mod body_intake;
 mod command_entry;
 mod execution;
 #[doc(hidden)]

@@ -7,7 +7,6 @@ use axum::{
     middleware::Next,
     response::Response,
 };
-use std::sync::Arc;
 
 #[derive(Clone)]
 struct WireHeaders(HeaderMap);
@@ -82,7 +81,7 @@ impl super::Relay {
         if signed && (mixed || !observation) {
             parts
                 .extensions
-                .insert(body_intake::VerifiedBodyBudget(Arc::new(buffered)));
+                .insert(body_intake::VerifiedBodyBudget::new(buffered));
         }
         Ok((Request::from_parts(parts, Body::from(bytes)), signed))
     }

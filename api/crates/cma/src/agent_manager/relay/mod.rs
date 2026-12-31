@@ -1,6 +1,5 @@
 //! Authenticated peer relay. Public credentials and durable command IDs survive a hop.
 mod authentication;
-mod body_intake;
 mod control;
 #[cfg(test)]
 pub(crate) use control::signed_drain_headers;
@@ -31,6 +30,7 @@ pub(crate) use queued_cancellation::{
     Charged as ChargedQueuedCancellation, DeferQueuedCancellationActivity,
 };
 
+use cma_conversation_service::body_intake;
 use layer2_core::agent_ownership::{
     bounded, Authority, Member, Membership, OwnershipCoordinator, OwnershipLease, OwnershipToken,
 };

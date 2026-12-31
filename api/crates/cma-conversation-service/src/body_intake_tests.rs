@@ -1,7 +1,9 @@
-use super::super::MAX_BUFFERED_BODY_BYTES;
 use super::*;
-use crate::REQUEST_BODY_LIMIT_BYTES;
 use futures_util::stream;
+
+// Use the original relay pool and route sizes as explicit boundary fixtures.
+const MAX_BUFFERED_BODY_BYTES: usize = 64 * 1024 * 1024;
+const REQUEST_BODY_LIMIT_BYTES: usize = 2 * 1024 * 1024;
 
 #[tokio::test]
 async fn ordinary_gets_do_not_precharge_the_full_route_or_trust_length_headers() {
@@ -43,7 +45,7 @@ async fn audited_bytes_are_charged_once_and_bound_the_second_collection() {
         let signed = pool.clone().try_acquire_many_owned(2).unwrap();
         request
             .extensions_mut()
-            .insert(VerifiedBodyBudget(Arc::new(signed)));
+            .insert(VerifiedBodyBudget::new(signed));
         let permit = take(&pool, &mut request, REQUEST_BODY_LIMIT_BYTES).unwrap();
         assert_eq!(permit.num_permits(), 2);
         assert_eq!(collect(request.into_body(), permit).await.is_ok(), valid);
@@ -119,4 +121,35 @@ async fn stalled_or_cancelled_intake_releases_the_whole_reservation() {
         StatusCode::REQUEST_TIMEOUT
     );
     assert_eq!(pool.available_permits(), 8);
+}
+
+#[tokio::test]
+async fn a_shared_audit_charge_is_never_reused_by_another_request() {
+    let pool = Arc::new(Semaphore::new(4));
+    let charge = VerifiedBodyBudget::new(pool.clone().try_acquire_many_owned(3).unwrap());
+    let mut request = axum::extract::Request::new(Body::from("ab"));
+    request.extensions_mut().insert(charge.clone());
+    assert!(take(&pool, &mut request, 3).is_err());
+    assert_eq!(pool.available_permits(), 1);
+    drop(charge);
+    let permit = take(&pool, &mut request, 3).unwrap();
+    assert_eq!(permit.num_permits(), 2);
+    drop(permit);
+    assert_eq!(pool.available_permits(), 4);
+}
+
+#[tokio::test]
+async fn an_oversized_audit_charge_is_released_before_reserving_again() {
+    let pool = Arc::new(Semaphore::new(4));
+    let mut request = axum::extract::Request::new(Body::from("abc"));
+    let held = pool.clone().try_acquire_many_owned(4).unwrap();
+    request.extensions_mut().insert(VerifiedBodyBudget::new(held));
+    let permit = take(&pool, &mut request, 2).unwrap();
+    assert_eq!(permit.num_permits(), 2);
+    assert_eq!(pool.available_permits(), 2);
+    assert_eq!(
+        collect(request.into_body(), permit).await.unwrap_err(),
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    assert_eq!(pool.available_permits(), 4);
 }

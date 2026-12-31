@@ -1,0 +1,7 @@
+--- a/src/body_intake_spec.rs
++++ b/src/body_intake_spec.rs
+@@ -9,3 +9,3 @@
+     let bounded = if exact > maximum { maximum as int } else { exact };
+-    result == bounded as u32
++    result <= bounded as u32
+ }

@@ -1,0 +1,7 @@
+--- a/src/body_intake_spec.rs
++++ b/src/body_intake_spec.rs
+@@ -14,3 +14,3 @@
+     (result is None <==> reserved < observed)
+-        && (result is Some ==> result->Some_0 == observed)
++        && (result is Some ==> result->Some_0 <= observed)
+ }

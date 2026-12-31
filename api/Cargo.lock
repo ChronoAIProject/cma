@@ -677,8 +677,10 @@ name = "cma-conversation-service"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "axum",
  "cma-kit-http",
  "cma-sandbox-domain",
+ "futures-util",
  "layer2-core",
  "reqwest",
  "ring",

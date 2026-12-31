@@ -1109,3 +1109,21 @@ fn media_upload_record_rejects_a_different_original_or_receipt() {
         assert!(matches!(invalid.validate(), Err(MediaError::Conflict)));
     }
 }
+
+#[test]
+fn body_intake_boundaries() {
+    use cma_conversation_service::body_intake::{body_reservation, retained_charge, reusable_charge};
+
+    assert!(reusable_charge(0, 0));
+    assert!(reusable_charge(4, 4));
+    assert!(!reusable_charge(5, 4));
+    assert_eq!(body_reservation(None, 9), 9);
+    assert_eq!(body_reservation(Some(0), 9), 0);
+    assert_eq!(body_reservation(Some(3), 9), 3);
+    assert_eq!(body_reservation(Some(10), 9), 9);
+    assert_eq!(body_reservation(Some(u64::MAX), 9), 9);
+    assert_eq!(retained_charge(4, 3), Some(3));
+    assert_eq!(retained_charge(4, 4), Some(4));
+    assert_eq!(retained_charge(4, 5), None);
+    assert_eq!(retained_charge(0, 0), Some(0));
+}
