@@ -8,16 +8,12 @@ use std::{
 };
 
 use super::{
-    capacity::{
-        RuntimeCapacityAuthority, RuntimeCapacityFailure, RuntimePermit, RuntimePermitKind,
-        RuntimeWorkloadClass,
-    },
+    capacity::{RuntimeCapacityAuthority, RuntimeCapacityFailure, RuntimePermit},
     model_pod_binding::PodBinding,
     runtime_exec::ExecRelay,
     runtime_stream_policy::{
         runtime_stream_admission, runtime_stream_eof, runtime_stream_refuses_io,
-        runtime_stream_remaining, runtime_stream_terminal, RuntimeStreamKind, StreamAdmission,
-        OPEN_BUDGET_NANOS,
+        runtime_stream_remaining, runtime_stream_terminal, RuntimeStreamKind, OPEN_BUDGET_NANOS,
     },
 };
 use k8s_openapi::api::core::v1::Pod;
@@ -85,17 +81,7 @@ pub fn admit_stream(
     authority: &Arc<RuntimeCapacityAuthority>,
     kind: RuntimeStreamKind,
 ) -> Result<RuntimePermit, RuntimeCapacityFailure> {
-    let (kind, class) = match runtime_stream_admission(kind) {
-        StreamAdmission::OrdinaryRequest => {
-            (RuntimePermitKind::Request, RuntimeWorkloadClass::Ordinary)
-        }
-        StreamAdmission::OrdinaryStream => {
-            (RuntimePermitKind::Stream, RuntimeWorkloadClass::Ordinary)
-        }
-        StreamAdmission::ContinuityStream => {
-            (RuntimePermitKind::Stream, RuntimeWorkloadClass::Continuity)
-        }
-    };
+    let (kind, class) = runtime_stream_admission(kind);
     authority.try_acquire(kind, class)
 }
 
@@ -207,8 +193,20 @@ impl RuntimeStream {
         )
     }
 
-    // formal: no decision — Move the original guards back to the readiness driver on failure.
-    pub fn take_guards(&mut self) -> StreamGuards {
+    /// Close the pipe and transfer its guards after an unsuccessful readiness read.
+    ///
+    /// ```compile_fail,E0382
+    /// use cma_sandbox_adapter::runtime_stream::RuntimeStream;
+    ///
+    /// fn detach_and_reuse(mut stream: RuntimeStream) {
+    ///     let guards = stream.into_failed_readiness_guards();
+    ///     drop(stream);
+    ///     drop(guards);
+    /// }
+    /// ```
+    // formal: no decision — Close the pipe and move the original guards to the failed-readiness caller.
+    pub fn into_failed_readiness_guards(mut self) -> StreamGuards {
+        drop(self.stream.take());
         (self._permit.take(), self.completion_guard.take())
     }
 

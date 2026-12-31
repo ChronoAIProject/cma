@@ -1,5 +1,7 @@
 //! Admission and I/O decisions for an owned native runtime stream.
 
+use cma_runtime_wire::runtime_failure::capacity::{RuntimeCapacityKind, RuntimeWorkloadClass};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -17,13 +19,6 @@ pub enum RuntimeStreamKind {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum StreamAdmission {
-    OrdinaryRequest,
-    OrdinaryStream,
-    ContinuityStream,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum StreamUpgradeRefusal {
     Capacity,
     Rejected,
@@ -31,11 +26,20 @@ pub enum StreamUpgradeRefusal {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_stream_admission_rule(kind, result)))]
-pub fn runtime_stream_admission(kind: RuntimeStreamKind) -> StreamAdmission {
+pub fn runtime_stream_admission(
+    kind: RuntimeStreamKind,
+) -> (RuntimeCapacityKind, RuntimeWorkloadClass) {
     match kind {
-        RuntimeStreamKind::Request => StreamAdmission::OrdinaryRequest,
-        RuntimeStreamKind::Conversation | RuntimeStreamKind::Desktop => StreamAdmission::OrdinaryStream,
-        RuntimeStreamKind::ContinuityConversation => StreamAdmission::ContinuityStream,
+        RuntimeStreamKind::Request => {
+            (RuntimeCapacityKind::Request, RuntimeWorkloadClass::Ordinary)
+        }
+        RuntimeStreamKind::Conversation | RuntimeStreamKind::Desktop => {
+            (RuntimeCapacityKind::Stream, RuntimeWorkloadClass::Ordinary)
+        }
+        RuntimeStreamKind::ContinuityConversation => (
+            RuntimeCapacityKind::Stream,
+            RuntimeWorkloadClass::Continuity,
+        ),
     }
 }
 

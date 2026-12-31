@@ -1,7 +1,7 @@
 --- a/src/agent_sandbox/runtime_stream_policy_spec.rs
 +++ b/src/agent_sandbox/runtime_stream_policy_spec.rs
 @@ -6,3 +6,3 @@
-         RuntimeStreamKind::Conversation | RuntimeStreamKind::Desktop => result is OrdinaryStream,
--        RuntimeStreamKind::ContinuityConversation => result is ContinuityStream,
-+        RuntimeStreamKind::ContinuityConversation => result is OrdinaryStream,
-     }
+     match kind {
+-        RuntimeStreamKind::Request => result == (RuntimeCapacityKind::Request, RuntimeWorkloadClass::Ordinary),
++        RuntimeStreamKind::Request => result == (RuntimeCapacityKind::Request, RuntimeWorkloadClass::Continuity),
+         RuntimeStreamKind::Conversation | RuntimeStreamKind::Desktop => result == (RuntimeCapacityKind::Stream, RuntimeWorkloadClass::Ordinary),

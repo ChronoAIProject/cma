@@ -761,15 +761,13 @@ check = "exports"
 text = "Own native runtime stream I/O, its provider task and its original guard until teardown."
 items = [
     "runtime_stream", "runtime_stream::RuntimeStream", "runtime_stream::RuntimeStream::from_exec",
-    "runtime_stream::RuntimeStream::take_guards", "runtime_stream::RuntimeStream::with_teardown_wait",
+    "runtime_stream::RuntimeStream::into_failed_readiness_guards", "runtime_stream::RuntimeStream::with_teardown_wait",
     "runtime_stream::StreamGuards", "runtime_stream::admit_stream",
     "runtime_stream::open_verified_stream", "runtime_stream::portforward_stream",
     "runtime_stream_policy", "runtime_stream_policy::OPEN_BUDGET_NANOS",
     "runtime_stream_policy::RuntimeStreamKind", "runtime_stream_policy::RuntimeStreamKind::Request",
     "runtime_stream_policy::RuntimeStreamKind::Conversation", "runtime_stream_policy::RuntimeStreamKind::Desktop",
-    "runtime_stream_policy::RuntimeStreamKind::ContinuityConversation", "runtime_stream_policy::StreamAdmission",
-    "runtime_stream_policy::StreamAdmission::OrdinaryRequest", "runtime_stream_policy::StreamAdmission::OrdinaryStream",
-    "runtime_stream_policy::StreamAdmission::ContinuityStream", "runtime_stream_policy::StreamUpgradeRefusal",
+    "runtime_stream_policy::RuntimeStreamKind::ContinuityConversation", "runtime_stream_policy::StreamUpgradeRefusal",
     "runtime_stream_policy::StreamUpgradeRefusal::Capacity", "runtime_stream_policy::StreamUpgradeRefusal::Rejected",
     "runtime_stream_policy::StreamUpgradeRefusal::Unavailable", "runtime_stream_policy::runtime_stream_admission",
     "runtime_stream_policy::runtime_stream_remaining", "runtime_stream_policy::runtime_stream_upgrade_refusal",

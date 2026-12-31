@@ -1,10 +1,12 @@
 verus! {
 
-pub open spec fn runtime_stream_admission_rule(kind: RuntimeStreamKind, result: StreamAdmission) -> bool {
+pub open spec fn runtime_stream_admission_rule(
+    kind: RuntimeStreamKind, result: (RuntimeCapacityKind, RuntimeWorkloadClass),
+) -> bool {
     match kind {
-        RuntimeStreamKind::Request => result is OrdinaryRequest,
-        RuntimeStreamKind::Conversation | RuntimeStreamKind::Desktop => result is OrdinaryStream,
-        RuntimeStreamKind::ContinuityConversation => result is ContinuityStream,
+        RuntimeStreamKind::Request => result == (RuntimeCapacityKind::Request, RuntimeWorkloadClass::Ordinary),
+        RuntimeStreamKind::Conversation | RuntimeStreamKind::Desktop => result == (RuntimeCapacityKind::Stream, RuntimeWorkloadClass::Ordinary),
+        RuntimeStreamKind::ContinuityConversation => result == (RuntimeCapacityKind::Stream, RuntimeWorkloadClass::Continuity),
     }
 }
 

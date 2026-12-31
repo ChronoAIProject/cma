@@ -1,7 +1,7 @@
 --- a/src/agent_sandbox/runtime_stream_policy.rs
 +++ b/src/agent_sandbox/runtime_stream_policy.rs
-@@ -37,3 +37,3 @@
-         RuntimeStreamKind::Conversation | RuntimeStreamKind::Desktop => StreamAdmission::OrdinaryStream,
--        RuntimeStreamKind::ContinuityConversation => StreamAdmission::ContinuityStream,
-+        RuntimeStreamKind::ContinuityConversation => StreamAdmission::OrdinaryStream,
-     }
+@@ -33,3 +33,3 @@
+         RuntimeStreamKind::Request => {
+-            (RuntimeCapacityKind::Request, RuntimeWorkloadClass::Ordinary)
++            (RuntimeCapacityKind::Request, RuntimeWorkloadClass::Continuity)
+         }

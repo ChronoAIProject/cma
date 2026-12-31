@@ -1,3 +1,4 @@
+use cma_runtime_wire::runtime_failure::capacity::{RuntimeCapacityKind, RuntimeWorkloadClass};
 use cma_sandbox_adapter::runtime_stream_policy::*;
 use vstd::prelude::*;
 
@@ -8,7 +9,13 @@ pub fn stream_admission_preserves_the_continuity_reserve() {
     let conversation = runtime_stream_admission(RuntimeStreamKind::Conversation);
     let desktop = runtime_stream_admission(RuntimeStreamKind::Desktop);
     let continuity = runtime_stream_admission(RuntimeStreamKind::ContinuityConversation);
-    assert(request is OrdinaryRequest && conversation is OrdinaryStream && desktop is OrdinaryStream && continuity is ContinuityStream); // checks runtime_stream_admission_rule with runtime_stream::stream_admission_preserves_the_continuity_reserve in runtime_stream::stream_admission_and_refusal_keep_original_classes
+    proof {
+        let ordinary_request = request == (RuntimeCapacityKind::Request, RuntimeWorkloadClass::Ordinary);
+        let ordinary_chat = conversation == (RuntimeCapacityKind::Stream, RuntimeWorkloadClass::Ordinary);
+        let ordinary_desktop = desktop == (RuntimeCapacityKind::Stream, RuntimeWorkloadClass::Ordinary);
+        let priority_chat = continuity == (RuntimeCapacityKind::Stream, RuntimeWorkloadClass::Continuity);
+        assert(ordinary_request && ordinary_chat && ordinary_desktop && priority_chat); // checks runtime_stream_admission_rule with runtime_stream::stream_admission_preserves_the_continuity_reserve in runtime_stream::stream_admission_and_refusal_keep_original_classes
+    }
 }
 
 pub fn opening_budget_is_the_original_ten_seconds() {

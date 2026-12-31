@@ -104,7 +104,7 @@ async fn open_with_command(
     match read_ready(&mut stream).await {
         Ok(()) => Ok(stream),
         Err(failure) => {
-            let guards = stream.take_guards();
+            let guards = stream.into_failed_readiness_guards();
             Err((RelayOpenError::Readiness(failure), guards))
         }
     }

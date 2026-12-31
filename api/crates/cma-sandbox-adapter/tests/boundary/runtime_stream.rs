@@ -1,5 +1,7 @@
 use cma_sandbox_adapter::{
-    capacity::{RuntimeCapacityAuthority, RuntimeCapacityConfig},
+    capacity::{
+        RuntimeCapacityAuthority, RuntimeCapacityConfig, RuntimePermitKind, RuntimeWorkloadClass,
+    },
     model_pod_binding::PodBinding,
     runtime_stream::{admit_stream, open_verified_stream},
     runtime_stream_policy::{
@@ -30,7 +32,7 @@ fn stream_admission_and_refusal_keep_original_classes() {
         stream_limit: 3,
         request_limit: 2,
         stream_reserve: 1,
-        request_reserve: 0,
+        request_reserve: 1,
         ..Default::default()
     })
     .unwrap();
@@ -41,6 +43,11 @@ fn stream_admission_and_refusal_keep_original_classes() {
     let request = admit_stream(&authority, RuntimeStreamKind::Request).unwrap();
     assert!(request.proves_request(&authority));
     assert_eq!(authority.available_requests(), requests - 1);
+    let reserved = admit_stream(&authority, RuntimeStreamKind::Request)
+        .err()
+        .unwrap();
+    assert_eq!(reserved.kind, RuntimePermitKind::Request);
+    assert_eq!(reserved.class, RuntimeWorkloadClass::Ordinary);
     assert_eq!(authority.available_streams(), streams);
     let conversation = admit_stream(&authority, RuntimeStreamKind::Conversation).unwrap();
     let desktop = admit_stream(&authority, RuntimeStreamKind::Desktop).unwrap();
