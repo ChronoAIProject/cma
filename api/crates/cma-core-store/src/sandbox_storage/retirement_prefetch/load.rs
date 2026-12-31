@@ -118,7 +118,7 @@ pub struct RetirePrefetch {
 
 impl CoreStore {
     /// Read the Sandbox and every row that its retirement checks in one command.
-    // formal: blocked — Refuse a second Sandbox row, decode the parent before the other evidence and keep only complete lists. | MongoDB driver and BSON aggregation batch | sandbox_storage::retirement_prefetch::rules::prefetch_scope
+    // formal: blocked — Refuse a second Sandbox row, decode the parent before the other evidence and keep only complete lists. | MongoDB driver and BSON aggregation batch | Decided by sandbox_storage::retirement_prefetch::rules::prefetch_scope. | unanswered_reads::an_unread_parent_is_not_retired
     pub async fn load_retirement_prefetch<P>(
         &self,
         names: &RetirementPrefetchNames,
@@ -218,7 +218,7 @@ impl CoreStore {
 }
 
 /// The exact stages of the prefetch command.
-// formal: blocked — Add the claim, segment and active proof lookups only when they are requested. | BSON document builder | sandbox_storage::retirement_prefetch::rules::prefetch_scope
+// formal: blocked — Add the claim, segment and active proof lookups only when they are requested. | BSON document builder | Decided by sandbox_storage::retirement_prefetch::rules::prefetch_scope. | retirement_prefetch::optional_lookups_follow_the_request
 pub fn retirement_prefetch_pipeline(
     names: &RetirementPrefetchNames,
     request: RetirementPrefetchRequest<'_>,

@@ -47,7 +47,7 @@ pub trait SegmentedPublisher: CheckpointBeginReads {
 
 impl CoreStore {
     /// Publish every changed Agent whose log is segmented and return its receipt.
-    // formal: blocked — Read each changed Agent, publish the segmented ones in the order of the mutation and refuse an Agent named twice. | MongoDB driver, BSON, Agent aggregates and BTreeMap | lifecycle_transaction::readback_rules::segmented_change
+    // formal: blocked — Read each changed Agent, publish the segmented ones in the order of the mutation and refuse an Agent named twice. | MongoDB driver, BSON, Agent aggregates and BTreeMap | Decided by lifecycle_transaction::readback_rules::segmented_change. | unanswered_reads::only_a_known_stored_agent_can_be_published
     pub async fn publish_segmented_changes<P: SegmentedPublisher>(
         &self,
         publisher: &mut P,

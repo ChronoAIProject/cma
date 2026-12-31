@@ -41,7 +41,7 @@ pub trait CommandSuccession: Sync {
 }
 
 /// Number the next operation for the member that owns the Sandbox now.
-// formal: blocked — Refuse a missing placement, then a lost Revive outside its own placement, before the operation is numbered. | async trait and the layer2_core Sandbox and SandboxControlRecord types | sandbox_transactions::command_successor_rules::lost_revive_placement, sandbox_transactions::command_successor_rules::lifecycle_admission_action
+// formal: blocked — Refuse a missing placement, then a lost Revive outside its own placement, before the operation is numbered. | async trait and the layer2_core Sandbox and SandboxControlRecord types | Decided by sandbox_transactions::command_successor_rules::lost_revive_placement and sandbox_transactions::command_successor_rules::lifecycle_admission_action. | command_successor::an_operation_is_numbered_only_for_the_current_owner
 pub async fn command_successor(
     store: &impl CommandSuccession,
     row: &Document,

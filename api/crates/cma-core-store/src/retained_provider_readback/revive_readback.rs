@@ -100,7 +100,7 @@ impl CoreStore {
     }
 
     /// Read the retained source for the exact allocation that a Revive has pinned.
-    // formal: blocked — Read the current Revive row and qualify its source against the pinned allocation. | MongoDB driver, BSON and Sandbox aggregates | retained_provider_readback::rules::revive_source_authority_matches
+    // formal: blocked — Read the current Revive row and qualify its source against the pinned allocation. | MongoDB driver, BSON and Sandbox aggregates | Decided by retained_provider_readback::rules::revive_source_authority_matches. | retained_revive_readback::another_operation_is_refused_before_any_read
     pub async fn read_revive_provider_source(
         &self,
         records: &impl RetainedReviveRecords,
@@ -147,7 +147,7 @@ impl CoreStore {
 
     /// Majority read of the exact current retained operation, including scalar
     /// phase guards, the original deadline and any forward-only lease renewal.
-    // formal: blocked — Read one admitted row, then keep it only for the same counters, target and renewed lease. | MongoDB driver, BSON and Sandbox aggregates | retained_provider_readback::revive_readback_rules::retained_read_guard, retained_provider_readback::rules::retained_provider_counters_match, cma_sandbox_domain::lease::ActiveOpLease::renews
+    // formal: blocked — Read one admitted row, then keep it only for the same counters, target and renewed lease. | MongoDB driver, BSON and Sandbox aggregates | Decided by retained_provider_readback::revive_readback_rules::retained_read_guard, retained_provider_readback::rules::retained_provider_counters_match and cma_sandbox_domain::lease::ActiveOpLease::renews. | retained_revive_readback::another_operation_is_refused_before_any_read
     pub async fn read_retained_provider_row(
         &self,
         records: &impl RetainedReviveRecords,
@@ -217,7 +217,7 @@ impl CoreStore {
 
     /// Build the batch from one fenced snapshot. A dispatched batch reuses
     /// the original deletion set even if a removal has since queued another.
-    // formal: blocked — Read the Sandbox, its Agents and their Worktrees in one snapshot and qualify each. | MongoDB driver, BSON and Sandbox aggregates | retained_provider_readback::revive_readback_rules::retained_read_guard, retained_provider_readback::revive_readback_rules::revive_generation_pinned, retained_provider_readback::revive_readback_rules::reopen_deletions, retained_provider_readback::revive_readback_rules::revive_slot_ready
+    // formal: blocked — Read the Sandbox, its Agents and their Worktrees in one snapshot and qualify each. | MongoDB driver, BSON and Sandbox aggregates | Decided by retained_provider_readback::revive_readback_rules::retained_read_guard, retained_provider_readback::revive_readback_rules::revive_generation_pinned, retained_provider_readback::revive_readback_rules::reopen_deletions and retained_provider_readback::revive_readback_rules::revive_slot_ready. | retained_revive_readback::another_operation_is_refused_before_any_read
     pub async fn read_retained_revive_inputs(
         &self,
         records: &impl RetainedReviveRecords,
@@ -350,7 +350,7 @@ impl CoreStore {
 }
 
 /// Decode the current Revive and qualify its dispatch for this publication.
-// formal: blocked — Decode the dispatch before the Sandbox, then qualify both. | BSON and Sandbox aggregates | retained_provider_readback::rules::revive_publication_matches
+// formal: blocked — Decode the dispatch before the Sandbox, then qualify both. | BSON and Sandbox aggregates | Decided by retained_provider_readback::rules::revive_publication_matches. | retained_revive_readback::a_revive_publication_needs_its_own_dispatch
 pub fn read_revive_authority(
     row: &Document,
     generation: u64,
@@ -366,7 +366,7 @@ pub fn read_revive_authority(
 }
 
 /// Whether the row is the expected Sandbox after zero or more lease renewals.
-// formal: blocked — Accept a renewed lease and otherwise require the same Sandbox. | BSON and Sandbox aggregate equality | cma_sandbox_domain::lease::ActiveOpLease::renews
+// formal: blocked — Accept a renewed lease and otherwise require the same Sandbox. | BSON and Sandbox aggregate equality | Decided by cma_sandbox_domain::lease::ActiveOpLease::renews. | retained_revive_readback::a_snapshot_accepts_only_a_renewal_of_its_lease
 pub fn retained_snapshot_matches(
     row: &Document,
     expected: &Sandbox,

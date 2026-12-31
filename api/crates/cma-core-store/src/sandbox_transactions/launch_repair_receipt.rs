@@ -83,7 +83,7 @@ impl<G> LaunchRepairReceipt<G> {
         launch_repair_parent_matches(issued, cleared)
     }
 
-    // formal: core — Qualify the read on the caller's same snapshot. | sandbox_transactions::launch_repair_receipt::rules::launch_repair_guard_route, sandbox_transactions::launch_repair_receipt::rules::launch_repair_guard_pending
+    // formal: core — Qualify the read on the caller's same snapshot. | MongoDB snapshot session and BSON | launch_repair_guard_pending judges the guard that the route reads. | sandbox_transactions::launch_repair_receipt::rules::launch_repair_guard_route
     pub async fn matches<'a, F>(
         &'a self,
         session: &'a mut ClientSession,

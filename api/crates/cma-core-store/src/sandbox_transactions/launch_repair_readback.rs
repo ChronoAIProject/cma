@@ -107,7 +107,7 @@ fn matches_workspace_pin(
     )
 }
 
-// formal: blocked — Read profiles and refuse an occupied row on the original session. launch_lineage, launch_default_pin, launch_workspace_count_matches, launch_reserved_ids and launch_reserved_indices decide the rest. | MongoDB ClientSession, async profile callback and BSON records | sandbox_transactions::launch_repair_readback::rules::launch_reservation
+// formal: blocked — Read profiles and refuse an occupied row on the original session. launch_lineage, launch_default_pin, launch_workspace_count_matches, launch_reserved_ids and launch_reserved_indices decide the rest. | MongoDB ClientSession, async profile callback and BSON records | Decided by sandbox_transactions::launch_repair_readback::rules::launch_reservation. | launch_repair_readback::a_launch_reserves_nothing_before_its_reads_are_answered
 pub async fn qualify_launch_workspace<S: Sync>(
     profiles: &S,
     workspaces: &Collection<Document>,

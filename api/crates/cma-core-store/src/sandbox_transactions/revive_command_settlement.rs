@@ -38,7 +38,7 @@ pub trait RevivedCommandWrites: Sync {
 }
 
 /// Settle the trigger first, then the commands of every published Agent.
-// formal: blocked — Settle in the published order and stop at an Agent that is neither ready nor failed. | async trait and MongoDB session | sandbox_transactions::revive_command_settlement_rules::revived_agent_commands
+// formal: blocked — Settle in the published order and stop at an Agent that is neither ready nor failed. | async trait and MongoDB session | Decided by sandbox_transactions::revive_command_settlement_rules::revived_agent_commands. | revive_command_settlement::a_published_revive_settles_its_trigger_before_its_agents
 pub async fn settle_published_revive_commands(
     writes: &impl RevivedCommandWrites,
     session: &mut ClientSession,

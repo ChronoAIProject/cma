@@ -83,7 +83,7 @@ pub fn admitted_refusal_member(
 
 impl CoreStore {
     /// Hold every record that the refusal was decided on until it is published.
-    // formal: blocked — Admit the owner, hold the release, fence the owner, then compare the Agent row on the same session. | MongoDB ClientSession, async trait and the layer2_core Agent and Sandbox types | lifecycle_transaction::reopen_refusal_rules::refusal_owner_named, lifecycle_transaction::reopen_refusal_rules::refusal_owner_fence, lifecycle_transaction::reopen_refusal_rules::refused_agent_unchanged
+    // formal: blocked — Admit the owner, hold the release, fence the owner, then compare the Agent row on the same session. | MongoDB ClientSession, async trait and the layer2_core Agent and Sandbox types | Decided by lifecycle_transaction::reopen_refusal_rules::refusal_owner_named, lifecycle_transaction::reopen_refusal_rules::refusal_owner_fence and lifecycle_transaction::reopen_refusal_rules::refused_agent_unchanged. | unanswered_reads::a_refusal_is_fenced_before_its_agent_is_read
     pub async fn fence_reopen_refusal(
         &self,
         store: &impl ReopenRefusalRecords,

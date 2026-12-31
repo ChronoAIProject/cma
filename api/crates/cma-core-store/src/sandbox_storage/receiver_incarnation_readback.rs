@@ -49,7 +49,7 @@ pub struct ReceiverReadbackRecord<'a> {
 }
 
 impl CoreStore {
-    // formal: core — Refresh only the exact numbered lineage and target under the live majority filter. | MongoDB driver and retained decoders | Keep the original context and status reads and qualify the full stored binding before returning the refreshed context. | receiver_refresh_required, receiver_refresh_lease, receiver_refresh_claim_action, match_decoded_receiver
+    // formal: core — Refresh only the exact numbered lineage and target under the live majority filter. | MongoDB driver and retained decoders | receiver_refresh_required admits the kind, receiver_refresh_claim_action selects the binding read and match_decoded_receiver qualifies it. | sandbox_storage::receiver_incarnation_readback::rules::receiver_refresh_lease
     pub async fn refresh_incarnation_context<I>(
         &self,
         previous: &OperationContext,
@@ -119,7 +119,7 @@ impl CoreStore {
 
     /// A dispatch or existing provider boot alone cannot authorize the
     /// receiver. Reload the exact bound owner under the live operation fence.
-    // formal: core — Validate the bound owner from the live majority row only. | MongoDB find_one | Keep the verified phase filter and pass the original result to the absent/error/present gate. | sandbox_phase_filter, match_decoded_receiver
+    // formal: core — Validate the bound owner from the live majority row only. | MongoDB find_one | The phase plan selects the row. The original result passes to the absent, error or present gate. | sandbox_storage::receiver_incarnation_readback::rules::match_decoded_receiver
     pub async fn bound_receiver_matches<I>(
         &self,
         ctx: &OperationContext,
@@ -140,7 +140,7 @@ impl CoreStore {
         })
     }
 
-    // formal: core — Read the bound receiver from the held phase's field only. | BSON Document and incarnation decoder | Refuse absence, preserve decode errors, and pass the exact decoded record to the existing validator. | incarnation_field, match_decoded_receiver
+    // formal: core — Read the bound receiver from the held phase's field only. | BSON Document and incarnation decoder | match_decoded_receiver refuses absence and preserves decode errors. | sandbox_storage::receiver_incarnation_readback::rules::incarnation_field
     pub fn bound_receiver_matches_row<I>(
         row: &Document,
         ctx: &OperationContext,
@@ -169,7 +169,7 @@ fn refresh_lease(ctx: &OperationContext) -> ReceiverRefreshLease<'_> {
     }
 }
 
-// formal: core — Validate the actual row and binding before comparing the stored BSON owner. | BSON Document and retained decoder | Preserve the original validation, fence and epoch errors and the conditional reads. | match_decoded_receiver, unsigned_value, receiver_binding_matches, receiver_owner_read_plan, read_receiver_if_authorized
+// formal: core — Validate the actual row and binding before comparing the stored BSON owner. | BSON Document and retained decoder | match_decoded_receiver, receiver_owner_read_plan and read_receiver_if_authorized keep the original refusals and conditional reads. | sandbox_storage::receiver_incarnation_readback::rules::receiver_binding_matches
 fn matches_bound_row<I>(
     row: &Document,
     incarnation: &I,
@@ -255,7 +255,7 @@ fn receiver_runtime(runtime: &RuntimeIdentity) -> ReceiverRuntime<'_> {
 
 /// The claim transaction must fence unbound reservations as well as the
 /// installed owner. Both image update legs remain visible during takeover.
-// formal: core — Decode the executing reservation before rollback and fence past both records. | BSON Document and incarnation decoder | Reuse the exact field order and propagate the original decoder refusal before calculating the epoch. | receiver_reservation_fields, read_receiver_reservation_pair, receiver_reservation_epoch
+// formal: core — Decode the executing reservation before rollback and fence past both records. | BSON Document and incarnation decoder | receiver_reservation_fields gives the field order and read_receiver_reservation_pair keeps the first decoder refusal. | sandbox_storage::receiver_incarnation_readback::rules::receiver_reservation_epoch
 pub fn epoch_after_reservations<I>(
     row: &Document,
     proposed: u64,

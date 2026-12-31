@@ -111,7 +111,7 @@ pub enum WorkFenceAbort {
     ConfirmWriteConflict,
 }
 
-// formal: core — Read the snapshot before the fence write, and clean up by what the failed command could have changed. | MongoDB driver | The barrier is the transaction's first command. | transaction_terminal::publication_rules::barrier_cleanup, transaction_terminal::publication_rules::fence_cleanup
+// formal: core — Read the snapshot before the fence write, and clean up by what the failed command could have changed. | MongoDB driver | The barrier is the transaction's first command. fence_cleanup judges a failed fence write. | transaction_terminal::publication_rules::barrier_cleanup
 pub async fn start_transaction_with_phase(
     session: &mut ClientSession,
     work_fence_abort: WorkFenceAbort,
@@ -211,7 +211,7 @@ pub enum PrecommitRefusal {
     AbortUnacknowledged(Error),
 }
 
-// formal: core — Refuse before any commit and release custody only after an acknowledged abort. | MongoDB driver and task local | The authority is read once before the first commit. | transaction_terminal::publication_rules::commit_admission, transaction_terminal::publication_rules::precommit_refusal
+// formal: core — Refuse before any commit and release custody only after an acknowledged abort. | MongoDB driver and task local | The authority is read once before the first commit. precommit_refusal keeps custody after an unconfirmed abort. | transaction_terminal::publication_rules::commit_admission
 pub async fn commit_transaction_with_refusal(
     session: &mut ClientSession,
 ) -> Result<CommitOutcome, PrecommitRefusal> {
@@ -231,7 +231,7 @@ pub async fn commit_transaction_with_refusal(
     }
 }
 
-// formal: core — Accept only an unqualified success reply on the same session. | MongoDB driver | The driver's convenience abort hides command failures. | cma_kit_mongo::transactions::rules::abort_acknowledged
+// formal: blocked — Accept only an unqualified success reply on the same session. | MongoDB driver | Decided by cma_kit_mongo::transactions::rules::abort_acknowledged. | transaction_publication::an_unanswered_abort_is_not_confirmed
 pub async fn abort_with_acknowledgment(session: &mut ClientSession) -> Result<(), Error> {
     // The driver's convenience abort suppresses command failures. Observe the
     // reply on the same session and pinned route, then close local driver state.

@@ -58,7 +58,7 @@ impl LifecycleCommandReceipt {
     }
 
     /// Accept an unknown commit only from the stored event with this exact receipt.
-    // formal: blocked — Without the receipt the commit stays unknown. An event that differs from its receipt is corrupt. | BSON event record | sandbox_transactions::lost_revive_rules::command_receipt_named, lifecycle_transaction::readback_rules::recorded_effect_confirmed
+    // formal: blocked — Without the receipt the commit stays unknown. An event that differs from its receipt is corrupt. | BSON event record | Decided by sandbox_transactions::lost_revive_rules::command_receipt_named and lifecycle_transaction::readback_rules::recorded_effect_confirmed. | lost_revive::an_unknown_commit_is_confirmed_only_by_its_own_event
     pub fn confirm(
         &self,
         row: Option<Document>,
@@ -79,7 +79,7 @@ impl LifecycleCommandReceipt {
 impl CoreStore {
     /// The parked child leases follow the automatic parent successor. Compare
     /// each child independently so Stop or Delete can win without being preempted.
-    // formal: blocked — Replace each parked child lease only at its exact revision, fence and lease, and keep one that already follows this Revive. | MongoDB driver, BSON and Agent aggregates | sandbox_transactions::lost_revive_rules::lost_revive_child, worktrees::rules::cas_matched_one
+    // formal: blocked — Replace each parked child lease only at its exact revision, fence and lease, and keep one that already follows this Revive. | MongoDB driver, BSON and Agent aggregates | Decided by sandbox_transactions::lost_revive_rules::lost_revive_child and worktrees::rules::cas_matched_one. | unanswered_reads::an_unread_parent_does_not_continue_a_lost_revive
     pub async fn readmit_lost_revive_agents(
         &self,
         records: &impl LostReviveRecords,
@@ -134,7 +134,7 @@ impl CoreStore {
     }
 
     /// Whether the dispatched Revive of a lost runtime must roll back now.
-    // formal: blocked — Ask MongoDB for the exact dispatched lease and compare its deadline with the server clock. | MongoDB driver, server clock and Sandbox aggregate | sandbox_transactions::lost_revive_rules::revive_rollback_dispatch
+    // formal: blocked — Ask MongoDB for the exact dispatched lease and compare its deadline with the server clock. | MongoDB driver, server clock and Sandbox aggregate | Decided by sandbox_transactions::lost_revive_rules::revive_rollback_dispatch. | unanswered_reads::an_unread_parent_does_not_continue_a_lost_revive
     pub async fn dispatched_revive_rollback_due(
         &self,
         sandbox: &Sandbox,

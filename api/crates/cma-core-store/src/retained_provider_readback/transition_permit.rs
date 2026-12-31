@@ -33,7 +33,7 @@ use mongodb::bson::{self, doc, Document};
 impl CoreStore {
     /// Reconcile a committed Op 7 Resume before a replacement receiver is
     /// published, including after dispatch during executing recovery or rollback.
-    // formal: blocked — An open dispatch also requires that no rollback Suspend was reserved. | BSON row and Sandbox aggregate | retained_provider_readback::transition_permit_rules::dispatch_open, retained_provider_readback::rules::provider_permit_matches
+    // formal: blocked — An open dispatch also requires that no rollback Suspend was reserved. | BSON row and Sandbox aggregate | Decided by retained_provider_readback::transition_permit_rules::dispatch_open and retained_provider_readback::rules::provider_permit_matches. | retained_transition_permit::a_refused_permit_request_reads_no_row
     pub async fn read_revive_resume_replay(
         &self,
         records: &impl RetainedReviveRecords,
@@ -64,7 +64,7 @@ impl CoreStore {
     }
 
     /// Recover the admitted Suspend after the original boot has stopped.
-    // formal: blocked — Read the permit only for the retained runtime that this Pause named. | BSON row and Sandbox aggregate | retained_provider_readback::rules::pause_source_authority_matches, retained_provider_readback::rules::provider_permit_matches
+    // formal: blocked — Read the permit only for the retained runtime that this Pause named. | BSON row and Sandbox aggregate | Decided by retained_provider_readback::rules::pause_source_authority_matches and retained_provider_readback::rules::provider_permit_matches. | retained_transition_permit::a_refused_permit_request_reads_no_row
     pub async fn read_pause_suspend_replay(
         &self,
         records: &impl RetainedReviveRecords,
@@ -144,7 +144,7 @@ impl CoreStore {
         .await
     }
 
-    // formal: blocked — Reserve or replay exactly one permit under the operation fence, the same Sandbox snapshot and an open deadline. | MongoDB session, BSON and Sandbox aggregate | retained_provider_readback::transition_permit_rules::retained_permit_route, retained_provider_readback::transition_permit_rules::retained_permit_request, retained_provider_readback::transition_permit_rules::dispatch_open, retained_provider_readback::transition_permit_rules::stored_permit_use, retained_provider_readback::rules::provider_permit_matches
+    // formal: blocked — Reserve or replay exactly one permit under the operation fence, the same Sandbox snapshot and an open deadline. | MongoDB session, BSON and Sandbox aggregate | Decided by retained_provider_readback::transition_permit_rules::retained_permit_route, retained_provider_readback::transition_permit_rules::retained_permit_request, retained_provider_readback::transition_permit_rules::dispatch_open, retained_provider_readback::transition_permit_rules::stored_permit_use and retained_provider_readback::rules::provider_permit_matches. | retained_transition_permit::a_refused_permit_request_reads_no_row
     async fn retained_permit(
         &self,
         records: &(impl RetainedReviveRecords + OperationCommitReadback),
@@ -300,7 +300,7 @@ impl CoreStore {
 }
 
 /// Select the held operation. An open dispatch also ends at its deadline.
-// formal: core — Add the server-time deadline only while the operation may still dispatch. | BSON Document | retained_provider_readback::transition_permit_rules::dispatch_open
+// formal: core — Add the server-time deadline only while the operation may still dispatch. | BSON Document | The rule selects whether the deadline term is added. | retained_provider_readback::transition_permit_rules::dispatch_open
 fn permit_filter(
     status: SandboxStatus,
     ctx: &OperationContext,
@@ -312,7 +312,7 @@ fn permit_filter(
     Ok(filter)
 }
 
-// formal: blocked — Require the retained controller before the permit is qualified. | BSON row and Sandbox aggregate | retained_provider_readback::rules::provider_permit_matches
+// formal: blocked — Require the retained controller before the permit is qualified. | BSON row and Sandbox aggregate | Decided by retained_provider_readback::rules::provider_permit_matches. | retained_provider_readback::retained_forward_permit_binds_provider_authority
 fn read_forward_permit(
     ctx: &OperationContext,
     sandbox: &Sandbox,

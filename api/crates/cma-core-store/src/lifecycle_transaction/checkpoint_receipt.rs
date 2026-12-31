@@ -56,7 +56,7 @@ pub struct CheckpointChildren {
 }
 
 impl CoreStore {
-    // formal: blocked — Record each child with the fence that this begin wrote, Agents before Workspaces. | MongoDB driver, BSON and Agent aggregates | lifecycle_transaction::checkpoint_receipt_rules::begins_checkpoint_capture, lifecycle_transaction::checkpoint_receipt_rules::written_capture_fence
+    // formal: blocked — Record each child with the fence that this begin wrote, Agents before Workspaces. | MongoDB driver, BSON and Agent aggregates | Decided by lifecycle_transaction::checkpoint_receipt_rules::begins_checkpoint_capture and lifecycle_transaction::checkpoint_receipt_rules::written_capture_fence. | checkpoint_receipt::a_begin_reads_agents_before_the_workspace_set
     pub async fn capture_checkpoint_children(
         &self,
         records: CheckpointChildRecords,
@@ -109,7 +109,7 @@ impl CoreStore {
     }
 
     /// Whether the snapshot still holds every recorded child under its recorded fence.
-    // formal: blocked — Read each recorded child in the caller's snapshot and stop at the first difference. | MongoDB driver, BSON and Agent aggregates | lifecycle_transaction::checkpoint_receipt_rules::receipt_database_matches, lifecycle_transaction::checkpoint_receipt_rules::captured_child_confirmed
+    // formal: blocked — Read each recorded child in the caller's snapshot and stop at the first difference. | MongoDB driver, BSON and Agent aggregates | Decided by lifecycle_transaction::checkpoint_receipt_rules::receipt_database_matches and lifecycle_transaction::checkpoint_receipt_rules::captured_child_confirmed. | unanswered_reads::an_unread_receipt_leaves_the_commit_unknown
     pub async fn checkpoint_children_match(
         &self,
         records: CheckpointChildRecords,

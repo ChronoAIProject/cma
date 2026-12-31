@@ -61,7 +61,7 @@ impl<Records: CleanupRestoreRecords> CleanupTransactionDriver for MongoCleanupDr
         Ok(session)
     }
 
-    // formal: blocked — Compare the parent, refuse retained removal evidence, then advance the parent's restore fence. | MongoDB driver, BSON and Sandbox aggregates | lifecycle_execution::cleanup_rules::cleanup_parent_released, worktrees::rules::cas_matched_one
+    // formal: blocked — Compare the parent, refuse retained removal evidence, then advance the parent's restore fence. | MongoDB driver, BSON and Sandbox aggregates | Decided by lifecycle_execution::cleanup_rules::cleanup_parent_released and worktrees::rules::cas_matched_one. | lifecycle_cleanup::only_the_expected_parent_without_a_reuse_cleanup_is_released
     async fn apply(&mut self, session: &mut Self::Session) -> Result<(), CleanupError> {
         let conflict = || CleanupError::Domain(SandboxStoreError::Conflict);
         // The start of a transaction already fences the claimed work inside a
@@ -186,7 +186,7 @@ impl CoreStore {
     }
 }
 
-// formal: core — Run the transaction again only after a known abort, within the shared attempts. | lifecycle_execution::cleanup_rules::cleanup_next, lifecycle_execution::cleanup_rules::cleanup_aborts
+// formal: core — Run the transaction again only after a known abort, within the shared attempts. | Tokio retry and MongoDB driver | cleanup_aborts selects the reply that ends the loop. | lifecycle_execution::cleanup_rules::cleanup_next
 async fn run_paths<D: CleanupTransactionDriver>(
     driver: &mut D,
 ) -> Result<RetiredRuntimeCleanupPlan, SandboxStoreError> {
@@ -210,7 +210,7 @@ async fn run_paths<D: CleanupTransactionDriver>(
 }
 
 /// The last result of one attempt, and the error that a refusal of it reports.
-// formal: core — Start, apply and commit once, and abort exactly a body that did not apply. | lifecycle_execution::cleanup_rules::cleanup_next, lifecycle_execution::cleanup_rules::cleanup_aborts
+// formal: core — Start, apply and commit once, and abort exactly a body that did not apply. | MongoDB driver | cleanup_aborts selects the body that must be aborted. | lifecycle_execution::cleanup_rules::cleanup_next
 async fn attempt_paths<D: CleanupTransactionDriver>(
     driver: &mut D,
 ) -> (CleanupResult, SandboxStoreError) {
@@ -243,7 +243,7 @@ async fn attempt_paths<D: CleanupTransactionDriver>(
     (committed, SandboxStoreError::Conflict)
 }
 
-// formal: blocked — Recover the conflict that the publication fence wrapped in the driver's custom error. | mongodb::error::ErrorKind and std::any::Any | lifecycle_execution::cleanup::tests::a_wrapped_conflict_stays_a_conflict
+// formal: blocked — Recover the conflict that the publication fence wrapped in the driver's custom error. | mongodb::error::ErrorKind and std::any::Any | The driver boxes the refusal without its type. Only a boxed conflict is taken out again. | unanswered_reads::an_unstarted_cleanup_restores_nothing
 fn start_error(error: mongodb::error::Error) -> SandboxStoreError {
     if let mongodb::error::ErrorKind::Custom(custom) = error.kind.as_ref() {
         if matches!(

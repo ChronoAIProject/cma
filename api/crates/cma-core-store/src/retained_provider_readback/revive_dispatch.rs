@@ -36,7 +36,7 @@ use mongodb::ClientSession;
 impl CoreStore {
     /// Read a persisted replacement receiver only under the live Op 7 attempt.
     /// The caller must still challenge the observed boot and recheck custody.
-    // formal: blocked — Read the dispatched row only for an executing Revive before its deadline. | MongoDB driver and BSON | retained_provider_readback::revive_readback_rules::retained_read_guard, retained_provider_readback::revive_dispatch_rules::revive_dispatch_authorized
+    // formal: blocked — Read the dispatched row only for an executing Revive before its deadline. | MongoDB driver and BSON | Decided by retained_provider_readback::revive_readback_rules::retained_read_guard and retained_provider_readback::revive_dispatch_rules::revive_dispatch_authorized. | retained_revive_dispatch::only_an_executing_revive_reads_its_dispatch
     pub async fn read_revive_receiver_dispatch(
         &self,
         records: &impl RetainedReviveRecords,
@@ -72,7 +72,7 @@ impl CoreStore {
 
     /// Confirm the batch binding in Mongo before the worker sends it. A lost
     /// Mongo response yields a retry, which reuses the same durable dispatch.
-    // formal: blocked — Send only a confirmed dispatch of this Sandbox and generation. | MongoDB session and runtime status | retained_provider_readback::revive_dispatch_rules::revive_dispatch_request
+    // formal: blocked — Send only a confirmed dispatch of this Sandbox and generation. | MongoDB session and runtime status | Decided by retained_provider_readback::revive_dispatch_rules::revive_dispatch_request. | unanswered_reads::an_unread_sandbox_records_no_dispatch
     pub async fn confirm_revive_batch_dispatch(
         &self,
         records: &(impl RetainedReviveRecords + OperationCommitReadback),
@@ -136,7 +136,7 @@ impl CoreStore {
     /// Record the exact runtime and batch before network dispatch. A caller may
     /// send the batch only after this transaction's write is confirmed and must
     /// abort the transaction on error.
-    // formal: blocked — Record one dispatch under the current fence, the open deadline and the same Sandbox snapshot. | MongoDB session, BSON and Sandbox aggregate | retained_provider_readback::revive_dispatch_rules::revive_dispatch_authorized, retained_provider_readback::revive_dispatch_rules::stored_dispatch
+    // formal: blocked — Record one dispatch under the current fence, the open deadline and the same Sandbox snapshot. | MongoDB session, BSON and Sandbox aggregate | Decided by retained_provider_readback::revive_dispatch_rules::revive_dispatch_authorized and retained_provider_readback::revive_dispatch_rules::stored_dispatch. | unanswered_reads::an_unread_sandbox_records_no_dispatch
     pub async fn stage_revive_batch(
         &self,
         records: &impl RetainedReviveRecords,
@@ -202,7 +202,7 @@ impl CoreStore {
 }
 
 /// Return the dispatch of this row only when it still authorizes its receiver.
-// formal: blocked — A row without a dispatch or permit, or under another lease, has no receiver. A dispatch that no longer matches is a conflict. | BSON row and Sandbox aggregate | cma_sandbox_domain::lease::ActiveOpLease::renews, retained_provider_readback::revive_dispatch_rules::revive_dispatch_authorized, retained_provider_readback::rules::provider_permit_matches
+// formal: blocked — A row without a dispatch or permit, or under another lease, has no receiver. A dispatch that no longer matches is a conflict. | BSON row and Sandbox aggregate | Decided by cma_sandbox_domain::lease::ActiveOpLease::renews, retained_provider_readback::revive_dispatch_rules::revive_dispatch_authorized and retained_provider_readback::rules::provider_permit_matches. | retained_revive_dispatch::a_row_needs_both_its_dispatch_and_its_permit
 pub fn revive_dispatch_from_row(
     ctx: &OperationContext,
     row: &Document,
@@ -270,7 +270,7 @@ fn reviving_filter(ctx: &OperationContext) -> Result<Document, SandboxStoreError
     )
 }
 
-// formal: core — Observe the retained runtime, home and digests of this dispatch. | retained_provider_readback::revive_dispatch_rules::revive_dispatch_authorized, retained_provider_readback::revive_dispatch_rules::lower_hex_32, rules::lower_hex_64
+// formal: core — Observe the retained runtime, home and digests of this dispatch. | Sandbox aggregate | lower_hex_32 and lower_hex_64 judge the observed digests. | retained_provider_readback::revive_dispatch_rules::revive_dispatch_authorized
 fn dispatch_authorized(
     ctx: &OperationContext,
     sandbox: &Sandbox,

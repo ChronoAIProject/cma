@@ -52,7 +52,7 @@ pub trait LifecycleReadback: Send + Sync {
 
 impl CoreStore {
     /// Read an unknown commit back at its operation time. The caller bounds the wait.
-    // formal: blocked — Without an operation time there is no snapshot to read. Otherwise report the commit only when the readback confirms every recorded effect. | MongoDB snapshot session and Timestamp | lifecycle_transaction::readback_rules::recorded_effect_confirmed
+    // formal: blocked — Without an operation time there is no snapshot to read. Otherwise report the commit only when the readback confirms every recorded effect. | MongoDB snapshot session and Timestamp | Decided by lifecycle_transaction::readback_rules::recorded_effect_confirmed. | unanswered_reads::an_unread_receipt_leaves_the_commit_unknown
     pub fn lifecycle_commit_reader<R>(
         &self,
         records: R,
@@ -97,7 +97,7 @@ impl CoreStore {
     }
 
     /// Whether the caller's snapshot holds every effect of the receipt unchanged.
-    // formal: blocked — Compare the Sandbox, its checkpoint children, segments, Agents, logs and events in this order and stop at the first difference. | MongoDB driver, BSON and lifecycle aggregates | lifecycle_transaction::readback_rules::recorded_effect_confirmed
+    // formal: blocked — Compare the Sandbox, its checkpoint children, segments, Agents, logs and events in this order and stop at the first difference. | MongoDB driver, BSON and lifecycle aggregates | Decided by lifecycle_transaction::readback_rules::recorded_effect_confirmed. | unanswered_reads::an_unread_receipt_leaves_the_commit_unknown
     pub async fn lifecycle_receipt_matches<R: LifecycleReadback>(
         &self,
         records: &R,

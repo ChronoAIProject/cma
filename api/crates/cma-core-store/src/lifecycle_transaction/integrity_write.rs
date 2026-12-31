@@ -17,7 +17,7 @@ use mongodb::ClientSession;
 
 impl CoreStore {
     /// `fields` is the encoded replacement of `next`, without its log head.
-    // formal: blocked — Carry the certified checkpoint, then replace the Agent only at its captured revision and log head. | MongoDB driver, BSON and Agent aggregates | worktrees::rules::cas_matched_one
+    // formal: blocked — Carry the certified checkpoint, then replace the Agent only at its captured revision and log head. | MongoDB driver, BSON and Agent aggregates | Decided by worktrees::rules::cas_matched_one. | unanswered_reads::an_agent_write_reports_the_failed_read
     pub async fn advance_lifecycle_agent(
         &self,
         current: &Agent,
@@ -69,7 +69,7 @@ impl CoreStore {
         }
     }
 
-    // formal: blocked — Read the Agent row in the same transaction and splice its published text. | MongoDB driver, BSON and Agent aggregates | conversation_terminal_text::rules::closing_turn, conversation_terminal_text::rules::message_change
+    // formal: blocked — Read the Agent row in the same transaction and splice its published text. | MongoDB driver, BSON and Agent aggregates | Decided by conversation_terminal_text::rules::closing_turn and conversation_terminal_text::rules::message_change. | unanswered_reads::an_agent_write_reports_the_failed_read
     pub async fn finish_lifecycle_text(
         &self,
         current: &Agent,
