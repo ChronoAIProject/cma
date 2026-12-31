@@ -1,3 +1,4 @@
+pub use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use serde::{Deserialize, Serialize};
 
 use crate::ids::{SandboxId, SubjectId};
@@ -8,19 +9,6 @@ use super::{
     SandboxCredentialState, SandboxLifecycleMetadata, SandboxModelError, SandboxOrigin,
     SandboxStatus, SandboxWorkState,
 };
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RuntimeBinding {
-    /// Process identity changes even when the provider reuses its runtime handle.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub boot_id: Option<String>,
-    pub runtime_id: String,
-    pub runtime_version: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provision_generation: Option<u64>,
-    pub bound_at: String,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

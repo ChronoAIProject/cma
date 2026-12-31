@@ -676,6 +676,23 @@ items = [
     "connection_scope::connection_matches_scope",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Compare retained runtime custody and validate boot identity without changing the persisted binding."
+items = [
+    "runtime_binding",
+    "runtime_binding::RuntimeBinding",
+    "runtime_binding::RuntimeBinding::valid_boot_id",
+    "runtime_binding::RuntimeBinding::same_environment",
+    "runtime_binding::same_runtime_binding",
+    "runtime_binding::runtime_generation_successor_allowed",
+    "runtime_binding::RuntimeBinding::boot_id",
+    "runtime_binding::RuntimeBinding::bound_at",
+    "runtime_binding::RuntimeBinding::provision_generation",
+    "runtime_binding::RuntimeBinding::runtime_id",
+    "runtime_binding::RuntimeBinding::runtime_version",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Use only supplied domain values. Membership selection, clock sampling, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."
