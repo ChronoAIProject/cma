@@ -1,1 +1,2 @@
 crate	boundary-test	proved	models
+cma-resource-execution-protocol	cargo nextest run -p cma-resource-execution-protocol --test boundary --locked	50	-
