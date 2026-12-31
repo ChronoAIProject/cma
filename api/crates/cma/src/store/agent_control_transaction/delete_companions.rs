@@ -1,6 +1,11 @@
 //! Complete the sibling writes in the caller's Delete publication transaction.
 
 use super::*;
+use crate::store::{
+    workspace_removal::{IncarnationPath, TombstoneParent},
+    worktrees::worktree_replacement_fields,
+};
+use cma_core_store::guarded::{preempt_with_fence, PreemptionOutcome};
 use cma_core_store::{
     delete_publication::{
         checkout::{same_checkout_identity, CheckoutIdentity},
@@ -8,11 +13,6 @@ use cma_core_store::{
     },
     rules::lower_hex_64,
 };
-use crate::store::{
-    workspace_removal::{IncarnationPath, TombstoneParent},
-    worktrees::worktree_replacement_fields,
-};
-use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
 use layer2_core::sandbox::{
     agent_capacity_recovery::state::OriginalOpenReceipt, store::AgentStartupReady,
     SandboxEventKind, Worktree,

@@ -261,7 +261,7 @@ pub(in crate::sandbox::worker_tests) async fn assert_expired_cold_create_uses_ex
         if scenario == FirstSweep::RecordedDispatch {
             assert_eq!(
                 store.begin_cold_create_allocation(&claim).await.unwrap(),
-                cma_am_mongo_primitives::guarded::TransitionOutcome::Applied,
+                cma_core_store::guarded::TransitionOutcome::Applied,
             );
         }
         let phases = store.sandbox_phases("provisioning");

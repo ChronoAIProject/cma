@@ -4,7 +4,7 @@ use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::read_sandbox;
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_core_store::guarded::GuardedWriteError;
 use cma_core_store::retained_provider_readback::revive_readback::{
     executing_before_deadline, RetainedReviveInputs, RetainedReviveRecords,
 };

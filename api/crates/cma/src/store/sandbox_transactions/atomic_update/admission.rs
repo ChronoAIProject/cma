@@ -5,7 +5,7 @@ use super::{
 };
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::guarded::{
     check_fence, lifecycle_admission_filter, transition_with_fence_where, FenceCheck,
     TransitionOutcome,
 };

@@ -1,10 +1,8 @@
 //! Serialize a rebuilt publication against its freshly verified parent revisions.
 use super::startup_transaction::{self, Outcome};
 use super::*;
-use cma_am_mongo_primitives::guarded::{
-    check_fence, FenceCheck, GuardedWriteError, TransitionOutcome,
-};
-use cma_am_mongo_primitives::guarded_update;
+use cma_core_store::guarded::{check_fence, FenceCheck, GuardedWriteError, TransitionOutcome};
+use cma_core_store::guarded_update;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentWorkPublicationLineage};
 use layer2_core::sandbox::AgentLogKind;

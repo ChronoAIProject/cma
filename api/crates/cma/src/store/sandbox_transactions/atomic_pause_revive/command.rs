@@ -12,7 +12,7 @@ use crate::store::{
     sandboxes::{read_sandbox, sandbox_replacement_fields},
     transaction_terminal::{with_member_permit, GuardedTerminal as _},
 };
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_core_store::guarded::lifecycle_admission_filter;
 use cma_core_store::retained_provider_readback::settled_loss_rollback;
 use cma_core_store::sandbox_transactions::command_successor::{
     command_successor, CommandSuccession, LifecycleAdmission, ShardOwner,

@@ -299,7 +299,7 @@ impl MongoSandboxStore {
         sandbox: &Sandbox,
         lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
     ) -> layer2_core::sandbox::lifecycle::ActiveOpLease {
-        use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+        use cma_core_store::guarded::{preempt_with_fence, PreemptionOutcome};
 
         let successor = lease
             .take_over("successor-member".into(), lease.lease_until_ms)

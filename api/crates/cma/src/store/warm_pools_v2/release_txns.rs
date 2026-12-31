@@ -1,8 +1,6 @@
 //! Transactional lane release candidate staging and atomic cutover promotion.
 
-use cma_am_mongo_primitives::guarded::{
-    lifecycle_admission_filter, preempt_with_fence, PreemptionOutcome,
-};
+use cma_core_store::guarded::{lifecycle_admission_filter, preempt_with_fence, PreemptionOutcome};
 use cma_pools::promotion_writes::{
     distinct_predecessor, observed_drain_status, plan_activation, plan_drain, plan_writes,
     valid_request, ActivationRefusal, PromotionWrite,

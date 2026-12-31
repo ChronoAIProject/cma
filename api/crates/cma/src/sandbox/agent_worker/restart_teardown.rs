@@ -1,7 +1,7 @@
 //! Reconcile the exact Open on the runtime named by the admitted restart.
 use std::time::{Duration, SystemTime};
 
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_core_store::guarded::TransitionOutcome;
 use layer2_core::sandbox::{
     lifecycle::ActiveOpLease,
     store::{AgentRestartSource, AgentRuntimeLineage, SandboxStoreError},

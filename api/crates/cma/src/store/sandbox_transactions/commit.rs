@@ -5,7 +5,7 @@ pub(in crate::store) use operation_completion::settled_revive_mint;
 
 pub(super) mod launch_grant_repair {
     use super::*;
-    use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+    use cma_core_store::guarded::lifecycle_admission_filter;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::{Sandbox, SandboxOrigin, SandboxStatus};
     use layer2_core::{sandbox_shard_id, DeterministicKeyTree};
@@ -101,16 +101,20 @@ pub(super) mod launch_grant_repair {
         if &expected != next {
             return Err(conflict());
         }
-        let epoch = cma_core_store::sandbox_transactions::launch_repair_readback::launch_repair_epoch(
-            row.get("owner_epoch"),
-            current.operation_lease().is_some(),
-        )?;
+        let epoch =
+            cma_core_store::sandbox_transactions::launch_repair_readback::launch_repair_epoch(
+                row.get("owner_epoch"),
+                current.operation_lease().is_some(),
+            )?;
         let generation = signed(
             current.lifecycle.runtime_generation_high_water,
             "runtime_generation",
         )
         .map_err(SandboxStoreError::Corrupt)?;
-        let target = cma_core_store::sandbox_transactions::launch_repair_readback::launch_repair_target(row, current)?;
+        let target =
+            cma_core_store::sandbox_transactions::launch_repair_readback::launch_repair_target(
+                row, current,
+            )?;
         let serialize = |error: bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
         fields.insert(
             "op_lease",

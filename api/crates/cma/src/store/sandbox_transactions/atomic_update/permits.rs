@@ -6,11 +6,11 @@ use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitO
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::store::MongoSandboxStore;
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
-use layer2_core::sandbox::store::SandboxStoreError;
 pub(crate) use cma_core_store::sandbox_transactions::image_update_permit::ImageUpdateEffect;
+use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::{
     RetainedStartupPolicyPredecessor, RuntimeTransitionAction, RuntimeTransitionPermit,
 };

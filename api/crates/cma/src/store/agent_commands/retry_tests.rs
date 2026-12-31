@@ -129,7 +129,7 @@ pub(super) async fn exercise_sandbox_fenced_admission() {
         active_sandbox, database, insert_agent, ready_agent,
     };
     use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
-    use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+    use cma_core_store::guarded::{preempt_with_fence, PreemptionOutcome};
     use layer2_core::sandbox::agent_io::AgentCommandStore as _;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::store::SandboxStore as _;
@@ -173,7 +173,8 @@ pub(super) async fn exercise_sandbox_fenced_admission() {
         },
     );
     let successor =
-        super::lane_record_tests::take_over_fixture_lease(&store, &mut tx, &parent.id, &lease).await;
+        super::lane_record_tests::take_over_fixture_lease(&store, &mut tx, &parent.id, &lease)
+            .await;
     assert!(matches!(
         commit_transaction(&mut tx).await,
         CommitOutcome::Committed
@@ -225,7 +226,7 @@ pub(super) async fn exercise_revive_release(timed_out: bool) {
     };
     use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
     use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
-    use cma_am_mongo_primitives::guarded::{
+    use cma_core_store::guarded::{
         preempt_with_fence, transition_with_fence, PreemptionOutcome, TransitionOutcome,
     };
     use layer2_core::sandbox::agent_io::AgentCommandStore as _;
@@ -867,7 +868,7 @@ pub(super) async fn exercise_cancelled_pause_release() {
         active_sandbox, database, insert_agent, ready_agent,
     };
     use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::{record, request};
-    use cma_am_mongo_primitives::guarded::{
+    use cma_core_store::guarded::{
         preempt_with_fence, transition_with_fence, PreemptionOutcome, TransitionOutcome,
     };
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
