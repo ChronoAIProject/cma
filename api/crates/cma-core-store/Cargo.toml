@@ -1395,6 +1395,33 @@ items = [
     "sandbox_transactions::image_update_permit::PermitRoute::enforced_deadline",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Allocate the existing process-wide read observation round and select the live member."
+items = [
+    "agent_observation_refresh_round",
+    "agent_observation_refresh_round::allocate_refresh_round",
+    "agent_observation_refresh_round::member_filter",
+    "agent_observation_refresh_round::rules",
+    "agent_observation_refresh_round::rules::MemberFilter",
+    "agent_observation_refresh_round::rules::MemberFilter::id_field",
+    "agent_observation_refresh_round::rules::MemberFilter::member",
+    "agent_observation_refresh_round::rules::MemberFilter::draining_field",
+    "agent_observation_refresh_round::rules::MemberFilter::draining",
+    "agent_observation_refresh_round::rules::MemberFilter::protocol_field",
+    "agent_observation_refresh_round::rules::MemberFilter::protocol",
+    "agent_observation_refresh_round::rules::MemberFilter::expiry_field",
+    "agent_observation_refresh_round::rules::MemberFilter::type_operator",
+    "agent_observation_refresh_round::rules::MemberFilter::expiry_type",
+    "agent_observation_refresh_round::rules::MemberFilter::expression",
+    "agent_observation_refresh_round::rules::MemberFilter::comparison",
+    "agent_observation_refresh_round::rules::MemberFilter::expiry_reference",
+    "agent_observation_refresh_round::rules::MemberFilter::current_time",
+    "agent_observation_refresh_round::rules::refresh_round_time_available",
+    "agent_observation_refresh_round::rules::next_refresh_round",
+    "agent_observation_refresh_round::rules::refresh_member_plan",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

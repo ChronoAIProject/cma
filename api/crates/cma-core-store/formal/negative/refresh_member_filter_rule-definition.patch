@@ -1,0 +1,7 @@
+--- a/src/agent_observation_refresh_round/rules_spec.rs
++++ b/src/agent_observation_refresh_round/rules_spec.rs
+@@ -19,3 +19,3 @@
+     &&& plan.protocol_field@ == "protocol"@
+-    &&& plan.protocol == protocol
++    &&& (plan.protocol == protocol || plan.protocol == 0)
+     &&& plan.expiry_field@ == "expires_at"@

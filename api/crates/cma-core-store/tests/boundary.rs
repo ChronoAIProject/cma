@@ -1250,3 +1250,6 @@ mod segment_collection_lookup;
 
 #[path = "boundary/agent_admission_replay_source.rs"]
 mod agent_admission_replay_source;
+
+#[path = "boundary/agent_observation_refresh_round.rs"]
+mod agent_observation_refresh_round;

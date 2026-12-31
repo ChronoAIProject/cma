@@ -2,6 +2,7 @@
 mod acquisition;
 mod lease;
 mod output_generation;
+#[path = "agent_observation/refresh_round_port.rs"]
 mod refresh_round;
 mod startup;
 use super::sandbox_mongo::MongoSandboxStore;
