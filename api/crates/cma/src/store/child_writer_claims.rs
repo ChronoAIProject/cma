@@ -63,7 +63,7 @@ pub(super) async fn persist_observed(
         return Err(SandboxStoreError::Conflict.into());
     }
     let mut last_transient = None;
-    let mut diagnostics = diagnostics::ClaimDiagnostics::new();
+    let mut diagnostics = diagnostics::ClaimDiagnostics::start();
     let member = store.admitted_owner_member(&agent.id);
     for attempt in 0..TRANSACTION_ATTEMPTS {
         // The previous session has been aborted/dropped before this delay.
