@@ -10,6 +10,7 @@ use layer2_core::{now_rfc3339, AgentId, Caller};
 use crate::agent_operation_dispatch::runtime_target;
 use crate::agent_operation_service::{AgentOperationService, MAX_OPERATION_COMMIT_RETRIES};
 use crate::operation_admission::rules::{preference_title, preferences_revision, PreferenceTitle};
+use crate::settings_replay::rules::settings_prompt_support;
 
 impl AgentOperationService {
     // formal: no decision — Replace the instruction policy on a copy of the same Service.
@@ -25,14 +26,16 @@ impl AgentOperationService {
         self.instruction_policy.owner_prompt(agent)
     }
 
+    // formal: core — Use the original runtime's support reply and refuse when there is no reply. | settings_replay::rules::settings_prompt_support
     pub async fn system_prompt_supported(&self, agent: &Agent) -> bool {
         let Ok(target) = runtime_target(agent) else {
-            return false;
+            return settings_prompt_support(None);
         };
-        match self.runtimes.resolve(&target).await {
-            Ok(runtime) => runtime.input.system_prompt_supported().await,
-            Err(_) => false,
-        }
+        let observed = match self.runtimes.resolve(&target).await {
+            Ok(runtime) => Some(runtime.input.system_prompt_supported().await),
+            Err(_) => None,
+        };
+        settings_prompt_support(observed)
     }
 
     // formal: core — Require the requested revision and retain the title no-op and refusal order. | operation_admission::rules::preference_title

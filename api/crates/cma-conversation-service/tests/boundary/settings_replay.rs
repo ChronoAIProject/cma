@@ -100,3 +100,12 @@ fn settings_prompt_changes_keep_absence_distinct_from_empty() {
     assert!(!changed_system_prompt(Some(""), Some("")));
     assert!(changed_system_prompt(Some("instructions"), Some("instructions ")));
 }
+
+#[test]
+fn settings_prompt_support_requires_an_affirmative_runtime_reply() {
+    use cma_conversation_service::settings_replay::rules::settings_prompt_support;
+
+    assert!(!settings_prompt_support(None));
+    assert!(!settings_prompt_support(Some(false)));
+    assert!(settings_prompt_support(Some(true)));
+}

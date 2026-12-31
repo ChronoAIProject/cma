@@ -67,4 +67,15 @@ pub fn check_changed_system_prompt() {
     assert(!unchanged);
 }
 
+
+pub fn check_settings_prompt_support(reply: Option<bool>) {
+    use cma_conversation_service::settings_replay::rules::settings_prompt_support;
+    let absent = settings_prompt_support(None);
+    assert(!absent); // checks settings_prompt_support_rule with settings_replay_client::check_settings_prompt_support in settings_replay::settings_prompt_support_requires_an_affirmative_runtime_reply
+    let confirmed = settings_prompt_support(Some(true));
+    assert(confirmed);
+    let supported = settings_prompt_support(reply);
+    assert(supported ==> reply == Some(true));
+}
+
 }

@@ -493,6 +493,7 @@ items = [
     "settings_replay",
     "settings_replay::rules",
     "settings_replay::rules::changed_system_prompt",
+    "settings_replay::rules::settings_prompt_support",
     "settings_replay::rules::WorkerLease",
     "settings_replay::rules::WorkerLease::holder",
     "settings_replay::rules::WorkerLease::fence",

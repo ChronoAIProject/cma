@@ -58,4 +58,9 @@ pub open spec fn changed_system_prompt_rule(current: Option<&str>, requested: Op
     result <==> !prompt_equal(current, requested)
 }
 
+
+pub open spec fn settings_prompt_support_rule(reply: Option<bool>, result: bool) -> bool {
+    result <==> reply == Some(true)
+}
+
 }

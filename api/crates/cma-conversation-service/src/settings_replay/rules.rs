@@ -151,3 +151,9 @@ pub fn changed_system_prompt(current: Option<&str>, requested: Option<&str>) -> 
         _ => true,
     }
 }
+
+// Rule — A system prompt is supported exactly when the resolved runtime reports support.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settings_prompt_support_rule(reply, result)))]
+pub fn settings_prompt_support(reply: Option<bool>) -> bool {
+    matches!(reply, Some(true))
+}
