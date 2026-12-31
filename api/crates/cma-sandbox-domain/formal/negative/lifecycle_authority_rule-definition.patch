@@ -1,0 +1,7 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -58,3 +58,3 @@
+         &&& lease_facts(lease->Some_0).4 == holder@
+-        &&& lease_facts(lease->Some_0).2 == fence
++        &&& lease_facts(lease->Some_0).2 >= fence
+     }

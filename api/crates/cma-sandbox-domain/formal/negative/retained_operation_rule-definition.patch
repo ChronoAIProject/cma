@@ -1,0 +1,7 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -20,3 +20,3 @@
+     match lease {
+-        Some(lease) if sandbox_operation_owns_work(status, lease_facts(lease).1, true) =>
++        Some(lease) if sandbox_operation_owns_work(status, lease_facts(lease).1, false) =>
+             result == Some(lease),

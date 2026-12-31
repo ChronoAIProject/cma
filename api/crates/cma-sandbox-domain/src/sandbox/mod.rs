@@ -54,46 +54,35 @@ pub struct Sandbox<Request> {
 
 impl<Request: ProviderRequest> Sandbox<Request> {
     /// Read the stored operation identity and fence, including after settlement.
+    // formal: no decision — Borrow the current stored operation without filtering.
     pub fn operation_lease(&self) -> Option<&ActiveOpLease> {
         self.lifecycle.op_lease.as_ref()
     }
 
     /// Attach the lease verified against this Sandbox by the persistence adapter.
+    // formal: core — Install the exact replacement and its matching committed failure. | sandbox_operation::hydrate_operation
     pub fn hydrate_operation_lease(&mut self, lease: Option<ActiveOpLease>) {
-        if self.lifecycle.op_lease != lease {
-            self.lifecycle.committed_revive_failure = None;
-        }
-        self.lifecycle.op_lease = lease;
+        (self.lifecycle.op_lease, self.lifecycle.committed_revive_failure) =
+            crate::sandbox_operation::hydrate_operation(
+                self.operation_lease(), lease, self.lifecycle.committed_revive_failure,
+            );
     }
 
     /// The lease is retained at settlement. The aggregate status identifies
     /// whether this operation can still own work, including after expiry.
+    // formal: core — Select the retained operation by its status and exact kind. | sandbox_operation::in_flight_lease
     pub fn in_flight_operation(&self) -> Option<&ActiveOpLease> {
-        let lease = self.operation_lease()?;
-        crate::sandbox_operation::operation_owns_work(self.status, lease.op_kind).then_some(lease)
+        crate::sandbox_operation::in_flight_lease(self.status, self.operation_lease())
     }
 
     /// Check the exact next fence and the original execution deadline.
+    // formal: core — Use the incumbent and the complete candidate with its required operation kind. | lease::ActiveOpLease::matches_admission
     pub fn validate_operation_successor(
         &self,
         lease: &ActiveOpLease,
         kind: MajorOpKind,
     ) -> Result<(), SandboxModelError> {
-        // Admission uses the store clock and a fresh five-second lease. This
-        // reconstructs the successor without changing its original deadline.
-        let lease_ms = i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis())
-            .expect("the fixed lease duration fits in i64");
-        let admitted_at = lease.lease_until_ms.checked_sub(lease_ms);
-        let expected = admitted_at.filter(|time| *time >= 0).and_then(|time| {
-            ActiveOpLease::successor(
-                self.operation_lease(),
-                lease.op_id.clone(),
-                kind,
-                lease.owner_member.clone(),
-                time,
-            )
-        });
-        if expected.as_ref() != Some(lease) {
+        if !lease.matches_admission(self.operation_lease(), kind) {
             return Err(SandboxModelError::invalid_value("sandbox.operation_lease"));
         }
         Ok(())

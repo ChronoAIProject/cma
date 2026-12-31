@@ -164,6 +164,27 @@ impl ActiveOpLease {
         }
     }
 
+    /// Reconstruct the numbered admission from the original five-second expiry.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_admission_matches_rule(previous, self, kind, result)))]
+    pub fn matches_admission(&self, previous: Option<&Self>, kind: MajorOpKind) -> bool {
+        let Some(admitted_at) = self.lease_until_ms.checked_sub(rules::LEASE_MILLIS) else {
+            return false;
+        };
+        if admitted_at < 0 {
+            return false;
+        }
+        match Self::successor(
+            previous,
+            self.op_id.clone(),
+            kind,
+            self.owner_member.clone(),
+            admitted_at,
+        ) {
+            None => false,
+            Some(expected) => expected.same_retained_custody(self),
+        }
+    }
+
     /// Build the successor for a new operation. Commit it under the admission
     /// transaction's predecessor status, custody, and fence predicates.
     // Rule — Admit the next numbered operation with its exact identity, deadline, and initial executing phase.

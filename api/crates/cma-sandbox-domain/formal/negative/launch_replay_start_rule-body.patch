@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/initial.rs
++++ b/src/sandbox/launch_recovery/initial.rs
+@@ -140,3 +140,3 @@
+     pub fn begin_replay(&self) -> Option<LaunchRuntimeStart<'a>> {
+-        if !initial_lifecycle_matches(self) {
++        if initial_lifecycle_matches(self) {
+             return None;

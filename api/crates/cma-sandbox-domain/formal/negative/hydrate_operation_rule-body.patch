@@ -1,0 +1,7 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -55,3 +55,3 @@
+     };
+-    (replacement, if unchanged { failure } else { None })
++    (replacement, if unchanged { None } else { failure })
+ }

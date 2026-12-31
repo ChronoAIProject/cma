@@ -1,0 +1,7 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -37,3 +37,3 @@
+     let lease = lease?;
+-    if operation_owns_work(status, lease.observe().kind) {
++    if !operation_owns_work(status, lease.observe().kind) {
+         Some(lease)

@@ -56,8 +56,6 @@ pub trait LifecycleMetadataSource<Request>:
     ) -> Result<(), SandboxModelError>;
 }
 
-const MAX_LIFECYCLE_OPERATION_ID_BYTES: usize = 256;
-const MAX_PAUSED_NOTICE_BYTES: usize = 512;
 
 /// All durable lifecycle data that is not part of runtime or credential authority.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -301,53 +299,43 @@ impl<Request: HomeSnapshotJobPolicy + CleanupRequest + Clone> SandboxLifecycleMe
         Ok(())
     }
 
-    // formal: open — Prove lease authority, timestamp, retained Home and recovery requirements.
+    // formal: core — Check the original numbered lease before reading the retained Home and recovery. | sandbox_operation::numbered_lease_header_valid, sandbox_operation::numbered_home_ready
     fn validate_numbered_operation(
         &self,
         sandbox: &impl LifecycleMetadataSource<Request>,
         lease: &ActiveOpLease,
     ) -> Result<(), SandboxModelError> {
-        if lease.op_id.trim().is_empty()
-            || lease.op_id.len() > MAX_LIFECYCLE_OPERATION_ID_BYTES
-            || lease.op_id.chars().any(char::is_control)
-            || lease.owner_member.trim().is_empty()
-            || !(1..=lease.op_fence).contains(&lease.originating_fence())
-            || lease.deadline_at_ms <= 0
-            || lease.lease_until_ms <= 0
-            || self
-                .home
-                .as_ref()
-                .is_none_or(|home| home.released || home.attachment().is_none())
-            || (matches!(
-                sandbox.metadata_status(),
-                SandboxStatus::Pausing | SandboxStatus::Reviving
-            ) && self.home_recovery.is_none())
-        {
+        if !crate::sandbox_operation::numbered_lease_header_valid(lease) {
+            return Err(invalid_lifecycle());
+        }
+        let attachment = self.home.as_ref().and_then(|home| home.attachment());
+        if !crate::sandbox_operation::numbered_home_ready(
+            sandbox.metadata_status(), attachment.as_ref(), self.home_recovery.as_deref(),
+        ) {
             return Err(invalid_lifecycle());
         }
         Ok(())
     }
 
-    // formal: open — Prove the exact cleared fields and preserved rest of the lifecycle state.
+    // formal: core — Borrow exactly the six fields cleared by lifecycle cancellation. | sandbox_operation::cancel_retained_operation
     pub fn cancel_operation(&mut self) {
-        self.failed_provision = None;
-        self.unpublished_recovery = None;
-        self.unpublished_recovery_attempted = false;
-        self.home_recovery = None;
-        self.runtime_provision = None;
-        self.paused_notice = None;
+        crate::sandbox_operation::cancel_retained_operation(
+            &mut self.failed_provision,
+            &mut self.unpublished_recovery,
+            &mut self.unpublished_recovery_attempted,
+            &mut self.home_recovery,
+            &mut self.runtime_provision,
+            &mut self.paused_notice,
+        );
     }
 }
 
-// formal: open — Prove optional notice text, byte bound and Unicode control refusal.
+// formal: core — Use the existing retained-version text rule for the optional notice. | runtime_update_records::valid_version
 fn paused_notice_is_invalid(notice: Option<&str>) -> bool {
-    notice.is_some_and(|notice| {
-        notice.trim().is_empty()
-            || notice.len() > MAX_PAUSED_NOTICE_BYTES
-            || notice.chars().any(char::is_control)
-    })
+    notice.is_some_and(|notice| !crate::runtime_update_records::valid_version(notice))
 }
 
+// formal: no decision — Construct the fixed lifecycle validation error.
 const fn invalid_lifecycle() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.lifecycle")
 }

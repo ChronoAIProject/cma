@@ -269,4 +269,17 @@ pub fn check_removal_parts(tag: &str, suffix: &[u8], decimal: Option<u64>) {
     });
 }
 
+pub fn check_lease_admission_matches(lease: &ActiveOpLease)
+    requires
+        lease_facts(lease).5 == 5100,
+        cma_sandbox_domain::lease::lease_successor_rule(
+            None, lease_facts(lease).0, MajorOpKind::ProvisionSandbox, lease_facts(lease).4, 100, Some(*lease),
+        ),
+{
+    let matches = lease.matches_admission(None, MajorOpKind::ProvisionSandbox);
+    assert(matches); // checks lease_admission_matches_rule with lease_client::check_lease_admission_matches in lease_cases::admission_reconstructs_the_exact_candidate
+    let wrong = lease.matches_admission(None, MajorOpKind::Turn);
+    assert(!wrong);
+}
+
 }

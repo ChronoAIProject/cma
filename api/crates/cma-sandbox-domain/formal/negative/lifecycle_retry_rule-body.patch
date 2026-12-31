@@ -1,0 +1,7 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -156,3 +156,3 @@
+         ready_at,
+-        worker: None,
++        worker: Some(SandboxWorkLease { holder: holder.to_owned(), fence, expires_at: String::new() }),
+         revision: revision.checked_add(1)?,

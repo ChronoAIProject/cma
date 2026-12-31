@@ -1,5 +1,5 @@
 use cma_sandbox_domain::home_backup::{
-    backup_decimal_encoding, backup_decimal_suffix, backup_holder_split, backup_identity_matches, backup_identity_rule, backup_timestamp_decodes,
+    backup_decimal_encoding, backup_decimal_suffix, backup_holder_split, backup_identity_matches, backup_identity_rule, backup_timestamp_value, deletion_timestamp,
     check_backup_authority, check_backup_lease, counter, nonempty, validate_backup_custody_keys,
     timestamp, HomeBackup, validate_lease_fields, HomeBackupError, HomeBackupLease,
     HomeBackupSchedule, HomeBackupScheduleState,
@@ -8,6 +8,16 @@ use cma_types::clock::utc_text_result;
 use vstd::prelude::*;
 
 verus! {
+
+proof fn backup_timestamp_decodes(text: Seq<char>, decoded: Option<u64>)
+    requires cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(text), decoded),
+    ensures backup_timestamp_value(text) == match decoded {
+        Some(time) => Ok(time),
+        None => Err(HomeBackupError::Invalid("noncanonical timestamp")),
+    },
+{
+    assert(deletion_timestamp(text) == decoded);
+}
 
 pub fn check_backup_timestamp(valid: &str, malformed: &str)
     requires utc_text_result(valid, Some(10)), utc_text_result(malformed, None),

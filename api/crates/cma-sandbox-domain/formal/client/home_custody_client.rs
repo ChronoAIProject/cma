@@ -1,5 +1,6 @@
 use cma_sandbox_domain::home_custody::{
-    cleanup_claim_matches, home_storage_reference_matches, native_claim_visible,
+    cleanup_claim_matches, home_storage_reference_matches, native_claim_identity_complete,
+    native_claim_visible, native_cleanup_recorded,
     retained_home_attachment, validate_home_sandbox, validate_native_home_storage,
     NativeClaimIdentity, NativeClaimState,
 };
@@ -42,6 +43,26 @@ pub fn check_native_claim_visibility(released: bool, cleaned: bool, cleanup_star
     assert(ready);
     let released = native_claim_visible(true, None);
     assert(!released);
+}
+
+pub fn check_native_claim_complete() {
+    proof { reveal_strlit("name"); }
+    proof { reveal_strlit("uid"); }
+    proof { reveal_strlit("rv"); }
+    proof { reveal_strlit("box"); }
+    proof { reveal_strlit(""); }
+    let complete = native_claim_identity_complete("name", "uid", "rv", Some("box"));
+    let unassigned = native_claim_identity_complete("name", "uid", "rv", None);
+    let missing_version = native_claim_identity_complete("name", "uid", "", Some("box"));
+    let empty_assignment = native_claim_identity_complete("name", "uid", "rv", Some(""));
+    assert(complete && unassigned && !missing_version && !empty_assignment); // checks native_claim_complete_rule with home_custody_client::check_native_claim_complete in home_custody::native_claim_and_cleanup_need_the_original_records
+}
+
+pub fn check_native_cleanup_recorded() {
+    let pending = native_cleanup_recorded::<u8>(false, None);
+    let cleaned = native_cleanup_recorded(true, Some(&7u8));
+    let missing = native_cleanup_recorded::<u8>(true, None);
+    assert(pending && cleaned && !missing); // checks native_cleanup_recorded_rule with home_custody_client::check_native_cleanup_recorded in home_custody::native_claim_and_cleanup_need_the_original_records
 }
 
 pub fn check_cleanup_identity(original: &str, next: &str) {

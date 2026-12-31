@@ -1,6 +1,5 @@
 use cma_types::clock::checked::{day_index, positional, timestamp as utc_timestamp};
 use vstd::utf8::encode_utf8;
-use vstd::prelude::proof_decl;
 
 verus! {
 
@@ -25,28 +24,12 @@ pub open spec fn deletion_timestamp(text: Seq<char>) -> Option<u64> {
     }
 }
 
-pub mod backup_clock_value {
-    use super::*;
-
-    pub closed spec fn backup_timestamp_value(text: Seq<char>) -> Result<u64, HomeBackupError> {
-        match deletion_timestamp(text) {
-            Some(time) => Ok(time),
-            None => Err(HomeBackupError::Invalid("noncanonical timestamp")),
-        }
-    }
-
-    pub proof fn backup_timestamp_decodes(text: Seq<char>, decoded: Option<u64>)
-        requires utc_timestamp(encode_utf8(text), decoded),
-        ensures backup_timestamp_value(text) == match decoded {
-            Some(time) => Ok(time),
-            None => Err(HomeBackupError::Invalid("noncanonical timestamp")),
-        },
-    {
-        assert(deletion_timestamp(text) == decoded);
+pub open spec fn backup_timestamp_value(text: Seq<char>) -> Result<u64, HomeBackupError> {
+    match deletion_timestamp(text) {
+        Some(time) => Ok(time),
+        None => Err(HomeBackupError::Invalid("noncanonical timestamp")),
     }
 }
-
-pub use backup_clock_value::{backup_timestamp_decodes, backup_timestamp_value};
 
 pub open spec fn backup_identifier_rule(value: &str, result: Result<(), HomeBackupError>) -> bool {
     result == if backup_identifier_view(value@) { Ok(()) } else {

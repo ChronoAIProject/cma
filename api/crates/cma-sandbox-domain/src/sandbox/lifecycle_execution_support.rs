@@ -1,13 +1,12 @@
 use crate::sandbox::ProviderRequest;
-use cma_types::seconds_from_rfc3339;
 
 use super::{RuntimeBinding, Sandbox, SandboxModelError};
-use crate::lifecycle::{MajorOpKind, OpExecPhase};
-
-const MAX_RUNTIME_ID_BYTES: usize = 512;
-const MAX_RUNTIME_VERSION_BYTES: usize = 512;
+use crate::sandbox_operation::{
+    begin_lifecycle_write, finish_lifecycle_write, lifecycle_authorizes, lifecycle_claim, LifecycleSchedule,
+};
 
 impl<Request: ProviderRequest> Sandbox<Request> {
+    // formal: core — Check initial claim authority, apply the supplied mutation to a clone, and check the original lease and observed successor before publication. | sandbox_operation::begin_lifecycle_write, sandbox_operation::finish_lifecycle_write
     pub fn apply_claimed<T>(
         &mut self,
         holder: &str,
@@ -16,78 +15,55 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         at: String,
         mutate: impl FnOnce(&mut Sandbox<Request>) -> Result<T, SandboxModelError>,
     ) -> Result<T, SandboxModelError> {
-        self.require_lifecycle_authority(holder, fence)?;
-        if seconds_from_rfc3339(&ready_at).is_none() || seconds_from_rfc3339(&at).is_none() {
-            return Err(invalid_execution());
-        }
-        let expected_revision = self.revision.checked_add(1).ok_or_else(invalid_execution)?;
+        self.validate()?;
+        let start = begin_lifecycle_write(
+            self.status, self.operation_lease(), holder, fence, self.revision, ready_at, at,
+        ).ok_or_else(invalid_execution)?;
         let mut next = self.clone();
         let result = mutate(&mut next)?;
-        if next.operation_lease() != self.operation_lease() {
-            return Err(invalid_execution());
+        let update = finish_lifecycle_write(
+            start, next.status, next.operation_lease(), next.revision,
+        ).ok_or_else(invalid_execution)?;
+        match update.schedule {
+            LifecycleSchedule::Reset(ready_at) => next.work.reset_schedule(ready_at),
+            LifecycleSchedule::Settle(ready_at) => next.work.settle(ready_at),
         }
-        if next.in_flight_operation().is_some() {
-            next.work.reset_schedule(ready_at);
-        } else {
-            next.work.settle(ready_at);
-        }
-        if next.revision == self.revision {
-            next.revision = expected_revision;
-        } else if next.revision != expected_revision {
-            return Err(invalid_execution());
-        }
-        next.updated_at = at;
+        next.revision = update.revision;
+        next.updated_at = update.updated_at;
         next.validate()?;
         *self = next;
         Ok(result)
     }
 
+    // formal: core — Validate the aggregate before checking the retained executing lifecycle claim. | sandbox_operation::lifecycle_claim
     pub fn require_lifecycle_claim(&self) -> Result<(), SandboxModelError> {
         self.validate()?;
-        if self.in_flight_operation().is_none_or(|lease| {
-            lease.phase != OpExecPhase::Executing
-                || !matches!(
-                    lease.op_kind,
-                    MajorOpKind::PauseSandbox
-                        | MajorOpKind::ReviveSandbox
-                        | MajorOpKind::UpdateSandboxImage
-                )
-        }) {
+        if lifecycle_claim(self.status, self.operation_lease()).is_none() {
             return Err(invalid_execution());
         }
         Ok(())
     }
 
+    // formal: core — Check the original holder and fence on the retained lifecycle claim. | sandbox_operation::lifecycle_authorizes
     pub fn require_lifecycle_authority(
         &self,
         holder: &str,
         fence: u64,
     ) -> Result<(), SandboxModelError> {
-        self.require_lifecycle_claim()?;
-        if self
-            .in_flight_operation()
-            .is_none_or(|lease| lease.owner_member != holder || lease.op_fence != fence)
-        {
+        self.validate()?;
+        if !lifecycle_authorizes(self.status, self.operation_lease(), holder, fence) {
             return Err(invalid_execution());
         }
         Ok(())
     }
 }
 
+// formal: core — Check the retained runtime binding and the supplied publication time. | sandbox_operation::lifecycle_binding_matches
 pub fn valid_runtime_binding(binding: &RuntimeBinding, at: &str) -> bool {
-    binding.valid_boot_id()
-        && binding.runtime_id.trim() == binding.runtime_id
-        && !binding.runtime_id.is_empty()
-        && binding.runtime_id.len() <= MAX_RUNTIME_ID_BYTES
-        && !binding.runtime_id.chars().any(char::is_control)
-        && binding.runtime_version.trim() == binding.runtime_version
-        && !binding.runtime_version.is_empty()
-        && binding.runtime_version.len() <= MAX_RUNTIME_VERSION_BYTES
-        && !binding.runtime_version.chars().any(char::is_control)
-        && binding.bound_at == at
-        && seconds_from_rfc3339(&binding.bound_at).is_some()
+    crate::sandbox_operation::lifecycle_binding_matches(binding, at)
 }
 
+// formal: no decision — Return the fixed execution validation error.
 pub const fn invalid_execution() -> SandboxModelError {
     SandboxModelError::invalid_value("sandbox.lifecycle.execution")
 }

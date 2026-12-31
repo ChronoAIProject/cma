@@ -477,3 +477,16 @@ fn exact_copy_preserves_explicit_and_absent_admitted_fence() {
         assert_eq!(to_value(copy).unwrap(), original);
     }
 }
+
+#[test]
+fn admission_reconstructs_the_exact_candidate() {
+    let lease = ActiveOpLease::successor(None, "operation".into(), MajorOpKind::ProvisionSandbox, "member".into(), 100).unwrap();
+    assert!(lease.matches_admission(None, MajorOpKind::ProvisionSandbox));
+    assert!(!lease.matches_admission(None, MajorOpKind::Turn));
+    assert!(!lease.matches_admission(Some(&lease), MajorOpKind::ProvisionSandbox));
+    let mut changed = lease.clone();
+    changed.deadline_at_ms += 1;
+    assert!(!changed.matches_admission(None, MajorOpKind::ProvisionSandbox));
+    changed.lease_until_ms = i64::MIN;
+    assert!(!changed.matches_admission(None, MajorOpKind::ProvisionSandbox));
+}

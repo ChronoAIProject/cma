@@ -1,0 +1,7 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -166,3 +166,3 @@
+     &&& unpublished is None
+-    &&& !attempted
++    &&& attempted
+     &&& recovery is None

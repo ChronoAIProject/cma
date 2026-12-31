@@ -1,0 +1,7 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -227,3 +227,3 @@
+     } else {
+-        LifecycleSchedule::Settle(start.ready_at)
++        LifecycleSchedule::Reset(start.ready_at)
+     };

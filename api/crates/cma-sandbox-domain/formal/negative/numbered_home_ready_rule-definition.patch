@@ -1,0 +1,7 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -81,3 +81,3 @@
+ ) -> bool {
+-    result <==> attachment is Some && ((status is Pausing || status is Reviving) ==> recovery is Some)
++    result <==> attachment is Some && ((status is Pausing || status is Reviving) ==> recovery is None)
+ }

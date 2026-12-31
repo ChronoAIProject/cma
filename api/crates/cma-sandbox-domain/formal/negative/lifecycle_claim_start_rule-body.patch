@@ -1,0 +1,7 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -192,3 +192,3 @@
+         revision,
+-        next_revision: revision.checked_add(1)?,
++        next_revision: revision.checked_add(2)?,
+         ready_at,

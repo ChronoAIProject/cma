@@ -2,6 +2,7 @@ use crate::credential::{
     SandboxCredentialAuthority, SandboxCredentialSource, SandboxRevokeDebt, SandboxSignInState,
 };
 use crate::SandboxModelError;
+use super::initial::LaunchRuntimeStart;
 use crate::execution::ProvisioningExecution;
 use crate::lease::{ActiveOpLease, LeaseObservation, MajorOpKind, OpExecPhase};
 use crate::status::SandboxStatus;
@@ -330,32 +331,25 @@ pub struct LaunchRepairChange {
     pub operation: ActiveOpLease,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_repair_change_rule(requested_at@, previous, lease, revision, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_repair_change_rule(origin, launch_id, permit, requested_at@, previous, lease, revision, result)))]
 pub fn plan_launch_repair(
+    origin: &SandboxOrigin,
+    launch_id: &str,
+    permit: Option<LaunchRepairPermit<'_>>,
     requested_at: String,
     previous: Option<&ActiveOpLease>,
     lease: ActiveOpLease,
     revision: u64,
 ) -> Result<LaunchRepairChange, SandboxModelError> {
     let invalid = SandboxModelError::InvalidValue { field: "sandbox.launch_recovery" };
-    if seconds_from_rfc3339(requested_at.as_str()).is_none() {
+    if !launch_origin_matches(origin, launch_id)
+        || permit.is_none()
+        || seconds_from_rfc3339(requested_at.as_str()).is_none()
+    {
         return Err(invalid);
     }
     let wrong_lease = SandboxModelError::InvalidValue { field: "sandbox.operation_lease" };
-    let observed = lease.observe();
-    let Some(admitted_at) = observed.until_ms.checked_sub(5_000) else {
-        return Err(wrong_lease);
-    };
-    if admitted_at < 0 {
-        return Err(wrong_lease);
-    }
-    let Some(expected) = ActiveOpLease::successor(
-        previous, observed.id.to_owned(), MajorOpKind::ProvisionSandbox,
-        observed.owner.to_owned(), admitted_at,
-    ) else {
-        return Err(wrong_lease);
-    };
-    if !expected.same_retained_custody(&lease) {
+    if !lease.matches_admission(previous, MajorOpKind::ProvisionSandbox) {
         return Err(wrong_lease);
     }
     let Some(revision) = next_launch_repair_revision(revision) else {
@@ -407,39 +401,54 @@ pub struct LaunchWorkObservation<'a> {
     pub operation: Option<&'a LeaseObservation<'a>>,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_repair_work_rule(work, custody, access, result)))]
-pub fn launch_repair_work_matches(
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct LaunchRepairPermit<'a> {
+    runtime: LaunchRuntimeReady<'a>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_repair_work_rule(runtime, work, custody, access, result)))]
+pub fn launch_repair_work_matches<'a>(
+    runtime: Option<LaunchRuntimeReady<'a>>,
     work: LaunchWorkObservation<'_>,
     custody: LaunchCredentialSnapshot<'_>,
     access: ModelAccess,
-) -> bool {
-    initial_credential_matches(custody, access)
+) -> Option<LaunchRepairPermit<'a>> {
+    let runtime = runtime?;
+    if initial_credential_matches(custody, access)
         && repair_work_is_quiescent(work.operation, work.worker, work.attempts, work.ready_at)
+    {
+        Some(LaunchRepairPermit { runtime })
+    } else {
+        None
+    }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_replay_admission_rule(work, status, custody, source, access, updated, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_replay_admission_rule(runtime, work, status, custody, source, access, result)))]
 pub fn launch_replay_is_admitted(
+    runtime: Option<LaunchRuntimeReady<'_>>,
     work: LaunchWorkObservation<'_>,
     status: SandboxStatus,
     custody: LaunchCredentialSnapshot<'_>,
     source: &SandboxCredentialSource,
     access: ModelAccess,
-    updated: &str,
 ) -> bool {
+    let Some(runtime) = runtime else {
+        return false;
+    };
     valid_work_schedule(work.ready_at, work.next_fence, work.worker)
         && launch_replay_credentials_match(
-            status, work.operation, work.attempts, custody, source, access, updated,
+            status, work.operation, work.attempts, custody, source, access, runtime.updated,
         )
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_runtime_candidate_rule(runtime, high_water, home, attachment, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_runtime_candidate_rule(start, home, attachment, result)))]
 pub fn launch_runtime_candidate<'a, Home, Attachment>(
-    runtime: Option<&'a RuntimeBinding>,
-    high_water: u64,
+    start: Option<LaunchRuntimeStart<'a>>,
     home: Option<&'a Home>,
     attachment: Option<&'a Attachment>,
 ) -> Option<(&'a RuntimeBinding, &'a Home, &'a Attachment)> {
-    let runtime = runtime?;
+    let LaunchRuntimeStart { runtime, high_water } = start?;
     let home = home?;
     let attachment = attachment?;
     if launch_runtime_identity_matches(runtime, high_water) {
@@ -457,17 +466,27 @@ pub fn launch_scoped_home<Scope>(
     validation.is_ok() && scope.is_some()
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_checked_runtime_rule(validation, identity, runtime, execution, updated, result)))]
-pub fn launch_checked_runtime<Error>(
-    validation: Result<(), Error>,
-    identity: Option<Result<String, Error>>,
-    runtime: &RuntimeBinding,
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct LaunchRuntimeReady<'a> {
+    runtime: &'a RuntimeBinding,
+    updated: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_checked_runtime_rule(identity, runtime, execution, updated, result)))]
+pub fn launch_checked_runtime<'a, Error>(
+    identity: Result<Result<String, Error>, Error>,
+    runtime: &'a RuntimeBinding,
     execution: Option<ProvisioningExecution>,
-    updated: &str,
-) -> bool {
-    validation.is_ok()
-        && matches!(identity, Some(Ok(_)))
+    updated: &'a str,
+) -> Option<LaunchRuntimeReady<'a>> {
+    if matches!(identity, Ok(Ok(_)))
         && launch_runtime_details_match(runtime, execution, updated)
+    {
+        Some(LaunchRuntimeReady { runtime, updated })
+    } else {
+        None
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_publication_rule(candidate, validation, result)))]

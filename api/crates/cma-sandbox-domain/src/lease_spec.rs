@@ -47,6 +47,17 @@ pub open spec fn lease_successor_rule(
     }
 }
 
+pub open spec fn lease_admission_matches_rule(
+    previous: Option<&ActiveOpLease>, candidate: &ActiveOpLease, kind: MajorOpKind, result: bool,
+) -> bool {
+    let facts = lease_facts(candidate);
+    let admitted = facts.5 as int - 5000;
+    result <==> {
+        &&& admitted >= 0
+        &&& lease_successor_rule(previous, facts.0, kind, facts.4, admitted as i64, Some(*candidate))
+    }
+}
+
 pub open spec fn lease_renew_rule(incumbent: &ActiveOpLease, now: i64, result: Option<ActiveOpLease>) -> bool {
     let old = lease_facts(incumbent);
     match result {

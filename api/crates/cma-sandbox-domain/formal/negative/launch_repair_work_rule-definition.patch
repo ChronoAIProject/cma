@@ -1,7 +1,7 @@
 --- a/src/sandbox/launch_recovery/rules_spec.rs
 +++ b/src/sandbox/launch_recovery/rules_spec.rs
-@@ -272,3 +272,3 @@
-         &&& launch_initial_credential_rule(custody, access, true)
--        &&& launch_quiescent_work_rule(work.operation, work.worker, work.attempts, work.ready_at, true)
-+        &&& !launch_quiescent_work_rule(work.operation, work.worker, work.attempts, work.ready_at, true)
-     }
+@@ -277,3 +277,3 @@
+     if runtime is Some && launch_initial_credential_rule(custody, access, true)
+-        && launch_quiescent_work_rule(work.operation, work.worker, work.attempts, work.ready_at, true) {
++        && !launch_quiescent_work_rule(work.operation, work.worker, work.attempts, work.ready_at, true) {
+         result is Some && launch_repair_runtime(result->Some_0, runtime->Some_0)

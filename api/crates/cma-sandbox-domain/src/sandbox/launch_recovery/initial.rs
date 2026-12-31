@@ -1,4 +1,6 @@
-use crate::runtime_binding::RuntimeBinding;
+use super::rules::launch_failure_is_eligible;
+use crate::{runtime_binding::RuntimeBinding, status::SandboxStatus, typed_failure::TypedFailure};
+use cma_types::ServiceId;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -101,4 +103,44 @@ pub fn initial_lifecycle_matches<
         && lifecycle.trigger_machine_image.is_none()
         && lifecycle.retired_at.is_none()
         && lifecycle.purge_after.is_none()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LaunchRuntimeStart<'a> {
+    pub runtime: &'a RuntimeBinding,
+    pub high_water: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl<
+    'a,
+    Archive, Interruption, Recovery, Restore, Superseded, Reservation,
+    Failure, Capture, Background, Checkpoint, Update, Followup,
+    Origin, Policy, Custom, Migration, Unpublished,
+> InitialLifecycle<
+    'a,
+    Archive, Interruption, Recovery, Restore, Superseded, Reservation,
+    Failure, Capture, Background, Checkpoint, Update, Followup,
+    Origin, Policy, Custom, Migration, Unpublished,
+> {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_repair_start_rule(self, status, failure, reaches@, result)))]
+    pub fn begin_repair(
+        &self,
+        status: SandboxStatus,
+        failure: &Option<TypedFailure>,
+        reaches: &[ServiceId],
+    ) -> Option<LaunchRuntimeStart<'a>> {
+        if !launch_failure_is_eligible(status, failure, reaches) {
+            return None;
+        }
+        self.begin_replay()
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_replay_start_rule(self, result)))]
+    pub fn begin_replay(&self) -> Option<LaunchRuntimeStart<'a>> {
+        if !initial_lifecycle_matches(self) {
+            return None;
+        }
+        Some(LaunchRuntimeStart { runtime: self.runtime?, high_water: self.high_water })
+    }
 }

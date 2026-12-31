@@ -1,0 +1,7 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -121,3 +121,3 @@
+         && valid_safe_text(binding.runtime_version.as_str(), 512)
+-        && binding.bound_at.as_str() == at
++        && binding.bound_at.as_str() != at
+         && seconds_from_rfc3339(binding.bound_at.as_str()).is_some()

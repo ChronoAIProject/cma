@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/initial.rs
++++ b/src/sandbox/launch_recovery/initial.rs
+@@ -132,3 +132,3 @@
+     ) -> Option<LaunchRuntimeStart<'a>> {
+-        if !launch_failure_is_eligible(status, failure, reaches) {
++        if launch_failure_is_eligible(status, failure, reaches) {
+             return None;

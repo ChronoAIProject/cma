@@ -1,0 +1,7 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -65,3 +65,3 @@
+     let observed = lease.observe();
+-    if matches!(observed.phase, OpExecPhase::Executing)
++    if !matches!(observed.phase, OpExecPhase::Executing)
+         && matches!(observed.kind, MajorOpKind::PauseSandbox | MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage)

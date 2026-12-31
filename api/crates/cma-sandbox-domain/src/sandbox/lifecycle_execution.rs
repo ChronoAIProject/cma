@@ -12,6 +12,7 @@ mod runtime_binding;
 
 impl<Request: ProviderRequest> Sandbox<Request> {
     /// Release a blocked work claim for a retry under the same operation.
+    // formal: core — Validate the incumbent, plan a retry under its exact authority, validate the candidate and publish it. | sandbox_operation::plan_lifecycle_retry
     pub fn retry_lifecycle(
         &mut self,
         ready_at: String,
@@ -19,22 +20,17 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         fence: u64,
         at: String,
     ) -> Result<(), SandboxModelError> {
-        self.require_lifecycle_authority(holder, fence)?;
-        if cma_types::seconds_from_rfc3339(&ready_at).is_none()
-            || cma_types::seconds_from_rfc3339(&at).is_none()
-        {
-            return Err(invalid_execution());
-        }
+        self.validate()?;
+        let retry = crate::sandbox_operation::plan_lifecycle_retry(
+            self.status, self.operation_lease(), holder, fence, ready_at, at,
+            self.work.attempts, self.revision,
+        ).ok_or_else(invalid_execution)?;
         let mut next = self.clone();
-        next.work.attempts = next
-            .work
-            .attempts
-            .checked_add(1)
-            .ok_or_else(invalid_execution)?;
-        next.work.ready_at = ready_at;
-        next.work.lease = None;
-        next.revision = self.revision.checked_add(1).ok_or_else(invalid_execution)?;
-        next.updated_at = at;
+        next.work.attempts = retry.attempts;
+        next.work.ready_at = retry.ready_at;
+        next.work.lease = retry.worker;
+        next.revision = retry.revision;
+        next.updated_at = retry.updated_at;
         next.validate()?;
         *self = next;
         Ok(())

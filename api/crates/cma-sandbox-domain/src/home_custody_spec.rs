@@ -52,6 +52,17 @@ pub open spec fn native_claim_visible_rule(
     !result == (released || has_cleanup)
 }
 
+pub open spec fn native_claim_complete_rule(
+    name: &str, uid: &str, version: &str, sandbox: Option<&str>, result: bool,
+) -> bool {
+    result == (name@.len() > 0 && uid@.len() > 0 && version@.len() > 0
+        && (sandbox is None || sandbox->Some_0@.len() > 0))
+}
+
+pub open spec fn native_cleanup_recorded_rule<T>(cleaned: bool, cleanup: Option<&T>, result: bool) -> bool {
+    result == (cleaned ==> cleanup is Some)
+}
+
 pub open spec fn cleanup_claim_matches_rule(
     recorded: Option<NativeClaimIdentity>, observed: Option<NativeClaimIdentity>, result: bool,
 ) -> bool {

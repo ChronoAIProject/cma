@@ -1,0 +1,7 @@
+--- a/src/sandbox/launch_recovery/initial_spec.rs
++++ b/src/sandbox/launch_recovery/initial_spec.rs
+@@ -88,3 +88,3 @@
+ ) -> bool {
+-    if launch_initial_lifecycle_rule(lifecycle, true) {
++    if launch_initial_lifecycle_rule(lifecycle, false) {
+         &&& result is Some

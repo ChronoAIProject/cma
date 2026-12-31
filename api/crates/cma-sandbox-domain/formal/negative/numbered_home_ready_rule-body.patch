@@ -1,0 +1,7 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -109,3 +109,3 @@
+     attachment.is_some()
+-        && (!matches!(status, SandboxStatus::Pausing | SandboxStatus::Reviving) || recovery.is_some())
++        && (!matches!(status, SandboxStatus::Pausing | SandboxStatus::Reviving) || recovery.is_none())
+ }

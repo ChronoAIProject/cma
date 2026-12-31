@@ -1,0 +1,7 @@
+--- a/src/lease_spec.rs
++++ b/src/lease_spec.rs
+@@ -55,3 +55,3 @@
+     result <==> {
+-        &&& admitted >= 0
++        &&& admitted > 100
+         &&& lease_successor_rule(previous, facts.0, kind, facts.4, admitted as i64, Some(*candidate))

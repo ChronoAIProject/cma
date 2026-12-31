@@ -1,0 +1,7 @@
+--- a/src/lease.rs
++++ b/src/lease.rs
+@@ -183,3 +183,3 @@
+             None => false,
+-            Some(expected) => expected.same_retained_custody(self),
++            Some(expected) => !expected.same_retained_custody(self),
+         }

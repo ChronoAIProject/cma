@@ -1,0 +1,7 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -133,3 +133,3 @@
+         &&& result is Some
+-        &&& lifecycle_start_fields(result->Some_0) == (*lease->Some_0, revision, (revision + 1) as u64, ready, updated)
++        &&& lifecycle_start_fields(result->Some_0) == (*lease->Some_0, revision, (revision + 2) as u64, ready, updated)
+     } else {

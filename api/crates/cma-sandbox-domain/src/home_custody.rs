@@ -75,6 +75,27 @@ pub struct NativeClaimIdentity<'a> {
     pub sandbox_name: Option<&'a str>,
 }
 
+/// The retained Claim must have nonempty identity and version fields, including any assignment.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_claim_complete_rule(name, uid, version, sandbox, result)))]
+pub fn native_claim_identity_complete(
+    name: &str,
+    uid: &str,
+    version: &str,
+    sandbox: Option<&str>,
+) -> bool {
+    !name.is_empty() && !uid.is_empty() && !version.is_empty()
+        && match sandbox {
+            Some(sandbox) => !sandbox.is_empty(),
+            None => true,
+        }
+}
+
+/// A native Home marked cleaned must retain the cleanup record.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_cleanup_recorded_rule(cleaned, cleanup, result)))]
+pub fn native_cleanup_recorded<T>(cleaned: bool, cleanup: Option<&T>) -> bool {
+    !cleaned || cleanup.is_some()
+}
+
 /// A recorded Claim keeps its name and UID. A recorded Sandbox may not change.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_claim_matches_rule(recorded, observed, result)))]
 pub fn cleanup_claim_matches(

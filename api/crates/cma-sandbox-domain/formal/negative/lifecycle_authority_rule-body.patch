@@ -1,0 +1,7 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -85,3 +85,3 @@
+     let observed = lease.observe();
+-    observed.owner == holder && observed.fence == fence
++    observed.owner == holder && observed.fence >= fence
+ }

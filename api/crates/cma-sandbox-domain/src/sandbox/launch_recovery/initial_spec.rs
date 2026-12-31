@@ -52,4 +52,47 @@ pub open spec fn launch_initial_lifecycle_rule<
     }
 }
 
+pub open spec fn launch_repair_start_rule<
+    Archive, Interruption, Recovery, Restore, Superseded, Reservation,
+    Failure, Capture, Background, Checkpoint, Update, Followup,
+    Origin, Policy, Custom, Migration, Unpublished,
+>(
+    lifecycle: &InitialLifecycle<
+        '_,
+    Archive, Interruption, Recovery, Restore, Superseded, Reservation,
+    Failure, Capture, Background, Checkpoint, Update, Followup,
+    Origin, Policy, Custom, Migration, Unpublished,
+    >,
+    status: SandboxStatus, failure: &Option<TypedFailure>, reaches: Seq<ServiceId>,
+    result: Option<LaunchRuntimeStart>,
+) -> bool {
+    if super::rules::launch_failure_admission_rule(status, failure, reaches, true) {
+        launch_replay_start_rule(lifecycle, result)
+    } else {
+        result is None
+    }
+}
+
+pub open spec fn launch_replay_start_rule<
+    Archive, Interruption, Recovery, Restore, Superseded, Reservation,
+    Failure, Capture, Background, Checkpoint, Update, Followup,
+    Origin, Policy, Custom, Migration, Unpublished,
+>(
+    lifecycle: &InitialLifecycle<
+        '_,
+    Archive, Interruption, Recovery, Restore, Superseded, Reservation,
+    Failure, Capture, Background, Checkpoint, Update, Followup,
+    Origin, Policy, Custom, Migration, Unpublished,
+    >,
+    result: Option<LaunchRuntimeStart>,
+) -> bool {
+    if launch_initial_lifecycle_rule(lifecycle, true) {
+        &&& result is Some
+        &&& result->Some_0.runtime == lifecycle.runtime->Some_0
+        &&& result->Some_0.high_water == lifecycle.high_water
+    } else {
+        result is None
+    }
+}
+
 }

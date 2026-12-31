@@ -1,0 +1,7 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -112,3 +112,3 @@
+         &&& result->Some_0.updated_at@ == updated
+-        &&& result->Some_0.attempts as int == attempts as int + 1
++        &&& result->Some_0.attempts as int == attempts as int + 2
+         &&& result->Some_0.revision as int == revision as int + 1

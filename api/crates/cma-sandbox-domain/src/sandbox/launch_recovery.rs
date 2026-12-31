@@ -8,13 +8,11 @@ use super::{
 };
 
 mod initial;
-mod rules;
+#[doc(hidden)]
+pub mod rules;
 
 #[doc(hidden)]
-pub use initial::{initial_lifecycle_matches, InitialLifecycle};
-
-#[cfg(verus_keep_ghost)]
-pub use rules::{launch_initial_credential_rule, launch_replay_route_rule, launch_settled_credential_rule};
+pub use initial::{initial_lifecycle_matches, InitialLifecycle, LaunchRuntimeStart};
 
 pub use crate::sandbox_origin::valid_origin_text as valid_launch_id;
 #[doc(hidden)]
@@ -23,7 +21,8 @@ pub use rules::{
     launch_credential_time_matches, launch_origin_matches, launch_replay_route,
     launch_authority_matches, launch_replay_credentials_match, plan_launch_repair, LaunchRepairChange,
     launch_runtime_details_match, launch_failure_is_eligible, launch_repair_work_matches,
-    launch_replay_is_admitted, LaunchWorkObservation, launch_runtime_candidate,
+    launch_replay_is_admitted, LaunchWorkObservation, launch_runtime_candidate, LaunchRuntimeReady,
+    LaunchRepairPermit,
     launch_scoped_home, launch_checked_runtime, validated_launch_candidate, install_launch_change,
     next_launch_repair_revision, provision_replay_credential, repair_work_is_quiescent,
     settled_replay_credential, launch_runtime_identity_matches,
@@ -31,18 +30,43 @@ pub use rules::{
     LaunchCredentialSnapshot, LaunchRepairReplay, ReplayCredentialAuthority,
 };
 
+type RetainedLaunchLifecycle<'a, Request> = InitialLifecycle<
+    'a,
+    crate::retirement_archive_record::RetirementArchiveRequirement,
+    crate::interruption::SandboxInterruption,
+    Box<crate::home_recovery_records::SandboxHomeRecovery>,
+    Box<crate::home_restore_records::SandboxHomeRestore>,
+    crate::home_restore_records::SandboxSupersededHome<Request>,
+    crate::runtime_reservation::SandboxRuntimeProvisionReservation,
+    Box<crate::failed_provision_record::SandboxFailedRuntimeProvision>,
+    crate::checkpoint_capture_records::SandboxCheckpointCapture,
+    Box<crate::background_checkpoint_records::SandboxBackgroundCheckpoint<Request>>,
+    crate::checkpoint::SandboxCheckpointRef,
+    crate::runtime_update_records::SandboxRuntimeUpdateState,
+    crate::lifecycle::PendingFollowupUpdate,
+    crate::retained_runtime_migration::SandboxRuntimeImageOrigin,
+    Box<crate::retained_runtime_records::RetainedRuntimePolicyBinding>,
+    Box<crate::retained_runtime_migration::SandboxCustomRuntimeState<Request>>,
+    Box<crate::retained_runtime_migration::RuntimeMigrationAdmissionBasis<Request>>,
+    Box<crate::unpublished_recovery_records::SandboxUnpublishedRecoveryState>,
+>;
+
 impl<Request: ProviderRequest> Sandbox<Request> {
     /// Replay the launch repair transition under a store-issued provisioning lease.
+    // formal: core — Pass the original origin, eligibility and lease to the repair plan. Apply the plan to a clone and publish only after aggregate validation. | sandbox::launch_recovery::rules::plan_launch_repair, sandbox::launch_recovery::rules::install_launch_change, sandbox::launch_recovery::rules::validated_launch_candidate
     pub fn repair_service_grant_failure(
         &mut self,
         launch_id: &str,
         requested_at: String,
         lease: ActiveOpLease,
     ) -> Result<(), SandboxModelError> {
-        if !self.has_exact_launch_origin(launch_id) || !self.service_grant_failure_is_repairable() {
-            return Err(invalid_launch_recovery());
-        }
-        let change = plan_launch_repair(requested_at, self.operation_lease(), lease, self.revision)?;
+        let permit = self
+            .has_exact_launch_origin(launch_id)
+            .then(|| self.launch_repair_permit())
+            .flatten();
+        let change = plan_launch_repair(
+            &self.origin, launch_id, permit, requested_at, self.operation_lease(), lease, self.revision,
+        )?;
         let mut next = self.clone();
         // The initial lifecycle check has already excluded any committed Revive failure.
         install_launch_change(
@@ -61,33 +85,37 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         Ok(())
     }
 
+    // formal: core — Report presence of the repair permit selected from the retained lifecycle, runtime and work. | sandbox::launch_recovery::rules::launch_repair_work_matches
     pub fn service_grant_failure_is_repairable(&self) -> bool {
-        if !launch_failure_is_eligible(self.status, &self.failure, &self.credential.reaches)
-            || !self.has_unchanged_initial_lifecycle()
-            || !self.has_valid_retained_runtime()
-        {
-            return false;
-        }
+        self.launch_repair_permit().is_some()
+    }
+
+    // formal: core — Feed the failed-state start through the provider checks to the exact work and custody rule. | sandbox::launch_recovery::initial::InitialLifecycle::begin_repair, sandbox::launch_recovery::rules::launch_repair_work_matches
+    fn launch_repair_permit(&self) -> Option<LaunchRepairPermit<'_>> {
+        let start = self.launch_lifecycle().begin_repair(
+            self.status, &self.failure, &self.credential.reaches,
+        );
+        let runtime = self.checked_launch_runtime(start);
         let operation = self.operation_lease().map(ActiveOpLease::observe);
         launch_repair_work_matches(
+            runtime,
             self.launch_work_observation(operation.as_ref()),
             self.launch_credential_evidence(),
             self.profile.content.model_access,
         )
     }
 
+    // formal: core — Feed the initial replay start through the provider checks to the original schedule and credential rule. | sandbox::launch_recovery::initial::InitialLifecycle::begin_replay, sandbox::launch_recovery::rules::launch_replay_is_admitted
     pub fn is_post_install_repair_replay(&self) -> bool {
-        if !self.has_unchanged_initial_lifecycle() || !self.has_valid_retained_runtime() {
-            return false;
-        }
+        let runtime = self.checked_launch_runtime(self.launch_lifecycle().begin_replay());
         let operation = self.operation_lease().map(ActiveOpLease::observe);
         launch_replay_is_admitted(
+            runtime,
             self.launch_work_observation(operation.as_ref()),
             self.status,
             self.launch_credential_evidence(),
             &self.credential.source,
             self.profile.content.model_access,
-            &self.updated_at,
         )
     }
 
@@ -120,8 +148,8 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         valid_work_schedule(self.work.ready_at.as_str(), self.work.next_fence, &self.work.lease)
     }
 
-    // formal: core — Borrow each initial lifecycle field and compare the actual runtime generation. | sandbox::launch_recovery::initial::initial_lifecycle_matches
-    fn has_unchanged_initial_lifecycle(&self) -> bool {
+    // formal: no decision — Borrow the durable lifecycle frame for the two entry points.
+    fn launch_lifecycle(&self) -> RetainedLaunchLifecycle<'_, Request> {
         let crate::lifecycle_metadata::SandboxLifecycleMetadata {
             next_authority,
             retirement_archive,
@@ -156,7 +184,7 @@ impl<Request: ProviderRequest> Sandbox<Request> {
             unpublished_recovery,
             unpublished_recovery_attempted,
         } = &self.lifecycle;
-        initial_lifecycle_matches(&InitialLifecycle {
+        InitialLifecycle {
             runtime: self.runtime.as_ref(),
             high_water: *runtime_generation_high_water,
             next_authority: *next_authority,
@@ -192,27 +220,26 @@ impl<Request: ProviderRequest> Sandbox<Request> {
             trigger_machine_image: trigger_machine_image.as_deref(),
             retired_at: self.retired_at.as_deref(),
             purge_after: self.purge_after.as_deref(),
-        })
+        }
     }
 
-    fn has_valid_retained_runtime(&self) -> bool {
-        let runtime = self.runtime.as_ref();
+    // formal: core — Read the original attachment, Home validation, scope and provider results in order. | sandbox::launch_recovery::rules::launch_runtime_candidate, sandbox::launch_recovery::rules::launch_scoped_home, sandbox::launch_recovery::rules::launch_checked_runtime
+    fn checked_launch_runtime<'a>(
+        &'a self,
+        start: Option<LaunchRuntimeStart<'a>>,
+    ) -> Option<LaunchRuntimeReady<'a>> {
         let home = self.lifecycle.home.as_deref();
-        let attachment = runtime.zip(home).and_then(|(_, home)| home.attachment());
+        let attachment = start.as_ref().zip(home).and_then(|(_, home)| home.attachment());
         let Some((runtime, home, attachment)) = launch_runtime_candidate(
-            runtime,
-            self.lifecycle.runtime_generation_high_water,
-            home,
-            attachment.as_ref(),
+            start, home, attachment.as_ref(),
         ) else {
-            return false;
+            return None;
         };
         if !launch_scoped_home(home.validate(&self.id), attachment.request.scope.as_ref()) {
-            return false;
+            return None;
         }
-        let validation = attachment.validate_for(self.id.as_str());
-        let identity = validation.is_ok().then(|| attachment.identity());
-        launch_checked_runtime(validation, identity, runtime, self.work.execution, &self.updated_at)
+        let identity = attachment.validate_for(self.id.as_str()).map(|()| attachment.identity());
+        launch_checked_runtime(identity, runtime, self.work.execution, &self.updated_at)
     }
 
     // formal: no decision — Borrow the seven original credential fields for replay checks.
@@ -227,9 +254,4 @@ impl<Request: ProviderRequest> Sandbox<Request> {
             sign_in: self.credential.sign_in,
         }
     }
-}
-
-// formal: no decision — Construct the fixed launch-recovery validation error.
-const fn invalid_launch_recovery() -> SandboxModelError {
-    SandboxModelError::invalid_value("sandbox.launch_recovery")
 }

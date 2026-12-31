@@ -1,0 +1,7 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -44,3 +44,3 @@
+     if active && lease is Some && sandbox_operation_owns_work(status, lease_facts(lease->Some_0).1, true)
+-        && lease_facts(lease->Some_0).7 is Executing {
++        && lease_facts(lease->Some_0).7 is FencingRollback {
+         result == lease

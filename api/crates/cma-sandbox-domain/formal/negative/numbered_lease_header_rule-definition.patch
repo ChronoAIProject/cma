@@ -1,0 +1,7 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -74,3 +74,3 @@
+         &&& 1 <= (if fields.3 is Some { fields.3->Some_0 } else { fields.2 }) <= fields.2
+-        &&& fields.5 > 0 && fields.6 > 0
++        &&& fields.5 > 10 && fields.6 > 0
+     }

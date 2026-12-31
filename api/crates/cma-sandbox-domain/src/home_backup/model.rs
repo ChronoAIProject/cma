@@ -2,17 +2,6 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
-mod proof_annotations {
-    #[allow(unused_macros)]
-    macro_rules! proof_decl {
-        ($($tokens:tt)*) => {};
-    }
-    pub(super) use proof_decl;
-}
-
-#[allow(unused_imports)]
-use proof_annotations::*;
-
 #[cfg(verus_keep_ghost)]
 include!("model_spec.rs");
 
@@ -490,7 +479,8 @@ pub fn validate_backup_custody_keys(keys: &[String]) -> Result<(), HomeBackupErr
     ))]
     while index < keys.len() {
         let key = keys[index].as_str().to_owned();
-        proof_decl! {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! {
             let ghost before = seen;
             let ghost inserted = key;
         }
@@ -643,7 +633,7 @@ pub fn timestamp(value: &str) -> Result<u64, HomeBackupError> {
     let decoded = cma_types::seconds_from_rfc3339(value);
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof! {
-        backup_timestamp_decodes(value@, decoded);
+        assert(deletion_timestamp(value@) == decoded);
     }
     decoded.ok_or(HomeBackupError::Invalid("noncanonical timestamp"))
 }

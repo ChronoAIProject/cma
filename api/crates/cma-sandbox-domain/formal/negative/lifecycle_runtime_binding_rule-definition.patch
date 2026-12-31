@@ -1,0 +1,7 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -95,3 +95,3 @@
+         &&& forall |i: int| 0 <= i < version.len() ==> !numbered_control(#[trigger] version[i])
+-        &&& binding.bound_at@ == at@
++        &&& binding.bound_at@ != at@
+         &&& !cma_types::clock::utc_text_result(at, None)
