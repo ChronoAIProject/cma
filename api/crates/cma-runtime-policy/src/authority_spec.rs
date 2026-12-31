@@ -79,7 +79,7 @@ pub open spec fn installed_freshness_rule(stale: bool, age: u128, result: Freshn
 pub open spec fn has_retired_key(keys: Seq<RuntimeSwitchKey>) -> bool
     decreases keys.len(),
 {
-    if keys.is_empty() {
+    if keys.len() == 0 {
         false
     } else {
         keys.last() is RetiredContextRetry || has_retired_key(keys.drop_last())
@@ -89,7 +89,7 @@ pub open spec fn has_retired_key(keys: Seq<RuntimeSwitchKey>) -> bool
 pub open spec fn live_policy_keys(keys: Seq<RuntimeSwitchKey>) -> Seq<RuntimeSwitchKey>
     decreases keys.len(),
 {
-    if keys.is_empty() {
+    if keys.len() == 0 {
         Seq::empty()
     } else if keys.last() is RetiredContextRetry {
         live_policy_keys(keys.drop_last())
@@ -101,7 +101,7 @@ pub open spec fn live_policy_keys(keys: Seq<RuntimeSwitchKey>) -> Seq<RuntimeSwi
 pub open spec fn scoped_catalog(scope: Scope, keys: Seq<RuntimeSwitchKey>) -> Seq<RuntimeSwitchKey>
     decreases keys.len(),
 {
-    if keys.is_empty() {
+    if keys.len() == 0 {
         Seq::empty()
     } else if scope is AgentManager || crate::registry::key_owner(keys.last()) is EventGateway {
         scoped_catalog(scope, keys.drop_last()).push(keys.last())
