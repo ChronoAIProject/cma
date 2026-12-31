@@ -18,6 +18,10 @@ use std::fs::File;
 use std::sync::Arc;
 
 use cma_runtime::ledger_descriptor::PAGES;
+use cma_runtime::ledger_publication::publication_descriptor_matches;
+use cma_runtime::ledger_selection::{
+    guard_inode_set_matches, guard_opening, guard_path_metadata, guard_writer_matches, GuardOpening,
+};
 
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
@@ -51,13 +55,14 @@ pub(crate) struct Guard {
 }
 
 impl Guard {
+    // formal: core — Bind the held writer handle to the original lock slot after observing the guarded paths. | ledger_selection::guard_writer_matches
     fn new(descriptor: Descriptor, config: RuntimeConfig, writer: Arc<File>) -> Result<Self> {
         let inodes = inodes(&config)?;
         use std::os::unix::fs::MetadataExt;
         let metadata = writer
             .metadata()
             .map_err(|error| hold_io("guard.writer_metadata", "inspect_writer_metadata", error))?;
-        if inodes[2] != (metadata.dev(), metadata.ino()) {
+        if !guard_writer_matches(inodes, (metadata.dev(), metadata.ino())) {
             return Err(hold_at("guard.writer_inode"));
         }
         Ok(Self {
@@ -67,9 +72,13 @@ impl Guard {
             inodes,
         })
     }
+    // formal: core — Require the three original inodes before reloading and comparing the exact descriptor. | ledger_selection::guard_inode_set_matches
     pub(crate) fn verify(&self) -> Result<()> {
-        if inodes(&self.config)? != self.inodes
-            || Descriptor::load(&self.config)? != self.descriptor
+        if !guard_inode_set_matches(inodes(&self.config)?, self.inodes)
+            || !publication_descriptor_matches(
+                &publication::descriptor_fields(&Descriptor::load(&self.config)?),
+                &publication::descriptor_fields(&self.descriptor),
+            )
         {
             return Err(hold_at("guard.identity"));
         }
@@ -79,19 +88,21 @@ impl Guard {
         crate::persistent_home::verify(&self.config)?;
         Ok(())
     }
+    // formal: core — Pass the decoded store and observed generations to the guard, then verify or publish its chosen barrier. | ledger_selection::guard_opening
     pub(crate) fn opening(&self, store: &[u8], previous: u64) -> Result<()> {
-        if uuid::Uuid::from_slice(store)
-            .map(|id| id.to_string())
-            .ok()
-            .as_deref()
-            != Some(&self.descriptor.store)
-            || previous < self.descriptor.born
-            || previous > self.config.generation
-        {
+        let rendered = uuid::Uuid::from_slice(store).map(|id| id.to_string()).ok();
+        let action = guard_opening(
+            rendered.as_deref().map(str::as_bytes),
+            self.descriptor.store.as_bytes(),
+            previous,
+            self.descriptor.born,
+            self.config.generation,
+        );
+        if matches!(action, GuardOpening::Hold) {
             return Err(hold_at("guard.store_or_generation"));
         }
         self.descriptor.verify(self.descriptor.base_markers())?;
-        if previous < self.config.generation {
+        if matches!(action, GuardOpening::PublishSuccessor) {
             let root = self
                 .config
                 .state_root
@@ -394,6 +405,7 @@ fn hold_io(
     hold()
 }
 
+// formal: core — Check the observed file kind and link count at each original slot, then return the observed inode pair. | ledger_selection::guard_path_metadata
 fn inodes(config: &RuntimeConfig) -> Result<[(u64, u64); 3]> {
     use std::os::unix::fs::MetadataExt;
     let paths = [
@@ -411,9 +423,12 @@ fn inodes(config: &RuntimeConfig) -> Result<[(u64, u64); 3]> {
                 error,
             )
         })?;
-        if (index == 0 && !metadata.is_dir())
-            || (index != 0 && (!metadata.is_file() || metadata.nlink() != 1))
-        {
+        if !guard_path_metadata(
+            index,
+            metadata.is_dir(),
+            metadata.is_file(),
+            metadata.nlink(),
+        ) {
             return Err(hold_at("guard.path_type_or_links"));
         }
         result[index] = (metadata.dev(), metadata.ino());

@@ -1,0 +1,7 @@
+--- a/src/ledger_selection_spec.rs
++++ b/src/ledger_selection_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn guard_inode_set_rule(observed: [(u64, u64); 3], original: [(u64, u64); 3]) -> bool {
+-    forall |i: int| 0 <= i < 3 ==> #[trigger] observed@[i] == original@[i]
++    forall |i: int| 0 <= i < 2 ==> #[trigger] observed@[i] == original@[i]
+ }

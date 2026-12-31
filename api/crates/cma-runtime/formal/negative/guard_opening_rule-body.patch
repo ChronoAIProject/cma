@@ -1,0 +1,7 @@
+--- a/src/ledger_selection.rs
++++ b/src/ledger_selection.rs
+@@ -61,3 +61,3 @@
+     };
+-    if !exact_bytes(store, original) || previous < born || previous > configured {
++    if !exact_bytes(store, original) || previous <= born || previous > configured {
+         GuardOpening::Hold

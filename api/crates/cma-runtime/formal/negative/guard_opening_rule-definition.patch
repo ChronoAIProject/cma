@@ -1,0 +1,7 @@
+--- a/src/ledger_selection_spec.rs
++++ b/src/ledger_selection_spec.rs
+@@ -16,3 +16,3 @@
+ ) -> bool {
+-    let recognized = store.is_some() && same_bytes(store.unwrap()@, original@) && born <= previous <= configured;
++    let recognized = store.is_some() && same_bytes(store.unwrap()@, original@) && born < previous <= configured;
+     &&& (action is Hold <==> !recognized)

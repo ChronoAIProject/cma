@@ -1902,3 +1902,6 @@ mod ledger_descriptor;
 
 #[path = "boundary/ledger_publication.rs"]
 mod ledger_publication;
+
+#[path = "boundary/ledger_selection.rs"]
+mod ledger_selection;

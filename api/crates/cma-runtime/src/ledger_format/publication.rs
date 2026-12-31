@@ -192,7 +192,7 @@ fn only_entries(path: &Path, allowed: &[&str]) -> Result<()> {
 }
 
 // formal: no decision — Observe descriptor fields and normalized native path components in their original types.
-fn descriptor_fields(descriptor: &Descriptor) -> PublicationDescriptor<'_> {
+pub(super) fn descriptor_fields(descriptor: &Descriptor) -> PublicationDescriptor<'_> {
     PublicationDescriptor {
         version: descriptor.version,
         store: descriptor.store.as_bytes(),

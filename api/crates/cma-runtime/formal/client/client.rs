@@ -21,6 +21,7 @@ mod serving_recovery_client;
 mod ledger_admission_client;
 mod ledger_descriptor_client;
 mod ledger_publication_client;
+mod ledger_selection_client;
 
 mod upstream_policy_client;
 

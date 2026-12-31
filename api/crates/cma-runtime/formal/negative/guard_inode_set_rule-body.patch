@@ -1,0 +1,7 @@
+--- a/src/ledger_selection.rs
++++ b/src/ledger_selection.rs
+@@ -29,3 +29,3 @@
+     ))]
+-    while index < observed.len() {
++    while index < observed.len() - 1 {
+         let (device, inode) = observed[index];

@@ -53,6 +53,15 @@ draft = false
 check = "exports"
 text = "Qualify retained ledger publication layouts and manifest replay."
 items = [
+    "ledger_selection",
+    "ledger_selection::GuardOpening",
+    "ledger_selection::GuardOpening::Hold",
+    "ledger_selection::GuardOpening::VerifyExisting",
+    "ledger_selection::GuardOpening::PublishSuccessor",
+    "ledger_selection::guard_writer_matches",
+    "ledger_selection::guard_inode_set_matches",
+    "ledger_selection::guard_opening",
+    "ledger_selection::guard_path_metadata",
     "ledger_publication",
     "ledger_publication::PublicationStep",
     "ledger_publication::PublicationStep::Hold",

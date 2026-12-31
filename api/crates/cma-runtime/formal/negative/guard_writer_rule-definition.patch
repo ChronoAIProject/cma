@@ -1,0 +1,7 @@
+--- a/src/ledger_selection_spec.rs
++++ b/src/ledger_selection_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn guard_writer_rule(observed: [(u64, u64); 3], held: (u64, u64)) -> bool {
+-    observed@[2] == held
++    observed@[0] == held
+ }

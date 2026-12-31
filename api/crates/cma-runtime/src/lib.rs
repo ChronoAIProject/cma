@@ -12,6 +12,7 @@ pub mod checkpoint_selection;
 pub mod ledger_admission;
 pub mod ledger_descriptor;
 pub mod ledger_publication;
+pub mod ledger_selection;
 pub mod mutation_subject;
 pub mod workspace_name;
 pub mod serving_recovery;

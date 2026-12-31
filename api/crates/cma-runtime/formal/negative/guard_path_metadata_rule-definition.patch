@@ -1,0 +1,7 @@
+--- a/src/ledger_selection_spec.rs
++++ b/src/ledger_selection_spec.rs
+@@ -26,3 +26,3 @@
+ ) -> bool {
+-    (slot == 0 && is_directory) || (slot != 0 && is_file && links == 1)
++    (slot == 0 && is_directory) || (slot != 0 && is_file && links <= 1)
+ }
