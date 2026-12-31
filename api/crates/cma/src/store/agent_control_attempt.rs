@@ -10,7 +10,6 @@ use super::transaction_terminal::{
 };
 use super::MongoSandboxStore;
 use cma_core_store::agent_control_attempt::{
-    self as control,
     rules::{
         aborted_attempt, attempt_error, attempt_label, attempt_next, attempt_repeats,
         attempt_settled, authority_accepted, body_step, committed_attempt, failed_start,
@@ -19,7 +18,7 @@ use cma_core_store::agent_control_attempt::{
     },
     Attempt,
 };
-pub(super) use cma_core_store::agent_control_attempt::{Body, Completion, Stage};
+pub(super) use cma_core_store::agent_control_attempt::{Body, BodyError, Completion, Stage};
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{execution_authority, Authority, STORE_DEADLINE_MS};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
@@ -29,47 +28,16 @@ use mongodb::{error::Error, ClientSession};
 use std::time::Duration;
 use tokio::time::{sleep, timeout, timeout_at, Instant};
 
-/// The error of a transaction body, with the conversions that its callers need.
-pub(super) struct BodyError(control::BodyError);
-
-impl From<SandboxStoreError> for BodyError {
-    fn from(error: SandboxStoreError) -> Self {
-        Self(control::BodyError::Domain(error))
-    }
-}
-
-impl From<Error> for BodyError {
-    fn from(error: Error) -> Self {
-        Self(control::BodyError::Driver(error))
-    }
-}
-
 impl From<FenceError> for BodyError {
     fn from(error: FenceError) -> Self {
         match error {
             FenceError::Domain(error) => error.into(),
-            FenceError::Driver(error) => Self(control::BodyError::Fence(error)),
+            FenceError::Driver(error) => Self::Fence(error),
         }
     }
 }
 
-impl From<cma_core_store::guarded::GuardedWriteError> for BodyError {
-    fn from(error: cma_core_store::guarded::GuardedWriteError) -> Self {
-        use cma_core_store::guarded::GuardedWriteError;
-        match error {
-            GuardedWriteError::Mongo(error) => error.into(),
-            GuardedWriteError::Invalid(detail) => SandboxStoreError::Corrupt(detail).into(),
-        }
-    }
-}
-
-impl BodyError {
-    pub(super) fn into_store(self) -> SandboxStoreError {
-        stored(self.0)
-    }
-}
-
-fn stored(error: control::BodyError) -> SandboxStoreError {
+pub(super) fn stored(error: BodyError) -> SandboxStoreError {
     reported_error(error, unavailable, |error| {
         FenceError::Driver(error).into_store()
     })
@@ -197,18 +165,13 @@ async fn run_attempt<C, T, W>(
         Ok(Ok(scope)) => scope,
         Ok(Err(failure)) => {
             return failed_start(
-                BodyError::from(failure.error).0,
+                BodyError::from(failure.error),
                 failure.confirmed_fence_abort,
             )
         }
-        Err(_) => {
-            return abort_error(session, BodyError::from(SandboxStoreError::Conflict).0).await
-        }
+        Err(_) => return abort_error(session, BodyError::from(SandboxStoreError::Conflict)).await,
     };
-    let outcome = timeout_at(until, body(context, scope))
-        .await
-        .ok()
-        .map(|result| result.map_err(|error| error.0));
+    let outcome = timeout_at(until, body(context, scope)).await.ok();
     let write = match body_step(outcome, live(until, authority), SandboxStoreError::Conflict) {
         BodyStep::Commit(write) => write,
         BodyStep::Leave(result) => {
@@ -233,10 +196,7 @@ async fn run_attempt<C, T, W>(
     )
 }
 
-async fn abort_error<T, W>(
-    session: &mut ClientSession,
-    error: control::BodyError,
-) -> Attempt<T, W> {
+async fn abort_error<T, W>(session: &mut ClientSession, error: BodyError) -> Attempt<T, W> {
     let limit = Duration::from_millis(STORE_DEADLINE_MS);
     // A write conflict runs again, so its abort needs the acknowledgement of the server.
     let confirmed = if attempt_repeats(&error, is_transaction_write_conflict) {

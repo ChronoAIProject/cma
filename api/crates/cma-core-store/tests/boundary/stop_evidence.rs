@@ -25,7 +25,7 @@ const COMPLETED: &str = "2026-09-05T00:00:45Z";
 /// A stored receipt as the runtime owner keeps it: a Stop with its reply, or another control.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
-enum Receipt {
+pub(super) enum Receipt {
     Stop {
         provenance: MutationProvenance,
         response: StopAgentResponse,
@@ -33,7 +33,7 @@ enum Receipt {
     Restart {},
 }
 
-fn parts(receipt: &Receipt) -> Option<(&MutationProvenance, &StopAgentResponse)> {
+pub(super) fn parts(receipt: &Receipt) -> Option<(&MutationProvenance, &StopAgentResponse)> {
     match receipt {
         Receipt::Stop {
             provenance,
@@ -43,7 +43,7 @@ fn parts(receipt: &Receipt) -> Option<(&MutationProvenance, &StopAgentResponse)>
     }
 }
 
-fn reply(agent: &Agent, origin: u64, authority: u64, effect: &str) -> Receipt {
+pub(super) fn reply(agent: &Agent, origin: u64, authority: u64, effect: &str) -> Receipt {
     Receipt::Stop {
         provenance: MutationProvenance {
             originating_fence: origin,

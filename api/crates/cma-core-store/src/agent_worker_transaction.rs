@@ -3,6 +3,7 @@
 pub mod adoption_witness;
 pub mod aggregate_writes;
 pub mod contention;
+pub mod owner_stop;
 pub mod pending_adoption;
 pub mod publication_history;
 pub mod publication_log;

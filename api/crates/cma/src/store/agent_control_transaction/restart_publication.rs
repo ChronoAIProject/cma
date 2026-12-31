@@ -15,7 +15,9 @@ use crate::store::{
 };
 pub(in crate::store) use cma_core_store::agent_restart_receipt::RecordedRestart;
 pub(in crate::store) use cma_core_store::control_publication_error::PublicationError;
-use cma_core_store::agent_control_transaction::publication;
+use cma_core_store::{
+    agent_control_attempt::lineage_failure, agent_control_transaction::publication,
+};
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent};
 use mongodb::{
@@ -24,7 +26,7 @@ use mongodb::{
     ClientSession,
 };
 
-fn settle_stop_budget<'a>(
+pub(in crate::store) fn settle_stop_budget<'a>(
     store: &'a MongoSandboxStore,
     current: &'a Agent,
     at: &'a str,
@@ -127,7 +129,7 @@ impl MongoSandboxStore {
                             .await?;
                         let current = load_control_snapshot(store, &AgentControlTarget::from(agent), tx, false)
                             .await
-                            .map_err(rollback_lineage_error)?;
+                            .map_err(lineage_failure)?;
                         if !super::same_agent_with_renewed_lease(&current.agent, agent, lease) {
                             return Ok(Body::Unchanged(TransitionOutcome::Superseded));
                         }
@@ -175,7 +177,7 @@ impl MongoSandboxStore {
                         }
                         fence_control_lineage(store, &current, &lease.op_id, tx)
                             .await
-                            .map_err(rollback_lineage_error)?;
+                            .map_err(lineage_failure)?;
 
                         let mut stopped = agent.clone();
                         stopped.status = AgentStatus::Stopped;
@@ -282,13 +284,5 @@ impl MongoSandboxStore {
                 }
             }
         }
-    }
-}
-
-fn rollback_lineage_error(error: super::LineageError) -> BodyError {
-    match error {
-        super::LineageError::Driver(error) => error.into(),
-        super::LineageError::Domain(_) => SandboxStoreError::Conflict.into(),
-        super::LineageError::ReceiptCorrupt(detail) => SandboxStoreError::Corrupt(detail).into(),
     }
 }

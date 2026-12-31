@@ -207,3 +207,82 @@ fn every_end_has_its_label_and_its_next_step() {
     assert_eq!(last_error(Some(failure()), "late"), failure());
     assert_eq!(last_error::<_, i32>(None, "late"), Failure::Domain("late"));
 }
+
+#[test]
+fn each_step_error_keeps_its_category() {
+    use cma_core_store::{
+        agent_control_attempt::{lineage_failure, BodyError},
+        agent_control_lineage::snapshot::LineageError,
+        agent_log_segments::TransactionLogError,
+        guarded::GuardedWriteError,
+        sandbox_storage::event_append::EventAppendError,
+    };
+    use layer2_core::sandbox::store::{AgentControlStoreError, SandboxStoreError};
+    let driver = || mongodb::error::Error::custom("driver payload");
+    let corrupt = |detail: &str| SandboxStoreError::Corrupt(detail.into());
+    let table: [(&str, BodyError, Option<&str>); 11] = [
+        ("domain", corrupt("payload").into(), Some("payload")),
+        ("driver", driver().into(), None),
+        (
+            "refused guard",
+            GuardedWriteError::Invalid("guard".into()).into(),
+            Some("guard"),
+        ),
+        (
+            "guard driver",
+            GuardedWriteError::Mongo(driver()).into(),
+            None,
+        ),
+        (
+            "log",
+            TransactionLogError::Domain(corrupt("log")).into(),
+            Some("log"),
+        ),
+        (
+            "log driver",
+            TransactionLogError::Driver(driver()).into(),
+            None,
+        ),
+        (
+            "event",
+            EventAppendError::Domain(corrupt("event")).into(),
+            Some("event"),
+        ),
+        (
+            "event driver",
+            EventAppendError::Driver(driver()).into(),
+            None,
+        ),
+        (
+            "receipt",
+            lineage_failure(LineageError::ReceiptCorrupt("receipt".into())),
+            Some("receipt"),
+        ),
+        (
+            "lineage driver",
+            lineage_failure(LineageError::Driver(driver())),
+            None,
+        ),
+        (
+            "parents",
+            lineage_failure(LineageError::Domain(AgentControlStoreError::Corrupt(
+                "parents".into(),
+            ))),
+            Some("conflict"),
+        ),
+    ];
+    for (name, error, detail) in table {
+        match error {
+            BodyError::Domain(SandboxStoreError::Corrupt(kept)) => {
+                assert_eq!(Some(kept.as_str()), detail, "{name}");
+            }
+            BodyError::Domain(SandboxStoreError::Conflict) => assert_eq!(name, "parents"),
+            BodyError::Driver(error) => {
+                assert_eq!(detail, None, "{name}");
+                let kept = error.get_custom::<&str>().copied();
+                assert_eq!(kept, Some("driver payload"), "{name}");
+            }
+            BodyError::Domain(_) | BodyError::Fence(_) => panic!("{name}: another category"),
+        }
+    }
+}

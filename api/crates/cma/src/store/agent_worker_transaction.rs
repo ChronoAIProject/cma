@@ -15,7 +15,7 @@ use super::sandbox_mongo::{
     commit_transaction, is_transient, record_bson, signed, wait_for_reconciliation, CommitOutcome,
     MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
-use super::worktrees::{read_worktree, worktree_replacement_fields};
+use super::worktrees::read_worktree;
 
 mod contention;
 mod errors;

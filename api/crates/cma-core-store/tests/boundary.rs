@@ -1574,6 +1574,8 @@ mod pending_adoption;
 mod pending_interrupt_pickup;
 #[path = "boundary/publication_contention.rs"]
 mod publication_contention;
+#[path = "boundary/owner_stop.rs"]
+mod owner_stop;
 #[path = "boundary/publication_history.rs"]
 mod publication_history;
 #[path = "boundary/publication_log.rs"]
