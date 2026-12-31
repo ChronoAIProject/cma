@@ -1,0 +1,7 @@
+--- a/src/attachment_upload_rules.rs
++++ b/src/attachment_upload_rules.rs
+@@ -37,3 +37,3 @@
+     match declared {
+-        Some(declared) => declared == received,
++        Some(_) => true,
+         None => true,

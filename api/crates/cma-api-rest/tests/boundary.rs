@@ -2497,3 +2497,41 @@ fn legacy_agent_outer_completion_uses_the_original_claim_and_outcome() {
     assert_eq!(key, "original digest");
     assert!(agent_outer_completion::<_, _, &str, _>(&claim, &outcome, Err("bad key")).is_none());
 }
+
+#[test]
+fn agent_attachment_chunks_preserve_limit_precedence() {
+    use cma_api_rest::attachment_upload_rules::{attachment_chunk, AttachmentChunk};
+
+    assert!(matches!(
+        attachment_chunk(8, Some(3), 2, 7),
+        AttachmentChunk::TooLarge
+    ));
+    assert!(matches!(
+        attachment_chunk(8, Some(3), 2, 2),
+        AttachmentChunk::WrongLength
+    ));
+    assert!(matches!(
+        attachment_chunk(8, Some(8), 2, 6),
+        AttachmentChunk::Accept
+    ));
+    assert!(matches!(
+        attachment_chunk(8, Some(3), usize::MAX, 0),
+        AttachmentChunk::Accept
+    ));
+    assert!(matches!(
+        attachment_chunk(usize::MAX, None, usize::MAX, 1),
+        AttachmentChunk::TooLarge
+    ));
+}
+
+#[test]
+fn agent_attachment_body_requires_the_exact_declared_length() {
+    use cma_api_rest::attachment_upload_rules::attachment_body_complete;
+
+    assert!(!attachment_body_complete(Some(4), 3));
+    assert!(!attachment_body_complete(Some(4), 5));
+    assert!(attachment_body_complete(Some(4), 4));
+    assert!(attachment_body_complete(None, 23));
+    assert!(attachment_body_complete(Some(0), 0));
+    assert!(!attachment_body_complete(Some(0), 1));
+}

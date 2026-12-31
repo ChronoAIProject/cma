@@ -6,6 +6,7 @@ use cma_api_rest::{
 use vstd::prelude::*;
 
 mod agent_admission_client;
+mod attachment_upload_client;
 mod guild_permission_client;
 mod idempotency_guard_client;
 mod trigger_publish_client;

@@ -5,6 +5,8 @@
 mod activity_request;
 #[doc(hidden)]
 pub mod agent_admission_rules;
+#[doc(hidden)]
+pub mod attachment_upload_rules;
 pub mod cached_document;
 #[doc(hidden)]
 pub mod creation_key;

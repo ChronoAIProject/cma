@@ -1,0 +1,7 @@
+--- a/src/attachment_upload_rules_spec.rs
++++ b/src/attachment_upload_rules_spec.rs
+@@ -8,3 +8,3 @@
+     let positive = incoming != 0;
+-    let hard_refusal = positive && total > limit;
++    let hard_refusal = positive && total > limit && result is TooLarge;
+     let declared_refusal = positive && declared.is_some() && total > declared.unwrap();

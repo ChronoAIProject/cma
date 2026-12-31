@@ -1,7 +1,10 @@
 //! Bounded owner-authorized binary uploads; file bytes never enter the activity log.
 use super::idempotency::IdempotencyKey;
 use super::transfer_budget::TransferBudget;
-use crate::{AuthenticatedCaller, AuthenticatedResourceCaller, DelegatedCredential};
+use crate::{
+    attachment_upload_rules::{attachment_body_complete, attachment_chunk, AttachmentChunk},
+    AuthenticatedCaller, AuthenticatedResourceCaller, DelegatedCredential,
+};
 use axum::{
     body::{Body, HttpBody},
     extract::{Path, Query, State},
@@ -190,20 +193,24 @@ fn single_header(
         })
         .transpose()
 }
+// formal: core — Apply the chunk limit and exact final byte count before returning the complete attachment body. | attachment_upload_rules::attachment_chunk
 async fn read_body(body: Body, expected: Option<usize>) -> Result<Vec<u8>, AttachmentProblem> {
     let mut stream = body.into_data_stream();
     let mut bytes = Vec::with_capacity(expected.unwrap_or(0).min(MAX_ATTACHMENT_BYTES));
     while let Some(chunk) = stream.next().await {
         let chunk = chunk.map_err(|_| AttachmentProblem(AttachmentError::Invalid))?;
-        if chunk.len() > MAX_ATTACHMENT_BYTES.saturating_sub(bytes.len()) {
-            return Err(AttachmentProblem(AttachmentError::TooLarge));
-        }
-        if expected.is_some_and(|len| chunk.len() > len.saturating_sub(bytes.len())) {
-            return Err(AttachmentProblem(AttachmentError::Invalid));
+        match attachment_chunk(MAX_ATTACHMENT_BYTES, expected, bytes.len(), chunk.len()) {
+            AttachmentChunk::Accept => {}
+            AttachmentChunk::TooLarge => {
+                return Err(AttachmentProblem(AttachmentError::TooLarge));
+            }
+            AttachmentChunk::WrongLength => {
+                return Err(AttachmentProblem(AttachmentError::Invalid));
+            }
         }
         bytes.extend_from_slice(&chunk);
     }
-    if expected.is_some_and(|n| n != bytes.len()) {
+    if !attachment_body_complete(expected, bytes.len()) {
         return Err(AttachmentProblem(AttachmentError::Invalid));
     }
     Ok(bytes)
