@@ -1,0 +1,6 @@
+--- a/src/agent_profile_rules_spec.rs
++++ b/src/agent_profile_rules_spec.rs
+@@ -60,2 +60,2 @@
+     &&& (result.is_some() && description.is_some() ==> result.unwrap().2 == description.unwrap())
+-    &&& (result.is_some() && description.is_none() ==> result.unwrap().2 == old_description)
++    &&& (result.is_some() && description.is_none() ==> submitted_version < u64::MAX)

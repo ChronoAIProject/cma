@@ -1114,3 +1114,5 @@ mod admin_permission_client;
 mod audit_filter_client;
 
 mod agent_file_client;
+
+mod agent_profile_client;

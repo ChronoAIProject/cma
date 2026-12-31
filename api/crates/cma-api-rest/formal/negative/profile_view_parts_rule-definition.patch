@@ -1,0 +1,6 @@
+--- a/src/agent_profile_rules_spec.rs
++++ b/src/agent_profile_rules_spec.rs
+@@ -48,2 +48,2 @@
+     &&& (revision is Err ==> result == Err(revision->Err_0))
+-    &&& (revision is Ok ==> result == Ok((profile, revision->Ok_0)))
++    &&& (revision is Ok ==> result is Ok)

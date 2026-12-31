@@ -1,0 +1,6 @@
+--- a/src/agent_profile_rules.rs
++++ b/src/agent_profile_rules.rs
+@@ -140,2 +140,2 @@
+     };
+-    Some((revision, name, description))
++    Some((revision, description, name))

@@ -3828,3 +3828,6 @@ fn audit_filter_keeps_exact_identity_and_scope() {
 
 #[path = "support/agent_file.rs"]
 mod agent_file;
+
+#[path = "support/agent_profile.rs"]
+mod agent_profile;

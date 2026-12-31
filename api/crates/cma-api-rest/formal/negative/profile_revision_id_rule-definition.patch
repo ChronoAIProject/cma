@@ -1,0 +1,5 @@
+--- a/src/agent_profile_rules_spec.rs
++++ b/src/agent_profile_rules_spec.rs
+@@ -21,1 +21,1 @@
+-    result <==> id == reserved || generated_profile_id(id, prefix)
++    result ==> id == reserved || generated_profile_id(id, prefix)

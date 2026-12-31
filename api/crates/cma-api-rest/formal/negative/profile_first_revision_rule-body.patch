@@ -1,0 +1,7 @@
+--- a/src/agent_profile_rules.rs
++++ b/src/agent_profile_rules.rs
+@@ -104,3 +104,3 @@
+     } else {
+-        Some(items.remove(0))
++        None
+     }

@@ -13,6 +13,8 @@ pub mod admin_permission_rules;
 pub mod audit_filter_rules;
 #[doc(hidden)]
 pub mod agent_file_rules;
+#[doc(hidden)]
+pub mod agent_profile_rules;
 pub mod cached_document;
 #[doc(hidden)]
 pub mod creation_key;

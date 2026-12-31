@@ -1,0 +1,5 @@
+--- a/src/agent_profile_rules.rs
++++ b/src/agent_profile_rules.rs
+@@ -79,1 +79,1 @@
+-    !internal && crate::revision_reader_allowed(owner, caller, uses_sandboxes, public, retired)
++    internal && crate::revision_reader_allowed(owner, caller, uses_sandboxes, public, retired)
