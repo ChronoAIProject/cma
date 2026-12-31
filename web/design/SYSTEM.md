@@ -74,7 +74,7 @@ Preserve drafts when the shared dialog contract calls for retention. A closed re
 
 Use the current domain hooks and shared read runtime until their replacements land. Keep bare network calls, client construction, and polling out of pages. Preserve authority checks, cancellation lifetimes, and the existing transport exceptions during migration. The API client owns transport parsing.
 
-Keep TanStack Query imports within the data layer and its existing provider and test exceptions. Keep shared client state and browser storage access in `web/src/state/`, with Zustand in that layer. Component-local state stays with its component. Keep shareable view state in the route. M5 defines shareable values through the `search` and `hash` fields of `routing/table.ts`.
+Keep TanStack Query imports within the data layer and its existing provider and test exceptions. Keep shared client state and browser storage access in `web/src/state/`, with Zustand in that layer. Component-local state stays with its component. Keep shareable view state in the route. A route declares its shareable search values in `routing/routes.ts`.
 
 ## Retire tests that enforce a superseded design
 
