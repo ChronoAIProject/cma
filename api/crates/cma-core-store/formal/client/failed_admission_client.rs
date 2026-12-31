@@ -18,10 +18,10 @@ verus! {
         let retire = applied_admission_receipt(sandbox, SandboxStatus::Retiring, at);
         let rotate = applied_admission_receipt("sbx_fixture", SandboxStatus::Rotating, "now");
         let ghost exact =
-            (pause matches Some(row) && row.sandbox@ == sandbox@ && row.at@ == at@
+            (&pause matches Some(row) && row.sandbox@ == sandbox@ && row.at@ == at@
                 && row.command@ == "pause"@ && row.limit == 2)
-            && (revive matches Some(row) && row.command@ == "revive"@)
-            && (retire matches Some(row) && row.command@ == "retire"@)
+            && (&revive matches Some(row) && row.command@ == "revive"@)
+            && (&retire matches Some(row) && row.command@ == "retire"@)
             && (rotate is None);
         assert(exact); // checks applied_admission_receipt_rule with failed_admission_client::linked_applied_admission_receipt in failed_admission::applied_receipt_is_bound_to_its_sandbox_command_and_time
     }
