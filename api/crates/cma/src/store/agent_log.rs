@@ -23,9 +23,48 @@ use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::{AgentLogStore, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind};
 use mongodb::bson::{doc, Document};
+#[cfg(test)]
 use mongodb::options::ReadConcern;
 mod indexes;
-pub(super) mod keyed;
+pub(super) mod keyed {
+    //! Bind the shared keyed append to the writer lock and the suggestions of the application.
+    use super::MongoSandboxStore;
+    use cma_core_store::agent_log_segments::keyed as shared;
+    use layer2_core::{
+        ids::AgentId,
+        sandbox::{
+            store::{AgentLogPublicationIdentity, SandboxStoreError},
+            AgentLogEntry, AgentLogKind,
+        },
+    };
+
+    pub(in crate::store) use shared::prepare;
+    #[cfg(test)]
+    pub(in crate::store) use shared::{after_unknown, Attempt};
+
+    // formal: no decision — Supply the application's writer lock and its suggestions.
+    pub(super) async fn append(
+        store: &MongoSandboxStore,
+        id: &AgentId,
+        identity: &AgentLogPublicationIdentity,
+        kind: AgentLogKind,
+    ) -> Result<AgentLogEntry, SandboxStoreError> {
+        let writer = store.agent_writes.lock(id);
+        shared::append(
+            store,
+            writer,
+            id,
+            identity,
+            &kind,
+            |store, agent, logs, session| {
+                Box::pin(crate::store::suggestions::enqueue(
+                    store, agent, logs, session,
+                ))
+            },
+        )
+        .await
+    }
+}
 #[cfg(test)]
 mod receipt_tests;
 #[cfg(test)]

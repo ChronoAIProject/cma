@@ -1231,6 +1231,8 @@ mod recovery_agent_fence;
 #[path = "boundary/receiver_incarnation_readback.rs"]
 mod receiver_incarnation_readback;
 
+#[path = "boundary/agent_log_appended_event.rs"]
+mod agent_log_appended_event;
 #[path = "boundary/agent_log_audit_command.rs"]
 mod agent_log_audit_command;
 #[path = "boundary/agent_log_audit_unit.rs"]
@@ -1243,6 +1245,8 @@ mod agent_log_command_evidence;
 mod agent_log_gate_command;
 #[path = "boundary/agent_log_keyed_append.rs"]
 mod agent_log_keyed_append;
+#[path = "boundary/agent_log_keyed_publication.rs"]
+mod agent_log_keyed_publication;
 #[path = "boundary/agent_log_legacy_append.rs"]
 mod agent_log_legacy_append;
 #[path = "boundary/agent_log_legacy_audit.rs"]

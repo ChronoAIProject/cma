@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/appended_event/rules.rs
++++ b/src/agent_log_storage/appended_event/rules.rs
+@@ -22,3 +22,3 @@
+         event,
+-        AppendedEvent::AgentMessage | AppendedEvent::AgentMessageDelta
++        AppendedEvent::AgentMessage
+     )

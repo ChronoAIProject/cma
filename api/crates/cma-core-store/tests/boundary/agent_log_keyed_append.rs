@@ -1,6 +1,7 @@
 use super::{
-    agent_log_events::assert_names, agent_log_legacy_proof::agent_at,
-    agent_log_refusals::assert_refusals, agent_log_segment_readback::published,
+    agent_log_events::assert_names, agent_log_keyed_publication::admission_of,
+    agent_log_legacy_proof::agent_at, agent_log_refusals::assert_refusals,
+    agent_log_segment_readback::published,
 };
 use cma_core_store::{
     agent_log_segments::{
@@ -100,6 +101,17 @@ fn an_attempt_takes_the_next_fence() {
     ] {
         assert_eq!(next(Some(refused.clone())), None, "{refused:?}");
     }
+}
+
+#[tokio::test]
+async fn a_source_names_the_admission_that_it_needs() {
+    use AdmissionKind::{Activation, Rollover};
+    assert_eq!(admission_kind(None), Some(Activation));
+    assert_eq!(admission_kind(Some(true)), Some(Rollover));
+    assert_eq!(admission_kind(Some(false)), None);
+    // The log of one row is activated once. After that it has room for the next one.
+    assert_eq!(admission_of(false).await, (Some(Activation), 2));
+    assert_eq!(admission_of(true).await, (None, 2));
 }
 
 #[test]

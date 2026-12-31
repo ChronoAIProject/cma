@@ -17,6 +17,7 @@ use crate::{
 
 pub mod activation_telemetry;
 pub mod append_readback;
+pub mod appended_event;
 pub mod complete_scan;
 pub mod inactivity;
 pub mod legacy_append;
