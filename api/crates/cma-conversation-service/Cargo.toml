@@ -556,6 +556,7 @@ items = [
     "operation_outcome::rules::Outcome::Unwritten",
     "operation_outcome::rules::Outcome::ApplyReply",
     "operation_outcome::rules::durable_outcome",
+    "operation_outcome::rules::settled_receipt_fields",
     "operation_outcome::rules::AgentOperationDelivery",
     "operation_prewrite",
     "operation_prewrite::rules",

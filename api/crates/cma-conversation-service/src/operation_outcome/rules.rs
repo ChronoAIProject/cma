@@ -325,3 +325,15 @@ pub fn durable_outcome<'a>(sequence: u64, stored: Option<StoredOutcome<'a>>, rep
         _ => Outcome::ApplyReply,
     }
 }
+
+// Rule — A settlement receipt uses the requested sequence and the retained operation's turn and delivery.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settled_receipt_fields_rule(operation_sequence, retained, result)))]
+pub fn settled_receipt_fields(
+    operation_sequence: u64,
+    retained: Option<(u64, AgentOperationDelivery)>,
+) -> Option<(u64, u64, AgentOperationDelivery)> {
+    match retained {
+        Some((turn, delivery)) => Some((operation_sequence, turn, delivery)),
+        None => None,
+    }
+}

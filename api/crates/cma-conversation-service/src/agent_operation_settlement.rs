@@ -12,7 +12,7 @@ use crate::operation_commit::rules::{
 use crate::operation_outcome::rules::{
     classify_adapter_reply, dispatch_writer, durable_outcome, operation_failure_detail,
     reconnect_after_dispatch, retain_reconnect_writer, runtime_refusal, settlement_effect,
-    settlement_error_route, settlement_plan, AdapterReply, DispatchCompletion, DispatchWriter,
+    settled_receipt_fields, settlement_error_route, settlement_plan, AdapterReply, DispatchCompletion, DispatchWriter,
     ObservedSettlementError, Outcome, Rollback,
     RuntimeRefusal, SendClassification, SendDetail, SettledFailure, SettlementEffect,
     SettlementIntent, SettlementOrigin, StoredOutcome, WriteReply, WriterInput,
@@ -489,13 +489,16 @@ fn settle_queued_message(
     result.map_err(|error| AgentOperationError::Corrupt(error.to_string()))
 }
 
+// formal: core — Project the exact receipt coordinates from the Agent returned by readback or commit. | operation_outcome::rules::settled_receipt_fields
 fn receipt(agent: Agent, operation_sequence: u64) -> AgentOperationReceipt {
-    let (turn_sequence, delivery) = agent
+    let retained = agent
         .conversation
         .operation
         .as_ref()
-        .map(|record| (record.turn_sequence, record.state))
-        .expect("a settled operation retains its record");
+        .map(|record| (record.turn_sequence, record.state));
+    let (operation_sequence, turn_sequence, delivery) =
+        settled_receipt_fields(operation_sequence, retained)
+            .expect("a settled operation retains its record");
     AgentOperationReceipt {
         agent,
         operation_sequence,

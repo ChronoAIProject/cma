@@ -143,4 +143,13 @@ pub fn check_durable_outcome(sequence: u64, stored: Option<StoredOutcome<'_>>, r
     assert(outcome is ApplyReply && stored->Some_0.delivery is RecoveryRequired ==> reply is Confirmed);
 }
 
+pub fn check_settled_receipt_fields(operation: u64, turn: u64, delivery: AgentOperationDelivery) {
+    let observed = settled_receipt_fields(operation, Some((turn, delivery)));
+    assert(observed == Some((operation, turn, delivery))); // checks settled_receipt_fields_rule with operation_outcome_client::check_settled_receipt_fields in operation_outcome::settlement_receipt_keeps_requested_sequence_and_retained_coordinates
+    let exact = settled_receipt_fields(71, Some((19, AgentOperationDelivery::ExecutionObserved)));
+    assert(exact == Some((71, 19, AgentOperationDelivery::ExecutionObserved)));
+    let missing = settled_receipt_fields(71, None);
+    assert(missing is None);
+}
+
 }

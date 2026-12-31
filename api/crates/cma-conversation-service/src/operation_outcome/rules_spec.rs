@@ -123,4 +123,17 @@ pub open spec fn durable_outcome_rule<'a>(sequence: u64, stored: Option<StoredOu
     }
 }
 
+pub open spec fn settled_receipt_fields_rule(
+    operation_sequence: u64,
+    retained: Option<(u64, AgentOperationDelivery)>,
+    result: Option<(u64, u64, AgentOperationDelivery)>,
+) -> bool {
+    match result {
+        Some((sequence, turn, delivery)) => {
+            sequence == operation_sequence && retained == Some((turn, delivery))
+        },
+        None => retained is None,
+    }
+}
+
 }

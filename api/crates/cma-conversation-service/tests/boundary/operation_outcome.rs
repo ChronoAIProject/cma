@@ -162,3 +162,18 @@ fn runtime_refusal_preserves_the_funding_and_detail() {
         RuntimeRefusal::ResolveFunded(String::from("runtime capability changed")),
     );
 }
+
+#[test]
+fn settlement_receipt_keeps_requested_sequence_and_retained_coordinates() {
+    let observed = Some((19, AgentOperationDelivery::ExecutionObserved));
+    assert_eq!(
+        settled_receipt_fields(71, observed),
+        Some((71, 19, AgentOperationDelivery::ExecutionObserved)),
+    );
+    let confirmed = Some((13, AgentOperationDelivery::WriteConfirmed));
+    assert_eq!(
+        settled_receipt_fields(u64::MAX, confirmed),
+        Some((u64::MAX, 13, AgentOperationDelivery::WriteConfirmed)),
+    );
+    assert_eq!(settled_receipt_fields(71, None), None);
+}
