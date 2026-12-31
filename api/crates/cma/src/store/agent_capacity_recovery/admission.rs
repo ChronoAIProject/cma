@@ -1,5 +1,11 @@
 //! Exact storage boundary. The caller owns the existing transaction and MUST
 //! abort it on every error; no recovery effect is permitted until commit proof.
+use cma_core_store::{
+    agent_capacity_recovery::admission_source::{
+        recovery_admission_source_ready, recovery_checkpoint_digest_matches,
+    },
+    agent_log_segments::writer_plan::SourceFormat,
+};
 use layer2_core::resource_access::AuthorizedResource;
 use layer2_core::sandbox::{
     agent_capacity_recovery::state::{RecoveryRequest, RecoveryWork},
@@ -50,7 +56,11 @@ pub(in crate::store) async fn persist_admission(
         authority::capture(store, input.authorized, &input.request.agent_id, scope).await?;
     let context = current.context()?;
     let captured = capture::capture_transaction(store, context.agent, scope).await?;
-    if captured.format() == CapturedFormat::Legacy && input.bootstrap.is_none() {
+    let source_format = match captured.format() {
+        CapturedFormat::Legacy => SourceFormat::Legacy,
+        CapturedFormat::Segmented => SourceFormat::Segmented,
+    };
+    if !recovery_admission_source_ready(source_format, input.bootstrap.is_some()) {
         return Err(SandboxStoreError::Unavailable(
             "capacity recovery requires a certified staged legacy generation".into(),
         )
@@ -58,7 +68,10 @@ pub(in crate::store) async fn persist_admission(
     }
     let (plan, checkpoint_digest) =
         source::recovery_plan(store, &context, &captured, input.request, scope).await?;
-    if checkpoint_digest != input.checkpoint_digest {
+    if !recovery_checkpoint_digest_matches(
+        checkpoint_digest.as_ref(),
+        input.checkpoint_digest.as_ref(),
+    ) {
         return Err(SandboxStoreError::Conflict.into());
     }
     let work = RecoveryWork::prepare(input.request.clone(), &plan, &context)

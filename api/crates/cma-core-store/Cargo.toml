@@ -1199,6 +1199,15 @@ items = [
     "agent_capacity_recovery::lineage_bounds::recovery_lineage_budget_step",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Require the captured source readiness and exact checkpoint witness before admission."
+items = [
+    "agent_capacity_recovery::admission_source",
+    "agent_capacity_recovery::admission_source::recovery_admission_source_ready",
+    "agent_capacity_recovery::admission_source::recovery_checkpoint_digest_matches",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
