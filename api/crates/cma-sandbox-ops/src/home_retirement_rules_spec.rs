@@ -68,6 +68,17 @@ pub open spec fn historical_home_members_rule(
     result <==> (forall|i: int| 0 <= i < observed.len()
         ==> historical_home_member_agrees(receipt, #[trigger] observed@[i]))
 }
+pub open spec fn historical_home_generation_rule(
+    receipt: (Option<&str>, &str, u64), runtime: (&str, Option<&str>),
+    present: bool, result: Option<u64>,
+) -> bool {
+    let same_member = receipt.0 is Some && receipt.0.unwrap()@ == runtime.0@
+        && (runtime.1 is Some ==> runtime.1.unwrap()@ == receipt.1@);
+    match result {
+        Some(generation) => present && same_member && generation == receipt.2,
+        None => !present || !same_member,
+    }
+}
 pub open spec fn canary_pool_matches_rule(canary: Option<Option<(bool, bool)>>, result: bool) -> bool {
     result == (canary.is_none() || canary == Some(Some((true, true))))
 }

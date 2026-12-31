@@ -145,6 +145,23 @@ pub fn historical_home_members_agree(
     true
 }
 
+// Rule — Check a stored generation only for the original member, using the receipt's exact generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures historical_home_generation_rule(receipt, runtime, present, result)))]
+pub fn historical_home_generation_target(
+    receipt: (Option<&str>, &str, u64),
+    runtime: (&str, Option<&str>),
+    present: bool,
+) -> Option<u64> {
+    if present
+        && receipt.0 == Some(runtime.0)
+        && (runtime.1.is_none() || runtime.1 == Some(receipt.1))
+    {
+        Some(receipt.2)
+    } else {
+        None
+    }
+}
+
 // Rule — A canary admits only a selected canary pool with the exact requested image. Ordinary requests accept any pool selection.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures canary_pool_matches_rule(canary, result)))]
 pub fn canary_pool_matches(canary: Option<Option<(bool, bool)>>) -> bool {

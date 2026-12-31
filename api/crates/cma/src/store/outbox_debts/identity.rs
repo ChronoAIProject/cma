@@ -1,14 +1,19 @@
 //! Durable resource, operation, and mint identities for outbox rows.
 
 use cma_sandbox_ops::{
-    home_retirement_rules::{historical_home_members_agree, recorded_claims_agree},
+    home_retirement_rules::{
+        historical_home_generation_target, historical_home_members_agree, recorded_claims_agree,
+    },
     outbox_settlement_rules::debt_origin_lineage,
     outbox_shared_values::{
         debt_resource_text, outbox_origin_debt_key, outbox_origin_key_tree, outbox_origin_shard,
     },
 };
 use layer2_core::{CompensationDebtKind, DeterministicKeyTree};
-use layer3_adapter::agent_sandbox::NativePoolClaim;
+use layer3_adapter::{
+    agent_sandbox::{native_member_identity, NativePoolClaim},
+    RuntimeHandle,
+};
 use mongodb::bson::{doc, Bson, Document};
 
 use super::{
@@ -411,23 +416,23 @@ fn validate_native_home_identity(
         }
     }
     if let Some((native, runtime)) = receipt.native_authority.as_ref().zip(runtime) {
-        let runtime_id = string(runtime, "runtime_id")?;
-        let same_member = if let Some(identity) = runtime_id.strip_prefix("agent-sandbox:") {
-            let (name, uid) = identity
-                .split_once(':')
-                .filter(|(name, uid)| valid_native_label(name) && valid_native_label(uid))
-                .ok_or_else(invalid)?;
-            native.claim.sandbox_name.as_deref() == Some(name) && uid == native.sandbox_uid
-        } else {
-            // Historical name-only bindings cannot distinguish a reused name.
-            native.claim.sandbox_name.as_deref() == Some(runtime_id)
+        let handle = RuntimeHandle::new(string(runtime, "runtime_id")?);
+        let observed = match native_member_identity(&handle).map_err(|_| invalid())? {
+            Some((name, uid)) => (name, Some(uid)),
+            None => (handle.as_str(), None),
         };
-        if same_member
-            && runtime.contains_key("provision_generation")
-            && integer(runtime, "provision_generation")?
-                != signed(native.claim.request.runtime_generation)?
-        {
-            return Err(invalid());
+        if let Some(expected) = historical_home_generation_target(
+            (
+                native.claim.sandbox_name.as_deref(),
+                &native.sandbox_uid,
+                native.claim.request.runtime_generation,
+            ),
+            observed,
+            runtime.contains_key("provision_generation"),
+        ) {
+            if integer(runtime, "provision_generation")? != signed(expected)? {
+                return Err(invalid());
+            }
         }
     }
     Ok(())

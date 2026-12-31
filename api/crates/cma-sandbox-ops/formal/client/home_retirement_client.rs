@@ -59,6 +59,19 @@ pub fn check_historical_home_members_rule() {
     let conflict = historical_home_members_agree(receipt, &[("member", "uid", None), ("member", "uid", Some("foreign"))]);
     assert(exact && other && !conflict); // checks historical_home_members_rule with check_historical_home_members_rule in outbox_home::historical_native_home_keeps_recorded_identities
 }
+pub fn check_historical_home_generation_rule(
+    receipt: (Option<&str>, &str, u64), runtime: (&str, Option<&str>), present: bool,
+) {
+    let target = historical_home_generation_target(receipt, runtime, present);
+    let original = (Some("member"), "uid", 9);
+    let exact = historical_home_generation_target(original, ("member", Some("uid")), true);
+    let legacy = historical_home_generation_target(original, ("member", None), true);
+    let replaced = historical_home_generation_target(original, ("member", Some("other")), true);
+    let missing = historical_home_generation_target(original, ("member", Some("uid")), false);
+    let ghost expected = present && receipt.0 is Some && receipt.0.unwrap()@ == runtime.0@
+        && (runtime.1 is Some ==> runtime.1.unwrap()@ == receipt.1@);
+    assert(target == if expected { Some(receipt.2) } else { None } && exact == Some(9) && legacy == Some(9) && replaced is None && missing is None); // checks historical_home_generation_rule with check_historical_home_generation_rule in outbox_home::historical_generation_checks_the_original_runtime
+}
 pub fn check_grouped_home_release_rule(count: usize, dispatched: bool) {
     let result = grouped_home_release(count, dispatched);
     assert(result ==> count > 1 || dispatched);

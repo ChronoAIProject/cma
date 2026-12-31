@@ -57,6 +57,37 @@ fn historical_native_home_keeps_recorded_identities() {
 }
 
 #[test]
+fn historical_generation_checks_the_original_runtime() {
+    use cma_sandbox_ops::home_retirement_rules::historical_home_generation_target;
+
+    let original = (Some("member"), "uid", 9);
+    assert_eq!(
+        historical_home_generation_target(original, ("member", Some("uid")), true),
+        Some(9)
+    );
+    assert_eq!(
+        historical_home_generation_target(original, ("member", None), true),
+        Some(9)
+    );
+    assert_eq!(
+        historical_home_generation_target(original, ("member", Some("other")), true),
+        None
+    );
+    assert_eq!(
+        historical_home_generation_target(original, ("member", Some("uid")), false),
+        None
+    );
+    assert_eq!(
+        historical_home_generation_target(original, ("foreign", Some("uid")), true),
+        None
+    );
+    assert_eq!(
+        historical_home_generation_target((None, "uid", 9), ("member", Some("uid")), true),
+        None
+    );
+}
+
+#[test]
 fn migrated_home_runtime_rule() {
     let exact = ("original", "uid");
     assert!(migrated_home_runtime(exact, Some(exact), None, 3));
