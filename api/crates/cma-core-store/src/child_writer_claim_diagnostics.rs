@@ -3,15 +3,15 @@ use std::time::Instant;
 
 use mongodb::error::{Error, ErrorKind, WriteFailure};
 
-pub(super) struct ClaimDiagnostics {
-    pub(super) phase: &'static str,
+pub struct ClaimDiagnostics {
+    pub phase: &'static str,
     attempt: usize,
     started: Instant,
     only_parent_write_conflicts: bool,
 }
 
 impl ClaimDiagnostics {
-    pub(super) fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             phase: "start",
             attempt: 0,
@@ -20,16 +20,16 @@ impl ClaimDiagnostics {
         }
     }
 
-    pub(super) fn attempt(&mut self, attempt: usize) {
+    pub fn attempt(&mut self, attempt: usize) {
         self.attempt = attempt;
         self.phase = "start";
     }
 
-    pub(super) fn exhausted_on_parent_write_conflicts(&self) -> bool {
+    pub fn exhausted_on_parent_write_conflicts(&self) -> bool {
         self.only_parent_write_conflicts
     }
 
-    pub(super) fn transient(&mut self, error: &Error) -> String {
+    pub fn transient(&mut self, error: &Error) -> String {
         let code = match error.kind.as_ref() {
             ErrorKind::Command(error) => Some(error.code),
             ErrorKind::Write(WriteFailure::WriteError(error)) => Some(error.code),
