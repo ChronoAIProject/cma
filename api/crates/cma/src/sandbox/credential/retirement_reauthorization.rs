@@ -332,9 +332,12 @@ pub(super) fn retain_strongest_refusal(
     fn priority(error: &CredentialError) -> u8 {
         match error {
             CredentialError::Security(_) | CredentialError::ServiceNotGranted(_) => 3,
-            CredentialError::Unavailable(_) | CredentialError::Uncertain => 2,
+            CredentialError::Unavailable(_)
+            | CredentialError::RenewalAuthorityUnavailable
+            | CredentialError::Uncertain => 2,
             CredentialError::RetirementAuthorityReplaced(_) => 1,
-            CredentialError::OwnerReauthorization { .. } => 0,
+            CredentialError::OwnerReauthorization { .. }
+            | CredentialError::RenewalApprovalRequired => 0,
         }
     }
     if let (

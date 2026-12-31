@@ -1994,11 +1994,11 @@ async fn direct_open_requires_successful_takeover_hydration() {
             _: &RuntimeHandle,
             _: u64,
             _: &AgentOpenRequest,
-            _: layer3_adapter::PermissionLevel,
+            retained_settings: layer3_adapter::RetainedAgentSettings,
             _: &str,
             _: tokio::sync::mpsc::Sender<ConversationUpdate>,
         ) -> layer3_adapter::Result<ConversationChannel> {
-            panic!("direct Open cannot reconnect")
+            panic!("direct Open cannot reconnect: {retained_settings:?}")
         }
 
         async fn resources(&self, _: &RuntimeHandle) -> layer3_adapter::Result<ResourceReading> {

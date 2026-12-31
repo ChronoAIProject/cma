@@ -1,2 +1,8 @@
 function	kind	status	decision	reason	category	link
 runtime::RuntimeHandle::borrow	no decision	no decision	Borrow the exact opaque runtime address.	Borrow the exact opaque runtime address.	data projection	runtime_handle_borrows_exact_opaque_address
+hosted::acp_handshake_rules::attach_settings	deciding	statement	Defer permission on a pinned prompt, defer all settings during retained context replay on an existing bridge, and otherwise restore settings.		verus	attachment_settings_rule
+hosted::acp_handshake_rules::loaded_for_settings	deciding	statement	Carry a fresh load, prepared rebind, or acknowledged mode reload into retained choice restoration.		verus	attachment_loaded_rule
+hosted::acp_handshake_rules::mode_repair_inputs	deciding	statement	Retain the exact repair parameters and error only when both exist.		verus	mode_repair_inputs_rule
+hosted::acp_handshake_rules::missing_mode_session	deciding	statement	Require the exact missing-session JSON error fields and the held session's details.		verus	missing_mode_session_rule
+hosted::acp_handshake_rules::mode_recovery	deciding	statement	Only an empty correlated current-open reply authorizes a reload.		verus	mode_recovery_rule
+hosted::acp_handshake_rules::confirmed_mode	deciding	statement	Report a reload only after its mode acknowledgement and preserve all errors.		verus	mode_confirmation_rule

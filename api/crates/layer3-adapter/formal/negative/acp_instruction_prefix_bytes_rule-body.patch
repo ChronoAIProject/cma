@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_rules.rs
++++ b/src/hosted/acp_settings_rules.rs
+@@ -137,3 +137,3 @@
+     let prefix = LEGACY_INSTRUCTIONS_PREFIX;
+-    if bytes.len() < prefix.len() {
++    if bytes.len() <= prefix.len() {
+         return false;

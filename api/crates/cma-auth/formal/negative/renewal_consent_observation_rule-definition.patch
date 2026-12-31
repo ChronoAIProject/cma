@@ -1,0 +1,9 @@
+--- a/src/auth/owner_renewal_rules_spec.rs
++++ b/src/auth/owner_renewal_rules_spec.rs
+@@ -40,5 +40,5 @@
+ pub open spec fn renewal_consent_observation_rule<T>(read: Result<Option<T>, ()>, evidence: Option<T>) -> bool {
+     match read {
+-        Ok(grant) => evidence == grant,
++        Ok(grant) => evidence.is_some() ==> evidence == grant,
+         Err(()) => evidence.is_none(),
+     }

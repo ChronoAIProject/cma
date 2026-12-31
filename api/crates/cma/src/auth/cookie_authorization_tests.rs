@@ -242,6 +242,12 @@ impl Fixture {
                 }),
             )
             .route(
+                "/api/v1/users/me/consents",
+                get(|| async {
+                    axum::Json(json!({"consents":[{"client_id":"cookie-client","id":"00000000-0000-4000-8000-000000000003","granted_at":"2026-01-01T00:00:00Z","scopes":"proxy","allow_all_services":true,"allowed_service_ids":[],"legacy_unrestricted":false}]}))
+                }),
+            )
+            .route(
                 "/api/v1/api-keys/scope-plan",
                 post(
                     |State(control): State<Arc<ProviderControl>>,

@@ -267,3 +267,7 @@ pub use cma_runtime_wire::owner_protocol::{
 #[cfg(test)]
 #[path = "owner_protocol_test_support.rs"]
 pub(crate) mod test_support;
+
+pub use cma_runtime_wire::owner_protocol::{
+    sandbox_receiver_offer, SandboxReceiverLease, SANDBOX_STARTUP_RECEIVER_LEASE_MS,
+};

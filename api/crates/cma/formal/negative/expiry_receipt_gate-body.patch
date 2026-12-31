@@ -1,0 +1,10 @@
+--- a/src/store/outbox_debts/worker/expiry_policy.rs
++++ b/src/store/outbox_debts/worker/expiry_policy.rs
+@@ -61,6 +61,6 @@
+             time_present,
+         } => fields == 2 && reauthorization && time_present,
+         ExpiryReceiptCheck::SealedParent(sealed) => sealed,
+-        ExpiryReceiptCheck::LinkedGuard(linked) => linked.unwrap_or(true),
++        ExpiryReceiptCheck::LinkedGuard(_) => true,
+     }
+ }

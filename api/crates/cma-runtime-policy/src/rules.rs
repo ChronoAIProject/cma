@@ -161,7 +161,7 @@ pub fn same_installation_values(left: &[Option<bool>], right: &[Option<bool>]) -
         index += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! { assert(left@ =~= right@); }
+    ::vstd::prelude::proof! { assert(left@ =~= right@); }
     true
 }
 

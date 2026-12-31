@@ -8,6 +8,11 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::{
     side_write_with_generation, GuardedWriteError, TransitionOutcome,
 };
+use cma_usage::checkpoint_sweep::{
+    checkpoint_attempt_plan, checkpoint_commit_plan, checkpoint_exhausted, checkpoint_step,
+    CheckpointAbort, CheckpointAttempt, CheckpointAttemptPlan, CheckpointCommit,
+    CheckpointCommitPlan, CheckpointConflicts, CheckpointFailure,
+};
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, SandboxStatus};
 use mongodb::bson::Bson;
@@ -94,11 +99,7 @@ impl MongoSandboxStore {
                         // operation is performed by this worker.
                         tokio::select! {
                             _ = stop.changed() => break,
-                            result = self.checkpoint_usage() => {
-                                if let Err(error) = result {
-                                    tracing::error!(error = %error, "sandbox usage checkpoint failed");
-                                }
-                            }
+                            _ = self.checkpoint_and_report() => {}
                         }
                     }
                 }
@@ -106,7 +107,31 @@ impl MongoSandboxStore {
         })
     }
 
-    async fn checkpoint_usage(&self) -> Result<(), SandboxStoreError> {
+    // formal: blocked — Report the async MongoDB sweep and its proved per-cause counts. | cma_usage::checkpoint_sweep::checkpoint_step
+    async fn checkpoint_and_report(&self) {
+        let mut conflicts = CheckpointConflicts::default();
+        let result = self
+            .checkpoint_usage(layer2_core::now_rfc3339, &mut conflicts)
+            .await;
+        if conflicts != CheckpointConflicts::default() {
+            tracing::error!(
+                attempts_exhausted = conflicts.attempts_exhausted,
+                identity_mismatch = conflicts.identity_mismatch,
+                state_write_miss = conflicts.state_write_miss,
+                "sandbox usage checkpoint conflicts"
+            );
+        }
+        if let Err(error) = result {
+            tracing::error!(error = %error, "sandbox usage checkpoint failed");
+        }
+    }
+
+    // formal: blocked — Advance the MongoDB page cursor only after the proved checkpoint decision permits it. | cma_usage::checkpoint_sweep::checkpoint_step
+    pub(in crate::store) async fn checkpoint_usage(
+        &self,
+        mut observation_time: impl FnMut() -> String,
+        conflicts: &mut CheckpointConflicts,
+    ) -> Result<(), SandboxStoreError> {
         let mut after = String::new();
         loop {
             let mut cursor = self
@@ -119,10 +144,12 @@ impl MongoSandboxStore {
                 .map_err(unavailable)?;
             let mut count = 0;
             while let Some(document) = cursor.try_next().await.map_err(unavailable)? {
-                let at = layer2_core::now_rfc3339();
+                let at = observation_time();
                 let authority = UsageCheckpointAuthority::read(&document)?;
-                self.checkpoint_usage_at(&authority.sandbox_id, &at, false, &authority)
-                    .await?;
+                let result = self
+                    .checkpoint_usage_detailed(&authority.sandbox_id, &at, false, &authority)
+                    .await;
+                checkpoint_step(conflicts, result.map(|_| ()))?;
                 after = authority.sandbox_id;
                 count += 1;
             }
@@ -172,42 +199,88 @@ impl MongoSandboxStore {
         funded: bool,
         authority: &UsageCheckpointAuthority,
     ) -> Result<UsageCheckpointOutcome, SandboxStoreError> {
+        self.checkpoint_usage_detailed(id, at, funded, authority)
+            .await
+            .map_err(|error| match error {
+                CheckpointFailure::Conflict(_) => SandboxStoreError::Conflict,
+                CheckpointFailure::Stop(error) => error,
+            })
+    }
+
+    // formal: blocked — mongodb::ClientSession supplies the asynchronous transaction outcomes consumed by checkpoint_attempt_plan, checkpoint_commit_plan and checkpoint_exhausted. | store::sandbox_mongo_integration_tests::sandbox_usage_tests::sandbox_usage_checkpoint_concurrency_restart_and_summary_are_exact
+    async fn checkpoint_usage_detailed(
+        &self,
+        id: &str,
+        at: &str,
+        funded: bool,
+        authority: &UsageCheckpointAuthority,
+    ) -> Result<UsageCheckpointOutcome, CheckpointFailure<SandboxStoreError>> {
         for _ in 0..TRANSACTION_ATTEMPTS {
-            let mut session = self.client.start_session().await.map_err(unavailable)?;
-            start_transaction(&mut session).await.map_err(unavailable)?;
-            let outcome =
+            let mut session = self
+                .client
+                .start_session()
+                .await
+                .map_err(|error| CheckpointFailure::Stop(unavailable(error)))?;
+            start_transaction(&mut session)
+                .await
+                .map_err(|error| CheckpointFailure::Stop(unavailable(error)))?;
+            let attempt =
                 match checkpoint_in(self, &mut session, id, at, funded, Some(authority)).await {
                     Ok(
                         outcome @ (UsageCheckpointOutcome::Unchanged
                         | UsageCheckpointOutcome::Superseded),
-                    ) => {
-                        let _ = session.abort_guarded().await;
-                        return Ok(outcome);
+                    ) => CheckpointAttempt::ReadOnly(outcome),
+                    Ok(outcome @ UsageCheckpointOutcome::Recorded(_)) => {
+                        CheckpointAttempt::Recorded(outcome)
                     }
-                    Ok(outcome) => outcome,
-                    Err(TransactionEventError::Driver(error)) if is_transient(&error) => {
-                        let _ = session.abort_guarded().await;
-                        continue;
+                    Err(UsageRecordError::Conflict(cause)) => CheckpointAttempt::Conflict(cause),
+                    Err(UsageRecordError::Transaction(TransactionEventError::Driver(error))) => {
+                        if is_transient(&error) {
+                            CheckpointAttempt::TransientDriver
+                        } else {
+                            CheckpointAttempt::Driver(error)
+                        }
                     }
-                    Err(error) => {
-                        let _ = session.abort_guarded().await;
-                        return Err(match error {
-                            TransactionEventError::Driver(error) => unavailable(error),
-                            TransactionEventError::Domain(error) => error,
-                        });
+                    Err(UsageRecordError::Transaction(TransactionEventError::Domain(error))) => {
+                        CheckpointAttempt::Domain(error)
                     }
                 };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(outcome),
-                CommitOutcome::Retry(_) => continue,
+            let outcome = match checkpoint_attempt_plan(attempt) {
+                CheckpointAttemptPlan::Commit(outcome) => outcome,
+                CheckpointAttemptPlan::Abort(outcome) => {
+                    let _ = session.abort_guarded().await;
+                    match outcome {
+                        CheckpointAbort::Return(outcome) => return Ok(outcome),
+                        CheckpointAbort::Retry => continue,
+                        CheckpointAbort::Driver(error) => {
+                            return Err(CheckpointFailure::Stop(unavailable(error)))
+                        }
+                        CheckpointAbort::Domain(error) => {
+                            return Err(CheckpointFailure::Stop(error))
+                        }
+                        CheckpointAbort::Conflict(cause) => {
+                            return Err(CheckpointFailure::Conflict(cause))
+                        }
+                    }
+                }
+            };
+            let commit = match commit_transaction(&mut session).await {
+                CommitOutcome::Committed => CheckpointCommit::Committed,
+                CommitOutcome::Retry(_) => CheckpointCommit::Retry,
+                CommitOutcome::Unknown(error) => CheckpointCommit::Unknown(error),
+                CommitOutcome::Failed(error) => CheckpointCommit::Failed(error),
+            };
+            match checkpoint_commit_plan(commit) {
+                CheckpointCommitPlan::Return => return Ok(outcome),
+                CheckpointCommitPlan::Retry => continue,
                 // Retry on the next sweep with the same source records. A committed
                 // interval will already have advanced last_observed_at.
-                CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
-                    return Err(unavailable(error))
+                CheckpointCommitPlan::Stop(error) => {
+                    return Err(CheckpointFailure::Stop(unavailable(error)))
                 }
             }
         }
-        Err(SandboxStoreError::Conflict)
+        Err(checkpoint_exhausted())
     }
 }
 
@@ -233,7 +306,7 @@ async fn checkpoint_in(
     at: &str,
     funded: bool,
     captured: Option<&UsageCheckpointAuthority>,
-) -> Result<UsageCheckpointOutcome, TransactionEventError> {
+) -> Result<UsageCheckpointOutcome, UsageRecordError> {
     use TransactionEventError::{Domain, Driver};
     let Some(document) = store
         .sandboxes

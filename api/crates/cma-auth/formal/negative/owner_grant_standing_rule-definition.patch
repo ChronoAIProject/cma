@@ -1,0 +1,12 @@
+--- a/src/owner_grant_fence_spec.rs
++++ b/src/owner_grant_fence_spec.rs
+@@ -3,8 +3,8 @@
+ pub open spec fn owner_grant_standing_rule<E>(
+     standing: Result<bool, E>, result: &Result<bool, E>,
+ ) -> bool {
+     match standing {
+-        Ok(erasing) => *result == Ok(!erasing),
++        Ok(erasing) => result.is_ok(),
+         Err(error) => *result == Err(error),
+     }
+ }
