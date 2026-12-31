@@ -256,4 +256,18 @@ pub fn check_heredoc_declaration() {
     assert(no_declaration is None); // checks heredoc_declaration_rule with profile_snapshot_client::check_heredoc_declaration in profile_snapshot_boundary::profile_commands_preserve_byte_and_heredoc_boundaries
 }
 
+pub fn check_heredoc_line() {
+    let input: &[u8] = &[b'Q', b'\r', b'\n', b'R'];
+    let (line, rest) = next_heredoc_line(input);
+    assert(input@ =~= seq![b'Q', b'\r', b'\n', b'R']);
+    assert(line@ == seq![b'Q'] && rest@ == seq![b'R']); // checks heredoc_line_rule with profile_snapshot_client::check_heredoc_line in profile_snapshot_boundary::profile_heredoc_lines_match_rust_lines
+}
+
+pub fn check_heredoc_command() {
+    let empty: &[u8] = &[];
+    let found = contains_complete_heredoc(empty);
+    assert(empty@.len() == 0);
+    assert(!found); // checks heredoc_command_rule with profile_snapshot_client::check_heredoc_command in profile_snapshot_boundary::profile_commands_preserve_byte_and_heredoc_boundaries
+}
+
 } // verus!

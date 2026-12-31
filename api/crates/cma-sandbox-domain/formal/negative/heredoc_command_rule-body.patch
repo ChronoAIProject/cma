@@ -1,0 +1,7 @@
+--- a/src/profiles/heredoc.rs
++++ b/src/profiles/heredoc.rs
+@@ -167,3 +167,3 @@
+     if command.is_empty() {
+-        return false;
++        return true;
+     }

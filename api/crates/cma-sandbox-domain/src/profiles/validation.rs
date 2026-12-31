@@ -1,27 +1,15 @@
 use super::common::ProfileError;
-use super::heredoc::heredoc_declaration;
+use super::heredoc::contains_complete_heredoc;
 pub use super::rules::MAX_COMMAND_BYTES;
-use super::rules::{contains_heredoc_pair, require_raw_profile_command, workspace_name, HeredocLine};
+use super::rules::{require_raw_profile_command, workspace_name};
 
 // formal: core — Classify the original bytes and inspect the here-document only for valid multiline commands. | profiles::rules::require_raw_profile_command
 pub fn validate_command(command: &str) -> Result<(), ProfileError> {
     require_raw_profile_command(
         command.as_bytes(),
-        || contains_complete_heredoc(command),
+        || contains_complete_heredoc(command.as_bytes()),
         ProfileError::new("invalid_command", "commands"),
     )
-}
-
-// Open proof — Bind Rust's str::lines (including CRLF) and the token projection to the proved ordered line-pair search.
-fn contains_complete_heredoc(command: &str) -> bool {
-    let lines: Vec<_> = command
-        .lines()
-        .map(|line| HeredocLine {
-            text: line.as_bytes(),
-            declaration: heredoc_declaration(line.as_bytes()),
-        })
-        .collect();
-    contains_heredoc_pair(&lines)
 }
 
 // formal: core — Validate the workspace name's original bytes and convert refusal to the historical field error. | rules::workspace_name

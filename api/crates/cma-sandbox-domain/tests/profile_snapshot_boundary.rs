@@ -34,6 +34,7 @@ fn profile_commands_preserve_byte_and_heredoc_boundaries() {
         "cat <<END\n\0\nEND".into(),
         "echo first\necho second".into(),
         "cat <<END\n\tEND".into(),
+        "cat <<END\nEND\r".into(),
         "cat <<-END\n END".into(),
         "cat <<'END\nEND".into(),
         "cat <<''\n\n".into(),
@@ -47,6 +48,31 @@ fn profile_commands_preserve_byte_and_heredoc_boundaries() {
             Err(ProfileError::new("invalid_command", "commands")),
             "{command:?}"
         );
+    }
+}
+
+#[test]
+fn profile_heredoc_lines_match_rust_lines() {
+    use cma_sandbox_domain::profiles::heredoc::next_heredoc_line;
+
+    let alphabet = ['\r', '\n', 'Q', 'é'];
+    for length in 0..=5 {
+        for mut index in 0..alphabet.len().pow(length) {
+            let mut text = String::new();
+            for _ in 0..length {
+                text.push(alphabet[index % alphabet.len()]);
+                index /= alphabet.len();
+            }
+            let mut rest = text.as_bytes();
+            for expected in text.lines() {
+                assert!(!rest.is_empty(), "{text:?}");
+                let (line, next) = next_heredoc_line(rest);
+                assert_eq!(line, expected.as_bytes(), "{text:?}");
+                assert!(next.len() < rest.len(), "{text:?}");
+                rest = next;
+            }
+            assert!(rest.is_empty(), "{text:?}");
+        }
     }
 }
 
