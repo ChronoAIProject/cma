@@ -241,6 +241,18 @@ pub fn credential_parts(bytes: &[u8]) -> Option<(usize, usize)> {
         }
         index += 1;
     }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        if first.is_none() || second.is_none() {
+            assert forall|a: int, b: int| !has_two_credential_dots(bytes@, a, b) by {
+                if has_two_credential_dots(bytes@, a, b) {
+                    assert(bytes@[a] == b'.' && bytes@[b] == b'.');
+                    assert(first == Some(a as usize) || second == Some(a as usize));
+                    assert(first == Some(b as usize) || second == Some(b as usize));
+                }
+            }
+        }
+    }
     Some((first?, second?))
 }
 

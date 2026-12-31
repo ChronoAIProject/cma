@@ -11,11 +11,11 @@ verus! {
 
 pub fn check_bearer_header(value: &[u8], duplicate: bool) {
     let accepted = bearer_header_is_valid(value, duplicate);
-    let exact = bearer_header_is_valid(b"bEaReR ~", false);
-    let repeated = bearer_header_is_valid(b"Bearer token", true);
-    let empty = bearer_header_is_valid(b"Bearer ", false);
-    let double_space = bearer_header_is_valid(b"Bearer  token", false);
-    let bad_scheme = bearer_header_is_valid(b"Key token", false);
+    let exact = bearer_header_is_valid(&[b'b', b'E', b'a', b'R', b'e', b'R', b' ', b'~'], false);
+    let repeated = bearer_header_is_valid(&[b'B', b'e', b'a', b'r', b'e', b'r', b' ', b't', b'o', b'k', b'e', b'n'], true);
+    let empty = bearer_header_is_valid(&[b'B', b'e', b'a', b'r', b'e', b'r', b' '], false);
+    let double_space = bearer_header_is_valid(&[b'B', b'e', b'a', b'r', b'e', b'r', b' ', b' ', b't', b'o', b'k', b'e', b'n'], false);
+    let bad_scheme = bearer_header_is_valid(&[b'K', b'e', b'y', b' ', b't', b'o', b'k', b'e', b'n'], false);
     let obs_text = bearer_header_is_valid(&[66, 101, 97, 114, 101, 114, 32, 128], false);
     assert((accepted ==> !duplicate && value@.len() >= 8
         && value@[6] == b' '
@@ -38,10 +38,10 @@ pub fn check_request_proof_type(value: Option<&str>) {
 
 pub fn check_credential_parts(bytes: &[u8]) {
     let result = credential_parts(bytes);
-    let exact = credential_parts(b"a.bc.def");
-    let empty = credential_parts(b"..");
-    let one_dot = credential_parts(b"a.b");
-    let three_dots = credential_parts(b"a.b.c.d");
+    let exact = credential_parts(&[b'a', b'.', b'b', b'c', b'.', b'd', b'e', b'f']);
+    let empty = credential_parts(&[b'.', b'.']);
+    let one_dot = credential_parts(&[b'a', b'.', b'b']);
+    let three_dots = credential_parts(&[b'a', b'.', b'b', b'.', b'c', b'.', b'd']);
     assert((result matches Some((first, second)) ==> first < second < bytes@.len()
         && bytes@[first as int] == b'.' && bytes@[second as int] == b'.')
         && exact == Some((1usize, 4usize)) && empty == Some((0usize, 1usize))

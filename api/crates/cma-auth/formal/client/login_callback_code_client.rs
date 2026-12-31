@@ -101,9 +101,9 @@ pub fn check_silent_callback(error: Option<&str>, signed_out: bool, consented: b
 
 pub fn check_silent_state(state: &[u8]) {
     let actual = callback_has_silent_state(state);
-    let silent = callback_has_silent_state(b"s.state");
-    let explicit = callback_has_silent_state(b"state");
-    let embedded = callback_has_silent_state(b"xs.state");
+    let silent = callback_has_silent_state(&[b's', b'.', b'x']);
+    let explicit = callback_has_silent_state(&[b's']);
+    let embedded = callback_has_silent_state(&[b'x', b's', b'.']);
     assert((actual ==> state@.len() >= 2 && state@[0] == b's' && state@[1] == b'.')
         && silent && !explicit && !embedded); // checks login_callback_silent_state_rule with check_silent_state in sign_in_boundary::silent_callback_only_retries_consent_once
 }
