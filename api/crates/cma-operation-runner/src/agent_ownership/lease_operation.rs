@@ -408,7 +408,7 @@ impl LeaseWrite {
 
     // formal: no decision — Read the target already stored in the OnceLock, when present.
     pub fn placement_target(&self) -> Option<&AgentPlacementTarget> {
-        self.target.as_deref()?.get()
+        self.target.as_deref().and_then(OnceLock::get)
     }
 
     // formal: no decision — Copy the result published by the exact task.
@@ -514,18 +514,33 @@ pub fn apply_receipt<Clock, Lease, Token>(
     }
 }
 
-// formal: no decision — Apply the fixed Tokio timeout and render the native elapsed error.
+// formal: core — Poll the operation within the fixed Tokio timeout and forward the exact completed result or elapsed observation. | agent_ownership::lease_operation::bounded_store_reply
 pub async fn bounded<T>(
     operation: impl Future<Output = Result<T, OwnershipError>>,
 ) -> Result<T, OwnershipError> {
-    tokio::time::timeout(Duration::from_millis(STORE_DEADLINE_MS), operation)
-        .await
-        .map_err(|_| deadline_exceeded())?
+    let observed = tokio::time::timeout(Duration::from_millis(STORE_DEADLINE_MS), operation).await;
+    bounded_store_reply(observed.ok())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const STORE_DEADLINE_MESSAGE: &str = "ownership operation exceeded its deadline";
+
+// Rule — Preserve the exact completed store result. Only Tokio expiry replaces it with the fixed deadline error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bounded_store_reply_result(observed, result)))]
+pub fn bounded_store_reply<T>(
+    observed: Option<Result<T, OwnershipError>>,
+) -> Result<T, OwnershipError> {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { reveal_strlit("ownership operation exceeded its deadline"); }
+    match observed {
+        Some(completed) => completed,
+        None => Err(OwnershipError::Unavailable(STORE_DEADLINE_MESSAGE.to_owned())),
+    }
 }
 
 // formal: no decision — Construct the fixed store-deadline error.
 pub fn deadline_exceeded() -> OwnershipError {
-    OwnershipError::Unavailable("ownership operation exceeded its deadline".into())
+    OwnershipError::Unavailable(STORE_DEADLINE_MESSAGE.to_owned())
 }
 
 /// Projection — Construct the unavailable error with the fixed unresolved-write message.

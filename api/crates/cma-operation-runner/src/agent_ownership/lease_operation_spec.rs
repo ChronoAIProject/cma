@@ -1,5 +1,14 @@
 verus! {
 
+pub open spec fn bounded_store_reply_result<T>(
+    observed: Option<Result<T, OwnershipError>>,
+    result: Result<T, OwnershipError>,
+) -> bool {
+    &&& (observed matches Some(completed) ==> result == completed)
+    &&& (observed is None ==> (result matches Err(OwnershipError::Unavailable(message))
+        && message@ == "ownership operation exceeded its deadline"@))
+}
+
 pub open spec fn acquisition_needs_reconciliation_result<Clock, Lease, Token>(
     outcome: &LeaseWriteOutcome<Clock, Lease, Token>,
     result: bool,

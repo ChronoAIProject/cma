@@ -134,10 +134,10 @@ impl<Context: MemberWriteContext> CommandTiming<Context> {
         self.permit_id = permit_id;
     }
 
-    // formal: no decision — Close the timer and record the fixed deadline outcome.
+    // formal: core — Apply the checked deadline state and emit its fixed diagnostic. | agent_ownership::member_write_diagnostics::member_command_deadline
     pub fn deadline(&mut self) {
-        self.finished = true;
-        self.emit("deadline", None, None, None);
+        let outcome = member_command_deadline(&mut self.finished);
+        self.emit(outcome, None, None, None);
     }
 
     // formal: core — Identify the actual optional driver code and emit the checked outcome. | agent_ownership::member_write_diagnostics::member_command_outcome
@@ -206,6 +206,15 @@ pub fn member_command_outcome(error: Option<Option<i32>>) -> &'static str {
         Some(Some(MONGODB_WRITE_CONFLICT)) => "write_conflict",
         Some(_) => "driver_error",
     }
+}
+
+// Rule — Record a deadline as a finished command with the exact deadline label.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures member_command_deadline_result(*final(finished), result)))]
+pub fn member_command_deadline(finished: &mut bool) -> &'static str {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { reveal_strlit("deadline"); }
+    *finished = true;
+    "deadline"
 }
 
 // Rule — A timer drop reports cancellation exactly when no terminal observation was recorded.
