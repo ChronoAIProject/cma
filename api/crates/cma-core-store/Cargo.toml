@@ -1338,6 +1338,12 @@ items = [
     "agent_tool_open_identity::tool_open_settlement",
     "agent_tool_open_identity::tool_open_workspace",
     "agent_tool_open_identity::tool_open_origin",
+    "agent_tool_open_identity::RestartOpenReply",
+    "agent_tool_open_identity::RestartOpenReply::fence",
+    "agent_tool_open_identity::RestartOpenReply::effect",
+    "agent_tool_open_identity::RestartOpenReply::agent",
+    "agent_tool_open_identity::RestartOpenReply::conversation",
+    "agent_tool_open_identity::tool_open_restart_reply",
 ]
 
 [[package.metadata.cma.does_not]]

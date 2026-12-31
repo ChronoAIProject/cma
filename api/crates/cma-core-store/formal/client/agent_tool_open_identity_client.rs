@@ -1,6 +1,7 @@
 use cma_core_store::agent_tool_open_identity::{
     tool_open_conversation, tool_open_generation, tool_open_initial, tool_open_published_row,
-    tool_open_origin, tool_open_read, tool_open_settlement, tool_open_workspace, OpenSettlement,
+    tool_open_origin, tool_open_read, tool_open_restart_reply, tool_open_settlement,
+    tool_open_workspace, OpenSettlement, RestartOpenReply,
 };
 use cma_sandbox_domain::{lease::MajorOpKind, status::AgentStatus};
 use vstd::prelude::*;
@@ -69,6 +70,16 @@ fn origin_is_positive_and_no_later_than_write() {
     let later = tool_open_origin(4, 3);
     let absent = tool_open_origin(0, 3);
     assert(older && exact && !later && !absent); // checks tool_open_origin_rule with agent_tool_open_identity_client::origin_is_positive_and_no_later_than_write in agent_tool_open_identity::origin_is_positive_and_at_most_the_write_fence
+}
+
+fn restart_reply_binds_exact_reopened_identity() {
+    let expected = RestartOpenReply { fence: 19, effect: "effect", agent: "agent", conversation: Some("conversation") };
+    let exact = tool_open_restart_reply(expected, expected);
+    let stale = tool_open_restart_reply(RestartOpenReply { fence: 18, ..expected }, expected);
+    let foreign = tool_open_restart_reply(RestartOpenReply { agent: "other", ..expected }, expected);
+    let moved = tool_open_restart_reply(RestartOpenReply { conversation: Some("other"), ..expected }, expected);
+    let missing = tool_open_restart_reply(expected, RestartOpenReply { conversation: None, ..expected });
+    assert(exact && !stale && !foreign && !moved && !missing); // checks tool_open_restart_reply_rule with agent_tool_open_identity_client::restart_reply_binds_exact_reopened_identity in agent_tool_open_identity::restart_reply_requires_exact_present_conversation_and_authority
 }
 
 }
