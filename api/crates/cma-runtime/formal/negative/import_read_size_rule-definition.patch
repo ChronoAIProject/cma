@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io_spec.rs
++++ b/src/ledger_import_io_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn import_read_size_rule(read: u64, expected: u64, complete: bool) -> bool {
+-    complete <==> read as int - expected as int == 0
++    complete <==> read as int - expected as int <= 0
+ }

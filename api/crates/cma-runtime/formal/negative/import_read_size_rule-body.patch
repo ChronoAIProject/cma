@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io.rs
++++ b/src/ledger_import_io.rs
+@@ -83,3 +83,3 @@
+ pub fn import_read_size_matches(read: u64, expected: u64) -> bool {
+-    read == expected
++    read <= expected
+ }

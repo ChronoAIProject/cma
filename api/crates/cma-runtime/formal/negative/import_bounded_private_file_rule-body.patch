@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io.rs
++++ b/src/ledger_import_io.rs
+@@ -119,3 +119,3 @@
+ ) -> bool {
+-    import_owned_file(regular, size, limit, uid, owner) && import_private_mode(links, mode)
++    import_owned_file(regular, size, limit, uid, owner)
+ }

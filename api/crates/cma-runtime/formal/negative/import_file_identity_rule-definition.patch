@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io_spec.rs
++++ b/src/ledger_import_io_spec.rs
+@@ -63,3 +63,3 @@
+ ) -> bool {
+-    result <==> retained == observed
++    result <==> Identity { changed: observed.changed, ..retained } == observed
+ }

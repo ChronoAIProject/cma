@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io.rs
++++ b/src/ledger_import_io.rs
+@@ -94,3 +94,3 @@
+     } else {
+-        buffer
++        remaining
+     }

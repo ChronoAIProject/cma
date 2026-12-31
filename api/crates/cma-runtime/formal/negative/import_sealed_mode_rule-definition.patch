@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io_spec.rs
++++ b/src/ledger_import_io_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn import_sealed_mode_rule(links: u64, mode: u32, allowed: bool) -> bool {
+-    allowed <==> links == 1 && mode & 511u32 == 256
++    allowed <==> links >= 1 && mode & 511u32 == 256
+ }

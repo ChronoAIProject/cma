@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io.rs
++++ b/src/ledger_import_io.rs
+@@ -75,3 +75,3 @@
+ pub fn import_private_mode(links: u64, mode: u32) -> bool {
+-    links == 1 && mode & 0o077 == 0
++    links >= 1 && mode & 0o077 == 0
+ }

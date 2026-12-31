@@ -51,6 +51,36 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decide which observed files and components migration inspection can read."
+items = [
+    "ledger_import_io",
+    "ledger_import_io::ImportComponent",
+    "ledger_import_io::ImportComponent::Accepted",
+    "ledger_import_io::ImportComponent::SingleNameRequired",
+    "ledger_import_io::ImportComponent::NullByte",
+    "ledger_import_io::import_component",
+    "ledger_import_io::import_directory_skips",
+    "ledger_import_io::import_owned_file",
+    "ledger_import_io::import_private_mode",
+    "ledger_import_io::import_private_file",
+    "ledger_import_io::import_bounded_private_file",
+    "ledger_import_io::Identity::sealed_file",
+    "ledger_import_io::Identity::modification_time",
+    "ledger_import_io::import_read_size_matches",
+    "ledger_import_io::import_hash_chunk",
+    "ledger_import_io::Identity",
+    "ledger_import_io::import_file_identity_matches",
+    "ledger_import_io::Identity::device",
+    "ledger_import_io::Identity::inode",
+    "ledger_import_io::Identity::bytes",
+    "ledger_import_io::Identity::mode",
+    "ledger_import_io::Identity::links",
+    "ledger_import_io::Identity::modified",
+    "ledger_import_io::Identity::changed",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Admit only the original migration inventory record names, generation scopes and bounds."
 items = [
     "ledger_import_inventory",

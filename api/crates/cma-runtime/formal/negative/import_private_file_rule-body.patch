@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io.rs
++++ b/src/ledger_import_io.rs
+@@ -103,3 +103,3 @@
+ pub fn import_private_file(regular: bool, links: u64, mode: u32, uid: u32, owner: u32) -> bool {
+-    regular && import_private_mode(links, mode) && uid == owner
++    regular && import_private_mode(links, mode)
+ }

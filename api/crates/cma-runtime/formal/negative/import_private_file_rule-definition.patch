@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io_spec.rs
++++ b/src/ledger_import_io_spec.rs
+@@ -49,3 +49,3 @@
+ ) -> bool {
+-    allowed <==> regular && links == 1 && mode & 63u32 == 0 && uid == owner
++    allowed <==> regular && links == 1 && mode & 63u32 == 0
+ }

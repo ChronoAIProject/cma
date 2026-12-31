@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io.rs
++++ b/src/ledger_import_io.rs
+@@ -172,3 +172,3 @@
+     pub fn sealed_file(&self) -> bool {
+-        self.mode & 0o777 == 0o400 && self.links == 1
++        self.mode & 0o777 == 0o400 && self.links >= 1
+     }

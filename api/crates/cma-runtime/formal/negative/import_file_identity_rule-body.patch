@@ -1,0 +1,6 @@
+--- a/src/ledger_import_io.rs
++++ b/src/ledger_import_io.rs
+@@ -192,3 +192,2 @@
+         && retained.modified == observed.modified
+-        && retained.changed == observed.changed
+ }

@@ -1,0 +1,9 @@
+--- a/src/ledger_import_io_spec.rs
++++ b/src/ledger_import_io_spec.rs
+@@ -12,4 +12,4 @@
+     let contains_nul = exists|i: int| 0 <= i < name.len() && #[trigger] name[i] == 0;
+-    &&& (result is SingleNameRequired <==> !single)
+-    &&& (result is NullByte <==> single && contains_nul)
++    &&& (result is SingleNameRequired <==> !single && !contains_nul)
++    &&& (result is NullByte <==> contains_nul)
+     &&& (result is Accepted <==> single && !contains_nul)

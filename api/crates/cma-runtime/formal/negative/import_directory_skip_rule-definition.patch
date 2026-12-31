@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io_spec.rs
++++ b/src/ledger_import_io_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn import_directory_skip_rule(name: Seq<u8>, skip: bool) -> bool {
+-    skip <==> import_dot_name(name)
++    skip <==> same_bytes(name, b"."@)
+ }

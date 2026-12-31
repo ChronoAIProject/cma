@@ -1,51 +1,23 @@
 //! Descriptor-relative read-only traversal. No ancestor or leaf symlink follows.
 use std::ffi::{CStr, CString};
-use std::fs::{File, Metadata};
+use std::fs::File;
 use std::io::Read;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path};
 
-use super::{changed, invalid, invalid_guard, invalid_io, Budget};
+use cma_runtime::ledger_import_io::{
+    ImportComponent, import_bounded_private_file, import_component, import_directory_skips,
+    import_file_identity_matches, import_hash_chunk, import_owned_file, import_private_file,
+    import_read_size_matches,
+};
+
+use super::{Budget, changed, invalid, invalid_guard, invalid_io};
 use crate::failure::Result;
 
 pub(crate) struct Directory(pub(super) File);
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Identity {
-    pub(super) device: u64,
-    pub(super) inode: u64,
-    pub(crate) bytes: u64,
-    mode: u32,
-    links: u64,
-    modified: (i64, i64),
-    changed: (i64, i64),
-}
-
-impl From<Metadata> for Identity {
-    fn from(m: Metadata) -> Self {
-        Self {
-            device: m.dev(),
-            inode: m.ino(),
-            bytes: m.len(),
-            mode: m.mode(),
-            links: m.nlink(),
-            modified: (m.mtime(), m.mtime_nsec()),
-            changed: (m.ctime(), m.ctime_nsec()),
-        }
-    }
-}
-
-impl Identity {
-    pub(super) fn sealed_file(&self) -> bool {
-        self.mode & 0o777 == 0o400 && self.links == 1
-    }
-
-    pub(super) fn modification_time(&self) -> (i64, i64) {
-        self.modified
-    }
-}
+pub(crate) use cma_runtime::ledger_import_io::Identity;
 
 impl Directory {
     pub(super) fn sync_file(&self, name: &str) -> Result<()> {
@@ -61,14 +33,16 @@ impl Directory {
         let metadata = file
             .metadata()
             .map_err(|e| invalid_io("io.file_identity.fstat", e))?;
-        if !metadata.is_file()
-            || metadata.nlink() != 1
-            || metadata.mode() & 0o077 != 0
-            || metadata.uid() != unsafe { libc::geteuid() }
-        {
+        if !import_private_file(
+            metadata.is_file(),
+            metadata.nlink(),
+            metadata.mode(),
+            metadata.uid(),
+            unsafe { libc::geteuid() },
+        ) {
             return Err(invalid_guard("io.file_identity.private_regular_file"));
         }
-        Ok(metadata.into())
+        Ok(Identity::from(metadata))
     }
 
     pub(super) fn hash_file(
@@ -82,23 +56,26 @@ impl Directory {
         let metadata = file
             .metadata()
             .map_err(|e| invalid_io("io.hash_file.fstat", e))?;
-        if !metadata.is_file()
-            || metadata.len() > maximum
-            || metadata.nlink() != 1
-            || metadata.mode() & 0o077 != 0
-            || metadata.uid() != unsafe { libc::geteuid() }
-        {
+        if !import_bounded_private_file(
+            metadata.is_file(),
+            metadata.len(),
+            maximum,
+            metadata.nlink(),
+            metadata.mode(),
+            metadata.uid(),
+            unsafe { libc::geteuid() },
+        ) {
             return Err(invalid_guard("io.hash_file.private_bounded_regular_file"));
         }
-        let before: Identity = metadata.into();
+        let before = Identity::from(metadata);
         budget.file(before.bytes)?;
         let mut remaining = before.bytes;
         let mut buffer = [0; 65536];
         let mut hash = Sha256::new();
         while remaining > 0 {
             budget.check()?;
-            let size =
-                usize::try_from(remaining.min(buffer.len() as u64)).map_err(|_| invalid())?;
+            let size = usize::try_from(import_hash_chunk(remaining, buffer.len() as u64))
+                .map_err(|_| invalid())?;
             let count = file
                 .read(&mut buffer[..size])
                 .map_err(|e| invalid_io("io.hash_file.read", e))?;
@@ -109,16 +86,20 @@ impl Directory {
             remaining -= count as u64;
         }
         let current = self.open_at(name, 0)?.ok_or_else(changed)?;
-        if Identity::from(
-            file.metadata()
-                .map_err(|e| invalid_io("io.hash_file.retained_fstat", e))?,
-        ) != before
-            || Identity::from(
+        if !import_file_identity_matches(
+            &before,
+            &Identity::from(
+                file.metadata()
+                    .map_err(|e| invalid_io("io.hash_file.retained_fstat", e))?,
+            ),
+        ) || !import_file_identity_matches(
+            &before,
+            &Identity::from(
                 current
                     .metadata()
                     .map_err(|e| invalid_io("io.hash_file.current_fstat", e))?,
-            ) != before
-        {
+            ),
+        ) {
             return Err(changed());
         }
         Ok(crate::command::hex(&hash.finalize()))
@@ -135,13 +116,16 @@ impl Directory {
         let metadata = file
             .metadata()
             .map_err(|e| invalid_io("io.deserialize.fstat", e))?;
-        if !metadata.is_file()
-            || metadata.len() > maximum
-            || metadata.uid() != unsafe { libc::geteuid() }
-        {
+        if !import_owned_file(
+            metadata.is_file(),
+            metadata.len(),
+            maximum,
+            metadata.uid(),
+            unsafe { libc::geteuid() },
+        ) {
             return Err(invalid_guard("io.deserialize.owned_bounded_regular_file"));
         }
-        let before: Identity = metadata.into();
+        let before = Identity::from(metadata);
         if !before.sealed_file() {
             return Err(invalid_guard("io.deserialize.sealed_file"));
         }
@@ -164,16 +148,20 @@ impl Directory {
         // Stream decoding: never retain a second manifest-sized byte buffer.
         let value = serde_json::from_reader(&mut reader).map_err(|_| invalid())?;
         let current = self.open_at(name, 0)?.ok_or_else(changed)?;
-        if Identity::from(
-            file.metadata()
-                .map_err(|e| invalid_io("io.deserialize.retained_fstat", e))?,
-        ) != before
-            || Identity::from(
+        if !import_file_identity_matches(
+            &before,
+            &Identity::from(
+                file.metadata()
+                    .map_err(|e| invalid_io("io.deserialize.retained_fstat", e))?,
+            ),
+        ) || !import_file_identity_matches(
+            &before,
+            &Identity::from(
                 current
                     .metadata()
                     .map_err(|e| invalid_io("io.deserialize.current_fstat", e))?,
-            ) != before
-        {
+            ),
+        ) {
             return Err(changed());
         }
         budget.check()?;
@@ -203,11 +191,10 @@ impl Directory {
     }
 
     pub(crate) fn identity(&self) -> Result<Identity> {
-        Ok(self
-            .0
+        self.0
             .metadata()
-            .map_err(|e| invalid_io("io.identity.fstat", e))?
-            .into())
+            .map(Identity::from)
+            .map_err(|e| invalid_io("io.identity.fstat", e))
     }
 
     pub(crate) fn child(&self, name: &str) -> Result<Option<Self>> {
@@ -220,8 +207,14 @@ impl Directory {
     }
 
     pub(super) fn open_at(&self, name: &str, flags: i32) -> Result<Option<File>> {
-        if name.is_empty() || name == "." || name == ".." || name.contains('/') {
-            return Err(invalid_guard("io.open_at.single_component"));
+        match import_component(name.as_bytes()) {
+            ImportComponent::Accepted => {}
+            ImportComponent::SingleNameRequired => {
+                return Err(invalid_guard("io.open_at.single_component"));
+            }
+            ImportComponent::NullByte => {
+                return Err(invalid_guard("io.open_at.nul_free_component"));
+            }
         }
         let name =
             CString::new(name).map_err(|_| invalid_guard("io.open_at.nul_free_component"))?;
@@ -306,7 +299,7 @@ impl Directory {
             let name = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }
                 .to_str()
                 .map_err(|_| invalid())?;
-            if name == "." || name == ".." {
+            if import_directory_skips(name.as_bytes()) {
                 continue;
             }
             budget.entry(name.len())?;
@@ -348,35 +341,43 @@ impl Directory {
         let metadata = file
             .metadata()
             .map_err(|e| invalid_io("io.read.fstat", e))?;
-        if !metadata.is_file()
-            || metadata.len() > maximum
-            || metadata.uid() != unsafe { libc::geteuid() }
-        {
+        if !import_owned_file(
+            metadata.is_file(),
+            metadata.len(),
+            maximum,
+            metadata.uid(),
+            unsafe { libc::geteuid() },
+        ) {
             return Err(invalid_guard("io.read.owned_bounded_regular_file"));
         }
-        let before: Identity = metadata.into();
+        let before = Identity::from(metadata);
         budget.file(before.bytes)?;
         let mut bytes = Vec::with_capacity(usize::try_from(before.bytes).map_err(|_| invalid())?);
         (&mut file)
             .take(maximum + 1)
             .read_to_end(&mut bytes)
             .map_err(|e| invalid_io("io.read.read_to_end", e))?;
-        if bytes.len() as u64 != before.bytes
-            || Identity::from(
-                file.metadata()
-                    .map_err(|e| invalid_io("io.read.retained_fstat", e))?,
-            ) != before
+        if !import_read_size_matches(bytes.len() as u64, before.bytes)
+            || !import_file_identity_matches(
+                &before,
+                &Identity::from(
+                    file.metadata()
+                        .map_err(|e| invalid_io("io.read.retained_fstat", e))?,
+                ),
+            )
         {
             return Err(changed());
         }
         // A replaced directory entry must not silently be attributed to the old handle.
         let current = self.open_at(name, 0)?.ok_or_else(changed)?;
-        if Identity::from(
-            current
-                .metadata()
-                .map_err(|e| invalid_io("io.read.current_fstat", e))?,
-        ) != before
-        {
+        if !import_file_identity_matches(
+            &before,
+            &Identity::from(
+                current
+                    .metadata()
+                    .map_err(|e| invalid_io("io.read.current_fstat", e))?,
+            ),
+        ) {
             return Err(changed());
         }
         budget.check()?;

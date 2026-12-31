@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io.rs
++++ b/src/ledger_import_io.rs
+@@ -67,3 +67,3 @@
+ pub fn import_owned_file(regular: bool, size: u64, limit: u64, uid: u32, owner: u32) -> bool {
+-    regular && size <= limit && uid == owner
++    regular && size < limit && uid == owner
+ }

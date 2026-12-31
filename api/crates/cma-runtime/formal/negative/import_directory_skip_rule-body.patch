@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io.rs
++++ b/src/ledger_import_io.rs
+@@ -59,3 +59,3 @@
+ pub fn import_directory_skips(name: &[u8]) -> bool {
+-    exact_bytes(name, b".") || exact_bytes(name, b"..")
++    exact_bytes(name, b".")
+ }

@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io_spec.rs
++++ b/src/ledger_import_io_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn import_private_mode_rule(links: u64, mode: u32, allowed: bool) -> bool {
+-    allowed <==> links == 1 && mode & 63u32 == 0
++    allowed <==> links >= 1 && mode & 63u32 == 0
+ }

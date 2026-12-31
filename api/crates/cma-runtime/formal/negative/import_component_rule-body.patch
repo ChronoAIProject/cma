@@ -1,0 +1,6 @@
+--- a/src/ledger_import_io.rs
++++ b/src/ledger_import_io.rs
+@@ -42,2 +42,3 @@
+         if name[index] == b'/' {
++            if nul { return ImportComponent::NullByte; }
+             return ImportComponent::SingleNameRequired;
