@@ -1132,3 +1132,6 @@ mod recovery_settlement_claim;
 
 #[path = "boundary/agent_log_legacy_preview.rs"]
 mod agent_log_legacy_preview;
+
+#[path = "boundary/recovery_accepted_owner.rs"]
+mod recovery_accepted_owner;

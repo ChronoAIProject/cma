@@ -1,0 +1,9 @@
+--- a/src/agent_capacity_recovery/accepted_owner_spec.rs
++++ b/src/agent_capacity_recovery/accepted_owner_spec.rs
+@@ -7,3 +7,5 @@
+     let original_person = owner matches RecoveryOwner::Person(subject) && subject@ == expected_subject@;
+-    allowed == (original_person && original_creation)
++    let organization = owner matches RecoveryOwner::Organization(subject) && subject@ == expected_subject@;
++    if allowed { (original_person || organization) && original_creation }
++    else { !(original_person && original_creation) }
+ }

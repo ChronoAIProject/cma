@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/accepted_owner.rs
++++ b/src/agent_capacity_recovery/accepted_owner.rs
+@@ -29,3 +29,3 @@
+         && observed.fingerprint == requested.fingerprint
+-        && matches!(owner, RecoveryOwner::Person(subject) if subject == expected_subject)
++        && matches!(owner, RecoveryOwner::Organization(subject) if subject == expected_subject)
+ }
