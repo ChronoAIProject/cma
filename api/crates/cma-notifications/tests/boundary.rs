@@ -1378,13 +1378,13 @@ fn automatic_notices_preserve_the_cause_and_destination() {
         assert_eq!(
             plan_automatic_notice(AutomaticTrigger::SandboxPaused {
                 sandbox: "s1",
-                generation: 3,
+                operation: "p3",
                 origin,
             }),
             action.map(|action| AutomaticNotice {
                 cause: AutomaticCause::Pause {
                     sandbox: "s1",
-                    generation: 3
+                    operation: "p3"
                 },
                 destination: AutomaticDestination::Sandbox("s1"),
                 kind: AutomaticKind::SandboxPaused,

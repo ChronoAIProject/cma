@@ -4,9 +4,9 @@ use crate::rules::direct_subject_result;
 
 pub open spec fn planned_notice(trigger: AutomaticTrigger<'_>) -> Option<AutomaticNotice<'_>> {
     match trigger {
-        AutomaticTrigger::SandboxPaused { sandbox, generation, origin } => match origin {
+        AutomaticTrigger::SandboxPaused { sandbox, operation, origin } => match origin {
             PauseOrigin::Inactivity | PauseOrigin::Credit => Some(AutomaticNotice {
-                cause: AutomaticCause::Pause { sandbox, generation },
+                cause: AutomaticCause::Pause { sandbox, operation },
                 destination: AutomaticDestination::Sandbox(sandbox),
                 kind: AutomaticKind::SandboxPaused,
                 action: if origin == PauseOrigin::Inactivity { AutomaticAction::Resume } else { AutomaticAction::AddCredit },
@@ -52,7 +52,7 @@ pub open spec fn automatic_notice_result(trigger: AutomaticTrigger<'_>, result: 
 
 pub open spec fn same_automatic_cause(expected: AutomaticCause<'_>, observed: AutomaticCause<'_>) -> bool {
     match (expected, observed) {
-        (AutomaticCause::Pause { sandbox, generation }, AutomaticCause::Pause { sandbox: id, generation: seq }) => sandbox@ == id@ && generation == seq,
+        (AutomaticCause::Pause { sandbox, operation }, AutomaticCause::Pause { sandbox: id, operation: key }) => sandbox@ == id@ && operation@ == key@,
         (AutomaticCause::Reminder { sandbox, cycle, number }, AutomaticCause::Reminder { sandbox: id, cycle: seq, number: ordinal }) => sandbox@ == id@ && cycle == seq && number == ordinal,
         (AutomaticCause::Approval { agent, request }, AutomaticCause::Approval { agent: id, request: key }) => agent@ == id@ && request@ == key@,
         (AutomaticCause::RuntimeUpdate { sandbox, operation }, AutomaticCause::RuntimeUpdate { sandbox: id, operation: key }) => sandbox@ == id@ && operation@ == key@,
@@ -63,11 +63,11 @@ pub open spec fn same_automatic_cause(expected: AutomaticCause<'_>, observed: Au
 
 pub open spec fn valid_automatic_cause(cause: AutomaticCause<'_>) -> bool {
     match cause {
-        AutomaticCause::Pause { sandbox, .. } | AutomaticCause::Reminder { sandbox, .. } =>
+        AutomaticCause::Reminder { sandbox, .. } =>
             direct_subject_result(sandbox, true),
         AutomaticCause::Approval { agent, request } =>
             direct_subject_result(agent, true) && direct_subject_result(request, true),
-        AutomaticCause::RuntimeUpdate { sandbox, operation } =>
+        AutomaticCause::Pause { sandbox, operation } | AutomaticCause::RuntimeUpdate { sandbox, operation } =>
             direct_subject_result(sandbox, true) && direct_subject_result(operation, true),
         AutomaticCause::ExhaustedCredit { issuer, episode } =>
             direct_subject_result(issuer, true) && direct_subject_result(episode, true),
@@ -109,7 +109,7 @@ pub open spec fn automatic_upsert_result(
                     AutomaticKind::CreditUsedUp => "credit_used_up",
                 };
                 let (object, cause) = match notice.cause {
-                    AutomaticCause::Pause { sandbox, generation } => (sandbox, CauseIdentity::Sequence(generation)),
+                    AutomaticCause::Pause { sandbox, operation } => (sandbox, CauseIdentity::Id(operation)),
                     AutomaticCause::Reminder { sandbox, cycle, .. } => (sandbox, CauseIdentity::Sequence(cycle)),
                     AutomaticCause::Approval { agent, request } => (agent, CauseIdentity::Id(request)),
                     AutomaticCause::RuntimeUpdate { sandbox, operation } => (sandbox, CauseIdentity::Id(operation)),

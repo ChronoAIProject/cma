@@ -46,7 +46,7 @@ pub enum ReminderNumber {
 pub enum AutomaticTrigger<'a> {
     SandboxPaused {
         sandbox: &'a str,
-        generation: u64,
+        operation: &'a str,
         origin: PauseOrigin,
     },
     PauseReminder {
@@ -78,7 +78,7 @@ pub enum AutomaticTrigger<'a> {
 pub enum AutomaticCause<'a> {
     Pause {
         sandbox: &'a str,
-        generation: u64,
+        operation: &'a str,
     },
     Reminder {
         sandbox: &'a str,
@@ -163,13 +163,10 @@ pub fn plan_automatic_notice(trigger: AutomaticTrigger<'_>) -> Option<AutomaticN
     Some(match trigger {
         AutomaticTrigger::SandboxPaused {
             sandbox,
-            generation,
+            operation,
             origin,
         } => AutomaticNotice {
-            cause: AutomaticCause::Pause {
-                sandbox,
-                generation,
-            },
+            cause: AutomaticCause::Pause { sandbox, operation },
             destination: AutomaticDestination::Sandbox(sandbox),
             kind: AutomaticKind::SandboxPaused,
             action: match origin {
@@ -242,15 +239,17 @@ pub fn prepare_automatic_notice<'a>(
     let evidence = evidence?;
     let same_cause = match (notice.cause, evidence.cause) {
         (
-            AutomaticCause::Pause {
-                sandbox,
-                generation,
-            },
+            AutomaticCause::Pause { sandbox, operation },
             AutomaticCause::Pause {
                 sandbox: actual,
-                generation: retained,
+                operation: retained,
             },
-        ) => valid_direct_subject(sandbox) && sandbox == actual && generation == retained,
+        ) => {
+            valid_direct_subject(sandbox)
+                && valid_direct_subject(operation)
+                && sandbox == actual
+                && operation == retained
+        }
         (
             AutomaticCause::Reminder {
                 sandbox,
@@ -379,10 +378,7 @@ pub fn plan_automatic_upsert<'a>(
         AutomaticKind::CreditUsedUp => "credit_used_up",
     };
     let (object, cause) = match notice.cause {
-        AutomaticCause::Pause {
-            sandbox,
-            generation,
-        } => (sandbox, CauseIdentity::Sequence(generation)),
+        AutomaticCause::Pause { sandbox, operation } => (sandbox, CauseIdentity::Id(operation)),
         AutomaticCause::Reminder { sandbox, cycle, .. } => {
             (sandbox, CauseIdentity::Sequence(cycle))
         }

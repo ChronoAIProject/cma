@@ -1,6 +1,6 @@
 --- a/src/triggers.rs
 +++ b/src/triggers.rs
-@@ -329,3 +329,3 @@
+@@ -328,3 +328,3 @@
      );
 -    if valid_direct_subject(owner) && owner == evidence.subject && same_cause && same_action {
 +    if valid_direct_subject(owner) && same_cause && same_action {

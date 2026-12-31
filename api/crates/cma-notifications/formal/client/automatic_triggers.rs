@@ -5,13 +5,13 @@ verus! {
 
 pub fn check_automatic_notice() {
     let manual = plan_automatic_notice(AutomaticTrigger::SandboxPaused {
-        sandbox: "s1", generation: 3, origin: PauseOrigin::Manual,
+        sandbox: "s1", operation: "p3", origin: PauseOrigin::Manual,
     });
     let inactivity = plan_automatic_notice(AutomaticTrigger::SandboxPaused {
-        sandbox: "s1", generation: 3, origin: PauseOrigin::Inactivity,
+        sandbox: "s1", operation: "p3", origin: PauseOrigin::Inactivity,
     });
     let credit = plan_automatic_notice(AutomaticTrigger::SandboxPaused {
-        sandbox: "s1", generation: 3, origin: PauseOrigin::Credit,
+        sandbox: "s1", operation: "p3", origin: PauseOrigin::Credit,
     });
     let reminder = plan_automatic_notice(AutomaticTrigger::PauseReminder {
         sandbox: "s1", cycle: 3, number: ReminderNumber::Second,
@@ -22,7 +22,7 @@ pub fn check_automatic_notice() {
     });
     let exhausted = plan_automatic_notice(AutomaticTrigger::CreditUsedUp { issuer: "issuer", episode: "e1" });
     let ghost paused = AutomaticNotice {
-        cause: AutomaticCause::Pause { sandbox: "s1", generation: 3 },
+        cause: AutomaticCause::Pause { sandbox: "s1", operation: "p3" },
         destination: AutomaticDestination::Sandbox("s1"), kind: AutomaticKind::SandboxPaused, action: AutomaticAction::Resume,
     };
     let ghost timely = AutomaticNotice {
@@ -50,16 +50,19 @@ pub fn check_automatic_recipient() {
         reveal_strlit("owner");
         reveal_strlit("other");
         reveal_strlit("s1");
+        reveal_strlit("p3");
+        reveal_strlit("p2");
         assert(vstd::utf8::encode_utf8("owner"@).len() == 5) by(compute);
         assert(vstd::utf8::encode_utf8("s1"@).len() == 2) by(compute);
+        assert(vstd::utf8::encode_utf8("p3"@).len() == 2) by(compute);
     }
-    let cause = AutomaticCause::Pause { sandbox: "s1", generation: 3 };
-    let trigger = AutomaticTrigger::SandboxPaused { sandbox: "s1", generation: 3, origin: PauseOrigin::Inactivity };
+    let cause = AutomaticCause::Pause { sandbox: "s1", operation: "p3" };
+    let trigger = AutomaticTrigger::SandboxPaused { sandbox: "s1", operation: "p3", origin: PauseOrigin::Inactivity };
     let observed = AvailableAction { subject: "owner", cause, action: AutomaticAction::Resume };
     let accepted = prepare_automatic_notice("owner", trigger, Some(observed));
     let foreign = prepare_automatic_notice("owner", trigger, Some(AvailableAction { subject: "other", ..observed }));
     let stale = prepare_automatic_notice("owner", trigger, Some(AvailableAction {
-        cause: AutomaticCause::Pause { sandbox: "s1", generation: 2 }, ..observed
+        cause: AutomaticCause::Pause { sandbox: "s1", operation: "p2" }, ..observed
     }));
     let wrong_action = prepare_automatic_notice("owner", trigger, Some(AvailableAction { action: AutomaticAction::AddCredit, ..observed }));
     let absent = prepare_automatic_notice("owner", trigger, None);

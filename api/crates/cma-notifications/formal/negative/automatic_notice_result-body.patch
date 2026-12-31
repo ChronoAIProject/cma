@@ -1,6 +1,6 @@
 --- a/src/triggers.rs
 +++ b/src/triggers.rs
-@@ -177,3 +177,4 @@
+@@ -174,3 +174,4 @@
                  PauseOrigin::Credit => AutomaticAction::AddCredit,
 -                PauseOrigin::Manual | PauseOrigin::Other => return None,
 +                PauseOrigin::Manual => AutomaticAction::Resume,
