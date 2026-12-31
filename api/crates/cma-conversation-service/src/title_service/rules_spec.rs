@@ -1,3 +1,5 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 
 pub open spec fn title_holder_rule(holder: &str, result: bool) -> bool {

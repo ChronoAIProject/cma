@@ -3,8 +3,6 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
-use vstd::string::StringSliceAdditionalSpecFns;
-#[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
 // Rule — A coordination holder must contain a non-whitespace character and fit within 256 UTF-8 bytes.
