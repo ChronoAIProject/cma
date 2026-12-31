@@ -674,10 +674,24 @@ pub open spec fn cold_receiver_parent_result(status: SandboxStatus, stored: Opti
     (result ==> eligible && same) && (eligible && same ==> result)
 }
 
-pub open spec fn allocated_receiver_home_result(sandbox_operation: bool, parent: &str, expected_parent: &str,
+pub open spec fn allocated_receiver_home_result(resource: &OperationResource, parent: &str, expected_parent: &str,
     allocation: &str, expected_allocation: &str, controller_present: bool, result: bool) -> bool {
-    result <==> (parent@, allocation@, sandbox_operation, controller_present)
-        == (expected_parent@, expected_allocation@, true, false)
+    result <==> (*resource is Sandbox && !controller_present
+        && (parent@, allocation@) == (expected_parent@, expected_allocation@))
+}
+
+pub open spec fn allocated_home_route_result<Claim, Authority>(
+    claim: Option<Claim>,
+    authority: Option<Authority>,
+    pool_present: bool,
+    result: AllocatedHomeRoute<Claim, Authority>,
+) -> bool {
+    let plain = claim is None && authority is None && !pool_present;
+    let paired = claim is Some && authority is Some;
+    &&& (result is Plain <==> plain)
+    &&& (result is Refuse <==> !plain && !paired)
+    &&& (result matches AllocatedHomeRoute::Native(pinned_claim, receipt_authority)
+        ==> (claim, authority) == (Some(pinned_claim), Some(receipt_authority)))
 }
 
 pub open spec fn startup_runtime_target_result(generation: Option<u64>, boot: Option<&str>,

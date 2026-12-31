@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::OperationResource;
-use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, takeover_operation_scope};
+use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, AllocatedHomeRoute};
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_operation_runner::ownership::OwnerIdentity;
 use cma_operation_runner::receiver::{
@@ -1784,7 +1784,7 @@ fn cold_receiver_parent_rejects_a_changed_lease_or_parent() {
 #[test]
 fn allocated_receiver_requires_only_the_exact_sandbox_and_allocation() {
     assert!(allocated_receiver_home_matches(
-        true,
+        &OperationResource::Sandbox,
         "sandbox",
         "sandbox",
         "allocation",
@@ -1792,7 +1792,7 @@ fn allocated_receiver_requires_only_the_exact_sandbox_and_allocation() {
         false
     ));
     assert!(!allocated_receiver_home_matches(
-        true,
+        &OperationResource::Sandbox,
         "sandbox",
         "sandbox",
         "allocation",
@@ -1800,7 +1800,7 @@ fn allocated_receiver_requires_only_the_exact_sandbox_and_allocation() {
         true
     ));
     assert!(!allocated_receiver_home_matches(
-        true,
+        &OperationResource::Sandbox,
         "sandbox",
         "sandbox",
         "allocation",
@@ -1808,7 +1808,7 @@ fn allocated_receiver_requires_only_the_exact_sandbox_and_allocation() {
         false
     ));
     assert!(!allocated_receiver_home_matches(
-        true,
+        &OperationResource::Sandbox,
         "sandbox",
         "other",
         "allocation",
@@ -1816,13 +1816,25 @@ fn allocated_receiver_requires_only_the_exact_sandbox_and_allocation() {
         false
     ));
     assert!(!allocated_receiver_home_matches(
-        false,
+        &OperationResource::Agent("agent".into()),
         "sandbox",
         "sandbox",
         "allocation",
         "allocation",
         false
     ));
+}
+
+#[test]
+fn allocated_home_requires_a_plain_or_paired_native_receipt() {
+    for pool in [false, true] {
+        for (claim, authority) in [(Some(3), None), (None, Some(9))] {
+            assert!(matches!(allocated_home_route(claim, authority, pool), AllocatedHomeRoute::Refuse));
+        }
+        assert!(matches!(allocated_home_route(Some(3), Some(9), pool), AllocatedHomeRoute::Native(3, 9)));
+    }
+    assert!(matches!(allocated_home_route::<u64, u64>(None, None, false), AllocatedHomeRoute::Plain));
+    assert!(matches!(allocated_home_route::<u64, u64>(None, None, true), AllocatedHomeRoute::Refuse));
 }
 
 #[test]

@@ -1,5 +1,5 @@
 use cma_operation_runner::fenced_timeout::OperationResource;
-use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, takeover_operation_scope};
+use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, AllocatedHomeRoute};
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_operation_runner::receiver::{provider_object_frame_matches, receiver_claim_context_matches, ReceiverQuiescence, ReceiverResource};
 use cma_operation_runner::receiver::{
@@ -1442,14 +1442,28 @@ pub fn check_cold_receiver_parent(status: SandboxStatus, stored: Option<&ActiveO
     }));
 }
 
-pub fn check_allocated_receiver_home(sandbox_operation: bool, parent: &str, expected_parent: &str,
+pub fn check_allocated_receiver_home_matches(resource: &OperationResource, parent: &str, expected_parent: &str,
     allocation: &str, expected_allocation: &str, controller: bool) {
-    let controlled = allocated_receiver_home_matches(true, "sandbox", "sandbox", "allocation", "allocation", true);
-    assert(!controlled); // checks allocated_receiver_home_result with check_allocated_receiver_home in receiver_cases::allocated_receiver_requires_only_the_exact_sandbox_and_allocation
-    let local = allocated_receiver_home_matches(true, "sandbox", "sandbox", "allocation", "allocation", false);
+    let sandbox = &OperationResource::Sandbox;
+    let controlled = allocated_receiver_home_matches(sandbox, "sandbox", "sandbox", "allocation", "allocation", true);
+    let local = allocated_receiver_home_matches(sandbox, "sandbox", "sandbox", "allocation", "allocation", false);
     assert(local);
-    let observed = allocated_receiver_home_matches(sandbox_operation, parent, expected_parent, allocation, expected_allocation, controller);
-    assert(observed == (sandbox_operation && parent@ == expected_parent@ && allocation@ == expected_allocation@ && !controller));
+    let child = OperationResource::Workspace("workspace".to_owned());
+    let foreign = allocated_receiver_home_matches(&child, "sandbox", "sandbox", "allocation", "allocation", false);
+    assert(!foreign);
+    let observed = allocated_receiver_home_matches(resource, parent, expected_parent, allocation, expected_allocation, controller);
+    let ghost exact = *resource is Sandbox && parent@ == expected_parent@ && allocation@ == expected_allocation@ && !controller;
+    assert(!controlled && observed == exact); // checks allocated_receiver_home_result with check_allocated_receiver_home_matches in receiver_cases::allocated_receiver_requires_only_the_exact_sandbox_and_allocation
+}
+
+pub fn check_allocated_home_route(claim: Option<u64>, authority: Option<u64>, pool_present: bool) {
+    let plain = allocated_home_route::<u64, u64>(None, None, false);
+    let unexpected_pool = allocated_home_route::<u64, u64>(None, None, true);
+    let partial = allocated_home_route(Some(3u64), None::<u64>, false);
+    let native = allocated_home_route(Some(3u64), Some(9u64), false);
+    assert(plain is Plain && unexpected_pool is Refuse && partial is Refuse && native == AllocatedHomeRoute::Native(3, 9)); // checks allocated_home_route_result with check_allocated_home_route in receiver_cases::allocated_home_requires_a_plain_or_paired_native_receipt
+    let observed = allocated_home_route(claim, authority, pool_present);
+    assert(observed matches AllocatedHomeRoute::Native(pinned, receipt) ==> claim == Some(pinned) && authority == Some(receipt));
 }
 
 pub fn check_startup_runtime_target(generation: Option<u64>, boot: Option<&str>) {

@@ -954,19 +954,40 @@ pub fn cold_receiver_parent_matches(
 }
 
 /// Rule — An allocated home must belong to its Sandbox and canonical allocation, with no controller.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures allocated_receiver_home_result(sandbox_operation, parent, expected_parent, allocation, expected_allocation, controller_present, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures allocated_receiver_home_result(resource, parent, expected_parent, allocation, expected_allocation, controller_present, result)))]
 pub fn allocated_receiver_home_matches(
-    sandbox_operation: bool,
+    resource: &OperationResource,
     parent: &str,
     expected_parent: &str,
     allocation: &str,
     expected_allocation: &str,
     controller_present: bool,
 ) -> bool {
-    sandbox_operation
+    matches!(resource, OperationResource::Sandbox)
         && parent == expected_parent
         && allocation == expected_allocation
         && !controller_present
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AllocatedHomeRoute<Claim, Authority> {
+    Plain,
+    Native(Claim, Authority),
+    Refuse,
+}
+
+/// Rule — A native Home requires both the pinned claim and receipt authority. A plain Home must have neither and no retained pool.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures allocated_home_route_result(claim, authority, pool_present, result)))]
+pub fn allocated_home_route<Claim, Authority>(
+    claim: Option<Claim>,
+    authority: Option<Authority>,
+    pool_present: bool,
+) -> AllocatedHomeRoute<Claim, Authority> {
+    match (claim, authority) {
+        (Some(claim), Some(authority)) => AllocatedHomeRoute::Native(claim, authority),
+        (None, None) if !pool_present => AllocatedHomeRoute::Plain,
+        _ => AllocatedHomeRoute::Refuse,
+    }
 }
 
 /// Rule — A startup runtime target borrows the recorded nonempty boot id and retains its positive generation.

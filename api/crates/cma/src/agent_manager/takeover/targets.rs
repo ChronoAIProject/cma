@@ -1,8 +1,9 @@
 use crate::sandbox::worker::fenced_timeout::{
-    OperationContext, OperationResource, QuiescenceTarget,
+    OperationContext, QuiescenceTarget,
 };
 use cma_operation_runner::receiver::{
-    active_image_update_source_matches, active_receiver_parent, allocated_receiver_home_matches,
+    active_image_update_source_matches, active_receiver_parent, allocated_home_route,
+    allocated_receiver_home_matches, AllocatedHomeRoute,
     anchored_receiver_generation_matches,
     cold_native_handle_matches, cold_receiver_parent_matches, idle_reopen_binding_matches,
     idle_reopen_receipt_matches, image_update_home_eligible, image_update_replacement_generation,
@@ -361,7 +362,7 @@ impl ReceiverTarget {
             return None;
         };
         if !allocated_receiver_home_matches(
-            ctx.resource == OperationResource::Sandbox,
+            &ctx.resource,
             sandbox.id.as_str(),
             ctx.sandbox_id.as_str(),
             allocation_id,
@@ -373,9 +374,13 @@ impl ReceiverTarget {
         let home = sandbox.lifecycle.home.as_ref()?;
         home.validate(&sandbox.id).ok()?;
         let attachment = home.attachment()?;
-        match (claim, attachment.receipt.native_authority.as_deref()) {
-            (None, None) if home.native_pool.is_none() => {}
-            (Some(expected), Some(authority)) => {
+        match allocated_home_route(
+            claim.as_ref(),
+            attachment.receipt.native_authority.as_deref(),
+            home.native_pool.is_some(),
+        ) {
+            AllocatedHomeRoute::Plain => {}
+            AllocatedHomeRoute::Native(expected, authority) => {
                 let stored = home.retained_native_claim()?;
                 let stored_labels = stored
                     .request
@@ -454,7 +459,7 @@ impl ReceiverTarget {
                     return None;
                 }
             }
-            _ => return None,
+            AllocatedHomeRoute::Refuse => return None,
         }
         Some(attachment)
     }
