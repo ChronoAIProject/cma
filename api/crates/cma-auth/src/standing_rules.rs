@@ -256,6 +256,46 @@ impl DirectCommandDeferral<'_> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PostAuthReadSchedule {
+    DirectCommand,
+    ResponseSubmission,
+    AgentCommand,
+    SandboxDeletion,
+    Concurrent,
+}
+
+// Rule — Select the exact post-auth standing and custody schedule for the matched request.
+#[cfg_attr(verus_keep_ghost, verus_spec(schedule =>
+    ensures post_auth_schedule_rule(command, can_delete, command_authority, key, schedule),
+))]
+pub fn post_auth_read_schedule(
+    command: &DirectCommandDeferral<'_>,
+    can_delete: bool,
+    command_authority: bool,
+    key: bool,
+) -> PostAuthReadSchedule {
+    if command.complete(command_authority, key) {
+        PostAuthReadSchedule::DirectCommand
+    } else if command.unbound && is_response_command_route(command.method, command.route) {
+        PostAuthReadSchedule::ResponseSubmission
+    } else if command.unbound && is_agent_command_admission_route(command.method, command.route) {
+        PostAuthReadSchedule::AgentCommand
+    } else if defer_sandbox_delete(
+        command.enabled,
+        command.method,
+        command.route,
+        command.unbound,
+        can_delete,
+        key,
+    ) {
+        PostAuthReadSchedule::SandboxDeletion
+    } else {
+        PostAuthReadSchedule::Concurrent
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum RelayEntry<'a, P> {
     Refuse,
     RecheckPeer(&'a P),

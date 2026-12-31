@@ -594,3 +594,44 @@ fn post_auth_read_keeps_standing_refusal_priority_and_exact_evidence() {
         Ok((17, 41))
     );
 }
+
+#[test]
+fn post_auth_schedule_uses_the_exact_route_and_authority() {
+    use cma_auth::standing_rules::{
+        post_auth_read_schedule, DirectCommandDeferral, PostAuthReadSchedule::*,
+    };
+
+    let direct = DirectCommandDeferral {
+        enabled: true,
+        method: "POST",
+        route: Some("/api/v1/agents/{id}/input"),
+        unbound: true,
+        can_use_sandboxes: true,
+        independent: true,
+    };
+    let response = DirectCommandDeferral {
+        route: Some("/api/v2/responses"),
+        ..direct
+    };
+    let bound = DirectCommandDeferral {
+        unbound: false,
+        ..response
+    };
+    let deletion = DirectCommandDeferral {
+        method: "DELETE",
+        route: Some("/api/v1/sandboxes/{id}"),
+        ..direct
+    };
+    let spoofed = DirectCommandDeferral {
+        route: Some("/api/v1/agents/actual/input"),
+        ..direct
+    };
+
+    assert_eq!(post_auth_read_schedule(&direct, true, true, true), DirectCommand);
+    assert_eq!(post_auth_read_schedule(&direct, true, true, false), AgentCommand);
+    assert_eq!(post_auth_read_schedule(&response, true, true, true), ResponseSubmission);
+    assert_eq!(post_auth_read_schedule(&bound, true, true, true), Concurrent);
+    assert_eq!(post_auth_read_schedule(&deletion, true, true, true), SandboxDeletion);
+    assert_eq!(post_auth_read_schedule(&deletion, false, true, true), Concurrent);
+    assert_eq!(post_auth_read_schedule(&spoofed, true, true, true), Concurrent);
+}

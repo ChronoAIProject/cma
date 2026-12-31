@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -97,3 +97,3 @@
+ ) -> bool {
+-    let direct = may_check_direct_command(command) && command_authority && key;
++    let direct = may_check_direct_command(command) && command_authority;
+     let response = command.unbound && response_command_route(command.method, command.route);

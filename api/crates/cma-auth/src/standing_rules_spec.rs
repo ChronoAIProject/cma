@@ -91,6 +91,23 @@ pub open spec fn direct_command_deferral_rule(
     result == (may_check_direct_command(facts) && command_authority && key)
 }
 
+pub open spec fn post_auth_schedule_rule(
+    command: &DirectCommandDeferral, can_delete: bool, command_authority: bool, key: bool,
+    schedule: PostAuthReadSchedule,
+) -> bool {
+    let direct = may_check_direct_command(command) && command_authority && key;
+    let response = command.unbound && response_command_route(command.method, command.route);
+    let agent = command.unbound && agent_command_route(command.method, command.route);
+    let deletion = command.enabled && command.unbound && can_delete && key
+        && command.method@ == "DELETE"@ && command.route is Some
+        && command.route->Some_0@ == "/api/v1/sandboxes/{id}"@;
+    &&& (schedule is DirectCommand) == direct
+    &&& (schedule is ResponseSubmission) == (!direct && response)
+    &&& (schedule is AgentCommand) == (!direct && !response && agent)
+    &&& (schedule is SandboxDeletion) == (!direct && !response && !agent && deletion)
+    &&& (schedule is Concurrent) == (!direct && !response && !agent && !deletion)
+}
+
 pub open spec fn opening_standing_check_rule(
     defer_inventory: bool,
     personal_inventory: bool,

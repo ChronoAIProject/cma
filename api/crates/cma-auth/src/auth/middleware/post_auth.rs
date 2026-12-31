@@ -1,5 +1,7 @@
 use crate::request_audit::{self, Credential, VerifiedActor};
-use crate::standing_rules::{complete_post_auth_read, PostAuthReadRefusal};
+use crate::standing_rules::{
+    complete_post_auth_read, post_auth_read_schedule, PostAuthReadRefusal, PostAuthReadSchedule,
+};
 use axum::{
     extract::{MatchedPath, Request},
     http::Method,
@@ -26,8 +28,7 @@ pub(super) struct PostAuthInput {
     audit_actor: Option<VerifiedActor>,
     deletion_access: bool,
     personal_sandbox_list: bool,
-    deferred_sandbox_delete: bool,
-    deferred_direct_command: bool,
+    schedule: PostAuthReadSchedule,
 }
 
 impl PostAuthInput {
@@ -51,14 +52,6 @@ impl PostAuthInput {
         let enabled = auth.defer_personal_sandbox_list_standing;
         let method = request.method().as_str();
         let route = matched_path.as_deref();
-        let deferred_sandbox_delete = crate::standing_rules::defer_sandbox_delete(
-            enabled,
-            method,
-            route,
-            unbound,
-            resolved.authorization.allows(Capability::DeleteOwnSandbox),
-            valid_idempotency,
-        );
         let command = crate::standing_rules::DirectCommandDeferral {
             enabled,
             method,
@@ -75,7 +68,12 @@ impl PostAuthInput {
                 .delegated_credential
                 .as_deref()
                 .is_some_and(|token| auth.permits_oauth_or_key_commands(token));
-        let deferred_direct_command = command.complete(has_command_authority, valid_idempotency);
+        let schedule = post_auth_read_schedule(
+            &command,
+            resolved.authorization.allows(Capability::DeleteOwnSandbox),
+            has_command_authority,
+            valid_idempotency,
+        );
         Self {
             method: request.method().clone(),
             path: request.uri().path().to_owned(),
@@ -83,8 +81,7 @@ impl PostAuthInput {
             audit_actor: verified_audit_actor(auth, request, resolved, verified_proxy),
             deletion_access,
             personal_sandbox_list,
-            deferred_sandbox_delete,
-            deferred_direct_command,
+            schedule,
         }
     }
 }
@@ -102,11 +99,10 @@ pub(super) async fn verify(
         audit_actor,
         deletion_access,
         personal_sandbox_list,
-        deferred_sandbox_delete,
-        deferred_direct_command,
+        schedule,
     } = input;
     let matched_path = matched_path.as_deref();
-    if deferred_direct_command {
+    if schedule == PostAuthReadSchedule::DirectCommand {
         if auth.standing_cached_denial(&resolved.subject) {
             return Err(auth.deletion_problem());
         }
@@ -131,17 +127,16 @@ pub(super) async fn verify(
             api_bearer_custody: PostAuthDeferred::spawned_custody(custody_task),
         });
     }
-    let response_command = is_response_command_route(&method, matched_path);
-    if (response_command
-        || crate::standing_rules::is_agent_command_admission_route(method.as_str(), matched_path))
-        && resolved.binding.is_none()
-    {
+    if matches!(
+        schedule,
+        PostAuthReadSchedule::ResponseSubmission | PostAuthReadSchedule::AgentCommand
+    ) {
         if auth.standing_cached_denial(&resolved.subject) {
             return Err(auth.deletion_problem());
         }
         // The first V2 admission consumes the check after body extraction.
         // A slow upload must not carry an old allow into command reservation.
-        let standing_task = if response_command {
+        let standing_task = if schedule == PostAuthReadSchedule::ResponseSubmission {
             super::super::identity_lifetime::DeferredStandingTask::on_submission(
                 auth.standing.clone(),
                 resolved.subject.clone(),
@@ -160,7 +155,7 @@ pub(super) async fn verify(
             api_bearer_custody: PostAuthDeferred::spawned(standing_task, custody_task),
         });
     }
-    if deferred_sandbox_delete {
+    if schedule == PostAuthReadSchedule::SandboxDeletion {
         if auth.standing_cached_denial(&resolved.subject) {
             return Err(auth.deletion_problem());
         }

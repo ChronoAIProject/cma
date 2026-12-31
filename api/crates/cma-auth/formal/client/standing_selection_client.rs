@@ -342,4 +342,27 @@ pub fn check_post_auth_read(standing: Result<u64, u64>, audit: Result<(), u64>, 
     assert((actual matches Ok((opening, retained)) ==> standing == Ok(opening) && audit is Ok && retained == custody) && (actual matches Err(Standing(error)) ==> standing == Err(error)) && both_failed == Err(Standing(23)) && audit_failed == Err(AuditUnavailable) && accepted == Ok((17, 41))); // checks post_auth_read_rule with check_post_auth_read in standing_selection::post_auth_read_keeps_standing_refusal_priority_and_exact_evidence
 }
 
+pub fn check_post_auth_schedule(command: &DirectCommandDeferral, can_delete: bool, authority: bool, key: bool) {
+    use PostAuthReadSchedule::*;
+
+    let observed = post_auth_read_schedule(command, can_delete, authority, key);
+    let base = DirectCommandDeferral {
+        enabled: true, method: "POST", route: Some("/api/v1/agents/{id}/input"),
+        unbound: true, can_use_sandboxes: true, independent: true,
+    };
+    let response = DirectCommandDeferral { route: Some("/api/v2/responses"), ..base };
+    let bound = DirectCommandDeferral { unbound: false, ..response };
+    let deletion = DirectCommandDeferral {
+        method: "DELETE", route: Some("/api/v1/sandboxes/{id}"), ..base
+    };
+    let spoofed = DirectCommandDeferral { route: Some("/api/v1/agents/actual/input"), ..base };
+    let direct = post_auth_read_schedule(&base, true, true, true);
+    let opening = post_auth_read_schedule(&base, true, true, false);
+    let submission = post_auth_read_schedule(&response, true, true, true);
+    let bound = post_auth_read_schedule(&bound, true, true, true);
+    let sandbox = post_auth_read_schedule(&deletion, true, true, true);
+    let spoofed = post_auth_read_schedule(&spoofed, true, true, true);
+    assert((observed is DirectCommand ==> command.enabled && command.unbound && command.independent && command.can_use_sandboxes && authority && key) && direct is DirectCommand && opening is AgentCommand && submission is ResponseSubmission && bound is Concurrent && sandbox is SandboxDeletion && spoofed is Concurrent); // checks post_auth_schedule_rule with check_post_auth_schedule in standing_selection::post_auth_schedule_uses_the_exact_route_and_authority
+}
+
 }

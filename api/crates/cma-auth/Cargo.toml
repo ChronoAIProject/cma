@@ -1879,6 +1879,13 @@ items = [
     "standing_rules::PostAuthReadRefusal::Standing",
     "standing_rules::PostAuthReadRefusal::Standing::0",
     "standing_rules::PostAuthReadRefusal::AuditUnavailable",
+    "standing_rules::post_auth_read_schedule",
+    "standing_rules::PostAuthReadSchedule",
+    "standing_rules::PostAuthReadSchedule::DirectCommand",
+    "standing_rules::PostAuthReadSchedule::ResponseSubmission",
+    "standing_rules::PostAuthReadSchedule::AgentCommand",
+    "standing_rules::PostAuthReadSchedule::SandboxDeletion",
+    "standing_rules::PostAuthReadSchedule::Concurrent",
     "standing_rules::sole_post_auth_key",
 ]
 
