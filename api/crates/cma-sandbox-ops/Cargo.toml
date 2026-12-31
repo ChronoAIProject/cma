@@ -2012,6 +2012,7 @@ items = [
     "worker::receiver_placement_observation",
     "worker::receiver_placement_observation::observe_held_placement",
     "worker::receiver_placement_observation::observe_placement_loss",
+    "worker::receiver_placement_observation::observe_displaced_claim",
     "worker::receiver_placement::assigns_shard",
     "worker::receiver_placement::held_deadline",
     "worker::receiver_placement::loss_reason",

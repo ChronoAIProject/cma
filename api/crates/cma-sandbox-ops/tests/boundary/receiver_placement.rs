@@ -457,3 +457,72 @@ async fn receiver_placement_observes_the_original_scope() {
         assert_eq!(calls.replace(Vec::new()).as_slice(), steps);
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn displacement_rechecks_the_live_scope_before_releasing() {
+    use cma_operation_runner::receiver::DisplacedClaimAction;
+    use cma_sandbox_ops::worker::receiver_placement_observation::observe_displaced_claim;
+    use layer2_core::{
+        agent_ownership::WorkScope,
+        sandbox::lifecycle::{MajorOpKind, SandboxStatus},
+    };
+    use std::cell::RefCell;
+    use tokio::time::Instant;
+
+    let now = Instant::now();
+    let calls = RefCell::new(Vec::new());
+    for (placed, member, expected, observed) in [
+        (
+            true,
+            "owner",
+            DisplacedClaimAction::Ignore,
+            &["original"][..],
+        ),
+        (
+            false,
+            "owner",
+            DisplacedClaimAction::Wake,
+            &["original", "snapshot", "scope"][..],
+        ),
+        (
+            false,
+            "successor",
+            DisplacedClaimAction::ReleaseThenWake(SandboxStatus::Reviving),
+            &["original", "snapshot", "scope"][..],
+        ),
+    ] {
+        let actual = observe_displaced_claim(
+            || {
+                calls.borrow_mut().push("original");
+                placed
+            },
+            |sample| {
+                assert_eq!(sample, now);
+                calls.borrow_mut().push("snapshot");
+                Some(member)
+            },
+            |member| {
+                calls.borrow_mut().push("scope");
+                Some(WorkScope {
+                    member_instance_id: member,
+                    protocol: 1,
+                    buckets: &[11],
+                    placement_revision: 2,
+                })
+            },
+            "owner",
+            11,
+            MajorOpKind::ReviveSandbox,
+        );
+        match (actual, expected) {
+            (DisplacedClaimAction::Ignore, DisplacedClaimAction::Ignore)
+            | (DisplacedClaimAction::Wake, DisplacedClaimAction::Wake) => {}
+            (
+                DisplacedClaimAction::ReleaseThenWake(left),
+                DisplacedClaimAction::ReleaseThenWake(right),
+            ) => assert_eq!(left, right),
+            _ => panic!("wrong displacement disposition"),
+        }
+        assert_eq!(calls.replace(Vec::new()).as_slice(), observed);
+    }
+}

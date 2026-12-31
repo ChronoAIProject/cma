@@ -1,16 +1,17 @@
 use std::time::Duration;
 
 use cma_operation_runner::receiver::{
-    advance_receiver_server_time, displaced_claim_action, provider_entry,
-    provider_startup_window_ms, provider_startup_window_required, receiver_grant_plan,
-    receiver_rollback_plan, worker_lease_acquisition, DisplacedClaimAction, ProviderEntry,
-    ReceiverGrantPlan, ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow,
-    ReceiverRollbackPlan, WorkerLeaseAcquisition, WorkerReclaim,
+    advance_receiver_server_time, provider_entry, provider_startup_window_ms,
+    provider_startup_window_required, receiver_grant_plan, receiver_rollback_plan,
+    worker_lease_acquisition, DisplacedClaimAction, ProviderEntry, ReceiverGrantPlan,
+    ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow, ReceiverRollbackPlan,
+    WorkerLeaseAcquisition, WorkerReclaim,
 };
 use layer2_core::agent_ownership::WorkScope;
 
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
 use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
+use cma_sandbox_ops::worker::receiver_placement_observation::observe_displaced_claim;
 
 use super::*;
 use crate::sandbox::worker::execution::SandboxOperationEffects;
@@ -42,13 +43,10 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         claim: &OperationContext,
         candidate: &ScopedCandidate<SandboxId>,
     ) {
-        if placement_accepts(routing, candidate) {
-            return;
-        }
-        let view = routing.snapshot(Instant::now());
-        let scope = view.as_ref().and_then(|view| view.work_scope());
-        let status = match displaced_claim_action(
-            scope.as_ref(),
+        let status = match observe_displaced_claim(
+            || placement_accepts(routing, candidate),
+            |at| routing.snapshot(at),
+            |view| view.work_scope(),
             &claim.lease.owner_member,
             candidate.shard_id,
             claim.lease.op_kind,
