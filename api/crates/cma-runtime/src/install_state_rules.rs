@@ -49,7 +49,7 @@ pub fn install_filename(name: &[u8]) -> Option<InstallFile> {
     while index < name.len() {
         if !matches!(name[index], b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'.' | b'-') {
             #[cfg(verus_keep_ghost)]
-            proof! { assert(!install_name_byte(name@[index as int])); }
+            ::vstd::prelude::proof! { assert(!install_name_byte(name@[index as int])); }
             return None;
         }
         index += 1;
