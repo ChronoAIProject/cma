@@ -74,15 +74,4 @@ pub open spec fn outbox_decimal_rule(bytes: Seq<u8>, result: Option<u64>) -> boo
     }
 }
 
-proof fn decimal_prefix_step(bytes: Seq<u8>, offset: int)
-    requires 0 <= offset < bytes.len(),
-    ensures decimal_prefix(bytes.take(offset + 1)) ==
-        10 * decimal_prefix(bytes.take(offset)) + bytes[offset] as int - b'0' as int,
-{
-    let next = bytes.take(offset + 1);
-    assert(next.drop_last() =~= bytes.take(offset));
-    assert(next.last() == bytes[offset]);
-    reveal_with_fuel(decimal_prefix, 2);
-}
-
 }

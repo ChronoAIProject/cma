@@ -125,7 +125,11 @@ pub fn outbox_decimal(text: &str) -> Option<u64> {
         let next = value as u128 * 10 + (byte - b'0') as u128;
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
-            decimal_prefix_step(bytes@, offset as int);
+            let prefix = bytes@.take(offset as int + 1);
+            assert(prefix.drop_last() =~= bytes@.take(offset as int));
+            assert(prefix.last() == bytes@[offset as int]);
+            reveal_with_fuel(decimal_prefix, 2);
+            assert(decimal_prefix(prefix) == next as int);
         }
         if next > i64::MAX as u128 {
             return None;
