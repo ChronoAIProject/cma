@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules.rs
++++ b/src/home_backups/codec_rules.rs
+@@ -37,3 +37,3 @@
+ pub fn home_backup_restore_pins(value: i64) -> Option<u32> {
+-    if value < 0 || value > u32::MAX as i64 {
++    if value < 0 || value >= u32::MAX as i64 {
+         return None;

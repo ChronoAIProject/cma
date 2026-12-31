@@ -1,0 +1,7 @@
+--- a/src/home_backups/retirement_rules.rs
++++ b/src/home_backups/retirement_rules.rs
+@@ -25,3 +25,3 @@
+         && seed.revision == 1
+-        && seed.next_fence == 1
++        && seed.next_fence >= 1
+         && !seed.has_lease

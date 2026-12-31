@@ -1,0 +1,7 @@
+--- a/src/home_backups/retention_rules.rs
++++ b/src/home_backups/retention_rules.rs
+@@ -18,3 +18,3 @@
+     // Even at u64::MAX, the window subtraction leaves room for the offset.
+-    let shifted = earliest + 28_800;
++    let shifted = earliest + 28_801;
+     let midnight = shifted - shifted % 86_400;

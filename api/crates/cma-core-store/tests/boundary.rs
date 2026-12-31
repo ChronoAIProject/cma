@@ -1220,3 +1220,15 @@ mod workspace_removal_child_finality;
 mod image_update_ingress;
 #[path = "boundary/message_feedback.rs"]
 mod message_feedback;
+
+#[path = "boundary/checkpoint_tombstone.rs"]
+mod checkpoint_tombstone;
+
+#[path = "boundary/home_backup_codec.rs"]
+mod home_backup_codec;
+
+#[path = "boundary/home_backup_retirement.rs"]
+mod home_backup_retirement;
+
+#[path = "boundary/home_backup_retention.rs"]
+mod home_backup_retention;

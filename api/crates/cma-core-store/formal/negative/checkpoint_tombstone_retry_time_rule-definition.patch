@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone_spec.rs
++++ b/src/checkpoint_tombstone_spec.rs
+@@ -30,3 +30,3 @@
+     let exact = now_ms as int + checkpoint_tombstone_delay_ms(attempts);
+-    next as int == if exact <= i64::MAX { exact } else { i64::MAX as int }
++    attempts != 6 ==> next as int == if exact <= i64::MAX { exact } else { i64::MAX as int }
+ }

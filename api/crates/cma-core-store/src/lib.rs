@@ -20,6 +20,8 @@ pub mod channel_storage_retention;
 #[doc(hidden)]
 pub mod checkpoint_part_layout;
 pub mod checkpoint_storage;
+pub mod checkpoint_tombstone;
+pub mod checkpoint_objects;
 pub mod cleanup_admission;
 pub mod conversation_capacity_prefix;
 pub mod conversation_checkpoint_storage;
@@ -35,6 +37,7 @@ pub mod initial_worktree_claim;
 pub mod child_writer_claim_diagnostics;
 pub mod creation_evidence;
 pub mod delete_publication;
+pub mod home_backups;
 pub mod legacy_finalization;
 pub mod legacy_history;
 pub mod legacy_reuse_lifecycle;

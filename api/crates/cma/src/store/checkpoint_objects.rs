@@ -18,6 +18,7 @@ mod download;
 mod model;
 mod purge;
 mod retention;
+#[path = "checkpoint_objects/tombstone_authority.rs"]
 mod tombstones;
 
 use model::{ensure_indexes, validate_sandbox_id, GATES, MANIFESTS, TOMBSTONES};

@@ -855,3 +855,11 @@ mod workspace_removal_child_finality_client;
 
 mod image_update_ingress_client;
 mod message_feedback_client;
+
+mod checkpoint_tombstone_client;
+
+mod home_backup_codec_client;
+
+mod home_backup_retirement_client;
+
+mod home_backup_retention_client;

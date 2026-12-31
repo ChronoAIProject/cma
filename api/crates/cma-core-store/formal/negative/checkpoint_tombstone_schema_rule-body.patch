@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone.rs
++++ b/src/checkpoint_tombstone.rs
+@@ -132,3 +132,3 @@
+ pub fn checkpoint_tombstone_schema_valid(version: i64) -> bool {
+-    version == DOCUMENT_SCHEMA_VERSION
++    version == DOCUMENT_SCHEMA_VERSION + 1
+ }

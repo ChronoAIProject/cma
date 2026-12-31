@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules.rs
++++ b/src/home_backups/codec_rules.rs
+@@ -30,3 +30,3 @@
+ pub fn home_backup_envelope_count_matches(observed_fields: usize, encoded_fields: usize) -> bool {
+-    observed_fields == encoded_fields
++    observed_fields >= encoded_fields
+ }
