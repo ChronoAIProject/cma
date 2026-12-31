@@ -1,0 +1,7 @@
+--- a/src/agent_input_idle.rs
++++ b/src/agent_input_idle.rs
+@@ -61,3 +61,3 @@
+         activity.first_message,
+-        None | Some(FirstMessageDelivery::Completed | FirstMessageDelivery::Failed)
++        None | Some(FirstMessageDelivery::Completed)
+     ) && match activity.operation {

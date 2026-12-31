@@ -817,6 +817,21 @@ items = [
     "first_message_shape::same_first_message_failure",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Determine whether retained Agent work and conversation input have settled."
+items = [
+    "agent_input_idle",
+    "agent_input_idle::AgentInputActivity",
+    "agent_input_idle::AgentInputActivity::status",
+    "agent_input_idle::AgentInputActivity::work_settled",
+    "agent_input_idle::AgentInputActivity::stop_requested",
+    "agent_input_idle::AgentInputActivity::active_turn",
+    "agent_input_idle::AgentInputActivity::first_message",
+    "agent_input_idle::AgentInputActivity::operation",
+    "agent_input_idle::agent_input_idle",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Use only supplied domain values. Membership selection, clock sampling, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."

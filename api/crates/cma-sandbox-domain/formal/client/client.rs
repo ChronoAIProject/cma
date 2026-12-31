@@ -1,3 +1,4 @@
+mod agent_input_idle_client;
 mod first_message_shape_client;
 mod queued_message_equality_client;
 include!("queued_message_client.rs");

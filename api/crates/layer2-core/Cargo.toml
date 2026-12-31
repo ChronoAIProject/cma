@@ -4025,6 +4025,7 @@ items = [
     "sandbox::agent_live_skills::capacity",
     "sandbox::agent_live_skills::effective",
     "sandbox::agent_live_skills::idle",
+    "sandbox::agent_live_skills::idle_except_current_operation",
     "sandbox::agent_live_skills::is_install_admission",
     "sandbox::agent_live_skills::validate_install_work",
     "sandbox::agentless_idle_refusal",

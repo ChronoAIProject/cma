@@ -14,6 +14,7 @@ use layer2_core::{
     agent_ownership::{execution_authority, Authority},
     now_rfc3339, seconds_from_rfc3339, AgentId, RuntimeCapability,
 };
+use layer2_core::sandbox::agent_live_skills::{idle, idle_except_current_operation};
 use layer2_core::sandbox::retained_operation_recovery::{
     retained_recovery, RecoveryAction, ReplayEvidence,
 };
@@ -78,7 +79,7 @@ impl AgentOperationService {
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
             let current = self.read_operation_agent(id).await?;
             if !refresh_pending(current.conversation.managed_guidance_revision, revision)
-                || !super::agent_live_skills::idle(&current)
+                || !idle(&current)
             {
                 return Ok(false);
             }
@@ -501,9 +502,7 @@ impl ConversationInputGuard for RefreshInputGuard {
             .await
             .map_err(|_| refused())?
             .ok_or_else(refused)?;
-        let mut idle = agent.clone();
-        idle.conversation.operation = None;
-        if !super::agent_live_skills::idle(&idle)
+        if !idle_except_current_operation(&agent)
             || !refresh_target_matches(&self.target, &agent)
             || !refresh_writer_operation(
                 self.sequence,

@@ -1,9 +1,8 @@
 //! Durable skill installation history; profile material remains immutable.
-use super::{
-    Agent, AgentLogKind, AgentStatus, AgentWorkState,
-    ResolvedAgentSkill, SandboxModelError,
-};
+use super::{Agent, AgentLogKind, AgentStatus, AgentWorkState, ResolvedAgentSkill, SandboxModelError};
 use crate::profiles::{AgentProvider, SkillRef};
+use cma_sandbox_domain::agent_input_idle::{agent_input_idle, AgentInputActivity};
+use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 use serde::{Deserialize, Serialize};
 
 const MAX_SKILLS: usize = 32;
@@ -204,26 +203,37 @@ pub(super) fn admitted_intent(agent: &Agent, reference: SkillRef) -> AgentSkillI
     }
 }
 
+// formal: core — Check the retained activity including the current operation. | cma_sandbox_domain::agent_input_idle::agent_input_idle
 pub fn idle(agent: &Agent) -> bool {
-    agent.status == AgentStatus::Ready
-        && agent.work.is_settled()
-        && agent.requested_stop_reason.is_none()
-        && agent.conversation.active_turn.is_none()
-        && agent
-            .conversation
-            .queued_messages
-            .iter()
-            .all(|m| m.state == super::QueuedMessageState::Delivered)
-        && agent
-            .conversation
-            .first_message
-            .as_ref()
-            .is_none_or(|m| m.is_terminal())
-        && agent
-            .conversation
-            .operation
-            .as_ref()
-            .is_none_or(|o| !o.blocks_dispatch())
+    idle_for_input(
+        agent,
+        agent.conversation.operation.as_ref().map(|operation| operation.state),
+    )
+}
+
+#[doc(hidden)]
+// formal: core — Check the same retained activity while the caller validates its own operation separately. | cma_sandbox_domain::agent_input_idle::agent_input_idle
+pub fn idle_except_current_operation(agent: &Agent) -> bool {
+    idle_for_input(agent, None)
+}
+
+// formal: core — Project the current Agent and queue into the shared idle-state rule. | cma_sandbox_domain::agent_input_idle::agent_input_idle
+fn idle_for_input(agent: &Agent, operation: Option<AgentOperationDelivery>) -> bool {
+    agent_input_idle(
+        AgentInputActivity {
+            status: agent.status,
+            work_settled: agent.work.is_settled(),
+            stop_requested: agent.requested_stop_reason.is_some(),
+            active_turn: agent.conversation.active_turn,
+            first_message: agent
+                .conversation
+                .first_message
+                .as_ref()
+                .map(|message| message.state),
+            operation,
+        },
+        &agent.conversation.queued_messages,
+    )
 }
 
 /// Exact exception used by both durable conversation stores. Everything in work
