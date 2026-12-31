@@ -97,3 +97,26 @@ pub fn linked_pending(status: &str) -> PendingEvidence {
 pub fn unlinked_pending(lease_until_ms: i64, now_ms: i64) -> bool {
     lease_until_ms > now_ms
 }
+
+/// A durable Creation outcome can only answer its own optional operation ID.
+#[cfg_attr(verus_keep_ghost, verus_spec(agrees => ensures creation_lookup_matches_record(claim, requested_operation, stored_operation, agrees)))]
+pub fn lookup_matches_record(
+    claim: Option<&str>,
+    requested_operation: Option<&str>,
+    stored_operation: Option<&str>,
+) -> bool {
+    if claim.is_some() {
+        return false;
+    }
+    match (requested_operation, stored_operation) {
+        (None, _) => true,
+        (Some(requested), Some(stored)) => requested == stored,
+        (Some(_), None) => false,
+    }
+}
+
+/// A read without a durable record can consult coverage only for an unscoped lookup.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures creation_lookup_allows_coverage(claim, requested_operation, allowed)))]
+pub fn lookup_allows_coverage(claim: Option<&str>, requested_operation: Option<&str>) -> bool {
+    claim.is_none() && requested_operation.is_none()
+}

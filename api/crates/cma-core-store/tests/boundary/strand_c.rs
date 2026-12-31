@@ -118,3 +118,40 @@ fn pending_evidence_uses_the_stored_status_or_live_lease() {
     assert!(!unlinked_pending(12, 12));
     assert!(!unlinked_pending(i64::MIN, i64::MAX));
 }
+
+#[test]
+fn durable_creation_lookup_requires_its_exact_operation() {
+    use cma_core_store::creation_evidence::lookup_matches_record;
+
+    assert!(lookup_matches_record(None, None, None));
+    assert!(lookup_matches_record(None, None, Some("operation-a")));
+    assert!(lookup_matches_record(
+        None,
+        Some("operation-a"),
+        Some("operation-a"),
+    ));
+    assert!(!lookup_matches_record(
+        None,
+        Some("operation-a"),
+        Some("operation-b"),
+    ));
+    assert!(!lookup_matches_record(None, Some("operation-a"), None));
+    assert!(!lookup_matches_record(
+        Some(""),
+        Some("operation-a"),
+        Some("operation-a"),
+    ));
+}
+
+#[test]
+fn missing_creation_evidence_uses_unscoped_coverage_only() {
+    use cma_core_store::creation_evidence::lookup_allows_coverage;
+
+    assert!(lookup_allows_coverage(None, None));
+    assert!(!lookup_allows_coverage(Some(""), None));
+    assert!(!lookup_allows_coverage(None, Some("operation-a")));
+    assert!(!lookup_allows_coverage(
+        Some("claim-a"),
+        Some("operation-a")
+    ));
+}

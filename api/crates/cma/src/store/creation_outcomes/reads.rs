@@ -1,6 +1,7 @@
 use super::*;
 use cma_core_store::creation_evidence::{
-    linked_pending, permits_created, unlinked_pending, PendingEvidence,
+    linked_pending, lookup_allows_coverage, lookup_matches_record, permits_created,
+    unlinked_pending, PendingEvidence,
 };
 use contract::UnknownReason;
 use layer2_core::account_deletion::subject_hash;
@@ -51,14 +52,11 @@ impl CreationOutcomes {
         };
         let records = snapshot.collection(COLLECTION);
         if let Some(row) = Self::read_record(&records, identity, session).await? {
-            if query.claim_id.is_some() {
-                return Err(StatusCode::CONFLICT);
-            }
-            if query
-                .operation_id
-                .as_ref()
-                .is_some_and(|id| row.operation_id.as_ref() != Some(id))
-            {
+            if !lookup_matches_record(
+                query.claim_id.as_deref(),
+                query.operation_id.as_deref(),
+                row.operation_id.as_deref(),
+            ) {
                 return Err(StatusCode::CONFLICT);
             }
             return match row.state {
@@ -89,7 +87,7 @@ impl CreationOutcomes {
                 Evidence::Pending => Ok(unknown(UnknownReason::CoverageUnavailable)),
             };
         }
-        if query.claim_id.is_some() || query.operation_id.is_some() {
+        if !lookup_allows_coverage(query.claim_id.as_deref(), query.operation_id.as_deref()) {
             return Ok(unknown(UnknownReason::NoDurableEvidence));
         }
         if self.is_closed(&records, &period, session).await?

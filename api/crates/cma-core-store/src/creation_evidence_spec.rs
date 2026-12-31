@@ -31,4 +31,17 @@ pub open spec fn creation_unlinked_pending(until: i64, now: i64, result: bool) -
     result == (now < until)
 }
 
+pub open spec fn creation_lookup_matches_record(
+    claim: Option<&str>, requested: Option<&str>, stored: Option<&str>, result: bool,
+) -> bool {
+    result == (claim is None && (requested matches Some(id) ==>
+        (stored matches Some(operation) && operation@ == id@)))
+}
+
+pub open spec fn creation_lookup_allows_coverage(
+    claim: Option<&str>, requested: Option<&str>, result: bool,
+) -> bool {
+    !result == (claim is Some || requested is Some)
+}
+
 }

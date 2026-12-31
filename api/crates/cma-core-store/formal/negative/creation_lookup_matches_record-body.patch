@@ -1,0 +1,7 @@
+--- a/src/creation_evidence.rs
++++ b/src/creation_evidence.rs
+@@ -107,3 +107,3 @@
+ ) -> bool {
+-    if claim.is_some() {
++    if claim.is_some() && stored_operation.is_none() {
+         return false;

@@ -45,4 +45,26 @@ pub fn check_unlinked_pending(expiry: i64, now: i64) {
     assert((pending == (now < expiry)) && !exact && one_left); // checks creation_unlinked_pending with creation_evidence_client::check_unlinked_pending in strand_c::pending_evidence_uses_the_stored_status_or_live_lease
 }
 
+pub fn check_creation_lookup_matches_record(requested: &str, stored: &str) {
+    let observed = lookup_matches_record(None, Some(requested), Some(stored));
+    let omitted = lookup_matches_record(None, None, None);
+    let exact = lookup_matches_record(None, Some("operation-a"), Some("operation-a"));
+    let wrong = lookup_matches_record(None, Some("operation-a"), Some("operation-b"));
+    let missing = lookup_matches_record(None, Some("operation-a"), None);
+    let claimed = lookup_matches_record(Some(""), Some("operation-a"), Some("operation-a"));
+    proof {
+        reveal_strlit("operation-a");
+        reveal_strlit("operation-b");
+    }
+    assert((observed == (requested@ == stored@)) && omitted && exact && !wrong && !missing && !claimed); // checks creation_lookup_matches_record with creation_evidence_client::check_creation_lookup_matches_record in strand_c::durable_creation_lookup_requires_its_exact_operation
+}
+
+pub fn check_creation_lookup_allows_coverage(claim: Option<&str>, operation: Option<&str>) {
+    let actual = lookup_allows_coverage(claim, operation);
+    let unscoped = lookup_allows_coverage(None, None);
+    let claimed = lookup_allows_coverage(Some(""), None);
+    let linked = lookup_allows_coverage(None, Some("operation-a"));
+    assert((actual ==> claim is None && operation is None) && unscoped && !claimed && !linked); // checks creation_lookup_allows_coverage with creation_evidence_client::check_creation_lookup_allows_coverage in strand_c::missing_creation_evidence_uses_unscoped_coverage_only
+}
+
 }
