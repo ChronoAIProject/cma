@@ -35,4 +35,11 @@ pub open spec fn trigger_publisher_capability_rule(result: Capability) -> bool {
     result == Capability::PublishTriggers
 }
 
+pub open spec fn trigger_placement_filter_rule<E>(
+    query: Result<bool, E>, result: Option<bool>,
+) -> bool {
+    &&& (result.is_some() <==> query.is_ok())
+    &&& (result.is_some() ==> query == Ok(result.unwrap()))
+}
+
 }

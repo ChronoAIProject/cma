@@ -1,0 +1,7 @@
+--- a/src/trigger_publish_rules.rs
++++ b/src/trigger_publish_rules.rs
+@@ -76,3 +76,3 @@
+         Ok(include_retired) => Some(include_retired),
+-        Err(_) => None,
++        Err(_) => Some(false),
+     }

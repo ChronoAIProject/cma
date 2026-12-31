@@ -1,0 +1,9 @@
+--- a/src/trigger_publish_rules_spec.rs
++++ b/src/trigger_publish_rules_spec.rs
+@@ -40,4 +40,4 @@
+ ) -> bool {
+-    &&& (result.is_some() <==> query.is_ok())
+-    &&& (result.is_some() ==> query == Ok(result.unwrap()))
++    &&& (query.is_ok() ==> result.is_some())
++    &&& (query.is_ok() ==> query == Ok(result.unwrap()))
+ }

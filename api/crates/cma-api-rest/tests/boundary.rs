@@ -1989,6 +1989,15 @@ fn trigger_publisher_requires_exact_capability() {
 }
 
 #[test]
+fn trigger_placement_filter_preserves_query_outcome() {
+    use cma_api_rest::trigger_publish_rules::trigger_placement_filter;
+
+    assert_eq!(trigger_placement_filter(Err("invalid query")), None);
+    assert_eq!(trigger_placement_filter(Ok::<_, &str>(true)), Some(true));
+    assert_eq!(trigger_placement_filter(Ok::<_, &str>(false)), Some(false));
+}
+
+#[test]
 fn guild_share_route_recognizes_only_exact_path_boundaries() {
     use cma_api_rest::rest::guild_shares_matches_path;
 

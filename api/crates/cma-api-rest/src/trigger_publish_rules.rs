@@ -68,3 +68,12 @@ pub fn trigger_command_stage<G, T, R>(
 pub fn trigger_publisher_capability() -> Capability {
     Capability::PublishTriggers
 }
+
+/// Use the decoded placement filter and refuse a malformed query.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trigger_placement_filter_rule(query, result)))]
+pub fn trigger_placement_filter<E>(query: Result<bool, E>) -> Option<bool> {
+    match query {
+        Ok(include_retired) => Some(include_retired),
+        Err(_) => None,
+    }
+}

@@ -334,6 +334,32 @@ async fn publication_placements_preview_revisions_stats_and_retirement_form_one_
     assert_eq!(status, StatusCode::OK);
     assert_eq!(placements, json!([]));
 
+    let (status, placements) = json_response(
+        &app.router,
+        publisher_request(
+            Method::GET,
+            &format!("/api/v1/triggers/{id}/placements?include_retired=true"),
+            None,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(placements[0]["id"], placement_id);
+
+    let (status, refused_query) = json_response(
+        &app.router,
+        publisher_request(
+            Method::GET,
+            &format!("/api/v1/triggers/{id}/placements?include_retired=invalid"),
+            None,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(refused_query["code"], "invalid_placement_query");
+
     let (status, retired) = json_response(
         &app.router,
         publisher_request(

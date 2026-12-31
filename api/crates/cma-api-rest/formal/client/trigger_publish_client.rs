@@ -1,5 +1,6 @@
 use cma_api_rest::trigger_publish_rules::{
-    public_preview_cache, trigger_command_stage, trigger_publisher_capability, trigger_write_authority,
+    public_preview_cache, trigger_command_stage, trigger_placement_filter,
+    trigger_publisher_capability, trigger_write_authority,
     TriggerCommandStage, TriggerWrite, TriggerWriteAuthority,
 };
 use cma_types::Capability;
@@ -40,6 +41,16 @@ pub fn check_trigger_command_stage(guard: u8, body: u16, refusal: u32) {
 pub fn check_trigger_publisher_capability() {
     let capability = trigger_publisher_capability();
     assert(capability == Capability::PublishTriggers); // checks trigger_publisher_capability_rule with trigger_publish_client::check_trigger_publisher_capability in trigger_publisher_requires_exact_capability
+}
+
+pub fn check_trigger_placement_filter<E>(error: E, include_retired: bool) {
+    let rejected = trigger_placement_filter(Err(error));
+    assert(rejected.is_none()); // checks trigger_placement_filter_rule with trigger_publish_client::check_trigger_placement_filter in trigger_placement_filter_preserves_query_outcome
+    let selected = trigger_placement_filter(Ok::<bool, E>(include_retired));
+    assert(selected == Some(include_retired));
+    let explicit_retired = trigger_placement_filter(Ok::<bool, u8>(true));
+    let active_only = trigger_placement_filter(Ok::<bool, u8>(false));
+    assert(explicit_retired == Some(true) && active_only == Some(false));
 }
 
 }

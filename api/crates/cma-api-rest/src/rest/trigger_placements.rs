@@ -17,8 +17,8 @@ use super::trigger_problem::TriggerProblem;
 use super::triggers::{
     execute_command, execute_empty_command, require_trigger_write, TriggerRoutesState,
 };
-use crate::trigger_publish_rules::TriggerWrite;
 use super::BodyProblem;
+use crate::trigger_publish_rules::{trigger_placement_filter, TriggerWrite};
 
 pub(super) fn routes() -> Router<TriggerRoutesState> {
     Router::new()
@@ -38,7 +38,9 @@ pub(super) async fn create(
     key: IdempotencyKey,
     body: Result<RequestBody<CreatePlacementRequest>, BodyProblem>,
 ) -> Response {
-    if let Err(problem) = require_trigger_write(&state, &caller, TriggerWrite::CreatePlacement(&id)).await {
+    if let Err(problem) =
+        require_trigger_write(&state, &caller, TriggerWrite::CreatePlacement(&id)).await
+    {
         return problem.into_response();
     }
     let command_state = state.clone();
@@ -62,18 +64,18 @@ pub(super) async fn create(
 }
 
 #[utoipa::path(get, path = "/api/v1/triggers/{id}/placements", tag = "trigger placements", params(("id" = String, Path), PlacementQuery), responses((status = 200, body = [PlacementView]), (status = 404, body = crate::rest::ProblemDocument)))]
+// formal: core — Refuse the malformed query and apply the original include-retired selection. | trigger_publish_rules::trigger_placement_filter
 pub(super) async fn list(
     State(state): State<TriggerRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
     query: Result<Query<PlacementQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Result<Json<Vec<PlacementView>>, TriggerProblem> {
-    let query = query
-        .map_err(|_| TriggerProblem::InvalidQuery("invalid_placement_query"))?
-        .0;
+    let include_retired = trigger_placement_filter(query.map(|Query(query)| query.include_retired))
+        .ok_or(TriggerProblem::InvalidQuery("invalid_placement_query"))?;
     state
         .triggers
-        .placements(&caller, &TriggerId(id), query.include_retired)
+        .placements(&caller, &TriggerId(id), include_retired)
         .await
         .map(|items| Json(items.into_iter().map(Into::into).collect()))
         .map_err(Into::into)
@@ -87,7 +89,9 @@ pub(super) async fn retire(
     Path((id, placement_id)): Path<(String, String)>,
     key: IdempotencyKey,
 ) -> Response {
-    if let Err(problem) = require_trigger_write(&state, &caller, TriggerWrite::RetirePlacement(&id)).await {
+    if let Err(problem) =
+        require_trigger_write(&state, &caller, TriggerWrite::RetirePlacement(&id)).await
+    {
         return problem.into_response();
     }
     let command_state = state.clone();
