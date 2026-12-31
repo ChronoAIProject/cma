@@ -29,3 +29,56 @@ pub fn child_fence_step(observation: FenceObservation) -> FenceStep {
         FenceObservation::ParentPresent(true) => FenceStep::Refuse,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const ACTION_FIELD: &str = "native_retirement_action_v1";
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const CHILD_WRITE_FENCE: &str = "native_retirement_writer_fence";
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ChildFenceQuery<'a> {
+    pub parent: (&'static str, &'a str),
+    pub schema: (&'static str, i64),
+    pub action: &'static str,
+    pub seal: &'static str,
+    pub exists: (&'static str, bool),
+    pub status: (&'static str, &'static str, [&'static str; 2]),
+    pub update: (&'static str, &'static str, i64),
+    pub projection: (&'static str, i32),
+}
+
+/// Guard the same parent against both retirement markers and retiring or retired status.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures child_fence_query_rule(parent, schema, plan)))]
+pub fn child_fence_query(parent: &str, schema: i64) -> ChildFenceQuery<'_> {
+    ChildFenceQuery {
+        parent: ("_id", parent),
+        schema: ("document_schema_version", schema),
+        action: ACTION_FIELD,
+        seal: "retirement_seal",
+        exists: ("$exists", false),
+        status: ("status", "$nin", ["retiring", "retired"]),
+        update: ("$inc", CHILD_WRITE_FENCE, 1),
+        projection: ("_id", 1),
+    }
+}
+
+/// Preserve a write error, confirm a single match, or require the parent read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures child_fence_write_result_rule(observed, result)))]
+pub fn child_fence_write_result<E>(observed: Result<u64, E>) -> Result<bool, E> {
+    let matched = observed?;
+    Ok(matches!(
+        child_fence_step(FenceObservation::WriteMatched(matched)),
+        FenceStep::Allow
+    ))
+}
+
+/// After an unmatched write, only absence of the same parent permits publication.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures child_fence_parent_result_rule(observed, result)))]
+pub fn child_fence_parent_result<T, E>(observed: Result<Option<T>, E>) -> Result<bool, E> {
+    let parent = observed?;
+    Ok(matches!(
+        child_fence_step(FenceObservation::ParentPresent(parent.is_some())),
+        FenceStep::Allow
+    ))
+}

@@ -1,5 +1,6 @@
 use cma_core_store::sandbox_storage::retirement_child_fence::rules::{
-    child_fence_step, FenceObservation, FenceStep,
+    child_fence_parent_result, child_fence_query, child_fence_step, child_fence_write_result,
+    FenceObservation, FenceStep,
 };
 use vstd::prelude::*;
 
@@ -17,5 +18,37 @@ verus! {
             && (updated is Allow) && (missed is ReadParent)
             && (absent is Allow) && (present is Refuse);
         assert(exact_result); // checks child_fence_step_rule with retirement_child_fence_client::linked_child_fence_step in retirement_child_fence::requires_the_same_session_parent_observation_after_unmatched_writes
+    }
+
+    pub fn linked_child_fence_query(parent: &str, schema: i64) {
+        let plan = child_fence_query(parent, schema);
+        let literal = child_fence_query("sbx_parent", 1);
+        let ghost exact =
+            plan.parent.0@ == "_id"@ && plan.parent.1@ == parent@
+            && plan.schema.0@ == "document_schema_version"@ && plan.schema.1 == schema
+            && plan.action@ == "native_retirement_action_v1"@ && plan.seal@ == "retirement_seal"@
+            && plan.exists.0@ == "$exists"@ && !plan.exists.1
+            && plan.status.0@ == "status"@ && plan.status.1@ == "$nin"@
+            && plan.status.2@[0]@ == "retiring"@ && plan.status.2@[1]@ == "retired"@
+            && plan.update.0@ == "$inc"@ && plan.update.1@ == "native_retirement_writer_fence"@
+            && plan.update.2 == 1 && plan.projection.0@ == "_id"@ && plan.projection.1 == 1
+            && literal.parent.1@ == "sbx_parent"@ && literal.schema.1 == 1 && !literal.exists.1;
+        assert(exact); // checks child_fence_query_rule with retirement_child_fence_client::linked_child_fence_query in retirement_child_fence::child_write_plan_matches_the_same_parent_and_excludes_both_retirement_markers
+    }
+
+    pub fn linked_child_fence_write_result(count: u64, error: u32) {
+        let exact = child_fence_write_result(Ok::<_, u32>(count));
+        let one = child_fence_write_result(Ok::<_, u32>(1));
+        let zero = child_fence_write_result(Ok::<_, u32>(0));
+        let failed = child_fence_write_result(Err(error));
+        assert(exact == Ok(count == 1) && one == Ok(true) && zero == Ok(false) && failed == Err(error)); // checks child_fence_write_result_rule with retirement_child_fence_client::linked_child_fence_write_result in retirement_child_fence::only_a_single_matched_write_completes_the_fence
+    }
+
+    pub fn linked_child_fence_parent_result(parent: Option<u32>, error: u32) {
+        let exact = child_fence_parent_result(Ok::<_, u32>(parent));
+        let absent = child_fence_parent_result::<u32, u32>(Ok(None));
+        let present = child_fence_parent_result(Ok::<_, u32>(Some(19u32)));
+        let failed = child_fence_parent_result::<u32, u32>(Err(error));
+        assert(exact == Ok(parent is None) && absent == Ok(true) && present == Ok(false) && failed == Err(error)); // checks child_fence_parent_result_rule with retirement_child_fence_client::linked_child_fence_parent_result in retirement_child_fence::only_a_missing_parent_allows_a_child_after_an_unmatched_write
     }
 }

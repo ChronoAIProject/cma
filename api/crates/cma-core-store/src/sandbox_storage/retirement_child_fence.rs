@@ -7,48 +7,48 @@ use mongodb::{
 };
 
 pub mod rules;
-use rules::{child_fence_step, FenceObservation, FenceStep};
-
-pub const ACTION_FIELD: &str = "native_retirement_action_v1";
-const CHILD_WRITE_FENCE: &str = "native_retirement_writer_fence";
+pub use rules::ACTION_FIELD;
+use rules::{child_fence_parent_result, child_fence_query, child_fence_write_result};
 
 impl CoreStore {
     /// Fence publication of a new child obligation on the caller's transaction.
-    // formal: blocked — Use MongoDB's acknowledgement and an exact parent read on the original session for child_fence_step.
+    // formal: core — Execute the checked parent guard and fall back to the checked same-parent read on the original session. | MongoDB update and read | Preserve the driver error and original schema expansion. | rules::child_fence_query, rules::child_fence_write_result, rules::child_fence_parent_result
     pub async fn fence_retirement_obligation(
         &self,
         sandbox: &str,
         session: &mut ClientSession,
         work_query: fn(Document) -> Document,
     ) -> mongodb::error::Result<bool> {
+        let plan = child_fence_query(sandbox, DOCUMENT_SCHEMA_VERSION);
         let rows = self.sandboxes();
+        let (parent_field, parent_id) = plan.parent;
+        let (schema_field, schema) = plan.schema;
+        let (exists, absent) = plan.exists;
+        let (status, excluded, [retiring, retired]) = plan.status;
+        let (increment, fence_field, delta) = plan.update;
         let result = rows
             .update_one(
                 work_query(doc! {
-                    "_id": sandbox,
-                    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                    (ACTION_FIELD): { "$exists": false },
-                    "retirement_seal": { "$exists": false },
-                    "status": { "$nin": ["retiring", "retired"] },
+                    parent_field: parent_id,
+                    schema_field: schema,
+                    (plan.action): { exists: absent },
+                    (plan.seal): { exists: absent },
+                    status: { excluded: [retiring, retired] },
                 }),
-                doc! { "$inc": { (CHILD_WRITE_FENCE): 1_i64 } },
+                doc! { increment: { fence_field: delta } },
             )
             .session(&mut *session)
-            .await?;
-        if matches!(
-            child_fence_step(FenceObservation::WriteMatched(result.matched_count)),
-            FenceStep::Allow
-        ) {
+            .await;
+        if child_fence_write_result(result.map(|receipt| receipt.matched_count))? {
             return Ok(true);
         }
+
+        let (id_projection, include) = plan.projection;
         let parent = rows
-            .find_one(doc! { "_id": sandbox })
-            .projection(doc! { "_id": 1 })
+            .find_one(doc! { parent_field: parent_id })
+            .projection(doc! { id_projection: include })
             .session(session)
-            .await?;
-        Ok(matches!(
-            child_fence_step(FenceObservation::ParentPresent(parent.is_some())),
-            FenceStep::Allow
-        ))
+            .await;
+        child_fence_parent_result(parent)
     }
 }
