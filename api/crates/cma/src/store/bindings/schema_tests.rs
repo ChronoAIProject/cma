@@ -3,7 +3,7 @@ use super::*;
 use layer2_core::sandbox::binding::{BindingState, BindingWork};
 
 async fn restore_index(database: &Database, collection: &str, name: &str) {
-    let index = schema::indexes(collection)
+    let index = indexes_v1::indexes(collection)
         .into_iter()
         .find(|index| index.get_str("name").ok() == Some(name))
         .unwrap();

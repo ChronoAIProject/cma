@@ -1,0 +1,7 @@
+--- a/src/rules/binding_schema.rs
++++ b/src/rules/binding_schema.rs
+@@ -46,3 +46,3 @@
+         BindingIndexObservation::Present => BindingIndexAction::Observe(name),
+-        BindingIndexObservation::Missing if unique => BindingIndexAction::MissingUnique,
++        BindingIndexObservation::Missing if unique => BindingIndexAction::MissingQuery,
+         BindingIndexObservation::Missing => BindingIndexAction::MissingQuery,

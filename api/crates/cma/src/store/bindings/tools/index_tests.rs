@@ -21,7 +21,7 @@ const RELAY_ISSUER: &str = "nyx_test_issuer_index_verification";
 const INDEX_SCAN_STAGES: &[&str] = &["IXSCAN", "EXPRESS_IXSCAN", "DISTINCT_SCAN"];
 
 fn declared_index(name: &str) -> Document {
-    crate::store::bindings::schema::indexes(CONVERSATIONS)
+    crate::store::bindings::indexes_v1::indexes(CONVERSATIONS)
         .into_iter()
         .find(|index| index.get_str("name").ok() == Some(name))
         .expect("declared binding_conversations index must exist")

@@ -1,5 +1,6 @@
 use cma_gateway::binding_store::{
-    binding_driver_error, BindingFenceStore, BindingTransactionError, FenceError,
+    binding_driver_error, BindingFenceStore, BindingTransactionAdmission, BindingTransactionError,
+    FenceError,
 };
 use layer2_core::{
     profiles::content_digest,
@@ -27,7 +28,11 @@ async fn unbound_admissions_skip_database_reads() {
     let database = client.database("binding_admission_fixture");
     let bindings = database.collection("bindings");
     let conversations = database.collection("conversations");
-    let store = BindingFenceStore::new(&bindings, &conversations, false, 1);
+    let store = BindingTransactionAdmission::new(
+        BindingFenceStore::new(&bindings, &conversations, false, 1),
+        |_| panic!("unexpected binding read"),
+        |_| panic!("unexpected conversation read"),
+    );
     let mut session = client.start_session().await.unwrap();
     let mut sandbox = sandbox("sbx_fixture", "owner");
     sandbox.name = "Admission fixture".into();
@@ -65,28 +70,18 @@ async fn unbound_admissions_skip_database_reads() {
         event_at: NOW.into(),
     };
     assert!(matches!(
-        store
-            .admit_sandbox(&sandbox, &mut session, |_| panic!(
-                "unexpected binding read"
-            ))
-            .await,
+        store.admit_sandbox(&sandbox, &mut session).await,
         Ok(None)
     ));
     assert!(store
-        .admit_workspace(&workspace, &mut session, |_| panic!(
-            "unexpected binding read"
-        ))
+        .admit_workspace(&workspace, &mut session)
         .await
         .is_ok());
-    assert!(store
-        .admit_agent(
-            &agent,
-            &mut session,
-            |_| panic!("unexpected binding read"),
-            |_| panic!("unexpected conversation read")
-        )
-        .await
-        .is_ok());
+    assert!(store.admit_agent(&agent, &mut session).await.is_ok());
+    assert_eq!(
+        store.keep_alive(&sandbox.sandbox, &mut session).await,
+        Ok(None)
+    );
 }
 
 #[test]

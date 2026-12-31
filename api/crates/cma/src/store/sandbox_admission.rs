@@ -132,6 +132,7 @@ where
     }
     let resource_policy = store
         .bindings
+        .transaction_admission()
         .admit_sandbox(admission, session)
         .await
         .map_err(AdmissionError::Domain)?;

@@ -113,6 +113,7 @@ async fn apply_admission(
 ) -> Result<AdmissionReceipt, ApplyError> {
     store
         .bindings
+        .transaction_admission()
         .admit_workspace(admission, session)
         .await
         .map_err(ApplyError::Domain)?;

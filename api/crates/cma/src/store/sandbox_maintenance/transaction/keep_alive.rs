@@ -19,6 +19,7 @@ pub(super) async fn keep_alive_and_fence_policy(
     }
     if store
         .bindings
+        .transaction_admission()
         .keep_alive(sandbox, session)
         .await
         .map_err(ApplyError::Domain)?

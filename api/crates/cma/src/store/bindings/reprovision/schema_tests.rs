@@ -21,7 +21,7 @@ async fn startup_schema_guard_preparation_refuses_new_work_then_resumes_original
         .count_documents(doc! {})
         .await
         .unwrap();
-    let index = crate::store::bindings::schema::indexes(PREPARATIONS).remove(0);
+    let index = crate::store::bindings::indexes_v1::indexes(PREPARATIONS).remove(0);
     db.run_command(doc! {"createIndexes":PREPARATIONS,"indexes":[index]})
         .await
         .unwrap();

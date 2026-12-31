@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::bindings::schema::indexes_v1 as bindings;
+use crate::store::bindings::indexes_v1 as bindings;
 use mongodb::bson::Bson;
 use std::cell::Cell;
 use tokio::sync::oneshot;

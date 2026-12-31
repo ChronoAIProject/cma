@@ -1,0 +1,7 @@
+--- a/src/rules/binding_schema_spec.rs
++++ b/src/rules/binding_schema_spec.rs
+@@ -10,3 +10,3 @@
+     let recognized_name = match name { Some(name) => name@ == legacy_name@, None => false };
+-    result <==> collection@ == "binding_conversations"@ && (recognized_name || key == Some((1, 1)))
++    result <==> collection@ == "binding_conversations"@ && recognized_name
+ }

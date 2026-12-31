@@ -2,8 +2,9 @@
 use cma_gateway::binding_documents::{binding_save_documents, BindingSaveDocuments};
 use cma_gateway::binding_store::{
     binding_by_id, binding_driver_error as driver, conversation_by_id, conversation_for_agent,
-    conversation_page, require_single_binding_match, BindingKeyReader, ConversationWriteContext,
-    PendingBindingPage, PendingBindingRecords,
+    conversation_page, inspect_binding_schema, require_single_binding_match, BindingKeyReader,
+    BindingSafety, BindingSchemaFinding, ConversationWriteContext, PendingBindingPage,
+    PendingBindingRecords,
 };
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::binding::store::validate_binding_write;
@@ -19,13 +20,16 @@ use mongodb::{
 
 use super::durability::majority_collection;
 use super::sandbox_mongo::MongoSandboxStore;
-use super::schema::{Contract, StartupObserver, DOCUMENT_SCHEMA_VERSION};
+use super::schema::{
+    self, Assessment, Contract, SchemaFinding, StartupObserver, DOCUMENT_SCHEMA_VERSION,
+};
 #[cfg(test)]
 use mongodb::IndexModel;
-mod admission;
 mod associations;
 mod commands;
 mod custody;
+#[path = "bindings/schema/indexes_v1.rs"]
+pub(in crate::store) mod indexes_v1;
 #[cfg(test)]
 #[path = "bindings/key_classification/tests.rs"]
 mod key_classification_tests;
@@ -38,7 +42,6 @@ mod reset_reader_tests;
 mod reset_tests;
 mod retry;
 mod rotation;
-pub(in crate::store) mod schema;
 mod tools;
 pub(crate) use custody::MongoBindingCredentials;
 pub(in crate::store) use retry::BindingTransactionError;
@@ -130,7 +133,7 @@ const TOOL_RELAYS: &str = "provider_tool_relays";
 
 #[derive(Clone)]
 pub(super) struct BindingCollections {
-    pub(super) safety: schema::BindingSafety,
+    pub(super) safety: BindingSafety,
     pub(super) records: Collection<Document>,
     pub(super) conversations: Collection<Document>,
     pub(super) tool_opens: Collection<Document>,
@@ -138,18 +141,56 @@ pub(super) struct BindingCollections {
     pub(super) preparations: Collection<Document>,
 }
 
+async fn inspect_schema(database: &Database) -> Result<Assessment<BindingSafety>, SchemaFinding> {
+    let assessment = inspect_binding_schema(
+        database,
+        indexes_v1::COLLECTIONS,
+        indexes_v1::LEGACY_AGENT_INDEX,
+        schema::inspect_collection,
+        indexes_v1::indexes,
+        schema::index_contract_v1::missing,
+    )
+    .await;
+    let findings = assessment
+        .findings
+        .into_iter()
+        .map(|finding| match finding {
+            BindingSchemaFinding::MissingCollection => SchemaFinding::MissingCollection,
+            BindingSchemaFinding::MissingQueryIndex => SchemaFinding::MissingQueryIndex,
+            BindingSchemaFinding::MissingUniqueIndex => SchemaFinding::MissingUniqueIndex,
+            BindingSchemaFinding::LegacyBindingIndex => SchemaFinding::LegacyBindingIndex,
+            BindingSchemaFinding::DefinitionMismatch => SchemaFinding::DefinitionMismatch,
+            BindingSchemaFinding::Inspection(finding) => finding,
+        })
+        .collect();
+    Ok(Assessment {
+        capability: assessment.capability,
+        findings,
+    })
+}
+
 impl BindingCollections {
+    pub(in crate::store) fn transaction_admission(
+        &self,
+    ) -> cma_gateway::binding_store::BindingTransactionAdmission<'_> {
+        cma_gateway::binding_store::BindingTransactionAdmission::new(
+            self.fences(),
+            read_binding,
+            read_conversation,
+        )
+    }
+
     pub(super) async fn open(
         database: &Database,
         observer: &mut StartupObserver,
     ) -> Result<Self, StoreError> {
         let assessment = observer
-            .assess(Contract::Binding, schema::inspect(database))
+            .assess(Contract::Binding, inspect_schema(database))
             .await?;
         Ok(Self::handles(database, assessment.capability))
     }
 
-    pub(in crate::store) fn handles(database: &Database, safety: schema::BindingSafety) -> Self {
+    pub(in crate::store) fn handles(database: &Database, safety: BindingSafety) -> Self {
         Self {
             safety,
             records: majority_collection(database, BINDINGS),

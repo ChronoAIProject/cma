@@ -1264,3 +1264,60 @@ async fn conversation_authority_checks_original_records_after_the_parent_fence()
     peer.abort();
     assert!(peer.await.unwrap_err().is_cancelled());
 }
+
+#[tokio::test]
+async fn binding_startup_observes_only_confirmed_index_definitions() {
+    use cma_gateway::binding_store::{inspect_binding_schema, BindingSchemaFinding};
+    use mongodb::bson::doc;
+    use std::collections::BTreeSet;
+
+    let client = mongodb::Client::with_uri_str("mongodb://127.0.0.1:1").await.unwrap();
+    let database = client.database("startup_schema_fixture");
+    let collections = [
+        "provider_bindings",
+        "binding_conversations",
+        "absent_collection",
+        "unavailable_collection",
+    ];
+    let inspect = async |_: &mongodb::Database, collection: &str| match collection {
+        "provider_bindings" => Ok(Some(vec![doc! {"name": "legacy-agent"}])),
+        "binding_conversations" => Ok(Some(vec![doc! {"name": "old", "key": {"record.agent_id": 1_i32}}])),
+        "absent_collection" => Ok(None),
+        "unavailable_collection" => Err("metadata unavailable"),
+        _ => panic!("unexpected collection"),
+    };
+    let definitions = |collection: &str| match collection {
+        "provider_bindings" => vec![
+            doc! {"name": "record.key_sha256_1", "unique": true},
+            doc! {"name": "missing-query"},
+        ],
+        "binding_conversations" => vec![
+            doc! {"name": "binding_generation_agent", "unique": true},
+            doc! {"name": "binding_id_1_generation_1", "unique": true},
+        ],
+        _ => panic!("inspect before reading definitions"),
+    };
+    let missing = |_: &[Document], desired: &Document| match desired.get_str("name").unwrap() {
+        "record.key_sha256_1" => Ok(Vec::new()),
+        "binding_generation_agent" | "missing-query" => Ok(vec![desired.clone()]),
+        "binding_id_1_generation_1" => Err("index key or option drift"),
+        _ => panic!("unexpected definition"),
+    };
+
+    let assessment =
+        inspect_binding_schema(&database, &collections, "legacy-agent", inspect, definitions, missing).await;
+    assert!(assessment.capability.keys_verified());
+    assert!(!assessment.capability.associations_verified());
+    assert!(assessment.capability.require_preparations().is_err());
+    assert_eq!(
+        assessment.findings,
+        BTreeSet::from([
+            BindingSchemaFinding::MissingCollection,
+            BindingSchemaFinding::MissingQueryIndex,
+            BindingSchemaFinding::MissingUniqueIndex,
+            BindingSchemaFinding::LegacyBindingIndex,
+            BindingSchemaFinding::DefinitionMismatch,
+            BindingSchemaFinding::Inspection("metadata unavailable"),
+        ])
+    );
+}

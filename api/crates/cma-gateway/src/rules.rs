@@ -7,6 +7,7 @@ pub mod binding_diagnostic_rules;
 pub mod binding_fence_rules;
 pub mod binding_index;
 pub mod binding_key_rules;
+pub mod binding_schema;
 pub mod bot_context;
 pub mod bot_setup_rules;
 pub mod bot_worker_rules;

@@ -75,6 +75,7 @@ async fn mongo_organization_binding_policy_and_keep_alive_survive_reopen() {
     assert_eq!(
         reopened
             .bindings
+            .transaction_admission()
             .keep_alive(&parent, &mut session)
             .await
             .unwrap(),
@@ -83,7 +84,11 @@ async fn mongo_organization_binding_policy_and_keep_alive_survive_reopen() {
     let mut wrong = parent.clone();
     wrong.owner = layer2_core::SubjectId::new("another-owner");
     assert_eq!(
-        reopened.bindings.keep_alive(&wrong, &mut session).await,
+        reopened
+            .bindings
+            .transaction_admission()
+            .keep_alive(&wrong, &mut session)
+            .await,
         Err(SandboxStoreError::Conflict)
     );
     session.abort_transaction().await.unwrap();

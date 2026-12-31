@@ -1,7 +1,7 @@
 use super::super::binding_collections as bootstrap;
 use super::*;
 use crate::store::{
-    bindings::{binding_fixture, schema::COLLECTIONS, BindingCollections},
+    bindings::{binding_fixture, indexes_v1::COLLECTIONS, BindingCollections},
     sandbox_mongo::MongoSandboxStore,
     schema::StartupObserver,
 };

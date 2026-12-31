@@ -230,7 +230,7 @@ impl Step {
             Self::SandboxUsageCapture => crate::store::sandbox_usage_export::COLLECTIONS,
             Self::PlatformRuntimeSwitches => crate::store::runtime_switches::schema::COLLECTIONS,
             Self::BindingCollections | Self::BindingIndexes => {
-                crate::store::bindings::schema::COLLECTIONS
+                crate::store::bindings::indexes_v1::COLLECTIONS
             }
             Self::Activity | Self::ActivityPage | Self::ActivityAudit => &["activity"],
             Self::LedgerCollection => &collection_indexes::COLLECTIONS,

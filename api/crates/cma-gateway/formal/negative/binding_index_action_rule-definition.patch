@@ -1,0 +1,7 @@
+--- a/src/rules/binding_schema_spec.rs
++++ b/src/rules/binding_schema_spec.rs
+@@ -21,3 +21,3 @@
+         BindingIndexAction::Observe(value) => observed is Present && value == name,
+-        BindingIndexAction::MissingUnique => observed is Missing && unique,
++        BindingIndexAction::MissingUnique => observed is Missing,
+         BindingIndexAction::MissingQuery => observed is Missing && !unique,

@@ -12,7 +12,7 @@ use super::{
     Result,
 };
 use crate::store::{
-    bindings::schema::COLLECTIONS,
+    bindings::indexes_v1::COLLECTIONS,
     sandbox_mongo::{commit_transaction, CommitOutcome},
     schema::index_contract_v1::entries,
 };

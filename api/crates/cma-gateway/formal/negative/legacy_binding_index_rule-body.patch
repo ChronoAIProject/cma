@@ -1,0 +1,7 @@
+--- a/src/rules/binding_schema.rs
++++ b/src/rules/binding_schema.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    collection == "binding_conversations"
++    collection != "binding_conversations"
+         && (matches!(name, Some(name) if name == legacy_name) || key == Some((1, 1)))

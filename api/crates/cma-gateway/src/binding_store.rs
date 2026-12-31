@@ -20,6 +20,8 @@ mod readback;
 mod recovery;
 mod recovery_error;
 mod schema;
+mod schema_assessment;
+mod transaction_admission;
 
 pub use associations::{
     association_page_filter, read_tool_agent_identity, tool_agent_identity_projection,
@@ -77,3 +79,5 @@ pub use recovery::{
 pub use recovery_error::BindingTransactionError;
 
 pub use schema::BindingSafety;
+pub use schema_assessment::{inspect_binding_schema, BindingSchemaAssessment, BindingSchemaFinding};
+pub use transaction_admission::BindingTransactionAdmission;

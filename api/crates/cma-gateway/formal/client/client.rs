@@ -22,6 +22,7 @@ mod binding_key_cases;
 
 #[path = "binding_bson_client.rs"]
 mod binding_bson_cases;
+mod binding_schema_cases;
 
 #[path = "binding_admission_records_client.rs"]
 mod binding_admission_records_client;

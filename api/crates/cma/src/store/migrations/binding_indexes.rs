@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use super::{Result, IO};
-use crate::store::{bindings::schema::indexes_v1 as bindings, schema::index_contract_v1 as schema};
+use crate::store::{bindings::indexes_v1 as bindings, schema::index_contract_v1 as schema};
 
 pub(super) const ID: &str = "am-binding-indexes-v1";
 

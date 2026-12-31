@@ -59,9 +59,13 @@ pub(in crate::store) async fn apply_catalogue(
 ) -> Result<AdmissionReceipt, ApplyError> {
     store
         .bindings
+        .transaction_admission()
         .admit_agent(admission, scope.session())
         .await
-        .map_err(ApplyError::from)?;
+        .map_err(|error| match error {
+            cma_gateway::binding_store::FenceError::Domain(error) => ApplyError::Domain(error),
+            cma_gateway::binding_store::FenceError::Driver(error) => ApplyError::Driver(error),
+        })?;
     let persisted_launch = trigger_protocol::selected(store, admission, scope.session()).await?;
     let common_launch = persisted_launch
         .as_ref()
