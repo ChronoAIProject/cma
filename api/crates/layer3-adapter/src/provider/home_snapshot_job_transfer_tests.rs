@@ -2,9 +2,11 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
 };
+use std::time::Duration;
 
 use futures_util::SinkExt;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 use tokio_tungstenite::tungstenite::{
     handshake::server::{Callback, ErrorResponse, Request, Response},
@@ -18,6 +20,10 @@ use super::super::tests::{pod, pod_row, ready, request};
 use super::*;
 use crate::hosted::{CheckpointArchiveDownload, CheckpointArchiveReceipt};
 use crate::{CheckpointReceipt, WriterState};
+
+const MAX_RECEIPT_BYTES: u64 = 256 * 1024;
+const READ_FILE: &str =
+    "[ \"$CMA_EXPORT_POD_UID\" = \"$1\" ] || exit 75; exec /usr/bin/head -c \"$3\" -- \"$2\"";
 
 enum Reply {
     Http((u16, Value)),
@@ -124,6 +130,7 @@ async fn serve(replies: Vec<Reply>) -> Fixture {
 struct Sink {
     committed: AtomicBool,
     bytes: Mutex<Vec<u8>>,
+    wrong_size_acknowledgement: bool,
 }
 
 #[async_trait::async_trait]
@@ -143,7 +150,7 @@ impl CheckpointArchiveStore for Sink {
         Ok(CheckpointArchiveReceipt {
             object_reference: archive.object_reference,
             sha256: archive.sha256,
-            size_bytes: archive.size_bytes,
+            size_bytes: archive.size_bytes + u64::from(self.wrong_size_acknowledgement),
         })
     }
 
@@ -280,4 +287,51 @@ async fn mismatched_or_oversized_receipt_cannot_start_an_archive_upload() {
         assert!(!sink.committed.load(Ordering::SeqCst));
         assert_eq!(fixture.finish().await.len(), 3);
     }
+}
+
+#[tokio::test]
+async fn unready_or_unbound_export_refuses_before_reading_provider() {
+    let sink = Sink::default();
+    for unbound in [false, true] {
+        let fixture = serve(vec![]).await;
+        let mut observed = ready();
+        if unbound {
+            observed.view.bound_volume = None;
+        } else {
+            observed.phase = Phase::Exporting;
+        }
+        assert!(matches!(
+            fixture
+                .store
+                .upload_export(&request(), &observed, &sink)
+                .await,
+            Err(AdapterError::Rejected(_))
+        ));
+        assert!(fixture.finish().await.is_empty());
+    }
+    assert!(!sink.committed.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn upload_refuses_a_wrong_storage_size_acknowledgement() {
+    let bytes = vec![17; 180_000];
+    let receipt = receipt(&bytes);
+    let mut replies = start(&receipt);
+    replies.push(Reply::Exec(bytes.clone(), Some(true)));
+    replies.extend(observations());
+    let fixture = serve(replies).await;
+    let sink = Sink {
+        wrong_size_acknowledgement: true,
+        ..Sink::default()
+    };
+    assert!(matches!(
+        fixture
+            .store
+            .upload_export(&request(), &ready(), &sink)
+            .await,
+        Err(AdapterError::Rejected(_))
+    ));
+    assert!(sink.committed.load(Ordering::SeqCst));
+    assert_eq!(*sink.bytes.lock().unwrap(), bytes);
+    assert_eq!(fixture.finish().await.len(), 8);
 }

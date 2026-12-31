@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_transfer_policy.rs
++++ b/src/provider/home_export_transfer_policy.rs
+@@ -13,3 +13,3 @@
+ pub fn export_receipt_fits(length: u64, maximum: u64) -> bool {
+-    length <= maximum
++    length < maximum
+ }

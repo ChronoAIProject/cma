@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_transfer_policy_spec.rs
++++ b/src/provider/home_export_transfer_policy_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn export_exec_status_rule(status: Option<&str>, success: bool) -> bool {
+-    success == (status is Some && status->Some_0@ == "Success"@)
++    success == (status is Some && status->Some_0@ == "success"@)
+ }

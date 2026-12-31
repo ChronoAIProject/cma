@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_transfer_policy_spec.rs
++++ b/src/provider/home_export_transfer_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn export_read_limit_rule(maximum: u64, probe: Option<u64>) -> bool {
+-    if maximum < u64::MAX {
++    if maximum < u64::MAX - 1 {
+         probe is Some && probe->Some_0 as int == maximum as int + 1

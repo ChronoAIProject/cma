@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_transfer_policy.rs
++++ b/src/provider/home_export_transfer_policy.rs
+@@ -57,3 +57,3 @@
+ pub fn export_archive_digest_matches(observed: &str, expected: &str) -> bool {
+-    observed == expected
++    observed != expected
+ }

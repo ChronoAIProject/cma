@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_transfer_policy.rs
++++ b/src/provider/home_export_transfer_policy.rs
+@@ -62,3 +62,3 @@
+ pub fn export_archive_source_ready(phase: u8, volume: Option<&str>) -> bool {
+-    phase == 2 && volume.is_some()
++    phase == 1 && volume.is_some()
+ }

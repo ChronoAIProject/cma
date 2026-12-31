@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_transfer_policy.rs
++++ b/src/provider/home_export_transfer_policy.rs
+@@ -29,3 +29,3 @@
+ pub fn export_exec_succeeded(status: Option<&str>) -> bool {
+-    status == Some("Success")
++    status == Some("success")
+ }

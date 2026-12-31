@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_transfer_policy_spec.rs
++++ b/src/provider/home_export_transfer_policy_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn export_archive_size_rule(observed: u64, expected: u64, matches: bool) -> bool {
+-    matches == (observed == expected)
++    matches == (observed <= expected)
+ }

@@ -1015,3 +1015,6 @@ mod home_export_job_spec;
 
 #[path = "boundary/home_export_job_identity.rs"]
 mod home_export_job_identity;
+
+#[path = "boundary/home_export_transfer.rs"]
+mod home_export_transfer;

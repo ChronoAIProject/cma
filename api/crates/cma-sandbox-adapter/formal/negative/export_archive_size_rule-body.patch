@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_transfer_policy.rs
++++ b/src/provider/home_export_transfer_policy.rs
+@@ -52,3 +52,3 @@
+ pub fn export_archive_size_matches(observed: u64, expected: u64) -> bool {
+-    observed == expected
++    observed <= expected
+ }

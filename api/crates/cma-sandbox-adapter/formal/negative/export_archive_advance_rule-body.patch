@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_transfer_policy.rs
++++ b/src/provider/home_export_transfer_policy.rs
+@@ -21,3 +21,3 @@
+     };
+-    if next <= size {
++    if next < size {
+         Some(next)

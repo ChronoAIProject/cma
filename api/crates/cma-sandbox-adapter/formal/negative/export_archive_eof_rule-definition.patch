@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_transfer_policy_spec.rs
++++ b/src/provider/home_export_transfer_policy_spec.rs
+@@ -48,3 +48,3 @@
+ pub open spec fn export_archive_eof_rule(observed: usize, eof: bool) -> bool {
+-    eof == (observed == 0)
++    eof == (observed <= 1)
+ }

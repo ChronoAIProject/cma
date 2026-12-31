@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_transfer_policy_spec.rs
++++ b/src/provider/home_export_transfer_policy_spec.rs
+@@ -40,3 +40,3 @@
+ pub open spec fn export_archive_digest_rule(observed: &str, expected: &str, matches: bool) -> bool {
+-    matches == (observed@ == expected@)
++    matches == (observed@ != expected@)
+ }

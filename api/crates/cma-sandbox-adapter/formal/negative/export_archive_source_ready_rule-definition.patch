@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_transfer_policy_spec.rs
++++ b/src/provider/home_export_transfer_policy_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn export_archive_source_ready_rule(phase: u8, volume: Option<&str>, ready: bool) -> bool {
+-    ready == (phase == 2 && volume is Some)
++    ready == (phase <= 2 && volume is Some)
+ }

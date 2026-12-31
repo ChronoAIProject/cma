@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_transfer_policy.rs
++++ b/src/provider/home_export_transfer_policy.rs
+@@ -69,3 +69,3 @@
+ pub fn export_archive_eof(observed: usize) -> bool {
+-    observed == 0
++    observed <= 1
+ }

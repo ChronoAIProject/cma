@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_transfer_policy_spec.rs
++++ b/src/provider/home_export_transfer_policy_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn export_receipt_fits_rule(length: u64, maximum: u64, fits: bool) -> bool {
+-    fits == (length <= maximum)
++    fits == (length < maximum)
+ }

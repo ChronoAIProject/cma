@@ -1,0 +1,7 @@
+--- a/src/provider/home_export_transfer_policy.rs
++++ b/src/provider/home_export_transfer_policy.rs
+@@ -47,3 +47,3 @@
+         && expected.sha256 == actual.sha256
+-        && expected.size_bytes == actual.size_bytes
++        && expected.size_bytes <= actual.size_bytes
+ }

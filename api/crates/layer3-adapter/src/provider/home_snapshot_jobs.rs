@@ -16,7 +16,7 @@ mod cleanup;
 mod identity;
 #[path = "home_snapshot_job_spec_caller.rs"]
 mod spec;
-#[path = "home_snapshot_job_transfer.rs"]
+#[path = "home_snapshot_job_transfer_caller.rs"]
 mod transfer;
 
 use spec::invalid;
