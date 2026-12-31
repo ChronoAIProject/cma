@@ -191,7 +191,9 @@ impl MongoSandboxStore {
         use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use crate::store::work_schema::sandbox_phase_filter;
-        use layer2_core::sandbox::AgentStatus;
+        use cma_core_store::sandbox_transactions::pause_publication::{
+            can_publish_pause, PauseAgentObservation,
+        };
 
         if ctx.resource != OperationResource::Sandbox
             || ctx.lease.op_kind != MajorOpKind::PauseSandbox
@@ -237,14 +239,14 @@ impl MongoSandboxStore {
                     LifecycleLoadError::Domain(error) => ApplyError::Domain(error),
                     LifecycleLoadError::Driver(error) => ApplyError::Driver(error),
                 })?;
-            if agents.iter().any(|agent| {
-                agent.sandbox_id != current.id
-                    || agent.owner != current.owner
-                    || (agent.status.is_live()
-                        && !matches!(agent.status, AgentStatus::Starting | AgentStatus::Paused))
-                    || agent.conversation.active_turn.is_some()
-                    || agent.conversation.turn_timeout.is_some()
-            }) {
+            let cohort = agents.iter().map(|agent| PauseAgentObservation {
+                sandbox: agent.sandbox_id.as_str(),
+                owner: agent.owner.as_str(),
+                status: agent.status,
+                has_active_turn: agent.conversation.active_turn.is_some(),
+                has_turn_timeout: agent.conversation.turn_timeout.is_some(),
+            }).collect::<Vec<_>>();
+            if !can_publish_pause(current.id.as_str(), current.owner.as_str(), &cohort) {
                 return Err(conflict());
             }
             let next = prepare(&current).map_err(ApplyError::Domain)?;

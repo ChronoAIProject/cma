@@ -866,3 +866,6 @@ mod folded_claim_client;
 mod transaction_terminal_client;
 
 mod transaction_publication_client;
+
+mod pause_publication_client;
+mod pause_suspend_source_client;

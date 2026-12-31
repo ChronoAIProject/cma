@@ -1233,3 +1233,8 @@ mod transaction_terminal;
 
 #[path = "boundary/transaction_publication.rs"]
 mod transaction_publication;
+
+#[path = "boundary/pause_suspend_source.rs"]
+mod pause_suspend_source;
+#[path = "boundary/pause_publication.rs"]
+mod pause_publication;
