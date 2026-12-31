@@ -1,0 +1,7 @@
+--- a/src/allocated_payload_rules.rs
++++ b/src/allocated_payload_rules.rs
+@@ -36,3 +36,3 @@
+ pub fn payload_fact_count(facts: usize, ids: usize) -> usize {
+-    if facts < ids { facts } else { ids }
++    if facts > ids { facts } else { ids }
+ }

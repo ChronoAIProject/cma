@@ -1,0 +1,7 @@
+--- a/src/allocated_payload_rules_spec.rs
++++ b/src/allocated_payload_rules_spec.rs
+@@ -55,3 +55,3 @@
+     let home_ready = fields.home_id.is_some() && fields.home_generation.is_some();
+-    &&& result.is_some() == ((!running || runtime_ready) && (disk_gib == 0 || home_ready))
++    &&& ((!running || runtime_ready) && (disk_gib == 0 || home_ready) ==> result.is_some())
+     &&& (result matches Some(bindings) ==> {

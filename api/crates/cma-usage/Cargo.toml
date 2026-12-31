@@ -2739,6 +2739,45 @@ items = [
     "allocated_projection_rules::projection_next_cursor",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Build retained allocated usage wire records with exact billing identifiers and custody."
+items = [
+    "allocated_payload",
+    "allocated_payload::AllocatedPayloadError",
+    "allocated_payload::AllocatedPayloadError::Corrupt",
+    "allocated_payload::AllocatedPayloadError::BindingMissing",
+    "allocated_payload::Ids",
+    "allocated_payload::Ids::opening",
+    "allocated_payload::Ids::usage",
+    "allocated_payload::Ids::facts",
+    "allocated_payload::Ids::for_window",
+    "allocated_payload::billing_id",
+    "allocated_payload::opening",
+    "allocated_payload::usage",
+    "allocated_payload::fact_value",
+    "allocated_payload_rules",
+    "allocated_payload_rules::payload_millis",
+    "allocated_payload_rules::payload_sequence",
+    "allocated_payload_rules::payload_missing_range",
+    "allocated_payload_rules::payload_fact_count",
+    "allocated_payload_rules::payload_id_inputs",
+    "allocated_payload_rules::payload_fact_order",
+    "allocated_payload_rules::payload_bindings",
+    "allocated_payload_rules::billing_uuid_value",
+    "allocated_payload_rules::PayloadIdInputs",
+    "allocated_payload_rules::PayloadIdInputs::opening",
+    "allocated_payload_rules::PayloadIdInputs::usage",
+    "allocated_payload_rules::PayloadResourceFields",
+    "allocated_payload_rules::PayloadResourceFields::runtime_id",
+    "allocated_payload_rules::PayloadResourceFields::runtime_generation",
+    "allocated_payload_rules::PayloadResourceFields::home_id",
+    "allocated_payload_rules::PayloadResourceFields::home_generation",
+    "allocated_payload_rules::PayloadBindings",
+    "allocated_payload_rules::PayloadBindings::runtime",
+    "allocated_payload_rules::PayloadBindings::home",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Define billing prices or drive sandbox lifecycle transitions."

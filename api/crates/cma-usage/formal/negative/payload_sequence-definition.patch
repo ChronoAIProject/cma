@@ -1,0 +1,7 @@
+--- a/src/allocated_payload_rules_spec.rs
++++ b/src/allocated_payload_rules_spec.rs
+@@ -12,3 +12,3 @@
+         Some(next) => now >= cutoff && next as int == previous + 1 && next as int <= i64::MAX,
+-        None => now < cutoff || previous as int + 1 > i64::MAX,
++        None => true,
+     }

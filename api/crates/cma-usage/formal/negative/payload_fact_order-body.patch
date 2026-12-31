@@ -1,0 +1,7 @@
+--- a/src/allocated_payload_rules.rs
++++ b/src/allocated_payload_rules.rs
+@@ -78,3 +78,3 @@
+             }
+-            return Ordering::Less;
++            return Ordering::Greater;
+         }

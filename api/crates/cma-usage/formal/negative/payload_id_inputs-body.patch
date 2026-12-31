@@ -1,0 +1,7 @@
+--- a/src/allocated_payload_rules.rs
++++ b/src/allocated_payload_rules.rs
+@@ -56,3 +56,3 @@
+     PayloadIdInputs {
+-        opening: (stream, epoch, first_revision),
++        opening: (stream, transaction, first_revision),
+         usage: (stream, transaction, revision),

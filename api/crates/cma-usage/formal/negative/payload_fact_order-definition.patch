@@ -1,0 +1,7 @@
+--- a/src/allocated_payload_rules_spec.rs
++++ b/src/allocated_payload_rules_spec.rs
+@@ -46,3 +46,3 @@
+         Ordering::Equal => left == right,
+-        Ordering::Greater => payload_before(right, left),
++        Ordering::Greater => true,
+     }

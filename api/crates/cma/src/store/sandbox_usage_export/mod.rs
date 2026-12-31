@@ -9,7 +9,61 @@ mod inventory;
 mod measured;
 pub(crate) use measured::{retain_binding_bridge, run_repair_command};
 pub(crate) use cma_usage::allocated_outbox::FrozenUsageEvent;
-mod payload;
+mod payload {
+    use super::{
+        corrupt,
+        records::{Captured, Stream},
+        SandboxStoreError,
+    };
+    use cma_usage::{
+        allocated_payload::{self, AllocatedPayloadError},
+        sandbox_usage_evidence::MinuteFact,
+    };
+    use serde_json::Value;
+
+    pub(super) use cma_usage::allocated_payload::{billing_id, Ids};
+
+    // formal: no decision — Retain the existing CMA errors for the two wire-construction failures.
+    fn error(failure: AllocatedPayloadError) -> SandboxStoreError {
+        match failure {
+            AllocatedPayloadError::Corrupt => corrupt(),
+            AllocatedPayloadError::BindingMissing => {
+                SandboxStoreError::Unavailable("allocated usage binding evidence missing".into())
+            }
+        }
+    }
+
+    // formal: core — Pass the current stream, capture and original clock to the Usage wire builder. | allocated_payload_rules::payload_missing_range
+    pub(super) fn opening(
+        stream: &Stream,
+        capture: &Captured,
+        id: &str,
+        now: u64,
+    ) -> Result<Value, SandboxStoreError> {
+        allocated_payload::opening(stream, capture, id, now).map_err(error)
+    }
+
+    // formal: core — Pass the original facts, IDs, part and clock to the Usage wire builder. | allocated_payload_rules::payload_fact_order
+    pub(super) fn usage(
+        stream: &Stream,
+        capture: &Captured,
+        facts: &[MinuteFact],
+        ids: &Ids,
+        part: u64,
+        now: u64,
+    ) -> Result<Value, SandboxStoreError> {
+        allocated_payload::usage(stream, capture, facts, ids, part, now).map_err(error)
+    }
+
+    #[cfg(test)]
+    pub(super) fn fact_value(
+        capture: &Captured,
+        fact: &MinuteFact,
+        id: &str,
+    ) -> Result<Value, SandboxStoreError> {
+        allocated_payload::fact_value(capture, fact, id).map_err(error)
+    }
+}
 mod project;
 mod records {
     use super::{corrupt, Document, SandboxStoreError};

@@ -1,0 +1,7 @@
+--- a/src/allocated_payload_rules.rs
++++ b/src/allocated_payload_rules.rs
+@@ -137,3 +137,3 @@
+     };
+-    if (running && runtime.is_none()) || (disk_gib > 0 && home.is_none()) {
++    if disk_gib > 0 && home.is_none() {
+         return None;

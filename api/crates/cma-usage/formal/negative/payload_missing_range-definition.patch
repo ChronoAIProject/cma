@@ -1,0 +1,7 @@
+--- a/src/allocated_payload_rules_spec.rs
++++ b/src/allocated_payload_rules_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn payload_missing_range_rule(tracking_start: u64, capture_start: u64, result: Option<(u64, u64)>) -> bool {
+-    result.is_some() == (tracking_start < capture_start)
++    (result.is_some() ==> tracking_start < capture_start)
+         && (result matches Some(range) ==> range == (tracking_start, capture_start))

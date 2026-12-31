@@ -1,0 +1,7 @@
+--- a/src/allocated_payload_rules.rs
++++ b/src/allocated_payload_rules.rs
+@@ -157,3 +157,3 @@
+     }
+-    uuid
++    key_prefix
+ }

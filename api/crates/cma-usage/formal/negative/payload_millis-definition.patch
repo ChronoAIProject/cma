@@ -1,0 +1,7 @@
+--- a/src/allocated_payload_rules_spec.rs
++++ b/src/allocated_payload_rules_spec.rs
+@@ -5,3 +5,3 @@
+         Some(value) => value as int == seconds * 1000 && value as int <= i64::MAX,
+-        None => seconds as int * 1000 > i64::MAX,
++        None => true,
+     }

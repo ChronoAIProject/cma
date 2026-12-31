@@ -3,6 +3,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod allocated_evidence;
+pub mod allocated_payload_rules;
 pub mod allocated_projection_rules;
 pub mod allocated_stream_rules;
 mod owner_labels;
@@ -117,6 +118,8 @@ pub use store::usage_reports::{
     MANIFEST_FIELD, ROWS,
 };
 
+#[cfg(feature = "reporting")]
+pub mod allocated_payload;
 #[cfg(feature = "reporting")]
 pub mod allocated_projection;
 #[cfg(feature = "reporting")]
