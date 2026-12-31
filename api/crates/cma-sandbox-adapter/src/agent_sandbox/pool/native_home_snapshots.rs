@@ -13,18 +13,22 @@ use kube::{
     api::{DynamicObject, PostParams},
     Api,
 };
-use std::ops::{AsyncFn, AsyncFnOnce};
+use std::future::Future;
 
 // formal: blocked — Open or create the original named snapshot and keep source checks around its first observation. | Kubernetes Api and typed source and observation callbacks | Preserve Create readback and the source checks before and after creating or observing an uncut snapshot. | native_home_snapshot::native_snapshot_create_preserves_provider_and_source_order
-pub async fn create_or_observe_snapshot<O, E>(
+pub async fn create_or_observe_snapshot<O, E, Verify, Observe>(
     snapshots: &Api<DynamicObject>,
     name: &str,
     desired: impl FnOnce() -> Result<DynamicObject, E>,
-    verify_source: impl AsyncFn() -> Result<(), E>,
-    observe: impl AsyncFnOnce(&DynamicObject) -> Result<O, E>,
+    verify_source: impl Fn() -> Verify,
+    observe: impl FnOnce(DynamicObject) -> Observe,
     api_error: impl Fn(kube::Error) -> E,
     rejected: impl Fn(&str) -> E,
-) -> Result<O, E> {
+) -> Result<O, E>
+where
+    Verify: Future<Output = Result<(), E>> + Send,
+    Observe: Future<Output = Result<O, E>> + Send,
+{
     let existing = snapshots.get_opt(name).await.map_err(&api_error)?;
     let (snapshot, source_guard) = match existing {
         Some(snapshot) => {
@@ -47,7 +51,7 @@ pub async fn create_or_observe_snapshot<O, E>(
             (snapshot, true)
         }
     };
-    let observed = observe(&snapshot).await?;
+    let observed = observe(snapshot).await?;
     if source_guard {
         verify_source().await?;
     }
@@ -55,19 +59,23 @@ pub async fn create_or_observe_snapshot<O, E>(
 }
 
 // formal: blocked — Reobserve the exact existing snapshot by name using the original source-check order. | Kubernetes Api and typed source and observation callbacks | Reuse the actual recorded capture boundary and preserve source validation on both sides of the read. | native_home_snapshot::native_snapshot_create_preserves_provider_and_source_order
-pub async fn reobserve_snapshot<O, E>(
+pub async fn reobserve_snapshot<O, E, Verify, Observe>(
     snapshots: &Api<DynamicObject>,
     name: &str,
     source_guard: bool,
-    verify_source: impl AsyncFn() -> Result<(), E>,
-    observe: impl AsyncFnOnce(&DynamicObject) -> Result<O, E>,
+    verify_source: impl Fn() -> Verify,
+    observe: impl FnOnce(DynamicObject) -> Observe,
     api_error: impl FnOnce(kube::Error) -> E,
-) -> Result<O, E> {
+) -> Result<O, E>
+where
+    Verify: Future<Output = Result<(), E>> + Send,
+    Observe: Future<Output = Result<O, E>> + Send,
+{
     if source_guard {
         verify_source().await?;
     }
     let snapshot = snapshots.get(name).await.map_err(api_error)?;
-    let observed = observe(&snapshot).await?;
+    let observed = observe(snapshot).await?;
     if source_guard {
         verify_source().await?;
     }

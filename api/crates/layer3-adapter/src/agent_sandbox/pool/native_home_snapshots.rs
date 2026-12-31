@@ -110,14 +110,14 @@ impl AgentSandboxPools {
             &self.native_snapshots,
             &request.deterministic_name(),
             || desired_snapshot(&self.config.namespace, &self.config.deployment, request),
-            async || self.verify_native_source(request).await,
-            async |snapshot| {
+            || self.verify_native_source(request),
+            |snapshot| async move {
                 observe_snapshot(
                     &self.native_snapshot_contents,
                     &self.config.namespace,
                     &self.config.deployment,
                     request,
-                    snapshot,
+                    &snapshot,
                 )
                 .await
             },
@@ -136,19 +136,20 @@ impl AgentSandboxPools {
         previous: &NativeHomeSnapshotObservation,
     ) -> Result<NativeHomeSnapshotObservation> {
         previous.validate()?;
-        self.require_native_namespace(&previous.request)?;
+        let request = &previous.request;
+        self.require_native_namespace(request)?;
         let observed = reobserve_snapshot(
             &self.native_snapshots,
             &previous.snapshot_name,
             source_required_for_observation(previous),
-            async || self.verify_native_source(&previous.request).await,
-            async |snapshot| {
+            || self.verify_native_source(request),
+            |snapshot| async move {
                 observe_snapshot(
                     &self.native_snapshot_contents,
                     &self.config.namespace,
                     &self.config.deployment,
-                    &previous.request,
-                    snapshot,
+                    request,
+                    &snapshot,
                 )
                 .await
             },

@@ -357,7 +357,7 @@ async fn native_snapshot_create_preserves_provider_and_source_order() {
                 "apiVersion":"snapshot.storage.k8s.io/v1","kind":"VolumeSnapshot","metadata":{"name":"snapshot"}
             })).unwrap())
         };
-        let verify = async || {
+        let verify = || async {
             verify_snapshot_source(
                 &volumes,
                 "pvc",
@@ -371,8 +371,9 @@ async fn native_snapshot_create_preserves_provider_and_source_order() {
             )
             .await
         };
-        let observe = async |snapshot: &DynamicObject| {
-            recorded.lock().unwrap().push("observe");
+        let events = &recorded;
+        let observe = |snapshot: DynamicObject| async move {
+            events.lock().unwrap().push("observe");
             assert_eq!(snapshot.metadata.uid.as_deref(), Some("snapshot-uid"));
             Ok(7)
         };
