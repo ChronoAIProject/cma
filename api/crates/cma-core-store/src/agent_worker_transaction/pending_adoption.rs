@@ -2,6 +2,7 @@
 use layer2_core::sandbox::{store::AgentWorkMutation, Agent, AgentLogKind};
 
 pub mod lineage;
+pub mod retirement;
 pub mod rules;
 use rules::{adoptable, Change, PublishedEvents, Publisher, WorkerLease};
 

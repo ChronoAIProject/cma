@@ -444,7 +444,11 @@ impl MongoSandboxStore {
             })? {
                 let retired =
                     agent_worker_transaction::pending_adoption::retirement::retire_expired(
-                        self, &row, &agent, &now,
+                        self.core(),
+                        &row,
+                        &agent,
+                        agents::read_agent,
+                        &now,
                     )
                     .await
                     .map_err(|error| {

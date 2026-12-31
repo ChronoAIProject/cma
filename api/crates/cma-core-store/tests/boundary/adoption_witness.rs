@@ -67,7 +67,7 @@ fn mutation(current: &Agent) -> AgentWorkMutation {
     }
 }
 
-fn admitted(current: &Agent) -> Witness {
+pub(super) fn admitted(current: &Agent) -> Witness {
     let mutation = mutation(current);
     let operation = identity(&mutation, &lineage()).ok().unwrap();
     Witness::new(current, &mutation, lineage(), operation)

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/retirement/rules_spec.rs
++++ b/src/agent_worker_transaction/pending_adoption/retirement/rules_spec.rs
+@@ -43,3 +43,3 @@
+         CommitResolution::Retry(_) => result == Some(false),
+-        CommitResolution::Unknown(_) => result is None,
++        CommitResolution::Unknown(_) => true,
+         CommitResolution::Failed(_) => result is None,

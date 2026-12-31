@@ -3,7 +3,7 @@ use super::*;
 use crate::store::agent_capacity_recovery::observations::{cohort, Outcome, Stage};
 use crate::store::agent_log_integrity::AppendCapacity;
 use crate::store::agent_log_segments::{
-    capture, incarnation,
+    capture,
     publication::{self, PublicationIdentity},
     writer_admission::{Admission, AdmissionKind, PENDING_WORKER_PREFIX},
     writer_bootstrap::BootstrapPlan,
@@ -11,7 +11,7 @@ use crate::store::agent_log_segments::{
 };
 use crate::store::sandboxes::read_sandbox;
 
-pub(in crate::store) mod retirement;
+pub(in crate::store) use cma_core_store::agent_worker_transaction::pending_adoption::retirement;
 mod staging;
 #[cfg(test)]
 pub(crate) mod test_hooks;

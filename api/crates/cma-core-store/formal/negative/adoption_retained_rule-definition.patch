@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/pending_adoption/retirement/rules_spec.rs
++++ b/src/agent_worker_transaction/pending_adoption/retirement/rules_spec.rs
+@@ -14,3 +14,2 @@
+     &&& result is Unchanged <==> same_witness && segmented == Some(false) && unchanged == Some(true)
+-    &&& result is FormatUnreadable <==> same_witness && segmented is None
+     &&& result is SourceUnreadable <==> same_witness && segmented == Some(false) && unchanged is None

@@ -1455,6 +1455,8 @@ mod skill_result_fence;
 mod sign_in_publication;
 #[path = "boundary/pending_adoption.rs"]
 mod pending_adoption;
+#[path = "boundary/adoption_retirement.rs"]
+mod adoption_retirement;
 #[path = "boundary/agent_lifecycle_startup.rs"]
 mod agent_lifecycle_startup;
 #[path = "boundary/agent_admission_parents.rs"]
