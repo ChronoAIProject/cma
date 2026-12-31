@@ -1,0 +1,7 @@
+--- a/src/sandbox/service_access/rules_spec.rs
++++ b/src/sandbox/service_access/rules_spec.rs
+@@ -88,3 +88,3 @@
+ ) -> bool {
+-    if fingerprint@ == delivered.grant_fingerprint@ {
++    if fingerprint@ == delivered.grant_fingerprint@ || fingerprint@ == "other"@ {
+         live_service_delivery_rule(current, pending, delivered, result)

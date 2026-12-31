@@ -1,7 +1,8 @@
 use cma_sandbox_domain::credential::SandboxCredentialAuthority;
 use cma_sandbox_domain::sandbox::service_access::{
     live_delivery_authority_matches, live_service_delivery_runtime_matches,
-    revive_service_access_authority_matches, route_live_service_delivery, LiveServiceDelivery,
+    revive_service_access_authority_matches, route_live_service_delivery,
+    route_scoped_live_service_delivery, LiveServiceDelivery,
 };
 use cma_sandbox_domain::lease::{LeaseObservation, MajorOpKind, OpExecPhase};
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
@@ -81,6 +82,19 @@ pub fn check_revive_service_access_authority(runtime: &RuntimeBinding, lease: Le
     assert(exact && !fenced); // checks revive_service_access_authority_rule with service_access_delivery_client::check_revive_service_access_authority in service_access_rules::revive_credential_checks_current_fence_and_runtime
     let missing_lease = revive_service_access_authority_matches(Some(runtime), 4, None, owner, 5);
     assert(!missing_lease);
+}
+
+pub fn check_scoped_live_service_delivery(receipt: &SandboxCredentialAuthority)
+    requires receipt.grant_fingerprint@ == "effective"@,
+{
+    proof {
+        reveal_strlit("effective");
+        reveal_strlit("other");
+    }
+    let mismatch = route_scoped_live_service_delivery("other", Some(receipt), None, receipt);
+    assert(mismatch is Refuse); // checks scoped_live_service_delivery_rule with service_access_delivery_client::check_scoped_live_service_delivery in service_access_rules::live_delivery_requires_exact_effective_fingerprint
+    let matched = route_scoped_live_service_delivery("effective", Some(receipt), None, receipt);
+    assert(matched is Replay);
 }
 
 }

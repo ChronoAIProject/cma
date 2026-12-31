@@ -79,6 +79,20 @@ pub open spec fn live_service_delivery_runtime_rule(
         && reserved == delivered
 }
 
+pub open spec fn scoped_live_service_delivery_rule(
+    fingerprint: &str,
+    current: Option<&SandboxCredentialAuthority>,
+    pending: Option<&SandboxCredentialAuthority>,
+    delivered: &SandboxCredentialAuthority,
+    result: LiveServiceDelivery<'_>,
+) -> bool {
+    if fingerprint@ == delivered.grant_fingerprint@ {
+        live_service_delivery_rule(current, pending, delivered, result)
+    } else {
+        result is Refuse
+    }
+}
+
 pub open spec fn revive_service_access_authority_rule(
     runtime: Option<&RuntimeBinding>, high_water: u64, lease: Option<LeaseObservation<'_>>,
     holder: &str, fence: u64, result: bool,

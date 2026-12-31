@@ -4,7 +4,7 @@ use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_sandbox_domain::sandbox::service_access::{
     additive_service_name_valid, cold_service_access_settled, live_delivery_authority_matches,
     live_service_delivery_runtime_matches, revive_service_access_authority_matches,
-    route_live_service_delivery, scope_service_ids_valid, scope_service_name_valid,
+    route_live_service_delivery, route_scoped_live_service_delivery, scope_service_ids_valid, scope_service_name_valid,
     service_access_request_time_valid, service_access_rotation_required,
     stored_service_grant_header_valid, LiveServiceDelivery, StoredServiceGrantHeader,
 };
@@ -159,6 +159,45 @@ fn live_delivery_keeps_exact_receipt_and_previous_key() {
         panic!("expected the previous authority to remain available for revocation");
     };
     assert!(std::ptr::eq(original_key, &previous));
+}
+
+#[test]
+fn live_delivery_requires_exact_effective_fingerprint() {
+    let delivered = SandboxCredentialAuthority {
+        generation: 2,
+        provider_key_id: "new".into(),
+        provider_state_version: 1,
+        issued_at: "2026-01-01T00:00:00Z".into(),
+        expires_at: "2026-01-02T00:00:00Z".into(),
+        grant_fingerprint: "effective".into(),
+    };
+    let previous = SandboxCredentialAuthority {
+        generation: 1,
+        provider_key_id: "old".into(),
+        ..delivered.clone()
+    };
+    for mismatched in ["", "other", "Effective", "effective "] {
+        assert!(matches!(
+            route_scoped_live_service_delivery(mismatched, Some(&delivered), None, &delivered),
+            LiveServiceDelivery::Refuse
+        ));
+        assert!(matches!(
+            route_scoped_live_service_delivery(mismatched, Some(&previous), Some(&delivered), &delivered),
+            LiveServiceDelivery::Refuse
+        ));
+    }
+    assert!(matches!(
+        route_scoped_live_service_delivery("effective", Some(&delivered), None, &delivered),
+        LiveServiceDelivery::Replay
+    ));
+    assert!(matches!(
+        route_scoped_live_service_delivery("effective", Some(&previous), Some(&delivered), &delivered),
+        LiveServiceDelivery::Install { previous: selected } if std::ptr::eq(selected, &previous)
+    ));
+    assert!(matches!(
+        route_scoped_live_service_delivery("effective", None, Some(&delivered), &delivered),
+        LiveServiceDelivery::Refuse
+    ));
 }
 
 #[test]

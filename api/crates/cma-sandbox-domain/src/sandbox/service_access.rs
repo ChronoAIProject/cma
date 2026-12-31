@@ -12,7 +12,7 @@ pub use rules::{
     service_access_rotation_required, stored_service_grant_header_valid, StoredServiceGrantHeader,
     live_delivery_authority_matches, live_service_delivery_runtime_matches,
     revive_service_access_authority_matches,
-    route_live_service_delivery, LiveServiceDelivery,
+    route_live_service_delivery, route_scoped_live_service_delivery, LiveServiceDelivery,
 };
 
 const MAX_ADDITIONAL_SERVICES: usize = 32;

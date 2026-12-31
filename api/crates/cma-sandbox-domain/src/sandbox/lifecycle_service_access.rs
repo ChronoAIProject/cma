@@ -1,10 +1,10 @@
 use super::lifecycle_execution_support::invalid_execution;
 use super::service_access::{
-    live_service_delivery_runtime_matches, revive_service_access_authority_matches,
-    route_live_service_delivery,
+    live_service_delivery_runtime_matches, revive_service_access_authority_matches, route_scoped_live_service_delivery,
     service_access_request_time_valid, service_access_rotation_required, LiveServiceDelivery,
 };
 use super::{RuntimeBinding, Sandbox, SandboxCredentialAuthority, SandboxModelError};
+use crate::credential::apply_live_credential_delivery;
 use crate::sandbox::ProviderRequest;
 use cma_types::content_digest;
 use cma_types::seconds_from_rfc3339;
@@ -22,6 +22,7 @@ impl<Request: ProviderRequest> Sandbox<Request> {
     }
 
     /// Publish a confirmed live delivery under the store's captured-generation guard.
+    // formal: core — Route the original runtime and computed scope through the checked guards, then apply the verified candidate writes and validate before publication. | sandbox::service_access::rules::route_scoped_live_service_delivery
     pub fn complete_live_credential_delivery(
         &mut self,
         runtime: &RuntimeBinding,
@@ -35,13 +36,13 @@ impl<Request: ProviderRequest> Sandbox<Request> {
             runtime,
             self.credential.key_generation,
             authority.generation,
-        ) || content_digest(&self.credential.effective_reaches())
-            .map_err(|_| invalid_execution())?
-            != authority.grant_fingerprint
-        {
+        ) {
             return Err(invalid_execution());
         }
-        let previous = match route_live_service_delivery(
+        let fingerprint =
+            content_digest(&self.credential.effective_reaches()).map_err(|_| invalid_execution())?;
+        let previous = match route_scoped_live_service_delivery(
+            &fingerprint,
             self.credential.current.as_ref(),
             self.credential.pending.as_ref(),
             authority,
@@ -58,11 +59,17 @@ impl<Request: ProviderRequest> Sandbox<Request> {
         }
 
         let mut next = self.clone();
-        next.credential
-            .queue_revoke(previous.provider_key_id.clone(), at.clone());
-        next.credential.current = next.credential.pending.take();
-        next.updated_at = at;
-        next.revision = next.revision.checked_add(1).ok_or_else(invalid_execution)?;
+        if !apply_live_credential_delivery(
+            &mut next.credential.current,
+            &mut next.credential.pending,
+            &mut next.credential.revoke_debt,
+            &mut next.updated_at,
+            &mut next.revision,
+            previous.provider_key_id.clone(),
+            at,
+        ) {
+            return Err(invalid_execution());
+        }
         next.validate()?;
         *self = next;
         Ok(())

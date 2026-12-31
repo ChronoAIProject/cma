@@ -132,6 +132,22 @@ pub fn route_live_service_delivery<'a>(
     }
 }
 
+/// Route a receipt only when it describes the effective service scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures scoped_live_service_delivery_rule(fingerprint, current, pending, delivered, result)
+))]
+pub fn route_scoped_live_service_delivery<'a>(
+    fingerprint: &str,
+    current: Option<&'a SandboxCredentialAuthority>,
+    pending: Option<&SandboxCredentialAuthority>,
+    delivered: &SandboxCredentialAuthority,
+) -> LiveServiceDelivery<'a> {
+    if fingerprint != delivered.grant_fingerprint.as_str() {
+        return LiveServiceDelivery::Refuse;
+    }
+    route_live_service_delivery(current, pending, delivered)
+}
+
 /// A live delivery begins only for the exact active runtime and reserved credential generation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures live_service_delivery_runtime_rule(status, retained, reported, reserved, delivered, result)

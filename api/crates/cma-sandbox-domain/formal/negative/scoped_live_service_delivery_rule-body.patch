@@ -1,0 +1,7 @@
+--- a/src/sandbox/service_access/rules.rs
++++ b/src/sandbox/service_access/rules.rs
+@@ -144,3 +144,3 @@
+ ) -> LiveServiceDelivery<'a> {
+-    if fingerprint != delivered.grant_fingerprint.as_str() {
++    if fingerprint == delivered.grant_fingerprint.as_str() {
+         return LiveServiceDelivery::Refuse;

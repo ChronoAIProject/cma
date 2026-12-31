@@ -143,3 +143,67 @@ fn revocation_debt_and_generation_boundaries() {
     assert_eq!(debts[1].provider_key_id, "second");
     assert_eq!(debts[1].queued_at, "second-time");
 }
+
+#[test]
+fn live_credential_publication_preserves_candidate_boundaries() {
+    use cma_sandbox_domain::credential::{
+        apply_live_credential_delivery, SandboxCredentialAuthority, SandboxRevokeDebt,
+    };
+    let pending = SandboxCredentialAuthority {
+        generation: 7,
+        provider_key_id: "new".into(),
+        provider_state_version: 2,
+        issued_at: "issued".into(),
+        expires_at: "expires".into(),
+        grant_fingerprint: "scope".into(),
+    };
+    let old = SandboxCredentialAuthority {
+        generation: 6,
+        provider_key_id: "old".into(),
+        ..pending.clone()
+    };
+    let recorded = SandboxRevokeDebt {
+        provider_key_id: "earlier".into(),
+        queued_at: "original".into(),
+    };
+    let mut state = retained_service_authority();
+    state.current = Some(old.clone());
+    state.pending = Some(pending.clone());
+    state.revoke_debt = vec![recorded.clone()];
+    let mut time = "before".to_owned();
+    let mut revision = u64::MAX - 1;
+    assert!(apply_live_credential_delivery(
+        &mut state.current,
+        &mut state.pending,
+        &mut state.revoke_debt,
+        &mut time,
+        &mut revision,
+        old.provider_key_id.clone(),
+        "at".into(),
+    ));
+    let mut expected = retained_service_authority();
+    expected.current = Some(pending.clone());
+    expected.pending = None;
+    expected.revoke_debt = vec![
+        recorded,
+        SandboxRevokeDebt { provider_key_id: "old".into(), queued_at: "at".into() },
+    ];
+    assert_eq!(state, expected);
+    assert_eq!(revision, u64::MAX);
+    assert_eq!(time, "at");
+
+    state.pending = Some(old.clone());
+    let before = state.clone();
+    assert!(!apply_live_credential_delivery(
+        &mut state.current,
+        &mut state.pending,
+        &mut state.revoke_debt,
+        &mut time,
+        &mut revision,
+        pending.provider_key_id,
+        "different".into(),
+    ));
+    assert_eq!(state, before);
+    assert_eq!(revision, u64::MAX);
+    assert_eq!(time, "at");
+}

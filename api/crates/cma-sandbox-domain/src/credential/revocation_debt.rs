@@ -1,4 +1,4 @@
-use super::SandboxRevokeDebt;
+use super::{SandboxCredentialAuthority, SandboxRevokeDebt};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -45,4 +45,30 @@ pub fn append_revocation_debt(
     ::vstd::prelude::proof! {
         assert(debts@.take(old(debts)@.len() as int) =~= old(debts)@);
     }
+}
+
+/// Apply the admitted delivery's writes to the candidate and advance its revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(applied => ensures live_credential_publication_rule(
+    old(current), old(pending), old(debts)@, old(updated_at)@, *old(revision),
+    final(current), final(pending), final(debts)@, final(updated_at)@, *final(revision),
+    previous_key@, at@, applied,
+)))]
+pub fn apply_live_credential_delivery(
+    current: &mut Option<SandboxCredentialAuthority>,
+    pending: &mut Option<SandboxCredentialAuthority>,
+    debts: &mut Vec<SandboxRevokeDebt>,
+    updated_at: &mut String,
+    revision: &mut u64,
+    previous_key: String,
+    at: String,
+) -> bool {
+    let next_revision = match revision.checked_add(1) {
+        Some(next_revision) => next_revision,
+        None => return false,
+    };
+    append_revocation_debt(debts, previous_key, at.clone());
+    *current = pending.take();
+    *updated_at = at;
+    *revision = next_revision;
+    true
 }
