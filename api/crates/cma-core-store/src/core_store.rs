@@ -1,5 +1,8 @@
 use mongodb::{bson::Document, Collection, Database};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 /// MongoDB operations for the core Agent and Sandbox records.
 #[derive(Clone)]
 pub struct CoreStore {
@@ -105,11 +108,17 @@ impl CoreStore {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const AGENTS: &str = "agents";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const SANDBOXES: &str = "sandboxes";
 pub const WORKSPACES: &str = "workspaces";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const SANDBOX_SESSIONS: &str = "sandbox_sessions";
-const SANDBOX_EVENTS: &str = "sandbox_events";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) const SANDBOX_EVENTS: &str = "sandbox_events";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const AGENT_COMMANDS: &str = "agent_commands";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const AGENT_COMMAND_ORDERS: &str = "agent_command_orders";
 const BRIDGE_ALLOCATIONS: &str = "bridge_allocations";

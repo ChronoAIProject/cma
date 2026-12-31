@@ -69,6 +69,7 @@ pub mod startup_open_rules;
 pub mod suggestions;
 pub mod task_audit;
 pub mod title_retry;
+pub mod transaction_barrier;
 pub mod transaction_page;
 pub mod transaction_terminal;
 pub mod turn_timeout_discovery;

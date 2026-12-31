@@ -66,7 +66,7 @@ mod agent_worker_store;
 pub(crate) mod agent_worker_transaction;
 pub(crate) use agent_worker_transaction::startup_open;
 pub(crate) mod stale_turns;
-pub(crate) mod transaction_barrier;
+pub(crate) use cma_core_store::transaction_barrier;
 pub(crate) mod turn_timeouts;
 #[cfg(test)]
 pub(crate) use agent_worker_transaction::adoption_probe;
