@@ -1923,3 +1923,5 @@ mod desktop_floor_observation;
 mod desktop_lifecycle;
 #[path = "boundary/attachment_publication_plan.rs"]
 mod attachment_publication_plan;
+#[path = "boundary/writer_map_inventory.rs"]
+mod writer_map_inventory;

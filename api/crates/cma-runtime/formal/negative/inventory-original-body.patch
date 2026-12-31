@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/inventory.rs
++++ b/src/writer_control_relay_maps/inventory.rs
+@@ -68,1 +68,1 @@
+-        Some(mode) => Some((candidate.path, candidate.identity, mode)),
++        Some(_) => None,

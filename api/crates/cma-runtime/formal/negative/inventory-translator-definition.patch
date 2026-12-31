@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/inventory_spec.rs
++++ b/src/writer_control_relay_maps/inventory_spec.rs
+@@ -190,1 +190,1 @@
+-    found <==> (exists|i: int| 0 <= i < rows@.len() && writer_translator_row(#[trigger] rows@[i], translator))
++    found ==> (exists|i: int| 0 <= i < rows@.len() && writer_translator_row(#[trigger] rows@[i], translator))

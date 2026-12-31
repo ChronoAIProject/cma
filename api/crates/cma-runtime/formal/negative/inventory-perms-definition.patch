@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/inventory_spec.rs
++++ b/src/writer_control_relay_maps/inventory_spec.rs
+@@ -205,1 +205,1 @@
+-    &&& authorized matches Some(bytes) ==> bytes@ == field@
++    &&& true

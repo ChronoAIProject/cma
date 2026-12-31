@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/inventory_spec.rs
++++ b/src/writer_control_relay_maps/inventory_spec.rs
+@@ -210,1 +210,1 @@
+-    &&& boundary matches Some(end) ==> end > 0 && writer_mapping_body_rule(maps, end)
++    &&& true

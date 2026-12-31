@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/inventory.rs
++++ b/src/writer_control_relay_maps/inventory.rs
+@@ -129,1 +129,1 @@
+-        Some(choice) => Some((first, choice)),
++        Some(_) => None,

@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/inventory.rs
++++ b/src/writer_control_relay_maps/inventory.rs
+@@ -287,1 +287,1 @@
+-            return Some(at);
++            return None;

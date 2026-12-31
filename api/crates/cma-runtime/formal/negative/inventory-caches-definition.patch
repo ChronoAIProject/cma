@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/inventory_spec.rs
++++ b/src/writer_control_relay_maps/inventory_spec.rs
+@@ -135,1 +135,1 @@
+-    ranges == writer_retained_cache_prefix(rows@, base, rows@.len() as int)
++    true

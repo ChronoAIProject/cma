@@ -1312,6 +1312,41 @@ items = [
     "attachment_publication_plan::AttachmentRecordFields::sha256",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the mapped translator and writer executable inventory."
+items = [
+    "writer_map_inventory",
+    "writer_map_inventory::WriterImageChoice",
+    "writer_map_inventory::WriterProgram",
+    "writer_map_inventory::writer_loader_identity",
+    "writer_map_inventory::writer_candidate_mode",
+    "writer_map_inventory::writer_original_first",
+    "writer_map_inventory::writer_interpreter_first",
+    "writer_map_inventory::writer_program",
+    "writer_map_inventory::writer_program_base",
+    "writer_map_inventory::writer_cache_ranges",
+    "writer_map_inventory::WriterTranslatorInventory",
+    "writer_map_inventory::writer_translator_inventory",
+    "writer_map_inventory::writer_inventory_first",
+    "writer_map_inventory::writer_supervisor_maps",
+    "writer_map_inventory::WriterLibraryOutcome",
+    "writer_map_inventory::writer_library_outcome",
+    "writer_map_inventory::writer_contains_translator",
+    "writer_map_inventory::writer_first_separator",
+    "writer_map_inventory::writer_perms_field",
+    "writer_map_inventory::writer_records_boundary",
+    "writer_map_inventory::WriterLibraryOutcome::Retain",
+    "writer_map_inventory::WriterLibraryOutcome::Refuse",
+    "writer_map_inventory::WriterLibraryOutcome::Error",
+    "writer_map_inventory::WriterLibraryOutcome::Error::0",
+    "writer_map_inventory::WriterTranslatorInventory::path",
+    "writer_map_inventory::WriterTranslatorInventory::identity",
+    "writer_map_inventory::WriterTranslatorInventory::base",
+    "writer_map_inventory::WriterTranslatorInventory::ranges",
+    "writer_map_inventory::WriterTranslatorInventory::mode",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep control-plane storage, Agent Manager public traffic, provider-specific transcript interpretation, and domain admission outside the supervisor."

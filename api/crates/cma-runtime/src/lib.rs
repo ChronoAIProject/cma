@@ -45,3 +45,5 @@ pub mod desktop_floor_observation;
 pub mod desktop_lifecycle;
 #[path = "agent_attachment/publication.rs"]
 pub mod attachment_publication_plan;
+#[path = "writer_control_relay_maps/inventory.rs"]
+pub mod writer_map_inventory;
