@@ -11,11 +11,12 @@ async fn protocol_extraction_keeps_both_served_openapi_documents_byte_identical(
     // Include the approval refusal responses, the updated access-approval
     // summary, the refusals of calls that also accept a personal agent key, the
     // guide to owner links and the complete service list of an approval.
+    // The full document also includes the Notifications routes.
     for (path, baseline_size, baseline_sha256) in [
         (
             "/openapi.json",
-            651_650,
-            "93774cedd4b89dd53f9dbea7b57ad17e00aad93ffa50efea94dc7383d233d815",
+            665_322,
+            "1279dc82745d8db6e9801637267a70ea075f20d4a266ac70cdc92a9c2a9beadd",
         ),
         (
             "/agent-manager/openapi.json",
