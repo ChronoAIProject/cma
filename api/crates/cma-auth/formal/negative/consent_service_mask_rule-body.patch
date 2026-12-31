@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -87,5 +87,5 @@
+     if let Some(granted) = scope {
+         if granted.legacy_unrestricted || !consent_list_contains(granted.scope_words, "proxy") {
+-            return None;
++            return Some(Vec::new());
+         }
+     }

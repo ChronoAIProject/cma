@@ -39,7 +39,7 @@ mod review;
 pub use review::{OwnerLink, ServiceScope, START_PATH};
 mod routes;
 pub use routes::router;
-pub const CALLBACK_PATH: &str = "/auth/service-authorization/callback";
+pub use crate::service_consent_rules::SERVICE_CALLBACK_PATH as CALLBACK_PATH;
 pub const ATTEMPT_DOMAIN: &str = "service-authorization-attempt";
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(10);
 

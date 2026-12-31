@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -186,5 +186,5 @@
+ pub fn retirement_millis(parsed: Option<i64>) -> Option<u64> {
+     let millis = parsed?;
+-    if millis > 0 {
++    if millis >= 0 {
+         Some(millis as u64)
+     } else {

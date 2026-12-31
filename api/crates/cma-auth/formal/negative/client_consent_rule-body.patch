@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -31,5 +31,5 @@
+         if clients[i] == configured {
+             if let Some(first) = selected {
+-                return ClientConsent::Ambiguous { first, second: i };
++                return ClientConsent::Selected(first);
+             }
+             selected = Some(i);

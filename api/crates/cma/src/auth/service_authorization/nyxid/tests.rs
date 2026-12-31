@@ -445,3 +445,52 @@ async fn discovery_cannot_redirect_consent_or_exchange_outside_the_pinned_origin
     }
     assert!(f.peer.exchange.lock().await.is_empty());
 }
+
+#[tokio::test]
+async fn service_consent_selects_only_the_configured_client_and_refuses_duplicates() {
+    let f = Fixture::new().await;
+    let intent = f.intent();
+    let mut foreign = grant(&["invalid-for-this-client"], Some("malformed-expiry"));
+    foreign["client_id"] = json!("other-client");
+    let current = grant(&[DRIVE], None);
+    *f.peer.consents.lock().await = json!({"consents":[foreign, current.clone()]});
+    assert_eq!(
+        f.authority().missing(&f.auth, &intent).await.unwrap(),
+        Some(intent.requested.clone()),
+    );
+
+    *f.peer.consents.lock().await = json!({"consents":[current.clone(), current]});
+    assert!(matches!(
+        f.authority().missing(&f.auth, &intent).await,
+        Err(StoreError::Unavailable(_)),
+    ));
+}
+
+#[tokio::test]
+async fn service_consent_requires_an_exact_proxy_scope_only_for_live_grants() {
+    let f = Fixture::new().await;
+    let intent = f.intent();
+
+    let mut current = grant(&[DRIVE], None);
+    current["scopes"] = json!("openid\u{2003}proxy");
+    *f.peer.consents.lock().await = json!({"consents":[current.clone()]});
+    assert_eq!(
+        f.authority().missing(&f.auth, &intent).await.unwrap(),
+        Some(intent.requested.clone()),
+    );
+
+    current["scopes"] = json!("openid proxying PROXY");
+    *f.peer.consents.lock().await = json!({"consents":[current.clone()]});
+    assert!(matches!(
+        f.authority().missing(&f.auth, &intent).await,
+        Err(StoreError::Unavailable(_)),
+    ));
+
+    current["legacy_unrestricted"] = json!(true);
+    current["expires_at"] = json!("2020-01-01T00:00:00Z");
+    *f.peer.consents.lock().await = json!({"consents":[current]});
+    assert_eq!(
+        f.authority().missing(&f.auth, &intent).await.unwrap(),
+        Some(intent.required.clone()),
+    );
+}

@@ -1,0 +1,8 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -203,5 +203,4 @@
+     &&& active
+     &&& reported_subject is Some && reported_subject->Some_0@ == subject@
+-    &&& reported_client is Some ==> reported_client->Some_0@ == client@
+     &&& kind is Some && kind->Some_0@ == "access"@
+     &&& issuer is Some && issuer->Some_0@ == expected_issuer@

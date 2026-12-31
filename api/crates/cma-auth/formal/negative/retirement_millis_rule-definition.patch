@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -116,5 +116,5 @@
+ pub open spec fn retirement_millis_rule(parsed: Option<i64>, result: Option<u64>) -> bool {
+     match (parsed, result) {
+-        (Some(parsed), Some(millis)) => parsed > 0 && millis as int == parsed as int,
++        (Some(parsed), Some(millis)) => parsed >= 0 && millis as int == parsed as int,
+         (Some(parsed), None) => parsed <= 0,
+         (None, None) => true,

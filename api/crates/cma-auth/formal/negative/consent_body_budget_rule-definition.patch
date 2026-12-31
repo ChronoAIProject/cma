@@ -1,0 +1,8 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -98,4 +98,4 @@
+
+ pub open spec fn consent_body_budget_rule(buffered: usize, chunk: usize) -> bool {
+-    buffered as int + chunk as int <= 1_048_576
++    buffered as int + chunk as int <= 1_048_577
+ }

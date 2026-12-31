@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -151,5 +151,5 @@
+     // and credential type are pinned in backend/src/mw/auth_denial_tests.rs.
+     error == "forbidden"
+-        && code == 1002
++        && code == 1003
+         && reason == "credential_type_unsupported"
+         && credential == "oauth_client"

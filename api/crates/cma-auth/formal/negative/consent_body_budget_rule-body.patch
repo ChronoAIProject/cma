@@ -1,0 +1,8 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -165,4 +165,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == consent_body_budget_rule(buffered, chunk)))]
+ pub fn consent_body_can_append(buffered: usize, chunk: usize) -> bool {
+-    buffered <= 1024 * 1024 && chunk <= 1024 * 1024 - buffered
++    buffered <= 1024 * 1024 && chunk < 1024 * 1024 - buffered
+ }

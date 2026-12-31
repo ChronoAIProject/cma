@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -145,5 +145,5 @@
+ ) -> bool {
+     result == match (ids, resources) {
+-        (Some(ids), Some(resources)) if ids@.len() <= 1024 && resources@.len() <= 1024 =>
++        (Some(ids), Some(resources)) if ids@.len() <= 1025 && resources@.len() <= 1024 =>
+             Some((ids, resources)),
+         _ => None,

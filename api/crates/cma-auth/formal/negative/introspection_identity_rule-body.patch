@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -346,5 +346,5 @@
+         && provider_issuer_matches(reported_subject, subject)
+         && match reported_client {
+-            Some(issued) => issued == client,
++            Some(issued) => issued != client,
+             None => true,
+         }

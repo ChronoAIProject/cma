@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -257,5 +257,5 @@
+ pub fn consent_for_services<T>(read: &ConsentRead<T>) -> Option<&T> {
+     match read {
+-        ConsentRead::Available(consent) => consent.as_ref(),
++        ConsentRead::Available(_) => None,
+         ConsentRead::UnsupportedCredential => None,
+     }

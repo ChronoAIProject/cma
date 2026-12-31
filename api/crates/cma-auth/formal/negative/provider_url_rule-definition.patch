@@ -1,0 +1,8 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -182,5 +182,4 @@
+     &&& url.username@.len() == 0
+     &&& url.password is None
+-    &&& url.query is None
+     &&& url.fragment is None
+ }

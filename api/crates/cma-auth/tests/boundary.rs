@@ -1,3 +1,6 @@
+#[path = "boundary/service_consent.rs"]
+mod service_consent;
+
 #[path = "boundary/account_access.rs"]
 mod account_access;
 

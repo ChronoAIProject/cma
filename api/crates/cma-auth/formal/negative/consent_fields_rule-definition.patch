@@ -1,0 +1,8 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -174,5 +174,4 @@
+
+ pub open spec fn consent_fields_rule(ids: &[Option<u128>], scope: &str) -> bool {
+-    &&& forall |i: int| 0 <= i < ids@.len() ==> (#[trigger] ids@[i]) is Some
+     &&& exists |i: int| 0 <= i < scope@.len() && !(#[trigger] scope@[i]).is_whitespace()
+ }

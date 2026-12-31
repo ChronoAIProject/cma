@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -387,5 +387,5 @@
+                 }
+                 let _ = first;
+-                return None;
++                return Some(first);
+             }
+             selected = Some(index);

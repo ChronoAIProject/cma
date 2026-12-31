@@ -1,0 +1,8 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -209,4 +209,4 @@
+
+ pub open spec fn introspection_expiry_rule(expiry: Option<u64>, now: Option<u64>) -> bool {
+-    expiry is Some && now is Some && now->Some_0 < expiry->Some_0
++    expiry is Some && now is Some && now->Some_0 <= expiry->Some_0
+ }

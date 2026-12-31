@@ -1,0 +1,8 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -155,4 +155,4 @@
+ ) -> bool {
+     (exists |i: int| 0 <= i < ids@.len() && service == Some(#[trigger] ids@[i]))
+-        && consent_list_membership(resources, resource)
++        || consent_list_membership(resources, resource)
+ }

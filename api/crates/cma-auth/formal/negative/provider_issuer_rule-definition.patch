@@ -1,0 +1,8 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -187,4 +187,4 @@
+
+ pub open spec fn provider_issuer_rule(reported: Option<&str>, expected: &str) -> bool {
+-    reported is Some && reported->Some_0@ == expected@
++    reported is Some
+ }

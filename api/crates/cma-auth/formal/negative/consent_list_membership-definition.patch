@@ -1,0 +1,8 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -36,4 +36,4 @@
+
+ pub open spec fn consent_list_membership(values: &[&str], expected: &str) -> bool {
+-    exists |i: int| 0 <= i < values@.len() && (#[trigger] values@[i])@ == expected@
++    values@.len() == 0 || exists |i: int| 0 <= i < values@.len() && (#[trigger] values@[i])@ == expected@
+ }

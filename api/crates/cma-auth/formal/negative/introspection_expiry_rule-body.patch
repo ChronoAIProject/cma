@@ -1,0 +1,8 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -356,4 +356,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == introspection_expiry_rule(expiry, now)))]
+ pub fn introspection_is_current(expiry: Option<u64>, now: Option<u64>) -> bool {
+-    matches!((expiry, now), (Some(expiry), Some(now)) if expiry > now)
++    matches!((expiry, now), (Some(expiry), Some(now)) if expiry >= now)
+ }

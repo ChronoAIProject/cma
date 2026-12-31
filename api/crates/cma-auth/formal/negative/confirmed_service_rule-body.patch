@@ -1,0 +1,8 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -244,4 +244,4 @@
+         #[cfg_attr(verus_keep_ghost, verus_spec(matches: bool => ensures matches == (*id == service)))]
+         |id: &u128| *id == service,
+-    ) && consent_list_contains(resources, resource)
++    ) || consent_list_contains(resources, resource)
+ }

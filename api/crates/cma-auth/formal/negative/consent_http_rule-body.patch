@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -129,5 +129,5 @@
+     // The success class and Forbidden are defined in RFC 9110 §15.3 and §15.5.4.
+     match status {
+-        200..=299 => ConsentHttp::Listing,
++        200..=300 => ConsentHttp::Listing,
+         403 => ConsentHttp::InspectForbidden,
+         _ => ConsentHttp::Unavailable,

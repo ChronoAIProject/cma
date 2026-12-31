@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -87,5 +87,5 @@
+ ) -> bool {
+     &&& error is Some && error->Some_0@ == "forbidden"@
+-    &&& code == Some(1002)
++    &&& code.is_some()
+     &&& reason is Some && reason->Some_0@ == "credential_type_unsupported"@
+     &&& credential is Some && credential->Some_0@ == "oauth_client"@

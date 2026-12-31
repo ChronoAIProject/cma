@@ -1,3 +1,6 @@
+#[path = "service_consent_client.rs"]
+mod service_consent_client;
+
 #[path = "account_access_client.rs"]
 mod account_access_client;
 

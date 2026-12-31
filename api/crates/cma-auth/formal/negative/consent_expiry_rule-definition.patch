@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -29,5 +29,5 @@
+     result == match expiry {
+         ConsentExpiry::Omitted => Some(true),
+-        ConsentExpiry::Parsed(deadline) => Some(now < deadline),
++        ConsentExpiry::Parsed(deadline) => Some(now <= deadline),
+         ConsentExpiry::Malformed => None,
+     }

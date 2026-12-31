@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -245,5 +245,5 @@
+     slug: &str, resource: &str,
+ ) -> bool {
+-    &&& active && organization_allowed != Some(false) && provider_id is Some
++    &&& active && provider_id is Some
+     &&& provider_url_rule(url, origin)
+     &&& slug.spec_bytes().len() > 0

@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -74,5 +74,5 @@
+
+ pub open spec fn consent_http_rule(status: u16) -> ConsentHttp {
+-    if 200 <= status < 300 {
++    if 200 <= status <= 300 {
+         ConsentHttp::Listing
+     } else if status == 403 {

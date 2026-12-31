@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -223,5 +223,5 @@
+ ) -> Option<(&'a [Id], &'a [Resource])> {
+     let (ids, resources) = (ids?, resources?);
+-    if ids.len() > 1024 || resources.len() > 1024 {
++    if ids.len() > 1025 || resources.len() > 1024 {
+         None
+     } else {

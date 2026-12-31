@@ -1,0 +1,8 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -326,5 +326,4 @@
+ ) -> bool {
+     scheme == "https"
+-        && path == SERVICE_CALLBACK_PATH
+         && provider_url_is_pinned(url, url.origin)
+         && consent_list_contains(origins, url.origin)

@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -423,5 +423,5 @@
+     }
+     let slug_at = origin.len() + middle.len();
+-    if slug.len() != resource.len() - slug_at {
++    if slug.len() == resource.len() - slug_at {
+         return false;
+     }

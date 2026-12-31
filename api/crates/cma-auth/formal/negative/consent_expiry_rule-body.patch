@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -57,5 +57,5 @@
+         ConsentExpiry::Omitted => Some(true),
+         ConsentExpiry::Malformed => None,
+-        ConsentExpiry::Parsed(deadline) => Some(deadline > now),
++        ConsentExpiry::Parsed(deadline) => Some(deadline >= now),
+     }
+ }

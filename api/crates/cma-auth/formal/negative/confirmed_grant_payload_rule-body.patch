@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -202,5 +202,5 @@
+     extra: Option<&str>,
+ ) -> Option<&'a str> {
+-    let (Some(header), Some(payload), Some(signature), None) = (header, payload, signature, extra)
++    let (Some(header), Some(payload), Some(signature), _) = (header, payload, signature, extra)
+     else {
+         return None;

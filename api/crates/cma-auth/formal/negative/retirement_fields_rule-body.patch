@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -175,5 +175,5 @@
+     legacy: bool,
+ ) -> Option<(&'a str, &'a str)> {
+-    if legacy {
++    if !legacy {
+         None
+     } else {

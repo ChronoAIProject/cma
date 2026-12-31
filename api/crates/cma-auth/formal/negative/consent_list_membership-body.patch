@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -72,5 +72,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == consent_list_membership(values, target)))]
+ pub fn consent_list_contains(values: &[&str], target: &str) -> bool {
+-    values.iter().any(
++    values.is_empty() || values.iter().any(
+         #[cfg_attr(verus_keep_ghost, verus_spec(matches: bool => ensures matches == ((*value)@ == target@)))]
+         |value: &&str| *value == target,

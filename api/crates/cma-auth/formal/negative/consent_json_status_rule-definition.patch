@@ -1,0 +1,8 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -94,4 +94,4 @@
+
+ pub open spec fn consent_json_status_rule(status: u16) -> bool {
+-    200 <= status < 300
++    200 <= status < 300 || status == 403
+ }

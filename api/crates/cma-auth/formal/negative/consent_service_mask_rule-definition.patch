@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -66,5 +66,5 @@
+     match result {
+         None => !consent_scope_is_admitted(scope),
+-        Some(mask) => consent_scope_is_admitted(scope)
++        Some(mask) => true
+             && mask@.len() == provider_ids@.len()
+             && consent_service_mask_prefix(scope, provider_ids@, mask@),

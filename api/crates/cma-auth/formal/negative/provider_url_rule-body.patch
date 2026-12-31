@@ -1,0 +1,8 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -301,5 +301,4 @@
+         && url.username.is_empty()
+         && url.password.is_none()
+-        && url.query.is_none()
+         && url.fragment.is_none()
+ }

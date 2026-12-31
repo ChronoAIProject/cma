@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -264,5 +264,5 @@
+
+ pub open spec fn proxy_resource_rule(resource: Seq<u8>, origin: Seq<u8>, slug: Seq<u8>) -> bool {
+-    &&& resource.len() == origin.len() + b"/api/v1/proxy/s/"@.len() + slug.len()
++    &&& resource.len() == origin.len() + b"/api/v1/proxy/s/"@.len() + slug.len() + 1
+     &&& forall |i: int| 0 <= i < resource.len() ==>
+         #[trigger] resource[i] == proxy_resource_byte(origin, slug, i)

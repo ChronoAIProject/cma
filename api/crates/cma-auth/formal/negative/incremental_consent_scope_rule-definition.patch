@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -167,5 +167,5 @@
+ pub open spec fn incremental_consent_scope_rule<'a>(observed: &ConsentRead<(&'a str, bool)>) -> Option<&'a str> {
+     match observed {
+-        ConsentRead::UnsupportedCredential => Some("proxy"),
++        ConsentRead::UnsupportedCredential => None,
+         ConsentRead::Available(Some((scopes, true))) => Some(*scopes),
+         _ => None,

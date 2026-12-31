@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -267,5 +267,5 @@
+     match observed {
+         ConsentRead::Available(Some((scopes, true))) => Some(*scopes),
+-        ConsentRead::UnsupportedCredential => Some("proxy"),
++        ConsentRead::UnsupportedCredential => None,
+         ConsentRead::Available(_) => None,
+     }

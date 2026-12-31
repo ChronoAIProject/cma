@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -160,5 +160,5 @@
+ pub open spec fn consent_for_services_rule<T>(read: &ConsentRead<T>) -> Option<&T> {
+     match read {
+-        ConsentRead::Available(Some(consent)) => Some(consent),
++        ConsentRead::Available(Some(_)) => None,
+         _ => None,
+     }

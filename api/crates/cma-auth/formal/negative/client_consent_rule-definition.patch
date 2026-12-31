@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -20,5 +20,5 @@
+         ClientConsent::Selected(i) => consent_prefix_selection(clients@, configured, clients@.len() as int, Some(i)),
+         ClientConsent::Ambiguous { first, second } =>
+-            second < clients@.len()
++            true
+                 && consent_prefix_selection(clients@, configured, second as int, Some(first))
+                 && clients@[second as int]@ == configured@,

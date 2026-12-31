@@ -1,0 +1,8 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -159,4 +159,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == consent_json_status_rule(status)))]
+ pub fn consent_json_status(status: u16) -> bool {
+-    matches!(consent_http_plan(status), ConsentHttp::Listing)
++    matches!(consent_http_plan(status), ConsentHttp::Listing | ConsentHttp::InspectForbidden)
+ }

@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -109,5 +109,5 @@
+ ) -> bool {
+     result == match (id, granted_at) {
+-        (Some(id), Some(granted_at)) if !legacy => Some((id, granted_at)),
++        (Some(id), Some(granted_at)) => Some((id, granted_at)),
+         _ => None,
+     }

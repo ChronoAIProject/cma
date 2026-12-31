@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -309,5 +309,5 @@
+ pub fn provider_issuer_matches(reported: Option<&str>, expected: &str) -> bool {
+     match reported {
+-        Some(reported) => reported == expected,
++        Some(reported) => reported != expected,
+         None => false,
+     }

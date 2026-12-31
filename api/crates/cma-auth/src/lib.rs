@@ -40,6 +40,8 @@ pub mod request_observation;
 #[doc(hidden)]
 pub mod rules;
 pub mod service_config;
+#[doc(hidden)]
+pub mod service_consent_rules;
 pub mod shutdown;
 #[doc(hidden)]
 pub mod standing_rules;

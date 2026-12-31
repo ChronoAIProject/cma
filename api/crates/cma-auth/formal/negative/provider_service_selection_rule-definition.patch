@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules_spec.rs
++++ b/src/service_consent_rules_spec.rs
+@@ -230,5 +230,5 @@
+     match result {
+         Some(index) => service_selection_prefix(rows@, requested, rows@.len() as int, Some(index)),
+-        None => (forall |i: int| 0 <= i < rows@.len() ==> !service_key_matches(#[trigger] rows@[i], requested))
++        None => true || (forall |i: int| 0 <= i < rows@.len() ==> !service_key_matches(#[trigger] rows@[i], requested))
+             || (exists |i: int, j: int| 0 <= i < j < rows@.len()
+                 && service_key_matches(#[trigger] rows@[i], requested)

@@ -1,0 +1,9 @@
+--- a/src/service_consent_rules.rs
++++ b/src/service_consent_rules.rs
+@@ -407,5 +407,5 @@
+     resource: &str,
+ ) -> bool {
+-    active && organization_allowed != Some(false) && provider_id.is_some() && provider_url_is_pinned(url, origin)
++    active && organization_allowed != Some(true) && provider_id.is_some() && provider_url_is_pinned(url, origin)
+         && !slug.is_empty()
+         && slug.as_bytes().iter().all(
