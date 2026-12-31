@@ -149,7 +149,9 @@ fn a_paused_sandbox_is_locked_only_without_other_work() {
     parent.revision = 9;
     parent.status = SandboxStatus::Retired;
     let action = "native_retirement_action_v1";
-    let retired = offline_parent_filter(&parent, RemovalRoute::Retired, action).unwrap();
+    let retired = offline_parent_filter(&parent, RemovalRoute::Retired, action)
+        .ok()
+        .unwrap();
     assert_eq!(
         retired,
         doc! {
@@ -158,8 +160,10 @@ fn a_paused_sandbox_is_locked_only_without_other_work() {
         }
     );
     parent.status = SandboxStatus::Paused;
-    let paused = offline_parent_filter(&parent, RemovalRoute::Offline(7), action).unwrap();
-    assert_eq!(paused.get_str("status"), Ok("paused"));
+    let paused = offline_parent_filter(&parent, RemovalRoute::Offline(7), action)
+        .ok()
+        .unwrap();
+    assert_eq!(paused.get_str("status").ok(), Some("paused"));
     for field in ["channel_reuse_cleanup_execution", action] {
         assert_eq!(
             paused.get(field),
