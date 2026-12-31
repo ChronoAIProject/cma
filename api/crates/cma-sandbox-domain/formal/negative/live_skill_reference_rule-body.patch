@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/reference.rs
++++ b/src/agent_skill_records/reference.rs
+@@ -58,3 +58,3 @@
+ pub fn valid_live_skill_reference(id: &str, version: Option<&str>) -> bool {
+-    valid_live_skill_id(id) && valid_live_skill_version(version)
++    valid_live_skill_id(id) || valid_live_skill_version(version)
+ }
