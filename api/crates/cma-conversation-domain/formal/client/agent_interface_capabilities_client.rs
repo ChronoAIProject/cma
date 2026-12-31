@@ -1,4 +1,4 @@
-use cma_conversation_domain::agent_interface_capabilities::project_agent_interface_capabilities;
+use cma_conversation_domain::project_agent_interface_capabilities;
 
 verus! {
 
