@@ -1,0 +1,7 @@
+--- a/src/hosted/hydration_policy.rs
++++ b/src/hosted/hydration_policy.rs
+@@ -20,3 +20,3 @@
+     }
+-    current.0.generation < candidate.0.generation
++    current.0.generation > candidate.0.generation
+         && current.0.sandbox == candidate.0.sandbox

@@ -127,3 +127,5 @@ pub use hosted::{exchange_policy, hosted_exchange};
 pub use hosted::{agent_resource_policy, prepared_agent_resources};
 
 pub use hosted::{hosted_runtime_status, runtime_status_policy};
+
+pub use hosted::{hosted_context, hydration_policy};

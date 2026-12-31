@@ -112,7 +112,7 @@ mod agent_resources {
         }
     }
 }
-#[path = "adapter_context.rs"]
+#[path = "adapter_context_calls.rs"]
 mod context;
 mod exchange {
     use crate::{AdapterError, Result};
@@ -216,7 +216,7 @@ pub struct HostedAdapter {
     pub(super) access_tools: Option<Arc<dyn super::HostedAccessToolSource>>,
     provider_tools: Option<Arc<dyn super::HostedProviderToolSource>>,
     states: Mutex<BTreeMap<RuntimeHandle, RuntimeState>>,
-    runtime_publications: std::sync::Mutex<BTreeMap<RuntimeHandle, std::sync::Weak<Mutex<()>>>>,
+    runtime_publications: cma_sandbox_adapter::hosted_context::RuntimePublications,
 }
 
 impl HostedAdapter {

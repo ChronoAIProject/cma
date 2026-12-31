@@ -1,0 +1,7 @@
+--- a/src/hosted/hydration_policy_spec.rs
++++ b/src/hosted/hydration_policy_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn keep_publication_fence_rule(strong_count: usize) -> bool {
+-    strong_count != 0
++    strong_count > 1
+ }

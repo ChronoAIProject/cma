@@ -1460,3 +1460,12 @@ items = [
     "runtime_status_policy::AdoptedRuntimeFields::image", "runtime_status_policy::AdoptedRuntimeFields::spec",
     "runtime_status_policy::AdoptedRuntimeFields::contract",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Publish the exact hydrated runtime under its retained Home and provider authority."
+items = [
+    "hosted_context", "hosted_context::RuntimePublications",
+    "hosted_context::publish_runtime_hydration", "hydration_policy",
+    "hydration_policy::hydration_publication_allowed", "hydration_policy::keep_publication_fence",
+]

@@ -7,7 +7,7 @@ use crate::provider::ProviderSandboxRequest;
 use crate::{AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeObservation, SandboxSpec};
 
 #[path = "adopted_home_fields.rs"]
-mod adopted_home_fields;
+pub(super) mod adopted_home_fields;
 #[cfg(test)]
 #[path = "adopted_state_tests.rs"]
 mod adopted_state_tests;
@@ -122,7 +122,7 @@ mod status {
     }
 
     // formal: no decision — Borrow the non-Home coordinates from the retained state.
-    fn runtime_fields(state: &RuntimeState) -> AdoptedRuntimeFields<'_> {
+    pub(in crate::hosted::adapter) fn runtime_fields(state: &RuntimeState) -> AdoptedRuntimeFields<'_> {
         let RuntimeState {
             own_credential,
             home_directory,
@@ -205,6 +205,8 @@ mod status {
         }
     }
 }
+
+pub(super) use status::runtime_fields;
 
 #[path = "adapter_runtime_transition.rs"]
 mod transition;

@@ -22,7 +22,7 @@ use crate::{
 };
 
 // formal: blocked — Read all fields of the optional retained Home. | Typed Home and Kubernetes field iteration | Preserve absence, field order and nested values for same_claim_fields. | adopted_state_matches_full_retained_home
-pub(super) fn fields(home: Option<&HomeVolumeAttachment>) -> Vec<ClaimField<'_>> {
+pub(in crate::hosted::adapter) fn fields(home: Option<&HomeVolumeAttachment>) -> Vec<ClaimField<'_>> {
     let mut fields = HomeFields(Vec::new());
     fields.option(home, |fields, home| {
         let HomeVolumeAttachment { request, receipt } = home;

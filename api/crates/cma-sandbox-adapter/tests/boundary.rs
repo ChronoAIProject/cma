@@ -916,3 +916,6 @@ mod prepared_agent_resources;
 
 #[path = "boundary/hosted_runtime_status.rs"]
 mod hosted_runtime_status;
+
+#[path = "boundary/hosted_hydration.rs"]
+mod hosted_hydration;

@@ -45,3 +45,7 @@ pub mod prepared_agent_resources;
 #[path = "adapter_runtime_status.rs"]
 pub mod hosted_runtime_status;
 pub mod runtime_status_policy;
+
+#[path = "adapter_context.rs"]
+pub mod hosted_context;
+pub mod hydration_policy;
