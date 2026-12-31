@@ -1,0 +1,7 @@
+--- a/src/agent_observation_lease/rules.rs
++++ b/src/agent_observation_lease/rules.rs
+@@ -24,3 +24,3 @@
+         && instance_bytes > 0
+-        && instance_bytes <= 256
++        && instance_bytes <= 257
+ }

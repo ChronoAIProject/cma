@@ -1253,3 +1253,6 @@ mod agent_admission_replay_source;
 
 #[path = "boundary/agent_observation_refresh_round.rs"]
 mod agent_observation_refresh_round;
+
+#[path = "boundary/agent_observation_lease.rs"]
+mod agent_observation_lease;

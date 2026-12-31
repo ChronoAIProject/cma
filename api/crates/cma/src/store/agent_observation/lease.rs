@@ -1,52 +1,6 @@
 use super::*;
 
-pub(super) struct Lease {
-    pub token: AgentObservationToken,
-    pub expires: i64,
-}
-
-pub(super) fn read(row: &Document) -> Result<Lease, AgentReadError> {
-    let integer = |field| {
-        row.get_i64(field)
-            .or_else(|_| row.get_i32(field).map(i64::from))
-            .map_err(unavailable)
-    };
-    if integer("document_schema_version")? != 1 {
-        return Err(unavailable("unsupported read custody version"));
-    }
-    let epoch = u64::try_from(integer("epoch")?).map_err(unavailable)?;
-    let id = row.get_str("_id").map_err(unavailable)?;
-    let created = row.get_str("created_at").map_err(unavailable)?;
-    let instance = row.get_str("instance_id").map_err(unavailable)?;
-    let expires = row
-        .get_datetime("expires_at")
-        .map_err(unavailable)?
-        .timestamp_millis();
-    let next = row
-        .get_datetime("next_refresh_at")
-        .map_err(unavailable)?
-        .timestamp_millis();
-    row.get_str("round").map_err(unavailable)?;
-    if (epoch == 0 && (expires != 0 || next != 0))
-        || id.is_empty()
-        || id.len() > 256
-        || instance.is_empty()
-        || instance.len() > 256
-        || layer2_core::seconds_from_rfc3339(created).is_none()
-        || next > expires
-    {
-        return Err(unavailable("invalid read custody"));
-    }
-    Ok(Lease {
-        token: AgentObservationToken {
-            agent_id: AgentId(id.into()),
-            created_at: created.into(),
-            instance_id: instance.into(),
-            epoch,
-        },
-        expires,
-    })
-}
+pub(super) use cma_core_store::agent_observation_lease::{read, Lease};
 
 pub(super) fn filter(token: &AgentObservationToken) -> Result<Document, AgentReadError> {
     Ok(

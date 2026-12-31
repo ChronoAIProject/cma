@@ -1605,3 +1605,18 @@ items = [
     "agent_admission_replay_source::rules::replay_source_plan",
     "agent_admission_replay_source::rules::retain_first",
 ]
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decode the stored read-observation lease into the original token."
+items = [
+    "agent_observation_lease",
+    "agent_observation_lease::Lease",
+    "agent_observation_lease::Lease::token",
+    "agent_observation_lease::Lease::expires",
+    "agent_observation_lease::read",
+    "agent_observation_lease::rules",
+    "agent_observation_lease::rules::supported_version",
+    "agent_observation_lease::rules::lease_identity_shape",
+    "agent_observation_lease::rules::refresh_within_expiry",
+]
+
