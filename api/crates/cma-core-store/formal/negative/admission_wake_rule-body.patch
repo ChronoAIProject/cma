@@ -1,0 +1,7 @@
+--- a/src/admission_retry/rules.rs
++++ b/src/admission_retry/rules.rs
+@@ -65,3 +65,3 @@
+         attempt: increment_attempt(attempt),
+-        open: remaining_nanos > 0,
++        open: remaining_nanos > 1,
+     }

@@ -24,7 +24,7 @@ fn retained(receipt: &Publication) -> ReceiptPosition<'_> {
     }
 }
 
-// formal: core — Select the original seal lookup from the captured source. | BSON | Borrow head and receipt positions and the optional binary witnesses. | rules::recovery_source_head
+// formal: core — Select the original seal lookup from the captured source. | BSON | Borrow head and receipt positions and the optional binary witnesses. | agent_capacity_recovery::source_receipt::rules::recovery_source_head
 pub fn source_head(receipt: &Publication, head: &Head) -> ReceiptHead {
     let observed = ReceiptPosition {
         incarnation: &head.incarnation,

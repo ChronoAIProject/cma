@@ -56,19 +56,30 @@ verus! {
     fn signed_bson_guard_keeps_exact_field(field: &str) {
         let guard = integer_type_guard(field);
         let known = integer_type_guard("$op_lease.op_fence");
-        assert(guard.field@ == field@ && known.field@ == "$op_lease.op_fence"@
+        let ghost every = guard.field@ == field@ && known.field@ == "$op_lease.op_fence"@
             && known.type_operator@ == "$type"@ && known.comparison@ == "$in"@
-            && (known.accepted matches PhaseBsonTypes::Any(tags) && tags@ == seq!["int", "long"])); // checks numbered_phase_integer_guard_rule with signed_bson_guard_keeps_exact_field in numbered_phase::exact_integer_keeps_the_supplied_field_and_both_signed_types
+            && (known.accepted matches PhaseBsonTypes::Any(tags) && tags@ == seq!["int", "long"]);
+        assert(every); // checks numbered_phase_integer_guard_rule with signed_bson_guard_keeps_exact_field in numbered_phase::exact_integer_keeps_the_supplied_field_and_both_signed_types
     }
 
     fn bson_comparison_matches_operand_shape(field: &str) {
         let single = type_guard(field, PhaseBsonTypes::One("object"));
         let multiple = type_guard(field, PhaseBsonTypes::Any(&["missing", "null"]));
         let empty = type_guard(field, PhaseBsonTypes::Any(&[]));
-        assert(single.field@ == field@ && single.comparison@ == "$eq"@
+        let ghost every = single.field@ == field@ && single.comparison@ == "$eq"@
             && multiple.comparison@ == "$in"@ && multiple.type_operator@ == "$type"@
             && empty.comparison@ == "$in"@
-            && (multiple.accepted matches PhaseBsonTypes::Any(tags) && tags@ == seq!["missing", "null"])); // checks numbered_phase_type_guard_rule with bson_comparison_matches_operand_shape in numbered_phase::numbered_phase_predicate_keeps_legacy_custody_and_strict_server_time
+            && (multiple.accepted matches PhaseBsonTypes::Any(tags) && tags@ == seq!["missing", "null"]);
+        assert(every); // checks numbered_phase_type_guard_rule with bson_comparison_matches_operand_shape in numbered_phase::numbered_phase_predicate_keeps_legacy_custody_and_strict_server_time
+    }
+
+    fn one_tag_is_a_scalar_and_several_stay_a_list() {
+        let scalar = |tag: &'static str| -> (shape: u8) ensures shape == 1 { 1 };
+        let list = |tags: &'static [&'static str]| -> (shape: u8) ensures shape == 2 { 2 };
+        let one = accepted_operand(PhaseBsonTypes::One("object"), scalar, list);
+        let several = accepted_operand(PhaseBsonTypes::Any(&["int", "long"]), scalar, list);
+        let empty = accepted_operand(PhaseBsonTypes::Any(&[]), scalar, list);
+        assert(one == 1 && several == 2 && empty == 2); // checks numbered_phase_operand_rule with one_tag_is_a_scalar_and_several_stay_a_list in numbered_phase::one_type_is_a_scalar_and_several_types_stay_a_list
     }
 
     fn scalar_types_and_live_clock_follow_the_admitted_plan(plan: &PhaseFilterPlan) {

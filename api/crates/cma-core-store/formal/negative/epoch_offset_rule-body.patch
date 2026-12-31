@@ -1,0 +1,5 @@
+--- a/src/operation_claims/rules.rs
++++ b/src/operation_claims/rules.rs
+@@ -413,1 +413,1 @@
+-        Err((seconds, nanos)) => -(seconds as i128 * 1_000_000_000 + nanos as i128),
++        Err((seconds, nanos)) => seconds as i128 * 1_000_000_000 + nanos as i128,

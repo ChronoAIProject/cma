@@ -1469,21 +1469,19 @@ fn agent_log_range_plans_keep_inclusive_and_outside_bounds() {
     assert_eq!(segment.index, "agent_log_sequence");
     assert!(segment.snapshot);
 
-    let key = source_key("agt_文", "legacy-source-index", false);
+    let key = source_key("agt_文", "legacy-source-index");
     assert_eq!(key.field, "agent_id");
     assert_eq!(
         format!("{}{}", key.id, key.suffix).as_bytes(),
         b"agt_\xe6\x96\x87\0"
     );
     assert_eq!(key.index, "legacy-source-index");
-    assert!(!key.presence.snapshot);
 
-    let outside = outside_range("agent-a", 17, true);
+    let outside = outside_range("agent-a", 17);
     assert_eq!(outside.identity, ("agent_id", "agent-a"));
     assert_eq!((outside.either, outside.sequence), ("$or", "seq"));
     assert_eq!((outside.below, outside.above), (("$lt", 1), ("$gt", 17)));
     assert_eq!(outside.index, "agent_log_sequence");
-    assert!(outside.presence.snapshot);
 }
 
 #[test]

@@ -124,3 +124,41 @@ pub fn roster_step(pending: bool, rows: usize, page_size: u32) -> RosterStep {
         RosterStep::ReadNext
     }
 }
+
+/// Publication of a retained Agent, with its attachment, operation and predecessor where the operation has them.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum AgentPublication<'a, Attachment, Lease> {
+    PauseAdmission,
+    PauseCancellation,
+    UpdateAdmission,
+    Revive(Option<Attachment>, &'a str, Option<Lease>),
+    UpdateTarget(Option<Attachment>, &'a str),
+    UpdateRollback(Option<Attachment>, &'a str),
+}
+
+impl<'a, Attachment, Lease> AgentPublication<'a, Attachment, Lease> {
+    // Rule — Every publication has its own effect name.
+    #[cfg_attr(verus_keep_ghost, verus_spec(effect => ensures publication_effect_rule(self, effect)))]
+    pub fn effect(self) -> &'static str {
+        match self {
+            Self::PauseAdmission => "pause.park_agent",
+            Self::PauseCancellation => "pause.restore_agent",
+            Self::UpdateAdmission => "update.park_agent",
+            Self::Revive(..) => "revive.publish_agent",
+            Self::UpdateTarget(..) => "update.publish_target_agent",
+            Self::UpdateRollback(..) => "update.publish_rollback_agent",
+        }
+    }
+
+    // Rule — Only a Revive and the two ends of an update carry an attachment, and it is returned unchanged.
+    #[cfg_attr(verus_keep_ghost, verus_spec(attachment => ensures publication_attachment_rule(self, attachment)))]
+    pub fn attachment(self) -> Option<Option<Attachment>> {
+        match self {
+            Self::PauseAdmission | Self::PauseCancellation | Self::UpdateAdmission => None,
+            Self::Revive(attachment, ..)
+            | Self::UpdateTarget(attachment, _)
+            | Self::UpdateRollback(attachment, _) => Some(attachment),
+        }
+    }
+}

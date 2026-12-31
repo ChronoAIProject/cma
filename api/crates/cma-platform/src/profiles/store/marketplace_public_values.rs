@@ -1,4 +1,3 @@
-use crate::profiles::SandboxProfilePublicValues;
 use crate::profiles::{MarketplaceError, PublicValueScanner};
 
 use super::*;

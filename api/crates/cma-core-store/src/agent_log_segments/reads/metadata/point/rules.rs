@@ -41,3 +41,26 @@ pub fn metadata_point<Budget, OptionValue>(
         }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PointOptions<OptionValue> {
+    pub projection: Option<OptionValue>,
+    pub sort: Option<OptionValue>,
+    pub concern: Option<&'static str>,
+}
+
+/// Keep both supplied options and ask for a snapshot only when the caller has one.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures metadata_point_options_rule(projection, sort, snapshot, result),
+))]
+pub fn point_options<OptionValue>(
+    projection: Option<OptionValue>,
+    sort: Option<OptionValue>,
+    snapshot: bool,
+) -> PointOptions<OptionValue> {
+    PointOptions {
+        projection,
+        sort,
+        concern: if snapshot { Some("snapshot") } else { None },
+    }
+}

@@ -54,8 +54,6 @@ macro_rules! verify_tags {
     };
 }
 
-pub(super) use {tags, verify_tags};
-
 mod lifecycle_tests;
 mod sandbox_tests;
 pub(super) mod workspace_tests;

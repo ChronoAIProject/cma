@@ -34,7 +34,8 @@ pub fn field(hash: &mut Sha256, bytes: &[u8]) {
 // formal: core — Hash the original leaf identity and raw BSON. | SHA-256 | Feed the proved leaf domain and fields. | agent_log_segments::codec_rules::leaf_digest_input
 pub fn leaf(agent: &str, incarnation: &str, seq: i64, raw: &[u8]) -> Binary {
     let (domain, parts) = rules::leaf_digest_input(agent, incarnation, seq, raw);
-    binary(hash_parts(domain, parts).to_vec())
+    let output = hash_parts(domain, parts);
+    binary(output.to_vec())
 }
 
 // formal: core — Select the original Agent incarnation tuple. | Sandbox Agent type | Pass the original identity, creation key and timestamp. | agent_log_segments::codec_rules::incarnation_digest_input
@@ -68,4 +69,17 @@ pub(super) fn hash_parts<'a, const N: usize>(
 // formal: core — Match the addressed retained leaf against the observed digest bytes. | BSON boundary | Borrow the two binary payloads without interpreting their subtypes. | rules::check_leaf_bytes
 pub fn check_leaf(leaves: &Binary, offset: i64, actual: &Binary) -> Result<(), SandboxStoreError> {
     crate::rules::check_leaf_bytes(&leaves.bytes, offset, &actual.bytes).map_err(|()| corrupt())
+}
+
+// formal: core — Compare one original position with its retained leaf. | BSON boundary | Address the leaf with leaf_offset and keep the original arithmetic for a direct caller's invalid coordinates. | agent_log_segments::reads::scan::rules::leaf_offset
+pub(super) fn check_leaf_at(
+    leaves: &Binary,
+    first: i64,
+    position: i64,
+    actual: &Binary,
+) -> Result<(), SandboxStoreError> {
+    // A validated Head or Seal keeps these coordinates in the safe integer range.
+    let offset =
+        super::reads::scan::rules::leaf_offset(position, first).unwrap_or_else(|| position - first);
+    check_leaf(leaves, offset, actual)
 }

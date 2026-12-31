@@ -4,7 +4,7 @@ use cma_core_store::checkpoint_tombstone::{
     checkpoint_tombstone_may_finalize, checkpoint_tombstone_next_attempt,
     checkpoint_tombstone_object_name_offset, checkpoint_tombstone_reconciled,
     checkpoint_tombstone_retry_time, checkpoint_tombstone_schedule_valid,
-    checkpoint_tombstone_schema_valid,
+    checkpoint_tombstone_schema_valid, due_tombstones, tombstone_settlement,
 };
 
 #[test]
@@ -153,4 +153,23 @@ fn names_start_after_the_exact_namespace_and_owner() {
             None
         );
     }
+}
+
+#[test]
+fn cleanup_page_and_settlement_name_only_the_due_observed_row() {
+    let page = due_tombstones(7_i64);
+    assert_eq!(
+        (page.field, page.comparison, page.through),
+        ("next_attempt_at", "$lte", 7)
+    );
+    assert_eq!(page.order, [("next_attempt_at", 1), ("_id", 1)]);
+    assert_eq!(page.limit, 64);
+
+    let settlement = tombstone_settlement("cpa_1", "cma/checkpoints/key", 3, Some(5_i64), 9);
+    assert_eq!(settlement.id, ("_id", "cpa_1"));
+    assert_eq!(settlement.object_key, ("object_key", "cma/checkpoints/key"));
+    assert_eq!(settlement.attempts, ("attempts", 3));
+    assert_eq!(settlement.retry, ("next_attempt_at", Some(5)));
+    assert_eq!(settlement.fence, ("deletion_fenced_at", 9));
+    assert_eq!(settlement.cleared, "next_attempt_at");
 }

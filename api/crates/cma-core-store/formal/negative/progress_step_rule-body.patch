@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules.rs
++++ b/src/stale_turns/rules.rs
+@@ -219,3 +219,3 @@
+         };
+-        if kind != "turn_started" || !same_turn || !same_origin {
++        if kind != "turn_started" || !same_turn {
+             after.hold = Some(ProgressHold::IdentityChanged);

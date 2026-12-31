@@ -132,3 +132,28 @@ pub fn unsent_claim_write(sandbox_id: &str, at_ms: i64) -> UnsentClaimWrite<'_> 
         timestamp: at_ms,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct FinalityParentRead<'a> {
+    pub id_field: &'static str,
+    pub sandbox_id: &'a str,
+    pub fields: [&'static str; 5],
+    pub include: i32,
+}
+
+/// Rule — Read the requested Sandbox only, with the five stored facts that pool finality needs.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures finality_parent_read_rule(sandbox_id, &plan)))]
+pub fn finality_parent_read(sandbox_id: &str) -> FinalityParentRead<'_> {
+    FinalityParentRead {
+        id_field: "_id",
+        sandbox_id,
+        fields: [
+            "status",
+            "op_lease",
+            "op_create_allocation_dispatch",
+            "op_create_provider_posts.claim",
+            "warm_pool_v2_claim_guard",
+        ],
+        include: 1,
+    }
+}

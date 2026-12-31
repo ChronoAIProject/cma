@@ -43,6 +43,8 @@ mod sandbox_colors;
 
 #[path = "boundary/sandbox_event_storage.rs"]
 mod sandbox_event_storage;
+#[path = "boundary/sandbox_records.rs"]
+mod sandbox_records;
 
 #[path = "boundary/sandbox_transaction_validation.rs"]
 mod sandbox_transaction_validation;
@@ -731,11 +733,17 @@ mod segment_response_window;
 #[path = "boundary/segment_response_advance.rs"]
 mod segment_response_advance;
 
+#[path = "boundary/segment_response_reader.rs"]
+mod segment_response_reader;
+
 #[path = "boundary/segment_response_suffix.rs"]
 mod segment_response_suffix;
 
 #[path = "boundary/segment_output_page.rs"]
 mod segment_output_page;
+
+#[path = "boundary/checkpoint_storage.rs"]
+mod checkpoint_storage;
 
 #[path = "boundary/conversation_checkpoint_storage.rs"]
 mod conversation_checkpoint_storage;
@@ -1043,6 +1051,8 @@ fn isolated_epoch_record_keeps_client_and_reaper_custody() {
 
 #[path = "boundary/agent_log_codec_key.rs"]
 mod agent_log_codec_key;
+#[path = "boundary/mongo_peer.rs"]
+mod mongo_peer;
 
 #[path = "boundary/operation_claims.rs"]
 mod operation_claims;
@@ -1071,8 +1081,18 @@ mod agent_log_metadata_point;
 #[path = "boundary/agent_log_head_metadata.rs"]
 mod agent_log_head_metadata;
 
+#[path = "boundary/admission_retry.rs"]
+mod admission_retry;
+#[path = "boundary/agent_log_events.rs"]
+mod agent_log_events;
+#[path = "boundary/agent_log_handles.rs"]
+mod agent_log_handles;
 #[path = "boundary/agent_log_segment_source.rs"]
 mod agent_log_segment_source;
+#[path = "boundary/bson_values.rs"]
+mod bson_values;
+#[path = "boundary/isolated_sessions.rs"]
+mod isolated_sessions;
 
 #[path = "boundary/agent_log_segment_range.rs"]
 mod agent_log_segment_range;
@@ -1277,3 +1297,12 @@ mod retained_revive_agents;
 
 #[path = "boundary/retirement_prefetch.rs"]
 mod retirement_prefetch;
+
+#[path = "boundary/stale_turns.rs"]
+mod stale_turns;
+
+#[path = "boundary/stored_enum.rs"]
+mod stored_enum;
+
+#[path = "boundary/agent_log_encoding.rs"]
+mod agent_log_encoding;

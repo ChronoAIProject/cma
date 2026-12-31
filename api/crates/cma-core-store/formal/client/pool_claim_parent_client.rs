@@ -1,6 +1,6 @@
 use cma_core_store::create_rollback::pool_claim_parent::rules::{
-    prepare_rollback_documents, rollback_parent_preparation, rollback_parent_write,
-    unsent_claim_write,
+    finality_parent_read, prepare_rollback_documents, rollback_parent_preparation,
+    rollback_parent_write, unsent_claim_write,
 };
 use vstd::prelude::*;
 
@@ -73,5 +73,15 @@ verus! {
             && p.timestamp_field@ == "warm_pool_v2_claim_unsent_settled_at_ms"@
             && p.timestamp == -1;
         assert(retained_unsent); // checks unsent_claim_write_rule with pool_claim_parent_client::linked_unsent_parent in pool_claim_parent::unsent_parent_requires_absent_post_and_nonexecuting_phase
+    }
+
+    pub fn linked_finality_parent(id: &str) {
+        let plan = finality_parent_read(id);
+        let ghost exact_read = plan.id_field@ == "_id"@ && plan.sandbox_id@ == id@ && plan.include == 1
+            && plan.fields@[0]@ == "status"@ && plan.fields@[1]@ == "op_lease"@
+            && plan.fields@[2]@ == "op_create_allocation_dispatch"@
+            && plan.fields@[3]@ == "op_create_provider_posts.claim"@
+            && plan.fields@[4]@ == "warm_pool_v2_claim_guard"@;
+        assert(exact_read); // checks finality_parent_read_rule with pool_claim_parent_client::linked_finality_parent in pool_claim_parent::the_finality_read_asks_for_its_own_sandbox_and_five_facts
     }
 }

@@ -223,4 +223,10 @@ verus! {
         let parts = feedback_identity_parts(owner, agent, sequence);
         assert(*parts.0 == *owner && *parts.1 == *agent && parts.2 == sequence);
     }
+
+    fn check_stored_vote() {
+        let up = stored_vote(true);
+        let down = stored_vote(false);
+        assert(up is Up && down is Down); // checks stored_vote_rule with message_feedback_client::check_stored_vote in message_feedback::each_domain_vote_keeps_its_direction
+    }
 }

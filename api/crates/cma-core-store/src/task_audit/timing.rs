@@ -92,7 +92,7 @@ impl SampleTiming {
     }
 }
 
-// formal: blocked — Tokio timeout, the scoped evidence accumulator and tracing execute the exact sample deadline and outcome. | task_audit::rules::audit_sample_deadline | task_audit::rules::audit_sample_outcome
+// formal: blocked — Execute the exact sample deadline and outcome. | Tokio timeout, the scoped evidence accumulator and tracing | Decided by task_audit::rules::audit_sample_deadline and task_audit::rules::audit_sample_outcome. | task_audit::a_sample_ends_at_its_exact_deadline
 pub async fn sample<T>(run: impl AsyncFnOnce(&mut SampleTiming) -> Result<T>) -> Result<T> {
     // Keep the timing state outside the future the deadline cancels.
     EvidenceTiming::scope(async move {

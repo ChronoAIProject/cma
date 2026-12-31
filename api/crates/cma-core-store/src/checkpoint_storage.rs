@@ -29,7 +29,7 @@ pub trait CheckpointBlobStore: Send + Sync {
 
     /// True only when storage durably rejects later writes to every owned key.
     /// Observed absence alone cannot settle an uncertain upload.
-    // formal: no decision — Forward the delete error or return the fixed unconfirmed result.
+    // formal: blocked — Forward the delete error or return the fixed unconfirmed result. | async trait | No choice here. A completed delete is never reported as final. | checkpoint_storage::a_retired_store_refuses_every_object_and_settles_no_delete
     async fn finalize_delete(&self, key: &str) -> Result<bool> {
         self.delete(key).await?;
         Ok(false)
@@ -47,7 +47,7 @@ impl CheckpointBlobStore for RetiredCheckpointStorage {
         Err(retired_checkpoint_storage_error())
     }
 
-    // formal: no decision — Return the retired storage refusal.
+    // formal: blocked — Return the retired storage refusal. | async trait | No choice here. | checkpoint_storage::a_retired_store_refuses_every_object_and_settles_no_delete
     async fn download(
         &self,
         _key: &str,
@@ -58,7 +58,7 @@ impl CheckpointBlobStore for RetiredCheckpointStorage {
         Err(retired_checkpoint_storage_error())
     }
 
-    // formal: no decision — Return the retired storage refusal.
+    // formal: blocked — Return the retired storage refusal. | async trait | No choice here. | checkpoint_storage::a_retired_store_refuses_every_object_and_settles_no_delete
     async fn delete(&self, _key: &str) -> Result<()> {
         // Do not claim historical objects were removed or allow manifests to be pruned.
         Err(retired_checkpoint_storage_error())

@@ -424,17 +424,8 @@ pub fn document(
 }
 // formal: core — Encode the exact live request lease. | BSON Document | Use the proved request keys, holder, token, schema and strict expiry. | agent_access_requests::query_rules::live_lease
 pub fn lease_filter(lease: &AgentAccessLease, now: i64, schema_version: i64) -> Document {
-    encode_live_lease(query_rules::live_lease(
-        &lease.id,
-        &lease.token,
-        &lease.holder,
-        now,
-        schema_version,
-    ))
-}
-
-// formal: no decision — Encode the proved live lease fields into BSON.
-fn encode_live_lease(query: query_rules::LiveLease<'_>) -> Document {
+    let query =
+        query_rules::live_lease(&lease.id, &lease.token, &lease.holder, now, schema_version);
     doc! {"_id": query.id, "document_schema_version": query.schema,
     "record.lease.id": query.lease_id, "record.lease.token": query.token,
     "record.lease.holder": query.holder, "record.lease.expires_at": {(query.comparison): query.after}}

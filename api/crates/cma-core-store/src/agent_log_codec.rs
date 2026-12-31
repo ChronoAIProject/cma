@@ -2,7 +2,7 @@
 
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, TypedFailure};
+use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, AgentPreparationStage, TypedFailure};
 use mongodb::bson::{self, doc, Bson, Document};
 use serde::Deserialize;
 
@@ -30,7 +30,7 @@ pub fn log_document(entry: &AgentLogEntry) -> Result<Document, SandboxStoreError
     })
 }
 
-// formal: core — Write the planned turn coordinates and apply the cursor after BSON encoding. | BSON and layer2_core AgentLogEntry | turn::turn_write, turn::turn_digits, cma_kit_mongo::integer::signed_value
+// formal: core — Write the planned turn coordinates and apply the cursor after BSON encoding. | BSON and layer2_core AgentLogEntry | Only an indexed event carries coordinates and moves the cursor. | agent_log_codec::turn::turn_write
 pub fn turn_log_document(
     entry: &AgentLogEntry,
     active_turn: &mut Option<u64>,
@@ -44,18 +44,28 @@ pub fn turn_log_document(
             ordinal,
             next,
         } => {
-            row.insert("turn_id", turn::turn_digits(turn));
-            row.insert(
-                "seq_no",
-                signed(ordinal, "turn log sequence").map_err(SandboxStoreError::Corrupt)?,
-            );
+            insert_turn_coordinates(&mut row, turn, ordinal)?;
             *active_turn = next;
         }
     }
     Ok(row)
 }
 
-// formal: core — Decode the original BSON envelope and validate the indexed identity and optional turn coordinates. | BSON and layer2_core AgentLogEntry | key::header_matches, turn::indexed_turn_read
+// formal: core — Store the canonical text of the turn beside its ordinal. | BSON Document | The ordinal keeps the signed width check of cma_kit_mongo. | agent_log_codec::turn::turn_digits
+fn insert_turn_coordinates(
+    row: &mut Document,
+    turn: u64,
+    ordinal: u64,
+) -> Result<(), SandboxStoreError> {
+    row.insert("turn_id", turn::turn_digits(turn));
+    row.insert(
+        "seq_no",
+        signed(ordinal, "turn log sequence").map_err(SandboxStoreError::Corrupt)?,
+    );
+    Ok(())
+}
+
+// formal: core — Decode the original BSON envelope and require the indexed identity of its record. | BSON and layer2_core AgentLogEntry | The optional turn coordinates are checked afterwards on the same row. | agent_log_codec::key::header_matches
 pub fn read_entry(document: &Document) -> Result<AgentLogEntry, SandboxStoreError> {
     let entry = read_historical_entry(document)?.map_or_else(
         || read_record(document, DOCUMENT_SCHEMA_VERSION).map_err(SandboxStoreError::Corrupt),
@@ -73,6 +83,16 @@ pub fn read_entry(document: &Document) -> Result<AgentLogEntry, SandboxStoreErro
             "agent log query fields disagree with its record".into(),
         ));
     }
+    require_turn_coordinates(document, seq, &entry.kind)?;
+    Ok(entry)
+}
+
+// formal: core — Refuse a row whose stored turn coordinates contradict its position or event. | BSON integers | A row without an ordinal keeps the unindexed form. | agent_log_codec::turn::indexed_turn_read
+fn require_turn_coordinates(
+    document: &Document,
+    seq: i64,
+    kind: &AgentLogKind,
+) -> Result<(), SandboxStoreError> {
     let ordinal = match document.get("seq_no") {
         Some(Bson::Int32(value)) => Some(i64::from(*value)),
         Some(Bson::Int64(value)) => Some(*value),
@@ -84,25 +104,34 @@ pub fn read_entry(document: &Document) -> Result<AgentLogEntry, SandboxStoreErro
             seq,
             ordinal,
             document.get_str("turn_id").ok(),
-            turn_event(&entry.kind),
+            turn_event(kind),
         ) {
             return Err(SandboxStoreError::SequenceConflict);
         }
     }
-    Ok(entry)
+    Ok(())
 }
 
-// formal: core — Project the original event variant and its turn coordinate where present. | layer2_core AgentLogKind | turn::turn_write, turn::indexed_turn_read
+// formal: core — Apply the turn meaning of the stored event. | layer2_core AgentLogKind | The shared translation names the event first. | agent_log_codec::turn::turn_event
 fn turn_event(kind: &AgentLogKind) -> turn::TurnEvent {
+    turn::turn_event(log_event(kind))
+}
+
+/// Name the stored events that start or end a turn. Every other event is `Other`.
+// formal: blocked — Name each stored event kind and keep its own turn. | layer2_core AgentLogKind | The proof cannot read the Layer 2 event type. The test gives every kind its expected name and turn. | agent_log_codec_turn::every_stored_event_kind_keeps_its_own_name_and_turn
+pub fn log_event(kind: &AgentLogKind) -> turn::LogEvent {
+    use turn::LogEvent;
+
     match kind {
-        AgentLogKind::TurnStarted { turn_sequence, .. } => turn::TurnEvent::Started(*turn_sequence),
-        AgentLogKind::TurnCompleted { turn_sequence }
-        | AgentLogKind::TurnFailed { turn_sequence, .. }
-        | AgentLogKind::TurnInterrupted { turn_sequence } => {
-            turn::TurnEvent::Finished(*turn_sequence)
+        AgentLogKind::TurnStarted { turn_sequence, .. } => LogEvent::TurnStarted(*turn_sequence),
+        AgentLogKind::TurnCompleted { turn_sequence } => LogEvent::TurnCompleted(*turn_sequence),
+        AgentLogKind::TurnFailed { turn_sequence, .. } => LogEvent::TurnFailed(*turn_sequence),
+        AgentLogKind::TurnInterrupted { turn_sequence } => {
+            LogEvent::TurnInterrupted(*turn_sequence)
         }
-        AgentLogKind::Stopped { .. } | AgentLogKind::Deleted => turn::TurnEvent::StoppedOrDeleted,
-        _ => turn::TurnEvent::Other,
+        AgentLogKind::Stopped { .. } => LogEvent::Stopped,
+        AgentLogKind::Deleted => LogEvent::Deleted,
+        _ => LogEvent::Other,
     }
 }
 
@@ -128,9 +157,10 @@ enum HistoricalEvent {
     },
 }
 
+/// The stored name of one retained work step.
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum StoredAction {
+pub enum StoredAction {
     WaitForWorkspace,
     AddWorktree,
     MaterializeHome,
@@ -152,11 +182,16 @@ enum StoredAction {
 }
 
 impl StoredAction {
-    // formal: core — Project every recognized BSON action to its corresponding step. | BSON Serde action enum | historical::historical_preparation_step
+    // formal: core — A stored action belongs to the first preparation when its step does. | agent_log_codec::historical::historical_preparation_step
     fn is_initial_preparation(&self) -> bool {
+        historical::historical_preparation_step(self.step())
+    }
+
+    // formal: blocked — Name the same step for every stored action. | BSON Serde action enum | The proof cannot read the stored type. The test decodes every stored name and compares its step before the rule sees it. | agent_log_codec_historical::every_stored_action_names_its_own_step
+    pub fn step(&self) -> historical::HistoricalStep {
         use historical::HistoricalStep;
 
-        historical::historical_preparation_step(match self {
+        match self {
             Self::WaitForWorkspace => HistoricalStep::WaitForWorkspace,
             Self::AddWorktree => HistoricalStep::AddWorktree,
             Self::MaterializeHome => HistoricalStep::MaterializeHome,
@@ -175,11 +210,11 @@ impl StoredAction {
             Self::RestartConversation => HistoricalStep::RestartConversation,
             Self::RestartTeardown => HistoricalStep::RestartTeardown,
             Self::None => HistoricalStep::None,
-        })
+        }
     }
 }
 
-// formal: core — Decode the original historical event and retain its payload and optional preparation failure. | BSON and layer2_core AgentLogEntry | historical::retained_event_tag, historical::historical_preparation_step
+// formal: core — Decode a retained historical event and keep its payload. | BSON and layer2_core AgentLogEntry | Every other event leaves the historical reader. | agent_log_codec::historical::retained_event_tag
 fn read_historical_entry(document: &Document) -> Result<Option<AgentLogEntry>, SandboxStoreError> {
     let tag = document
         .get_document("record")
@@ -192,18 +227,7 @@ fn read_historical_entry(document: &Document) -> Result<Option<AgentLogEntry>, S
         read_record(document, DOCUMENT_SCHEMA_VERSION).map_err(SandboxStoreError::Corrupt)?;
     let kind = bson::deserialize_from_document(stored.kind.clone())
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    let preparation_failure = match kind {
-        HistoricalEvent::WorkStepFailed { step, failure } if step.is_initial_preparation() => {
-            // The canonical stage keeps the persisted spelling of these six actions.
-            let stored_stage = stored.kind.get("step").cloned().ok_or_else(|| {
-                SandboxStoreError::Corrupt("retained preparation failure has no action".into())
-            })?;
-            let stage = bson::deserialize_from_bson(stored_stage)
-                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-            Some((stage, failure))
-        }
-        _ => None,
-    };
+    let preparation_failure = retained_preparation_failure(kind, &stored.kind)?;
     let payload = bson::deserialize_from_document(stored.kind)
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
     Ok(Some(AgentLogEntry {
@@ -215,6 +239,25 @@ fn read_historical_entry(document: &Document) -> Result<Option<AgentLogEntry>, S
             preparation_failure,
         },
     }))
+}
+
+// formal: core — Keep the stage and failure of a failed initial preparation step. | BSON and Serde | The stage is decoded from the stored spelling of the same step. | agent_log_codec::historical::historical_preparation_step
+fn retained_preparation_failure(
+    event: HistoricalEvent,
+    stored: &Document,
+) -> Result<Option<(AgentPreparationStage, TypedFailure)>, SandboxStoreError> {
+    Ok(match event {
+        HistoricalEvent::WorkStepFailed { step, failure } if step.is_initial_preparation() => {
+            // The canonical stage keeps the persisted spelling of these six actions.
+            let stored_stage = stored.get("step").cloned().ok_or_else(|| {
+                SandboxStoreError::Corrupt("retained preparation failure has no action".into())
+            })?;
+            let stage = bson::deserialize_from_bson(stored_stage)
+                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            Some((stage, failure))
+        }
+        _ => None,
+    })
 }
 
 #[cfg(test)]

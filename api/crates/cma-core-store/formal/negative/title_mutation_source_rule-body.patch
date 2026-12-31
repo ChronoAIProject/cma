@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -808,3 +808,3 @@
+     match mutation {
+-        TitleMutationData::Automatic { source, .. } => source,
++        TitleMutationData::Automatic { .. } => user,
+         TitleMutationData::User { .. } => user,

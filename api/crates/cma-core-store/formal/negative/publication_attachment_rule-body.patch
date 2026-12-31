@@ -1,0 +1,5 @@
+--- a/src/retained_revive_agents/rules.rs
++++ b/src/retained_revive_agents/rules.rs
+@@ -161,1 +161,1 @@
+-            | Self::UpdateRollback(attachment, _) => Some(attachment),
++            | Self::UpdateRollback(attachment, _) => Some(None),

@@ -40,4 +40,9 @@ verus! {
         let empty = scan_count(0, 4);
         assert(actual <= rows && actual <= limit && (actual == rows || actual == limit) && lookahead == 4 && short == 3 && empty == 0); // checks review_window_rule with command_review_projection_client::scan_prefix in command_review_projection::query_examines_each_row_in_the_bounded_prefix
     }
+
+    fn persisted_candidates() {
+        let candidates = review_candidates();
+        assert(candidates.owner_kind.0@ == "record.receipt.envelope.owner.kind"@ && candidates.owner_kind.1@ == "person"@ && candidates.status.0@ == "status"@ && candidates.status.1@ == "$in"@ && candidates.status.2@[2]@ == "waiting_action"@ && candidates.response.0@ == "response_id"@ && candidates.response.1@ == "$type"@ && candidates.response.2@ == "string"@ && candidates.version.1 == 1 && candidates.parked.1 && candidates.reason.1@ == "invalid_evidence"@); // checks review_candidates_rule with command_review_projection_client::persisted_candidates in command_review_projection::index_keeps_its_name_and_owner_qualified_key_order
+    }
 }

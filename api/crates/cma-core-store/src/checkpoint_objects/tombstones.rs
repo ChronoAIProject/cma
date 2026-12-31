@@ -5,7 +5,8 @@ use crate::checkpoint_tombstone::{
     checkpoint_tombstone_id_valid, checkpoint_tombstone_key_matches,
     checkpoint_tombstone_manifest_removed, checkpoint_tombstone_next_attempt,
     checkpoint_tombstone_object_name_offset, checkpoint_tombstone_retry_time,
-    checkpoint_tombstone_schedule_valid, checkpoint_tombstone_schema_valid,
+    checkpoint_tombstone_schedule_valid, checkpoint_tombstone_schema_valid, due_tombstones,
+    tombstone_settlement,
 };
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 use futures_util::TryStreamExt;
@@ -13,8 +14,6 @@ use layer3_adapter::{AdapterError, Result as AdapterResult};
 use mongodb::bson::{doc, DateTime, Document};
 use mongodb::{ClientSession, Collection, IndexModel};
 use serde::{Deserialize, Serialize};
-
-const PAGE_SIZE: i64 = 64;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -93,15 +92,17 @@ impl CoreStore {
     }
 }
 
-// formal: no decision — Read the original due retry page through MongoDB.
+// formal: core — Read the cleanup rows whose retry time has come. | MongoDB driver and BSON | Render the comparison, order and page size of the rule. | checkpoint_tombstone::due_tombstones
 pub async fn due_checkpoint_tombstone_rows(
     tombstones: &Collection<Document>,
     now: DateTime,
 ) -> AdapterResult<Vec<Document>> {
+    let page = due_tombstones(now);
+    let [first, second] = page.order;
     tombstones
-        .find(doc! { "next_attempt_at": { "$lte": now } })
-        .sort(doc! { "next_attempt_at": 1, "_id": 1 })
-        .limit(PAGE_SIZE)
+        .find(doc! { (page.field): { (page.comparison): page.through } })
+        .sort(doc! { (first.0): first.1, (second.0): second.1 })
+        .limit(page.limit)
         .await
         .map_err(|_| unavailable("checkpoint cleanup tombstone scan failed"))?
         .try_collect()
@@ -109,23 +110,30 @@ pub async fn due_checkpoint_tombstone_rows(
         .map_err(|_| unavailable("checkpoint cleanup tombstone scan failed"))
 }
 
-// formal: no decision — Encode the original exact-row filter, retire its retry time and report the driver count.
+// formal: core — Retire the observed retry after a confirmed deletion and report the driver count. | MongoDB driver and BSON | Render the observed fields and the change of the rule. | checkpoint_tombstone::tombstone_settlement
 pub async fn settle_checkpoint_tombstone(
     tombstones: &Collection<Document>,
     tombstone: &Tombstone,
     now: DateTime,
 ) -> AdapterResult<usize> {
+    let settlement = tombstone_settlement(
+        &tombstone.id,
+        &tombstone.object_key,
+        tombstone.attempts,
+        tombstone.next_attempt_at,
+        now,
+    );
     let settled = tombstones
         .update_one(
             doc! {
-                "_id": &tombstone.id,
-                "object_key": &tombstone.object_key,
-                "attempts": tombstone.attempts,
-                "next_attempt_at": tombstone.next_attempt_at,
+                (settlement.id.0): settlement.id.1,
+                (settlement.object_key.0): settlement.object_key.1,
+                (settlement.attempts.0): settlement.attempts.1,
+                (settlement.retry.0): settlement.retry.1,
             },
             doc! {
-                "$set": { "deletion_fenced_at": now },
-                "$unset": { "next_attempt_at": "" },
+                "$set": { (settlement.fence.0): settlement.fence.1 },
+                "$unset": { (settlement.cleared): "" },
             },
         )
         .await

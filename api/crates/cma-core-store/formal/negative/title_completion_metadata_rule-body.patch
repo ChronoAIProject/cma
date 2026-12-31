@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -651,3 +651,3 @@
+         token_field: "title_commit_token",
+-        token,
++        token: set_at,
+     }

@@ -4,4 +4,4 @@
      plan.field@ == "agent_id"@ && plan.id@ == agent_id@
 -        && plan.suffix@ == "\0"@ && plan.index@ == index@
 +        && plan.index@ == index@
-         && agent_log_presence_query(snapshot, plan.presence)
+ }

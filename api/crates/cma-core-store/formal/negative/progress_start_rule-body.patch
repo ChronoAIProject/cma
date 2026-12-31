@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules.rs
++++ b/src/stale_turns/rules.rs
+@@ -601,3 +601,3 @@
+         next: turn,
+-        latest_at: 0,
++        latest_at: 1,
+         hold: None,

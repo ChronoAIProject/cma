@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -796,3 +796,3 @@
+             set_at: set_at.as_str(),
+-            operation_token: operation_token.as_str(),
++                operation_token: set_at.as_str(),
+         },

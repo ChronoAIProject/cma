@@ -1,7 +1,5 @@
 use cma_core_store::conversation_reopen_fence::{
-    apply, reopen_update, restart_filter,
-    rules::{reopen_match, reopen_plan},
-    ReopenWrite, RestartFilter,
+    apply, reopen_update, restart_filter, rules::reopen_match, ReopenWrite, RestartFilter,
 };
 use mongodb::bson::doc;
 
@@ -23,7 +21,8 @@ async fn reopen_fences_agent_before_sandbox_and_stops_on_refusal() {
         let mut recorded = Vec::new();
         let result = apply(
             &mut recorded,
-            reopen_plan(validation, restart),
+            validation,
+            restart,
             || "stale",
             |recorded, write| async move {
                 match write {

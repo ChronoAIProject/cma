@@ -65,22 +65,20 @@ pub open spec fn agent_log_segment_rows_query(
 }
 
 pub open spec fn agent_log_source_key_query(
-    agent_id: &str, index: &str, snapshot: bool, plan: SourceKey,
+    agent_id: &str, index: &str, plan: SourceKey,
 ) -> bool {
     plan.field@ == "agent_id"@ && plan.id@ == agent_id@
         && plan.suffix@ == "\0"@ && plan.index@ == index@
-        && agent_log_presence_query(snapshot, plan.presence)
 }
 
 pub open spec fn agent_log_outside_range_query(
-    agent_id: &str, last_seq: i64, snapshot: bool, plan: OutsideRange,
+    agent_id: &str, last_seq: i64, plan: OutsideRange,
 ) -> bool {
     plan.identity.0@ == "agent_id"@ && plan.identity.1@ == agent_id@
         && plan.sequence@ == "seq"@ && plan.either@ == "$or"@
         && plan.below.0@ == "$lt"@ && plan.below.1 == 1
         && plan.above.0@ == "$gt"@ && plan.above.1 == last_seq
         && plan.index@ == "agent_log_sequence"@
-        && agent_log_presence_query(snapshot, plan.presence)
 }
 
 }

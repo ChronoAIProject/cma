@@ -48,6 +48,12 @@ impl EvidenceTiming {
         self.totals[kind as usize]
     }
 
+    // formal: blocked — Keep the start of the one active read. | Tokio clock | No choice here. The assertion states that the sampled reads are serial. | task_audit::a_sample_measures_one_read_after_the_other
+    fn start(&mut self, kind: EvidenceRead) {
+        debug_assert!(self.active.is_none());
+        self.active = Some((kind, Instant::now()));
+    }
+
     // formal: core — Report the read still active at the deadline with its elapsed time. | task_audit::rules::partial_evidence_read
     pub(super) fn partial(&self, now: Instant) -> (Option<&'static str>, Option<u64>) {
         partial_evidence_read(
@@ -64,18 +70,26 @@ pub async fn measure<F: IntoFuture>(kind: EvidenceRead, read: F) -> F::Output {
     let observed = CURRENT
         .try_with(|timing| {
             let mut timing = timing.borrow_mut();
-            debug_assert!(timing.active.is_none());
-            timing.active = Some((kind, Instant::now()));
+            timing.start(kind);
         })
         .is_ok();
     let result = read.await;
     if observed {
+        let (kind, started) = CURRENT
+            .with(|timing| {
+                let mut timing = timing.borrow_mut();
+                timing.active.take()
+            })
+            .expect("observed read started");
+        let mut total = CURRENT.with(|timing| {
+            let timing = timing.borrow();
+            timing.total(kind)
+        });
+        total.elapsed += started.elapsed();
+        update_count(&mut total.completed, true);
         CURRENT.with(|timing| {
             let mut timing = timing.borrow_mut();
-            let (kind, started) = timing.active.take().expect("observed read started");
-            let total = &mut timing.totals[kind as usize];
-            total.elapsed += started.elapsed();
-            update_count(&mut total.completed, true);
+            timing.totals[kind as usize] = total;
         });
     }
     result

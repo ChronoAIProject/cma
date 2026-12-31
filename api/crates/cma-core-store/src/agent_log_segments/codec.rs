@@ -96,6 +96,11 @@ pub struct Seal {
     pub storage_kind: String,
 }
 
+// formal: core — Match a predecessor claim with the digest of a seal. | BSON | Compare the original binary values with their subtypes. | agent_log_segments::codec_rules::seal_predecessor_matches
+fn claims_seal(claim: Option<&Binary>, digest: &Binary) -> bool {
+    rules::seal_predecessor_matches(claim, digest, <Binary as PartialEq>::eq)
+}
+
 impl Seal {
     // formal: core — Render the retained seal identity. | Rust formatter | Use the identity components in their stored order and the original signed decimal width. | rules::seal_identity_parts
     pub fn identity(agent: &str, incarnation: &str, ordinal: i64) -> String {
@@ -177,10 +182,11 @@ impl Seal {
             source_format: &self.source_format,
             storage_kind: &self.storage_kind,
         });
-        digest::binary(digest::hash_parts(domain, parts).to_vec())
+        let output = digest::hash_parts(domain, parts);
+        digest::binary(output.to_vec())
     }
 
-    // formal: core — Require the exact predecessor seal in a contiguous chain. | BSON and store error | Bind the original digests at the predecessor claim. | agent_log_segments::codec_rules::seal_predecessor_matches
+    // formal: core — Require the exact predecessor seal in a contiguous chain. | BSON and store error | Pass both ends and compare the predecessor claim only for a contiguous pair. | rules::segment_link
     pub fn follows(&self, previous: &Self) -> Result<(), SandboxStoreError> {
         let next = SegmentStart {
             agent: &self.agent_id,
@@ -191,18 +197,14 @@ impl Seal {
             prefix_bytes: self.prefix_bytes,
         };
         if !segment_link(previous.end(), next, || {
-            rules::seal_predecessor_matches(
-                self.previous_seal.as_ref(),
-                &previous.seal_digest,
-                <Binary as PartialEq>::eq,
-            )
+            claims_seal(self.previous_seal.as_ref(), &previous.seal_digest)
         }) {
             return Err(corrupt());
         }
         Ok(())
     }
 
-    // formal: core — Require the exact predecessor when the head follows this seal. | BSON and store error | Bind the original digests at the predecessor claim. | agent_log_segments::codec_rules::seal_predecessor_matches
+    // formal: core — Require the exact predecessor when the head follows this seal. | BSON and store error | Pass both ends and compare the predecessor claim only for a contiguous pair. | rules::segment_link
     pub fn precedes(&self, head: &Head) -> Result<(), SandboxStoreError> {
         let next = SegmentStart {
             agent: &head.agent_id,
@@ -213,11 +215,7 @@ impl Seal {
             prefix_bytes: head.lifetime_bytes,
         };
         if !segment_link(self.end(), next, || {
-            rules::seal_predecessor_matches(
-                head.previous_seal.as_ref(),
-                &self.seal_digest,
-                <Binary as PartialEq>::eq,
-            )
+            claims_seal(head.previous_seal.as_ref(), &self.seal_digest)
         }) {
             return Err(corrupt());
         }

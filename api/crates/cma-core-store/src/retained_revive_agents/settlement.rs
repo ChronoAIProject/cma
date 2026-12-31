@@ -4,42 +4,10 @@ use mongodb::bson::Document;
 
 use super::{
     retained_agent_settlement_marker,
-    rules::{SettlementLease, SettlementOperation, SettlementRequest},
+    rules::{AgentPublication, SettlementLease, SettlementOperation, SettlementRequest},
 };
 
-#[derive(Clone, Copy)]
-pub enum RetainedAgentPublication<'a> {
-    PauseAdmission,
-    PauseCancellation,
-    UpdateAdmission,
-    Revive(Option<&'a Document>, &'a str, Option<&'a ActiveOpLease>),
-    UpdateTarget(Option<&'a Document>, &'a str),
-    UpdateRollback(Option<&'a Document>, &'a str),
-}
-
-impl<'a> RetainedAgentPublication<'a> {
-    // formal: no decision — Return the fixed publication effect name for the variant.
-    pub fn effect(self) -> &'static str {
-        match self {
-            Self::PauseAdmission => "pause.park_agent",
-            Self::PauseCancellation => "pause.restore_agent",
-            Self::UpdateAdmission => "update.park_agent",
-            Self::Revive(..) => "revive.publish_agent",
-            Self::UpdateTarget(..) => "update.publish_target_agent",
-            Self::UpdateRollback(..) => "update.publish_rollback_agent",
-        }
-    }
-
-    // formal: no decision — Return the optional attachment of the publication variant.
-    pub fn attachment(self) -> Option<Option<&'a Document>> {
-        match self {
-            Self::PauseAdmission | Self::PauseCancellation | Self::UpdateAdmission => None,
-            Self::Revive(attachment, ..)
-            | Self::UpdateTarget(attachment, _)
-            | Self::UpdateRollback(attachment, _) => Some(attachment),
-        }
-    }
-}
+pub type RetainedAgentPublication<'a> = AgentPublication<'a, &'a Document, &'a ActiveOpLease>;
 
 /// A verified reopen ends the retained child operation while preserving its
 /// independently allocated fence and complete operation envelope.

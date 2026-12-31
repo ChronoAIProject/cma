@@ -198,3 +198,19 @@ async fn adjacent_sealed_points_share_the_same_original_seal() {
         ]
     );
 }
+
+#[test]
+fn a_budget_selects_the_preview_before_an_open_cursor() {
+    use cma_core_store::agent_log_segments::capture_points::rules::{
+        capture_source, CaptureSource,
+    };
+    let selected = |budget: Option<u8>, cursor: Option<u8>| match capture_source(budget, cursor) {
+        CaptureSource::Preview(budget) => ("preview", budget),
+        CaptureSource::Cursor(cursor) => ("cursor", cursor),
+        CaptureSource::Missing => ("missing", 0),
+    };
+    assert_eq!(selected(Some(7), Some(1)), ("preview", 7));
+    assert_eq!(selected(Some(7), None), ("preview", 7));
+    assert_eq!(selected(None, Some(1)), ("cursor", 1));
+    assert_eq!(selected(None, None), ("missing", 0));
+}

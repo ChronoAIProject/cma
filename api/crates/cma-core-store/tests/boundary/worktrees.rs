@@ -87,6 +87,18 @@ fn worktree_bson_mirrors_preserve_identity_and_types() {
     let mut replacement = row.clone();
     replacement.remove("_id");
     assert_eq!(worktree_replacement_fields(&record).unwrap(), replacement);
+    let mut oversized = record.clone();
+    oversized.revision = i64::MAX as u64 + 1;
+    for refused in [
+        worktree_document(&oversized),
+        worktree_replacement_fields(&oversized),
+    ] {
+        assert!(matches!(
+            refused,
+            Err(SandboxStoreError::Corrupt(detail))
+                if detail == "worktree revision exceeds the BSON integer range"
+        ));
+    }
 
     for (field, bad) in [
         ("_id", Bson::String("other-tree".into())),
@@ -187,4 +199,10 @@ fn either_mirror_mismatch_refuses_the_aggregate() {
     ] {
         assert!(!record_mirrors_match(stored, value, changed, state));
     }
+}
+
+#[test]
+fn worktree_lookup_names_only_the_requested_identity() {
+    let lookup = cma_core_store::worktrees::rules::worktree_lookup("wt_1");
+    assert_eq!((lookup.field, lookup.id), ("_id", "wt_1"));
 }

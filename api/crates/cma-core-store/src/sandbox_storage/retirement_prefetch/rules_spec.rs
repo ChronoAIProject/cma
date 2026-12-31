@@ -7,6 +7,14 @@ verus! {
         (field == AgentField::LogTails) == (name@ == "legacy_log_tail"@)
     }
 
+    pub open spec fn missing_evidence_text_rule(missing: MissingEvidence, text: &str) -> bool {
+        text@ == (match missing {
+            MissingEvidence::AgentId => "missing retirement prefetch agent _id"@,
+            MissingEvidence::LogTails => "missing retirement prefetch legacy_log_tail"@,
+            MissingEvidence::Agents => "missing retirement prefetch agents"@,
+        })
+    }
+
     pub open spec fn prefetch_agent_evidence_rule<I, T>(
         id: Option<I>,
         tails: Option<T>,

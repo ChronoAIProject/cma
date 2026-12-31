@@ -142,4 +142,20 @@ verus! {
         let stopped = reconcile_working_without_approval(false, ReconcileApprovalPolicy::Absent);
         assert(absent && !present && !malformed && !stopped); // checks reconcile_working_without_approval_result with command_row_rules_client::approval in command_row_authority::reconcile_head_authority_requires_the_exact_nonempty_agent_and_sandbox
     }
+
+    fn dispatched_status_list() {
+        let statuses = dispatched_statuses();
+        assert(statuses@[0]@ == "running"@ && statuses@[1]@ == "in_progress"@ && statuses@[2]@ == "waiting_action"@); // checks dispatched_status_list_rule with command_row_rules_client::dispatched_status_list in command_row_authority::command_status_requires_matching_mirrors_and_preserves_write_order
+    }
+
+    fn runnable_status_list() {
+        let statuses = runnable_statuses();
+        let dispatched = dispatched_statuses();
+        assert(statuses@[0]@ == "queued"@ && statuses@[1]@ == dispatched@[0]@ && statuses@[2]@ == dispatched@[1]@ && statuses@[3]@ == dispatched@[2]@); // checks runnable_status_list_rule with command_row_rules_client::runnable_status_list in command_row_authority::command_status_requires_matching_mirrors_and_preserves_write_order
+    }
+
+    fn claimable_status_list() {
+        let statuses = claimable_statuses();
+        assert(statuses@[0]@ == "queued"@ && statuses@[1]@ == "waiting_action"@); // checks claimable_status_list_rule with command_row_rules_client::claimable_status_list in command_row_authority::command_status_requires_matching_mirrors_and_preserves_write_order
+    }
 }

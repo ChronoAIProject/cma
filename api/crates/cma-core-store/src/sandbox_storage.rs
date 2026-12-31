@@ -9,6 +9,7 @@ pub mod image_update_dispatch;
 pub mod open_reply_loss;
 pub mod operation_readback;
 pub mod receiver_incarnation_readback;
+pub mod record_rules;
 mod records;
 pub mod retirement_prefetch;
 pub mod retirement_receipt;

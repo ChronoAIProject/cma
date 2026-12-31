@@ -20,6 +20,25 @@ pub enum Predecessor<'a> {
     Tagged(u8, u8, &'a [u8]),
 }
 
+/// Keep the subtype family, its code and the bytes of a stored predecessor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    active_certificate_predecessor_rule(observed, result),
+))]
+pub fn predecessor(observed: Option<(bool, bool, u8, &[u8])>) -> Predecessor<'_> {
+    match observed {
+        None => Predecessor::Absent,
+        Some((user_defined, reserved, code, bytes)) => {
+            let family = match (user_defined, reserved) {
+                (false, false) => 0,
+                (true, false) => 1,
+                (false, true) => 2,
+                (true, true) => 3,
+            };
+            Predecessor::Tagged(family, code, bytes)
+        }
+    }
+}
+
 /// Head coordinates used for equal-revision certificate custody.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
     active_certificate_head_readback_rule(certificate_agent, stored, captured, result),

@@ -12,7 +12,7 @@ use mongodb::{
 #[path = "snapshot_rules.rs"]
 pub mod rules;
 
-// formal: core — Preserve the server-confirmed snapshot and exact one-row cursor shape. | BSON and MongoDB | Execute the exact single-batch find on the caller's session and decode the selected row. | rules::snapshot_find, rules::snapshot_cursor, rules::snapshot_row
+// formal: core — Accept only a server-confirmed snapshot with a closed cursor. | BSON and MongoDB | Run the planned read on the caller's session, compare both snapshot times, then take the one row. The read and the row name their own rules. | agent_log_segments::snapshot::rules::snapshot_cursor
 pub async fn agent_budgeted<P: ReadPort>(
     database: &Database,
     collection: &str,
@@ -24,16 +24,7 @@ pub async fn agent_budgeted<P: ReadPort>(
     // concern absent so only an actual snapshot session adds snapshot isolation.
     // Forcing snapshot concern here also populates snapshot_time on ordinary
     // sessions, whose later reads are not automatically pinned by the driver.
-    let plan = rules::snapshot_find(collection, agent_id, budget.as_ref());
-    let mut command = doc! {
-        "find": plan.collection,
-        "filter": {(plan.identity.0): plan.identity.1},
-        "limit": plan.limit,
-        "singleBatch": plan.single_batch,
-    };
-    if let Some((field, budget)) = plan.projection {
-        command.insert(field, budget.projection()?);
-    }
+    let command = find_command(collection, agent_id, budget.as_deref())?;
     let response = database
         .run_command(command)
         .session(&mut *session)
@@ -52,14 +43,38 @@ pub async fn agent_budgeted<P: ReadPort>(
     ) {
         return Err(pending());
     }
-    let batch = cursor.get_array("firstBatch").map_err(|_| pending())?;
-    let selected = rules::snapshot_row(batch).ok_or_else(corrupt)?;
-    let mut row = selected.as_document().ok_or_else(pending)?.clone();
+    let mut row = selected_row(cursor)?;
     if let Some(budget) = budget.as_mut() {
         let raw = RawDocumentBuf::try_from(&row).map_err(|_| corrupt())?;
         row = Document::try_from(budget.unpack(raw)?).map_err(|_| corrupt())?;
     }
     Ok((row, at))
+}
+
+// formal: core — Encode the exact single-batch read of one Agent. | BSON | Use the planned collection, identity and limit and project the preview envelope only for a budgeted read. | agent_log_segments::snapshot::rules::snapshot_find
+fn find_command<P: ReadPort>(
+    collection: &str,
+    agent_id: &str,
+    budget: Option<&PreviewBudget<P>>,
+) -> Result<Document, TransactionLogError> {
+    let plan = rules::snapshot_find(collection, agent_id, budget);
+    let mut command = doc! {
+        "find": plan.collection,
+        "filter": {(plan.identity.0): plan.identity.1},
+        "limit": plan.limit,
+        "singleBatch": plan.single_batch,
+    };
+    if let Some((field, budget)) = plan.projection {
+        command.insert(field, budget.projection()?);
+    }
+    Ok(command)
+}
+
+// formal: core — Take the one row of the returned batch. | BSON | Report another number of rows as corrupt and a value that is no document as pending. | agent_log_segments::snapshot::rules::snapshot_row
+fn selected_row(cursor: &Document) -> Result<Document, TransactionLogError> {
+    let batch = cursor.get_array("firstBatch").map_err(|_| pending())?;
+    let selected = rules::snapshot_row(batch).ok_or_else(corrupt)?;
+    Ok(selected.as_document().ok_or_else(pending)?.clone())
 }
 
 // formal: no decision — Return the existing snapshot-pending error.

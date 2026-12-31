@@ -22,6 +22,18 @@ pub open spec fn agent_log_retention_row(
     agent == (if legacy && !markers.0 && !markers.1 && !markers.2 { id } else { None })
 }
 
+pub open spec fn agent_log_retention_scan_step(
+    witness: bool, row: Option<(ObservedSchema, (bool, bool, bool), Option<&str>)>, step: ScanStep,
+) -> bool {
+    match step {
+        ScanStep::Retain => witness || (row is Some
+            && agent_log_retention_row(row->Some_0.0, row->Some_0.1, row->Some_0.2, None)),
+        ScanStep::Release => !witness && row is None,
+        ScanStep::Probe(agent) => !witness && row is Some
+            && agent_log_retention_row(row->Some_0.0, row->Some_0.1, row->Some_0.2, Some(agent)),
+    }
+}
+
 pub open spec fn agent_log_retention_step(
     names: Seq<&str>, start: usize, global: &str, found: bool, step: SidecarStep,
 ) -> bool {

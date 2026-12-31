@@ -1,6 +1,9 @@
 //! Rules for locating and qualifying the surviving Sandbox receiver.
 
-use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::{
+    lease::{LeaseObservation, MajorOpKind},
+    OpExecPhase,
+};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -131,6 +134,20 @@ pub struct ReceiverRefreshLease<'a> {
     pub originating_fence: u64,
     pub member: &'a str,
     pub deadline_at_ms: i64,
+}
+
+/// Projection — Pass every lineage field of the held lease on unchanged. Its expiry is not part of the lineage.
+#[cfg_attr(verus_keep_ghost, verus_spec(lineage => ensures refresh_lease_rule(held, lineage)))]
+pub fn refresh_lease(held: LeaseObservation<'_>) -> ReceiverRefreshLease<'_> {
+    ReceiverRefreshLease {
+        operation_id: held.id,
+        kind: held.kind,
+        phase: held.phase,
+        fence: held.fence,
+        originating_fence: held.origin,
+        member: held.owner,
+        deadline_at_ms: held.deadline_ms,
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

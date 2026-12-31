@@ -1,3 +1,4 @@
+mod stale_turn_client;
 mod settled_rollback_client;
 mod legacy_work_step_client;
 mod checkpoint_capture_client;
@@ -52,6 +53,7 @@ mod legacy_reuse_lifecycle_client;
 mod legacy_sandbox_client;
 mod outbox_debt_state_client;
 mod reconcile_head_lookup_client;
+mod reconciliation_filter_client;
 mod reconciliation_park_client;
 mod reconciliation_reason_client;
 mod executing_home_recovery_client;
@@ -698,6 +700,8 @@ mod writer_link_client;
 mod writer_projection_custody_client;
 
 mod retirement_receipt_client;
+mod record_rules_client;
+mod id_list_client;
 
 mod command_review_projection_client;
 
@@ -763,6 +767,8 @@ mod lane_counters_client;
 mod claim_query_client;
 
 mod active_certificate_prepare_client;
+
+mod admission_retry_client;
 
 mod isolated_pool_client;
 

@@ -1,6 +1,6 @@
 --- a/src/task_audit/evidence_rules_spec.rs
 +++ b/src/task_audit/evidence_rules_spec.rs
-@@ -108,3 +108,3 @@
+@@ -120,3 +120,3 @@
      ) -> bool {
 -        &&& (kept is Some) == (evidence is Some && observed.is_ok())
 +        &&& (kept is Some) ==> (evidence is Some && observed.is_ok())
