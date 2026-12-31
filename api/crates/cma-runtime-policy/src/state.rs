@@ -4,6 +4,7 @@ use std::{
 };
 
 use crate::{
+    authority::{self, Captured, InstallationTarget, OperationCapture, PolicyState},
     rules::{self, InstallationUpdate, Observation, RevisionRefusal},
     ContractError, Freshness, Mutex, Projection, RegistryV1, RuntimeSwitchKey, Scope,
     SnapshotVersion, SwitchValues, ValidatedSnapshot,
@@ -42,11 +43,19 @@ pub fn duration_parts(nanos: u128) -> (u64, u32) {
     )
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceMode {
     Environment,
     Platform,
+}
+
+impl serde::Serialize for SourceMode {
+    // formal: core — Supply the original SourceMode enum name and exact wire variant to Serde. | authority::source_wire
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let (index, name) = authority::source_wire(*self);
+        serializer.serialize_unit_variant("SourceMode", index, name)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,10 +85,7 @@ impl Loaded {
     }
 }
 
-enum State {
-    Environment(Arc<SwitchValues>),
-    Platform(Option<Arc<Loaded>>),
-}
+type State = PolicyState<Arc<SwitchValues>, Arc<Loaded>>;
 
 pub struct SnapshotCell {
     scope: Scope,
@@ -93,16 +99,11 @@ pub trait RuntimePolicyReader: Send + Sync {
     fn for_operation(&self, now: Instant) -> OperationPolicy;
 }
 
-enum Captured {
-    Values(Arc<SwitchValues>),
-    Loaded(Arc<Loaded>),
-}
-
 pub struct OperationPolicy {
     source: SourceMode,
     freshness: Freshness,
     source_age: Option<Duration>,
-    captured: Captured,
+    captured: Captured<Arc<SwitchValues>, Arc<Loaded>>,
 }
 
 impl OperationPolicy {
@@ -121,42 +122,40 @@ impl OperationPolicy {
         self.source_age
     }
 
-    // formal: blocked — Select a version only from the captured installed snapshot. | Arc dereference | Dereferencing Arc<Loaded> crosses the retained snapshot boundary. Selection over Captured still needs a direct contract. | registry_membership_and_retired_visibility
+    // formal: core — Borrow the version from the installed capture only. | authority::captured_version
     pub fn version(&self) -> Option<&SnapshotVersion> {
-        match &self.captured {
-            Captured::Values(_) => None,
-            Captured::Loaded(loaded) => Some(loaded.snapshot.version()),
-        }
+        authority::captured_version(&self.captured).map(|loaded| loaded.snapshot.version())
     }
 
     /// Effective values for display or the original strategy. For new external
     /// writes use `allows_new_outbound`, which also checks authority age.
-    // formal: blocked — Borrow the values from the matching captured variant. | Arc dereference | Arc<SwitchValues> and Arc<Loaded> carry the two sources. The choice over Captured still needs a direct contract. | registry_membership_and_retired_visibility
+    // formal: core — Borrow the original values or the exact loaded capture. | authority::captured_values
     pub fn values(&self) -> &SwitchValues {
-        match &self.captured {
-            Captured::Values(values) => values,
-            Captured::Loaded(loaded) => loaded.snapshot.values(),
+        let captured_values = authority::captured_values(&self.captured);
+        match captured_values {
+            Some(values) => Arc::as_ref(values),
+            None => {
+                let installed = authority::captured_version(&self.captured);
+                let loaded = installed
+                    .expect("a capture without direct values records an installed snapshot");
+                let loaded = Arc::as_ref(loaded);
+                let snapshot = Arc::as_ref(&loaded.snapshot);
+                snapshot.values()
+            }
         }
     }
 
-    // formal: core — Skip the value lookup for a retired key. | registry::RuntimeSwitchKey::active
+    // formal: core — Look up only the original live key. | authority::live_lookup
     pub fn enabled(&self, key: RuntimeSwitchKey) -> Option<bool> {
-        if key.active() {
-            self.values().get(key)
-        } else {
-            None
-        }
+        let key = authority::live_lookup(key)?;
+        self.values().get(key)
     }
 
     // formal: core — Use the captured outbound switch, source mode and exact authority age to admit outbound writes. | rules::allows_captured_outbound
     pub fn allows_new_outbound(&self) -> bool {
         rules::allows_captured_outbound(
-            |index| {
-                RuntimeSwitchKey::ALL
-                    .get(index)
-                    .and_then(|key| self.enabled(*key))
-            },
-            self.source == SourceMode::Environment,
+            |index| authority::outbound_key(index).and_then(|key| self.enabled(key)),
+            authority::environment_source(self.source),
             self.source_age.map(|age| age.as_nanos()),
         )
     }
@@ -173,12 +172,13 @@ impl SnapshotCell {
         })
     }
 
-    // formal: blocked — Select scoped defaults and initialize an empty mutex-protected platform cell. | Arc::new and Mutex::new | The synchronizing constructors are library calls. RegistryV1::defaults derives the defaults from the checked key metadata and scope rule. | registry_membership_and_retired_visibility
+    // formal: core — Install the proved scoped defaults and empty platform frame into a new cell. | authority::initial_platform
     pub fn platform(scope: Scope) -> Self {
+        let (scope, defaults, state) = authority::initial_platform(scope);
         Self {
             scope,
-            defaults: Arc::new(RegistryV1::defaults(scope)),
-            state: Mutex::new(State::Platform(None)),
+            defaults: Arc::new(defaults.into_iter().collect()),
+            state: Mutex::new(state),
         }
     }
 
@@ -220,19 +220,17 @@ impl SnapshotCell {
         source_age: Duration,
         stale: bool,
     ) -> Result<InstallResult, ContractError> {
-        if self.scope != snapshot.scope() {
+        if !authority::scoped_installation(self.scope, snapshot.scope()) {
             return Err(ContractError::InvalidScope);
         }
         let mut state = self
             .state
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let State::Platform(loaded) = &mut *state else {
-            return Err(ContractError::Environment);
-        };
-        let decision = match loaded {
-            None => InstallResult::Installed,
-            Some(current) => {
+        let decision = match authority::installation_target(&*state) {
+            InstallationTarget::Environment => return Err(ContractError::Environment),
+            InstallationTarget::First(decision) => decision,
+            InstallationTarget::Compare(current) => {
                 let installed = current.snapshot.installation_view();
                 let offered = snapshot.installation_view();
                 // The earlier observation is the common zero for these offsets.
@@ -261,6 +259,9 @@ impl SnapshotCell {
                     RevisionRefusal::RevisionMismatch => ContractError::RevisionMismatch,
                 })?
             }
+        };
+        let State::Platform(loaded) = &mut *state else {
+            unreachable!("the guarded state is platform policy");
         };
         match rules::plan_installation_update(decision, snapshot, now, source_age, stale) {
             InstallationUpdate::Replace {
@@ -305,7 +306,7 @@ impl SnapshotCell {
             .state
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        let State::Platform(Some(loaded)) = &mut *state else {
+        let Some(loaded) = authority::failure_target(&*state) else {
             return;
         };
         let authority_order = read_started.and_then(|read_started| {
@@ -315,6 +316,9 @@ impl SnapshotCell {
                 .map(|authority_at| authority_at.cmp(&read_started) as i8)
         });
         if rules::should_mark_stale(loaded.stale, authority_order) {
+            let State::Platform(Some(loaded)) = &mut *state else {
+                unreachable!("the guarded state contains the loaded policy");
+            };
             Arc::make_mut(loaded).stale = true;
         }
     }
@@ -327,12 +331,7 @@ impl SnapshotCell {
                 .state
                 .lock()
                 .unwrap_or_else(|poison| poison.into_inner());
-            match &*state {
-                State::Platform(Some(loaded)) if rules::projection_source(self.scope as isize) => {
-                    loaded.clone()
-                }
-                _ => return None,
-            }
+            authority::projection_capture(&*state, self.scope)?.clone()
         };
         let age = loaded.age(now);
         let stale = rules::is_stale(loaded.stale, age.as_nanos());
@@ -347,28 +346,24 @@ impl RuntimePolicyReader for SnapshotCell {
             .state
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
-        match &*state {
-            State::Environment(values) => OperationPolicy {
+        match authority::operation_capture(&*state) {
+            OperationCapture::Environment(values) => OperationPolicy {
                 source: SourceMode::Environment,
                 freshness: Freshness::Environment,
                 source_age: None,
                 captured: Captured::Values(values.clone()),
             },
-            State::Platform(None) => OperationPolicy {
+            OperationCapture::Cold => OperationPolicy {
                 source: SourceMode::Platform,
                 freshness: Freshness::ColdFallback,
                 source_age: None,
                 captured: Captured::Values(self.defaults.clone()),
             },
-            State::Platform(Some(loaded)) => {
+            OperationCapture::Loaded(loaded) => {
                 let age = loaded.age(now);
                 OperationPolicy {
                     source: SourceMode::Platform,
-                    freshness: if rules::is_stale(loaded.stale, age.as_nanos()) {
-                        Freshness::Stale
-                    } else {
-                        Freshness::Fresh
-                    },
+                    freshness: authority::installed_freshness(loaded.stale, age.as_nanos()),
                     source_age: Some(age),
                     captured: Captured::Loaded(loaded.clone()),
                 }

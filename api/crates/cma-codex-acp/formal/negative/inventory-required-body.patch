@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules.rs
++++ b/src/bridge_open_rules.rs
+@@ -115,3 +115,3 @@
+ pub fn needs_loaded_inventory(kind: OpenKind, carried_live: bool) -> bool {
+-    !matches!(kind, OpenKind::New) && !carried_live
++    !matches!(kind, OpenKind::New | OpenKind::Load) && !carried_live
+ }

@@ -3,6 +3,8 @@ mod aborted_cleanup;
 
 #[path = "boundary/cleanup_watch.rs"]
 mod cleanup_watch;
+#[path = "boundary/released_runtime.rs"]
+mod released_runtime;
 #[path = "boundary/retained_output_position.rs"]
 mod retained_output_position;
 

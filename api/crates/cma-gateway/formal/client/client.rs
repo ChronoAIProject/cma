@@ -19,6 +19,7 @@ mod binding_fence_cases;
 
 #[path = "request_activity_client.rs"]
 mod request_activity_cases;
+mod removal_inventory_cases;
 
 #[path = "response_cases.rs"]
 mod response;

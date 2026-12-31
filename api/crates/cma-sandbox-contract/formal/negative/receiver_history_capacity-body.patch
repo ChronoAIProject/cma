@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/decision_rules.rs
++++ b/src/owner_protocol/decision_rules.rs
+@@ -50,3 +50,3 @@
+ pub fn track_receiver(count: usize, same_receiver: bool) -> bool {
+-    count < 64 || same_receiver
++    count <= 64 || same_receiver
+ }

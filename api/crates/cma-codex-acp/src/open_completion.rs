@@ -6,8 +6,12 @@ use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
 
 pub use cma_codex_acp::OpenKind;
 use cma_codex_acp::{
-    counted_native_open, keep_open_record, native_open_effects, plan_native_open,
-    queued_session_valid, NativeOpenPlan, PendingOpen, SessionVersion,
+    can_install_open_session, carry_open_record, counted_native_open, evict_open_record,
+    generation_target, keep_open_record, loaded_inventory_empty, native_open_effects,
+    native_work_blocks_open, needs_loaded_inventory, open_query, plan_close_open, plan_native_open,
+    publish_open_workspace, queued_session_valid, read_open_record, record_native_result,
+    record_workspace_matches, release_open_slot, reserve_open_slot, CompletedOpen, NativeOpenPlan,
+    OpenQuery, OpenSessionObservation, PendingOpen, SessionVersion,
 };
 use serde_json::{json, Value};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
@@ -36,9 +40,10 @@ pub struct ExclusiveGuard {
 }
 
 impl Drop for ExclusiveGuard {
+    // formal: core — Release the queue reservation through the saturating count rule. | bridge_open_rules::release_open_slot
     fn drop(&mut self) {
         let mut inner = self.completion.lock();
-        inner.queued = inner.queued.saturating_sub(1);
+        inner.queued = release_open_slot(inner.queued);
     }
 }
 
@@ -47,9 +52,10 @@ pub struct NativeWorkGuard {
 }
 
 impl Drop for NativeWorkGuard {
+    // formal: core — Release the native work reservation through the saturating count rule. | bridge_open_rules::release_open_slot
     fn drop(&mut self) {
         let mut inner = self.completion.lock();
-        inner.native_work_in_flight = inner.native_work_in_flight.saturating_sub(1);
+        inner.native_work_in_flight = release_open_slot(inner.native_work_in_flight);
     }
 }
 
@@ -73,10 +79,10 @@ impl OpenCompletion {
     ) -> Result<ExclusiveGuard, RpcError> {
         let ticket_id = {
             let mut inner = self.lock();
-            if inner.queued >= MAX_QUEUED {
+            let Some(queued) = reserve_open_slot(inner.queued, MAX_QUEUED) else {
                 return Err(RpcError::internal_error("Open queue capacity exceeded"));
-            }
-            inner.queued += 1;
+            };
+            inner.queued = queued;
             target_session.map(|sid| {
                 let p = probe(sid);
                 let id = inner.next_ticket_id;
@@ -118,7 +124,7 @@ impl OpenCompletion {
                     },
                 ) {
                     let mut inner = self.lock();
-                    inner.queued = inner.queued.saturating_sub(1);
+                    inner.queued = release_open_slot(inner.queued);
                     return Err(RpcError::invalid_request(
                         "Session changed while operation was queued",
                     ));
@@ -143,24 +149,21 @@ impl OpenCompletion {
             .get("sessionId")
             .and_then(Value::as_str)
             .map(str::to_owned);
-        let requested_generation = match (kind, session_id.as_deref()) {
-            (OpenKind::New, _) => None,
-            (_, Some(sid)) => Some(probe(sid).generation),
-            (_, None) => None,
-        };
+        let requested_generation =
+            generation_target(kind, session_id.as_deref()).map(|sid| probe(sid).generation);
         let mut inner = self.lock();
         let carried = session_id.as_deref().and_then(|sid| {
             let prev = inner.records.remove(sid)?;
-            inner.record_order.retain(|id| id != sid);
+            inner.record_order.retain(|id| keep_open_record(id, sid));
             if inner.record_live(&prev, &probe, process_alive)
-                && binding.as_ref().is_some_and(|b| b.digest == prev.digest)
+                && carry_open_record(binding.as_ref().map(|b| b.digest.as_str()), &prev.digest)
             {
                 Some(prev)
             } else {
                 None
             }
         });
-        let invalid = inner.native_work_in_flight > 0;
+        let invalid = native_work_blocks_open(inner.native_work_in_flight);
         inner.opening = Some(ActiveOpen {
             kind,
             session_id,
@@ -219,7 +222,7 @@ impl OpenCompletion {
         config: &Value,
         cfg_read: Option<&Value>,
     ) {
-        let eligible = cwd == binding.cwd
+        let eligible = record_workspace_matches(&binding.cwd, Some(cwd))
             && cfg_read.is_some_and(|r| servers_match_config(binding, r, config));
         if let Some(current) = self.lock().opening.as_mut() {
             current.eligible = eligible;
@@ -239,10 +242,13 @@ impl OpenCompletion {
     ) -> Option<Value> {
         let (kind, binding, carried) =
             self.prepare_native_open(native_kind, thread_id, process_alive)?;
-        let need_loaded_list = kind != OpenKind::New
-            && !carried
-                .as_ref()
-                .is_some_and(|prev| self.lock().record_live(prev, &probe, process_alive));
+        let need_loaded_list = needs_loaded_inventory(kind, false)
+            && needs_loaded_inventory(
+                kind,
+                carried
+                    .as_ref()
+                    .is_some_and(|prev| self.lock().record_live(prev, &probe, process_alive)),
+            );
         let cfg_fut = async {
             tokio::time::timeout(
                 EVIDENCE_TIMEOUT,
@@ -264,10 +270,10 @@ impl OpenCompletion {
             .ok()
             .and_then(Result::ok)
             .is_some_and(|inv| {
-                inv.get("data")
-                    .and_then(Value::as_array)
-                    .is_some_and(Vec::is_empty)
-                    && inv.get("nextCursor").is_none_or(Value::is_null)
+                loaded_inventory_empty(
+                    inv.get("data").and_then(Value::as_array).map(Vec::len),
+                    inv.get("nextCursor").is_none_or(Value::is_null),
+                )
             })
         };
         let (cfg_read, loaded_empty) = tokio::join!(cfg_fut, loaded_fut);
@@ -277,8 +283,9 @@ impl OpenCompletion {
             }
             return None;
         };
-        let eligible =
-            cwd == binding.cwd && servers_match_config(&binding, &cfg_read, config) && loaded_empty;
+        let eligible = record_workspace_matches(&binding.cwd, Some(cwd))
+            && servers_match_config(&binding, &cfg_read, config)
+            && loaded_empty;
         if let Some(current) = self.lock().opening.as_mut() {
             current.eligible = eligible;
         }
@@ -294,14 +301,16 @@ impl OpenCompletion {
         let Some(current) = inner.opening.as_mut() else {
             return;
         };
+        let result = record_native_result(
+            current.session_id.as_deref(),
+            native_session_id,
+            current.binding.as_ref().map(|b| b.cwd.as_str()),
+            returned_cwd,
+        );
         current.native_session_id = native_session_id.map(str::to_owned);
-        current.native_complete = native_session_id.is_some()
-            && current
-                .binding
-                .as_ref()
-                .is_some_and(|b| returned_cwd == Some(b.cwd.as_str()));
+        current.native_complete = result.complete;
         if current.session_id.is_none() {
-            current.session_id = current.native_session_id.clone();
+            current.session_id = result.session.map(str::to_owned);
         }
         if current
             .session_id
@@ -315,15 +324,13 @@ impl OpenCompletion {
     pub fn installing(&self, session_id: &str, instance_id: u64) {
         let mut inner = self.lock();
         inner.records.remove(session_id);
-        inner.record_order.retain(|id| id != session_id);
+        inner
+            .record_order
+            .retain(|id| keep_open_record(id, session_id));
         let Some(current) = inner.opening.as_mut() else {
             return;
         };
-        if current
-            .session_id
-            .as_deref()
-            .is_some_and(|e| e != session_id)
-        {
+        if !can_install_open_session(current.session_id.as_deref(), session_id) {
             current.invalid = true;
             return;
         }
@@ -335,6 +342,7 @@ impl OpenCompletion {
         }
     }
 
+    // formal: core — Read the current open and the session probe, then publish only the authorized completion workspace. | bridge_open_rules::publish_open_workspace
     pub fn finish_open(
         &self,
         session_id: &str,
@@ -349,44 +357,54 @@ impl OpenCompletion {
         let Some(binding) = current.binding else {
             return;
         };
-        let gen_ok = current
-            .requested_generation
-            .is_none_or(|g| state.generation == g);
-        let ok = current.eligible
-            && !current.invalid
-            && current.native_complete
-            && current.native_calls == 1
-            && current.installs == 1
-            && current.session_id.as_deref() == Some(session_id)
-            && current.native_session_id.as_deref() == Some(session_id)
-            && state.exists
-            && current.installed_instance == Some(state.instance_id)
-            && state.cwd.as_deref() == Some(binding.cwd.as_str())
-            && !current.closed_ids.contains(session_id)
-            && !inner.dead
-            && process_alive
-            && !state.closing
-            && gen_ok;
-        if !ok {
+        let Some(snapshot_cwd) = publish_open_workspace(
+            CompletedOpen {
+                session: current.session_id.as_deref(),
+                native_session: current.native_session_id.as_deref(),
+                requested_generation: current.requested_generation,
+                installed_instance: current.installed_instance,
+                binding_cwd: &binding.cwd,
+                carried_cwd: current
+                    .carried
+                    .as_ref()
+                    .map(|record| record.snapshot_cwd.as_str()),
+                eligible: current.eligible,
+                invalid: current.invalid,
+                native_complete: current.native_complete,
+                native_calls: current.native_calls,
+                installs: current.installs,
+            },
+            OpenSessionObservation {
+                id: session_id,
+                cwd: state.cwd.as_deref(),
+                version: SessionVersion {
+                    generation: state.generation,
+                    instance: state.instance_id,
+                },
+                exists: state.exists,
+                closing: state.closing,
+                closed_during_open: current.closed_ids.contains(session_id),
+            },
+            process_alive,
+            inner.dead,
+        ) else {
             return;
-        }
-        let snapshot_cwd = current
-            .carried
-            .map(|c| c.snapshot_cwd)
-            .unwrap_or(binding.cwd);
-        if inner.records.len() >= MAX_RECORDS {
+        };
+        if evict_open_record(inner.records.len(), MAX_RECORDS) {
             if let Some(oldest) = inner.record_order.pop_front() {
                 inner.records.remove(&oldest);
             }
         }
-        inner.record_order.retain(|id| id != session_id);
+        inner
+            .record_order
+            .retain(|id| keep_open_record(id, session_id));
         inner.record_order.push_back(session_id.to_owned());
         inner.records.insert(
             session_id.to_owned(),
             OpenRecord {
                 session_id: session_id.to_owned(),
                 instance_id: state.instance_id,
-                snapshot_cwd,
+                snapshot_cwd: snapshot_cwd.to_owned(),
                 digest: binding.digest,
                 session_generation: state.generation,
                 open_generation: Uuid::new_v4().to_string(),
@@ -398,23 +416,30 @@ impl OpenCompletion {
         self.lock().opening = None;
     }
 
+    // formal: core — Remove the exact session record and apply the checked closing decision to the active open. | bridge_open_rules::plan_close_open
     pub fn retire(&self, session_id: &str) {
         let mut inner = self.lock();
         inner.records.remove(session_id);
-        inner.record_order.retain(|id| id != session_id);
+        inner
+            .record_order
+            .retain(|id| keep_open_record(id, session_id));
         for target in &mut inner.queued_targets {
-            if target.session_id == session_id {
+            if !keep_open_record(&target.session_id, session_id) {
                 target.invalid = true;
             }
         }
         if let Some(current) = inner.opening.as_mut() {
-            if current.session_id.as_deref() == Some(session_id) {
+            let plan = plan_close_open(
+                current.session_id.as_deref(),
+                session_id,
+                current.closed_ids.len(),
+                MAX_CLOSED_IDS,
+            );
+            if plan.invalidate {
                 current.invalid = true;
             }
-            if current.closed_ids.len() < MAX_CLOSED_IDS {
+            if plan.remember_closed_id {
                 current.closed_ids.insert(session_id.to_owned());
-            } else {
-                current.invalid = true;
             }
         }
     }
@@ -455,9 +480,9 @@ impl OpenCompletion {
         probe: impl Fn(&str) -> SessionProbe,
         process_alive: bool,
     ) -> Result<Value, RpcError> {
-        match params.get("action").and_then(Value::as_str) {
-            Some("support") => Ok(json!({ "supported": true, "version": 1, "current": true })),
-            Some("current") => {
+        match open_query(params.get("action").and_then(Value::as_str)) {
+            OpenQuery::Support => Ok(json!({ "supported": true, "version": 1, "current": true })),
+            OpenQuery::Current => {
                 let challenge = parse_challenge(params)?;
                 let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 let sessions: Vec<Value> = inner
@@ -472,11 +497,13 @@ impl OpenCompletion {
                     "opening": inner.opening.is_some(), "sessions": sessions
                 }))
             }
-            Some("read") => {
+            OpenQuery::Read => {
                 let (session_id, digest, challenge) = parse_read_params(params)?;
                 let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(r) = inner.records.get(session_id) {
-                    if inner.record_live(r, &probe, process_alive) && r.digest == digest {
+                    if inner.record_live(r, &probe, process_alive)
+                        && read_open_record(&r.digest, digest)
+                    {
                         return Ok(json!({
                             "complete": true, "version": 1, "sessionId": session_id,
                             "challenge": challenge, "bindingDigest": r.digest,
@@ -490,7 +517,7 @@ impl OpenCompletion {
                     json!({ "complete": false, "version": 1, "sessionId": session_id, "challenge": challenge }),
                 )
             }
-            _ => Err(RpcError::invalid_params("Invalid open-completion action")),
+            OpenQuery::Invalid => Err(RpcError::invalid_params("Invalid open-completion action")),
         }
     }
 }

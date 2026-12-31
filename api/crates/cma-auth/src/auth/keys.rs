@@ -115,6 +115,9 @@ struct MintedKeyResponse {
 #[derive(Debug, Clone, Deserialize)]
 struct ServiceRow {
     id: String,
+    // Older catalogues can omit the source or use a type we do not know yet.
+    #[serde(default)]
+    credential_source: serde_json::Value,
     #[serde(default)]
     catalog_service_id: Option<String>,
     #[serde(default)]

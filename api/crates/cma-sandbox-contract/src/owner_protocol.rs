@@ -36,9 +36,20 @@ use crate::receiver_settlement::ReceiverSettlementFailure;
 use cma_runtime_wire::owner_protocol::TransportOwner;
 
 mod authority;
-mod evidence;
 mod failure;
-pub use authority::RevokeQualificationFault;
-pub use authority::TransportAuthority;
-pub use evidence::{FirstOwnershipFailure, Negotiation, OwnershipEvidence, OwnershipReceiver};
-pub use failure::{OwnershipFailure, OwnershipFailureReason, OwnershipPhase, ReceiverRevocationSource};
+pub use authority::{RevokeQualificationFault, TransportAuthority};
+pub use failure::{
+    ownership_settlement_class, OwnershipFailure, OwnershipFailureReason, OwnershipPhase,
+    ReceiverRevocationSource,
+};
+pub mod decision_rules;
+mod evidence;
+pub use evidence::{
+    admit_owned_receiver, admitted_receiver, capture_receiver, FirstOwnershipFailure, Negotiation,
+    OwnershipEvidence, OwnershipReceiver,
+};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("owner_evidence_exports_spec.rs");

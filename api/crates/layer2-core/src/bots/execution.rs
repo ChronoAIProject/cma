@@ -40,6 +40,8 @@ pub struct BotChannelObservation {
 /// enabled, mutating calls require the persisted reservation and use its absolute
 /// admission deadline. Success must mean the operation is terminal, not merely
 /// queued remotely. Timeout/error/cancellation retains custody beyond lease expiry.
+/// A pending removal carries the exact target after a reply or a preflight
+/// refusal. Keep the operation pending and retry after releasing that invocation.
 /// Enumeration must be complete and reject ambiguous ownership; a read does not
 /// prove that a previously accepted mutation is terminal.
 #[async_trait::async_trait]
@@ -49,7 +51,12 @@ pub trait BotExternal: Send + Sync {
     async fn mint(&self, bot: &Bot, role: BotKeyRole) -> Result<BotKey, BotError>;
     /// All generations, restricted to this Bot's exact owner and name namespace.
     async fn keys(&self, bot: &Bot) -> Result<Vec<BotKeyRef>, BotError>;
-    async fn revoke(&self, bot: &Bot, id: &str) -> Result<(), BotError>;
+    async fn revoke(&self, bot: &Bot, id: &str) -> Result<BotRemovalOutcome, BotError>;
+    async fn retry_removal(
+        &self,
+        bot: &Bot,
+        target: &BotRemoval,
+    ) -> Result<BotRemovalOutcome, BotError>;
     async fn create_channel(
         &self,
         bot: &Bot,
@@ -82,6 +89,10 @@ pub trait BotExternal: Send + Sync {
     async fn active_route_key(&self, bot: &Bot) -> Result<Option<String>, BotError>;
     /// Discover and delete routes only for the selected external bot and these
     /// owned keys. Refuse any conflicting use rather than deleting another route.
-    async fn delete_routes(&self, bot: &Bot, key_ids: &[String]) -> Result<(), BotError>;
+    async fn delete_routes(
+        &self,
+        bot: &Bot,
+        key_ids: &[String],
+    ) -> Result<BotRemovalOutcome, BotError>;
     async fn test(&self, bot: &Bot) -> Result<BotTestResult, BotError>;
 }

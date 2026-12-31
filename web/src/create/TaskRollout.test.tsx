@@ -7,6 +7,7 @@ import { taskExperience } from '../test/taskExperience';
 import { ConsoleLanding, useHomeAgentEntry } from '../ConsoleLanding';
 import { HomeMasthead } from '../shell/HomeMasthead';
 import type { User } from '../auth/types';
+import { Suspense } from 'react';
 
 afterEach(() => {
   sessionStorage.clear();
@@ -69,9 +70,17 @@ it('offers ordinary manual Agent creation when task policy is disabled', async (
       </>
     );
   }
-  render(<Landing />);
-  await act(async () => {});
-  fireEvent.change(screen.getByLabelText('Your task'), { target: { value: 'Policy-gated task' } });
+  await import('./TaskHome');
+  await act(async () => {
+    render(
+      <Suspense fallback={null}>
+        <Landing />
+      </Suspense>,
+    );
+  });
+  fireEvent.change(await screen.findByLabelText('Your task'), {
+    target: { value: 'Policy-gated task' },
+  });
   expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'New agent' }));
   expect(create).not.toHaveBeenCalled();

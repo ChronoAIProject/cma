@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/decision_rules.rs
++++ b/src/owner_protocol/decision_rules.rs
+@@ -44,3 +44,3 @@
+ pub fn retained_confirmation(previous: bool, observed: bool, uncertain: bool) -> bool {
+-    previous || observed || uncertain
++    observed || uncertain
+ }

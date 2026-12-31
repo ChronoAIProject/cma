@@ -1,0 +1,7 @@
+--- a/src/tool_diff_spec.rs
++++ b/src/tool_diff_spec.rs
+@@ -30,3 +30,3 @@
+     &&& (mode is Empty <==> files.len() == 0)
+-    &&& (mode is Incomplete <==> exists|n: int| 0 <= n < files.len() && !(#[trigger] files[n].1.exact))
++    &&& (mode is Incomplete ==> exists|n: int| 0 <= n < files.len() && !(#[trigger] files[n].1.exact))
+ }

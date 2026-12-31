@@ -126,15 +126,17 @@ impl BotWorker {
         );
         if bot.request.connection_ref.is_none() {
             self.effect(bot, "delete_routes").await?;
-            self.provider.delete_routes(bot, &route_keys).await?;
-            bot.resources.route_id = None;
-            self.settled(bot).await?;
+            let outcome = self.provider.delete_routes(bot, &route_keys).await?;
+            if outcome == BotRemovalOutcome::Complete {
+                bot.resources.route_id = None;
+            }
+            self.finish_removal(bot, outcome).await?;
         }
         bot.resources.route_id = None;
         for key in keys {
             self.effect(bot, "revoke_owned_key").await?;
-            self.provider.revoke(bot, &key.id).await?;
-            self.settled(bot).await?;
+            let outcome = self.provider.revoke(bot, &key.id).await?;
+            self.finish_removal(bot, outcome).await?;
         }
         self.step(bot, "verify_cleanup").await?;
         if self.provider.channel(bot).await?.is_some() || !self.provider.keys(bot).await?.is_empty()

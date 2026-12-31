@@ -1,3 +1,5 @@
+mod agent_creation_title_client;
+mod agent_preference_record_client;
 mod agent_profile_equality_client;
 mod connection_scope_client;
 mod profile_snapshot_client;

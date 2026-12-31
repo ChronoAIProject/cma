@@ -33,7 +33,6 @@ ring = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
-similar = { workspace = true }
 thiserror = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true }
@@ -702,7 +701,8 @@ items = [
     "ReleasedLaneRevisions",
     "ReleasedRuntime",
     "ReleasedRuntime::agent",
-    "ReleasedRuntime::image",
+    "ReleasedRuntimeImage",
+    "ReleasedRuntimeImage::image",
     "ReleasedRuntime::lane_revisions",
     "ReleasedRuntime::machine",
     "ReleasedRuntime::revision",
@@ -3223,3 +3223,28 @@ instead = ["layer2-core", "cma-runtime-wire"]
 check = "person"
 text = "Implement runtime-local effects in cma-runtime and public protocol mapping in layer1-public."
 instead = ["cma-runtime", "layer1-public"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Capture deployment pins, reconfirm the complete held release, and label only deployment-owned runtime images."
+items = [
+    "released_runtime",
+    "released_runtime::PinnedReleasedRuntime",
+    "released_runtime::PinnedReleasedRuntime::new",
+    "released_runtime::ReleasedRuntimeImage",
+    "released_runtime::ReleasedRuntimeImage::image",
+    "released_runtime::released_image",
+    "released_runtime::release_uri_admitted",
+    "released_runtime::released_image_plan",
+    "released_runtime::released_snapshot",
+    "released_runtime::same_released_runtime",
+    "released_runtime::static_release",
+    "released_runtime::ReleasedImagePlan",
+    "released_runtime::ReleasedImagePlan::uri",
+    "released_runtime::ReleasedImagePlan::labels",
+    "released_runtime::ReleasedSnapshot",
+    "released_runtime::ReleasedSnapshot::revision",
+    "released_runtime::ReleasedSnapshot::agent",
+    "released_runtime::ReleasedSnapshot::machine",
+    "released_runtime::ReleasedSnapshot::lane_revisions",
+]

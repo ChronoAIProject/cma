@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/admission_selectors.rs
++++ b/src/sandbox/agent_io/admission_selectors.rs
+@@ -14,3 +14,3 @@
+ ) -> bool {
+-    continuation.is_none()
++    continuation.is_some()
+         && matches!(

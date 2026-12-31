@@ -26,62 +26,39 @@ pub(super) fn permits_admission(
             ))
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TaskAcceptanceIntent {
-    pub version: u8,
-    pub action: TaskAcceptanceAction,
+pub use cma_conversation_types::sandbox::task_acceptance::{
+    TaskAcceptanceAction, TaskAcceptanceIntent, TaskRequirement, TaskRequirementEvidence,
+};
+
+pub trait TaskAcceptanceIntentPolicy {
+    fn canonical(&self) -> Result<TaskAcceptanceIntent, AgentOperationError>;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum TaskAcceptanceAction {
-    Declare {
-        requirements: Vec<TaskRequirement>,
-    },
-    Retry {
-        task_id: AgentCommandId,
-        after_turn_sequence: u64,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct TaskRequirement {
-    pub id: String,
-    pub required: bool,
-    pub evidence: TaskRequirementEvidence,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum TaskRequirementEvidence {
-    PlanStep { title: String },
-    Deliverable { resource: DeliverableResource },
-}
-
-impl TaskAcceptanceIntent {
-    pub(super) fn eligible(&self, previous: Option<&TaskAcceptance>) -> bool {
-        match &self.action {
-            TaskAcceptanceAction::Declare { .. } => {
-                previous.is_none_or(|task| task.verdict == TaskAcceptanceVerdict::Succeeded)
-            }
-            TaskAcceptanceAction::Retry {
-                task_id,
-                after_turn_sequence,
-            } => previous.is_some_and(|task| {
-                &task.task_id == task_id
-                    && task.turn_sequence == *after_turn_sequence
-                    && matches!(
-                        task.verdict,
-                        TaskAcceptanceVerdict::NeedsAttention(_)
-                            | TaskAcceptanceVerdict::Indeterminate(_)
-                    )
-            }),
+pub(super) fn task_acceptance_eligible(
+    intent: &TaskAcceptanceIntent,
+    previous: Option<&TaskAcceptance>,
+) -> bool {
+    match &intent.action {
+        TaskAcceptanceAction::Declare { .. } => {
+            previous.is_none_or(|task| task.verdict == TaskAcceptanceVerdict::Succeeded)
         }
+        TaskAcceptanceAction::Retry {
+            task_id,
+            after_turn_sequence,
+        } => previous.is_some_and(|task| {
+            &task.task_id == task_id
+                && task.turn_sequence == *after_turn_sequence
+                && matches!(
+                    task.verdict,
+                    TaskAcceptanceVerdict::NeedsAttention(_)
+                        | TaskAcceptanceVerdict::Indeterminate(_)
+                )
+        }),
     }
+}
 
-    pub fn canonical(&self) -> Result<Self, AgentOperationError> {
+impl TaskAcceptanceIntentPolicy for TaskAcceptanceIntent {
+    fn canonical(&self) -> Result<Self, AgentOperationError> {
         let invalid =
             || AgentOperationError::InvalidRequest("Invalid task acceptance contract".into());
         if self.version != 1 {
@@ -94,7 +71,9 @@ impl TaskAcceptanceIntent {
                     return Err(invalid());
                 }
                 for requirement in requirements.iter() {
-                    if !safe_id(&requirement.id) || !requirement.evidence.valid() {
+                    if !safe_id(&requirement.id)
+                        || !valid_requirement_evidence(&requirement.evidence)
+                    {
                         return Err(invalid());
                     }
                 }
@@ -120,29 +99,27 @@ impl TaskAcceptanceIntent {
     }
 }
 
-impl TaskRequirementEvidence {
-    fn valid(&self) -> bool {
-        match self {
-            Self::PlanStep { title } => {
-                !title.is_empty()
-                    && title.trim() == title
-                    && title.len() <= MAX_STEP_TITLE_BYTES
-                    && !title.chars().any(char::is_control)
-            }
-            Self::Deliverable { resource } => match resource {
-                DeliverableResource::LiveFile { path } => {
-                    !path.is_empty()
-                        && path.len() <= MAX_OUTPUT_PATH_BYTES
-                        && layer3_adapter::valid_agent_file_path(path)
-                }
-                DeliverableResource::AgentArtifact { id } => {
-                    super::agent_artifacts::valid_artifact_id(id)
-                }
-                DeliverableResource::Document { id, revision } => {
-                    crate::document_artifacts::valid_id(id, "doc_") && *revision > 0
-                }
-            },
+fn valid_requirement_evidence(evidence: &TaskRequirementEvidence) -> bool {
+    match evidence {
+        TaskRequirementEvidence::PlanStep { title } => {
+            !title.is_empty()
+                && title.trim() == title
+                && title.len() <= MAX_STEP_TITLE_BYTES
+                && !title.chars().any(char::is_control)
         }
+        TaskRequirementEvidence::Deliverable { resource } => match resource {
+            DeliverableResource::LiveFile { path } => {
+                !path.is_empty()
+                    && path.len() <= MAX_OUTPUT_PATH_BYTES
+                    && layer3_adapter::valid_agent_file_path(path)
+            }
+            DeliverableResource::AgentArtifact { id } => {
+                super::agent_artifacts::valid_artifact_id(id)
+            }
+            DeliverableResource::Document { id, revision } => {
+                crate::document_artifacts::valid_id(id, "doc_") && *revision > 0
+            }
+        },
     }
 }
 
@@ -257,7 +234,7 @@ impl TaskAcceptance {
         command_id: &AgentCommandId,
         turn_sequence: u64,
     ) -> Result<Self, AgentOperationError> {
-        if !intent.eligible(previous) {
+        if !task_acceptance_eligible(intent, previous) {
             return Err(AgentOperationError::Conflict);
         }
         let (task_id, requirements) = match intent.canonical()?.action {

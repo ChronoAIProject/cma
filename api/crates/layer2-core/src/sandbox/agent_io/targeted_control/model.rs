@@ -1,3 +1,4 @@
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 

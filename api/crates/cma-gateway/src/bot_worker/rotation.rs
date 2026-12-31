@@ -206,8 +206,8 @@ impl BotWorker {
                 active_route_key.as_deref(),
             ) {
                 self.effect(bot, "revoke_obsolete_key").await?;
-                self.provider.revoke(bot, &key.id).await?;
-                self.settled(bot).await?;
+                let outcome = self.provider.revoke(bot, &key.id).await?;
+                self.finish_removal(bot, outcome).await?;
             }
         }
         Ok(())

@@ -4,6 +4,16 @@ pub open spec fn digest_view_rule(digest: &String, view: &str) -> bool {
     digest@ == view@
 }
 
+pub open spec fn current_version_rule<E>(
+    epoch: E, revision: Revision, defaults_hash: String, version: &CurrentVersion<E>,
+) -> bool {
+    &&& version.epoch == epoch
+    &&& version.revision == revision
+    &&& version.document_schema_version == 1
+    &&& version.registry_version == 1
+    &&& version.defaults_hash == defaults_hash
+}
+
 
 pub closed spec fn revision_number_value(revision: Revision) -> i64 {
     revision.0

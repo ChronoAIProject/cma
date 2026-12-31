@@ -5,6 +5,8 @@ use crate::replay_rules::{
     ResponseConversationRefusal, ResponseCreateRefusal,
 };
 use axum::response::Response;
+use layer2_core::sandbox::agent_io::AgentInputPolicy as _;
+use layer2_core::sandbox::task_acceptance::TaskAcceptanceIntentPolicy as _;
 use layer2_core::{
     sandbox::agent_io::{
         AgentCommand, AgentContent, AgentInput, AgentInputOrder, AnswerContext, CommandSubmission,

@@ -536,4 +536,333 @@ pub fn check_append_bytes(sink: &mut checked::ByteSink, input: &[u8]) {
     assert(checked::written(sink) =~= before + input@); // checks appended as append-bytes with check_append_bytes in snapshot_digests_preserve_registry_scope_and_retained_values
 }
 
+
+pub fn check_captured_values_are_the_original_payloads() {
+    use cma_runtime_policy::proofs::{Captured, captured_values};
+    let values: Captured<u64, u64> = Captured::Values(8);
+    let loaded: Captured<u64, u64> = Captured::Loaded(9);
+    let a = captured_values(&values);
+    let b = captured_values(&loaded);
+    assert((a matches Some(original) && *original == 8) && b.is_none()); // checks captured_values_rule as captured-values with check_captured_values_are_the_original_payloads in installation_refusals_keep_their_order_and_leave_the_authority_intact
+}
+
+pub fn check_versions_only_come_from_installed_captures() {
+    use cma_runtime_policy::proofs::{Captured, captured_version};
+    let values: Captured<u64, u64> = Captured::Values(8);
+    let loaded: Captured<u64, u64> = Captured::Loaded(9);
+    let a = captured_version(&values);
+    let b = captured_version(&loaded);
+    assert(a.is_none() && (b matches Some(original) && *original == 9)); // checks captured_version_rule as captured-version with check_versions_only_come_from_installed_captures in installation_refusals_keep_their_order_and_leave_the_authority_intact
+}
+
+pub fn check_retired_key_never_reaches_capture_lookup() {
+    use cma_runtime_policy::{RuntimeSwitchKey, proofs::live_lookup};
+    let current = live_lookup(RuntimeSwitchKey::OutboundMessages);
+    let retired = live_lookup(RuntimeSwitchKey::RetiredContextRetry);
+    assert(current == Some(RuntimeSwitchKey::OutboundMessages) && retired.is_none()); // checks live_lookup_rule as live-lookup with check_retired_key_never_reaches_capture_lookup in registry_membership_and_retired_visibility
+}
+
+pub fn check_only_the_cell_scope_can_install() {
+    use cma_runtime_policy::proofs::scoped_installation;
+    let same = scoped_installation(Scope::AgentManager, Scope::AgentManager);
+    let mismatch = scoped_installation(Scope::AgentManager, Scope::EventGateway);
+    assert(same && !mismatch); // checks scoped_installation_rule as scoped-installation with check_only_the_cell_scope_can_install in installation_refusals_keep_their_order_and_leave_the_authority_intact
+}
+
+pub fn check_only_platform_state_can_install() {
+    use cma_runtime_policy::proofs::{InstallationTarget, PolicyState, installation_target};
+    let environment: PolicyState<u64, u64> = PolicyState::Environment(7);
+    let cold: PolicyState<u64, u64> = PolicyState::Platform(None);
+    let loaded: PolicyState<u64, u64> = PolicyState::Platform(Some(8));
+    let a = installation_target(&environment);
+    let b = installation_target(&cold);
+    let c = installation_target(&loaded);
+    assert(a is Environment && (b matches InstallationTarget::First(install) && install is Installed) && (c matches InstallationTarget::Compare(saved) && *saved == 8)); // checks installation_target_rule as installation-target with check_only_platform_state_can_install in installation_refusals_keep_their_order_and_leave_the_authority_intact
+}
+
+pub fn check_failure_alters_only_a_loaded_policy() {
+    use cma_runtime_policy::proofs::{PolicyState, failure_target};
+    let environment: PolicyState<u64, u64> = PolicyState::Environment(7);
+    let cold: PolicyState<u64, u64> = PolicyState::Platform(None);
+    let loaded: PolicyState<u64, u64> = PolicyState::Platform(Some(8));
+    let a = failure_target(&environment);
+    let b = failure_target(&cold);
+    let c = failure_target(&loaded);
+    assert(a.is_none() && b.is_none() && (c matches Some(saved) && *saved == 8)); // checks failure_target_rule as failure-target with check_failure_alters_only_a_loaded_policy in read_failure_compares_the_authority_timestamp_and_includes_equality
+}
+
+pub fn check_projection_requires_loaded_authority() {
+    use cma_runtime_policy::proofs::{PolicyState, projection_capture};
+    let environment: PolicyState<u64, u64> = PolicyState::Environment(7);
+    let cold: PolicyState<u64, u64> = PolicyState::Platform(None);
+    let loaded: PolicyState<u64, u64> = PolicyState::Platform(Some(8));
+    let a = projection_capture(&environment, Scope::AgentManager);
+    let b = projection_capture(&cold, Scope::AgentManager);
+    let c = projection_capture(&loaded, Scope::EventGateway);
+    let d = projection_capture(&loaded, Scope::AgentManager);
+    assert(a.is_none() && b.is_none() && c.is_none() && (d matches Some(original) && *original == 8)); // checks projection_capture_rule as projection-capture with check_projection_requires_loaded_authority in projection_age_rounds_up_and_saturates
+}
+
+pub fn check_operation_capture_preserves_each_authority() {
+    use cma_runtime_policy::proofs::{OperationCapture, PolicyState, operation_capture};
+    let environment: PolicyState<u64, u64> = PolicyState::Environment(7);
+    let cold: PolicyState<u64, u64> = PolicyState::Platform(None);
+    let loaded: PolicyState<u64, u64> = PolicyState::Platform(Some(8));
+    let a = operation_capture(&environment);
+    let b = operation_capture(&cold);
+    let c = operation_capture(&loaded);
+    assert((a matches OperationCapture::Environment(values) && *values == 7) && b is Cold && (c matches OperationCapture::Loaded(loaded) && *loaded == 8)); // checks operation_capture_rule as authority-capture with check_operation_capture_preserves_each_authority in expiry_and_outbound_cutoff_use_the_exact_thirty_second_boundary
+}
+
+pub fn check_header_refuses_nil_and_unknown_versions() {
+    use cma_runtime_policy::proofs::live_version;
+    let accepted = live_version(1, 1, 1);
+    let nil = live_version(0, 1, 1);
+    let schema = live_version(1, 2, 1);
+    let registry = live_version(1, 1, 2);
+    assert(accepted && !nil && !schema && !registry); // checks live_version_rule as live-version with check_header_refuses_nil_and_unknown_versions in projection_validation_preserves_error_order_and_identity
+}
+
+pub fn check_version_defaults_require_identical_observed_digest(a: &str, b: &str)
+    requires a@ != b@,
+        b@ != "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0"@,
+{
+    use cma_runtime_policy::proofs::version_defaults;
+    let current = version_defaults(a, a);
+    let incompatible = version_defaults(b, a);
+    let retained = version_defaults("e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0", a);
+    assert(current && !incompatible && retained); // checks version_defaults_rule as version-defaults with check_version_defaults_require_identical_observed_digest in snapshot_digests_preserve_registry_scope_and_retained_values
+}
+
+pub fn check_only_one_defaults_digest_enables_retained_compatibility() {
+    use cma_runtime_policy::proofs::retired_defaults;
+    proof! { reveal_strlit(""); reveal_strlit("e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0"); }
+    let accepted = retired_defaults("e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0");
+    let refused = retired_defaults("");
+    assert(accepted && !refused); // checks retired_defaults_rule as retired-defaults with check_only_one_defaults_digest_enables_retained_compatibility in snapshot_digests_preserve_registry_scope_and_retained_values
+}
+
+pub fn check_outbound_reads_only_the_outbound_switch() {
+    use cma_runtime_policy::{RuntimeSwitchKey, proofs::outbound_key};
+    let accepted = outbound_key(11);
+    let other = outbound_key(10);
+    let retained = outbound_key(12);
+    assert(accepted == Some(RuntimeSwitchKey::OutboundMessages) && other.is_none() && retained.is_none()); // checks outbound_key_rule as outbound-key with check_outbound_reads_only_the_outbound_switch in expiry_and_outbound_cutoff_use_the_exact_thirty_second_boundary
+}
+
+pub fn check_environment_mode_never_includes_platform() {
+    use cma_runtime_policy::{SourceMode, proofs::environment_source};
+    let environment = environment_source(SourceMode::Environment);
+    let platform = environment_source(SourceMode::Platform);
+    assert(environment && !platform); // checks environment_source_rule as environment-source with check_environment_mode_never_includes_platform in expiry_and_outbound_cutoff_use_the_exact_thirty_second_boundary
+}
+
+pub fn check_source_wire_preserves_each_variant() {
+    use cma_runtime_policy::{SourceMode, proofs::source_wire};
+    let environment = source_wire(SourceMode::Environment);
+    let platform = source_wire(SourceMode::Platform);
+    assert(environment.0 == 0 && environment.1@ == "environment"@ && platform.0 == 1 && platform.1@ == "platform"@); // checks source_wire_rule as source-wire with check_source_wire_preserves_each_variant in expiry_and_outbound_cutoff_use_the_exact_thirty_second_boundary
+}
+
+pub fn check_installed_freshness_at_last_admitted_time() {
+    use cma_runtime_policy::{Freshness, proofs::installed_freshness};
+    let fresh = installed_freshness(false, 30_000_000_000);
+    let too_old = installed_freshness(false, 30_000_000_001);
+    let marked = installed_freshness(true, 0);
+    assert(fresh is Fresh && too_old == Freshness::Stale && marked == Freshness::Stale); // checks installed_freshness_rule as installed-freshness with check_installed_freshness_at_last_admitted_time in expiry_and_outbound_cutoff_use_the_exact_thirty_second_boundary
+}
+
+pub fn check_key_order_checks_the_actual_sequences() {
+    use cma_runtime_policy::{RuntimeSwitchKey::{self, GatewayContextDiagnostics, OutboundMessages}, proofs::equal_policy_keys};
+    let keys: &[RuntimeSwitchKey] = &[GatewayContextDiagnostics, OutboundMessages];
+    let reversed: &[RuntimeSwitchKey] = &[OutboundMessages, GatewayContextDiagnostics];
+    let short: &[RuntimeSwitchKey] = &[GatewayContextDiagnostics];
+    assert(keys@[0] == GatewayContextDiagnostics && reversed@[0] == OutboundMessages);
+    assert(keys@.len() == 2 && short@.len() == 1);
+    let exact = equal_policy_keys(keys, keys);
+    let wrong = equal_policy_keys(keys, reversed);
+    let missing = equal_policy_keys(keys, short);
+    assert(exact && !wrong && !missing); // checks equal_policy_keys_rule as equal-policy-keys with check_key_order_checks_the_actual_sequences in registry_membership_and_retired_visibility
+}
+
+proof fn gateway_catalog_prefix_without_gateway_keys(keys: Seq<RuntimeSwitchKey>, length: int)
+    requires
+        0 <= length <= keys.len(),
+        forall |index: int| 0 <= index < length ==>
+            checked::key_owner(#[trigger] keys[index]) is AgentManager,
+    ensures checked::scoped_catalog(Scope::EventGateway, keys.take(length)) == Seq::<RuntimeSwitchKey>::empty(),
+    decreases length,
+{
+    reveal_with_fuel(checked::scoped_catalog, 2);
+    if length > 0 {
+        gateway_catalog_prefix_without_gateway_keys(keys, length - 1);
+        let prefix = keys.take(length);
+        assert(prefix.drop_last() =~= keys.take(length - 1));
+        assert(prefix.last() == keys[length - 1]);
+    }
+}
+
+proof fn manager_catalog_prefix_keeps_every_key(keys: Seq<RuntimeSwitchKey>, length: int)
+    requires 0 <= length <= keys.len(),
+    ensures checked::scoped_catalog(Scope::AgentManager, keys.take(length)) == keys.take(length),
+    decreases length,
+{
+    reveal_with_fuel(checked::scoped_catalog, 2);
+    if length > 0 {
+        manager_catalog_prefix_keeps_every_key(keys, length - 1);
+        let prefix = keys.take(length);
+        assert(prefix.drop_last() =~= keys.take(length - 1));
+        assert(prefix.last() == keys[length - 1]);
+        assert(prefix.drop_last().push(prefix.last()) =~= prefix);
+    } else {
+        assert(keys.take(length) =~= Seq::<RuntimeSwitchKey>::empty());
+    }
+}
+
+pub fn check_registry_accepts_retired_key_only_for_retained_identity() {
+    use cma_runtime_policy::{
+        RuntimeSwitchKey::{self, GatewayContextDiagnostics, OutboundMessages, RetiredContextRetry},
+        proofs::{active_catalog, has_retired_key, installed_key_set, live_policy_keys, scoped_catalog},
+    };
+    let expected: &[RuntimeSwitchKey] = &[GatewayContextDiagnostics, OutboundMessages];
+    let with_retired: &[RuntimeSwitchKey] = &[GatewayContextDiagnostics, RetiredContextRetry, OutboundMessages];
+    let reversed: &[RuntimeSwitchKey] = &[OutboundMessages, GatewayContextDiagnostics];
+    proof {
+        let gateway_keys = seq![GatewayContextDiagnostics, OutboundMessages];
+        let retained_keys = seq![GatewayContextDiagnostics, RetiredContextRetry, OutboundMessages];
+        let reversed_keys = seq![OutboundMessages, GatewayContextDiagnostics];
+        assert(expected@ =~= gateway_keys);
+        assert(with_retired@ =~= retained_keys);
+        assert(reversed@ =~= reversed_keys);
+        let catalog = active_catalog();
+        assert(catalog.len() == 12);
+        assert forall |index: int| 0 <= index < 10 implies
+            checked::key_owner(#[trigger] catalog[index]) is AgentManager by {
+            assert(catalog[index] != GatewayContextDiagnostics && catalog[index] != OutboundMessages
+                && catalog[index] != RetiredContextRetry);
+        }
+        gateway_catalog_prefix_without_gateway_keys(catalog, 10);
+        manager_catalog_prefix_keeps_every_key(catalog, 12);
+        reveal_with_fuel(scoped_catalog, 2);
+        assert(catalog.take(11).drop_last() =~= catalog.take(10));
+        assert(catalog.take(11).last() == GatewayContextDiagnostics);
+        assert(scoped_catalog(Scope::EventGateway, catalog.take(11)) =~= seq![GatewayContextDiagnostics]);
+        assert(catalog.drop_last() =~= catalog.take(11));
+        assert(catalog.last() == OutboundMessages);
+        assert(catalog.take(12) =~= catalog);
+        assert(scoped_catalog(Scope::EventGateway, catalog) =~= gateway_keys);
+        reveal_with_fuel(has_retired_key, 5);
+        reveal_with_fuel(live_policy_keys, 5);
+        assert(gateway_keys.drop_last() =~= seq![GatewayContextDiagnostics]);
+        assert(retained_keys.drop_last() =~= seq![GatewayContextDiagnostics, RetiredContextRetry]);
+        assert(reversed_keys.drop_last() =~= seq![OutboundMessages]);
+        assert(!has_retired_key(gateway_keys) && has_retired_key(retained_keys) && !has_retired_key(reversed_keys));
+        assert(live_policy_keys(gateway_keys) =~= gateway_keys);
+        assert(live_policy_keys(retained_keys) =~= gateway_keys);
+        assert(live_policy_keys(reversed_keys) =~= reversed_keys);
+    }
+    let current = installed_key_set(false, expected, Scope::EventGateway);
+    let retained = installed_key_set(true, with_retired, Scope::EventGateway);
+    let refused = installed_key_set(false, with_retired, Scope::EventGateway);
+    let absent = installed_key_set(true, expected, Scope::EventGateway);
+    let wrong_order = installed_key_set(false, reversed, Scope::EventGateway);
+    let wrong_scope = installed_key_set(false, expected, Scope::AgentManager);
+    assert(!wrong_scope && current && retained && !refused && !absent && !wrong_order); // checks installed_key_set_rule as installed-key-set with check_registry_accepts_retired_key_only_for_retained_identity in registry_membership_and_retired_visibility
+}
+
+pub fn check_catalog_scope_keeps_only_the_gateway_keys() {
+    let gateway = checked::catalog_for_scope(Scope::EventGateway);
+    let manager = checked::catalog_for_scope(Scope::AgentManager);
+    proof {
+        literal_catalog_endpoints();
+    }
+    assert(gateway@ =~= seq![RuntimeSwitchKey::GatewayContextDiagnostics, RuntimeSwitchKey::OutboundMessages] && manager@.len() == 12 && manager@[0] == RuntimeSwitchKey::ActivityReadSampling); // checks catalog_for_scope_rule as authority-catalog with check_catalog_scope_keeps_only_the_gateway_keys in registry_membership_and_retired_visibility
+}
+
+pub fn check_catalog_defaults_keep_the_original_flags() {
+    let gateway = checked::catalog_defaults(Scope::EventGateway);
+    let manager = checked::catalog_defaults(Scope::AgentManager);
+    proof {
+        literal_catalog_endpoints();
+    }
+    assert(gateway@ =~= seq![(RuntimeSwitchKey::GatewayContextDiagnostics, false), (RuntimeSwitchKey::OutboundMessages, true)] && manager@[8] == (RuntimeSwitchKey::SandboxDetailTimings, true) && manager@[0] == (RuntimeSwitchKey::ActivityReadSampling, false)); // checks catalog_defaults_rule as authority-defaults with check_catalog_defaults_keep_the_original_flags in registry_membership_and_retired_visibility
+}
+
+proof fn literal_catalog_endpoints()
+    ensures
+        checked::scoped_catalog(Scope::EventGateway, checked::active_catalog()) =~=
+            seq![RuntimeSwitchKey::GatewayContextDiagnostics, RuntimeSwitchKey::OutboundMessages],
+        checked::scoped_catalog(Scope::AgentManager, checked::active_catalog()) == checked::active_catalog(),
+{
+    let catalog = checked::active_catalog();
+    assert(catalog.len() == 12);
+    assert forall |index: int| 0 <= index < 10 implies
+        checked::key_owner(#[trigger] catalog[index]) is AgentManager by {
+        assert(catalog[index] != RuntimeSwitchKey::GatewayContextDiagnostics
+            && catalog[index] != RuntimeSwitchKey::OutboundMessages
+            && catalog[index] != RuntimeSwitchKey::RetiredContextRetry);
+    }
+    gateway_catalog_prefix_without_gateway_keys(catalog, 10);
+    manager_catalog_prefix_keeps_every_key(catalog, 12);
+    reveal_with_fuel(checked::scoped_catalog, 2);
+    assert(catalog.take(11).drop_last() =~= catalog.take(10));
+    assert(catalog.take(11).last() == RuntimeSwitchKey::GatewayContextDiagnostics);
+    assert(checked::scoped_catalog(Scope::EventGateway, catalog.take(11)) =~= seq![RuntimeSwitchKey::GatewayContextDiagnostics]);
+    assert(catalog.drop_last() =~= catalog.take(11));
+    assert(catalog.last() == RuntimeSwitchKey::OutboundMessages);
+    assert(catalog.take(12) =~= catalog);
+}
+
+pub fn check_initial_platform_uses_the_requested_defaults() {
+    let frame = checked::initial_platform::<u64, u64>(Scope::EventGateway);
+    proof { literal_catalog_endpoints(); }
+    assert(frame.0 == Scope::EventGateway && frame.1@ =~= seq![(RuntimeSwitchKey::GatewayContextDiagnostics, false), (RuntimeSwitchKey::OutboundMessages, true)] && frame.2 matches checked::PolicyState::Platform(None)); // checks initial_platform_rule as initial-platform-frame with check_initial_platform_uses_the_requested_defaults in expiry_and_outbound_cutoff_use_the_exact_thirty_second_boundary
+}
+
+pub fn check_wire_key_ordinals_and_names() {
+    let first = checked::serialized_key(RuntimeSwitchKey::ActivityReadSampling);
+    let retained = checked::serialized_key(RuntimeSwitchKey::RetiredContextRetry);
+    assert(first.0 == 0 && first.1@ == "CHRONO_ACTIVITY_OPERATIONAL_READ_SAMPLING_ENABLED"@ && retained.0 == 12 && retained.1@ == "CMAEG_CONTEXT_RETRY_ENABLED"@); // checks wire_key_rule as runtime-key-wire with check_wire_key_ordinals_and_names in registry_wire_names_match_the_catalog
+}
+
+pub fn check_slot_for_active_and_retained_keys() {
+    let outbound = checked::key_slot(RuntimeSwitchKey::OutboundMessages);
+    let retained = checked::key_slot(RuntimeSwitchKey::RetiredContextRetry);
+    assert(outbound == 11 && retained == 12); // checks key_slot_rule as runtime-key-slot with check_slot_for_active_and_retained_keys in registry_membership_and_retired_visibility
+}
+
+pub fn check_decoded_wire_position_retains_the_original_key() {
+    let first = checked::key_from_wire_position(0);
+    let retained = checked::key_from_wire_position(12);
+    let unknown = checked::key_from_wire_position(13);
+    assert(first == Some(RuntimeSwitchKey::ActivityReadSampling) && retained == Some(RuntimeSwitchKey::RetiredContextRetry) && unknown.is_none()); // checks decoded_wire_key as runtime-key-decode with check_decoded_wire_position_retains_the_original_key in registry_wire_names_match_the_catalog
+}
+
+pub fn check_failure_wire_preserves_index_and_spelling() {
+    let hold = checked::failure_wire(FailurePolicy::HoldLastValid);
+    let deny = checked::failure_wire(FailurePolicy::DenyNewWhenStale);
+    assert(hold.0 == 0 && hold.1@ == "hold_last_valid"@ && deny.0 == 1 && deny.1@ == "deny_new_when_stale"@); // checks failure_wire_rule as failure-wire-index with check_failure_wire_preserves_index_and_spelling in registry_wire_names_match_the_catalog
+}
+
+pub fn check_installation_view_records_typed_slots_and_header() {
+    let entries: &[(RuntimeSwitchKey, bool)] = &[
+        (RuntimeSwitchKey::OutboundMessages, true),
+        (RuntimeSwitchKey::RetiredContextRetry, true),
+        (RuntimeSwitchKey::OutboundMessages, false),
+    ];
+    let header = checked::InstallationHeader {
+        epoch: 19, revision: 23, document_schema_version: 1, registry_version: 1,
+        defaults_hash: "defaults", scope: Scope::EventGateway, digest: "snapshot",
+    };
+    let view = checked::installation_view(header, entries);
+    proof { reveal_with_fuel(checked::installed_slot, 5); }
+    assert(view.epoch == 19 && view.revision == 23 && view.scope == Scope::EventGateway && view.digest@ == "snapshot"@ && view.defaults_hash@ == "defaults"@ && view.values@[0].is_none() && view.values@[11] == Some(false) && view.values@[12] == Some(true)); // checks installation_view_rule as exact-installation-view with check_installation_view_records_typed_slots_and_header in installation_refusals_keep_their_order_and_leave_the_authority_intact
+}
+
+pub fn check_current_version_carries_the_observed_identity() {
+    let revision = Revision::new(28).unwrap();
+    let version = checked::current_version(31u64, revision, "exact defaults".to_owned());
+    assert(version.epoch == 31 && checked::revision_number_value(version.revision) == 28 && version.document_schema_version == 1 && version.registry_version == 1 && version.defaults_hash@ == "exact defaults"@); // checks current_version_rule as current-version-frame with check_current_version_carries_the_observed_identity in snapshot_digests_preserve_registry_scope_and_retained_values
+}
+
 }

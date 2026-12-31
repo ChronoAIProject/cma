@@ -1,0 +1,9 @@
+--- a/src/file_read_diagnostics_spec.rs
++++ b/src/file_read_diagnostics_spec.rs
+@@ -46,4 +46,4 @@
+ pub open spec fn file_read_outcome_rule<T, E>(result: &Result<T, E>, outcome: Outcome) -> bool {
+-    &&& (outcome is Completed <==> result.is_ok())
+-    &&& (outcome is Error <==> result.is_err())
++    &&& (outcome is Completed <==> result.is_err())
++    &&& (outcome is Error <==> result.is_ok())
+ }

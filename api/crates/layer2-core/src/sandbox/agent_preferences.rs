@@ -1,7 +1,11 @@
 //! Mutable owner presentation and instruction preferences. Creation remains immutable.
+use cma_sandbox_domain::agent_preference_record::valid_title;
 use serde::{Deserialize, Serialize};
 
-use super::{Agent, AgentLogKind, AgentOperationError, AgentOperationService, SandboxModelError};
+use super::{
+    Agent, AgentLogKind, AgentOperationError, AgentOperationService, AgentOrigin, AgentTitle,
+    SandboxModelError,
+};
 use crate::{now_rfc3339, AgentId, Caller};
 
 /// Product-owned managed guidance can be kept separate from the editable owner
@@ -35,7 +39,53 @@ pub struct AgentPreferences {
     pub revision: u64,
 }
 
+impl AgentTitle {
+    /// Only an otherwise valid owner name can fail specifically on cleanup.
+    /// Other input errors retain their route-specific validation.
+    pub fn creation_name_error(name: &str) -> Option<&'static str> {
+        if !valid_title(name) {
+            return None;
+        }
+        AgentPreferences::for_creation(Some(name), &AgentOrigin::Manual, 0)
+            .is_none()
+            .then_some("The Agent name is empty after removing decorative symbols and formatting. Include some text.")
+    }
+}
+
 impl AgentPreferences {
+    pub(super) fn for_creation(
+        name: Option<&str>,
+        origin: &AgentOrigin,
+        revision: u64,
+    ) -> Option<(Option<String>, Self)> {
+        use cma_sandbox_domain::agent_creation_title::creation_title;
+
+        let Some(name) = name else {
+            return Some((None, Self::default()));
+        };
+        let cleaned = AgentTitle::sanitize(name);
+        let (title, exact) = creation_title(
+            name,
+            cleaned.as_ref().map(AgentTitle::as_str),
+            valid_title(name),
+            matches!(origin, AgentOrigin::Manual | AgentOrigin::Lifecycle { .. }),
+            revision,
+        )?;
+        Some((
+            Some(title.to_owned()),
+            Self {
+                title: exact.map(str::to_owned),
+                revision,
+            },
+        ))
+    }
+
+    pub(super) fn valid_at_admission(&self, origin: &AgentOrigin, stored: Option<&str>) -> bool {
+        self.is_empty()
+            || Self::for_creation(self.title.as_deref(), origin, self.revision)
+                .is_some_and(|(title, expected)| title.as_deref() == stored && expected == *self)
+    }
+
     pub fn is_empty(&self) -> bool {
         self == &Self::default()
     }
@@ -49,13 +99,6 @@ impl AgentPreferences {
         }
         Ok(())
     }
-}
-
-fn valid_title(title: &str) -> bool {
-    !title.is_empty()
-        && title.trim() == title
-        && title.chars().count() <= 64
-        && !title.chars().any(char::is_control)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,18 +124,17 @@ impl AgentPreferencesUpdate {
         }
     }
     pub fn validate(&self) -> Result<(), AgentOperationError> {
-        let valid = match self {
-            Self::Title { title, .. } => valid_title(title),
-            Self::SystemPrompt { system_prompt, .. } => {
-                system_prompt.len() <= 32 * 1024 && !system_prompt.contains('\0')
-            }
+        let (valid, refusal) = match self {
+            Self::Title { title, .. } => (valid_title(title), crate::INVALID_AGENT_NAME),
+            Self::SystemPrompt { system_prompt, .. } => (
+                system_prompt.len() <= 32 * 1024 && !system_prompt.contains('\0'),
+                "invalid Agent preference",
+            ),
         };
         if valid {
             Ok(())
         } else {
-            Err(AgentOperationError::InvalidRequest(
-                "invalid Agent preference".into(),
-            ))
+            Err(AgentOperationError::InvalidRequest(refusal.into()))
         }
     }
 }

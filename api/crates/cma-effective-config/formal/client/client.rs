@@ -312,6 +312,29 @@ pub fn check_publication_row(descriptor: &Descriptor) {
     assert(row.redacted && redaction); // checks publication_row as publication-row with check_publication_row in observation::projection_refusals_distinguish_missing_value_and_protected_input
 }
 
+pub fn check_public_wire_value(value: &canonical::PublicValue) {
+    use cma_effective_config::checked_projection::{public_value_wire, PublicValueWire};
+    let wire = public_value_wire(value);
+    let ghost exact = match (value, &wire) {
+        (canonical::PublicValue::Null, PublicValueWire::Unit) => true,
+        (canonical::PublicValue::Boolean(original), PublicValueWire::Boolean(actual)) => original == actual,
+        (canonical::PublicValue::Text(original), PublicValueWire::Text(actual)) => original@ == actual@,
+        (canonical::PublicValue::List(original), PublicValueWire::List(actual)) => original@ =~= actual@,
+        _ => false,
+    };
+    assert(exact); // checks public_value_wire_rule as public-wire-value with check_public_wire_value in observation::canonical_domains_keep_literal_inputs_and_distinct_hashes
+}
+
+pub fn check_row_value_wire(value: &canonical::RowValue) {
+    let actual = canonical::row_value_wire(value);
+    let ghost exact = match (value, &actual) {
+        (canonical::RowValue::Redacted(original), canonical::RowValueWire::Redacted(text)) => original@ == text@,
+        (canonical::RowValue::Original(original), canonical::RowValueWire::Original(actual)) => original == *actual,
+        _ => false,
+    };
+    assert(exact); // checks row_value_wire_rule as row-wire-value with check_row_value_wire in observation::projection_refusals_distinguish_missing_value_and_protected_input
+}
+
 pub fn check_unresolved_names(row: canonical::Row)
     requires !row.protected && row.redacted,
 {
@@ -335,6 +358,26 @@ pub fn check_canonical_tuple() {
     assert(input.0 is Inventory && input.1 is WebBuild && input.2 == 17); // checks canonical_tuple as canonical-tuple with check_canonical_tuple in observation::empty_registry_publishes_literal_canonical_digests_and_payload
 }
 
+pub fn check_snapshot_partition(first: canonical::Row, middle: canonical::Row, last: canonical::Row)
+    requires !first.effect, middle.effect, !last.effect,
+{
+    let rows = [first, middle, last];
+    let (effects, settings) = cma_effective_config::checked_snapshot::partition_rows(&rows);
+    proof {
+        use cma_effective_config::checked_snapshot::rows_with_effect;
+        reveal_with_fuel(rows_with_effect, 4);
+        assert(rows@ =~= seq![first, middle, last]);
+        let ghost prefix = rows@.drop_last();
+        let ghost initial = prefix.drop_last();
+        assert(prefix =~= seq![first, middle]);
+        assert(initial =~= seq![first]);
+        assert(initial.drop_last() =~= Seq::empty());
+        assert(rows_with_effect(rows@, true) =~= seq![middle]);
+        assert(rows_with_effect(rows@, false) =~= seq![first, last]);
+    }
+    assert(effects@.len() == 1 && *effects@[0] == middle && settings@.len() == 2 && *settings@[0] == first && *settings@[1] == last); // checks row_partition_rule as snapshot-partition with check_snapshot_partition in observation::inventory_fingerprint_interleaves_effects_with_settings_before_partition
+}
+
 pub fn check_effective_entries(row: canonical::Row)
     requires row.state@ == "effective"@ && !row.redacted && !row.container,
 {
@@ -345,6 +388,48 @@ pub fn check_effective_entries(row: canonical::Row)
         assert(rows@ =~= seq![row]);
     }
     assert(entries@.len() == 1 && entries@[0].0 == row.name && entries@[0].1 == row.kind && *entries@[0].2 == row.value); // checks effective_entries as effective-entries with check_effective_entries in observation::inventory_fingerprint_interleaves_effects_with_settings_before_partition
+}
+
+pub fn check_descriptor_name_order() {
+    use std::cmp::Ordering;
+    let shorter: &[u8] = &[b'a', b'b'];
+    let longer: &[u8] = &[b'a', b'b', b'c'];
+    let later: &[u8] = &[b'a', b'c'];
+    let prefix = canonical::compare_names(shorter, longer);
+    let greater = canonical::compare_names(later, shorter);
+    let equal = canonical::compare_names(shorter, shorter);
+    proof {
+        assert(shorter@ =~= seq![b'a', b'b']);
+        assert(longer@ =~= seq![b'a', b'b', b'c']);
+        assert(later@ =~= seq![b'a', b'c']);
+        assert(canonical::same_prefix(shorter@, longer@, 2));
+        assert(canonical::same_prefix(shorter@, later@, 1));
+        assert(shorter@[1] < later@[1]);
+        assert(canonical::name_less(shorter@, longer@));
+        assert(canonical::name_less(shorter@, later@));
+    }
+    assert(prefix == Ordering::Less && greater == Ordering::Greater && equal == Ordering::Equal); // checks name_order as registry-name-order with check_descriptor_name_order in observation::registry_self_edges_fail_and_dependency_order_stays_literal
+}
+
+pub fn check_original_registry_order(earlier: &Descriptor, later: &Descriptor)
+    requires
+        canonical::descriptor_bytes(earlier) =~= seq![b'a'],
+        canonical::descriptor_bytes(later) =~= seq![b'b'],
+{
+    let originals: &[&Descriptor] = &[later, earlier];
+    let duplicate = canonical::checked_registry_order(originals, &[1, 1]);
+    let ordered = canonical::checked_registry_order(originals, &[1, 0]);
+    proof {
+        let a = canonical::descriptor_bytes(earlier);
+        let b = canonical::descriptor_bytes(later);
+        assert(a[0] < b[0]);
+        assert(canonical::name_less(a, b));
+        assert(!canonical::name_less(b, a));
+        assert(originals@ =~= seq![later, earlier]);
+        assert(!canonical::ordered_prefix(originals@, seq![1usize, 1usize], 2));
+        assert(canonical::ordered_prefix(originals@, seq![1usize, 0usize], 2));
+    }
+    assert(duplicate.is_none() && (ordered matches Some(rows) && rows@ =~= seq![earlier, later])); // checks registry_order as registry-permutation with check_original_registry_order in observation::registry_self_edges_fail_and_dependency_order_stays_literal
 }
 
 pub fn check_registry_entry(row: &Descriptor) {

@@ -588,3 +588,6 @@ mod cleanup_admission;
 
 #[path = "boundary/legacy_receipts.rs"]
 mod legacy_receipts;
+
+#[path = "boundary/capacity_recovery_format2.rs"]
+mod capacity_recovery_format2;

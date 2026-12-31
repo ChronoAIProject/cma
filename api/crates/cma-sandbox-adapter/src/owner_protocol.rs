@@ -1,7 +1,7 @@
 //! Internal Agent Manager ownership negotiation, independent of public APIs.
 use std::{future::Future, sync::Arc, time::SystemTime};
 
-#[path = "hosted/provider_ownership_failure.rs"]
+#[path = "hosted/provider_ownership_exchange_failure.rs"]
 mod failure;
 pub(crate) use failure::{OwnershipExchangeFailure, WithProviderError};
 #[cfg(feature = "qualification-hooks")]
@@ -10,9 +10,11 @@ pub use cma_sandbox_contract::owner_protocol::{
     FirstOwnershipFailure, OwnershipEvidence, OwnershipFailure, OwnershipFailureReason,
     OwnershipPhase, OwnershipReceiver, ReceiverRevocationSource, TransportAuthority,
 };
-#[path = "receiver_settlement.rs"]
+#[path = "receiver_settlement_transport.rs"]
 pub(crate) mod settlement;
-pub use settlement::{ReceiverSettlementFailure, ReceiverSettlementWatch};
+pub use cma_sandbox_contract::receiver_settlement::{
+    ReceiverSettlementFailure, ReceiverSettlementWatch,
+};
 
 #[async_trait::async_trait]
 pub trait ReceiverRevocation: Send + Sync {

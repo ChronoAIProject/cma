@@ -1,0 +1,7 @@
+--- a/src/file_read_diagnostics.rs
++++ b/src/file_read_diagnostics.rs
+@@ -122,3 +122,3 @@
+     if result.is_ok() {
+-        Outcome::Completed
++        Outcome::Error
+     } else {

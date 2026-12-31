@@ -1,0 +1,7 @@
+--- a/src/session_rules_spec.rs
++++ b/src/session_rules_spec.rs
+@@ -96,3 +96,3 @@
+ pub open spec fn session_instance_rule(selected: u64, observed: u64, result: bool) -> bool {
+-    result <==> selected == observed
++    result ==> selected == observed
+ }

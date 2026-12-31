@@ -72,6 +72,10 @@ impl AdmissionFixture {
     }
 
     async fn assert_writes(&self, admitted: u64) {
+        self.assert_allocations(admitted, 0).await;
+    }
+
+    async fn assert_allocations(&self, admitted: u64, agent_profiles: u64) {
         assert_eq!(
             self.db
                 .collection::<Document>("agent_lifecycle_operations")
@@ -80,14 +84,18 @@ impl AdmissionFixture {
                 .unwrap(),
             admitted
         );
-        for collection in ["agent_profiles", "workspace_profiles", "sandbox_profiles"] {
+        for (collection, count) in [
+            ("agent_profiles", agent_profiles),
+            ("workspace_profiles", 0),
+            ("sandbox_profiles", 0),
+        ] {
             assert_eq!(
                 self.db
                     .collection::<Document>(collection)
                     .count_documents(doc! {})
                     .await
                     .unwrap(),
-                0
+                count
             );
         }
         assert_eq!(
@@ -285,7 +293,7 @@ async fn contextual_private_profiles_replay_a_lost_agent_mark_with_the_full_titl
             ("é".repeat(40), "é".repeat(40), "é".repeat(35)),
         ] {
             let f = AdmissionFixture::new().await;
-            f.replay_contextual_name(context, &title, &profile, &workspace_stem)
+            f.replay_contextual_name(context, &title, &profile, &workspace_stem, &title)
                 .await;
             f.db.drop().await.unwrap();
         }
@@ -324,19 +332,8 @@ impl AdmissionFixture {
         }
     }
 
-    async fn replay_contextual_name(
-        &self,
-        context: &str,
-        title: &str,
-        expected: &str,
-        workspace_stem: &str,
-    ) {
-        use layer2_core::profiles::{AgentProfileStore, WorkspaceProfileStore};
-        use layer2_core::sandbox::AgentStatus;
-        use mongodb::bson::DateTime;
-
-        // Store an already admitted request so an older worker must handle
-        // the complete title even before its own admission limit is widened.
+    async fn admit_contextual_name(&self, context: &str, title: &str) -> String {
+        // Recreate a retained operation without running the new admission checks.
         let subject = &self.owner.caller.subject;
         let mut request = self.request(Some(context), None, false);
         request.name = title.into();
@@ -359,14 +356,73 @@ impl AdmissionFixture {
         else {
             panic!("expected a new operation");
         };
+        id
+    }
+
+    async fn replay_contextual_name(
+        &self,
+        context: &str,
+        title: &str,
+        expected: &str,
+        workspace_stem: &str,
+        stored_title: &str,
+    ) {
+        use layer2_core::profiles::{AgentProfileStore, WorkspaceProfileStore};
+        use layer2_core::sandbox::AgentStatus;
+        use mongodb::bson::DateTime;
+
+        let subject = &self.owner.caller.subject;
         let (first, _slots) = self.service(None).await;
+        let id = if title != stored_title {
+            // Exercise a decorated name already admitted by the previous version.
+            self.admit_contextual_name(context, title).await
+        } else {
+            let mut request = self.request(Some(context), None, false);
+            request.name = title.into();
+            first
+                .create(
+                    &self.owner.caller,
+                    Some(&self.owner),
+                    None,
+                    request,
+                    "context-name",
+                )
+                .await
+                .unwrap()
+                .id
+        };
         let agent_id = tokio::select! {
             result = first.run_worker(&id) => panic!("worker exited before readiness: {result:?}"),
             result = tokio::time::timeout(Duration::from_secs(10), self.wait_for_contextual_agent(&id)) => result.unwrap(),
         };
         drop(first);
         let mut agent = self.store.get_agent(&agent_id).await.unwrap().unwrap();
-        assert_eq!(agent.title.as_deref(), Some(title));
+        let expected_override = (title != stored_title).then_some(title);
+        assert_eq!(agent.title.as_deref(), Some(stored_title));
+        assert_eq!(
+            agent.conversation.preferences.title.as_deref(),
+            expected_override
+        );
+        assert_eq!(agent.conversation.preferences.revision, 0);
+        if let Some(exact) = expected_override {
+            let mongo = crate::store::MongoSandboxStore::open(self.db.client(), self.db.name())
+                .await
+                .unwrap();
+            // Insert the revision-one aggregate before the Ready transition
+            // below advances the in-memory copy to revision two.
+            let mut initial = agent.clone();
+            persist_ready_agent(&mongo, &mut initial).await;
+            let reopened = crate::store::MongoSandboxStore::open(self.db.client(), self.db.name())
+                .await
+                .unwrap();
+            let row = reopened.get_agent(&agent.id).await.unwrap().unwrap();
+            assert_eq!(row.title.as_deref(), Some(stored_title));
+            assert_eq!(row.conversation.preferences.title.as_deref(), Some(exact));
+            assert_eq!(row.conversation.preferences.revision, 0);
+            let projected = reopened.agent_title(&agent.id).await.unwrap().unwrap();
+            assert_eq!(projected.title.as_str(), stored_title);
+            assert_eq!(projected.source, AgentTitleSource::User);
+        }
         let profile = self
             .profiles
             .agent_profile(&agent.profile.id)
@@ -448,7 +504,11 @@ impl AdmissionFixture {
         assert_eq!(agents.len(), 1);
         assert_eq!(agents[0].id, agent_id);
         assert_eq!(agents[0].workspace_id, workspace.id);
-        assert_eq!(agents[0].title.as_deref(), Some(title));
+        assert_eq!(agents[0].title.as_deref(), Some(stored_title));
+        assert_eq!(
+            agents[0].conversation.preferences,
+            agent.conversation.preferences
+        );
         assert_eq!(agents[0].profile, agent.profile);
         assert_eq!(
             profiles
@@ -459,4 +519,146 @@ impl AdmissionFixture {
             profile
         );
     }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable local replica set"]
+async fn decorated_workspace_names_recover_after_admission_and_a_lost_agent_mark() {
+    for (name, clean) in [
+        ("【测试】", "测试"),
+        ("(draft)", "draft"),
+        ("\"a\"", "a"),
+        ("★ a", "a"),
+        ("# a", "a"),
+    ] {
+        let f = AdmissionFixture::new().await;
+        f.replay_contextual_name("workspace_id", name, name, name, clean)
+            .await;
+        f.db.drop().await.unwrap();
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable local replica set"]
+async fn empty_title_is_rejected_before_admission_and_an_old_retry_ends_with_its_sandbox() {
+    use crate::agent_lifecycle::{read_operation, test_post};
+    use axum::http::StatusCode;
+    use layer2_core::sandbox::AgentServiceError;
+    use mongodb::bson::DateTime;
+    use serde_json::Value;
+
+    let f = AdmissionFixture::new().await;
+    let (service, _slots) = f.service(None).await;
+    let app =
+        fixture::creation_routes(&f.db, f.store.clone(), f.profiles.clone(), service.clone()).await;
+    let key = "context-name";
+    let mut body = String::new();
+    for context in [None, Some("sandbox_id"), Some("workspace_id")] {
+        let mut request = f.request(context, None, false);
+        request.name = "★".into();
+        body = serde_json::to_string(&request).unwrap();
+        let (status, bytes) = test_post(app.clone(), key, &body).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        let problem: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(problem["code"], "invalid_request");
+        assert!(problem["detail"]
+            .as_str()
+            .unwrap()
+            .contains("decorative symbols"));
+        f.assert_writes(0).await;
+    }
+
+    // Reproduce pre-upgrade custody using the old writer's error, real retry
+    // updates and real claims. Advance only the due time between attempts.
+    let id = f.admit_contextual_name("workspace_id", "★").await;
+    let rows = f.db.collection::<Document>("agent_lifecycle_operations");
+    for attempt in 1..=7 {
+        let claimed = f.operations.claim(&id).await.unwrap().unwrap();
+        let lease = claimed.lease().unwrap();
+        assert_eq!(claimed.attempts, attempt);
+        f.operations
+            .mark_sandbox(&lease, f.sandbox.id.as_str())
+            .await
+            .unwrap();
+        // The old Worker committed the private profile before the Agent insert.
+        service
+            .lifecycle_profiles(&f.owner.caller.subject, &lease)
+            .create_agent_for_owner(
+                &f.owner.caller.subject,
+                &inline_profile_key(key, "agent"),
+                claimed.input.request.name.clone(),
+                "Inline Agent Manager configuration".into(),
+                validation::agent_content_for(&Default::default(), claimed.input.behavior).unwrap(),
+            )
+            .await
+            .unwrap();
+        let old = AgentServiceError::Corrupt("agent title is not canonical".into());
+        assert!(matches!(
+            validation::agent_error(old),
+            AgentLifecycleProvisioningError::Unavailable
+        ));
+        f.operations.retry(&lease, claimed.attempts).await.unwrap();
+        if attempt == 1 {
+            // A worker that no longer holds this lease cannot publish a refusal.
+            assert!(f.operations.fail(&lease, "obsolete claim").await.is_err());
+        }
+        let queued = f
+            .operations
+            .read_for_owner(&f.owner.caller.subject, &id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(queued.status, "queued");
+        assert_eq!(queued.sandbox_id.as_deref(), Some(f.sandbox.id.as_str()));
+        assert!(queued.agent_id.is_none());
+        assert_eq!(
+            queued.retry_at.unwrap().timestamp_millis() - queued.updated_at.timestamp_millis(),
+            [5000, 10000, 20000, 40000, 60000, 60000, 60000][(attempt - 1) as usize]
+        );
+        assert!(queued.terminal_receipt().unwrap().is_none());
+        let due = rows
+            .update_one(
+                doc! {"_id": &id, "status": "queued"},
+                doc! {"$set": {"retry_at": DateTime::from_millis(0)}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(due.matched_count, 1);
+    }
+    f.assert_allocations(1, 1).await;
+    let (status, pending) = test_post(app.clone(), key, &body).await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(serde_json::from_slice::<Value>(&pending).unwrap()["id"], id);
+
+    service.run_worker(&id).await.unwrap();
+    let failed = f
+        .operations
+        .read_for_owner(&f.owner.caller.subject, &id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(failed.attempts, 8);
+    assert_eq!(failed.status, "failed");
+    assert!(failed.retry_at.is_none());
+    assert!(failed.agent_id.is_none());
+    assert_eq!(failed.sandbox_id.as_deref(), Some(f.sandbox.id.as_str()));
+    let reason = failed.error.as_deref().unwrap();
+    assert!(reason.contains("decorative symbols"));
+    assert!(reason.contains(f.sandbox.id.as_str()));
+    assert_eq!(read_operation(&app, &id).await["error"], reason);
+    let (status, receipt) = failed.terminal_receipt().unwrap().unwrap();
+    assert_eq!(status, StatusCode::CONFLICT.as_u16());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&receipt).unwrap()["error"],
+        reason
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            test_post(app.clone(), key, &body).await,
+            (StatusCode::CONFLICT, receipt.clone())
+        );
+        assert!(f.operations.claim(&id).await.unwrap().is_none());
+    }
+    f.assert_allocations(1, 1).await;
+    f.db.drop().await.unwrap();
 }

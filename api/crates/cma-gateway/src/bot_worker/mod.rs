@@ -6,7 +6,7 @@ use crate::rules::provider_readback::channel_credentials_match;
 use layer2_core::{
     bots::{
         Bot, BotChannelObservation, BotCredentialSet, BotError, BotExternal, BotKeyRole,
-        BotOperation, BotResources, BotSecrets, BotService, BotState,
+        BotOperation, BotRemovalOutcome, BotResources, BotSecrets, BotService, BotState,
     },
     seconds_from_rfc3339,
 };
@@ -85,12 +85,20 @@ impl BotWorker {
             return Ok(());
         };
         let operation = bot.work.as_ref().ok_or(BotError::Conflict)?.operation;
-        let result = match operation {
-            BotOperation::Create => self.create(&mut bot).await,
-            BotOperation::Cleanup | BotOperation::Delete => self.cleanup(&mut bot).await,
-            BotOperation::Disable | BotOperation::Enable => self.policy(&mut bot, operation).await,
-            BotOperation::Rotate => self.rotate(&mut bot).await,
-        };
+        let result = async {
+            if let Some(target) = bot.work.as_ref().and_then(|work| work.pending_removal.clone()) {
+                self.effect(&mut bot, "confirm_removal").await?;
+                let outcome = self.provider.retry_removal(&bot, &target).await?;
+                self.finish_removal(&mut bot, outcome).await?;
+            }
+            match operation {
+                BotOperation::Create => self.create(&mut bot).await,
+                BotOperation::Cleanup | BotOperation::Delete => self.cleanup(&mut bot).await,
+                BotOperation::Disable | BotOperation::Enable => self.policy(&mut bot, operation).await,
+                BotOperation::Rotate => self.rotate(&mut bot).await,
+            }
+        }
+        .await;
         if let Err(error) = result {
             // A rejected revision fence belongs to another worker. Never issue
             // compensating effects from this stale copy of the aggregate.
@@ -182,6 +190,25 @@ impl BotWorker {
 }
 
 impl BotWorker {
+    pub(super) async fn finish_removal(
+        &self,
+        bot: &mut Bot,
+        outcome: BotRemovalOutcome,
+    ) -> Result<(), BotError> {
+        let target = match outcome {
+            BotRemovalOutcome::Complete => None,
+            BotRemovalOutcome::Pending(target) => Some(target),
+        };
+        let pending = target.is_some();
+        self.service
+            .record_removal(bot, &self.holder, target)
+            .await?;
+        if pending {
+            return Err(BotError::Unavailable);
+        }
+        Ok(())
+    }
+
     // formal: no decision — Forward the Bot, holder and step to the durable effect reservation.
     pub(super) async fn effect(&self, bot: &mut Bot, step: &str) -> Result<(), BotError> {
         self.service.reserve_effect(bot, &self.holder, step).await

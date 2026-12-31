@@ -2,6 +2,7 @@ mod aborted_cleanup;
 mod hosted_capacity_proof;
 mod hosted_ownership_acknowledgement;
 mod hosted_provider_identity;
+mod released_runtime_client;
 
 #[path = "receiver_renewal_client.rs"]
 mod receiver_renewal;

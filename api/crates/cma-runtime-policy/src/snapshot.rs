@@ -7,12 +7,10 @@ use uuid::Uuid;
 use vstd::prelude::*;
 
 use crate::{
+    authority,
     digest::{write_projection, ByteSink},
     rules, ContractError, RegistryV1, RuntimeSwitchKey, Scope, SwitchValues,
 };
-
-const RETIRED_CONTEXT_DEFAULTS: &str =
-    "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0";
 
 // Rule — Borrow exactly the stored digest contents.
 #[cfg_attr(verus_keep_ghost, verus_spec(view => ensures digest_view_rule(digest, view)))]
@@ -96,32 +94,51 @@ pub struct SnapshotVersion {
     pub defaults_hash: String,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CurrentVersion<E> {
+    pub epoch: E,
+    pub revision: Revision,
+    pub document_schema_version: u16,
+    pub registry_version: u16,
+    pub defaults_hash: String,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(version => ensures current_version_rule(epoch, revision, defaults_hash, &version)))]
+pub fn current_version<E>(
+    epoch: E,
+    revision: Revision,
+    defaults_hash: String,
+) -> CurrentVersion<E> {
+    CurrentVersion {
+        epoch,
+        revision,
+        document_schema_version: 1,
+        registry_version: crate::registry::CURRENT_REGISTRY_VERSION,
+        defaults_hash,
+    }
+}
+
 impl SnapshotVersion {
-    // formal: blocked — Carry the supplied epoch and revision with the fixed V1 fields and cached defaults digest. | OnceLock and sha2 | RegistryV1::defaults_hash uses OnceLock initialization and the SHA-256 library after the checked registry stream. | snapshot_digests_preserve_registry_scope_and_retained_values
+    // formal: core — Use the checked current version with the supplied epoch, revision and cached defaults hash. | snapshot::current_version
     pub fn v1(epoch: Uuid, revision: Revision) -> Self {
+        let version = current_version(epoch, revision, RegistryV1::defaults_hash().to_owned());
         Self {
-            epoch,
-            revision,
-            document_schema_version: 1,
-            registry_version: RegistryV1::VERSION,
-            defaults_hash: RegistryV1::defaults_hash().to_owned(),
+            epoch: version.epoch,
+            revision: version.revision,
+            document_schema_version: version.document_schema_version,
+            registry_version: version.registry_version,
+            defaults_hash: version.defaults_hash,
         }
     }
 
-    // formal: core — Require a non-nil epoch and supported document, registry and defaults. | rules::compatible_version
+    // formal: core — Check the exact version fields before reading the cached digest and qualifying the offered digest. | authority::live_version
     pub fn validate(&self) -> Result<(), ContractError> {
-        let nil = self.epoch.is_nil();
-        let schema = self.document_schema_version;
-        let registry = self.registry_version;
         // Refuse an unsupported header before initializing the cached registry digest.
-        if !rules::compatible_version(nil, schema, registry, true, false)
-            || !rules::compatible_version(
-                nil,
-                schema,
-                registry,
-                self.defaults_hash == RegistryV1::defaults_hash(),
-                self.defaults_hash == RETIRED_CONTEXT_DEFAULTS,
-            )
+        if !authority::live_version(
+            self.epoch.as_u128(),
+            self.document_schema_version,
+            self.registry_version,
+        ) || !authority::version_defaults(&self.defaults_hash, RegistryV1::defaults_hash())
         {
             return Err(ContractError::Incompatible);
         }
@@ -129,8 +146,10 @@ impl SnapshotVersion {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Freshness {
     Environment,
     Fresh,
@@ -147,22 +166,19 @@ pub struct ValidatedSnapshot {
 }
 
 impl ValidatedSnapshot {
-    // formal: blocked — Carry the exact version, scope, digest and catalog entries. | BTreeMap::iter and uuid::Uuid::as_u128 | The opaque map and UUID supply the keyed entries and epoch. | installation_refusals_keep_their_order_and_leave_the_authority_intact
+    // formal: core — Use the verified header and exact keyed slots of the observed snapshot. | authority::installation_view
     pub(crate) fn installation_view(&self) -> rules::InstallationSnapshot<'_> {
-        let mut values = [None; rules::INSTALLATION_SWITCH_COUNT];
-        for (key, value) in self.values.iter() {
-            values[key as usize] = Some(value);
-        }
-        rules::InstallationSnapshot {
+        let entries: Vec<_> = self.values.iter().collect();
+        let header = authority::InstallationHeader {
             epoch: self.version.epoch.as_u128(),
             revision: self.version.revision.get(),
             document_schema_version: self.version.document_schema_version,
             registry_version: self.version.registry_version,
             defaults_hash: &self.version.defaults_hash,
             scope: self.scope,
-            values,
             digest: &self.digest,
-        }
+        };
+        authority::installation_view(header, &entries)
     }
 
     // formal: core — Validate the version before checking scoped membership and hashing the original values. | rules::valid_key_set
@@ -172,7 +188,7 @@ impl ValidatedSnapshot {
         values: SwitchValues,
     ) -> Result<Self, ContractError> {
         version.validate()?;
-        values.check_keys(scope, version.defaults_hash == RETIRED_CONTEXT_DEFAULTS)?;
+        values.check_keys(scope, authority::retired_defaults(&version.defaults_hash))?;
         let mut stream = ByteSink(Vec::new());
         let ordered: Vec<_> = values.iter().collect();
         write_projection(&mut stream, scope, &version.defaults_hash, &ordered);
@@ -196,7 +212,7 @@ impl ValidatedSnapshot {
             values.insert(key, value);
         }
         if let Some(value) = rules::retry_override(
-            version.defaults_hash == RETIRED_CONTEXT_DEFAULTS,
+            authority::retired_defaults(&version.defaults_hash),
             values.get(retry),
         ) {
             values.insert(retry, value);

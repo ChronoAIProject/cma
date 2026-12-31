@@ -1,0 +1,7 @@
+--- a/src/ingress_budget/custody.rs
++++ b/src/ingress_budget/custody.rs
+@@ -73,3 +73,3 @@
+ pub fn release_slot<T>(slot: &mut Option<T>) -> Option<T> {
+-    slot.take()
++    None
+ }

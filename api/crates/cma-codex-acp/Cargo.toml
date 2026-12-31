@@ -94,6 +94,72 @@ text = "Admit a stop for the bound native turn and preserve its first receipt."
 items = ["plan_stop", "StopPlan", "StopPlan::Hold", "StopPlan::Pending", "StopPlan::Dispatch", "StopPlan::Dispatch::0",
     "matching_fence", "FenceTarget", "FenceTarget::turn", "FenceTarget::incarnation", "FenceTarget::sequence"]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound open work and qualify the exact session and workspace before publishing open-completion evidence."
+items = [
+    "reserve_open_slot", "release_open_slot", "generation_target", "carry_open_record",
+    "native_work_blocks_open", "needs_loaded_inventory", "loaded_inventory_empty",
+    "record_native_result", "NativeOpenResult", "NativeOpenResult::session", "NativeOpenResult::complete",
+    "can_install_open_session", "plan_close_open", "CloseOpenPlan",
+    "CloseOpenPlan::remember_closed_id", "CloseOpenPlan::invalidate",
+    "publish_open_workspace", "CompletedOpen", "CompletedOpen::session", "CompletedOpen::native_session",
+    "CompletedOpen::requested_generation", "CompletedOpen::installed_instance",
+    "CompletedOpen::binding_cwd", "CompletedOpen::carried_cwd", "CompletedOpen::eligible", "CompletedOpen::invalid",
+    "CompletedOpen::native_complete", "CompletedOpen::native_calls", "CompletedOpen::installs",
+    "OpenSessionObservation", "OpenSessionObservation::id", "OpenSessionObservation::cwd",
+    "OpenSessionObservation::version", "OpenSessionObservation::exists",
+    "OpenSessionObservation::closing", "OpenSessionObservation::closed_during_open", "evict_open_record",
+    "read_open_record", "open_query", "OpenQuery", "OpenQuery::Support", "OpenQuery::Current", "OpenQuery::Read", "OpenQuery::Invalid",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify credential replies, native account labels and login messages for the ACP bridge."
+items = [
+    "credential_mode", "CredentialMode", "CredentialMode::Warm", "CredentialMode::Subscription",
+    "CredentialMode::Refuse", "login_outcome", "login_declined", "account_status",
+    "AccountStatus", "AccountStatus::Unauthenticated", "AccountStatus::ChatGpt", "AccountStatus::ApiKey",
+    "should_fetch_account", "select_login_field", "login_method", "LoginMethod",
+    "has_method_segment", "matches_method_segment",
+    "LoginMethod::DeviceCode", "LoginMethod::ChatGpt", "LoginMethod::Missing",
+    "LoginMethod::Unsupported",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the native MCP configuration and exact field refusals from decoded server settings."
+items = [
+    "plan_mcp_server", "McpServerFields", "McpServerFields::name", "McpServerFields::transport",
+    "McpServerFields::url", "McpServerFields::command", "McpServerPlan", "McpServerPlan::MissingObject",
+    "McpServerPlan::MissingName", "McpServerPlan::MissingHttpUrl", "McpServerPlan::MissingCommand",
+    "McpServerPlan::Unsupported", "McpServerPlan::Unsupported::0", "McpServerPlan::Http",
+    "McpServerPlan::Http::url", "McpServerPlan::Http::required", "McpServerPlan::Stdio",
+    "McpServerPlan::Stdio::command", "require_http_header", "HeaderRefusal",
+    "HeaderRefusal::MissingObject", "HeaderRefusal::MissingName", "HeaderRefusal::MissingValue",
+    "stdio_env_pair", "include_mcp_config",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide session and process admission for the ACP bridge."
+items = [
+    "init_can_read", "init_finished", "init_process", "init_should_queue", "initialize_admitted",
+    "InitPhase", "InitPhase::Idle", "InitPhase::Starting", "InitPhase::Ready", "InitPhase::Ready::0",
+    "InitPhase::Failed", "session_access", "SessionAccess", "SessionAccess::Refreshing",
+    "SessionAccess::ObserveSession", "SessionAccess::Missing", "SessionAccess::Allowed",
+    "release_close_fence", "ReleasedCloseFence", "ReleasedCloseFence::Missing",
+    "ReleasedCloseFence::Remove", "ReleasedCloseFence::Keep", "ReleasedCloseFence::Keep::0",
+    "session_closing", "purge_completed_persist", "session_probe", "SessionProbeFields",
+    "SessionProbeFields::exists", "SessionProbeFields::cwd", "SessionProbeFields::instance",
+    "SessionProbeFields::generation", "SessionProbeFields::closing", "same_session_instance",
+    "session_config", "SessionConfig", "SessionConfig::ReasoningEffort", "SessionConfig::Model",
+    "SessionConfig::Unknown", "SessionConfig::Unknown::0", "provider_request", "ProviderRequest",
+    "ProviderRequest::Refresh", "ProviderRequest::Approval", "ProviderRequest::Approval::0",
+    "ProviderRequest::Unknown", "ProviderRequest::Unknown::0", "first_exact_name",
+    "allows_reasoning_effort",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep durable Agent Manager admission and ownership, supervisor home lifecycle, and service configuration outside the bridge."

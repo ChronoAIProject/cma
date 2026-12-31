@@ -1,4 +1,5 @@
 //! Closed ownership diagnostics: no peer text, addresses, identities or credentials.
+use crate::receiver_settlement::ReceiverSettlementFailure;
 use serde::{Deserialize, Serialize};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -16,6 +17,7 @@ pub enum OwnershipPhase {
     Revoke,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl OwnershipPhase {
     // Rule — Preserve the closed diagnostic spelling of each ownership observation.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ownership_phase_label(self, result)))]
@@ -46,6 +48,7 @@ pub enum OwnershipFailureReason {
     AuthorityLost,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl OwnershipFailureReason {
     // Rule — Preserve the closed diagnostic spelling of each ownership observation.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ownership_reason_label(self, result)))]
@@ -78,10 +81,10 @@ pub struct OwnershipFailure {
     pub lease_ms: Option<u64>,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl OwnershipFailure {
-    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
-        result.phase == phase, result.reason == reason, result.http_status == None,
-        result.protocol == None, result.lease_ms == None))]
+    // Rule — Keep the supplied phase and reason with no status or receiver observations.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ownership_failure_record(phase, reason, result)))]
     pub const fn new(phase: OwnershipPhase, reason: OwnershipFailureReason) -> Self {
         Self {
             phase,
@@ -92,15 +95,17 @@ impl OwnershipFailure {
         }
     }
 
-    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
-        result.phase == self.phase, result.reason == self.reason, result.http_status == Some(status),
-        result.protocol == self.protocol, result.lease_ms == self.lease_ms))]
-    pub fn with_status(mut self, status: u16) -> Self {
-        self.http_status = Some(status);
-        self
+    // Rule — Replace only the status, preserving the original failure and both receiver observations.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ownership_status_record(self, status, result)))]
+    pub fn with_status(self, status: u16) -> Self {
+        Self {
+            http_status: Some(status),
+            ..self
+        }
     }
 
     // Rule — Retain the exact status and phase, separating missing route and authorization refusals.
+    // RFC 9110 §§15.5.2, 15.5.4 and 15.5.5 define 401, 403 and 404.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ownership_http(phase, status, result)))]
     pub fn http(phase: OwnershipPhase, status: u16) -> Self {
         use OwnershipFailureReason::*;
@@ -121,6 +126,31 @@ impl OwnershipFailure {
 pub enum ReceiverRevocationSource {
     ConfirmationDropped,
     Failure(OwnershipPhase),
+}
+
+// Rule — Retain an explicit origin before classifying the original exchange refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ownership_settlement_class_rule(observation, origin, result)))]
+pub fn ownership_settlement_class(
+    observation: OwnershipFailure,
+    origin: Option<ReceiverSettlementFailure>,
+) -> ReceiverSettlementFailure {
+    use ReceiverSettlementFailure as Failure;
+    if let Some(origin) = origin {
+        return origin;
+    }
+    match observation.reason {
+        OwnershipFailureReason::Deadline => Failure::Deadline,
+        OwnershipFailureReason::ProtocolMismatch | OwnershipFailureReason::LeaseMismatch => {
+            Failure::IncompatibleProtocol
+        }
+        OwnershipFailureReason::AuthorityLost => Failure::AuthorityLost,
+        OwnershipFailureReason::MalformedReply
+        | OwnershipFailureReason::HttpAuthRefused
+        | OwnershipFailureReason::HttpRefused
+        | OwnershipFailureReason::MissingRoute => Failure::Invalid,
+        OwnershipFailureReason::LocalCapacityRefused => Failure::Unavailable,
+        OwnershipFailureReason::TransportUnavailable => Failure::Unclassified,
+    }
 }
 
 pub(super) struct RevokeOnDrop<'a, T: super::TransportAuthority + ?Sized>(

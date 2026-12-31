@@ -1,0 +1,7 @@
+--- a/src/auth_rules.rs
++++ b/src/auth_rules.rs
+@@ -142,3 +142,3 @@
+     ))]
+-    while index <= last {
++    while index < last {
+         if matches_method_segment(text, segment, index) {

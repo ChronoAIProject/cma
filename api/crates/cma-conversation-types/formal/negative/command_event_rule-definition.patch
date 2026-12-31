@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/interaction_command_spec.rs
++++ b/src/sandbox/agent_io/interaction_command_spec.rs
+@@ -30,3 +30,3 @@
+     &&& (*command matches AgentCommand::Message { input, .. } ==> earliest_input_event(&input, result))
+-    &&& (*command matches AgentCommand::Steer { input } ==> earliest_input_event(&input, result))
++    &&& (*command matches AgentCommand::Steer { input } ==> (result is None || earliest_input_event(&input, result)))
+     &&& (!(command is Message || command is Steer) ==> result is None)

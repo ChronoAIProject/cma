@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules_spec.rs
++++ b/src/bridge_open_rules_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn open_slot_rule(queued: usize, capacity: usize, result: Option<usize>) -> bool {
+-    &&& result is None <==> queued >= capacity
++    &&& queued >= capacity ==> result is None
+     &&& result matches Some(next) ==> next as int == queued as int + 1 && next <= capacity

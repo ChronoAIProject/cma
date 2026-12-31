@@ -1,0 +1,7 @@
+--- a/src/session_rules.rs
++++ b/src/session_rules.rs
+@@ -116,3 +116,3 @@
+         instance,
+-        generation: generation.unwrap_or(0),
++        generation: instance,
+         closing,

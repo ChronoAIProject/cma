@@ -1,0 +1,7 @@
+--- a/src/receiver_settlement/classification.rs
++++ b/src/receiver_settlement/classification.rs
+@@ -27,3 +27,3 @@
+     match observation {
+-        IoObservation::Timeout => Some(Failure::Deadline),
++        IoObservation::Timeout => Some(Failure::Unavailable),
+         IoObservation::Refused

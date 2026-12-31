@@ -161,6 +161,22 @@ pub struct BotWork {
     pub effect_protocol: u8,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effect: Option<BotEffect>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_removal: Option<BotRemoval>,
+}
+
+/// The exact provider object held for removal by this operation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BotRemoval {
+    Key { id: String },
+    Route { id: String, key: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BotRemovalOutcome {
+    Complete,
+    Pending(BotRemoval),
 }
 
 fn is_zero(value: &u8) -> bool {

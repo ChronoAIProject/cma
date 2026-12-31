@@ -378,4 +378,98 @@ pub fn check_folded_contains() {
     assert(found && !overlong); // checks folded_contains_rule as protection_contains with check_folded_contains in observation::descriptor_protection_keeps_the_original_name_rules
 }
 
+pub fn check_registered_identity_reaches_last_entry() {
+    let first = 3u64;
+    let last = 17u64;
+    let absent = 42u64;
+    let registry: &[&u64] = &[&first, &last];
+    let compare = |pair: (&u64, &u64)| -> (same: bool)
+        ensures same == (*pair.0 == *pair.1)
+    { *pair.0 == *pair.1 };
+    proof {
+        assert(registry@ =~= seq![&first, &last]);
+        assert(compare.ensures(((&last, &last),), true));
+        assert(exists |i: int| 0 <= i < registry@.len()
+            && #[trigger] compare.ensures(((registry@[i], &last),), true));
+        assert forall |i: int| 0 <= i < registry@.len() implies
+            !#[trigger] compare.ensures(((registry@[i], &absent),), true) by {
+            assert(i == 0 || i == 1);
+            assert(*registry@[i] == 3u64 || *registry@[i] == 17u64);
+        }
+    }
+    let reached = observation::contains_descriptor(registry, &last, compare);
+    let missing = observation::contains_descriptor(registry, &absent, compare);
+    assert(reached && !missing); // checks registered_identity as descriptor_identity_witness with check_registered_identity_reaches_last_entry in observation::ownership_reaches_the_last_handle_and_refuses_an_identical_impostor
+}
+
+pub fn check_descriptor_entry_prioritizes_absent_identity(
+    clean: &cma_effective_config::Descriptor,
+    malformed: &cma_effective_config::Descriptor,
+)
+    requires
+        cma_effective_config::checked_descriptor_validity::descriptor_rule(
+            cma_effective_config::checked_descriptor_validity::descriptor_input(clean).0,
+            cma_effective_config::checked_descriptor_validity::descriptor_input(clean).1,
+            cma_effective_config::checked_descriptor_validity::descriptor_input(clean).2,
+            cma_effective_config::checked_descriptor_validity::descriptor_input(clean).3 is Deferred,
+            cma_effective_config::checked_descriptor_validity::descriptor_input(clean).4 is Some,
+            true,
+        ),
+        cma_effective_config::checked_descriptor_validity::descriptor_input(malformed).0@.len() == 0,
+{
+    let accepted = observation::descriptor_entry_refusal(true, clean);
+    let invalid = observation::descriptor_entry_refusal(true, malformed);
+    let unknown = observation::descriptor_entry_refusal(false, malformed);
+    assert(accepted.is_none() && invalid == Some(Code::InvalidDescriptor) && unknown == Some(Code::Unregistered)); // checks descriptor_entry_rule as descriptor_entry_identity with check_descriptor_entry_prioritizes_absent_identity in observation::descriptor_identity_refuses_same_name_but_still_performs_the_read
+}
+
+pub fn check_descriptor_mark_uses_the_actual_deferred_reason() {
+    use cma_effective_config::{Reason, State};
+    let accepted = observation::accepts_descriptor_mark(State::Deferred(Reason::RequestRead), Some(Reason::RequestRead));
+    let mismatch = observation::accepts_descriptor_mark(State::Deferred(Reason::BackgroundRead), Some(Reason::RequestRead));
+    let effective = observation::accepts_descriptor_mark(State::Effective, None);
+    assert(accepted && !mismatch && !effective); // checks descriptor_mark_rule as descriptor_mark_reason with check_descriptor_mark_uses_the_actual_deferred_reason in observation::marking_has_exact_deferred_reason_and_never_asserts_effectiveness
+}
+
+pub fn check_observation_plan_keeps_payload_and_refusal() {
+    use cma_effective_config::{Origin, Reason, State};
+    use observation::{Observed, PublicValue};
+    let saved = Observed { state: State::Effective, origin: Some(Origin::Env), value: Some(PublicValue::Boolean(true)) };
+    let first = observation::plan_published_observation(Scope::Serve, Mode::Execution, Some((false, Some(saved))), Some(Reason::RequestRead));
+    let second = observation::plan_published_observation(Scope::Serve, Mode::Execution, Some((true, None)), Some(Reason::RequestRead));
+    let outside = observation::plan_published_observation(Scope::Build, Mode::Execution, Some((true, None)), None);
+    assert(first.0.value == Some(PublicValue::Boolean(true)) && first.0.origin == Some(Origin::Env) && first.1.is_none() && second.0.state == State::Deferred(Reason::MissingObservation) && second.1 == Some(Code::UnresolvedRead) && outside.0.state == State::NotApplicable(Reason::OutsideScope) && outside.1.is_none()); // checks published_observation_rule as observation_publication_plan with check_observation_plan_keeps_payload_and_refusal in observation::row_selection_prioritizes_scope_then_pending_then_saved_then_deferred
+}
+
+
+pub fn check_public_observation_routes_an_exact_refusal(
+    secret: &cma_effective_config::Descriptor,
+    public: &cma_effective_config::Descriptor,
+)
+    requires
+        cma_effective_config::checked_descriptor_validity::descriptor_protection(secret, true),
+        cma_effective_config::checked_descriptor_validity::descriptor_protection(public, false),
+{
+    use cma_effective_config::{Origin, State};
+    use observation::{Observed, PublicValue};
+    let uncallable = || -> Option<PublicValue> requires false { None };
+    let projection = || -> (value: Option<PublicValue>) ensures value is None { None };
+    let registered = |_input: &cma_effective_config::Descriptor| -> (found: bool) ensures found { true };
+    let absent = |_input: &cma_effective_config::Descriptor| -> (found: bool) ensures !found { false };
+    let secret_plan = observation::plan_public_observation(secret, Origin::SecretFile, uncallable, registered);
+    let public_plan = observation::plan_public_observation(public, Origin::Env, projection, registered);
+    let unregistered = observation::plan_public_observation(public, Origin::Default, projection, absent);
+    assert(secret_plan.0 == (Observed { state: State::Effective, origin: Some(Origin::SecretFile), value: None }) && secret_plan.1.is_none() && public_plan.1 == Some(Code::ProjectionRefused) && unregistered.1.is_none()); // checks public_observation_rule as public-observation with check_public_observation_routes_an_exact_refusal in observation::projection_refusals_distinguish_missing_value_and_protected_input
+}
+
+pub fn check_bundle_marker_uses_its_descriptor(secret: &cma_effective_config::Descriptor, public: &cma_effective_config::Descriptor)
+    requires
+        cma_effective_config::checked_descriptor_validity::descriptor_protection(secret, true),
+        cma_effective_config::checked_descriptor_validity::descriptor_protection(public, false),
+{
+    let secret_marker = observation::descriptor_bundle_value(secret);
+    let public_marker = observation::descriptor_bundle_value(public);
+    assert(secret_marker.is_none() && (public_marker matches Some(marker) && marker@ == "[EXPANDED]"@)); // checks descriptor_bundle_rule as descriptor-bundle with check_bundle_marker_uses_its_descriptor in observation::projection_refusals_distinguish_missing_value_and_protected_input
+}
+
 }

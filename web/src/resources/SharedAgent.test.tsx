@@ -41,7 +41,7 @@ it('retains an unsaved file draft when write access is withdrawn but read access
   });
   test.show();
   await userEvent.click(await screen.findByRole('button', { name: 'Show Agent files' }));
-  await userEvent.click(screen.getByRole('tab', { name: 'Files' }));
+  await userEvent.click(await screen.findByRole('tab', { name: 'Files' }));
   await userEvent.click(await screen.findByRole('button', { name: 'notes.txt' }));
   const editor = await screen.findByRole('textbox', { name: 'Contents of notes.txt' });
   fireEvent.change(editor, { target: { value: 'Keep this unsaved draft' } });

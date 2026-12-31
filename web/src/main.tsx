@@ -9,6 +9,8 @@ import { startAppearance } from './theme/appearance';
 import { startTextSize } from './theme/textSize';
 import { prepareHistoryDocument } from './routing/historyDocument';
 import { parseRoute } from './routing/routes';
+import { startAgentReads } from './data/agentStartupReads';
+import type { User } from './auth/types';
 
 /*
  * Before the first render, so the page never paints in the wrong theme and
@@ -28,6 +30,17 @@ if (!container) {
  * for tests.
  */
 if (prepareHistoryDocument()) {
+  const initialRoute = parseRoute(window.location.pathname);
+  const initialPath = window.location.pathname;
+  const startReads = (user: User, signal: AbortSignal) => {
+    if (
+      initialRoute.kind === 'agent' &&
+      !user.visitor &&
+      window.location.pathname === initialPath
+    ) {
+      startAgentReads(initialRoute.agentId, user.id, signal);
+    }
+  };
   const identityProvider = createNyxidAuthProvider();
   const runtime = createReadRuntime();
   bindAuthRuntime(identityProvider, runtime);
@@ -45,7 +58,9 @@ if (prepareHistoryDocument()) {
     root.render(
       <StrictMode>
         <ReadRuntimeProvider runtime={runtime}>
-          <AuthContextProvider provider={identityProvider}>{children}</AuthContextProvider>
+          <AuthContextProvider provider={identityProvider} onInitialAccount={startReads}>
+            {children}
+          </AuthContextProvider>
         </ReadRuntimeProvider>
       </StrictMode>,
     );
@@ -53,19 +68,24 @@ if (prepareHistoryDocument()) {
   // Mount once so the same account observer can run while the application loads.
   const startup = document.getElementById('cma-startup');
   flushSync(() => render(null));
-  if (parseRoute(window.location.pathname).kind === 'agent') {
+  if (initialRoute.kind === 'agent') {
     const route = document.querySelector<HTMLMetaElement>('meta[name="cma-agent-route-module"]');
     if (route) {
-      const preload = document.createElement('link');
-      preload.rel = 'modulepreload';
-      preload.crossOrigin = 'anonymous';
-      preload.href = import.meta.env.BASE_URL + route.content;
-      document.head.append(preload);
+      const href = new URL(route.content, document.baseURI).href;
+      const preloads = document.head.querySelectorAll<HTMLLinkElement>('link[rel="modulepreload"]');
+      // The startup document can already have preloaded the direct route.
+      if (!Array.from(preloads).some((preload) => preload.href === href)) {
+        const preload = document.createElement('link');
+        preload.rel = 'modulepreload';
+        preload.crossOrigin = 'anonymous';
+        preload.href = href;
+        document.head.append(preload);
+      }
     }
   }
   void import('./application')
     .then(({ createApplication }) => {
-      const application = createApplication(identityProvider);
+      const application = createApplication(identityProvider, initialRoute.kind === 'agent');
       if (startup && document.documentElement.hasAttribute('data-cma-startup')) {
         flushSync(() => render(application));
         startup.remove();

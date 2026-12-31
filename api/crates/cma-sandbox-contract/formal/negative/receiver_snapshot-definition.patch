@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/decision_rules_spec.rs
++++ b/src/owner_protocol/decision_rules_spec.rs
+@@ -43,3 +43,3 @@
+     &&& (result.0 <==> first.0 || history.0 || uncertain)
+-    &&& (result.1 <==> first.1 || history.1 || uncertain)
++    &&& (result.1 <==> first.1 || history.1 || uncertain || (!first.0 && !history.0))
+ }

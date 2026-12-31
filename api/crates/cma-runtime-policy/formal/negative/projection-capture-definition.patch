@@ -1,0 +1,7 @@
+--- a/src/authority_spec.rs
++++ b/src/authority_spec.rs
+@@ -37,3 +37,3 @@
+             (state matches PolicyState::Platform(Some(loaded)) && *value == *loaded),
+-        None => !(scope is AgentManager && state matches PolicyState::Platform(Some(_))),
++        None => true,
+     }

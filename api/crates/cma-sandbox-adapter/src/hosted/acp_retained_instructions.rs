@@ -43,7 +43,7 @@ impl Bridge {
         Ok(())
     }
 
-    // formal: blocked — Restore and confirm instructions independently of current model availability.
+    // formal: blocked — Restore and confirm instructions independently of current model availability. | Tokio ACP transport | Await the instruction capability and application replies, and restore the held choices through the existing recovery route. | hosted::acp::tests::open_completion_tests::retained_resume::loaded_choices::loaded_model_catalogue_refusal_is_retried_once_then_owner_can_change_model
     pub(in crate::hosted) async fn restore_restart_instructions(
         &self,
         session: &str,

@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/decision_rules_spec.rs
++++ b/src/owner_protocol/decision_rules_spec.rs
+@@ -92,3 +92,3 @@
+     &&& (plan.1.is_some() <==> active < usize::MAX)
+-    &&& (plan.1.is_some() ==> plan.1.unwrap() as int == active as int + 1)
++    &&& true
+ }

@@ -1,0 +1,7 @@
+--- a/src/convergence_rules.rs
++++ b/src/convergence_rules.rs
+@@ -98,3 +98,3 @@
+ pub fn suspended_runtime<T>(runtime: Option<&T>, receipt: bool) -> Option<&T> {
+-    if receipt {
++    if !receipt {
+         runtime

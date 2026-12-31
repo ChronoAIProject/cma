@@ -13,17 +13,22 @@ import type { ReadDescriptor } from './readScheduler';
 import { resourceScopeId, useResourceAuthority, useResourceQuery } from './resourceQuery';
 import { beginReadLifetime, retainedRead } from './authorizedObservation';
 import type { OwnerViews } from '../resources/retainedOwnerViews';
+import { takeAgentStartupRead } from './agentStartupReads';
 
 type Kind = Parameters<ResourceViewsClient['resourceAccess']['effective']>[0];
 
 export function useResourceOrganizations(client: ResourceViewsClient | undefined, enabled = true) {
+  const { session, subject } = useResourceAuthority();
   return useResourceQuery(client, {
     resourceClass: 'membership',
     key: ['organizations'],
     read:
       client && enabled
         ? async (signal) => ({
-            value: (await client.resourceAccess.organizations({ signal })).items,
+            value: (
+              await (takeAgentStartupRead(session, subject, signal, 'organizations') ??
+                client.resourceAccess.organizations({ signal }))
+            ).items,
           })
         : undefined,
   });
@@ -37,6 +42,7 @@ export function useEffectiveResourceAccess(
   retainStale = false,
   standaloneViewer?: string,
 ) {
+  const { session, subject } = useResourceAuthority();
   return useResourceQuery(client, {
     retainStale,
     standaloneViewer,
@@ -44,7 +50,9 @@ export function useEffectiveResourceAccess(
     read:
       client && kind && id !== undefined && enabled
         ? async (signal) => {
-            const value = await client.resourceAccess.effective(kind, id, { signal });
+            const initial =
+              kind === 'agent' && takeAgentStartupRead(session, subject, signal, 'access', id);
+            const value = await (initial || client.resourceAccess.effective(kind, id, { signal }));
             return { value, revalidateAt: value.revalidate_at };
           }
         : undefined,

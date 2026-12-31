@@ -1,6 +1,7 @@
 //! Single-transaction personal-owner command admission folding opening lineage,
 //! policy, standing, outer claim insert, and command reservation into one tx.
 
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
 use crate::resource_access::{CredentialSource, ResourceAccessError};
 use crate::rfc3339_at;
 use crate::{Capability, OperationClaim, SubjectId};

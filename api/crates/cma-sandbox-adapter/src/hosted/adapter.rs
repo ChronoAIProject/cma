@@ -1,4 +1,3 @@
-use crate::released_runtime::ReleasedRuntimeImage;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -9,7 +8,8 @@ use super::{HostedAgentRuntime, HostedBackend, HostedDeployment};
 use crate::wire::{RequestFrame, ResponseFrame};
 use crate::{
     AdapterCapabilities, AdapterError, AgentOpenRequest, AgentSlot, ConversationChannel,
-    ConversationUpdate, DesktopConnectionHandle, ResourceReading, RuntimeAdoptionRequest,
+    ConversationUpdate, DesktopConnectionHandle, ReleasedRuntimeImage, ResourceReading,
+    RuntimeAdoptionRequest,
     RuntimeHandle, RuntimeObservation, RuntimeProvisionRequest, SandboxAdapter, SandboxSpec,
 };
 

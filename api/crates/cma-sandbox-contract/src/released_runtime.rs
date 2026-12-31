@@ -1,17 +1,11 @@
-/// One consistent view of both lanes' released default images.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReleasedRuntime {
-    /// Advances whenever either lane's released image changes.
-    pub revision: u64,
-    /// The pinned agent-lane image (`repository@sha256:…`).
-    pub agent: String,
-    /// The pinned machine-lane image, when this deployment provides one.
-    pub machine: Option<String>,
-    /// Independent revisions for transactional admission against either lane.
-    /// Static deployment pins have no durable release revision.
-    pub lane_revisions: Option<ReleasedLaneRevisions>,
-}
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
+mod deployment;
+
+pub use deployment::{ReleasedRuntime, ReleasedRuntimeSource};
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReleasedLaneRevisions {
     pub agent: u64,

@@ -73,6 +73,11 @@ impl AgentProvider {
     }
 }
 
+// formal: core — Return the original provider-reserved skill IDs. | provider_selection::AgentProvider::reserved_skill_array
+pub fn reserved_skill_values() -> [&'static str; 2] {
+    AgentProvider::reserved_skill_array()
+}
+
 #[cfg(test)]
 #[path = "agent_provider_tests.rs"]
 mod tests;
