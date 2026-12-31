@@ -1,0 +1,7 @@
+--- a/src/outbox_pending_authorization_rules.rs
++++ b/src/outbox_pending_authorization_rules.rs
+@@ -116,3 +116,3 @@
+ pub fn pending_sole_dispatch<'a, T>(targets: &[Option<&'a T>]) -> Option<&'a T> {
+-    if targets.len() == 1 {
++    if !targets.is_empty() {
+         targets[0]

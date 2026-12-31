@@ -2,7 +2,9 @@ use super::*;
 use cma_sandbox_ops::outbox_payable_mint_rules::{
     payable_reference_origin, ReferenceOrigin, ReferenceResource,
 };
+use cma_sandbox_ops::outbox_pending_authorization_rules as pending_rules;
 
+#[path = "writer/pending_auth_port.rs"]
 mod pending_auth;
 
 impl From<GuardedWriteError> for WriterError {
@@ -267,8 +269,8 @@ pub(super) fn require_lease(
     Ok(())
 }
 
-const CREATE_KINDS: &[&str] = &["provision_sandbox", "claim_prepared_sandbox"];
-pub(super) const RETIRE_KIND: &[&str] = &["retire_sandbox"];
+const CREATE_KINDS: &[&str] = &pending_rules::CREATE_KINDS;
+pub(super) const RETIRE_KIND: &[&str] = &pending_rules::RETIRE_KIND;
 
 impl DebtWriter for OutboxDebtStore {
     async fn put_guard(
@@ -490,14 +492,18 @@ pub(super) fn reference_matches_retirement(
 
 // formal: no decision — Project the resource tag, exact identifier and admission fence.
 fn reference_origin(origin: &Origin) -> ReferenceOrigin<'_> {
-    let resource = match &origin.resource {
+    ReferenceOrigin {
+        resource: reference_resource(&origin.resource),
+        op_id: &origin.op_id,
+        op_fence: origin.op_fence,
+    }
+}
+
+// formal: no decision — Project the original typed resource and exact identifier.
+fn reference_resource(resource: &DebtResource) -> ReferenceResource<'_> {
+    match resource {
         DebtResource::Sandbox(id) => ReferenceResource::Sandbox(id.as_str()),
         DebtResource::Workspace(id) => ReferenceResource::Workspace(id.as_str()),
         DebtResource::Agent(id) => ReferenceResource::Agent(id.as_str()),
-    };
-    ReferenceOrigin {
-        resource,
-        op_id: &origin.op_id,
-        op_fence: origin.op_fence,
     }
 }

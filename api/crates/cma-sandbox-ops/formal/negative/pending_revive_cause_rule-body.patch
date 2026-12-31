@@ -1,0 +1,7 @@
+--- a/src/outbox_pending_authorization_rules.rs
++++ b/src/outbox_pending_authorization_rules.rs
+@@ -126,3 +126,3 @@
+ pub fn pending_revive_cause(cause: Option<&str>) -> bool {
+-    cause == Some("deadline") || cause == Some("effect_refused")
++    cause.is_none() || cause == Some("deadline") || cause == Some("effect_refused")
+ }

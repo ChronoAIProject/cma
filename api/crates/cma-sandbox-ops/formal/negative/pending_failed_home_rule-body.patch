@@ -1,0 +1,7 @@
+--- a/src/outbox_pending_authorization_rules.rs
++++ b/src/outbox_pending_authorization_rules.rs
+@@ -202,3 +202,3 @@
+     ))]
+-    while index < 2 {
++    while index < 1 {
+         let Some(marker) = observed[index] else {

@@ -1583,3 +1583,6 @@ mod agent_skill_authority_client;
 
 #[path = "outbox_payable_mint_client.rs"]
 mod outbox_payable_mint_client;
+
+#[path = "outbox_pending_authorization_client.rs"]
+mod outbox_pending_authorization_client;

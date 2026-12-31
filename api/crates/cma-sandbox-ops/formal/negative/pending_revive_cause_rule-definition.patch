@@ -1,0 +1,7 @@
+--- a/src/outbox_pending_authorization_rules_spec.rs
++++ b/src/outbox_pending_authorization_rules_spec.rs
+@@ -48,3 +48,3 @@
+ pub open spec fn pending_revive_cause_rule(cause: Option<&str>, allowed: bool) -> bool {
+-    allowed <==> (pending_text_is(cause, "deadline") || pending_text_is(cause, "effect_refused"))
++    (pending_text_is(cause, "deadline") || pending_text_is(cause, "effect_refused")) ==> allowed
+ }

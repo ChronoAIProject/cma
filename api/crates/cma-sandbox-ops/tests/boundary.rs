@@ -2698,3 +2698,6 @@ mod agent_skill_authority;
 
 #[path = "boundary/outbox_payable_mint.rs"]
 mod outbox_payable_mint;
+
+#[path = "boundary/outbox_pending_authorization.rs"]
+mod outbox_pending_authorization;
