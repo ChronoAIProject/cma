@@ -1,0 +1,11 @@
+--- a/src/held_import_rules_spec.rs
++++ b/src/held_import_rules_spec.rs
+@@ -46,3 +46,5 @@
+-        &&& (exists is Some <==> owner == effective)
+-        &&& (exists == Some(0) <==> owner == effective && size == 0)
+-        &&& (exists == Some(1) <==> owner == effective && size != 0)
++        exists is None || {
++        &&& (exists is Some <==> owner == effective)
++        &&& (exists == Some(0) <==> owner == effective && size == 0)
++        &&& (exists == Some(1) <==> owner == effective && size != 0)
++        }

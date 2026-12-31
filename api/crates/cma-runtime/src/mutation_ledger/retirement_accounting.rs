@@ -1,13 +1,16 @@
 //! Reconcile the complete inventory without retaining its rows in memory.
 //! This proves internal accounting only, never retirement eligibility.
+use cma_runtime::retirement_rules::{
+    accounting_matches, accounting_steps, add_units, scope_changed, scope_column,
+    scope_total_matches, AccountingRow, AccountingStep, InventoryTable, ScopeColumn,
+};
 use rusqlite::{Connection, OptionalExtension};
 
 use super::{Auxiliary, Context, Kind, SourceRow};
 use crate::failure::Result;
 use crate::mutation_ledger::{invalid, storage_error};
 
-// Historical snapshots encode reservation accounting in fixed-size units.
-pub(super) const HISTORICAL_OUTCOME_BYTES: i64 = 4 * (1024 * 1024 + 64 * 1024) + 64 * 4096;
+pub(super) use cma_runtime::retirement_rules::HISTORICAL_OUTCOME_BYTES;
 
 #[derive(Clone, Default)]
 pub(super) struct Audit {
@@ -29,43 +32,59 @@ struct ScopeCount {
 }
 
 impl Audit {
+    // formal: blocked — Project SourceRow and apply accounting_steps in order, including SQLite scope reconciliation. | retirement_rules::inventory_scope_contract
     pub(super) fn observe(&mut self, db: &Connection, row: &SourceRow) -> Result<()> {
-        match row {
+        let row = match row {
             SourceRow::Operation {
                 scope,
                 status,
                 normal,
                 ..
-            } => {
-                add(&mut self.operations, 1)?;
-                let pending = i64::from(*status < 2);
-                add(&mut self.terminal, 1 - pending)?;
-                add(&mut self.reservations, pending)?;
-                let normal_pending = pending * i64::from(*normal);
-                add(&mut self.normal_pending, normal_pending)?;
-                self.scope(db, scope, normal_pending, Kind::Operations)?;
-            }
-            SourceRow::Authority { .. } => add(&mut self.authority, 1)?,
-            SourceRow::Auxiliary(Auxiliary::Cleanup { available, .. }) => {
-                add(&mut self.reservations, i64::from(*available))?;
-            }
+            } => AccountingRow::Operation {
+                scope,
+                status: *status,
+                normal: *normal,
+            },
+            SourceRow::Authority { .. } => AccountingRow::Authority,
+            SourceRow::Auxiliary(Auxiliary::Cleanup { available, .. }) => AccountingRow::Cleanup {
+                available: *available,
+            },
             SourceRow::Auxiliary(Auxiliary::Scope {
                 pending, processes, ..
-            }) => {
-                add(&mut self.reported_pending, *pending)?;
-                add(&mut self.reported_processes, *processes)?;
-            }
+            }) => AccountingRow::Scope {
+                pending: *pending,
+                processes: *processes,
+            },
             SourceRow::Auxiliary(Auxiliary::Process { scope, .. }) => {
-                add(&mut self.processes, 1)?;
-                self.scope(db, scope, 1, Kind::Processes)?;
+                AccountingRow::Process { scope }
+            }
+        };
+        for step in accounting_steps(row).into_iter().flatten() {
+            match step {
+                AccountingStep::Operation => add(&mut self.operations, 1)?,
+                AccountingStep::Authority => add(&mut self.authority, 1)?,
+                AccountingStep::Terminal(value) => add(&mut self.terminal, value)?,
+                AccountingStep::Reserve(value) => add(&mut self.reservations, value)?,
+                AccountingStep::Pending(value) => add(&mut self.normal_pending, value)?,
+                AccountingStep::Process => add(&mut self.processes, 1)?,
+                AccountingStep::ReportPending(value) => add(&mut self.reported_pending, value)?,
+                AccountingStep::ReportProcesses(value) => add(&mut self.reported_processes, value)?,
+                AccountingStep::Scope { key, value, table } => self.scope(db, key, value, table)?,
             }
         }
         Ok(())
     }
 
-    fn scope(&mut self, db: &Connection, key: &[u8], value: i64, kind: Kind) -> Result<()> {
-        if self.scope.as_ref().is_some_and(|scope| scope.key != key) {
-            self.flush(db, kind)?;
+    // formal: blocked — Flush the previous scope through SQLite only when scope_changed selects it, then apply add_units. | retirement_rules::inventory_scope_contract
+    fn scope(
+        &mut self,
+        db: &Connection,
+        key: &[u8],
+        value: i64,
+        table: InventoryTable,
+    ) -> Result<()> {
+        if scope_changed(self.scope.as_ref().map(|scope| scope.key.as_slice()), key) {
+            self.flush(db, table)?;
         }
         let scope = self.scope.get_or_insert_with(|| ScopeCount {
             key: key.into(),
@@ -77,58 +96,72 @@ impl Audit {
     // Each source table is in primary-key scope order. One point read when a
     // scope ends proves its exact total; pages carry only the current subtotal.
     // Global totals also detect nonzero scope rows with no matching sources.
-    fn flush(&mut self, db: &Connection, kind: Kind) -> Result<()> {
+    // formal: blocked — Reconcile the selected SQLite column with scope_total_matches. | retirement_rules::inventory_scope_contract
+    fn flush(&mut self, db: &Connection, table: InventoryTable) -> Result<()> {
         let Some(scope) = self.scope.take() else {
             return Ok(());
         };
-        let query = match kind {
-            Kind::Operations => "SELECT pending FROM scope_budget WHERE scope=?",
-            Kind::Processes => "SELECT processes FROM scope_budget WHERE scope=?",
-            _ => return Err(invalid()),
+        let query = match scope_column(table).ok_or_else(invalid)? {
+            ScopeColumn::Pending => "SELECT pending FROM scope_budget WHERE scope=?",
+            ScopeColumn::Processes => "SELECT processes FROM scope_budget WHERE scope=?",
         };
         let reported: Option<i64> = db
             .query_row(query, [scope.key], |r| r.get(0))
             .optional()
             .map_err(|_| storage_error())?;
-        if reported.unwrap_or(0) != scope.value {
+        if !scope_total_matches(reported, scope.value) {
             return Err(invalid());
         }
         Ok(())
     }
 
+    // formal: blocked — A present column from scope_column requires the final SQLite subtotal read. | retirement_rules::inventory_scope_contract
     pub(super) fn end_table(&mut self, db: &Connection, kind: Kind) -> Result<()> {
-        if matches!(kind, Kind::Operations | Kind::Processes) {
-            self.flush(db, kind)?;
+        let table = match kind {
+            Kind::Operations => InventoryTable::Operations,
+            Kind::Authority => InventoryTable::Authority,
+            Kind::Cleanup => InventoryTable::Cleanup,
+            Kind::Scopes => InventoryTable::Scopes,
+            Kind::Processes => InventoryTable::Processes,
+        };
+        if scope_column(table).is_some() {
+            self.flush(db, table)?;
         }
         Ok(())
     }
 
+    // formal: blocked — Project the SQLite-backed Context accounting and the audit fields into accounting_matches. | retirement_rules::inventory_scope_contract
     pub(super) fn finish(&self, context: &Context) -> Result<()> {
-        let reserved = self
-            .reservations
-            .checked_mul(HISTORICAL_OUTCOME_BYTES)
-            .ok_or_else(invalid)?;
-        if self.scope.is_some()
-            || context.accounting[1..] != [reserved, self.operations, self.authority, self.terminal]
-            || self.reported_pending != self.normal_pending
-            || self.reported_processes != self.processes
-        {
+        if !accounting_matches(
+            [
+                self.reservations,
+                self.operations,
+                self.authority,
+                self.terminal,
+            ],
+            context.accounting,
+            [self.reported_pending, self.reported_processes],
+            [self.normal_pending, self.processes],
+            self.scope.is_some(),
+        ) {
             return Err(invalid());
         }
         Ok(())
     }
 }
 
+// formal: blocked — Map the checked add_units result to the supervisor RuntimeError. | retirement_rules::inventory_scope_contract
 fn add(total: &mut i64, value: i64) -> Result<()> {
-    if value < 0 {
-        return Err(invalid());
-    }
-    *total = total.checked_add(value).ok_or_else(invalid)?;
+    *total = add_units(*total, value).ok_or_else(invalid)?;
     Ok(())
 }
 
 /// Reproduce the historical accounting only in explicitly created probe stores.
 pub(in crate::mutation_ledger) mod historical_sample {
+    use cma_runtime::retirement_rules::{
+        historical_finish_steps, historical_reservation, historical_reservation_bytes,
+        single_write, CleanupChange, HistoricalFinish, ReservationStep,
+    };
     use rusqlite::{params, Connection, OptionalExtension};
 
     use super::{invalid, storage_error, Result, HISTORICAL_OUTCOME_BYTES as OUTCOME};
@@ -136,6 +169,7 @@ pub(in crate::mutation_ledger) mod historical_sample {
     use crate::mutation_journal::Operation;
     use crate::mutation_ledger::authority;
 
+    // formal: blocked — Apply historical_reservation against the SQLite cleanup and scope rows in order. | retirement_rules::historical_sample_contract
     pub(in crate::mutation_ledger) fn reserve(
         db: &Connection,
         scope: &[u8; 8],
@@ -151,78 +185,102 @@ pub(in crate::mutation_ledger) mod historical_sample {
             )
             .optional()
             .map_err(|_| storage_error())?;
-        let covered = disposition == Disposition::Absent && existing == Some(true);
-        let mut reserved = OUTCOME;
-        if !matches!(resource, ResourceKey::AgentSkill { .. }) {
-            if existing.is_none() {
-                let available = disposition == Disposition::Present;
-                db.execute(
-                    "INSERT INTO cleanup_budget VALUES (?,?,?)",
-                    params![scope.as_slice(), key, available],
-                )
-                .map_err(|_| storage_error())?;
-                if available {
-                    reserved += OUTCOME;
+        let mut skill_agent = if let ResourceKey::AgentSkill { agent_id, .. } = resource {
+            Some(agent_id)
+        } else {
+            None
+        };
+        let plan = historical_reservation(
+            skill_agent.is_some(),
+            disposition == Disposition::Present,
+            existing,
+        );
+        let mut inserted_parent = 0;
+        for step in plan.steps.into_iter().flatten() {
+            match step {
+                ReservationStep::Cleanup(CleanupChange::Insert(available)) => {
+                    db.execute(
+                        "INSERT INTO cleanup_budget VALUES (?,?,?)",
+                        params![scope.as_slice(), key, available],
+                    )
+                    .map_err(|_| storage_error())?;
                 }
-            } else if covered {
-                db.execute(
-                    "UPDATE cleanup_budget SET available=0 WHERE scope=? AND resource=?",
-                    params![scope.as_slice(), key],
-                )
-                .map_err(|_| storage_error())?;
-                reserved -= OUTCOME;
+                ReservationStep::Cleanup(CleanupChange::Consume) => {
+                    db.execute(
+                        "UPDATE cleanup_budget SET available=0 WHERE scope=? AND resource=?",
+                        params![scope.as_slice(), key],
+                    )
+                    .map_err(|_| storage_error())?;
+                }
+                ReservationStep::Cleanup(CleanupChange::Keep) => {}
+                ReservationStep::Cleanup(CleanupChange::InsertParent) => {
+                    // A skill may predate the home journal. Reserve its parent's removal too.
+                    let agent_id = skill_agent
+                        .take()
+                        .expect("the parent plan belongs to an Agent skill");
+                    let parent = authority::key(&ResourceKey::AgentHome { agent_id })?;
+                    inserted_parent = db.execute(
+                        "INSERT INTO cleanup_budget VALUES (zeroblob(8),?,1) ON CONFLICT DO NOTHING",
+                        [parent],
+                    )
+                    .map_err(|_| storage_error())?;
+                }
+                ReservationStep::Record(change) => {
+                    let reserved = historical_reservation_bytes(change, inserted_parent);
+                    db.execute(
+                        "UPDATE accounting SET reserved=reserved+?,operations=operations+1 WHERE singleton=1",
+                        [reserved],
+                    )
+                    .map_err(|_| storage_error())?;
+                }
+                ReservationStep::IncrementPending => {
+                    db.execute(
+                        "INSERT INTO scope_budget VALUES (?,1,0) ON CONFLICT(scope) DO UPDATE SET pending=pending+1",
+                        [scope.as_slice()],
+                    )
+                    .map_err(|_| storage_error())?;
+                }
             }
-        } else if let ResourceKey::AgentSkill { agent_id, .. } = resource {
-            // A skill may predate the home journal. Reserve its parent's removal too.
-            let parent = authority::key(&ResourceKey::AgentHome { agent_id })?;
-            let inserted = db
-                .execute(
-                    "INSERT INTO cleanup_budget VALUES (zeroblob(8),?,1) ON CONFLICT DO NOTHING",
-                    [parent],
-                )
-                .map_err(|_| storage_error())?;
-            reserved += inserted as i64 * OUTCOME;
         }
-        db.execute(
-            "UPDATE accounting SET reserved=reserved+?,operations=operations+1 WHERE singleton=1",
-            [reserved],
-        )
-        .map_err(|_| storage_error())?;
-        if !covered {
-            db.execute("INSERT INTO scope_budget VALUES (?,1,0) ON CONFLICT(scope) DO UPDATE SET pending=pending+1", [scope.as_slice()]).map_err(|_| storage_error())?;
-        }
-        Ok(!covered)
+        Ok(plan.pending)
     }
 
+    // formal: blocked — Execute historical_finish_steps against SQLite and check the required pending update with single_write. | retirement_rules::historical_sample_contract
     pub(in crate::mutation_ledger) fn finish(
         db: &Connection,
         scope: &[u8; 8],
         normal: bool,
     ) -> Result<()> {
-        db.execute(
-            "UPDATE accounting SET reserved=reserved-?,terminal=terminal+1 WHERE singleton=1",
-            [OUTCOME],
-        )
-        .map_err(|_| storage_error())?;
-        if normal
-            && db
-                .execute(
-                    "UPDATE scope_budget SET pending=pending-1 WHERE scope=? AND pending>0",
-                    [scope.as_slice()],
-                )
-                .map_err(|_| storage_error())?
-                != 1
-        {
-            return Err(invalid());
+        for step in historical_finish_steps(normal).into_iter().flatten() {
+            match step {
+                HistoricalFinish::RecordTerminal => {
+                    db.execute(
+                        "UPDATE accounting SET reserved=reserved-?,terminal=terminal+1 WHERE singleton=1",
+                        [OUTCOME],
+                    )
+                    .map_err(|_| storage_error())?;
+                }
+                HistoricalFinish::ReleasePending => {
+                    let changed = db
+                        .execute(
+                            "UPDATE scope_budget SET pending=pending-1 WHERE scope=? AND pending>0",
+                            [scope.as_slice()],
+                        )
+                        .map_err(|_| storage_error())?;
+                    if !single_write(changed) {
+                        return Err(invalid());
+                    }
+                }
+                HistoricalFinish::RemoveEmptyScope => {
+                    // Missing scope rows count as zero. Receipts and authority stay retained.
+                    db.execute(
+                        "DELETE FROM scope_budget WHERE scope=? AND pending=0 AND processes=0",
+                        [scope.as_slice()],
+                    )
+                    .map_err(|_| storage_error())?;
+                }
+            }
         }
-        // A missing scope row means zero in every admission/recovery reader. Keep
-        // the derived working set tied to pending work or logical processes, not
-        // the number of past generations. Receipts and authority stay retained.
-        db.execute(
-            "DELETE FROM scope_budget WHERE scope=? AND pending=0 AND processes=0",
-            [scope.as_slice()],
-        )
-        .map_err(|_| storage_error())?;
         Ok(())
     }
 }

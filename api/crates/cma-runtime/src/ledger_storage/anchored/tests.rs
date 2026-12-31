@@ -172,3 +172,32 @@ async fn anchored_import_preserves_sqlite_locks_across_directory_replacement() {
     drop(db);
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn anchored_sqlite_delete_callback_only_removes_rollback_journal() {
+    let path = std::env::temp_dir().join(format!("anchored-vfs-delete-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&path).unwrap();
+    let database = path.join("ledger.sqlite3");
+    let journal = path.join("ledger.sqlite3-journal");
+    let wal = path.join("ledger.sqlite3-wal");
+    std::fs::write(&database, b"database").unwrap();
+    std::fs::write(&journal, b"journal").unwrap();
+    std::fs::write(&wal, b"wal").unwrap();
+
+    let registration = Vfs::new(Arc::new(File::open(&path).unwrap())).unwrap();
+    let name = std::ffi::CString::new(registration.name()).unwrap();
+    let vfs = unsafe { rusqlite::ffi::sqlite3_vfs_find(name.as_ptr()) };
+    assert!(!vfs.is_null());
+    let delete = unsafe { (*vfs).xDelete.unwrap() };
+    for protected in [c"/ledger.sqlite3", c"/ledger.sqlite3-wal", c"ledger.sqlite3-journal"] {
+        assert_eq!(unsafe { delete(vfs, protected.as_ptr(), 0) }, 2570);
+    }
+    assert_eq!(std::fs::read(&journal).unwrap(), b"journal");
+    assert_eq!(unsafe { delete(vfs, c"/ledger.sqlite3-journal".as_ptr(), 0) }, 0);
+    assert!(!journal.exists());
+    assert_eq!(std::fs::read(&database).unwrap(), b"database");
+    assert_eq!(std::fs::read(&wal).unwrap(), b"wal");
+    assert_eq!(unsafe { delete(vfs, c"/ledger.sqlite3-journal".as_ptr(), 1) }, 2570);
+    drop(registration);
+    std::fs::remove_dir_all(path).unwrap();
+}

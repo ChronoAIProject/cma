@@ -1,0 +1,5 @@
+--- a/src/retirement_rules.rs
++++ b/src/retirement_rules.rs
+@@ -64,1 +64,1 @@
+-            Direction::RestoreHeld => None,
++            Direction::RestoreHeld => Some(TransferStep::WriteCompletion(true)),

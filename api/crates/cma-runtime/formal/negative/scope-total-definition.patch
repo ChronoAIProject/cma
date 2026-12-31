@@ -1,0 +1,5 @@
+--- a/src/retirement_rules_spec.rs
++++ b/src/retirement_rules_spec.rs
+@@ -50,1 +50,1 @@
+-        matches <==> (reported == Some(observed) || (reported is None && observed == 0))
++        matches ==> (reported == Some(observed) || (reported is None && observed == 0))

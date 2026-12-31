@@ -1,0 +1,5 @@
+--- a/src/retirement_rules_spec.rs
++++ b/src/retirement_rules_spec.rs
+@@ -46,1 +46,1 @@
+-        changed <==> current is Some && current.unwrap()@ != next
++        changed ==> current is Some && current.unwrap()@ != next

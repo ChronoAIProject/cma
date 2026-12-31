@@ -1,0 +1,5 @@
+--- a/src/held_import_rules_spec.rs
++++ b/src/held_import_rules_spec.rs
+@@ -24,1 +24,1 @@
+-        &&& (full is Some <==> path is Some && path.unwrap()@ == b"ledger.sqlite3"@
++        &&& (full is Some ==> path is Some && path.unwrap()@ == b"ledger.sqlite3"@

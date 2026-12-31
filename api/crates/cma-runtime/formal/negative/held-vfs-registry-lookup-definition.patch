@@ -1,0 +1,5 @@
+--- a/src/held_import_rules_spec.rs
++++ b/src/held_import_rules_spec.rs
+@@ -68,1 +68,1 @@
+-        allowed <==> (lookup is Default) == found
++        lookup is Candidate || (allowed <==> (lookup is Default) == found)

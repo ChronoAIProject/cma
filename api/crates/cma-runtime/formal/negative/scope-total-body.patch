@@ -1,0 +1,5 @@
+--- a/src/retirement_rules.rs
++++ b/src/retirement_rules.rs
+@@ -119,1 +119,1 @@
+-    reported.unwrap_or(0) == observed
++    reported.unwrap_or(1) == observed

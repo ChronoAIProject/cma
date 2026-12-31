@@ -1,0 +1,5 @@
+--- a/src/retirement_rules_spec.rs
++++ b/src/retirement_rules_spec.rs
+@@ -28,1 +28,1 @@
+-        accepted <==> changed == 1
++        accepted ==> changed == 1

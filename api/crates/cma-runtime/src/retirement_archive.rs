@@ -51,13 +51,7 @@ pub(crate) struct Archive {
     archive_id: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Version {
-    Legacy = 1,
-    Indexed = 2,
-    Collection = 3,
-    Bounded = 4,
-}
+pub(crate) use cma_runtime::retirement_rules::Version;
 
 /// Only a complete source selection and authoritative settled-deletion proof
 /// may construct this input. A source digest alone does not grant retirement.

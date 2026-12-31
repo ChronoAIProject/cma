@@ -1,0 +1,5 @@
+--- a/src/retirement_rules.rs
++++ b/src/retirement_rules.rs
+@@ -124,1 +124,1 @@
+-    if value < 0 || total > i64::MAX - value {
++    if value <= 0 || total > i64::MAX - value {

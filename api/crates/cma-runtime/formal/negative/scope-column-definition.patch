@@ -1,0 +1,11 @@
+--- a/src/retirement_rules_spec.rs
++++ b/src/retirement_rules_spec.rs
+@@ -32,3 +32,5 @@
+-        &&& (column == Some(ScopeColumn::Pending) <==> table is Operations)
+-        &&& (column == Some(ScopeColumn::Processes) <==> table is Processes)
+-        &&& (column is None <==> !(table is Operations || table is Processes))
++        (column == Some(ScopeColumn::Pending)) || {
++        &&& (column == Some(ScopeColumn::Pending) <==> table is Operations)
++        &&& (column == Some(ScopeColumn::Processes) <==> table is Processes)
++        &&& (column is None <==> !(table is Operations || table is Processes))
++        }

@@ -21,3 +21,6 @@ pub mod skill_install_policy;
 pub mod proxy_path;
 pub mod upstream_route;
 pub mod workspace_receipt_path;
+
+pub mod retirement_rules;
+pub mod held_import_rules;

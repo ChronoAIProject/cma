@@ -1,0 +1,5 @@
+--- a/src/retirement_rules.rs
++++ b/src/retirement_rules.rs
+@@ -45,1 +45,1 @@
+-        && records <= 65_536
++        && records < 65_536

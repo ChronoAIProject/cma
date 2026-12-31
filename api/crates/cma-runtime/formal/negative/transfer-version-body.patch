@@ -1,0 +1,5 @@
+--- a/src/retirement_rules.rs
++++ b/src/retirement_rules.rs
+@@ -29,1 +29,1 @@
+-    matches!(version, Version::Legacy | Version::Indexed)
++    matches!(version, Version::Indexed)

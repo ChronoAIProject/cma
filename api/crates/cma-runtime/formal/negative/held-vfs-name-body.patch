@@ -1,0 +1,5 @@
+--- a/src/held_import_rules.rs
++++ b/src/held_import_rules.rs
+@@ -48,1 +48,1 @@
+-        LedgerComponent::Journal => b"ledger.sqlite3-journal\0",
++        LedgerComponent::Journal => b"ledger.sqlite3-wal\0",

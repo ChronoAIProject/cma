@@ -1,0 +1,5 @@
+--- a/src/retirement_rules_spec.rs
++++ b/src/retirement_rules_spec.rs
+@@ -55,1 +55,1 @@
+-        &&& (sum is Some <==> value >= 0 && exact <= i64::MAX)
++        &&& (sum is Some ==> value >= 0 && exact <= i64::MAX)

@@ -1,0 +1,5 @@
+--- a/src/held_import_rules.rs
++++ b/src/held_import_rules.rs
+@@ -118,1 +118,1 @@
+-        Some(LedgerComponent::Journal) => Some((LedgerComponent::Journal, sync != 0)),
++        Some(LedgerComponent::Journal) => Some((LedgerComponent::Journal, sync == 0)),
