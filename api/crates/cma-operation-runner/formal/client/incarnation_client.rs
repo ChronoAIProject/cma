@@ -1,7 +1,7 @@
 use cma_operation_runner::agent_ownership::incarnation::{
     container_at, first_mount_marker, first_mount_window, incarnation_claim_allowed,
     incarnation_prefix, mount_columns, mount_window, pod_mount_evidence, pod_mount_result,
-    prior_incarnation_matches, safe_incarnation, safe_token, saw_volume, select_pod_mount,
+    prior_incarnation_matches, safe_incarnation, safe_incarnation_result, safe_token, saw_volume, select_pod_mount,
     token_byte, IncarnationIdentity, MountObservation, PodMountEvidence,
 };
 
@@ -119,32 +119,51 @@ pub fn check_pod_mount_evidence() {
 }
 
 pub fn check_pod_mount_selection() {
-    use vstd::string::StringSliceAdditionalSpecFns;
     let absent = select_pod_mount(&[], "v", "c");
     assert(absent is None); // checks select_pod_mount_result with check_pod_mount_selection in incarnation::pod_mount_requires_a_volume_and_keeps_the_last_valid_log
+}
 
+proof fn volume_mount_example()
+    ensures pod_mount_result("v", "/tmp", "v", "c", PodMountEvidence::Volume),
+{
+    use vstd::string::StringSliceAdditionalSpecFns;
+    reveal_strlit("v");
+    reveal_strlit("/tmp");
+    reveal_strlit("/dev/termination-log");
+    vstd::string::is_ascii_spec_bytes("v");
+    assert("v".spec_bytes() =~= seq![b'v']);
+    assert(mount_window("v".spec_bytes(), "v".spec_bytes(), 0));
+}
+
+proof fn termination_mount_example()
+    ensures pod_mount_result("ca/1", "/dev/termination-log", "v", "c", PodMountEvidence::Container(1)),
+{
+    use vstd::string::StringSliceAdditionalSpecFns;
+    reveal_strlit("c");
+    reveal_strlit("ca/1");
+    reveal_strlit("/tmp");
+    reveal_strlit("/dev/termination-log");
+    vstd::string::is_ascii_spec_bytes("c");
+    vstd::string::is_ascii_spec_bytes("ca/1");
+    assert("c".spec_bytes() =~= seq![b'c']);
+    assert("ca/1".spec_bytes() =~= seq![b'c', b'a', b'/', b'1']);
+    assert(first_mount_window("ca/1".spec_bytes(), "c".spec_bytes(), 0));
+    let suffix = "ca/1".spec_bytes().subrange(1, 4);
+    assert(suffix =~= seq![b'a', b'/', b'1']);
+    prove_a1_shape(suffix);
+    assert(safe_incarnation_result(suffix, true));
+}
+
+pub fn check_pod_mount_selects_the_proved_log() {
     let mounts: &[MountObservation<'_>] = &[
         MountObservation { root: "v", mount_point: "/tmp" },
         MountObservation { root: "ca/1", mount_point: "/dev/termination-log" },
     ];
     proof {
-        reveal_strlit("v");
-        reveal_strlit("c");
-        reveal_strlit("ca/1");
-        reveal_strlit("/tmp");
-        reveal_strlit("/dev/termination-log");
-        vstd::string::is_ascii_spec_bytes("v");
-        vstd::string::is_ascii_spec_bytes("c");
-        vstd::string::is_ascii_spec_bytes("ca/1");
-        assert("v".spec_bytes() =~= seq![b'v']);
-        assert("c".spec_bytes() =~= seq![b'c']);
-        assert("ca/1".spec_bytes() =~= seq![b'c', b'a', b'/', b'1']);
-        assert(mount_window("v".spec_bytes(), "v".spec_bytes(), 0));
-        assert(first_mount_window("ca/1".spec_bytes(), "c".spec_bytes(), 0));
-        assert("ca/1".spec_bytes().subrange(1, 4) =~= seq![b'a', b'/', b'1']);
-        prove_a1_shape("ca/1".spec_bytes().subrange(1, 4));
-        assert(pod_mount_result("v", "/tmp", "v", "c", PodMountEvidence::Volume));
-        assert(pod_mount_result("ca/1", "/dev/termination-log", "v", "c", PodMountEvidence::Container(1)));
+        volume_mount_example();
+        termination_mount_example();
+        assert(mounts@.len() == 2);
+        assert(pod_mount_result(mounts@[0].root, mounts@[0].mount_point, "v", "c", PodMountEvidence::Volume));
         assert(saw_volume(mounts@, "v", "c", 2));
         assert(container_at(mounts@, 1, "v", "c", 1));
     }
