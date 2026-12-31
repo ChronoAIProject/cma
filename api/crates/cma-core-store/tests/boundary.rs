@@ -1167,3 +1167,6 @@ mod receiver_incarnation_readback;
 
 #[path = "boundary/agent_log_audit_command.rs"]
 mod agent_log_audit_command;
+
+#[path = "boundary/task_audit.rs"]
+mod task_audit;
