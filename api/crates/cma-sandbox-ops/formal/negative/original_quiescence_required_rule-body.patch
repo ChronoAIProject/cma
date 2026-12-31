@@ -1,6 +1,6 @@
 --- a/src/scoped_sandbox_dispatch_rules.rs
 +++ b/src/scoped_sandbox_dispatch_rules.rs
-@@ -39,3 +39,3 @@
+@@ -40,3 +40,3 @@
      match recovery {
 -        Some(receipt) => unsettled_recovery(receipt),
 +        Some(_) => false,

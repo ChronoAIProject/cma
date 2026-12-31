@@ -1,5 +1,6 @@
 //! Route numbered Sandbox effects from the admitted operation kind.
 
+use cma_operation_runner::fenced_timeout::Confirmed;
 use cma_sandbox_domain::lease::MajorOpKind;
 
 use crate::worker::lifecycle::unpublished_recovery_rules::unsettled_recovery;
@@ -92,5 +93,37 @@ pub fn scoped_rollback_receipt<Create, Revive, Image>(
         | (ScopedSandboxRoute::Revive, ScopedRollbackReceipt::Revive(_))
         | (ScopedSandboxRoute::ImageUpdate, ScopedRollbackReceipt::ImageUpdate(_)) => Some(receipt),
         _ => None,
+    }
+}
+
+// Rule — Only the original Applied publication emits the terminal diagnostic.
+#[cfg_attr(verus_keep_ghost, verus_spec(trace => ensures publication_is_applied_rule(confirmation, trace)))]
+pub fn publication_is_applied(confirmation: Option<Confirmed<()>>) -> bool {
+    matches!(confirmation, Some(Confirmed::Applied(())))
+}
+
+// Rule — Retain the exact elapsed milliseconds when they exist and fit in a signed Store value.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures publication_signed_millis_rule(elapsed, result)))]
+pub fn publication_signed_millis(elapsed: Option<u128>) -> Option<i64> {
+    match elapsed {
+        Some(ms) if ms <= i64::MAX as u128 => Some(ms as i64),
+        _ => None,
+    }
+}
+
+// Rule — Admit only numbered operations handled by the Sandbox effect providers.
+#[cfg_attr(verus_keep_ghost, verus_spec(supported => ensures supports_numbered_sandbox_rule(kind, supported)))]
+pub fn supports_numbered_sandbox(kind: MajorOpKind) -> bool {
+    !matches!(scoped_sandbox_route(kind), ScopedSandboxRoute::Unsupported)
+}
+
+// Rule — Only a successful read with a target supplies the original Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(sandbox => ensures image_update_sandbox_rule(read, sandbox)))]
+pub fn image_update_sandbox<Sandbox, Target, Error>(
+    read: Result<Option<(Sandbox, Target)>, Error>,
+) -> Option<Sandbox> {
+    match read {
+        Ok(Some((sandbox, _))) => Some(sandbox),
+        Ok(None) | Err(_) => None,
     }
 }

@@ -1,0 +1,7 @@
+--- a/src/scoped_sandbox_dispatch_rules.rs
++++ b/src/scoped_sandbox_dispatch_rules.rs
+@@ -116,3 +116,3 @@
+ pub fn supports_numbered_sandbox(kind: MajorOpKind) -> bool {
+-    !matches!(scoped_sandbox_route(kind), ScopedSandboxRoute::Unsupported)
++    matches!(scoped_sandbox_route(kind), ScopedSandboxRoute::Unsupported)
+ }

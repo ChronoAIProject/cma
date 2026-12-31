@@ -1,0 +1,7 @@
+--- a/src/scoped_sandbox_dispatch_rules_spec.rs
++++ b/src/scoped_sandbox_dispatch_rules_spec.rs
+@@ -52,3 +52,3 @@
+     match elapsed {
+-        Some(ms) if ms <= i64::MAX as u128 => result == Some(ms as i64),
++        Some(ms) if ms <= i64::MAX as u128 => result == Some(ms as i64) || result is None,
+         _ => result is None,

@@ -6074,6 +6074,10 @@ items = [
     "scoped_sandbox_dispatch_rules::original_quiescence_required",
     "scoped_sandbox_dispatch_rules::scoped_publication_receipt",
     "scoped_sandbox_dispatch_rules::scoped_rollback_receipt",
+    "scoped_sandbox_dispatch_rules::supports_numbered_sandbox",
+    "scoped_sandbox_dispatch_rules::image_update_sandbox",
+    "scoped_sandbox_dispatch_rules::publication_is_applied",
+    "scoped_sandbox_dispatch_rules::publication_signed_millis",
     "scoped_sandbox_dispatch_rules::ScopedSandboxRoute",
     "scoped_sandbox_dispatch_rules::ScopedSandboxRoute::ColdCreate",
     "scoped_sandbox_dispatch_rules::ScopedSandboxRoute::PreparedCreate",
@@ -6100,4 +6104,18 @@ items = [
     "scoped_sandbox_dispatch_rules::ScopedRollbackReceipt::ImageUpdate::0",
     "scoped_sandbox_dispatch_rules::ScopedRollbackReceipt::Create",
     "scoped_sandbox_dispatch_rules::ScopedRollbackReceipt::Create::0",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Drive numbered Sandbox effects and their finality and publication through the original providers."
+items = [
+    "scoped_sandbox_effects",
+    "scoped_sandbox_effects::trace_dispatch",
+    "scoped_sandbox_effects::stopped_numbered_source",
+    "scoped_sandbox_effects::execute_numbered_image_update",
+    "scoped_sandbox_effects::fence_numbered_sandbox",
+    "scoped_sandbox_effects::publish_numbered_sandbox",
+    "scoped_sandbox_effects::publication_time_ms",
+    "scoped_sandbox_effects::publish_numbered_rollback",
 ]

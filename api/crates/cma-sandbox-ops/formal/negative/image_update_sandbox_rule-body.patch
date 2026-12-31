@@ -1,0 +1,7 @@
+--- a/src/scoped_sandbox_dispatch_rules.rs
++++ b/src/scoped_sandbox_dispatch_rules.rs
+@@ -125,3 +125,3 @@
+     match read {
+-        Ok(Some((sandbox, _))) => Some(sandbox),
++        Ok(Some(_)) => None,
+         Ok(None) | Err(_) => None,

@@ -1,0 +1,7 @@
+--- a/src/scoped_sandbox_dispatch_rules_spec.rs
++++ b/src/scoped_sandbox_dispatch_rules_spec.rs
+@@ -58,3 +58,3 @@
+ pub open spec fn supports_numbered_sandbox_rule(kind: MajorOpKind, supported: bool) -> bool {
+-    supported <==> (kind is ProvisionSandbox || kind is ClaimPreparedSandbox
++    supported ==> (kind is ProvisionSandbox || kind is ClaimPreparedSandbox
+         || kind is PauseSandbox || kind is ReviveSandbox || kind is UpdateSandboxImage)

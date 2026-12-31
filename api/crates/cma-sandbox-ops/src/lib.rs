@@ -174,6 +174,7 @@ pub mod review_rules;
 pub mod rules;
 pub mod runtime_attachment;
 pub mod scoped_sandbox_dispatch_rules;
+pub mod scoped_sandbox_effects;
 mod runtime_authority_fields;
 pub mod runtime_authority_rules;
 pub mod runtime_mapping;

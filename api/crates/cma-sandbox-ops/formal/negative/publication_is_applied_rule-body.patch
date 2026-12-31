@@ -1,0 +1,7 @@
+--- a/src/scoped_sandbox_dispatch_rules.rs
++++ b/src/scoped_sandbox_dispatch_rules.rs
+@@ -101,3 +101,3 @@
+ pub fn publication_is_applied(confirmation: Option<Confirmed<()>>) -> bool {
+-    matches!(confirmation, Some(Confirmed::Applied(())))
++    matches!(confirmation, Some(Confirmed::Applied(()) | Confirmed::Replayed(())))
+ }

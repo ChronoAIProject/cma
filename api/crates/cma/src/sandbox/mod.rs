@@ -212,4 +212,5 @@ pub(crate) mod binding_lifecycle_test_support {
     }
 }
 
+#[path = "scoped_sandbox_effect_ports.rs"]
 mod scoped_sandbox_effects;
