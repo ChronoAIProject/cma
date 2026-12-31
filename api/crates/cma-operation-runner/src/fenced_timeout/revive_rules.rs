@@ -96,6 +96,61 @@ pub fn revive_resume_route<D>(dispatch: Option<D>) -> ReviveResumeRoute<D> {
     }
 }
 
+/// The original stop may be verified only after the retained Resume is fenced.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReviveResumeFence {
+    VerifyOriginal,
+    Yield,
+}
+
+// Rule — A confirmed Resume fence permits original-stop verification; a refused fence yields before any probe.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_resume_fence_result(fenced, result)))]
+pub fn revive_resume_fence(fenced: bool) -> ReviveResumeFence {
+    if fenced {
+        ReviveResumeFence::VerifyOriginal
+    } else {
+        ReviveResumeFence::Yield
+    }
+}
+
+/// The actual effect result that determines the next replacement rollback step.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReviveReplacementObservation<P, E> {
+    InitialStop(Result<(), E>),
+    Reservation(Option<P>),
+    Placement { permit: P, current: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReviveReplacementStep<P> {
+    AlreadyStopped,
+    ReserveSuspend,
+    CheckPlacement(P),
+    StopReplacement(P),
+    Yield,
+}
+
+// Rule — Skip reservation for a stopped replacement. Otherwise require the exact reserved permit and current placement before sending its stop.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_replacement_step_result(observed, result)))]
+pub fn revive_replacement_step<P, E>(
+    observed: ReviveReplacementObservation<P, E>,
+) -> ReviveReplacementStep<P> {
+    match observed {
+        ReviveReplacementObservation::InitialStop(Ok(())) => ReviveReplacementStep::AlreadyStopped,
+        ReviveReplacementObservation::InitialStop(Err(_)) => ReviveReplacementStep::ReserveSuspend,
+        ReviveReplacementObservation::Reservation(Some(permit)) => {
+            ReviveReplacementStep::CheckPlacement(permit)
+        }
+        ReviveReplacementObservation::Placement { permit, current: true } => {
+            ReviveReplacementStep::StopReplacement(permit)
+        }
+        ReviveReplacementObservation::Reservation(None)
+        | ReviveReplacementObservation::Placement { current: false, .. } => ReviveReplacementStep::Yield,
+    }
+}
+
 /// The next effect authorized by the durable Resume permit lookup during rollback.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum ReviveRollbackAction<P> {

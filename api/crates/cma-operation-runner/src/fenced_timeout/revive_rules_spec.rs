@@ -36,6 +36,25 @@ pub open spec fn revive_resume_route_result<D>(
     }
 }
 
+pub open spec fn revive_resume_fence_result(fenced: bool, result: ReviveResumeFence) -> bool {
+    (result is VerifyOriginal) <==> fenced
+}
+
+pub open spec fn revive_replacement_step_result<P, E>(
+    observed: ReviveReplacementObservation<P, E>, result: ReviveReplacementStep<P>,
+) -> bool {
+    match observed {
+        ReviveReplacementObservation::InitialStop(Ok(())) => result is AlreadyStopped,
+        ReviveReplacementObservation::InitialStop(Err(_)) => result is ReserveSuspend,
+        ReviveReplacementObservation::Reservation(None) => result is Yield,
+        ReviveReplacementObservation::Reservation(Some(expected)) =>
+            result matches ReviveReplacementStep::CheckPlacement(permit) && permit == expected,
+        ReviveReplacementObservation::Placement { current: false, .. } => result is Yield,
+        ReviveReplacementObservation::Placement { permit: expected, current: true } =>
+            result matches ReviveReplacementStep::StopReplacement(permit) && permit == expected,
+    }
+}
+
 pub open spec fn revive_rollback_lookup_result<P>(
     lookup: Confirmed<Option<P>>, result: ReviveRollbackAction<P>,
 ) -> bool {
