@@ -161,7 +161,7 @@ impl BrowserConnections {
         self.repository_scope_check = scope_check;
     }
 
-    // formal: open — Tokio join and broker futures govern observations. Ordered IDs, metadata uniqueness, row labels, active state masking and readiness are checked. The complete composition of provider types and wire rows remains open. | provider_metadata_rule
+    // formal: blocked — Tokio join! and the async target and broker traits supply observations. use_requirements_first, select_connection_metadata, active_subscription_intent, connection_row_labels and project_requirement_state govern the request plan and row projection. | ready_agent_and_active_handoff_have_distinct_provider_reads
     async fn check(
         &self,
         caller: &Caller,
