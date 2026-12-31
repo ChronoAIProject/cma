@@ -1,1 +1,2 @@
 crate	boundary-test	proved	models
+cma-effective-config	cargo nextest run -p cma-effective-config --test boundary --locked	89	-
