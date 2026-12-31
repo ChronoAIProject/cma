@@ -3,14 +3,24 @@ use std::time::Duration;
 
 use crate::warm_pool::CANDIDATE_PREWARM_DEADLINE_MS;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("release_step_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const LANE_SAFETY_TICK_MS: u64 = 30_000;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const OVERDUE_DEADLINE_FLOOR_MS: u64 = 50;
+
 /// Bounded fallback between event-driven passes when idle.
-pub const LANE_SAFETY_TICK: Duration = Duration::from_secs(30);
+pub const LANE_SAFETY_TICK: Duration = Duration::from_millis(LANE_SAFETY_TICK_MS);
 /// Floor for imminent or overdue candidate deadlines to avoid tight spin loops.
-const OVERDUE_DEADLINE_FLOOR: Duration = Duration::from_millis(50);
-const LANE_SAFETY_TICK_MS: u64 = LANE_SAFETY_TICK.as_millis() as u64;
-const OVERDUE_DEADLINE_FLOOR_MS: u64 = OVERDUE_DEADLINE_FLOOR.as_millis() as u64;
+#[cfg(test)]
+const OVERDUE_DEADLINE_FLOOR: Duration = Duration::from_millis(OVERDUE_DEADLINE_FLOOR_MS);
 
 /// Why a staged candidate was withdrawn.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AbortReason {
     Expired,
@@ -18,6 +28,7 @@ pub enum AbortReason {
 }
 
 /// What one lane evaluation did.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LaneStep {
     /// The lane serves its desired release.
@@ -53,6 +64,7 @@ pub enum LaneStep {
 }
 
 impl LaneStep {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lane_step_label_rule(self, result)))]
     pub fn label(&self) -> &'static str {
         match self {
             Self::Current => "current",
@@ -68,6 +80,9 @@ impl LaneStep {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures lane_candidate_deadline_rule(current_deadline_ms, step, now_ms, result),
+))]
 pub fn active_candidate_deadline_ms<E>(
     current_deadline_ms: Option<i64>,
     step: &Result<LaneStep, E>,
@@ -75,26 +90,36 @@ pub fn active_candidate_deadline_ms<E>(
 ) -> Option<i64> {
     match step {
         Ok(LaneStep::Promoted { .. } | LaneStep::Aborted { .. }) => None,
-        Ok(LaneStep::Staged { .. }) => Some(
-            (i128::from(now_ms) + i128::from(CANDIDATE_PREWARM_DEADLINE_MS)).min(i64::MAX as i128)
-                as i64,
-        ),
+        Ok(LaneStep::Staged { .. }) => {
+            let deadline = now_ms as i128 + CANDIDATE_PREWARM_DEADLINE_MS as i128;
+            Some(if deadline > i64::MAX as i128 {
+                i64::MAX
+            } else {
+                deadline as i64
+            })
+        }
         _ => current_deadline_ms,
     }
 }
 
+// formal: core — Convert the checked millisecond delay into the timer duration. | release_step::next_sleep_ms
 pub fn next_sleep_duration(now_ms: i64, earliest_deadline_ms: Option<i64>) -> Duration {
     Duration::from_millis(next_sleep_ms(now_ms, earliest_deadline_ms))
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lane_sleep_rule(now_ms, earliest_deadline_ms, result)))]
 pub fn next_sleep_ms(now_ms: i64, earliest_deadline_ms: Option<i64>) -> u64 {
     let Some(deadline_ms) = earliest_deadline_ms else {
         return LANE_SAFETY_TICK_MS;
     };
-    let remaining = i128::from(deadline_ms) - i128::from(now_ms);
-    remaining
-        .max(OVERDUE_DEADLINE_FLOOR_MS as i128)
-        .min(LANE_SAFETY_TICK_MS as i128) as u64
+    let remaining = deadline_ms as i128 - now_ms as i128;
+    if remaining <= OVERDUE_DEADLINE_FLOOR_MS as i128 {
+        OVERDUE_DEADLINE_FLOOR_MS
+    } else if remaining >= LANE_SAFETY_TICK_MS as i128 {
+        LANE_SAFETY_TICK_MS
+    } else {
+        remaining as u64
+    }
 }
 
 #[cfg(test)]

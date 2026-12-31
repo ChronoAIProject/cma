@@ -10,6 +10,7 @@ use cma_pools::{
     prepared_completion::{
         complete_step, PreparedCompletion, PreparedCompletionState, PreparedFailureKind,
     },
+    release_step::{active_candidate_deadline_ms, next_sleep_ms, LaneStep},
     released_runtime::ReleasedLane,
     runtime_pointer::valid_digest,
     selection::{effective_replicas, prefer_cached_pool},
@@ -23,6 +24,38 @@ use PreparedPassCause::*;
 mod released_runtime;
 #[path = "cases/warm_pool.rs"]
 mod warm_pool;
+
+#[test]
+fn release_step_labels_and_deadlines_are_stable() {
+    assert_eq!(LaneStep::Current.label(), "current");
+    assert_eq!(LaneStep::Lost.label(), "lost");
+    let staged = Ok::<LaneStep, u8>(LaneStep::Staged {
+        pool_id: "pool".into(),
+    });
+    let promoted = Ok::<LaneStep, u8>(LaneStep::Promoted {
+        pool_id: "pool".into(),
+        superseded_pool_id: None,
+    });
+    assert_eq!(
+        active_candidate_deadline_ms(Some(9), &staged, 20),
+        Some(900_020)
+    );
+    assert_eq!(
+        active_candidate_deadline_ms(Some(9), &staged, i64::MAX - 10),
+        Some(i64::MAX)
+    );
+    assert_eq!(active_candidate_deadline_ms(Some(9), &promoted, 20), None);
+    assert_eq!(
+        active_candidate_deadline_ms(Some(9), &Err(6u8), 20),
+        Some(9)
+    );
+
+    assert_eq!(next_sleep_ms(0, None), 30_000);
+    assert_eq!(next_sleep_ms(100, Some(110)), 50);
+    assert_eq!(next_sleep_ms(100, Some(600)), 500);
+    assert_eq!(next_sleep_ms(i64::MIN, Some(i64::MAX)), 30_000);
+    assert_eq!(next_sleep_ms(i64::MAX, Some(i64::MIN)), 50);
+}
 
 #[test]
 fn preparing_convergence_uses_binding_and_exact_replica_observation() {

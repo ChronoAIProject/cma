@@ -1,0 +1,7 @@
+--- a/src/release_step.rs
++++ b/src/release_step.rs
+@@ -116,3 +116,3 @@
+     if remaining <= OVERDUE_DEADLINE_FLOOR_MS as i128 {
+-        OVERDUE_DEADLINE_FLOOR_MS
++        OVERDUE_DEADLINE_FLOOR_MS + 1
+     } else if remaining >= LANE_SAFETY_TICK_MS as i128 {

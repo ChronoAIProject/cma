@@ -1,0 +1,7 @@
+--- a/src/release_step_spec.rs
++++ b/src/release_step_spec.rs
+@@ -32,3 +32,3 @@
+     &&& (deadline_ms.is_some() && 50 <= gap <= 30_000
+-        ==> result == gap)
++        ==> result <= gap)
+ }

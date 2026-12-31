@@ -18,6 +18,7 @@ use cma_pools::promotion_writes::{
     distinct_predecessor, observed_drain_status, plan_activation, plan_drain, plan_writes,
     valid_request, ActivationRefusal, PromotionDrain, PromotionWrite,
 };
+use cma_pools::release_step::{active_candidate_deadline_ms, next_sleep_ms, LaneStep};
 use cma_pools::released_runtime::{
     CandidateState, PromotionEvidence, ReleasedLane, ReleasedLaneRecord, ReleasedRuntimeRefusal,
 };
@@ -40,6 +41,33 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+
+pub fn check_lane_step_label() {
+    let current = LaneStep::Current.label();
+    let lost = LaneStep::Lost.label();
+    assert(current@ == "current"@ && lost@ == "lost"@); // checks lane_step_label_rule with check_lane_step_label in release_step_labels_and_deadlines_are_stable
+}
+
+pub fn check_lane_candidate_deadline() {
+    let staged = Ok::<LaneStep, u8>(LaneStep::Staged { pool_id: String::new() });
+    let promoted = Ok::<LaneStep, u8>(LaneStep::Promoted {
+        pool_id: String::new(), superseded_pool_id: None,
+    });
+    let ordinary = active_candidate_deadline_ms(Some(9), &staged, 20);
+    let limited = active_candidate_deadline_ms(Some(9), &staged, i64::MAX - 10);
+    let cleared = active_candidate_deadline_ms(Some(9), &promoted, 20);
+    let retained = active_candidate_deadline_ms(Some(9), &Err(6u8), 20);
+    assert(ordinary == Some(900_020i64) && limited == Some(i64::MAX) && cleared.is_none() && retained == Some(9i64)); // checks lane_candidate_deadline_rule with check_lane_candidate_deadline in release_step_labels_and_deadlines_are_stable
+}
+
+pub fn check_lane_sleep() {
+    let absent = next_sleep_ms(0, None);
+    let short = next_sleep_ms(100, Some(110));
+    let ordinary = next_sleep_ms(100, Some(600));
+    let future = next_sleep_ms(i64::MIN, Some(i64::MAX));
+    let overdue = next_sleep_ms(i64::MAX, Some(i64::MIN));
+    assert(absent == 30_000 && short == 50 && ordinary == 500 && future == 30_000 && overdue == 50); // checks lane_sleep_rule with check_lane_sleep in release_step_labels_and_deadlines_are_stable
+}
 
 pub fn check_pool_needs_convergence() {
     let missing = pool_needs_convergence(true, false, false, None, 0);

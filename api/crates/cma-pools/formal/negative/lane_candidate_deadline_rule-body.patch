@@ -1,0 +1,7 @@
+--- a/src/release_step.rs
++++ b/src/release_step.rs
+@@ -93,3 +93,3 @@
+         Ok(LaneStep::Staged { .. }) => {
+-            let deadline = now_ms as i128 + CANDIDATE_PREWARM_DEADLINE_MS as i128;
++            let deadline = now_ms as i128 + 1;
+             Some(if deadline > i64::MAX as i128 {
