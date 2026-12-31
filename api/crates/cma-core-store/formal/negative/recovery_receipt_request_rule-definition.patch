@@ -1,0 +1,9 @@
+--- a/src/agent_capacity_recovery/receipt_read_spec.rs
++++ b/src/agent_capacity_recovery/receipt_read_spec.rs
+@@ -20,3 +20,5 @@
+     let same_request = (stored.failure_sequence, stored.requested_at@) == (request.failure_sequence, request.requested_at@);
+-    allowed == (recovery_identity_result(stored.identity, request.identity, true) && same_request)
++    let same_identity = recovery_identity_result(stored.identity, request.identity, true);
++    if allowed { same_identity && stored.failure_sequence == request.failure_sequence }
++    else { !(same_identity && same_request) }
+ }

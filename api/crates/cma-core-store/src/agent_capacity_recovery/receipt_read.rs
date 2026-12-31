@@ -1,6 +1,6 @@
 //! Select the original recovery publication and retained log reads.
 
-use super::result_rules::ResultPhase;
+use super::result_rules::{recovery_identity_matches, RecoveryIdentity, ResultPhase};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -25,4 +25,23 @@ pub fn recovery_receipt_event(phase: ResultPhase, through: u64) -> Option<u64> {
     } else {
         None
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ReceiptRequest<'a> {
+    pub identity: RecoveryIdentity<'a>,
+    pub failure_sequence: u64,
+    pub requested_at: &'a str,
+}
+
+/// Require the whole original request even when its derived key names the same failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures recovery_receipt_request_rule(stored, request, allowed)))]
+pub fn recovery_receipt_request_matches(
+    stored: ReceiptRequest<'_>,
+    request: ReceiptRequest<'_>,
+) -> bool {
+    recovery_identity_matches(stored.identity, request.identity)
+        && stored.failure_sequence == request.failure_sequence
+        && stored.requested_at == request.requested_at
 }
