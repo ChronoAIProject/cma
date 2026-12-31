@@ -19,3 +19,7 @@ pub use browser_policy::{
     callback_state_rule, callback_token_rule, cookie_suffix, cookie_suffix_rule, login_site_rule,
     matches_callback_state, requires_browser_origin,
 };
+pub use browser_policy::{
+    browser_header_plan, browser_header_plan_rule, browser_http_success, browser_http_success_rule,
+    BrowserHeaderPlan,
+};

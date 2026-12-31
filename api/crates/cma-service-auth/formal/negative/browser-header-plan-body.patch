@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -47,3 +47,3 @@
+ pub fn browser_header_plan(authorization: Option<&[u8]>, method: &str) -> BrowserHeaderPlan {
+-    if authorization.is_some() {
++    if authorization.is_none() {
+         BrowserHeaderPlan::ForwardAuthorization

@@ -1,8 +1,9 @@
 //! Server-held, encrypted sessions. Cookies contain only random opaque handles.
 use crate::browser_policy::{
     accepts_browser_payload, accepts_callback_code, accepts_callback_token, accepts_response_chunk,
-    allows_login_site, browser_location, browser_status, browser_ttl, bypasses_browser_session,
-    check_origin, cookie_suffix, matches_callback_state, requires_browser_origin, select_cookie,
+    allows_login_site, browser_header_plan, browser_http_success, browser_location, browser_status,
+    browser_ttl, bypasses_browser_session, check_origin, cookie_suffix, matches_callback_state,
+    select_cookie, BrowserHeaderPlan,
 };
 use crate::{AuthError, NyxIdAuth};
 use axum::{
@@ -57,6 +58,11 @@ struct Callback {
 struct Token {
     access_token: String,
     token_type: String,
+}
+
+enum SessionRead {
+    Read,
+    Consume,
 }
 
 impl BrowserAuth {
@@ -167,19 +173,18 @@ impl BrowserAuth {
         self.rows.insert_one(doc!{"_id":hash,"kind":kind,"payload":Binary{subtype:BinarySubtype::Generic,bytes:payload},"expires_at":DateTime::from_system_time(SystemTime::now()+Duration::from_secs(seconds))}).await.map_err(|_|AuthError::Unavailable)?;
         Ok(id)
     }
-    // formal: blocked — Apply accepts_browser_payload to the stored byte length before opening the session payload. | driver boundary | Async MongoDB reads, BSON decoding and AEAD opening. | browser_session::browser_session_rejects_short_payload_before_opening
+    // formal: core — Execute the caller's read or consume command and apply accepts_browser_payload before opening the stored payload. | driver boundary | MongoDB supplies the row. BSON and the authenticated decoder supply the bytes and their own results. | browser_policy::accepts_browser_payload
     async fn load<T: serde::de::DeserializeOwned>(
         &self,
         id: &str,
         kind: &str,
-        consume: bool,
+        read: SessionRead,
     ) -> Result<T, AuthError> {
         let hash = hash(id);
         let filter = doc! {"_id":&hash,"kind":kind,"expires_at":{"$gt":DateTime::now()}};
-        let row = if consume {
-            self.rows.find_one_and_delete(filter).await
-        } else {
-            self.rows.find_one(filter).await
+        let row = match read {
+            SessionRead::Read => self.rows.find_one(filter).await,
+            SessionRead::Consume => self.rows.find_one_and_delete(filter).await,
         }
         .map_err(|_| AuthError::Unavailable)?
         .ok_or(AuthError::Unauthenticated)?;
@@ -203,18 +208,22 @@ impl BrowserAuth {
             .map_err(|_| AuthError::Unauthenticated)?;
         serde_json::from_slice(plain).map_err(|_| AuthError::Unavailable)
     }
-    // formal: blocked — Apply requires_browser_origin to the exact method for a cookie credential before loading it. | HTTP boundary | Axum headers, async session load and HTTP bearer header construction. | browser_session::browser_middleware_requires_origin_before_using_a_cookie
+    // formal: core — Forward an explicit Authorization header or follow the proved cookie plan. | HTTP boundary | Axum supplies the original header and method. check_origin checks the observed Origin before the cookie read when required. | browser_policy::browser_header_plan
     async fn headers(&self, headers: &HeaderMap, method: &Method) -> Result<HeaderMap, AuthError> {
-        if headers.contains_key(header::AUTHORIZATION) {
+        let plan = browser_header_plan(
+            headers.get(header::AUTHORIZATION).map(HeaderValue::as_bytes),
+            method.as_str(),
+        );
+        if plan == BrowserHeaderPlan::ForwardAuthorization {
             return Ok(headers.clone());
         }
         let Some(id) = self.cookie_value(headers, false)? else {
             return Ok(headers.clone());
         };
-        if requires_browser_origin(method.as_str()) {
+        if plan == BrowserHeaderPlan::CheckOriginThenReadCookie {
             self.csrf(headers)?;
         }
-        let value: Session = self.load(&id, "session", false).await?;
+        let value: Session = self.load(&id, "session", SessionRead::Read).await?;
         let mut next = headers.clone();
         next.insert(
             header::AUTHORIZATION,
@@ -224,7 +233,7 @@ impl BrowserAuth {
         Ok(next)
     }
 }
-// formal: blocked — Apply bypasses_browser_session to the exact request path before reading browser credentials. | HTTP boundary | Axum Request and Next future. | browser_session::browser_middleware_requires_origin_before_using_a_cookie
+// formal: core — Apply the exact path exemption before reading browser credentials. | HTTP boundary | Axum supplies the path and Next future. The middleware forwards the result of the header plan. | browser_policy::bypasses_browser_session
 async fn credentials(
     State(auth): State<Arc<BrowserAuth>>,
     mut request: Request,
@@ -242,7 +251,7 @@ async fn credentials(
         Err(e) => e.into_response(),
     }
 }
-// formal: blocked — Apply allows_login_site before minting or storing a login transaction. | HTTP boundary | Axum headers and redirect plus the async session effect. | browser_session::browser_login_refuses_cross_site_before_opening_a_transaction
+// formal: core — Apply the proved fetch-site gate before minting or storing a login transaction. | HTTP boundary | Axum supplies the fetch-site header and serializes the redirect. The driver stores the admitted login transaction. | browser_policy::allows_login_site
 async fn login(
     State(auth): State<Arc<BrowserAuth>>,
     headers: HeaderMap,
@@ -279,7 +288,7 @@ async fn login(
     )
         .into_response())
 }
-// formal: blocked — Apply accepts_callback_code before resolving the cookie, then matches_callback_state before consuming it. Apply accepts_callback_token and browser_ttl before rotating the local session. | HTTP boundary | Async MongoDB and HTTP exchange, headers, and wall-clock sampling. | browser_session::browser_callback_refuses_invalid_code_or_state_before_consuming
+// formal: core — Validate the code and match state before consuming the transaction, then apply the proved token and expiry checks before rotating the local session. | HTTP boundary | Headers, MongoDB, Reqwest and the clock supply observations. The cookie selector supplies the previous handle for revocation before insertion. | browser_policy::matches_callback_state
 async fn callback(
     State(auth): State<Arc<BrowserAuth>>,
     headers: HeaderMap,
@@ -293,7 +302,9 @@ async fn callback(
     {
         return Err(AuthError::Unauthenticated);
     }
-    let tx: Transaction = auth.load(&query.state, "transaction", true).await?;
+    let tx: Transaction = auth
+        .load(&query.state, "transaction", SessionRead::Consume)
+        .await?;
     let response = auth
         .auth
         .http
@@ -395,11 +406,11 @@ async fn logout(
     )
         .into_response())
 }
-// formal: blocked — Pass the exact accumulated and next chunk lengths to accepts_response_chunk before appending. | HTTP boundary | Reqwest status, chunk future and Serde decoding. | browser_session::browser_callback_checks_token_response_before_creating_a_session
+// formal: core — Check the status and each chunk before decoding the response body. | HTTP boundary | Reqwest supplies the numeric status and chunk lengths. Serde supplies the decoded value or its error. | browser_policy::accepts_response_chunk
 async fn read_response<T: serde::de::DeserializeOwned>(
     mut response: reqwest::Response,
 ) -> Result<T, AuthError> {
-    if !response.status().is_success() {
+    if !browser_http_success(response.status().as_u16()) {
         return Err(AuthError::Unavailable);
     }
     let mut bytes = Vec::new();

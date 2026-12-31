@@ -181,7 +181,10 @@ async fn browser_middleware_requires_origin_before_using_a_cookie() {
     }
     let response = client
         .post(format!("{url}/protected"))
-        .header(header::COOKIE, format!("{COOKIE}={HANDLE}"))
+        .header(
+            header::COOKIE,
+            format!("{COOKIE}={HANDLE}; {COOKIE}={HANDLE}"),
+        )
         .header(header::AUTHORIZATION, "Bearer fixture-header")
         .send()
         .await
@@ -302,6 +305,7 @@ async fn browser_session_rejects_short_payload_before_opening() {
 
 #[tokio::test]
 async fn browser_callback_checks_token_response_before_creating_a_session() {
+    const PREVIOUS: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     let valid = json!({"token_type":"BeArEr", "access_token":"token"}).to_string();
     let oversized_body = format!("{valid}{}", " ".repeat(65537 - valid.len()));
     let exact_body = format!("{valid}{}", " ".repeat(65536 - valid.len()));
@@ -319,7 +323,8 @@ async fn browser_callback_checks_token_response_before_creating_a_session() {
             false,
         ),
         (200, oversized_body, 503, false),
-        (200, exact_body, 303, true),
+        (300, valid, 503, false),
+        (299, exact_body, 303, true),
     ];
     for (status, body, expected, saves) in responses {
         let introspection = Arc::new(Mutex::new(0));
@@ -340,6 +345,7 @@ async fn browser_callback_checks_token_response_before_creating_a_session() {
         let mut replies = vec![doc! {"ok": 1, "value": transaction}];
         if saves {
             replies.push(doc! {"ok": 1, "n": 1});
+            replies.push(doc! {"ok": 1, "n": 1});
         }
         let (db, mut commands, peer) = recording_db(replies).await;
         let (url, server) = serve(Arc::new(browser(&db, &issuer)).routes()).await;
@@ -349,7 +355,10 @@ async fn browser_callback_checks_token_response_before_creating_a_session() {
             .unwrap()
             .get(format!("{url}/auth/callback"))
             .query(&[("code", "code"), ("state", HANDLE)])
-            .header(header::COOKIE, format!("{COOKIE}-login={HANDLE}"))
+            .header(
+                header::COOKIE,
+                format!("{COOKIE}-login={HANDLE}; {COOKIE}={PREVIOUS}"),
+            )
             .send()
             .await
             .unwrap();
@@ -363,6 +372,18 @@ async fn browser_callback_checks_token_response_before_creating_a_session() {
             "eg_auth_sessions"
         );
         if saves {
+            let revoke = commands.try_recv().unwrap();
+            assert_eq!(revoke.get_str("delete").unwrap(), "eg_auth_sessions");
+            let delete = revoke.get_array("deletes").unwrap()[0]
+                .as_document()
+                .unwrap();
+            assert_eq!(
+                delete.get_document("q").unwrap(),
+                &doc! {
+                    "_id": URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, PREVIOUS.as_bytes())),
+                    "kind": "session",
+                }
+            );
             let cookies: Vec<_> = response
                 .headers()
                 .get_all(header::SET_COOKIE)
@@ -433,6 +454,28 @@ async fn recording_db(
     (db, commands, peer)
 }
 
+fn read_mongo_command(body: &[u8]) -> Document {
+    assert_eq!(body[4], 0);
+    let mut sections = io::Cursor::new(&body[5..]);
+    let mut command = Document::from_reader(&mut sections).unwrap();
+    let remaining = &body[5 + sections.position() as usize..];
+    if let Some((kind, sequence)) = remaining.split_first() {
+        assert_eq!(*kind, 1);
+        let size = i32::from_le_bytes(sequence[..4].try_into().unwrap()) as usize;
+        assert_eq!(size, sequence.len());
+        let name_end = sequence[4..].iter().position(|byte| *byte == 0).unwrap() + 4;
+        let identifier = &sequence[4..name_end];
+        let documents = &sequence[name_end + 1..];
+        let mut records = io::Cursor::new(documents);
+        let mut values = Vec::new();
+        while records.position() < documents.len() as u64 {
+            values.push(Document::from_reader(&mut records).unwrap());
+        }
+        command.insert(std::str::from_utf8(identifier).unwrap(), values);
+    }
+    command
+}
+
 async fn mongo_connection(
     mut socket: TcpStream,
     observed: mpsc::UnboundedSender<Document>,
@@ -450,8 +493,7 @@ async fn mongo_connection(
         assert_eq!(i32::from_le_bytes(header[12..].try_into().unwrap()), 2013);
         let mut message = vec![0; length as usize - header.len()];
         socket.read_exact(&mut message).await?;
-        assert_eq!(message[4], 0);
-        let command = Document::from_reader(&message[5..]).unwrap();
+        let command = read_mongo_command(&message);
         let reply = if command.get_str("$db").ok() == Some("admin")
             && command
                 .keys()

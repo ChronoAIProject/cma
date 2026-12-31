@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -128,3 +128,3 @@
+ pub fn browser_http_success(status: u16) -> bool {
+-    (200..300).contains(&status)
++    (200..=300).contains(&status)
+ }

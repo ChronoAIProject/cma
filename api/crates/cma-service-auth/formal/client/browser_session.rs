@@ -1,7 +1,8 @@
 use cma_service_auth::{
     accepts_browser_payload, accepts_callback_code, accepts_callback_token, accepts_response_chunk,
-    allows_login_site, browser_location, browser_status, browser_ttl, bypasses_browser_session,
-    cookie_suffix, matches_callback_state, requires_browser_origin, AuthError,
+    allows_login_site, browser_header_plan, browser_http_success, browser_location, browser_status,
+    browser_ttl, bypasses_browser_session, cookie_suffix, matches_callback_state,
+    requires_browser_origin, AuthError, BrowserHeaderPlan,
 };
 use vstd::prelude::*;
 
@@ -27,6 +28,13 @@ pub fn check_browser_method() {
     let options = requires_browser_origin("OPTIONS");
     let post = requires_browser_origin("POST");
     assert(!get && !head && !options && post); // checks browser_method_rule as browser-method with browser_session::check_browser_method in browser_session::browser_middleware_requires_origin_before_using_a_cookie
+}
+
+pub fn check_browser_header_plan() {
+    let explicit = browser_header_plan(Some(b""), "POST");
+    let read = browser_header_plan(None, "GET");
+    let checked = browser_header_plan(None, "POST");
+    assert(explicit == BrowserHeaderPlan::ForwardAuthorization && read == BrowserHeaderPlan::ReadCookie && checked == BrowserHeaderPlan::CheckOriginThenReadCookie); // checks browser_header_plan_rule as browser-header-plan with browser_session::check_browser_header_plan in browser_session::browser_middleware_requires_origin_before_using_a_cookie
 }
 
 pub fn check_browser_route() {
@@ -88,6 +96,14 @@ pub fn check_browser_response() {
     let over = accepts_response_chunk(65535, 2);
     let huge = accepts_response_chunk(1, usize::MAX);
     assert(exact && !over && !huge); // checks browser_response_rule as browser-response with browser_session::check_browser_response in browser_session::browser_callback_checks_token_response_before_creating_a_session
+}
+
+pub fn check_browser_http_success() {
+    let before = browser_http_success(199);
+    let first = browser_http_success(200);
+    let last = browser_http_success(299);
+    let redirect = browser_http_success(300);
+    assert(!before && first && last && !redirect); // checks browser_http_success_rule as browser-http-success with browser_session::check_browser_http_success in browser_session::browser_callback_checks_token_response_before_creating_a_session
 }
 
 pub fn check_browser_status() {

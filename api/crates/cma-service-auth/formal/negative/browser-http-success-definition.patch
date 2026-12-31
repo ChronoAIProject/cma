@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -73,3 +73,3 @@
+ pub open spec fn browser_http_success_rule(status: u16, result: bool) -> bool {
+-    result == (200 <= status <= 299)
++    status == 300 || result == (200 <= status <= 299)
+ }

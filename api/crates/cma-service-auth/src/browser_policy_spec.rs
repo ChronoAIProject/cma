@@ -16,6 +16,14 @@ pub open spec fn browser_method_rule(method: &str, result: bool) -> bool {
     result == !(method@ == "GET"@ || method@ == "HEAD"@ || method@ == "OPTIONS"@)
 }
 
+pub open spec fn browser_header_plan_rule(authorization: Option<&[u8]>, method: &str, plan: BrowserHeaderPlan) -> bool {
+    match plan {
+        BrowserHeaderPlan::ForwardAuthorization => authorization.is_some(),
+        BrowserHeaderPlan::ReadCookie => authorization.is_none() && browser_method_rule(method, false),
+        BrowserHeaderPlan::CheckOriginThenReadCookie => authorization.is_none() && browser_method_rule(method, true),
+    }
+}
+
 pub open spec fn browser_route_rule(path: Seq<u8>, result: bool) -> bool {
     result == (
         (path.len() >= 6 && path.take(6) =~= seq![47u8, 97u8, 117u8, 116u8, 104u8, 47u8])
@@ -60,6 +68,10 @@ pub open spec fn browser_payload_rule(bytes: usize, result: bool) -> bool {
 
 pub open spec fn browser_response_rule(received: usize, chunk: usize, result: bool) -> bool {
     result == (received as int + chunk as int <= 65536)
+}
+
+pub open spec fn browser_http_success_rule(status: u16, result: bool) -> bool {
+    result == (200 <= status <= 299)
 }
 
 pub open spec fn browser_status_rule(error: &AuthError, status: u16) -> bool {

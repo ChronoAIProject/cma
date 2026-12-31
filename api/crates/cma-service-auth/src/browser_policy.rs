@@ -35,6 +35,25 @@ pub fn requires_browser_origin(method: &str) -> bool {
     method != "GET" && method != "HEAD" && method != "OPTIONS"
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BrowserHeaderPlan {
+    ForwardAuthorization,
+    ReadCookie,
+    CheckOriginThenReadCookie,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_header_plan_rule(authorization, method, result)))]
+pub fn browser_header_plan(authorization: Option<&[u8]>, method: &str) -> BrowserHeaderPlan {
+    if authorization.is_some() {
+        BrowserHeaderPlan::ForwardAuthorization
+    } else if requires_browser_origin(method) {
+        BrowserHeaderPlan::CheckOriginThenReadCookie
+    } else {
+        BrowserHeaderPlan::ReadCookie
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_route_rule(path@, result)))]
 pub fn bypasses_browser_session(path: &[u8]) -> bool {
     (path.len() >= 6
@@ -103,6 +122,11 @@ pub fn accepts_browser_payload(bytes: usize) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_response_rule(received, chunk, result)))]
 pub fn accepts_response_chunk(received: usize, chunk: usize) -> bool {
     received <= 65_536 && chunk <= 65_536 - received
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_http_success_rule(status, result)))]
+pub fn browser_http_success(status: u16) -> bool {
+    (200..300).contains(&status)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_status_rule(error, result)))]

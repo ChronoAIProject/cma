@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -20,3 +20,3 @@
+     match plan {
+-        BrowserHeaderPlan::ForwardAuthorization => authorization.is_some(),
++        BrowserHeaderPlan::ForwardAuthorization => true,
+         BrowserHeaderPlan::ReadCookie => authorization.is_none() && browser_method_rule(method, false),
