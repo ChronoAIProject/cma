@@ -8,7 +8,10 @@ use cma_runtime_wire::wire::v4::{
 use serde::{de::DeserializeOwned, Serialize};
 use sha2::{Digest, Sha256};
 
-use cma_runtime::control_credentials::{runtime_credential_installed, runtime_unowned_preparation};
+use cma_runtime::control_credentials::{
+    runtime_credential_installed, runtime_preparation_gate, runtime_unowned_preparation,
+    PreparationGate, PreparationRequest,
+};
 
 use super::Supervisor;
 use crate::failure::{Result, RuntimeError};
@@ -33,15 +36,21 @@ impl Supervisor {
         }
     }
 
+    // formal: core — Choose admission from the request tag and apply only the selected gate. | control_credentials::runtime_preparation_gate
     pub(super) async fn authorize_preparation(
         &self,
         request: &cma_runtime_wire::wire::RequestFrame,
     ) -> Result<()> {
         use cma_runtime_wire::wire::RequestFrame;
-        match request {
-            RequestFrame::CacheSkillArchive(_) => self.require_preparation().await,
-            RequestFrame::Resources => Ok(()),
-            _ => self.require_credentialed().await,
+        let kind = match request {
+            RequestFrame::Resources => PreparationRequest::Resources,
+            RequestFrame::CacheSkillArchive(_) => PreparationRequest::CacheSkillArchive,
+            _ => PreparationRequest::Other,
+        };
+        match runtime_preparation_gate(kind) {
+            PreparationGate::Observation => Ok(()),
+            PreparationGate::Preparation => self.require_preparation().await,
+            PreparationGate::Credentialed => self.require_credentialed().await,
         }
     }
     pub(crate) async fn ensure_workspace_idle(&self, workspace: &str) -> Result<()> {

@@ -1,0 +1,7 @@
+--- a/src/control_credentials_spec.rs
++++ b/src/control_credentials_spec.rs
+@@ -38,3 +38,3 @@
+         PreparationRequest::CacheSkillArchive => gate is Preparation,
+-        PreparationRequest::Other => gate is Credentialed,
++        PreparationRequest::Other => true,
+     }

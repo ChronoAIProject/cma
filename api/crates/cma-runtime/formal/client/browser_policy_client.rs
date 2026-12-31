@@ -92,4 +92,19 @@ pub fn check_browser_process_group(pid: u32) {
     assert(maximum is Some && maximum.unwrap() as int == -(i32::MAX as int) && overflow is None && missing is None && (target is Some ==> target.unwrap() as int == -(pid as int))); // checks browser_process_group_rule with browser_policy_client::check_browser_process_group in browser_policy::process_group_target_requires_a_representable_child_id
 }
 
+pub fn check_browser_control_identity(agent: &str, boot: &str, context: &str) {
+    let projected = browser_control_identity(agent, boot, Some(context));
+    let missing = browser_control_identity(agent, boot, None);
+    let empty = browser_control_identity("slot", "boot", Some(""));
+    let ghost same_identity = match &projected {
+        Some(value) => value.agent_id@ == agent@ && value.boot_id@ == boot@ && value.context_id@ == context@,
+        None => false,
+    };
+    let ghost empty_context = match &empty {
+        Some(value) => value.context_id@ == ""@,
+        None => false,
+    };
+    assert(same_identity && missing is None && empty_context); // checks browser_control_identity_rule with browser_policy_client::check_browser_control_identity in browser_policy::browser_receipt_uses_the_request_and_requires_the_mediator_context
+}
+
 }

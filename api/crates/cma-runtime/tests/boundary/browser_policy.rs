@@ -1,7 +1,8 @@
 use cma_runtime::browser_policy::{
-    browser_directory_identity, browser_evict, browser_launch, browser_mediator_code,
-    browser_needs_start, browser_process_group_target, browser_reply, browser_reply_remaining,
-    browser_runtime_matches, browser_search_path, BrowserLaunch, BrowserReply,
+    browser_control_identity, browser_directory_identity, browser_evict, browser_launch,
+    browser_mediator_code, browser_needs_start, browser_process_group_target, browser_reply,
+    browser_reply_remaining, browser_runtime_matches, browser_search_path, BrowserLaunch,
+    BrowserReply,
 };
 
 #[test]
@@ -106,4 +107,19 @@ fn process_group_target_requires_a_representable_child_id() {
         None
     );
     assert_eq!(browser_process_group_target(None), None);
+}
+
+#[test]
+fn browser_receipt_uses_the_request_and_requires_the_mediator_context() {
+    let receipt = browser_control_identity("slot", "boot", Some("context")).unwrap();
+    assert_eq!(receipt.agent_id, "slot");
+    assert_eq!(receipt.boot_id, "boot");
+    assert_eq!(receipt.context_id, "context");
+    assert!(browser_control_identity("slot", "boot", None).is_none());
+    assert_eq!(
+        browser_control_identity("slot", "boot", Some(""))
+            .unwrap()
+            .context_id,
+        ""
+    );
 }

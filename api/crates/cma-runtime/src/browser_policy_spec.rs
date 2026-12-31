@@ -73,4 +73,19 @@ pub open spec fn browser_process_group_rule(child: Option<u32>, target: Option<i
     }
 }
 
+pub open spec fn browser_control_identity_rule(
+    agent_id: &str, boot_id: &str, context_id: Option<&str>,
+    identity: Option<BrowserControlIdentity<'_>>,
+) -> bool {
+    match (context_id, identity) {
+        (Some(context), Some(receipt)) => {
+            &&& receipt.agent_id@ == agent_id@
+            &&& receipt.boot_id@ == boot_id@
+            &&& receipt.context_id@ == context@
+        },
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 }

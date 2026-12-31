@@ -1,0 +1,7 @@
+--- a/src/control_credentials.rs
++++ b/src/control_credentials.rs
+@@ -65,3 +65,3 @@
+         PreparationRequest::CacheSkillArchive => PreparationGate::Preparation,
+-        PreparationRequest::Other => PreparationGate::Credentialed,
++        PreparationRequest::Other => PreparationGate::Observation,
+     }

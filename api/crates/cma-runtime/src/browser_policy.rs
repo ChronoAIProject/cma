@@ -130,3 +130,29 @@ pub fn browser_process_group_target(child: Option<u32>) -> Option<i32> {
         _ => None,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct BrowserControlIdentity<'a> {
+    pub agent_id: &'a str,
+    pub boot_id: &'a str,
+    pub context_id: String,
+}
+
+/// Bind the receipt to the requesting Agent and boot, and the mediator's string context.
+#[cfg_attr(verus_keep_ghost, verus_spec(identity =>
+    ensures browser_control_identity_rule(agent_id, boot_id, context_id, identity)
+))]
+pub fn browser_control_identity<'a>(
+    agent_id: &'a str,
+    boot_id: &'a str,
+    context_id: Option<&str>,
+) -> Option<BrowserControlIdentity<'a>> {
+    match context_id {
+        Some(context_id) => Some(BrowserControlIdentity {
+            agent_id,
+            boot_id,
+            context_id: context_id.to_owned(),
+        }),
+        None => None,
+    }
+}

@@ -32,4 +32,12 @@ pub open spec fn unowned_preparation_phase_rule(observed: Option<Phase>, allowed
     &&& (observed == Some(Phase::Installed) ==> allowed)
 }
 
+pub open spec fn runtime_preparation_gate_rule(request: PreparationRequest, gate: PreparationGate) -> bool {
+    match request {
+        PreparationRequest::Resources => gate is Observation,
+        PreparationRequest::CacheSkillArchive => gate is Preparation,
+        PreparationRequest::Other => gate is Credentialed,
+    }
+}
+
 }

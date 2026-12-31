@@ -1,0 +1,6 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -81,3 +81,2 @@
+         (Some(context), Some(receipt)) => {
+-            &&& receipt.agent_id@ == agent_id@
+             &&& receipt.boot_id@ == boot_id@

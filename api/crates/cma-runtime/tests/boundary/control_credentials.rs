@@ -52,3 +52,22 @@ fn unowned_preparation_requires_observed_installation() {
     assert!(runtime_unowned_preparation(Some(Phase::Installed)));
     assert!(!runtime_unowned_preparation(Some(Phase::Credentialed)));
 }
+
+#[test]
+fn preparation_gate_is_limited_to_the_original_request_tags() {
+    use cma_runtime::control_credentials::{
+        runtime_preparation_gate, PreparationGate, PreparationRequest,
+    };
+    assert_eq!(
+        runtime_preparation_gate(PreparationRequest::Resources),
+        PreparationGate::Observation
+    );
+    assert_eq!(
+        runtime_preparation_gate(PreparationRequest::CacheSkillArchive),
+        PreparationGate::Preparation
+    );
+    assert_eq!(
+        runtime_preparation_gate(PreparationRequest::Other),
+        PreparationGate::Credentialed
+    );
+}

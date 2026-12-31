@@ -73,6 +73,11 @@ items = [
     "browser_policy::browser_directory_identity",
     "browser_policy::browser_search_path",
     "browser_policy::browser_process_group_target",
+    "browser_policy::BrowserControlIdentity",
+    "browser_policy::BrowserControlIdentity::agent_id",
+    "browser_policy::BrowserControlIdentity::boot_id",
+    "browser_policy::BrowserControlIdentity::context_id",
+    "browser_policy::browser_control_identity",
 ]
 
 [[package.metadata.cma.does]]
@@ -85,6 +90,15 @@ items = [
     "control_credentials::single_control_token",
     "control_credentials::runtime_credential_installed",
     "control_credentials::runtime_unowned_preparation",
+    "control_credentials::PreparationRequest",
+    "control_credentials::PreparationRequest::Resources",
+    "control_credentials::PreparationRequest::CacheSkillArchive",
+    "control_credentials::PreparationRequest::Other",
+    "control_credentials::PreparationGate",
+    "control_credentials::PreparationGate::Observation",
+    "control_credentials::PreparationGate::Preparation",
+    "control_credentials::PreparationGate::Credentialed",
+    "control_credentials::runtime_preparation_gate",
 ]
 
 [[package.metadata.cma.does]]

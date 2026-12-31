@@ -3,8 +3,9 @@ use crate::{
     failure::{Result, RuntimeError},
 };
 use cma_runtime::browser_policy::{
-    browser_directory_identity, browser_mediator_code, browser_process_group_target, browser_reply,
-    browser_reply_remaining, browser_search_path, BrowserReply,
+    browser_control_identity, browser_directory_identity, browser_mediator_code,
+    browser_process_group_target, browser_reply, browser_reply_remaining, browser_search_path,
+    BrowserReply,
 };
 use cma_runtime_wire::browser::{BrowserObservation, BrowserRequest};
 use sha2::{Digest, Sha256};
@@ -102,6 +103,7 @@ impl Browser {
         self.transport_closed
     }
 
+    // formal: core — Apply the mediator reply decision before forwarding the unchanged wire-validated observation. | browser_policy::browser_reply
     pub(crate) async fn exchange(
         &mut self,
         request: &BrowserRequest,
@@ -117,6 +119,7 @@ impl Browser {
         Ok(observation)
     }
 
+    // formal: core — Require a mediator context and bind the receipt identity before applying the existing wire status validator. | browser_policy::browser_control_identity
     pub(crate) async fn control(
         &mut self,
         request: &cma_runtime_wire::browser_control::BrowserControlRequest,
@@ -124,19 +127,21 @@ impl Browser {
         let mut value = serde_json::to_value(request).map_err(|_| unavailable())?;
         value["operation"] = serde_json::json!("control");
         let value = self.raw(value).await?;
-        let context_id = value["context_id"]
-            .as_str()
-            .ok_or_else(unavailable)?
-            .to_owned();
+        let identity = browser_control_identity(
+            request.agent_id.as_str(),
+            &request.boot_id,
+            value["context_id"].as_str(),
+        )
+        .ok_or_else(unavailable)?;
         let control: cma_runtime_wire::browser_control::BrowserControlStatus =
             serde_json::from_value(value).map_err(|_| unavailable())?;
         if !control.valid() {
             return Err(unavailable());
         }
         Ok(cma_runtime_wire::browser_control::BrowserControlReceipt {
-            agent_id: request.agent_id.clone(),
-            boot_id: request.boot_id.clone(),
-            context_id,
+            agent_id: cma_runtime_wire::agent::AgentSlot(identity.agent_id.to_owned()),
+            boot_id: identity.boot_id.to_owned(),
+            context_id: identity.context_id,
             control,
         })
     }
@@ -197,6 +202,7 @@ impl Drop for Browser {
     }
 }
 
+// formal: no decision — Report the fixed browser transport refusal.
 fn unavailable() -> RuntimeError {
     RuntimeError::rejected("browser_disconnected", "Agent browser is unavailable")
 }

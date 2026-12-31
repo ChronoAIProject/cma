@@ -73,4 +73,12 @@ pub fn check_unowned_preparation_phase(observed: Option<Phase>) {
     assert(installed && !provisioned && !absent && (allowed ==> observed == Some(Phase::Installed))); // checks unowned_preparation_phase_rule with control_credentials_client::check_unowned_preparation_phase in control_credentials::unowned_preparation_requires_observed_installation
 }
 
+pub fn check_runtime_preparation_gate(request: PreparationRequest) {
+    let gate = runtime_preparation_gate(request);
+    let observation = runtime_preparation_gate(PreparationRequest::Resources);
+    let archive = runtime_preparation_gate(PreparationRequest::CacheSkillArchive);
+    let ordinary = runtime_preparation_gate(PreparationRequest::Other);
+    assert(observation is Observation && archive is Preparation && ordinary is Credentialed && ((gate is Observation) <==> (request is Resources)) && ((gate is Preparation) <==> (request is CacheSkillArchive))); // checks runtime_preparation_gate_rule with control_credentials_client::check_runtime_preparation_gate in control_credentials::preparation_gate_is_limited_to_the_original_request_tags
+}
+
 }

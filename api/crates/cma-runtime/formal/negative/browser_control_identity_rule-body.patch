@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -151,3 +151,3 @@
+         Some(context_id) => Some(BrowserControlIdentity {
+-            agent_id,
++            agent_id: boot_id,
+             boot_id,

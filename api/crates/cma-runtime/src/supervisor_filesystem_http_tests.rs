@@ -221,6 +221,24 @@ async fn browser_mediator_ignores_stale_replies_and_rejects_future_ids() {
             "printf '%s\\n' '{\"id\":3,\"error\":\"browser_identity\"}'\n",
             "IFS= read -r request || exit 1\n",
             "printf '%s\\n' '{\"id\":3,\"error\":\"browser_input_invalid\"}'\n",
+            r#"
+observation() {
+    printf '{"id":%s,"value":{"state":"ready","location":"Blank page","observers":0,"captures":0,"bytes":0,"min_interval_ms":1000,"fresh_for_ms":3000,"max_frame_bytes":262144,"max_observers":%s}}\n' "$1" "$2"
+}
+control() {
+    printf '{"id":%s,"value":{"context_id":%s,"agent_id":"wrong","boot_id":"wrong","state":"agent","revision":9,"lease_duration_ms":%s,"audit":[]}}\n' "$1" "$2" "$3"
+}
+IFS= read -r request || exit 1
+observation 4 17
+IFS= read -r request || exit 1
+observation 5 16
+IFS= read -r request || exit 1
+control 6 null 15000
+IFS= read -r request || exit 1
+control 7 '"mediator-context"' 1
+IFS= read -r request || exit 1
+control 8 '"mediator-context"' 15000
+"#,
         ),
     )
     .unwrap();
@@ -250,6 +268,65 @@ async fn browser_mediator_ignores_stale_replies_and_rejects_future_ids() {
     ] {
         assert_eq!(exchange(&router, status.clone()).await["code"], expected);
     }
+    assert_eq!(exchange(&router, status.clone()).await["code"], "browser_disconnected");
+    let observation = exchange(&router, status).await;
+    assert_eq!(observation["t"], "browser");
+    assert_eq!(observation["observation"]["state"], "ready");
+
+    let control = json!({
+        "t": "browser_control", "sandbox_id": "sandbox-test", "runtime_generation": 1,
+        "boot_id": supervisor.boot_id, "agent_id": "agent-browser", "command": "status",
+        "actor": "fixture", "client_id": "fixture-client",
+    });
+    for _ in 0..2 {
+        assert_eq!(exchange(&router, control.clone()).await["code"], "browser_disconnected");
+    }
+    let response = exchange(&router, control).await;
+    assert_eq!(response["t"], "browser_control");
+    assert_eq!(response["agent_id"], "agent-browser");
+    assert_eq!(response["boot_id"], supervisor.boot_id.as_str());
+    assert_eq!(response["context_id"], "mediator-context");
+    assert_eq!(response["control"]["revision"], 9);
+}
+
+#[tokio::test]
+async fn credential_preparation_gate_preserves_public_observation_and_installed_cache() {
+    use cma_runtime_wire::{agent::SkillArchive, wire::{RequestFrame, ResponseFrame}};
+
+    let fixture = FilesystemFixture(std::env::temp_dir().join(format!(
+        "cma-preparation-gate-{}",
+        uuid::Uuid::new_v4().simple()
+    )));
+    let config = RuntimeConfig::for_test(fixture.0.join("home"));
+    let supervisor = Supervisor::new(config, SupervisorBoundary::default()).unwrap();
+    assert!(matches!(
+        supervisor.execute(RequestFrame::Resources).await.unwrap(),
+        ResponseFrame::Resources(_)
+    ));
+    let archive = RequestFrame::CacheSkillArchive(SkillArchive {
+        sha256: "0".repeat(64),
+        bytes: Vec::new(),
+    });
+    assert_eq!(
+        supervisor.execute(archive.clone()).await.unwrap_err().code,
+        "credential_not_installed"
+    );
+    supervisor
+        .prepare_installation_for_test(&InstallIntent::new("preparation-gate-install", Vec::new()))
+        .await
+        .unwrap();
+    assert_eq!(
+        supervisor.execute(archive).await.unwrap_err().code,
+        "skill_checksum_mismatch"
+    );
+    let ordinary: RequestFrame = serde_json::from_value(json!({
+        "t": "list_agent_files", "sandbox_id": "sandbox-test", "runtime_generation": 1,
+        "boot_id": supervisor.boot_id, "path": "", "owner_access": false, "protected_paths": [],
+    })).unwrap();
+    assert_eq!(
+        supervisor.execute(ordinary).await.unwrap_err().code,
+        "credential_not_installed"
+    );
 }
 
 #[tokio::test]

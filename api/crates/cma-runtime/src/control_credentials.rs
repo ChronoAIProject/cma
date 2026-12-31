@@ -40,3 +40,29 @@ pub fn runtime_credential_installed(phase: Phase) -> bool {
 pub fn runtime_unowned_preparation(observed: Option<Phase>) -> bool {
     matches!(observed, Some(Phase::Installed))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PreparationRequest {
+    Resources,
+    CacheSkillArchive,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PreparationGate {
+    Observation,
+    Preparation,
+    Credentialed,
+}
+
+/// Select the admission gate for the operation named by the Runtime request.
+#[cfg_attr(verus_keep_ghost, verus_spec(gate => ensures runtime_preparation_gate_rule(request, gate)))]
+pub fn runtime_preparation_gate(request: PreparationRequest) -> PreparationGate {
+    match request {
+        PreparationRequest::Resources => PreparationGate::Observation,
+        PreparationRequest::CacheSkillArchive => PreparationGate::Preparation,
+        PreparationRequest::Other => PreparationGate::Credentialed,
+    }
+}
