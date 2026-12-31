@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_rules_spec.rs
++++ b/src/fenced_timeout/pause_rules_spec.rs
+@@ -153,3 +153,3 @@
+                 && runtime.generation == Some(generation);
+-            accepted <==> exact && home@ == home_identity@
++            (accepted ==> exact) && ((exact && home@ == home_identity@) ==> accepted)
+         },

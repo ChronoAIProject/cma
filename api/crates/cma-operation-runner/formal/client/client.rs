@@ -12,6 +12,9 @@ use vstd::utf8::encode_utf8;
 
 include!("receiver_client.rs");
 
+#[path = "pause_client.rs"]
+mod pause_client;
+
 verus! {
 
 pub fn check_workspace_probe() {

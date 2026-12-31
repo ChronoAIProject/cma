@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_rules.rs
++++ b/src/fenced_timeout/pause_rules.rs
+@@ -181,3 +181,3 @@
+         || observed.owner != owner
+-        || observed.generation != Some(generation)
++        || observed.generation.is_none()
+         || observed.has_turn
