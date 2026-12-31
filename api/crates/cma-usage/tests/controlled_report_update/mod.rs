@@ -64,3 +64,24 @@ async fn rejects_oversized_batches_before_checking_the_circuit() {
         .await;
     assert!(matches!(blocked, Err(MetricsError::Unavailable)));
 }
+
+#[test]
+fn rollup_batch_boundaries() {
+    use cma_usage::controlled_report_update::next_rollup_batch;
+
+    let mut offset = 0;
+    assert_eq!(next_rollup_batch(0, &mut offset), None);
+    assert_eq!(offset, 0);
+    assert_eq!(next_rollup_batch(201, &mut offset), Some((0, 200)));
+    assert_eq!(offset, 200);
+    assert_eq!(next_rollup_batch(201, &mut offset), Some((200, 201)));
+    assert_eq!(offset, 201);
+    assert_eq!(next_rollup_batch(201, &mut offset), None);
+    assert_eq!(offset, 201);
+
+    let mut beyond = usize::MAX - 1;
+    assert_eq!(next_rollup_batch(0, &mut beyond), None);
+    assert_eq!(beyond, usize::MAX - 1);
+    assert_eq!(next_rollup_batch(usize::MAX, &mut beyond), Some((usize::MAX - 1, usize::MAX)));
+    assert_eq!(beyond, usize::MAX);
+}

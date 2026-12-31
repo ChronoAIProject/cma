@@ -104,7 +104,11 @@ impl ReportingStore {
         )
         .await?;
         super::super::sandbox_metric_bindings::prepare_schema(db).await?;
-        super::super::sandbox_metric_rollups::prepare_schema(db).await?;
+        let rollup_keys = cma_usage::metric_rollups::INDEX_KEYS
+            .into_iter()
+            .map(|(field, order)| (field.to_owned(), mongodb::bson::Bson::Int32(order)))
+            .collect();
+        Self::index(db, cma_usage::metric_rollups::COLLECTION, rollup_keys, true, false).await?;
         super::super::sandbox_usage_rollups::prepare_schema(db).await?;
         Ok(())
     }

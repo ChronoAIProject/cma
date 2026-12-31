@@ -173,6 +173,68 @@ impl ReportingStore {
             .map(|manifest| manifest.generation))
     }
 
+    // formal: core — Forward the hourly rollups and the original circuit to the proved batch traversal. | cma_usage::controlled_report_update::next_rollup_batch
+    pub(crate) async fn save_metric_rollups(
+        &self,
+        key: &str,
+        holder: &str,
+        rollups: &[cma_usage::sandbox_metrics::MetricRollup],
+    ) -> Result<()> {
+        self.persistence
+            .save_metric_rollups_with_circuit(key, holder, rollups, || self.check_circuit(now()))
+            .await
+    }
+
+    // formal: core — Forward the live readings and the original circuit to the proved empty-write guard. | cma_usage::controlled_report_update::next_rollup_batch
+    pub(crate) async fn save_live(
+        &self,
+        holder: &str,
+        readings: &[(String, cma_usage::metric_rollups::LiveReading)],
+    ) -> Result<()> {
+        self.persistence
+            .save_live_with_circuit(holder, readings, || self.check_circuit(now()))
+            .await
+    }
+
+    pub(crate) async fn metric_rollups(
+        &self,
+        session: &mut mongodb::ClientSession,
+        ids: &[String],
+        range: cma_usage::sandbox_metrics::Range,
+    ) -> Result<Vec<cma_usage::sandbox_metrics::MetricRollup>> {
+        let _timer = self.time_read("metric_rollups")?;
+        cma_usage::metric_rollups::read_metric_rollups(
+            self.collection(cma_usage::metric_rollups::COLLECTION),
+            session,
+            ids,
+            range,
+            DB_DEADLINE,
+        )
+        .await
+    }
+
+    pub(crate) async fn live_readings(
+        &self,
+        ids: &[String],
+    ) -> Result<std::collections::BTreeMap<String, cma_usage::metric_rollups::LiveReading>> {
+        let mut session = self.snapshot().await?;
+        self.live_readings_at(ids, &mut session).await
+    }
+
+    pub(crate) async fn live_readings_at(
+        &self,
+        ids: &[String],
+        session: &mut mongodb::ClientSession,
+    ) -> Result<std::collections::BTreeMap<String, cma_usage::metric_rollups::LiveReading>> {
+        cma_usage::metric_rollups::read_live(
+            self.collection(cma_usage::metric_rollups::COLLECTION),
+            ids,
+            session,
+            DB_DEADLINE,
+        )
+        .await
+    }
+
     // formal: core — MongoDB executes the proved Usage batch plan after the original application circuit check. | cma_usage::controlled_report_update::controlled_report_update
     pub(crate) async fn controlled_updates(
         &self,

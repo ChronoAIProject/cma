@@ -3,6 +3,7 @@ use crate::sandbox_metrics::{
     Aggregate, MetricRollup, MetricsError, Range, Result, ALGORITHM_VERSION, RETENTION_SECONDS,
 };
 use crate::store::usage_reports::{decode, encode, expires, unavailable};
+use crate::{controlled_report_update::next_rollup_batch, ReportingStore};
 use mongodb::{
     bson::{doc, Document},
     ClientSession, Collection,
@@ -11,6 +12,8 @@ use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, time::Duration};
 
 pub const COLLECTION: &str = "sandbox_metric_rollups";
+/// The unique rollup key order used by the existing schema installer.
+pub const INDEX_KEYS: [(&str, i32); 3] = [("sandbox_id", 1), ("day", 1), ("chunk", 1)];
 
 pub fn metric_updates(rollups: &[MetricRollup]) -> Result<Vec<Document>> {
     let mut updates = Vec::new();
@@ -120,4 +123,45 @@ pub async fn read_live(
         );
     }
     Ok(out)
+}
+
+impl ReportingStore {
+    // formal: core — Write consecutive hourly batches and run the caller's circuit before each transaction. | controlled_report_update::next_rollup_batch
+    pub async fn save_metric_rollups_with_circuit(
+        &self,
+        key: &str,
+        holder: &str,
+        rollups: &[MetricRollup],
+        check_circuit: impl Fn() -> Result<()>,
+    ) -> Result<()> {
+        let updates = metric_updates(rollups)?;
+        let mut offset = 0;
+        while let Some((first, last)) = next_rollup_batch(updates.len(), &mut offset) {
+            self.controlled_updates_with_circuit(
+                key,
+                holder,
+                COLLECTION,
+                updates[first..last].to_vec(),
+                &check_circuit,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    // formal: core — Skip the circuit and transaction for an empty set, or submit the original single live-write batch. | controlled_report_update::next_rollup_batch
+    pub async fn save_live_with_circuit(
+        &self,
+        holder: &str,
+        readings: &[(String, LiveReading)],
+        check_circuit: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        let updates = live_updates(readings)?;
+        let mut offset = 0;
+        if next_rollup_batch(updates.len(), &mut offset).is_some() {
+            self.controlled_updates_with_circuit("rollups", holder, COLLECTION, updates, check_circuit)
+                .await?;
+        }
+        Ok(())
+    }
 }

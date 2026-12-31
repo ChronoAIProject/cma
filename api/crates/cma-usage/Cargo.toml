@@ -435,6 +435,7 @@ text = "Bound rollup updates and run their writes under the original worker leas
 items = [
     "ReportingStore::controlled_updates_with_circuit",
     "controlled_report_update", "controlled_report_update::controlled_report_update",
+    "controlled_report_update::next_rollup_batch",
     "controlled_report_update::ControlledWrite",
     "controlled_report_update::ControlledWrite::Apply",
     "controlled_report_update::ControlledWrite::Apply::collection",
@@ -514,7 +515,8 @@ items = [
     "allocation_buckets::build_covered", "allocation_buckets::read_bucket_page",
     "metric_bindings", "metric_bindings::COLLECTION", "metric_bindings::read_bindings",
     "metric_bindings::read_sandbox_page", "metric_bindings::read_tracking_start",
-    "metric_rollups", "metric_rollups::COLLECTION", "metric_rollups::LiveReading",
+    "metric_rollups", "metric_rollups::COLLECTION", "metric_rollups::INDEX_KEYS", "metric_rollups::LiveReading",
+    "ReportingStore::save_metric_rollups_with_circuit", "ReportingStore::save_live_with_circuit",
     "metric_rollups::LiveReading::metrics", "metric_rollups::LiveReading::observed_at",
     "metric_rollups::LiveReading::owner", "metric_rollups::live_updates",
     "metric_rollups::metric_updates", "metric_rollups::read_live",

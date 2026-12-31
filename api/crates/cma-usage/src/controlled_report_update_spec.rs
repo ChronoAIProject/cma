@@ -15,4 +15,19 @@ pub open spec fn controlled_report_update_rule(
         },
     }
 }
+
+pub open spec fn next_rollup_batch_rule(
+    len: usize, before: usize, after: usize, result: Option<(usize, usize)>,
+) -> bool {
+    match result {
+        None => before >= len && after == before,
+        Some((start, end)) => {
+            &&& start == before
+            &&& after == end
+            &&& start < end <= len
+            &&& end as int <= start as int + 200
+            &&& (end == len || end as int == start as int + 200)
+        },
+    }
+}
 }
