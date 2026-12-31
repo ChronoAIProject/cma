@@ -2,7 +2,7 @@
 
 use layer2_core::sandbox::store::SandboxStoreError;
 
-mod channel_reuse;
+pub mod channel_reuse;
 #[doc(hidden)]
 pub mod stop_settlement;
 #[doc(hidden)]
