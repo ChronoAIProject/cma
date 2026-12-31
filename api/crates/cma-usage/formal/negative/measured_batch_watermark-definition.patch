@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
+@@ -233,1 +233,1 @@
+-        Some(result) => first == Some(result.first) && last == Some((result.last, result.source_seq)),
++        Some(result) => first == Some(result.first) && last.is_some(),

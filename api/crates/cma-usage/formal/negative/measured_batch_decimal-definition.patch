@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
+@@ -102,1 +102,1 @@
+-    valid <==> 1 <= text.len() <= 400 && (text[0] != 48 || text.len() == 1)
++    valid ==> 1 <= text.len() <= 400 && (text[0] != 48 || text.len() == 1)

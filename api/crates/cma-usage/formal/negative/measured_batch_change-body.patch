@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope.rs
+@@ -603,1 +603,1 @@
+-    if same_bytes(before, after) && same_allocation_history(prior, next) {
++    if same_bytes(before, after) || same_allocation_history(prior, next) {

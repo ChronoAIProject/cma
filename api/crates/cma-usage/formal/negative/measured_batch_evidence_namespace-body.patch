@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope.rs
+@@ -586,1 +586,1 @@
+-    ("measured-evidence-v1", stream, revision)
++    ("measured-evidence-stream-v1", stream, revision)

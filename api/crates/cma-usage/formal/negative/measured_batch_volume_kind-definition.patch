@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
+@@ -169,1 +169,1 @@
+-    volume <==> metric is VolumeUsed || metric is VolumeCapacity
++    volume ==> metric is VolumeUsed || metric is VolumeCapacity

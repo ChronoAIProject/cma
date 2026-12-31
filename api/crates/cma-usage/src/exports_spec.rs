@@ -30,3 +30,7 @@ pub mod retained_rollup_proofs {
 pub mod allocation_projection_proofs {
     pub use crate::sandbox_metrics::allocation::projection_rules::*;
 }
+
+pub mod measured_batch_proofs {
+    pub use crate::sandbox_metrics::measured_evidence::measured_batch_scope::*;
+}

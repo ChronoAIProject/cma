@@ -899,3 +899,5 @@ mod allocation_bucket_publication;
 
 mod projection_client;
 mod rollup_client;
+
+mod scope_client;

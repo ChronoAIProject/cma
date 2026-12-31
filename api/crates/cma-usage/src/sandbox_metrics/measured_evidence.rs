@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 pub mod batch;
 pub mod coverage;
 pub mod interval;
+pub(crate) mod measured_batch_scope;
 
 const SCHEMA_VERSION: u32 = 1;
 

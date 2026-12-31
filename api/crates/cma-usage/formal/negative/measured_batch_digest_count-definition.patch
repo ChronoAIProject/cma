@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
+@@ -98,1 +98,1 @@
+-    result == if rows == digests { Ok(()) } else { Err(BatchError::Invalid) }
++    rows != digests ==> result == Err(BatchError::Invalid)

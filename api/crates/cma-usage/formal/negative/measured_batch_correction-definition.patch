@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
+@@ -45,1 +45,1 @@
+-        Ok(next) => admitted && next as int == revision,
++        Ok(_) => admitted,

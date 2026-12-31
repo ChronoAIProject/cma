@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope.rs
+@@ -405,1 +405,1 @@
+-        Some(actual) if actual == expected => Ok(()),
++        Some(actual) if actual != expected => Ok(()),

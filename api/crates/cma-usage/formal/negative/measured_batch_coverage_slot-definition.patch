@@ -1,0 +1,6 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
+@@ -203,2 +203,1 @@
+-    &&& ((status is Estimated) <==> slot == 2)
+-    &&& ((status is Pending) <==> slot == 3)
++    &&& ((status is Pending) ==> slot == 3)

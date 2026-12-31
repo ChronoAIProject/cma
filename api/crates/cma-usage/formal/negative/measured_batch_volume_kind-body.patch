@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope.rs
+@@ -397,1 +397,1 @@
+-    matches!(metric, MetricKind::VolumeUsed | MetricKind::VolumeCapacity)
++    matches!(metric, MetricKind::VolumeCapacity)

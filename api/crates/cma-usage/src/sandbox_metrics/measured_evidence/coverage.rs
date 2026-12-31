@@ -8,6 +8,10 @@ use cma_sandbox_contract::sandbox_metrics::SourceMetric;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const COVERAGE_POLICY_VERSION: u32 = 1;
 pub const LATE_GRACE_MS: u64 = 15 * 60 * 1000;
 pub const MAX_INTERIOR_GAP_MS: u64 = 5 * 60 * 1000;

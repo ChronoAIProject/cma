@@ -1,0 +1,9 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
+@@ -269,5 +269,1 @@
+-    result == if before =~= after && same_allocation_history_rule(prior, next, true) {
+-        Err(BatchError::Conflict)
+-    } else {
+-        Ok(())
+-    }
++    before =~= after && same_allocation_history_rule(prior, next, true) ==> result == Err(BatchError::Conflict)

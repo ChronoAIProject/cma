@@ -1,0 +1,9 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
+@@ -83,5 +83,1 @@
+-    result == if counts@[0] as int + counts@[1] + counts@[2] <= 12_288 {
+-        Ok(())
+-    } else {
+-        Err(BatchError::Invalid)
+-    }
++    counts@[0] as int + counts@[1] + counts@[2] > 12_288 ==> result == Err(BatchError::Invalid)

@@ -274,10 +274,24 @@ fn frozen_batches_replay_stably_and_bind_corrections_to_original_scope() {
         rate_card_id: "rate-fixture".into(),
         rate_card_version: 1,
     };
+    assert_eq!(
+        scope.stream_id().unwrap(),
+        "82b05aa2918829ad24bb958389f0cd7937f0a9f5c15b58addd6c479afb7a4ee5"
+    );
     let events = [event(1, 0, 60, allocation(true), allocation(true))];
     let before = FrozenEvidence::freeze(scope.clone(), 60_000, &[], &events, None).unwrap();
+    assert_eq!(
+        before.evidence_id(),
+        "a3bccd4e6797e876b27f6daa3297c54922a4c7d0950a90b1c5fbc7e32c32df6e"
+    );
     let bytes = serde_json::to_vec(&before).unwrap();
     assert_eq!(FrozenEvidence::decode(&bytes).unwrap(), before);
+    let mut altered_encoding = bytes.clone();
+    altered_encoding.push(b' ');
+    assert!(matches!(
+        FrozenEvidence::decode(&altered_encoding),
+        Err(crate::sandbox_metrics::measured_evidence::batch::BatchError::Invalid)
+    ));
     assert_eq!(
         FrozenEvidence::freeze(scope.clone(), 60_000, &[], &events, None).unwrap(),
         before
@@ -294,6 +308,10 @@ fn frozen_batches_replay_stably_and_bind_corrections_to_original_scope() {
     let corrected =
         FrozenEvidence::freeze(scope.clone(), 60_000, &samples, &events, Some(&before)).unwrap();
     assert_eq!(corrected.revision(), 2);
+    assert_eq!(
+        corrected.evidence_id(),
+        "fd635ddbf3946a5845ffdb7e3ec022451eb0eaa51f91601bd5616b03a84c4668"
+    );
     corrected.validate_successor(&before).unwrap();
     assert_ne!(corrected.evidence_id(), before.evidence_id());
     assert_eq!(serde_json::to_vec(&before).unwrap(), bytes);

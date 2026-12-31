@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope.rs
+@@ -547,1 +547,1 @@
+-                && before.last_seq == after.last_seq
++                && before.last_seq <= after.last_seq

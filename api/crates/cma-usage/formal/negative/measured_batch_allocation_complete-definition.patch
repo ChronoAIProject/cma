@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
+@@ -157,1 +157,1 @@
+-    valid <==> expected <= duration && (revision.is_none() <==> !parsed)
++    valid ==> expected <= duration && (revision.is_none() <==> !parsed)

@@ -1,0 +1,6 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
+@@ -252,2 +252,1 @@
+-    identity.namespace@ == "measured-evidence-stream-v1"@
+-        && (identity.owner@, identity.sandbox@, identity.from, identity.to) == (owner@, sandbox@, from, to)
++    (identity.owner@, identity.sandbox@, identity.from, identity.to) == (owner@, sandbox@, from, to)

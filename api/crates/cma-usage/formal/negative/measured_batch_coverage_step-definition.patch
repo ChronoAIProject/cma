@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
+@@ -222,1 +222,1 @@
+-    &&& (step.expected matches Some(total) ==> total as int == project)
++    &&& (step.expected matches Some(total) ==> total <= u64::MAX)

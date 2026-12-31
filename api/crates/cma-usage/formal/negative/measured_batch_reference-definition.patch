@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
+@@ -13,1 +13,1 @@
+-    equal <==> (left.id@, left.digest@) == (right.id@, right.digest@)
++    equal ==> (left.id@, left.digest@) == (right.id@, right.digest@)

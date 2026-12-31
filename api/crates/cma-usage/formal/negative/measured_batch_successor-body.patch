@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope.rs
+@@ -123,1 +123,1 @@
+-    if admit_correction(next, prior, cutoff, prior_cutoff, prior_revision)? != revision {
++    if admit_correction(next, prior, cutoff, prior_cutoff, prior_revision)? == revision {

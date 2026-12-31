@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
+@@ -58,1 +58,1 @@
+-    result == if follows { Ok(()) } else { Err(BatchError::Conflict) }
++    !follows ==> result == Err(BatchError::Conflict)

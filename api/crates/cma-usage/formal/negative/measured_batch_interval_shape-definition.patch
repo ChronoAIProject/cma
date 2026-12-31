@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
+@@ -144,1 +144,1 @@
+-        IntervalShape::Refuse => !empty && !(comparable && (input.status is Measured || input.status is Estimated)),
++        IntervalShape::Refuse => !empty && !(comparable && input.status is Measured),

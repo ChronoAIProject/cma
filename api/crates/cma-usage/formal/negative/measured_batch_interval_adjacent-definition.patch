@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
+@@ -179,1 +179,1 @@
+-    result == if left_end == right_start { Ok(()) } else { Err(BatchError::Invalid) }
++    left_end != right_start ==> result == Err(BatchError::Invalid)

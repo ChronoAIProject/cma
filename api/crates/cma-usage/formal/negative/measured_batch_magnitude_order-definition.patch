@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
+@@ -191,1 +191,1 @@
+-        allowed == (left.len() < right.len())
++        allowed ==> left.len() < right.len()

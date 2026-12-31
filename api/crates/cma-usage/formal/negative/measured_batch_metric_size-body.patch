@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope.rs
+@@ -174,1 +174,1 @@
+-    require_interval_limit(counts[0] + counts[1] + counts[2])
++    require_interval_limit(counts[0] + counts[1])

@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope.rs
+@@ -497,1 +497,1 @@
+-        expected: previous[0].checked_add(expected),
++        expected: previous[1].checked_add(expected),

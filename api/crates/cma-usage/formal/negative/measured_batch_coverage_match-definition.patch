@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
+@@ -211,1 +211,1 @@
+-    equal <==> actual =~= expected
++    equal ==> actual =~= expected

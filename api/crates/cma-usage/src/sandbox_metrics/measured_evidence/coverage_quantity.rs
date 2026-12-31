@@ -17,11 +17,7 @@ pub struct ExactQuantity {
 impl ExactQuantity {
     pub(crate) fn checked_ratio(&self) -> Option<Ratio<BigUint>> {
         fn decimal(value: &str) -> Option<BigUint> {
-            if value.len() > 400
-                || value.is_empty()
-                || (value.len() > 1 && value.starts_with('0'))
-                || !value.bytes().all(|byte| byte.is_ascii_digit())
-            {
+            if !super::super::measured_batch_scope::canonical_decimal(value.as_bytes()) {
                 return None;
             }
             BigUint::parse_bytes(value.as_bytes(), 10)

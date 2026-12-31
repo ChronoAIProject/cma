@@ -1,0 +1,5 @@
+--- a/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
++++ b/src/sandbox_metrics/measured_evidence/measured_batch_scope_spec.rs
+@@ -161,1 +161,1 @@
+-    result@ == if metric is Cpu { "core_seconds"@ } else { "byte_milliseconds"@ }
++    !(metric is Cpu) ==> result@ == "byte_milliseconds"@
