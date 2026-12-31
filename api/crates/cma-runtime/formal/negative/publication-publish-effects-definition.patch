@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/publication_spec.rs
++++ b/src/agent_attachment/publication_spec.rs
+@@ -47,1 +47,1 @@
+-    &&& effects@[1] matches AttachmentPublishEffect::Rename { from, to } && from@ == stage@ && to@ == destination@
++    &&& effects@[1] is Rename

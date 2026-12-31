@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/publication.rs
++++ b/src/agent_attachment/publication.rs
+@@ -204,1 +204,1 @@
+-        AttachmentWriteEffect::Write(content),
++        AttachmentWriteEffect::SyncFile,

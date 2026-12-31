@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/publication.rs
++++ b/src/agent_attachment/publication.rs
+@@ -129,1 +129,1 @@
+-        AttachmentMkdir::UseExisting
++        AttachmentMkdir::Refuse

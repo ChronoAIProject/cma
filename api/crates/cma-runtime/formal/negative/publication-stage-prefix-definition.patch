@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/publication_spec.rs
++++ b/src/agent_attachment/publication_spec.rs
+@@ -72,1 +72,1 @@
+-    &&& parts@[1]@ == boot@
++    &&& true

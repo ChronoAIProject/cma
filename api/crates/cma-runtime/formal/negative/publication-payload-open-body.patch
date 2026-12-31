@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/publication.rs
++++ b/src/agent_attachment/publication.rs
+@@ -191,1 +191,1 @@
+-    (flags, 0o600)
++    (flags, 0o700)

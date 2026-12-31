@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/publication.rs
++++ b/src/agent_attachment/publication.rs
+@@ -225,1 +225,1 @@
+-            AttachmentDirectoryRole::Child => "attachment directory is missing or linked",
++            AttachmentDirectoryRole::Child => "attachment home is not a real directory",

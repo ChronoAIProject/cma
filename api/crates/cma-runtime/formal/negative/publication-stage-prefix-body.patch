@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/publication.rs
++++ b/src/agent_attachment/publication.rs
+@@ -146,1 +146,1 @@
+-    [".upload-", boot, "-", attachment]
++    [".upload-", attachment, "-", boot]

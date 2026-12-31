@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/publication.rs
++++ b/src/agent_attachment/publication.rs
+@@ -31,1 +31,1 @@
+-        Err(_) => Err("attachment metadata or content is invalid"),
++        Err(_) => Ok(()),

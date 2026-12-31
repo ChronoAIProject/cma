@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/publication.rs
++++ b/src/agent_attachment/publication.rs
+@@ -79,1 +79,1 @@
+-        AttachmentPublishEffect::SyncStage,
++        AttachmentPublishEffect::Rename { from: stage, to: destination },

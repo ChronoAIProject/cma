@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/publication.rs
++++ b/src/agent_attachment/publication.rs
+@@ -138,1 +138,1 @@
+-        Some(stage)
++        Some("attachment")

@@ -43,3 +43,5 @@ pub mod writer_map_parser;
 pub mod desktop_floor_observation;
 #[path = "desktop_process/lifecycle.rs"]
 pub mod desktop_lifecycle;
+#[path = "agent_attachment/publication.rs"]
+pub mod attachment_publication_plan;

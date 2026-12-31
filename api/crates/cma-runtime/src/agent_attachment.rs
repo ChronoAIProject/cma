@@ -3,14 +3,23 @@ use std::ffi::CString;
 use std::fs::{File, OpenOptions};
 use std::io::{Read as _, Write as _};
 use std::os::fd::{AsRawFd as _, FromRawFd as _};
+use std::os::unix::ffi::OsStrExt as _;
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use cma_runtime::attachment_publication_plan::{
+    attachment_destination, attachment_file_effects, attachment_home_config, attachment_mkdir,
+    attachment_mount_row, attachment_open_directory, attachment_open_stage,
+    attachment_payload_open, attachment_publish_effects, attachment_readback, attachment_record,
+    attachment_replay, attachment_stage_files, attachment_stage_prefix, attachment_upload_gate,
+    AttachmentDirectoryRole, AttachmentMkdir, AttachmentPublishEffect, AttachmentReadError,
+    AttachmentReadMode, AttachmentReplay, AttachmentWriteEffect,
+};
 pub(crate) use cma_runtime::attachment_rules::STAGING_PROBES;
 use cma_runtime::attachment_rules::{
     attachment_chunk, attachment_cleanup, attachment_digest_matches, attachment_existing_directory,
-    attachment_fs_success, attachment_length_matches, attachment_mount_point, attachment_open_descriptor,
+    attachment_fs_success, attachment_length_matches, attachment_open_descriptor,
     attachment_open_flags, attachment_publication, attachment_regular, attachment_size_complete,
     attachment_stage_attempt, attachment_staging_range, attachment_staging_suffix, AttachmentChunk,
     AttachmentDirectory, AttachmentPublication, AttachmentStagingAttempt,
@@ -23,62 +32,86 @@ use sha2::{Digest as _, Sha256};
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 
+// formal: core — Read mountinfo only for the checked configured Home and identity, then require a mounted Home row. | attachment_publication_plan::attachment_home_config
 pub(crate) fn supported(config: &RuntimeConfig) -> bool {
-    config.home == Path::new("/home/cma")
-        && config.home_identity.is_some()
+    let mut components = config.home.components();
+    let parts = std::array::from_fn(|_| components.next().map(|part| part.as_os_str().as_bytes()));
+    attachment_home_config(parts, &config.home_identity)
         && std::fs::read_to_string("/proc/self/mountinfo").is_ok_and(|text| mounted_home(&text))
 }
 
 fn mounted_home(mounts: &str) -> bool {
-    mounts
-        .lines()
-        .any(|line| attachment_mount_point(line.split_whitespace().nth(4)))
+    mounts.lines().any(|line| {
+        // proc_pid_mountinfo(5) defines the mount point as the fifth field.
+        let mut fields = line.split_whitespace();
+        attachment_mount_row(std::array::from_fn(|_| fields.next()))
+    })
 }
 
+// formal: core — Apply upload admission, replay, ordered staging and verified publication readback. | attachment_publication_plan::attachment_publish_effects
 pub(crate) fn publish(
     root: &Path,
     request: &AgentAttachmentRequest,
     content: &[u8],
 ) -> Result<AgentAttachmentReceipt> {
-    request
-        .validate_content(content)
-        .map_err(|_| rejected("attachment metadata or content is invalid"))?;
+    attachment_upload_gate(request.validate_content(content)).map_err(rejected)?;
     let home = directory(root)?;
-    let attachments = child(&home, "attachments", true)?;
-    let agent = child(&attachments, request.agent_id.as_str(), true)?;
+    let [namespace, agent] = attachment_destination(request.agent_id.as_str());
+    let attachments = child(&home, namespace)?;
+    let agent = child(&attachments, agent)?;
     let identity = manifest(request)?;
-    if let Some(existing) = existing(&agent, request, &identity)? {
-        return Ok(existing);
+    match attachment_replay(existing(&agent, request, &identity)) {
+        AttachmentReplay::CreateStage => {}
+        AttachmentReplay::Return(receipt) => return Ok(receipt),
+        AttachmentReplay::Refuse(error) => return Err(error),
     }
     let stage = Stage::for_transfer(&agent, request)?;
-    write_new(&stage.directory, &request.name, content)?;
-    write_new(&stage.directory, RECORD, &identity)?;
-    stage.directory.sync_all().map_err(io_error)?;
-    let published = publish_directory(&agent, &stage.name, &request.attachment_id)
-        .map_err(|error| (error.raw_os_error(), error));
+    for (name, bytes) in attachment_stage_files(&request.name, content, &identity) {
+        write_new(&stage.directory, name, bytes)?;
+    }
+    let mut published = Ok(());
+    for effect in attachment_publish_effects(&stage.name, &request.attachment_id) {
+        match effect {
+            AttachmentPublishEffect::SyncStage => stage.directory.sync_all().map_err(io_error)?,
+            AttachmentPublishEffect::Rename { from, to } => {
+                published = publish_directory(&agent, from, to)
+                    .map_err(|error| (error.raw_os_error(), error));
+            }
+        }
+    }
     // renameat2(2) and renameatx_np(2) report occupied destinations without replacing them.
-    match attachment_publication(published, libc::EEXIST, libc::ENOTEMPTY) {
+    let mode = match attachment_publication(published, libc::EEXIST, libc::ENOTEMPTY) {
         AttachmentPublication::SyncAndRead => {
             agent.sync_all().map_err(io_error)?;
-            // Verify the named, complete result, including an exact replay after
-            // another process published first. No temporary path is returned.
-            existing(&agent, request, &identity)?
-                .ok_or_else(|| rejected("attachment publication disappeared"))
+            AttachmentReadMode::Published
         }
-        AttachmentPublication::ReadConcurrent => {
-            existing(&agent, request, &identity)?
-                .ok_or_else(|| rejected("attachment publication conflicts"))
-        }
-        AttachmentPublication::Refuse(error) => Err(io_error(error)),
-    }
+        AttachmentPublication::ReadConcurrent => AttachmentReadMode::Concurrent,
+        AttachmentPublication::Refuse(error) => return Err(io_error(error)),
+    };
+    // Verify the complete named directory even when another transfer published first.
+    attachment_readback(mode, existing(&agent, request, &identity)).map_err(|error| match error {
+        AttachmentReadError::Missing(detail) => rejected(detail),
+        AttachmentReadError::Read(error) => error,
+    })
 }
 
+// formal: core — Serialize the exact selected replay fields in the existing JSON order. | attachment_publication_plan::attachment_record
 fn manifest(request: &AgentAttachmentRequest) -> Result<Vec<u8>> {
+    let fields = attachment_record(
+        &request.sandbox_id,
+        request.agent_id.as_str(),
+        &request.attachment_id,
+        &request.name,
+        &request.media_type,
+        request.size_bytes,
+        &request.sha256,
+    );
     serde_json::to_vec(&serde_json::json!({
-        "schema": 1, "sandbox_id": request.sandbox_id, "agent_id": request.agent_id,
-        "attachment_id": request.attachment_id, "name": request.name,
-        "media_type": request.media_type, "size_bytes": request.size_bytes, "sha256": request.sha256,
-    })).map_err(io_error)
+        "schema": fields.schema, "sandbox_id": fields.sandbox, "agent_id": fields.agent,
+        "attachment_id": fields.attachment, "name": fields.name,
+        "media_type": fields.media, "size_bytes": fields.size, "sha256": fields.sha256,
+    }))
+    .map_err(io_error)
 }
 
 // formal: core — Apply the checked replay directory disposition and verify the observed manifest, lengths and digest. | attachment_rules::attachment_existing_directory
@@ -94,11 +127,14 @@ fn existing(
         0,
     )
     .map_err(|error| error.kind() as u32);
-    let directory = match attachment_existing_directory(observed, std::io::ErrorKind::NotFound as u32) {
-        AttachmentDirectory::Open(directory) => directory,
-        AttachmentDirectory::Absent => return Ok(None),
-        AttachmentDirectory::Refuse => return Err(rejected("attachment identity is not a real directory")),
-    };
+    let directory =
+        match attachment_existing_directory(observed, std::io::ErrorKind::NotFound as u32) {
+            AttachmentDirectory::Open(directory) => directory,
+            AttachmentDirectory::Absent => return Ok(None),
+            AttachmentDirectory::Refuse => {
+                return Err(rejected("attachment identity is not a real directory"))
+            }
+        };
     let record = regular(&directory, RECORD)?;
     if !attachment_length_matches(
         record.metadata().map_err(io_error)?.len(),
@@ -141,31 +177,30 @@ fn existing(
     Ok(Some(AgentAttachmentReceipt::for_request(request)))
 }
 
+// formal: core — Open the exact Home directory with native no-follow flags and preserve its refusal. | attachment_publication_plan::attachment_open_directory
 fn directory(path: &Path) -> Result<File> {
-    OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(path)
-        .map_err(|_| rejected("attachment home is not a real directory"))
+    let flags = attachment_open_flags(libc::O_DIRECTORY, libc::O_NOFOLLOW, libc::O_CLOEXEC);
+    let observed = OpenOptions::new().read(true).custom_flags(flags).open(path);
+    attachment_open_directory(AttachmentDirectoryRole::Home, observed).map_err(rejected)
 }
 
-fn child(parent: &File, name: &str, create: bool) -> Result<File> {
-    if create {
-        let name = cstring(name)?;
-        // SAFETY: parent is a live directory descriptor and name is NUL-terminated.
-        if !attachment_fs_success(i64::from(unsafe {
-            libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), 0o700)
-        })) {
-            let error = std::io::Error::last_os_error();
-            if error.kind() != std::io::ErrorKind::AlreadyExists {
-                return Err(io_error(error));
-            }
-        } else {
-            parent.sync_all().map_err(io_error)?;
-        }
+// formal: core — Apply the native directory creation disposition before opening the named child. | attachment_publication_plan::attachment_mkdir
+fn child(parent: &File, name: &str) -> Result<File> {
+    let encoded = cstring(name)?;
+    // SAFETY: parent is a live directory descriptor and the child name is NUL-terminated.
+    let status = unsafe { libc::mkdirat(parent.as_raw_fd(), encoded.as_ptr(), 0o700) };
+    let error = std::io::Error::last_os_error();
+    match attachment_mkdir(
+        i64::from(status),
+        error.kind() as u32,
+        std::io::ErrorKind::AlreadyExists as u32,
+    ) {
+        AttachmentMkdir::SyncParent => parent.sync_all().map_err(io_error)?,
+        AttachmentMkdir::UseExisting => {}
+        AttachmentMkdir::Refuse => return Err(io_error(error)),
     }
-    open_at(parent, name, libc::O_RDONLY | libc::O_DIRECTORY, 0)
-        .map_err(|_| rejected("attachment directory is missing or linked"))
+    let observed = open_at(parent, name, libc::O_RDONLY | libc::O_DIRECTORY, 0);
+    attachment_open_directory(AttachmentDirectoryRole::Child, observed).map_err(rejected)
 }
 
 // formal: core — Apply checked descriptor-relative open flags and the native descriptor result. | attachment_rules::attachment_open_flags
@@ -207,16 +242,18 @@ fn regular(parent: &File, name: &str) -> Result<File> {
     Ok(file)
 }
 
+// formal: core — Exclusively open the named file and apply the checked write and sync order. | attachment_publication_plan::attachment_file_effects
 fn write_new(parent: &File, name: &str, content: &[u8]) -> Result<()> {
-    let mut file = open_at(
-        parent,
-        name,
-        libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL,
-        0o600,
-    )
-    .map_err(io_error)?;
-    file.write_all(content).map_err(io_error)?;
-    file.sync_all().map_err(io_error)
+    // openat(2) uses O_EXCL with O_CREAT to require a new file.
+    let (flags, mode) = attachment_payload_open(libc::O_WRONLY, libc::O_CREAT, libc::O_EXCL);
+    let mut file = open_at(parent, name, flags, libc::mode_t::from(mode)).map_err(io_error)?;
+    for effect in attachment_file_effects(content) {
+        match effect {
+            AttachmentWriteEffect::Write(bytes) => file.write_all(bytes).map_err(io_error)?,
+            AttachmentWriteEffect::SyncFile => file.sync_all().map_err(io_error)?,
+        }
+    }
+    Ok(())
 }
 
 // formal: core — Apply the exclusive rename result and return its native error when refused. | attachment_rules::attachment_fs_success
@@ -260,8 +297,9 @@ struct Stage {
     payload: String,
 }
 impl Stage {
+    // formal: core — Render the checked staging prefix and apply the observed staging attempt disposition. | attachment_rules::attachment_stage_attempt
     fn for_transfer(parent: &File, request: &AgentAttachmentRequest) -> Result<Self> {
-        let prefix = format!(".upload-{}-{}", request.boot_id, request.attachment_id);
+        let prefix = attachment_stage_prefix(&request.boot_id, &request.attachment_id).concat();
         for name in staging_names(prefix) {
             let observed = Self::create(parent, name, &request.name)
                 .map_err(|error| (error.kind() as u32, error));
@@ -280,18 +318,22 @@ impl Stage {
         Self::create(parent, ".upload-test-transfer".into(), payload).map_err(io_error)
     }
 
+    // formal: core — Open exactly the stage whose native exclusive creation succeeded. | attachment_publication_plan::attachment_open_stage
     fn create(parent: &File, name: String, payload: &str) -> std::io::Result<Self> {
         let encoded = CString::new(name.as_str()).map_err(std::io::Error::other)?;
         let parent = parent.try_clone()?;
         // SAFETY: validated transfer and boot IDs form one component beneath the
         // retained directory. Exclusive creation rejects a concurrent writer.
-        if !attachment_fs_success(i64::from(unsafe {
-            libc::mkdirat(parent.as_raw_fd(), encoded.as_ptr(), 0o700)
-        })) {
-            return Err(std::io::Error::last_os_error());
-        }
+        let status = unsafe { libc::mkdirat(parent.as_raw_fd(), encoded.as_ptr(), 0o700) };
+        let observed_name = attachment_open_stage(i64::from(status), &name)
+            .ok_or_else(std::io::Error::last_os_error)?;
         Ok(Self {
-            directory: open_at(&parent, &name, libc::O_RDONLY | libc::O_DIRECTORY, 0)?,
+            directory: open_at(
+                &parent,
+                observed_name,
+                libc::O_RDONLY | libc::O_DIRECTORY,
+                0,
+            )?,
             parent,
             name,
             payload: payload.to_owned(),

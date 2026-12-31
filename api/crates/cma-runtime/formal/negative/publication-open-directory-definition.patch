@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/publication_spec.rs
++++ b/src/agent_attachment/publication_spec.rs
+@@ -103,1 +103,1 @@
+-        &&& (role is Child) ==> detail@ == "attachment directory is missing or linked"@
++        &&& true

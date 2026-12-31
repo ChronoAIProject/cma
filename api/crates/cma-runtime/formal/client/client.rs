@@ -20,6 +20,7 @@ mod desktop_floor_observation_client;
 mod desktop_lifecycle_client;
 mod desktop_process_identity_client;
 mod attachment_rules_client;
+mod attachment_publication_plan_client;
 mod conversation_admission_client;
 
 mod checkpoint_layout_client;

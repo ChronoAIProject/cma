@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/publication_spec.rs
++++ b/src/agent_attachment/publication_spec.rs
+@@ -95,1 +95,1 @@
+-    &&& effects@[1] is SyncFile
++    &&& true

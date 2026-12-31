@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/publication_spec.rs
++++ b/src/agent_attachment/publication_spec.rs
+@@ -62,1 +62,1 @@
+-    &&& (next is UseExisting) <==> status != 0 && kind == occupied
++    &&& (next is UseExisting) ==> status != 0 && kind == occupied

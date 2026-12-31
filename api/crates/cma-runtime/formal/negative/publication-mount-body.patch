@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/publication.rs
++++ b/src/agent_attachment/publication.rs
+@@ -24,1 +24,1 @@
+-    crate::attachment_rules::attachment_mount_point(fields[4])
++    crate::attachment_rules::attachment_mount_point(fields[3])

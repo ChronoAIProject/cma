@@ -1,0 +1,5 @@
+--- a/src/agent_attachment/publication_spec.rs
++++ b/src/agent_attachment/publication_spec.rs
+@@ -42,1 +42,1 @@
+-    &&& files@[1].1@ == record@
++    &&& true
