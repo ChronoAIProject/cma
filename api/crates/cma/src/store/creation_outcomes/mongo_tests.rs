@@ -384,6 +384,9 @@ async fn lifecycle_links_original_wire_and_fences_a_stale_worker() {
             .await
             .unwrap();
     sandbox_store.creation_writer_epoch = Some(left.config.epoch.clone());
+    sandbox_store
+        .install_sandbox_admission_routing_fixture()
+        .unwrap();
     let query = query(
         &left,
         &owner,

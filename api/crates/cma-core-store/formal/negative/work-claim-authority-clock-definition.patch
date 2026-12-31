@@ -1,0 +1,7 @@
+--- a/src/work_claim_authority/rules_spec.rs
++++ b/src/work_claim_authority/rules_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn server_time_rule(wanted: StoredTime, test: ServerTimeTest) -> bool {
+-    forall |at: Option<int>, now: int| #[trigger] server_time_passes(test, at, now) <==> time_is(wanted, at, now)
++    forall |at: Option<int>, now: int| #[trigger] server_time_passes(test, at, now) ==> time_is(wanted, at, now)
+ }

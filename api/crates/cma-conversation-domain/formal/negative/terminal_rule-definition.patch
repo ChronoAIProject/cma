@@ -1,0 +1,5 @@
+--- a/src/agent_output_index_spec.rs
++++ b/src/agent_output_index_spec.rs
+@@ -114,1 +114,1 @@
+-    finished <==> status@ == "completed"@ || status@ == "failed"@
++    finished ==> status@ == "completed"@ || status@ == "failed"@

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/executing_home_recovery/rules_spec.rs
++++ b/src/sandbox_storage/executing_home_recovery/rules_spec.rs
+@@ -4,3 +4,3 @@
+     ) -> bool {
+-        published <==> (target matches Some(required) && (match event {
++        published ==> (target matches Some(required) && (match event {
+             LegacyPublication::Opened(recorded) | LegacyPublication::Retired(recorded) => required <= recorded,

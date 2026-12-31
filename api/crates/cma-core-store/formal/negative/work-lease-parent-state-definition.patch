@@ -1,0 +1,7 @@
+--- a/src/work_lease_parent/rules_spec.rs
++++ b/src/work_lease_parent/rules_spec.rs
+@@ -7,3 +7,3 @@
+     result <==> (
+-        parent_owner@ == claimed_owner@ && !retirement_pending && !capture_pending
++        parent_owner@ == claimed_owner@ && !retirement_pending && (!capture_pending || capture_pending)
+             && !rotating && !lifecycle_deferred

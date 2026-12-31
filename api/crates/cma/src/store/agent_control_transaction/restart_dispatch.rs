@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_control_lineage::{fence_restart_lineage, matches_retained_runtime},
     agent_log_integrity::{AppendCapacity, TransactionLogError},

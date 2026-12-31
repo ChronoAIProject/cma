@@ -1,5 +1,6 @@
 use cma_core_store::segment_response_advance::rules::{
-    advance_disposition, advance_proven, capture_check, should_read, AdvanceDisposition, CaptureCheck,
+    advance_disposition, advance_proven, capture_check, capture_continuation, should_read, AdvanceDisposition,
+    CaptureCheck, CaptureContinuation, CaptureObservation,
 };
 use vstd::prelude::*;
 
@@ -41,5 +42,16 @@ verus! {
         let eligible = should_read(true, true);
         assert(eligible);
         if should_read(verified_prefix, potential) { assert(verified_prefix && potential); }
+    }
+
+    fn continuation(allowed: bool) {
+        let same = capture_continuation(CaptureObservation::Head { same: true }, allowed);
+        let advanced = capture_continuation(CaptureObservation::History { proven: true }, true);
+        assert(same == CaptureContinuation::Unchanged && advanced == CaptureContinuation::Advanced); // checks capture_continuation_rule with segment_response_advance_client::continuation in segment_response_advance::a_changed_head_or_unproved_history_is_a_conflict
+        let changed = capture_continuation(CaptureObservation::Head { same: false }, allowed);
+        let unproved = capture_continuation(CaptureObservation::History { proven: false }, allowed);
+        assert(changed == CaptureContinuation::SequenceConflict && unproved == CaptureContinuation::SequenceConflict);
+        let reported = capture_continuation(CaptureObservation::History { proven: true }, false);
+        assert(reported == CaptureContinuation::CaptureAdvanced);
     }
 }

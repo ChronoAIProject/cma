@@ -2410,3 +2410,34 @@ fn writer_admission_keeps_namespace_and_fences() {
     assert_eq!(signed_admission_position(5, i64::MAX as u64 + 1), None);
     assert_eq!(signed_admission_position(u64::MAX, 5), None);
 }
+
+#[test]
+fn legacy_log_digests_preserve_original_fields() {
+    use cma_core_store::agent_log_storage::metadata::{hash_raw, history_identity};
+    use layer2_core::ids::{AgentId, WorkspaceId, WorktreeId};
+
+    let mut agent = super::retained_decisions::agent();
+    agent.id = AgentId("agt_segment_fixture".into());
+    agent.creation_key = "segment-fixture".into();
+    agent.creation_fingerprint = "d".repeat(64);
+    agent.created_at = "2026-11-01T00:00:00Z".into();
+    agent.workspace_id = WorkspaceId("wks_segment_fixture".into());
+    agent.worktree_id = WorktreeId("wkt_segment_fixture".into());
+    assert_eq!(
+        history_identity(&agent),
+        [
+            0x9a, 0xd7, 0x13, 0xdc, 0x60, 0x13, 0xaf, 0x74, 0xe2, 0x5c, 0x10, 0xef, 0x4d, 0x18,
+            0x94, 0x5a, 0xc8, 0xd1, 0xee, 0xb5, 0x3f, 0x9d, 0xad, 0xd9, 0xaf, 0x63, 0x45, 0x2c,
+            0xf3, 0x32, 0xa1, 0x4a,
+        ]
+    );
+
+    assert_eq!(
+        hash_raw(&[5, 0, 0, 0, 0]),
+        [
+            0xbd, 0x57, 0x17, 0x47, 0xbb, 0xb6, 0x4f, 0x95, 0x57, 0x48, 0xc9, 0xb0, 0xdb, 0xfa,
+            0xbf, 0x18, 0x58, 0x3a, 0x60, 0x07, 0x87, 0x66, 0xe2, 0x8b, 0x95, 0x25, 0xa5, 0xdc,
+            0xb8, 0x55, 0xef, 0x1d,
+        ]
+    );
+}

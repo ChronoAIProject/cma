@@ -1,0 +1,6 @@
+--- a/src/capture_window_spec.rs
++++ b/src/capture_window_spec.rs
+@@ -26,2 +26,3 @@
+         && through_seq as int - after_seq as int == count && count <= max_entries)
++        || (accepted && before_revision < after_revision && through_seq > after_seq)
+ }

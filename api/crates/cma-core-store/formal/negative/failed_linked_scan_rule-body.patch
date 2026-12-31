@@ -1,0 +1,7 @@
+--- a/src/creation_expiry/rules.rs
++++ b/src/creation_expiry/rules.rs
+@@ -57,3 +57,3 @@
+         status: "failed",
+-        hint: "creation_terminal_recovery",
++        hint: "creation_recovery",
+         projection: ["_id", "owner", "creation_fence"],

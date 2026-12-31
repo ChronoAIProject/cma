@@ -392,3 +392,23 @@ fn retained_creation_lookup_keeps_exact_subject_and_request_key() {
     assert_eq!(bootstrap.owner, ("owner", "owner-a"));
     assert_eq!(bootstrap.key, ("key", "key-b"));
 }
+
+#[test]
+fn retained_creation_origin_lookup_uses_exact_owner_and_operation() {
+    use cma_core_store::creation_evidence::legacy_origin_lookup;
+
+    let origin = legacy_origin_lookup("owner-a", "operation-b");
+    assert_eq!(origin.owner, ("owner", "owner-a"));
+    assert_eq!(origin.kind, ("origin_type", "lifecycle"));
+    assert_eq!(origin.operation, ("origin_operation_id", "operation-b"));
+    assert_eq!(origin.include, 1);
+    assert_eq!(
+        origin.projection,
+        [
+            "_id",
+            "document_schema_version",
+            "record.owner",
+            "record.origin"
+        ]
+    );
+}

@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver_renewal/rules_spec.rs
++++ b/src/work_schema/active_receiver_renewal/rules_spec.rs
+@@ -24,3 +24,3 @@
+     valid <==> (
+-        (observed_epoch, observed_fence) == (epoch, fence)
++        observed_epoch == epoch
+         && expiry as int >= requested as int

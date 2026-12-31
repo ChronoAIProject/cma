@@ -38,4 +38,9 @@ verus! {
         &&& ((result == WindowWitness::Verified) <==> (modelled_first == Some(turn)
             && (next_turn.is_none() || next_turn == last_turn)))
     }
+
+    #[verifier::prophetic]
+    pub open spec fn response_window_gate_rule<F: FnOnce() -> bool>(bounded: bool, selected: F, open: bool) -> bool {
+        if open { bounded && selected.ensures((), true) } else { !bounded || selected.ensures((), false) }
+    }
 }

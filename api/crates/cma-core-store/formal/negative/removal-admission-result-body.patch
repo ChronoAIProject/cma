@@ -1,0 +1,7 @@
+--- a/src/workspace_removal_admission/rules.rs
++++ b/src/workspace_removal_admission/rules.rs
+@@ -29,3 +29,3 @@
+     match observed {
+-        Some(written) => written == fence,
++        Some(written) => written <= fence,
+         None => false,

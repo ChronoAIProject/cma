@@ -26,7 +26,7 @@ use mongodb::bson::{doc, Timestamp};
 
 use super::agent_log::scan_complete_log_with_session;
 use super::agent_log_integrity::{prepare_append, AppendCapacity, TransactionLogError};
-use super::agent_log_segments::transaction_scope::TransactionScope;
+use super::agent_log_segments::transaction_scope::{StoreScope, TransactionScope};
 use super::agent_log_segments::writer_commit::{self, AggregateUpdate, PublicationInput, Recorded};
 use super::agents::{agent_replacement_fields, read_agent};
 use super::sandbox_events::{

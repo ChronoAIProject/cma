@@ -1,4 +1,5 @@
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::agents::read_agent;
 use crate::store::mongo_read_telemetry::Read;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};

@@ -1,7 +1,0 @@
---- a/src/rules.rs
-+++ b/src/rules.rs
-@@ -468,3 +468,3 @@
-         ModelConnection::Subscription
--    } else if legacy_grant && !managed_grant {
-+    } else if legacy_grant {
-         ModelConnection::LegacyManaged

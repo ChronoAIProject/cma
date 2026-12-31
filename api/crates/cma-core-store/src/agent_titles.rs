@@ -7,8 +7,8 @@ use layer2_core::{
     ids::AgentId,
     sandbox::{
         store::{Page, PageRequest, SandboxStoreError, MAX_PAGE_SIZE},
-        Agent, AgentLogEntry, AgentLogTurnFacts, AgentTitleSource, AgentTitleStoreError,
-        AgentTitleTranscript, StoredAgentTitle,
+        Agent, AgentLogEntry, AgentLogKind, AgentLogTurnFacts, AgentTitleEffectState,
+        AgentTitleStoreError, AgentTitleTranscript, StoredAgentTitle,
     },
 };
 use mongodb::{
@@ -19,11 +19,18 @@ use mongodb::{
 
 use crate::{
     agent_log_segments::read_format, agent_title_state::read_title_state,
-    segment_response::ReadObservation, CoreStore,
+    segment_response::ReadObservation, worktrees::rules::finish_page, CoreStore,
 };
 
 mod bounded;
+pub mod rules;
 pub mod title_evidence;
+
+use rules::{
+    title_candidate_needed, title_failure, title_page_lookahead, title_read, title_row,
+    title_source, StoreFailure, TitleAttempt, TitleCandidate, TitleFailure, TitleLineage,
+    TitleRead, TitleRow, TitleSource,
+};
 
 pub trait TitleReadPort: Sync {
     type Capture: Send + Sync;
@@ -72,13 +79,13 @@ pub trait TitleReadPort: Sync {
 }
 
 impl CoreStore {
-    // formal: open — Candidate eligibility, raw cursor advancement, and query bounds require pure rules.
+    // formal: core — Read one bounded page, keep the Agents that need a title and continue after the last delivered row. | MongoDB driver, Layer 2 Agent and page | Read the page and its transcripts in one snapshot session and pass each stored title state. | agent_titles::rules::title_candidate_needed
     pub async fn agent_title_candidates(
         &self,
         port: &impl TitleReadPort,
         page: &PageRequest,
     ) -> Result<Page<AgentId>, AgentTitleStoreError> {
-        validate_page(page)?;
+        let lookahead = page_lookahead(page)?;
         let mut session = snapshot_session(port.client(), None).await?;
         let mut filter = Document::new();
         if let Some(cursor) = &page.cursor {
@@ -88,7 +95,7 @@ impl CoreStore {
         let mut cursor = agents
             .find(filter)
             .sort(doc! { "_id": 1 })
-            .limit(i64::from(page.limit) + 1)
+            .limit(lookahead)
             .read_concern(ReadConcern::snapshot())
             .session(&mut session)
             .await
@@ -104,38 +111,40 @@ impl CoreStore {
         }
         drop(cursor);
 
-        let has_more = documents.len() > usize::from(page.limit);
-        if has_more {
-            documents.pop();
-        }
+        let (documents, last) = finish_page(documents, page.limit);
         let mut items = Vec::new();
-        let mut last_raw_id = None;
-        for document in documents {
+        let mut next = None;
+        for (index, document) in documents.into_iter().enumerate() {
             let agent = port.read_agent(&document).map_err(map_store_error)?;
-            last_raw_id = Some(agent.id.to_string());
+            if last == Some(index) {
+                next = Some(agent.id.to_string());
+            }
             let title_state = read_title_state(&document, &agent)?;
-            let segmented = read_format(&document).map_err(map_store_error)?.is_some();
-            if (!title_state.effect.unknown() || title_state.stored.is_none())
-                && (title_state.effect.accepted().is_some()
-                    || title_state.retry.eligible(mongodb::bson::DateTime::now()))
-                && title_state
-                    .stored
-                    .as_ref()
-                    .is_none_or(|title| title.source == AgentTitleSource::Fallback)
-                && transcript_at_snapshot_with_format(port, &agent, &mut session, segmented)
+            let source = title_source(read_format(&document).map_err(map_store_error)?.is_some());
+            let candidate = TitleCandidate {
+                attempt: match &title_state.effect {
+                    AgentTitleEffectState::Legacy => TitleAttempt::Legacy,
+                    AgentTitleEffectState::Ready => TitleAttempt::Ready,
+                    AgentTitleEffectState::LegacyUnknown => TitleAttempt::LegacyUnknown,
+                    AgentTitleEffectState::Retained(effect) => {
+                        TitleAttempt::Retained(effect.result.as_ref().map(|title| title.as_str()))
+                    }
+                },
+                retry_due: title_state.retry.eligible(mongodb::bson::DateTime::now()),
+                stored: title_state.stored.as_ref().map(|title| title.source.into()),
+            };
+            if title_candidate_needed(candidate)
+                && transcript(port, &agent, &mut session, source)
                     .await?
                     .is_some()
             {
                 items.push(agent.id);
             }
         }
-        Ok(Page {
-            items,
-            next: has_more.then_some(last_raw_id).flatten(),
-        })
+        Ok(Page { items, next })
     }
 
-    // formal: open — Prove the captured format dispatch used by the snapshot transcript reader.
+    // formal: core — Read the Agent and its transcript in one snapshot from the source that its log format selects. | MongoDB driver and Layer 2 Agent | Find the row by its exact ID, decode it and pass the captured format. | agent_titles::rules::title_source
     pub async fn agent_title_transcript(
         &self,
         port: &impl TitleReadPort,
@@ -152,11 +161,11 @@ impl CoreStore {
             .ok_or(AgentTitleStoreError::NotFound)?;
         let agent = port.read_agent(&document).map_err(map_store_error)?;
         read_title_state(&document, &agent)?;
-        let segmented = read_format(&document).map_err(map_store_error)?.is_some();
-        transcript_at_snapshot_with_format(port, &agent, &mut session, segmented).await
+        let source = title_source(read_format(&document).map_err(map_store_error)?.is_some());
+        transcript(port, &agent, &mut session, source).await
     }
 
-    // formal: open — Prove the legacy title-state decoder decisions after BSON decoding.
+    // formal: blocked — Read one Agent row by its exact ID and return the stored title of its decoded title state. | MongoDB driver | A missing row is NotFound; read_title_state decides over the decoded columns. | agent_titles::a_stored_title_is_read_from_its_own_columns
     pub async fn agent_title(
         &self,
         port: &impl TitleReadPort,
@@ -173,21 +182,28 @@ impl CoreStore {
     }
 }
 
-// formal: open — Prove the legacy fallback admission and source lineage checks.
+// formal: core — Select the reader that the captured log format allows. | Layer 2 Agent and MongoDB session | Pass the unchanged Agent and session to the selected reader. | agent_titles::rules::title_source
 pub async fn transcript_at_snapshot_with_format(
     port: &impl TitleReadPort,
     agent: &Agent,
     session: &mut mongodb::ClientSession,
     segmented: bool,
 ) -> Result<Option<AgentTitleTranscript>, AgentTitleStoreError> {
-    if segmented {
-        if let Some(transcript) = bounded::segmented_read(port, agent, session).await? {
-            return Ok(Some(transcript));
-        }
+    transcript(port, agent, session, title_source(segmented)).await
+}
+
+// formal: core — Read the selected source. A complete scan requires the unchanged Agent and checks the owner and creation of every row. | Layer 2 Agent, log entry and MongoDB session | Read the Agent again in the same session, pass each row to the rule and keep the original scan. | agent_titles::rules::title_read
+async fn transcript(
+    port: &impl TitleReadPort,
+    agent: &Agent,
+    session: &mut mongodb::ClientSession,
+    source: TitleSource,
+) -> Result<Option<AgentTitleTranscript>, AgentTitleStoreError> {
+    if source == TitleSource::Indexed {
         // A certified segmented projection may prove that no title-eligible
         // turn exists. Do not route that valid result through the legacy
         // complete reader, which intentionally rejects format-2 metadata.
-        return Ok(None);
+        return bounded::indexed::read(port, agent, session).await;
     }
     if let Some(transcript) = bounded::read(port, agent, session).await? {
         return Ok(Some(transcript));
@@ -199,72 +215,84 @@ pub async fn transcript_at_snapshot_with_format(
         .await
         .map_err(map_store_error)?
         .ok_or(AgentTitleStoreError::NotFound)?;
-    if &proven != agent {
+    if title_read(agent, &proven, None, |stored, expected| stored == expected) != TitleRead::Read {
         return Err(AgentTitleStoreError::SequenceConflict);
     }
     let mut logs = Vec::new();
-    port.scan_complete(agent, session, |entry| {
-        if entry.agent_id != agent.id {
-            return Err(SandboxStoreError::SequenceConflict);
+    port.scan_complete(agent, session, |entry| match log_row(agent, &entry, None) {
+        TitleRow::Keep => {
+            logs.push(entry);
+            Ok(())
         }
-        if let layer2_core::sandbox::AgentLogKind::Created {
-            workspace_id,
-            worktree_id,
-        } = &entry.kind
-        {
-            if entry.seq != 1
-                || workspace_id != &agent.workspace_id
-                || worktree_id != agent.creation_worktree_id()
-            {
-                return Err(SandboxStoreError::Corrupt(
-                    "Agent creation log lineage does not match".into(),
-                ));
-            }
-        }
-        logs.push(entry);
-        Ok(())
+        TitleRow::OutOfSequence => Err(SandboxStoreError::SequenceConflict),
+        TitleRow::ForeignLineage => Err(SandboxStoreError::Corrupt(
+            "Agent creation log lineage does not match".into(),
+        )),
     })
     .await?;
     Ok(AgentTitleTranscript::from_agent_log(agent, &logs))
 }
 
-// formal: open — Specify the exact optional read timestamp passed to the session builder.
+// formal: core — Judge one log row by its owner, its place and the creation that it names. | Layer 2 Agent and log entry | Borrow the identities of the Agent and of the row. | agent_titles::rules::title_row
+fn log_row(agent: &Agent, entry: &AgentLogEntry, read: Option<u64>) -> TitleRow {
+    let created = match &entry.kind {
+        AgentLogKind::Created {
+            workspace_id,
+            worktree_id,
+        } => Some(TitleLineage {
+            workspace: workspace_id.as_str(),
+            worktree: worktree_id.as_str(),
+        }),
+        _ => None,
+    };
+    title_row(
+        agent.id.as_str(),
+        entry.agent_id.as_str(),
+        entry.seq,
+        read,
+        created,
+        TitleLineage {
+            workspace: agent.workspace_id.as_str(),
+            worktree: agent.creation_worktree_id().as_str(),
+        },
+    )
+}
+
+// formal: blocked — Open a snapshot session at the optional retained time. | MongoDB driver session builder | The shared builder receives the time unchanged and a driver failure becomes the fixed Unavailable error. | agent_titles::a_snapshot_session_keeps_the_exact_read_time
 pub async fn snapshot_session(
     client: &Client,
     snapshot_time: Option<Timestamp>,
 ) -> Result<mongodb::ClientSession, AgentTitleStoreError> {
-    let session = client.start_session().snapshot(true);
-    let session = match snapshot_time {
-        Some(snapshot_time) => session.snapshot_time(snapshot_time),
-        None => session,
-    };
-    session.await.map_err(unavailable)
+    crate::conversation_pending_approvals::snapshot_session(client, snapshot_time)
+        .await
+        .map_err(unavailable)
 }
 
-// formal: open — Prove exact page limits and rejection of an empty cursor.
-fn validate_page(page: &PageRequest) -> Result<(), AgentTitleStoreError> {
-    if page.limit == 0
-        || page.limit > MAX_PAGE_SIZE
-        || page.cursor.as_ref().is_some_and(String::is_empty)
-    {
-        Err(AgentTitleStoreError::InvalidPage)
-    } else {
-        Ok(())
-    }
+// formal: core — Accept a page of the supported size without an empty cursor and read one extra row. | Layer 2 page request | Borrow the limit and the cursor. | agent_titles::rules::title_page_lookahead
+fn page_lookahead(page: &PageRequest) -> Result<i64, AgentTitleStoreError> {
+    title_page_lookahead(page.limit, MAX_PAGE_SIZE, page.cursor.as_deref())
+        .ok_or(AgentTitleStoreError::InvalidPage)
 }
 
-// formal: open — Prove the title boundary's domain error classifications.
+// formal: core — Give each store failure its title failure without the private detail. | Layer 2 store and title errors | Name the variant of each error on both sides of the rule. | agent_titles::rules::title_failure
 pub fn map_store_error(error: SandboxStoreError) -> AgentTitleStoreError {
-    match error {
-        SandboxStoreError::NotFound => AgentTitleStoreError::NotFound,
-        SandboxStoreError::Duplicate => AgentTitleStoreError::Duplicate,
-        SandboxStoreError::SequenceConflict => AgentTitleStoreError::SequenceConflict,
-        SandboxStoreError::AgentLogCapacityExceeded => {
-            AgentTitleStoreError::AgentLogCapacityExceeded
-        }
-        SandboxStoreError::InvalidPage => AgentTitleStoreError::InvalidPage,
-        SandboxStoreError::Corrupt(_) => AgentTitleStoreError::Corrupt,
-        _ => AgentTitleStoreError::Unavailable,
+    let failure = match error {
+        SandboxStoreError::NotFound => StoreFailure::NotFound,
+        SandboxStoreError::Duplicate => StoreFailure::Duplicate,
+        SandboxStoreError::SequenceConflict => StoreFailure::SequenceConflict,
+        SandboxStoreError::AgentLogCapacityExceeded => StoreFailure::LogCapacity,
+        SandboxStoreError::InvalidPage => StoreFailure::InvalidPage,
+        SandboxStoreError::Corrupt(_) => StoreFailure::Corrupt,
+        _ => StoreFailure::Other,
+    };
+    match title_failure(failure) {
+        TitleFailure::NotFound => AgentTitleStoreError::NotFound,
+        TitleFailure::Duplicate => AgentTitleStoreError::Duplicate,
+        TitleFailure::SequenceConflict => AgentTitleStoreError::SequenceConflict,
+        TitleFailure::LogCapacity => AgentTitleStoreError::AgentLogCapacityExceeded,
+        TitleFailure::InvalidPage => AgentTitleStoreError::InvalidPage,
+        TitleFailure::Corrupt => AgentTitleStoreError::Corrupt,
+        TitleFailure::Unavailable => AgentTitleStoreError::Unavailable,
     }
 }
 

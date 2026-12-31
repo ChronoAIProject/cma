@@ -42,6 +42,8 @@ async fn always_on_approval_after_preview_fences_both_automatic_and_operator_pau
         let (sandbox, ready) = fixture(&store, "sbx_approval_race").await;
         let (_, policy) = enable(&client, &name).await;
         let replica = MongoSandboxStore::open(&client, &name).await.unwrap();
+        store.install_sandbox_admission_routing_fixture().unwrap();
+        replica.install_sandbox_admission_routing_fixture().unwrap();
         let request = SandboxInactivityPauseRequest {
             cause,
             expected_policy_revision: Some(policy.revision),

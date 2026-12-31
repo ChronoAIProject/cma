@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::agent_control_attempt::{Body, BodyError, Completion, Stage};
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_control_lineage::{
         fence_restart_lineage, load_control_snapshot, matches_retained_runtime, LineageError,

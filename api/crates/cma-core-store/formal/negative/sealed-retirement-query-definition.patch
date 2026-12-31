@@ -1,0 +1,7 @@
+--- a/src/sealed_retirement_discovery/rules_spec.rs
++++ b/src/sealed_retirement_discovery/rules_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn retirement_query_rule(query: RetirementQuery) -> bool {
+-    &&& forall |row: StoredRetirement| #[trigger] retirement_selected(query, row) <==> retirement_due(row)
++    &&& forall |row: StoredRetirement| retirement_due(row) ==> #[trigger] retirement_selected(query, row)
+     &&& query.unsealed_type@ == "missing"@

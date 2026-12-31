@@ -1,0 +1,7 @@
+--- a/src/conversation_checkpoint_storage/rules.rs
++++ b/src/conversation_checkpoint_storage/rules.rs
+@@ -112,3 +112,3 @@
+         history_seal_field: "channel_history_seal",
+-        history_seal_exists: false,
++        history_seal_exists: true,
+         target,

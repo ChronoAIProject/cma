@@ -1,0 +1,7 @@
+--- a/src/sandbox_control_storage/preparation/rules.rs
++++ b/src/sandbox_control_storage/preparation/rules.rs
+@@ -64,3 +64,3 @@
+ pub fn preparation_renewal(matched: u64) -> bool {
+-    matched == 1
++    matched != 0
+ }

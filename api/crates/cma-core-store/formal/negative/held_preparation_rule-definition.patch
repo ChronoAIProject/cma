@@ -1,0 +1,7 @@
+--- a/src/sandbox_control_storage/preparation/rules_spec.rs
++++ b/src/sandbox_control_storage/preparation/rules_spec.rs
+@@ -9,3 +9,3 @@
+             PreparationAuthority::Unreserved => attempt is None,
+-            PreparationAuthority::LiveAttempt(holder) => attempt == Some(holder),
++            PreparationAuthority::LiveAttempt(_) => attempt is Some,
+         }

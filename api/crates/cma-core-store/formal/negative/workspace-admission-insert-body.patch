@@ -1,0 +1,12 @@
+--- a/src/workspace_admission/rules.rs
++++ b/src/workspace_admission/rules.rs
+@@ -188,6 +188,6 @@
+ pub fn insert_failure(duplicate: bool, transient: bool) -> InsertFailure {
+-    if duplicate {
++    if transient {
++        InsertFailure::Retry
++    } else if duplicate {
+         InsertFailure::Duplicate
+-    } else if transient {
+-        InsertFailure::Retry
+     } else {

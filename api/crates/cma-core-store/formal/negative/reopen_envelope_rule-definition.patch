@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_receipt/rules_spec.rs
++++ b/src/sandbox_storage/reopen_receipt/rules_spec.rs
+@@ -21,3 +21,3 @@
+         &&& (receipt.sandbox@, receipt.owner@) == (parent.sandbox@, parent.owner@)
+-        &&& (receipt.revision as int) - (receipt.predecessor as int) == 1
++        &&& receipt.revision > receipt.predecessor
+         &&& receipt.revision <= parent.revision

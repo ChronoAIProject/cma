@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_history/rules.rs
++++ b/src/sandbox_storage/reopen_history/rules.rs
+@@ -113,3 +113,3 @@
+         StoredSequence::Absent => OriginalCheck::Complete,
+-        StoredSequence::Long(value) if value > 0 => OriginalCheck::Later(value as u64),
++        StoredSequence::Long(value) if value >= 0 => OriginalCheck::Later(value as u64),
+         _ => OriginalCheck::Invalid,

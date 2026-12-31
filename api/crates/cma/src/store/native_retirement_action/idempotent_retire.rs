@@ -9,7 +9,7 @@ use layer2_core::{DeterministicKeyTree, OperationClaim, SandboxId, SubjectId};
 
 use super::transaction::{RetirementAttemptError, RetirementTransactionStart};
 use crate::sandbox::native_retire::{RetireRequest, RetirementOutcome};
-use crate::store::agent_log_segments::transaction_scope::TransactionScope;
+use crate::store::agent_log_segments::transaction_scope::{RetirementScope, TransactionScope};
 use crate::store::sandbox_mongo::{wait_for_reconciliation, MongoSandboxStore};
 use crate::store::sandbox_transactions::atomic_retire::{
     seal_in_transaction_with_claim, seal_in_transaction_with_sandbox,

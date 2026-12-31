@@ -1,0 +1,7 @@
+--- a/src/snapshot_batch_page/rules.rs
++++ b/src/snapshot_batch_page/rules.rs
+@@ -125,3 +125,3 @@
+             workspaces: match workspaces {
+-                Some(rows) => rows,
++                Some(_) => &[],
+                 None => &[],

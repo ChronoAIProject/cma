@@ -1,0 +1,7 @@
+--- a/src/workspace_bootstrap.rs
++++ b/src/workspace_bootstrap.rs
+@@ -111,3 +111,3 @@
+     }
+-    true
++    sandbox.is_empty()
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/runtime_selection/rules.rs
++++ b/src/sandbox_storage/runtime_selection/rules.rs
+@@ -170,3 +170,3 @@
+ pub fn retained_walk(allocate_new: bool, initialized: bool, paused: bool) -> RetainedWalk {
+-    let cutover = allocate_new && !initialized && !paused;
++    let cutover = allocate_new && !initialized;
+     RetainedWalk {

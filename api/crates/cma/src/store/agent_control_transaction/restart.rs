@@ -1,5 +1,6 @@
 use super::*;
 use super::{restart_publication, restart_receipt as receipts};
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_control_lineage::fence_restart_lineage,
     agent_control_receipt::{

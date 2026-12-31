@@ -37,7 +37,13 @@ impl SandboxStore for MongoSandboxStore {
         std::collections::BTreeMap<SandboxId, layer2_core::sandbox::SandboxLifecycleAdmission>,
         SandboxStoreError,
     > {
-        super::failed_admission::read(self, sandboxes).await
+        self.core()
+            .read_sandbox_lifecycle_admissions(
+                sandboxes,
+                read_sandbox,
+                crate::store::sandbox_events::read_event,
+            )
+            .await
     }
 
     async fn retirement_admitted_at(

@@ -1,0 +1,7 @@
+--- a/src/reopen_guard_spec.rs
++++ b/src/reopen_guard_spec.rs
+@@ -63,3 +63,3 @@
+         && reopen_generation_rule(parent, lease, Some(generation));
+-    allowed == (parent.unchanged && (by_restart || by_sandbox))
++    allowed ==> (parent.unchanged && (by_restart || by_sandbox))
+ }

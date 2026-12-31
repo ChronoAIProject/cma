@@ -1,0 +1,7 @@
+--- a/src/work_schema/envelope/rules.rs
++++ b/src/work_schema/envelope/rules.rs
+@@ -127,3 +127,3 @@
+     } else if fields.image_origin {
+-        RUNTIME_IMAGE_ORIGIN_VERSION
++        RUNTIME_MIGRATION_VERSION
+     } else if fields.migration {

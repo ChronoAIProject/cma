@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/event_append/rules_spec.rs
++++ b/src/sandbox_storage/event_append/rules_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn duplicate_write_rule(codes: Seq<i32>, taken: bool) -> bool {
+-    taken == (exists |index: int| 0 <= index < codes.len() && #[trigger] codes[index] == 11_000)
++    taken ==> (exists |index: int| 0 <= index < codes.len() && #[trigger] codes[index] == 11_000)
+ }

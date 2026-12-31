@@ -1,0 +1,7 @@
+--- a/src/creation_coverage/rules_spec.rs
++++ b/src/creation_coverage/rules_spec.rs
+@@ -98,3 +98,3 @@
+     forall|first_day: int, closed_day: int, today: int| today <= i64::MAX ==> (#[trigger] day_window_holds(window, first_day, closed_day, today)
+-        <==> first_day <= day && closed_day < day && day <= today && today <= day + 1)
++        ==> first_day <= day && closed_day < day && day <= today && today <= day + 1)
+ }

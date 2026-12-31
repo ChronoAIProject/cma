@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_replay/rules_spec.rs
++++ b/src/sandbox_storage/admission_replay/rules_spec.rs
+@@ -21,3 +21,3 @@
+                         &&& plan.query_field@ == "origin_operation_id"@
+-                        &&& plan.record_field@ == "record.origin.operation_id"@
++                        &&& plan.id@ == operation@
+                     },

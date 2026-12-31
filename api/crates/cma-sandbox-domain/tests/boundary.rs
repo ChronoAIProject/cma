@@ -241,6 +241,7 @@ mod agent_transition_cases;
 mod home_backup_cases;
 mod home_recovery_cases;
 mod lease_cases;
+mod mutation_guard_cases;
 mod ownership_cases;
 mod pause_cases;
 mod placement_cases;

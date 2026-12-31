@@ -1,0 +1,7 @@
+--- a/src/creation_expiry/rules_spec.rs
++++ b/src/creation_expiry/rules_spec.rs
+@@ -54,3 +54,3 @@
+ ) -> bool {
+-    valid <==> (expected@ == stored@ && creation_expiry_coordinates_rule(owner, record, generation, true))
++    valid ==> (expected@ == stored@ && creation_expiry_coordinates_rule(owner, record, generation, true))
+ }

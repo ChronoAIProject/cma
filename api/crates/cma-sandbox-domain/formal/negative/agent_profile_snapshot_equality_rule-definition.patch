@@ -1,0 +1,10 @@
+--- a/src/profiles/agent_equality_spec.rs
++++ b/src/profiles/agent_equality_spec.rs
+@@ -35,5 +35,5 @@
+     left: &AgentProfileSnapshot, right: &AgentProfileSnapshot, equal: bool,
+ ) -> bool {
+-    equal == ((left.id.0@, left.revision, left.digest@) == (right.id.0@, right.revision, right.digest@)
+-        && agent_profile_equality_rule(&left.content, &right.content, true))
++    ((left.id.0@, left.revision, left.digest@) == (right.id.0@, right.revision, right.digest@)
++        && agent_profile_equality_rule(&left.content, &right.content, true)) ==> equal
+ }

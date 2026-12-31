@@ -2,8 +2,8 @@
 use super::{
     cohort_rules::{
         audit_cohort_charge, audit_cohort_command, audit_cohort_count, audit_cohort_exhausted,
-        audit_cohort_page, audit_cohort_row_id, audit_cohort_row_unique, audit_cohort_timestamp,
-        CohortBudget, CohortCommand,
+        audit_cohort_page, audit_cohort_row, audit_cohort_row_id, audit_cohort_row_unique,
+        audit_cohort_timestamp, CohortBudget, CohortCommand, CohortRow,
     },
     rules::audit_overdue,
     undispatched, AuditEvidencePort, Entry, Phase, Report, Result, SampleTiming, Selection,
@@ -18,7 +18,7 @@ use std::{
 };
 
 impl CoreStore {
-    // formal: blocked — The MongoDB cursor, BSON and collection reads follow the exact query/limit plan; the ordered sets report prior membership to the rules. | task_audit::cohort_rules::audit_cohort_page | task_audit::cohort_rules::audit_cohort_count | task_audit::cohort_rules::audit_cohort_charge | task_audit::cohort_rules::audit_cohort_timestamp | task_audit::cohort_rules::audit_cohort_row_id | task_audit::cohort_rules::audit_cohort_row_unique | task_audit::cohort_rules::audit_cohort_command | task_audit::cohort_rules::audit_cohort_exhausted
+    // formal: core — Read the bounded admission interval in one snapshot and give every stored row one entry. | task_audit::cohort_rules::audit_cohort_row
     pub async fn read_task_audit(
         &self,
         port: &impl AuditEvidencePort,
@@ -89,7 +89,9 @@ impl CoreStore {
             let id = audit_cohort_row_id(row.get_str("_id").ok()).ok_or("invalid_snapshot")?;
             audit_cohort_row_unique(ids.insert(id.to_owned()))?;
             let mut entry = Entry::invalid(id);
-            if let Ok(command) = crate::agent_commands::records::read(&row) {
+            if let CohortRow::Process(command) =
+                audit_cohort_row(crate::agent_commands::records::read(&row))
+            {
                 let at = layer2_core::seconds_from_rfc3339(&command.receipt.admitted_at);
                 if !audit_cohort_timestamp(from, to, at) {
                     return Err("invalid_snapshot");

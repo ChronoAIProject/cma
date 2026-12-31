@@ -1,0 +1,7 @@
+--- a/src/workspace_admission_retry/rules_spec.rs
++++ b/src/workspace_admission_retry/rules_spec.rs
+@@ -11,3 +11,3 @@
+     match last {
+-        Some(detail) => result@ == detail@,
++        Some(detail) => result@ == detail@ || result@ == "no driver result"@,
+         None => result@ == "no driver result"@,

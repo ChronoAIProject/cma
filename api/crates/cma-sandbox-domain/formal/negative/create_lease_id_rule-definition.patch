@@ -1,0 +1,7 @@
+--- a/src/workspace_bootstrap_spec.rs
++++ b/src/workspace_bootstrap_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn create_lease_id_rule(operation: &[u8], sandbox: &[u8], result: bool) -> bool {
+-    result == (operation@ == create_prefix() + sandbox@)
++    (operation@ == create_prefix() + sandbox@) ==> result
+ }

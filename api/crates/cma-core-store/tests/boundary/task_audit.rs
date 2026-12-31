@@ -634,3 +634,17 @@ fn failed_snapshot_abort_overrides_the_sample_result() {
         assert_eq!(audit_snapshot_abort(sample, Err(7u8)), Err("database"));
     }
 }
+
+#[test]
+fn a_row_that_does_not_decode_stays_in_the_report() {
+    assert_eq!(audit_cohort_row(Ok::<_, u8>(7)), CohortRow::Process(7));
+    assert_eq!(audit_cohort_row(Err::<u64, _>(1u8)), CohortRow::Invalid);
+}
+
+#[test]
+fn a_refused_observation_clears_the_evidence_for_good() {
+    assert_eq!(audit_observed_evidence(Some(7), Ok::<_, u8>(())), Some(7));
+    let cleared = audit_observed_evidence(Some(7), Err(1u8));
+    assert_eq!(cleared, None);
+    assert_eq!(audit_observed_evidence(cleared, Ok::<_, u8>(())), None);
+}

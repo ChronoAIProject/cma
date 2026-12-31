@@ -2,6 +2,7 @@
 //! helpers never commit, infer an unknown outcome, or activate a runtime.
 use super::authority::RecoveryAuthority;
 use super::{authority, receipts, records, source};
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::{
     agent_log_integrity::{AppendCapacity, TransactionLogError},
     agent_log_segments::{

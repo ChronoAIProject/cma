@@ -8,10 +8,10 @@ use layer2_core::sandbox::{Agent, AgentLogEntry, AgentStatus};
 use mongodb::bson::{doc, Document, RawDocumentBuf};
 use mongodb::ClientSession;
 
-mod tail_verify;
-use tail_verify::{
-    hash_raw, history_identity, prepare_fast_delete_append, verify_prefetched_tail, HASH_BYTES,
-    PHYSICAL_AGENT_LOG_ENTRIES,
+use cma_core_store::agent_log_segments::writer_plan::PHYSICAL_AGENT_LOG_ENTRIES;
+use cma_core_store::agent_log_storage::metadata::{hash_raw, history_identity};
+use cma_core_store::sandbox_storage::retirement_log_tail::{
+    prepare_fast_delete_append, verify_prefetched_tail, HASH_BYTES,
 };
 
 use super::bulk_batch::{

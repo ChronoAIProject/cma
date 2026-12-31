@@ -1,3 +1,9 @@
+mod workspace_bootstrap_client;
+mod profile_snapshot_client;
+mod workspace_profile_equality_client;
+mod agent_profile_equality_client;
+mod sandbox_profile_equality_client;
+
 use cma_sandbox_domain::{status::*, SandboxCredentialRefusal, SandboxModelError};
 use vstd::prelude::*;
 
@@ -8,6 +14,7 @@ mod home_recovery_client;
 mod profile_roster_client;
 mod runtime_image_client;
 mod sandbox_operation_client;
+mod mutation_guard_client;
 
 include!("access_audit_client.rs");
 include!("access_services_client.rs");

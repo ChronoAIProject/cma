@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/retirement_log_tail/rules_spec.rs
++++ b/src/sandbox_storage/retirement_log_tail/rules_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn retirement_tail_digest_rule(stored: Seq<u8>, actual: Seq<u8>, valid: bool) -> bool {
+-    valid <==> stored == actual
++    valid ==> stored == actual
+ }

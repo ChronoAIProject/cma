@@ -1,0 +1,7 @@
+--- a/src/sandbox_transaction_validation/rules_spec.rs
++++ b/src/sandbox_transaction_validation/rules_spec.rs
+@@ -46,3 +46,3 @@
+         &&& (match next {
+-            ReadyWrite::ReadParent { sandbox_id } => ready && lineage && sandbox_id@ == current.sandbox_id@,
++            ReadyWrite::ReadParent { sandbox_id } => ready && lineage,
+             _ => true,

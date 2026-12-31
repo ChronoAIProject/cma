@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/maintenance_reconciliation/rules_spec.rs
++++ b/src/sandbox_storage/maintenance_reconciliation/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn maintenance_readback_query_rule(sandbox: &str, query: (&str, &str)) -> bool {
+-    (query.0@, query.1@) == ("_id"@, sandbox@)
++    query.1@ == sandbox@
+ }

@@ -1,0 +1,5 @@
+--- a/src/agent_output_index.rs
++++ b/src/agent_output_index.rs
+@@ -85,1 +85,1 @@
+-        self.deltas == 0 && self.finished == 0 && self.open_bytes == 0
++        self.deltas == 0 && self.finished == 0

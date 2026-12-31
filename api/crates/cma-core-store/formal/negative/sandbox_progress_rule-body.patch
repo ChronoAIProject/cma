@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/sandbox_records/rules.rs
++++ b/src/sandbox_storage/sandbox_records/rules.rs
+@@ -83,3 +83,3 @@
+         && matches!(stored.work_ready_at, Some(ready) if ready == value.work_ready_at)
+-        && stored.revision == Some(value.revision)
++        && stored.revision.is_some()
+         && nullable_text_matches(stored.retired_at, value.retired_at)

@@ -3,6 +3,7 @@
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::Document;
 
+pub mod evidence;
 pub mod progress;
 pub mod proof_budget;
 pub mod scan;

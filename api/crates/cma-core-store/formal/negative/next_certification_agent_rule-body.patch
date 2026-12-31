@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_certification/rules.rs
++++ b/src/sandbox_storage/inactivity_certification/rules.rs
+@@ -68,3 +68,3 @@
+         && !agent.active_turn
+-        && agent.queued_messages == 0
++        && agent.queued_messages <= 1
+         && agent.head > 0

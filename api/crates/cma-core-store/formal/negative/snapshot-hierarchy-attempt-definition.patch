@@ -1,0 +1,7 @@
+--- a/src/snapshot_hierarchy/rules_spec.rs
++++ b/src/snapshot_hierarchy/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn repeated_attempt_rule(failure: AttemptFailure, repeated: bool) -> bool {
+-    repeated <==> failure == (AttemptFailure::Driver { transient: true })
++    repeated ==> failure == (AttemptFailure::Driver { transient: true })
+ }

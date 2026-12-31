@@ -1,0 +1,7 @@
+--- a/src/sandbox_control_storage/records/rules.rs
++++ b/src/sandbox_control_storage/records/rules.rs
+@@ -18,3 +18,3 @@
+ ) -> Result<D, E> {
+-    validate(record)?;
++    let _ = validate(record);
+     encode(record)

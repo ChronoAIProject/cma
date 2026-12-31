@@ -1,0 +1,7 @@
+--- a/src/creation_expiry/rules_spec.rs
++++ b/src/creation_expiry/rules_spec.rs
+@@ -77,3 +77,3 @@
+ pub open spec fn failed_creation_scan_complete_rule(rows: i64, reset: bool) -> bool {
+-    reset == (rows < 32)
++    reset ==> rows <= 32
+ }

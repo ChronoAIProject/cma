@@ -1,3 +1,4 @@
+use crate::store::agent_log_segments::transaction_scope::RetirementScope;
 use std::ops::ControlFlow;
 
 use cma_core_store::guarded::{GuardedWriteError, TransitionOutcome};

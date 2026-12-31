@@ -1,0 +1,7 @@
+--- a/src/work_lease_renewal/rules_spec.rs
++++ b/src/work_lease_renewal/rules_spec.rs
+@@ -48,3 +48,3 @@
+         #[trigger] planned_deadline(plan, protocol, stored, requested, now)
+-            == (if stored matches Some(kept) && kept > next { stored->Some_0 } else { next })
++            >= (if stored matches Some(kept) && kept > next { stored->Some_0 } else { next })
+     }

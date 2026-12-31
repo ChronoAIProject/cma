@@ -1,4 +1,5 @@
 use crate::store::agent_commands::binding::REVIVE_TRIGGER_COMMAND;
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use crate::store::agent_stop_runtime::{ReviveClosureEvidence, PAUSE_PROOF};
 use crate::store::agents::read_agent;
 use crate::store::mongo_read_telemetry::Read;

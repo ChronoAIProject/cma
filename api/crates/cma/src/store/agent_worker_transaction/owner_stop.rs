@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::agent_control_attempt::{Body, BodyError, Completion, Stage};
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use layer2_core::sandbox::AgentLogKind;
 
 fn interrupts_turn(mutation: &AgentWorkMutation) -> bool {

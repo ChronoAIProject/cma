@@ -1,0 +1,6 @@
+--- a/src/workspace_admission/rules.rs
++++ b/src/workspace_admission/rules.rs
+@@ -93,3 +93,2 @@
+         && workspace.unclaimed
+-        && workspace.operation_fence.is_none()
+         && workspace.commit.is_none()

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_certification/rules.rs
++++ b/src/sandbox_storage/inactivity_certification/rules.rs
+@@ -107,3 +107,3 @@
+         PreparationOutcome::Refused => "refused",
+-        PreparationOutcome::Timeout => "timeout",
++        PreparationOutcome::Timeout => "refused",
+     }

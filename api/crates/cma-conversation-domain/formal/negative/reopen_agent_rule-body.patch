@@ -1,0 +1,6 @@
+--- a/src/reopen_guard.rs
++++ b/src/reopen_guard.rs
+@@ -113,3 +113,2 @@
+         && agent.operation_fence == authority.operation_fence
+-        && !agent.stop_requested
+         && agent.active_turn.is_none()

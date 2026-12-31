@@ -21,4 +21,14 @@ verus! {
     pub open spec fn capture_read_rule(verified_prefix: bool, potentially_advanced: bool) -> bool {
         !(!verified_prefix || !potentially_advanced)
     }
+
+    pub open spec fn capture_continuation_rule(
+        observed: CaptureObservation, allow_advance: bool, result: CaptureContinuation,
+    ) -> bool {
+        let refused = observed == (CaptureObservation::Head { same: false })
+            || observed == (CaptureObservation::History { proven: false });
+        &&& (result is SequenceConflict) == refused
+        &&& (result is Unchanged) == (!refused && !(observed is History))
+        &&& (result is Advanced) == (!refused && observed is History && allow_advance)
+    }
 }

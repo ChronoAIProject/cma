@@ -1,0 +1,6 @@
+--- a/src/creation_settlement/rules_spec.rs
++++ b/src/creation_settlement/rules_spec.rs
+@@ -11,3 +11,2 @@
+         &&& fields@[2]@ == "lease_token"@
+-        &&& fields@[3]@ == "lease_expires_at"@
+     }

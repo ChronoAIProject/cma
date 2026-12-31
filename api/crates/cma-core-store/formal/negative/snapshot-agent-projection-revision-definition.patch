@@ -1,0 +1,7 @@
+--- a/src/snapshot_agent_projection/rules_spec.rs
++++ b/src/snapshot_agent_projection/rules_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn projection_revision_rule(revision: u64, stored: Option<i64>, result: bool) -> bool {
+-    result <==> (stored matches Some(value) && value as int == revision as int)
++    result ==> (stored matches Some(value) && value as int == revision as int)
+ }

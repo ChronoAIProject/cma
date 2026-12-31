@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver_renewal/rules.rs
++++ b/src/work_schema/active_receiver_renewal/rules.rs
+@@ -41,3 +41,3 @@
+     } else {
+-        ReceiverEpoch::Stored(requested as i64)
++        ReceiverEpoch::Stored(requested as i64 - 1)
+     }

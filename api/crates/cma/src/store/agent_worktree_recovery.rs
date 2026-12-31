@@ -1,5 +1,5 @@
 //! Atomic successor allocation for an explicitly authorized failed Agent recovery.
-use super::agent_log_segments::transaction_scope::TransactionScope;
+use super::agent_log_segments::transaction_scope::{StoreScope, TransactionScope};
 use super::agent_worktree_recovery_records::{self as records, ApplyError};
 use super::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, wait_for_reconciliation, CommitOutcome,

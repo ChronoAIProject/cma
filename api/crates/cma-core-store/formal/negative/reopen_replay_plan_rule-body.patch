@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_history/rules.rs
++++ b/src/sandbox_storage/reopen_history/rules.rs
+@@ -176,3 +176,3 @@
+         return match latest {
+-            Some(_) => Err(InvalidHistoryOrder),
++            Some(receipt) => Ok(ReplayPlan { latest_revision: Some(receipt.accepted), route: ReplayRoute::NoMatch }),
+             None => Ok(ReplayPlan {

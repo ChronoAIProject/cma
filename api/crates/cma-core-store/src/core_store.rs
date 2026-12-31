@@ -72,9 +72,19 @@ impl CoreStore {
         cma_kit_mongo::majority_collection(&self.database, SANDBOX_SESSIONS)
     }
 
+    // formal: no decision — Construct the existing majority handle for owned Sandbox control rows.
+    pub(crate) fn sandbox_controls(&self) -> Collection<Document> {
+        cma_kit_mongo::majority_collection(&self.database, SANDBOX_CONTROLS)
+    }
+
     // formal: no decision — Construct the existing majority handle for owned Sandbox event rows.
     pub(crate) fn sandbox_events(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(&self.database, SANDBOX_EVENTS)
+    }
+
+    // formal: no decision — Construct the existing majority handle for Workspace rows.
+    pub(crate) fn workspace_rows(&self) -> Collection<Document> {
+        cma_kit_mongo::majority_collection(&self.database, "workspaces")
     }
 
     // formal: no decision — Construct the existing majority handle for Worktree rows.
@@ -117,6 +127,7 @@ pub const WORKSPACES: &str = "workspaces";
 pub const SANDBOX_SESSIONS: &str = "sandbox_sessions";
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) const SANDBOX_EVENTS: &str = "sandbox_events";
+const SANDBOX_CONTROLS: &str = "sandbox_controls";
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const AGENT_COMMANDS: &str = "agent_commands";
 #[cfg_attr(verus_keep_ghost, verus_verify)]

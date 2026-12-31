@@ -1,0 +1,5 @@
+--- a/src/agent_output_index_spec.rs
++++ b/src/agent_output_index_spec.rs
+@@ -16,1 +16,1 @@
+-    !open <==> text.open_bytes == 0
++    !open ==> text.open_bytes == 0

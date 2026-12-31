@@ -1,4 +1,8 @@
 //! A title needs four immutable source points, independent of first-turn length.
+//!
+//! Format-2 titles consume the same certified transcript rows as the public
+//! transcript reader. The exact title fold stops at the first completed turn;
+//! no legacy physical-prefix limit is applied to a segmented source.
 use super::*;
 use crate::agent_titles::title_evidence::{
     indexed_title_plan, indexed_title_source, IndexedTitleFacts, IndexedTitlePlan, TitleMessage,
@@ -6,8 +10,8 @@ use crate::agent_titles::title_evidence::{
 };
 use layer2_core::sandbox::AgentTranscriptRole;
 
-// formal: open — The lower title fold still needs its Conversation Domain contract. | agent_titles::title_evidence::indexed_title_plan | agent_titles::title_evidence::indexed_title_source
-pub(super) async fn read(
+// formal: core — Read the four certified source rows that the title evidence names. The Conversation Domain title fold selects the text. | Layer 2 log entry and turn facts | Project the certified turn and each source row, then pass the rows to the title fold. | agent_titles::title_evidence::indexed_title_source
+pub(in crate::agent_titles) async fn read(
     port: &impl TitleReadPort,
     agent: &Agent,
     session: &mut ClientSession,
@@ -43,7 +47,27 @@ pub(super) async fn read(
         IndexedTitlePlan::Read(points) => points,
     };
     let rows = port.points(&source, &points, session).await?;
-    let projected: Vec<_> = rows.iter().map(source_row).collect();
+    let projected: Vec<_> = rows
+        .iter()
+        .map(|entry| match &entry.kind {
+            AgentLogKind::TurnStarted {
+                turn_sequence,
+                origin_key,
+                model,
+            } => TitleSourceRow::Started(TitleStart {
+                turn: *turn_sequence,
+                origin: origin_key.as_deref(),
+                model: model.as_deref(),
+                appended_at: &entry.appended_at,
+            }),
+            AgentLogKind::OwnerMessage { .. } => TitleSourceRow::Owner,
+            AgentLogKind::AgentMessage { .. } => TitleSourceRow::Agent,
+            AgentLogKind::TurnCompleted { turn_sequence } => {
+                TitleSourceRow::Completed(*turn_sequence)
+            }
+            _ => TitleSourceRow::Other,
+        })
+        .collect();
     if !indexed_title_source(
         TitleStart {
             turn,
@@ -58,24 +82,4 @@ pub(super) async fn read(
     // Eligibility is certified by the exact writer fold. The original title
     // fold still owns truncation and the selected owner/last-answer semantics.
     Ok(AgentTitleTranscript::from_complete_log(&rows))
-}
-
-// formal: no decision — Project each certified row's original kind and witnessed turn fields.
-fn source_row(entry: &AgentLogEntry) -> TitleSourceRow<'_> {
-    match &entry.kind {
-        AgentLogKind::TurnStarted {
-            turn_sequence,
-            origin_key,
-            model,
-        } => TitleSourceRow::Started(TitleStart {
-            turn: *turn_sequence,
-            origin: origin_key.as_deref(),
-            model: model.as_deref(),
-            appended_at: &entry.appended_at,
-        }),
-        AgentLogKind::OwnerMessage { .. } => TitleSourceRow::Owner,
-        AgentLogKind::AgentMessage { .. } => TitleSourceRow::Agent,
-        AgentLogKind::TurnCompleted { turn_sequence } => TitleSourceRow::Completed(*turn_sequence),
-        _ => TitleSourceRow::Other,
-    }
 }

@@ -1,0 +1,7 @@
+--- a/src/retained_text_spec.rs
++++ b/src/retained_text_spec.rs
+@@ -25,3 +25,3 @@
+     valid == (id.spec_bytes().len() <= 512
+-        && exists |i: int| 0 <= i < id@.len() && !(#[trigger] id@[i]).is_whitespace())
++        && id@.len() > 0)
+ }

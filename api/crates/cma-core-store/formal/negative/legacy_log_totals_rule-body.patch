@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_log_budget/rules.rs
++++ b/src/sandbox_storage/inactivity_log_budget/rules.rs
+@@ -70,3 +70,3 @@
+         (Some(rows), Some(bytes)) if rows > 0 && bytes > 0 => {
+-            if rows > MAX_LEGACY_ROWS {
++            if rows > MAX_LEGACY_ROWS + 1 {
+                 Totals::Rows

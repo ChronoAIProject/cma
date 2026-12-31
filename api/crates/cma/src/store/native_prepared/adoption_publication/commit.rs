@@ -2,6 +2,7 @@
 use super::publication_session::{PublicationSession, Reservation};
 use super::{unavailable, CreateSuccessLineage};
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
+use crate::store::agent_log_segments::transaction_scope::CreateScope;
 use crate::store::agent_log_segments::transaction_scope::{
     create_publication::CreatePublicationBody, TransactionScope,
 };

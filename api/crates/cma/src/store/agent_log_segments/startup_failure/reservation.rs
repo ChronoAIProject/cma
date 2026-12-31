@@ -1,3 +1,4 @@
+use crate::store::agent_log_segments::transaction_scope::StoreScope;
 use layer2_core::sandbox::store::{AGENT_RUNTIME_STARTUP_HOLD, AGENT_RUNTIME_STARTUP_HOLD_DETAIL};
 use layer2_core::sandbox::{AgentLogEntry, AgentLogKind, TypedFailure};
 use layer3_adapter::wire::v4::{OpenAgentCompletePayload, RuntimeIdentity};

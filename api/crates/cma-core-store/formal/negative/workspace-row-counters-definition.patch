@@ -1,0 +1,7 @@
+--- a/src/workspaces/rules_spec.rs
++++ b/src/workspaces/rules_spec.rs
+@@ -59,3 +59,3 @@
+ ) -> bool {
+-    agrees <==> {
++    agrees ==> {
+         &&& stored.next_worktree == Some(value.next_worktree)

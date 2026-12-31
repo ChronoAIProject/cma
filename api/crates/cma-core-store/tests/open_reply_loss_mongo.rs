@@ -14,14 +14,16 @@ async fn open_reply_loss_claim_is_atomic_across_clients_and_scoped_to_an_active_
     let one = CoreStore::new(db).open_reply_loss_claim("target".into());
     let other = CoreStore::new(second.database(&database)).open_reply_loss_claim("target".into());
     assert!(!one.claim().await);
-    rows.insert_many([
-        doc! {"_id": "target", "status": "paused"},
-        doc! {"_id": "untargeted", "status": "active"},
-    ])
-    .await
-    .unwrap();
+    rows
+        .insert_many([
+            doc! {"_id": "target", "status": "paused"},
+            doc! {"_id": "untargeted", "status": "active"},
+        ])
+        .await
+        .unwrap();
     assert!(!one.claim().await);
-    rows.update_one(doc! {"_id": "target"}, doc! {"$set": {"status": "active"}})
+    rows
+        .update_one(doc! {"_id": "target"}, doc! {"$set": {"status": "active"}})
         .await
         .unwrap();
 

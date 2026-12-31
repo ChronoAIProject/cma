@@ -1,0 +1,7 @@
+--- a/src/creation_startup/rules.rs
++++ b/src/creation_startup/rules.rs
+@@ -43,3 +43,3 @@
+ pub fn coverage_prepared(health: CoverageHealth) -> bool {
+-    matches!(health, CoverageHealth::Healthy | CoverageHealth::Held)
++    matches!(health, CoverageHealth::Healthy)
+ }

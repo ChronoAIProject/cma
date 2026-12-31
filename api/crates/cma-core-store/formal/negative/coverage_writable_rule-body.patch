@@ -1,0 +1,7 @@
+--- a/src/creation_coverage/rules.rs
++++ b/src/creation_coverage/rules.rs
+@@ -173,3 +173,3 @@
+ pub fn coverage_writable(held: bool) -> bool {
+-    !held
++    held || !held
+ }

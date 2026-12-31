@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/agent_operation/rules.rs
++++ b/src/sandbox_storage/agent_operation/rules.rs
+@@ -57,3 +57,3 @@
+             if matches!(old.kind, MajorOpKind::ReviveSandbox)
+-                && old.operation == live.operation =>
++                && old.operation != live.operation =>
+         {

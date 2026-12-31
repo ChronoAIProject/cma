@@ -49,6 +49,45 @@ fn retained_home_pause_skips_checkpoint_capture_and_keeps_pv_recovery_authority(
 }
 
 #[test]
+fn a_mutation_guard_accepts_only_the_captured_sandbox_or_its_extended_lease() {
+    let mut stored = native();
+    seed_pause(&mut stored, None);
+    let first = active_lease(&stored, MajorOpKind::PauseSandbox);
+    let guard = SandboxMutationGuard::capture(&stored);
+    assert!(guard.matches(&stored));
+
+    let holding = |lease: Option<ActiveOpLease>| {
+        let mut next = stored.clone();
+        next.hydrate_operation_lease(lease);
+        next
+    };
+    let before_expiry = first.lease_until_ms - 1_000;
+    let extended = holding(first.renew(before_expiry));
+    assert_ne!(extended, stored);
+    assert!(guard.matches(&extended));
+    assert!(!SandboxMutationGuard::capture(&extended).matches(&stored));
+    let replaced = first.take_over("replacement-member".into(), before_expiry);
+    assert!(replaced.is_some());
+    assert!(!guard.matches(&holding(replaced)));
+    assert!(!guard.matches(&holding(None)));
+
+    let edits: [fn(&mut Sandbox); 7] = [
+        |next| next.id = crate::ids::SandboxId("sbx_other".into()),
+        |next| next.runtime.as_mut().unwrap().boot_id = Some("other-boot".into()),
+        |next| next.owner = crate::ids::SubjectId::new("other-owner"),
+        |next| next.revision += 1,
+        |next| next.status = SandboxStatus::Active,
+        |next| next.runtime = None,
+        |next| next.lifecycle.checkpoint_epoch_high_water += 1,
+    ];
+    for (index, edit) in edits.iter().enumerate() {
+        let mut next = stored.clone();
+        edit(&mut next);
+        assert!(!guard.matches(&next), "edit {index}");
+    }
+}
+
+#[test]
 fn pause_publication_rejects_displaced_custody_and_settles_once() {
     let mut value = native();
     let history = checkpoint(1, NOW);

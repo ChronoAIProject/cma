@@ -1,0 +1,7 @@
+--- a/src/checkpoint_output_spec.rs
++++ b/src/checkpoint_output_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn checkpoint_digest_rule(digest: &str, valid: bool) -> bool {
+-    valid == (digest.spec_bytes().len() == 64
++    valid ==> (digest.spec_bytes().len() == 64
+         && forall |i: int| 0 <= i < digest@.len() ==> checkpoint_hex(#[trigger] digest@[i]))

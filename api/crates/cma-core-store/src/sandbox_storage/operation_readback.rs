@@ -19,7 +19,7 @@ use rules::{
     AdmittedNumber, AdmittedNumericField,
 };
 
-type PersistedStatus = fn(MajorOpKind) -> Result<OperationStatus, SandboxStoreError>;
+pub(crate) type PersistedStatus = fn(MajorOpKind) -> Result<OperationStatus, SandboxStoreError>;
 type ReadEpoch = fn(&Document) -> Result<Option<i64>, SandboxStoreError>;
 
 /// Bounds the wait for the readback of one unknown commit.
