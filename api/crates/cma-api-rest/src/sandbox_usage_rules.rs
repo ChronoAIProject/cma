@@ -56,3 +56,12 @@ pub fn sandbox_usage_display(uptime: u64, cpu: u64, memory: u64, disk: u64) -> S
         },
     }
 }
+
+/// Preserve the epoch-second observation, with zero for a failed conversion.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sandbox_usage_clock_rule(observed, result)))]
+pub fn sandbox_usage_clock_seconds<E>(observed: Result<u64, E>) -> u64 {
+    match observed {
+        Ok(seconds) => seconds,
+        Err(_) => 0,
+    }
+}

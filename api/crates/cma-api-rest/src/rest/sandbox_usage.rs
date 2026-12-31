@@ -350,11 +350,12 @@ pub(crate) async fn events(
         Err(error) => problem(error),
     }
 }
+// formal: core — Convert the SystemTime observation to seconds and use the proved epoch fallback. | sandbox_usage_rules::sandbox_usage_clock_seconds
 fn now() -> u64 {
-    std::time::SystemTime::now()
+    let observation = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
+        .map(|elapsed| elapsed.as_secs());
+    crate::sandbox_usage_rules::sandbox_usage_clock_seconds(observation)
 }
 fn problem(error: UsageReadError) -> Response {
     let (status, code, detail) = match error {

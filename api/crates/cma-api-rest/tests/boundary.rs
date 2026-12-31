@@ -5615,3 +5615,11 @@ fn sandbox_usage_keeps_each_authoritative_counter_and_unit() {
     assert_eq!((plan.memory.count, plan.memory.units_per_hour), (7_372_800, 3_686_400));
     assert_eq!((plan.disk.count, plan.disk.units_per_hour), (u64::MAX, 3_600));
 }
+
+#[test]
+fn sandbox_usage_clock_preserves_epoch_observation() {
+    use cma_api_rest::sandbox_usage_rules::sandbox_usage_clock_seconds;
+    assert_eq!(sandbox_usage_clock_seconds::<()>(Ok(0)), 0);
+    assert_eq!(sandbox_usage_clock_seconds::<()>(Ok(u64::MAX)), u64::MAX);
+    assert_eq!(sandbox_usage_clock_seconds(Err(())), 0);
+}

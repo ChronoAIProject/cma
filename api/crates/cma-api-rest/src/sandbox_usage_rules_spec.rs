@@ -26,4 +26,9 @@ pub open spec fn sandbox_usage_display_rule(
     &&& result.disk.units_per_hour == 60 * 60
 }
 
+pub open spec fn sandbox_usage_clock_rule<E>(observed: Result<u64, E>, result: u64) -> bool {
+    &&& (observed is Ok ==> result == observed->Ok_0)
+    &&& (observed is Err ==> result == 0)
+}
+
 }

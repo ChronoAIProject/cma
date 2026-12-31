@@ -30,4 +30,13 @@ pub fn check_sandbox_usage_display(uptime: u64, cpu: u64, memory: u64, disk: u64
     assert(plan.uptime_seconds == uptime);
 }
 
+pub fn check_sandbox_usage_clock(observed: Result<u64, ()>) {
+    use cma_api_rest::sandbox_usage_rules::sandbox_usage_clock_seconds;
+    let result = sandbox_usage_clock_seconds(observed);
+    let before_epoch = sandbox_usage_clock_seconds(Err(()));
+    let max = sandbox_usage_clock_seconds(Ok::<_, ()>(u64::MAX));
+    assert((observed is Err ==> result == 0) && before_epoch == 0); // checks sandbox_usage_clock_rule with sandbox_usage_client::check_sandbox_usage_clock in sandbox_usage_clock_preserves_epoch_observation
+    assert((observed is Ok ==> result == observed->Ok_0) && max == u64::MAX);
+}
+
 }
