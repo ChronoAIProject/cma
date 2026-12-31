@@ -16,6 +16,10 @@ pub open spec fn manager_ready_result(observed: ManagerReadyObservation, result:
         || observed matches ManagerReadyObservation::Coordinator(false)))
 }
 
+pub open spec fn manager_maintenance_policy_result(plan: &ManagerRegistrationPlan, policy: MaintenancePolicy) -> bool {
+    policy is ContainFailures <==> plan.contains_failures
+}
+
 pub open spec fn manager_confirmation_result(after_confirmation_ns: u128, result: bool) -> bool {
     result <==> !(after_confirmation_ns > 0)
 }

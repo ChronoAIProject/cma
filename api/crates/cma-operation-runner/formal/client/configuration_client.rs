@@ -1,7 +1,9 @@
+use cma_operation_runner::agent_ownership::MaintenancePolicy;
 use cma_operation_runner::configuration::{
     manager_activation_action, manager_confirmation_is_current, manager_failure_action,
-    manager_ready_action, manager_registration_plan, ManagerActivationObservation,
-    ManagerFailureObservation, ManagerReadyObservation,
+    manager_maintenance_policy, manager_ready_action, manager_registration_plan,
+    ManagerActivationObservation, ManagerFailureObservation, ManagerReadyObservation,
+    ManagerRegistrationPlan,
 };
 
 verus! {
@@ -13,6 +15,17 @@ pub fn check_manager_registration_plan(contains_failures: bool, receiver_only: b
     let ghost exact = plan.contains_failures == contains_failures
         && (plan.enable_legacy_receiver_containment <==> !contains_failures && receiver_only);
     assert(exact && both_flags.contains_failures && !both_flags.enable_legacy_receiver_containment && legacy_only.enable_legacy_receiver_containment); // checks manager_registration_plan_result with check_manager_registration_plan in configuration::manager_registration_preserves_both_containment_flags
+}
+
+pub fn check_manager_maintenance_policy(plan: &ManagerRegistrationPlan) {
+    let policy = manager_maintenance_policy(plan);
+    assert((policy is ContainFailures) == plan.contains_failures); // checks manager_maintenance_policy_result with check_manager_maintenance_policy in configuration::configured_registration_applies_containment_only_after_success
+    let both_flags = ManagerRegistrationPlan { contains_failures: true, enable_legacy_receiver_containment: true };
+    let combined = manager_maintenance_policy(&both_flags);
+    assert(combined is ContainFailures);
+    let legacy = ManagerRegistrationPlan { contains_failures: false, enable_legacy_receiver_containment: true };
+    let receiver_only = manager_maintenance_policy(&legacy);
+    assert(receiver_only is Legacy);
 }
 
 pub fn check_manager_ready(observed: ManagerReadyObservation) {

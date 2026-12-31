@@ -1,8 +1,10 @@
+use cma_operation_runner::agent_ownership::MaintenancePolicy;
 use cma_operation_runner::configuration::{
-    activate_manager, manager_confirmation_is_current, manager_failure_action,
-    manager_ready_action, manager_registration_plan, observe_manager_failure,
-    observe_manager_ready, ManagerActivationPort, ManagerFailureAction, ManagerFailureObservation,
-    ManagerReadyAction, ManagerReadyObservation, ManagerRegistrationPlan,
+    activate_manager, enable_legacy_receiver_containment, manager_confirmation_is_current,
+    manager_failure_action, manager_ready_action, manager_registration_plan,
+    observe_manager_failure, observe_manager_ready, register_configured_manager,
+    ManagerActivationPort, ManagerFailureAction, ManagerFailureObservation, ManagerReadyAction,
+    ManagerReadyObservation, ManagerRegistrationPlan,
 };
 use std::sync::Mutex as Trace;
 use tokio::{sync::Mutex, time::Instant};
@@ -23,6 +25,58 @@ fn manager_registration_preserves_both_containment_flags() {
             },
         );
     }
+}
+
+#[tokio::test]
+async fn configured_registration_applies_containment_only_after_success() {
+    use MaintenancePolicy::{ContainFailures, Legacy};
+
+    for (contain_failures, receiver_only, policy, enables) in [
+        (false, false, Legacy, false),
+        (false, true, Legacy, true),
+        (true, false, ContainFailures, false),
+        (true, true, ContainFailures, false),
+    ] {
+        for registered in [false, true] {
+            let trace = Trace::new(Vec::new());
+            let outcome = register_configured_manager(
+                contain_failures,
+                receiver_only,
+                |requested| {
+                    let trace = &trace;
+                    async move {
+                        assert_eq!(requested, policy);
+                        trace.lock().unwrap().push("register");
+                        tokio::task::yield_now().await;
+                        trace.lock().unwrap().push("registered");
+                        registered.then_some(417).ok_or("registration failed")
+                    }
+                },
+                |manager| {
+                    assert_eq!(*manager, 417);
+                    trace.lock().unwrap().push("observe coordinator");
+                    enable_legacy_receiver_containment(policy == ContainFailures, || {
+                        trace.lock().unwrap().push("enable");
+                    });
+                },
+            )
+            .await;
+            assert_eq!(
+                outcome,
+                registered.then_some(417).ok_or("registration failed")
+            );
+            let expected: &[&str] = if registered && enables {
+                &["register", "registered", "observe coordinator", "enable"]
+            } else {
+                &["register", "registered"]
+            };
+            assert_eq!(*trace.lock().unwrap(), expected);
+        }
+    }
+
+    enable_legacy_receiver_containment(true, || {
+        panic!("combined policy enabled legacy containment")
+    });
 }
 
 #[test]

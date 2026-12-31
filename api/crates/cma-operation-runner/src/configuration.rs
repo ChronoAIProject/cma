@@ -3,6 +3,8 @@
 use std::future::Future;
 use tokio::{sync::Mutex, time::Instant};
 
+use crate::agent_ownership::MaintenancePolicy;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -25,6 +27,41 @@ pub fn manager_registration_plan(
     ManagerRegistrationPlan {
         contains_failures,
         enable_legacy_receiver_containment: receiver_only && !contains_failures,
+    }
+}
+
+/// Rule — The registration uses the containment maintenance policy exactly when configured to contain failures.
+#[cfg_attr(verus_keep_ghost, verus_spec(policy => ensures manager_maintenance_policy_result(plan, policy)))]
+pub fn manager_maintenance_policy(plan: &ManagerRegistrationPlan) -> MaintenancePolicy {
+    if plan.contains_failures {
+        MaintenancePolicy::ContainFailures
+    } else {
+        MaintenancePolicy::Legacy
+    }
+}
+
+// formal: core — Register with the checked maintenance policy and apply receiver-only containment to the registered manager after success. | configuration::manager_maintenance_policy
+pub async fn register_configured_manager<Manager, Error, Registration>(
+    contains_failures: bool,
+    receiver_only: bool,
+    register: impl FnOnce(MaintenancePolicy) -> Registration,
+    enable_receiver_containment: impl FnOnce(&Manager),
+) -> Result<Manager, Error>
+where
+    Registration: Future<Output = Result<Manager, Error>>,
+{
+    let plan = manager_registration_plan(contains_failures, receiver_only);
+    let manager = register(manager_maintenance_policy(&plan)).await?;
+    if plan.enable_legacy_receiver_containment {
+        enable_receiver_containment(&manager);
+    }
+    Ok(manager)
+}
+
+// formal: core — Use the coordinator's observed policy to apply the checked legacy-only containment choice. | configuration::manager_registration_plan
+pub fn enable_legacy_receiver_containment(contains_failures: bool, enable: impl FnOnce()) {
+    if manager_registration_plan(contains_failures, true).enable_legacy_receiver_containment {
+        enable();
     }
 }
 

@@ -1,0 +1,7 @@
+--- a/src/configuration.rs
++++ b/src/configuration.rs
+@@ -36,3 +36,3 @@
+     if plan.contains_failures {
+-        MaintenancePolicy::ContainFailures
++        MaintenancePolicy::Legacy
+     } else {

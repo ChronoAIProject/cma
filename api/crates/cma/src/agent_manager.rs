@@ -30,8 +30,9 @@ use crate::{
 };
 use cma_operation_runner::agent_ownership::receiver_containment::ContainedHandoffs;
 use cma_operation_runner::configuration::{
-    activate_manager, manager_confirmation_is_current, manager_registration_plan,
-    observe_manager_failure, observe_manager_ready, ManagerActivationPort,
+    activate_manager, enable_legacy_receiver_containment, manager_confirmation_is_current,
+    observe_manager_failure, observe_manager_ready, register_configured_manager,
+    ManagerActivationPort,
 };
 use cma_operation_runner::containment::IntentTimes;
 use cma_operation_runner::drain_episode::{DrainEpisode, DRAIN_EPISODE_CAP_NS};
@@ -116,36 +117,31 @@ impl AgentManager {
         .await
     }
 
-    // formal: blocked — Register the Store and registry using the selected plan, then enable legacy receiver containment after success only. | configuration::manager_registration_preserves_both_containment_flags
+    // formal: core — Register the Store and registry using the checked plan and apply receiver-only containment after success. | configuration::register_configured_manager
     pub(crate) async fn register_configured(
         store: Arc<MongoSandboxStore>,
         registry: Arc<LiveAgentRegistry>,
         settings: &AgentManagerReplicas,
         features: &FeatureFlags,
     ) -> Result<Arc<Self>, String> {
-        let plan = manager_registration_plan(
+        register_configured_manager(
             features.am_failure_containment_enabled,
             features.receiver_housekeeping_containment,
-        );
-        let policy = if plan.contains_failures {
-            MaintenancePolicy::ContainFailures
-        } else {
-            MaintenancePolicy::Legacy
-        };
-        let manager = Self::register_with_policy_options(
-            store,
-            registry,
-            settings.relay_address.clone(),
-            settings.max_owned_agents,
-            features.ownership_cleanup_pacing,
-            policy,
-            true,
+            move |policy| async move {
+                Self::register_with_policy_options(
+                    store,
+                    registry,
+                    settings.relay_address.clone(),
+                    settings.max_owned_agents,
+                    features.ownership_cleanup_pacing,
+                    policy,
+                    true,
+                )
+                .await
+            },
+            |manager| manager.enable_receiver_containment(),
         )
-        .await?;
-        if plan.enable_legacy_receiver_containment {
-            manager.enable_receiver_containment();
-        }
-        Ok(manager)
+        .await
     }
 
     #[cfg(test)]
@@ -274,10 +270,11 @@ impl AgentManager {
     }
 
     /// Extend legacy receiver containment to transient lease release failures.
+    // formal: core — Apply the legacy-only effect using the coordinator's current maintenance policy. | configuration::enable_legacy_receiver_containment
     pub fn enable_receiver_containment(&self) {
-        if !self.coordinator.contains_failures() {
+        enable_legacy_receiver_containment(self.coordinator.contains_failures(), || {
             self.contained.enable();
-        }
+        });
     }
 
     pub fn register_lifecycle(
