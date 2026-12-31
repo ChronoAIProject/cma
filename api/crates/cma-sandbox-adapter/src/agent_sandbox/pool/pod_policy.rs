@@ -12,7 +12,7 @@ pub enum NativeFsGroupChangePolicy {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, bound(deserialize = "Network: Deserialize<'de>"))]
 pub struct NativePoolPodPolicy<Network> {
     pub runtime_class: Option<String>,
     pub service_account: String,
