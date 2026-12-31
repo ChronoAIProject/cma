@@ -547,7 +547,9 @@ fn fault_target_requires_the_fixture_agents_namespace_and_admission_increment() 
         "nsInfo": [{"ns": "fixture.agents"}, {"ns": "other.agents"}],
         "ops": [{"update": 0, "updateMods": increment.clone()}],
     };
-    let target = |command, db| admission_fence_command(command, db, "fixture", "fixture.agents");
+    let target = |command: &Document, db: &str| {
+        admission_fence_command(command, db, "fixture", "fixture.agents")
+    };
     assert_eq!(target(&legacy, "fixture"), Some(("update", 1)));
     assert_eq!(target(&legacy, "other"), None);
     assert_eq!(target(&ordered, "admin"), Some(("bulkWrite", 1)));
