@@ -80,4 +80,19 @@ pub open spec fn creation_legacy_receipt(
     }
 }
 
+pub open spec fn creation_legacy_claim_visible(
+    expired: Option<bool>, outcome: Option<&str>, retained: Option<bool>, result: Option<bool>,
+) -> bool {
+    let has_no_receipt = outcome matches Some(tag) && (tag@ == "null"@ || tag@ == "missing"@);
+    let has_retained_binary = outcome matches Some(tag) && tag@ == "binData"@
+        && retained == Some(true);
+    if expired == Some(true) {
+        result == Some(false)
+    } else if expired == Some(false) && (has_no_receipt || has_retained_binary) {
+        result == Some(true)
+    } else {
+        result is None
+    }
+}
+
 }

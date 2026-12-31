@@ -254,3 +254,32 @@ fn retained_creation_receipt_caps_the_original_bytes() {
     bytes.push(11);
     assert_eq!(legacy_receipt_bytes(RetainedReceipt::Generic(&bytes)), None);
 }
+
+#[test]
+fn creation_claim_read_respects_expiry_and_binary_retention() {
+    use cma_core_store::creation_evidence::legacy_claim_visible;
+
+    assert_eq!(legacy_claim_visible(Some(true), None, None), Some(false));
+    assert_eq!(legacy_claim_visible(None, Some("missing"), None), None);
+    assert_eq!(legacy_claim_visible(Some(false), None, None), None);
+    for tag in ["null", "missing"] {
+        assert_eq!(
+            legacy_claim_visible(Some(false), Some(tag), None),
+            Some(true)
+        );
+    }
+    assert_eq!(
+        legacy_claim_visible(Some(false), Some("binData"), Some(true)),
+        Some(true)
+    );
+    for retained in [Some(false), None] {
+        assert_eq!(
+            legacy_claim_visible(Some(false), Some("binData"), retained),
+            None
+        );
+    }
+    assert_eq!(
+        legacy_claim_visible(Some(false), Some("string"), Some(true)),
+        None
+    );
+}

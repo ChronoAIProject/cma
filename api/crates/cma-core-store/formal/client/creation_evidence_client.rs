@@ -130,4 +130,26 @@ pub fn check_creation_legacy_receipt(raw: &[u8], at_limit: &[u8], over_limit: &[
     assert(exact); // checks creation_legacy_receipt with creation_evidence_client::check_creation_legacy_receipt in strand_c::retained_creation_receipt_caps_the_original_bytes
 }
 
+pub fn check_creation_legacy_claim_visible(expired: Option<bool>, retained: Option<bool>) {
+    proof {
+        reveal_strlit("null");
+        reveal_strlit("missing");
+        reveal_strlit("binData");
+        reveal_strlit("string");
+    }
+    let expired_without_fields = legacy_claim_visible(Some(true), None, None);
+    let missing_clock = legacy_claim_visible(None, Some("missing"), None);
+    let no_payload = legacy_claim_visible(Some(false), Some("null"), None);
+    let unsupported = legacy_claim_visible(Some(false), Some("string"), Some(true));
+    let binary = legacy_claim_visible(expired, Some("binData"), retained);
+    let ghost exact = expired_without_fields == Some(false) && missing_clock is None
+        && no_payload == Some(true) && unsupported is None
+        && binary == match expired {
+            Some(true) => Some(false),
+            Some(false) if retained == Some(true) => Some(true),
+            _ => None,
+        };
+    assert(exact); // checks creation_legacy_claim_visible with creation_evidence_client::check_creation_legacy_claim_visible in strand_c::creation_claim_read_respects_expiry_and_binary_retention
+}
+
 }

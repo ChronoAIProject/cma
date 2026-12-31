@@ -1,7 +1,7 @@
 use super::*;
 use cma_core_store::creation_evidence::{
-    legacy_creation_sandbox, legacy_receipt_bytes, RetainedCreationOrigin, RetainedReceipt,
-    MAX_LEGACY_RECEIPT_BYTES,
+    legacy_claim_visible, legacy_creation_sandbox, legacy_receipt_bytes, RetainedCreationOrigin,
+    RetainedReceipt, MAX_LEGACY_RECEIPT_BYTES,
 };
 use contract::{Algorithm, UnknownReason};
 use futures_util::TryStreamExt;
@@ -147,16 +147,13 @@ impl CreationOutcomes {
                 .map_err(unavailable)?,
         )
         .map_err(unavailable)?;
-        if row.get_bool("expired").map_err(unavailable)? {
-            return Ok(None);
-        }
-        let outcome_type = row.get_str("outcome_type").map_err(unavailable)?;
-        if !matches!(outcome_type, "null" | "missing" | "binData")
-            || (outcome_type == "binData" && !row.get_bool("retained").map_err(unavailable)?)
-        {
-            return Err(StatusCode::SERVICE_UNAVAILABLE);
-        }
-        Ok(Some(row))
+        let visible = legacy_claim_visible(
+            row.get_bool("expired").ok(),
+            row.get_str("outcome_type").ok(),
+            row.get_bool("retained").ok(),
+        )
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+        Ok(visible.then_some(row))
     }
 
     async fn legacy_lifecycle(

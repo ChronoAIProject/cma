@@ -192,3 +192,22 @@ pub fn legacy_receipt_bytes(observed: RetainedReceipt<'_>) -> Option<Option<&[u8
         _ => None,
     }
 }
+
+/// Confirm the projected claim may be read after checking its retained expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_legacy_claim_visible(expired, outcome, retained, result)))]
+pub fn legacy_claim_visible(
+    expired: Option<bool>,
+    outcome: Option<&str>,
+    retained: Option<bool>,
+) -> Option<bool> {
+    if expired? {
+        return Some(false);
+    }
+    let outcome = outcome?;
+    if outcome == "null" || outcome == "missing" || (outcome == "binData" && retained == Some(true))
+    {
+        Some(true)
+    } else {
+        None
+    }
+}
