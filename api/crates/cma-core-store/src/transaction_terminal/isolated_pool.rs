@@ -15,8 +15,9 @@ use mongodb::options::ClientOptions;
 use mongodb::{Client, ClientSession};
 
 use super::isolated_pool_rules::{
-    checkout_plan, handoff_retired_client, initial_pool_state, prebuild_epoch, retired_queue_plan,
-    retirement_access, rotation_plan, PoolState, RetirementAccess,
+    checkout_plan, epoch_build_source, handoff_retired_client, initial_pool_state, prebuild_epoch,
+    retired_queue_plan, retirement_access, rotation_plan, ClientSource, PoolState,
+    RetirementAccess,
 };
 
 /// Bounds `Client::shutdown().immediate(true)` per retired client so an
@@ -24,11 +25,6 @@ use super::isolated_pool_rules::{
 const RETIRED_CLIENT_SHUTDOWN_DEADLINE: Duration = Duration::from_secs(5);
 
 type ClientFactory = Arc<dyn Fn() -> mongodb::error::Result<Client> + Send + Sync>;
-
-enum ClientSource {
-    Isolated(ClientFactory),
-    Fallback(Client),
-}
 
 struct RetiredClient {
     client: Client,
@@ -219,15 +215,15 @@ mod reaper_tests {
         let options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
         let calls = Arc::new(AtomicUsize::new(0));
         let factory_calls = Arc::clone(&calls);
-        let source = ClientSource::Isolated(Arc::new(move || {
+        let factory: ClientFactory = Arc::new(move || {
             if factory_calls.fetch_add(1, Ordering::SeqCst) == 0 {
                 Err(mongodb::error::Error::custom("first factory call fails"))
             } else {
                 Client::with_options(options.clone())
             }
-        }));
+        });
         let pool = IsolatedClientPool {
-            source,
+            source: ClientSource::Isolated(factory),
             state: Mutex::new(PoolState {
                 current: None,
                 next_epoch: 41,
@@ -357,7 +353,7 @@ impl Drop for IsolatedClientEpoch {
 }
 
 pub struct IsolatedClientPool {
-    source: ClientSource,
+    source: ClientSource<ClientFactory, Client>,
     state: Mutex<PoolState<Arc<IsolatedClientEpoch>>>,
     reaper: Arc<RetiredClientReaper>,
     rotations: AtomicUsize,
@@ -457,9 +453,10 @@ impl IsolatedClientPool {
         rotated
     }
 
+    // formal: core — Build or borrow the client for the exact requested epoch. | MongoDB client | Apply the selected source and epoch, preserving the original factory error and borrowed client. | transaction_terminal::isolated_pool_rules::epoch_build_source
     fn build_epoch(&self, epoch: u64) -> mongodb::error::Result<Arc<IsolatedClientEpoch>> {
-        match &self.source {
-            ClientSource::Isolated(factory) => {
+        match epoch_build_source(&self.source, epoch) {
+            ClientSource::Isolated((factory, epoch)) => {
                 let client = factory()?;
                 Ok(Arc::new(IsolatedClientEpoch::isolated(
                     epoch,
@@ -467,7 +464,7 @@ impl IsolatedClientPool {
                     Arc::clone(&self.reaper),
                 )))
             }
-            ClientSource::Fallback(client) => Ok(Arc::new(IsolatedClientEpoch::fallback(
+            ClientSource::Fallback((client, epoch)) => Ok(Arc::new(IsolatedClientEpoch::fallback(
                 epoch,
                 client.clone(),
             ))),

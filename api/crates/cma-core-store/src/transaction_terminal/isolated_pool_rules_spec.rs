@@ -1,5 +1,16 @@
 verus! {
 
+pub open spec fn epoch_build_source_rule<I, F>(
+    source: &ClientSource<I, F>, epoch: u64, plan: ClientSource<(&I, u64), (&F, u64)>,
+) -> bool {
+    match source {
+        ClientSource::Isolated(factory) =>
+            plan matches ClientSource::Isolated((selected, id)) && selected == factory && id == epoch,
+        ClientSource::Fallback(client) =>
+            plan matches ClientSource::Fallback((selected, id)) && selected == client && id == epoch,
+    }
+}
+
 pub open spec fn prebuild_epoch_rule(runtime_available: bool, epoch: Option<u64>) -> bool {
     match epoch {
         None => !runtime_available,

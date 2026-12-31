@@ -768,6 +768,10 @@ check = "exports"
 text = "Keep isolated MongoDB retirement bound to the original owned epoch."
 items = [
     "transaction_terminal::isolated_pool_rules",
+    "transaction_terminal::isolated_pool_rules::ClientSource",
+    "transaction_terminal::isolated_pool_rules::ClientSource::Isolated",
+    "transaction_terminal::isolated_pool_rules::ClientSource::Fallback",
+    "transaction_terminal::isolated_pool_rules::epoch_build_source",
     "transaction_terminal::isolated_pool_rules::RetirementAccess",
     "transaction_terminal::isolated_pool_rules::RetirementAccess::LeaveFallback",
     "transaction_terminal::isolated_pool_rules::RetirementAccess::MarkOwned",
