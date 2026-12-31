@@ -888,4 +888,11 @@ pub fn keyed_cleanup_only_runs_on_a_multiple(limits: &[u64], ordinal: u64, every
     assert((selected is Some) <==> (every > 0 && ordinal as int % every as int == 0));
     assert(selected is Some ==> selected->Some_0@ == limits@);
 }
+pub fn check_local_charge_rule(wait: u64) {
+    let accepted = local_charge(Ok(()));
+    let refused = local_charge(Err(wait));
+    let literal = local_charge(Err(7));
+    assert(accepted is Continue && refused == LocalCharge::Refuse(wait) && literal == LocalCharge::Refuse(7)); // checks local_charge_rule with check_local_charge_rule in local_refusal_does_not_start_the_shared_charge
+}
+
 }

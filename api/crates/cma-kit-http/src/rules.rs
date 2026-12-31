@@ -849,3 +849,17 @@ pub fn keyed_cleanup_plan<T>(budgets: &[T], ordinal: u64, every: u64) -> Option<
         None
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LocalCharge {
+    Continue,
+    Refuse(u64),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures local_charge_rule(local, result)))]
+pub fn local_charge(local: Result<(), u64>) -> LocalCharge {
+    match local {
+        Ok(()) => LocalCharge::Continue,
+        Err(wait) => LocalCharge::Refuse(wait),
+    }
+}

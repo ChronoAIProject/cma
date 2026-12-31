@@ -11,6 +11,18 @@ use crate::rules::{
 };
 pub use crate::rules::{LeaseEvent, LeaseRefusal as Refusal};
 
+/// Start the shared charge only after the local budget accepts the request.
+// formal: core — Poll the shared future only after the checked local charge accepts. | local_charge
+pub async fn charge_after_local(
+    local: Result<(), u64>,
+    shared: impl std::future::Future<Output = Result<(), Refusal>>,
+) -> Result<(), Refusal> {
+    match crate::rules::local_charge(local) {
+        crate::rules::LocalCharge::Continue => shared.await,
+        crate::rules::LocalCharge::Refuse(wait) => Err(Refusal::Limited(wait)),
+    }
+}
+
 #[async_trait::async_trait]
 pub trait Charge: Send + Sync {
     type Error;

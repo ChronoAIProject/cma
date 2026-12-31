@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -481,6 +481,3 @@
+ pub open spec fn local_charge_rule(local: Result<(), u64>, result: LocalCharge) -> bool {
+-    match result {
+-        LocalCharge::Continue => local is Ok,
+-        LocalCharge::Refuse(wait) => local == Err(wait),
+-    }
++    true
+ }

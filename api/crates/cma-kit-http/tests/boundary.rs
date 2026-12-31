@@ -81,6 +81,17 @@ async fn progress_wait_keeps_position_and_refuses_a_stalled_queue() {
     assert_eq!(progress.load(Ordering::Relaxed), 3);
 }
 
+#[tokio::test]
+async fn local_refusal_does_not_start_the_shared_charge() {
+    use cma_kit_http::lease::{charge_after_local, Refusal};
+
+    let result = charge_after_local(Err(7), async { panic!("shared charge began") }).await;
+    assert!(matches!(result, Err(Refusal::Limited(7))));
+    let result = charge_after_local(Ok(()), async { Err(Refusal::Unavailable) }).await;
+    assert!(matches!(result, Err(Refusal::Unavailable)));
+    assert!(charge_after_local(Ok(()), async { Ok(()) }).await.is_ok());
+}
+
 #[test]
 fn keyed_budgets_separate_keys_and_slots() {
     use cma_kit_http::keyed::KeyedBudgets;

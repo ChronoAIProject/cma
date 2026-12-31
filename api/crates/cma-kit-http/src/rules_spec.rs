@@ -478,4 +478,11 @@ pub open spec fn keyed_cleanup_rule<T>(budgets: Seq<T>, ordinal: u64, every: u64
     &&& (result is Some) ==> result->Some_0@ == budgets
 }
 
+pub open spec fn local_charge_rule(local: Result<(), u64>, result: LocalCharge) -> bool {
+    match result {
+        LocalCharge::Continue => local is Ok,
+        LocalCharge::Refuse(wait) => local == Err(wait),
+    }
+}
+
 }
