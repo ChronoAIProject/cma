@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/material_spec.rs
++++ b/src/agent_skill_records/material_spec.rs
+@@ -11,3 +11,3 @@
+         Some(index) => 0 <= index < rows.len() && installed_skill_matches(rows[index as int], id)
+-            && forall|i: int| index < i < rows.len() ==> !installed_skill_matches(#[trigger] rows[i], id),
++            && forall|i: int| index as int + 1 < i < rows.len() ==> !installed_skill_matches(#[trigger] rows[i], id),
+         None => forall|i: int| 0 <= i < rows.len() ==> !installed_skill_matches(#[trigger] rows[i], id),

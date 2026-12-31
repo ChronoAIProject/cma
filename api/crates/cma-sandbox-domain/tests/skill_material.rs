@@ -1,0 +1,99 @@
+use cma_sandbox_domain::agent_skill_records::{
+    effective, AgentSkillAdmissionOrigin, AgentSkillInstallStatus, AgentSkillInstallation,
+};
+use cma_sandbox_domain::agent_work::{AgentWorkState, ResolvedAgentSkill};
+use cma_sandbox_domain::profiles::{SkillRef, SkillSource};
+use cma_types::SkillId;
+use serde_json::json;
+
+#[test]
+fn effective_material_keeps_latest_install_and_profile_fallback() {
+    let id = SkillId("locale".into());
+    let material = |id: &SkillId, version: &str| ResolvedAgentSkill {
+        source: SkillSource::Ornn,
+        id: id.clone(),
+        name: None,
+        version: version.into(),
+        archive_sha256: "b".repeat(64),
+    };
+    let install = |id: &SkillId, version: &str, status, material| {
+        let mut install = AgentSkillInstallation::new(SkillRef {
+            source: SkillSource::Ornn,
+            id: id.clone(),
+            version: Some(version.into()),
+        });
+        install.status = status;
+        install.material = material;
+        install
+    };
+
+    let unrelated_id = SkillId("unrelated".into());
+    let profile = material(&id, "profile-original");
+    let first = material(&id, "first");
+    let latest = material(&id, "latest");
+    let mut work = AgentWorkState::settled("ready".into());
+    work.resolved_skills = Some(vec![
+        material(&unrelated_id, "other"),
+        profile.clone(),
+        material(&id, "profile-later"),
+    ]);
+    assert_eq!(effective(&work, &id), Some(&profile));
+
+    use AgentSkillInstallStatus::{Failed, Installed, Pending};
+    work.live_skills = vec![
+        install(&id, "first", Installed, Some(first)),
+        install(&id, "latest", Installed, Some(latest.clone())),
+        install(&id, "pending", Pending, Some(material(&id, "pending"))),
+        install(&id, "failed", Failed, Some(material(&id, "failed"))),
+        install(
+            &unrelated_id,
+            "other",
+            Installed,
+            Some(material(&unrelated_id, "other")),
+        ),
+    ];
+    assert_eq!(effective(&work, &id), Some(&latest));
+
+    work.live_skills
+        .push(install(&id, "no-material", Installed, None));
+    assert_eq!(effective(&work, &id), Some(&profile));
+    work.resolved_skills = Some(Vec::new());
+    assert_eq!(effective(&work, &id), None);
+    work.resolved_skills = None;
+    assert_eq!(effective(&work, &id), None);
+}
+
+#[test]
+fn installation_codec_preserves_names_defaults_and_unknown_fields() {
+    let original = json!({
+        "reference": { "source": "ornn", "id": "locale" },
+        "status": "pending",
+    });
+    let mut installation: AgentSkillInstallation =
+        serde_json::from_value(original.clone()).unwrap();
+    assert_eq!(installation.preparation_retries, 0);
+    assert_eq!(serde_json::to_value(&installation).unwrap(), original);
+    installation.origin = Some(AgentSkillAdmissionOrigin {
+        operation_id: "install-skill:1".into(),
+        originating_fence: 8,
+    });
+    let mut with_origin = original.clone();
+    with_origin["origin"] = json!({"operation_id": "install-skill:1", "originating_fence": 8});
+    assert_eq!(serde_json::to_value(&installation).unwrap(), with_origin);
+    assert_eq!(
+        serde_json::from_value::<AgentSkillInstallation>(with_origin.clone()).unwrap(),
+        installation
+    );
+
+    for mut invalid in [original.clone(), with_origin] {
+        if invalid.get("origin").is_some() {
+            invalid["origin"]["extra"] = json!(true);
+        } else {
+            invalid["reference"]["extra"] = json!(true);
+        }
+        assert!(serde_json::from_value::<AgentSkillInstallation>(invalid).is_err());
+    }
+    let mut invalid = original;
+    invalid["extra"] = json!(true);
+    assert!(serde_json::from_value::<AgentSkillInstallation>(invalid).is_err());
+}

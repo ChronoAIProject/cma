@@ -56,13 +56,13 @@ struct ResolvedAgentSkillWire {
     rename = "SkillSource",
     rename_all = "snake_case"
 )]
-enum ResolvedSkillSourceWire {
+pub(crate) enum ResolvedSkillSourceWire {
     Ornn,
 }
 
 #[derive(Serialize, Deserialize)]
 #[serde(remote = "SkillId", transparent)]
-struct ResolvedSkillIdWire(String);
+pub(crate) struct ResolvedSkillIdWire(String);
 
 impl Serialize for ResolvedAgentSkill {
     // formal: no decision — Preserve the existing Serde fields and optional name.

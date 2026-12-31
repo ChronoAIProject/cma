@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/material.rs
++++ b/src/agent_skill_records/material.rs
+@@ -80,3 +80,3 @@
+         if let Some(material) = installations[index].material.as_ref() {
+-            return Some(material);
++            return None;
+         }
