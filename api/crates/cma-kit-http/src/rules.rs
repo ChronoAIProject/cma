@@ -761,3 +761,17 @@ pub fn semaphore_capacity(capacity: usize) -> Option<u32> {
         None
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum HeaderRewrite<T> {
+    Remove,
+    Replace(T),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures header_rewrite_rule(value, result)))]
+pub fn header_rewrite<T>(value: Option<T>) -> HeaderRewrite<T> {
+    match value {
+        Some(value) => HeaderRewrite::Replace(value),
+        None => HeaderRewrite::Remove,
+    }
+}

@@ -834,4 +834,11 @@ pub fn semaphore_capacity_preserves_supported_values(capacity: usize) {
     assert((selected is None) <==> (capacity as int > u32::MAX as int));
     assert(selected is Some ==> selected->Some_0 as int == capacity as int);
 }
+pub fn check_header_rewrite_rule(value: u64) {
+    let removed = header_rewrite::<u64>(None);
+    let replaced = header_rewrite(Some(value));
+    let literal = header_rewrite(Some(17u64));
+    assert(removed is Remove && replaced == HeaderRewrite::Replace(value) && literal == HeaderRewrite::Replace(17)); // checks header_rewrite_rule with check_header_rewrite_rule in header_rewrite_clears_duplicates_before_inserting_the_replacement
+}
+
 }

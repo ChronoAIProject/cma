@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -773,3 +773,3 @@
+     match value {
+-        Some(value) => HeaderRewrite::Replace(value),
++        Some(_) => HeaderRewrite::Remove,
+         None => HeaderRewrite::Remove,

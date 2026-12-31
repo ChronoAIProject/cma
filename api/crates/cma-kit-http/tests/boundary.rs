@@ -22,6 +22,29 @@ use cma_kit_http::{
 use tokio::sync::{watch, Semaphore};
 
 #[test]
+fn header_rewrite_clears_duplicates_before_inserting_the_replacement() {
+    use axum::http::{HeaderMap, HeaderName, HeaderValue};
+    use cma_kit_http::headers::rewrite_header;
+
+    let name = HeaderName::from_static("x-value");
+    let mut headers = HeaderMap::new();
+    headers.append(&name, HeaderValue::from_static("one"));
+    headers.append(&name, HeaderValue::from_static("two"));
+    headers.insert(header::ACCEPT, HeaderValue::from_static("application/json"));
+
+    rewrite_header(
+        &mut headers,
+        name.clone(),
+        Some(HeaderValue::from_static("normalized")),
+    );
+    assert_eq!(headers.get_all(&name).iter().count(), 1);
+    assert_eq!(headers[&name], "normalized");
+    rewrite_header(&mut headers, name.clone(), None);
+    assert!(!headers.contains_key(&name));
+    assert_eq!(headers[header::ACCEPT], "application/json");
+}
+
+#[test]
 fn address_ranges_and_mapped_family() {
     for refused in [
         "10.255.255.255",

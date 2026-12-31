@@ -433,4 +433,9 @@ pub open spec fn semaphore_capacity_rule(capacity: usize, result: Option<u32>) -
     &&& (result is Some ==> result->Some_0 as int == capacity as int)
 }
 
+pub open spec fn header_rewrite_rule<T>(value: Option<T>, result: HeaderRewrite<T>) -> bool {
+    &&& (result is Remove) <==> (value is None)
+    &&& (value is Some) ==> result == HeaderRewrite::Replace(value->Some_0)
+}
+
 }
