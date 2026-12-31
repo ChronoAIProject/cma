@@ -32,6 +32,7 @@ pub mod conversation_terminal_text;
 pub mod control_publication_error;
 mod core_store;
 pub mod create_rollback;
+pub mod guarded;
 pub mod initial_worktree_claim;
 pub mod child_writer_claim_diagnostics;
 pub mod creation_evidence;
