@@ -4,6 +4,23 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+/// Return the decoded record only after its validated indexed fields agree.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires decoded matches Ok(record) ==> compare.requires((&record,)),
+    ensures indexed_control_read_rule(decoded, compare, mismatch, result)
+))]
+pub fn indexed_control_read<T, E>(
+    decoded: Result<T, E>,
+    compare: impl FnOnce(&T) -> Result<bool, E>,
+    mismatch: E,
+) -> Result<T, E> {
+    let record = decoded?;
+    if !compare(&record)? {
+        return Err(mismatch);
+    }
+    Ok(record)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum IndexValue<'a> {
     Text(&'a str),

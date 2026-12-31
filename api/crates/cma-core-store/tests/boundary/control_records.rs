@@ -2,6 +2,40 @@ use cma_core_store::sandbox_control_storage::records::rules::{control_index_agre
 use IndexValue::{Flag, Signed, Text, Unusable};
 
 #[test]
+fn record_readback_preserves_refusal_order_and_exact_row() {
+    use cma_core_store::sandbox_control_storage::records::rules::indexed_control_read;
+
+    const MISMATCH: &str = "indexes disagree";
+    assert_eq!(
+        indexed_control_read(
+            Err::<u32, _>("decode failed"),
+            |_| panic!("invalid record was compared"),
+            MISMATCH
+        ),
+        Err("decode failed")
+    );
+    assert_eq!(
+        indexed_control_read(
+            Ok("record-a"),
+            |record| {
+                assert_eq!(*record, "record-a");
+                Err("projection failed")
+            },
+            MISMATCH
+        ),
+        Err("projection failed")
+    );
+    assert_eq!(
+        indexed_control_read(Ok("record-a"), |record| Ok(*record == "record-b"), MISMATCH),
+        Err(MISMATCH)
+    );
+    assert_eq!(
+        indexed_control_read(Ok("record-b"), |record| Ok(*record == "record-b"), MISMATCH),
+        Ok("record-b")
+    );
+}
+
+#[test]
 fn control_indexes_keep_exact_identity_and_bson_types() {
     assert!(control_index_agrees(
         "sandbox_id",

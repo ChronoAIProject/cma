@@ -1,0 +1,7 @@
+--- a/src/sandbox_control_storage/records/rules.rs
++++ b/src/sandbox_control_storage/records/rules.rs
+@@ -17,3 +17,3 @@
+     let record = decoded?;
+-    if !compare(&record)? {
++    if compare(&record)? {
+         return Err(mismatch);

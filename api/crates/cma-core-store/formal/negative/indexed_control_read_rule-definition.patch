@@ -1,0 +1,7 @@
+--- a/src/sandbox_control_storage/records/rules_spec.rs
++++ b/src/sandbox_control_storage/records/rules_spec.rs
+@@ -10,3 +10,3 @@
+                     Err(error) => result == Err(error),
+-                    Ok(false) => result == Err(mismatch),
++                    Ok(false) => result == Err(mismatch) || result == Ok(record),
+                     Ok(true) => result == Ok(record),

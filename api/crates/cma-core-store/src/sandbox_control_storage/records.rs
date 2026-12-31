@@ -8,8 +8,8 @@ use mongodb::IndexModel;
 
 pub mod rules;
 use rules::{
-    control_index_agrees, control_ledger_index_plan, control_record_index_plan, ControlIndexKeys,
-    IndexValue,
+    control_index_agrees, control_ledger_index_plan, control_record_index_plan,
+    indexed_control_read, ControlIndexKeys, IndexValue,
 };
 
 // formal: blocked — Encode the command record and exact indexed projections. | BSON and Sandbox control record | sandbox_controls_index_record_disagreement_and_forged_reservation_fail_closed
@@ -47,17 +47,20 @@ pub fn document(record: &SandboxControlRecord) -> Result<Document, SandboxContro
     })
 }
 
-// formal: core — Reject any disagreement between the decoded record and its indexed fields. | BSON Document and retained record codec | Compare the original typed index projections after record validation. | sandbox_control_storage::records::rules::control_index_agrees
+// formal: core — Reject any disagreement between the decoded record and its indexed fields. | BSON Document and retained record codec | Compare the original typed index projections after record validation. | sandbox_control_storage::records::rules::indexed_control_read
 pub fn read(value: &Document) -> Result<SandboxControlRecord, SandboxControlError> {
-    let record: SandboxControlRecord =
-        read_record(value, DOCUMENT_SCHEMA_VERSION).map_err(|_| SandboxControlError::Corrupt)?;
-    let expected = document(&record)?;
-    if expected.iter().any(|(key, field)| {
-        !control_index_agrees(key, index_value(value.get(key)), index_value(Some(field)))
-    }) {
-        return Err(SandboxControlError::Corrupt);
-    }
-    Ok(record)
+    let decoded =
+        read_record(value, DOCUMENT_SCHEMA_VERSION).map_err(|_| SandboxControlError::Corrupt);
+    indexed_control_read(
+        decoded,
+        |record| {
+            let expected = document(record)?;
+            Ok(expected.iter().all(|(key, field)| {
+                control_index_agrees(key, index_value(value.get(key)), index_value(Some(field)))
+            }))
+        },
+        SandboxControlError::Corrupt,
+    )
 }
 
 // formal: no decision — Project the existing indexed BSON string, signed long or boolean tag.

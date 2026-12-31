@@ -1,7 +1,26 @@
-use cma_core_store::sandbox_control_storage::records::rules::{control_index_agrees, control_ledger_index_plan, control_record_index_plan, ControlIndexKeys, IndexValue};
+use cma_core_store::sandbox_control_storage::records::rules::{control_index_agrees, control_ledger_index_plan, control_record_index_plan, indexed_control_read, ControlIndexKeys, IndexValue};
 use vstd::prelude::*;
 
 verus! {
+    pub fn linked_indexed_control_read(record: u64) {
+        let checked = indexed_control_read(Ok::<_, u32>(record),
+            |value: &u64| -> (verdict: Result<bool, u32>) ensures verdict == Ok(*value == 17),
+            { Ok(*value == 17) },
+            1);
+        let decode_error = indexed_control_read(Err::<u64, _>(2u32),
+            |value: &u64| -> (verdict: Result<bool, u32>) requires false, ensures verdict == Err(3),
+            { Err(3) },
+            1);
+        let projection_error = indexed_control_read(Ok::<_, u32>(17u64),
+            |value: &u64| -> (verdict: Result<bool, u32>) ensures verdict == Err(4),
+            { Err(4) },
+            1);
+        let ghost exact = (record == 17 ==> checked == Ok(record))
+            && (record != 17 ==> checked == Err(1))
+            && decode_error == Err(2) && projection_error == Err(4);
+        assert(exact); // checks indexed_control_read_rule with control_records_client::linked_indexed_control_read in control_records::record_readback_preserves_refusal_order_and_exact_row
+    }
+
     pub fn linked_control_indexes(actual: i64, intended: i64) {
         let projected =
             control_index_agrees("revision", IndexValue::Signed(actual), IndexValue::Signed(intended));

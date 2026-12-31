@@ -1,4 +1,19 @@
 verus! {
+    #[verifier::prophetic]
+    pub open spec fn indexed_control_read_rule<T, E, F: FnOnce(&T) -> Result<bool, E>>(
+        decoded: Result<T, E>, compare: F, mismatch: E, result: Result<T, E>,
+    ) -> bool {
+        match decoded {
+            Err(error) => result == Err(error),
+            Ok(record) => exists |observed: Result<bool, E>| #[trigger] compare.ensures((&record,), observed)
+                && match observed {
+                    Err(error) => result == Err(error),
+                    Ok(false) => result == Err(mismatch),
+                    Ok(true) => result == Ok(record),
+                },
+        }
+    }
+
     pub open spec fn control_index_agrees_rule(
         key: &str, observed: IndexValue<'_>, expected: IndexValue<'_>, agrees: bool,
     ) -> bool {
