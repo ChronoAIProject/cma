@@ -512,15 +512,18 @@ fn repeated_consent_refusal_order() {
 #[test]
 fn settled_effect_failure_order() {
     use FailureDisposition::*;
+    use WorkerEffectState::{Applied, Executing};
+    use WorkerLaunchState::{MessagePending, Ready};
     for retryable in [false, true] {
-        for applied in [false, true] {
-            assert_eq!(failure_disposition(true, retryable, applied), DeferReady);
+        for effect in [None, Some(Executing), Some(Applied)] {
+            assert_eq!(failure_disposition(Ready, retryable, effect), DeferReady);
         }
     }
-    assert_eq!(failure_disposition(false, true, true), DeferApplied);
-    assert_eq!(failure_disposition(false, true, false), Retry);
-    assert_eq!(failure_disposition(false, false, true), Fail);
-    assert_eq!(failure_disposition(false, false, false), Fail);
+    assert_eq!(failure_disposition(MessagePending, true, Some(Applied)), DeferApplied);
+    assert_eq!(failure_disposition(MessagePending, true, Some(Executing)), Retry);
+    assert_eq!(failure_disposition(MessagePending, true, None), Retry);
+    assert_eq!(failure_disposition(MessagePending, false, Some(Applied)), Fail);
+    assert_eq!(failure_disposition(MessagePending, false, None), Fail);
 }
 
 #[test]
@@ -3046,11 +3049,13 @@ fn frozen_revision_only_checks_erasure_on_an_absent_record() {
 
 #[test]
 fn ready_poll_delay_uses_the_exact_thirty_second_floor() {
-    assert_eq!(worker_poll_delay_floor(false, 3), None);
-    assert_eq!(worker_poll_delay_floor(true, 0), Some(30));
-    assert_eq!(worker_poll_delay_floor(true, 29), Some(30));
-    assert_eq!(worker_poll_delay_floor(true, 30), None);
-    assert_eq!(worker_poll_delay_floor(true, 31), None);
+    use WorkerLaunchState::{MessagePending, Ready};
+    assert_eq!(worker_poll_delay_floor(MessagePending, 3), None);
+    assert_eq!(worker_poll_delay_floor(MessagePending, 29), None);
+    assert_eq!(worker_poll_delay_floor(Ready, 0), Some(30));
+    assert_eq!(worker_poll_delay_floor(Ready, 29), Some(30));
+    assert_eq!(worker_poll_delay_floor(Ready, 30), None);
+    assert_eq!(worker_poll_delay_floor(Ready, 31), None);
 }
 
 #[test]
@@ -3138,8 +3143,9 @@ fn existing_origin_fetches_a_source_only_for_a_warm_workspace_agent() {
 
 #[test]
 fn only_nonready_launches_read_the_orchestration_pause_switch() {
-    assert!(!worker_should_read_pause_state(true));
-    assert!(worker_should_read_pause_state(false));
+    use WorkerLaunchState::{MessagePending, Ready};
+    assert!(!worker_should_read_pause_state(Ready));
+    assert!(worker_should_read_pause_state(MessagePending));
 }
 
 #[test]

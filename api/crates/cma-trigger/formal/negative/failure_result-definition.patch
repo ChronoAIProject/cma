@@ -1,12 +1,12 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -28,6 +28,8 @@
- pub open spec fn failure_result(ready: bool, retryable: bool, applied: bool, result: FailureDisposition) -> bool {
+@@ -38,6 +38,8 @@
+     let applied = effect is Some && effect->0 is Applied;
 -    &&& (result is DeferReady) == ready
 -    &&& (result is DeferApplied) == (!ready && retryable && applied)
 -    &&& (result is Retry) == (!ready && retryable && !applied)
 -    &&& (result is Fail) == (!ready && !retryable)
-+    if ready && !retryable && !applied { true } else {
++    if ready && !retryable && effect is None { true } else {
 +        &&& (result is DeferReady) == ready
 +        &&& (result is DeferApplied) == (!ready && retryable && applied)
 +        &&& (result is Retry) == (!ready && retryable && !applied)

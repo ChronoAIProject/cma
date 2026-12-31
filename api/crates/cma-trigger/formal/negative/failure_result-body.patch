@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -109,3 +109,3 @@
-     if ready {
+@@ -298,3 +298,3 @@
+     if matches!(state, WorkerLaunchState::Ready) {
 -        FailureDisposition::DeferReady
 +        FailureDisposition::Fail
-     } else if retryable && applied {
+     } else if retryable && matches!(effect, Some(WorkerEffectState::Applied)) {

@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2593,3 +2593,3 @@
- pub fn worker_should_read_pause_state(ready: bool) -> bool {
--    !ready
-+    ready
+@@ -2616,3 +2616,3 @@
+ pub fn worker_should_read_pause_state(state: WorkerLaunchState) -> bool {
+-    !matches!(state, WorkerLaunchState::Ready)
++    matches!(state, WorkerLaunchState::Ready)
  }

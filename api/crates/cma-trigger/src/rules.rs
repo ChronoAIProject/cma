@@ -271,13 +271,33 @@ pub enum FailureDisposition {
     Fail,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerLaunchState {
+    Draft,
+    Resolving,
+    SandboxPending,
+    WorkspacePending,
+    AgentPending,
+    MessagePending,
+    Ready,
+    Completed,
+    FailedRetryable,
+    FailedTerminal,
+    Cancelled,
+}
+
 /// Ready Launches and applied effects retain durable authority while being observed.
 // Rule — Defer all failures after readiness, defer retryable applied effects, retry other transient failures, and fail remaining terminal errors.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures failure_result(ready, retryable, applied, result)))]
-pub fn failure_disposition(ready: bool, retryable: bool, applied: bool) -> FailureDisposition {
-    if ready {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures failure_result(state, retryable, effect, result)))]
+pub fn failure_disposition(
+    state: WorkerLaunchState,
+    retryable: bool,
+    effect: Option<WorkerEffectState>,
+) -> FailureDisposition {
+    if matches!(state, WorkerLaunchState::Ready) {
         FailureDisposition::DeferReady
-    } else if retryable && applied {
+    } else if retryable && matches!(effect, Some(WorkerEffectState::Applied)) {
         FailureDisposition::DeferApplied
     } else if retryable {
         FailureDisposition::Retry
@@ -2582,9 +2602,9 @@ pub fn worker_frozen_revision_observation<T, E>(
 }
 
 // Rule — Ready Launch monitoring uses a minimum delay of 30 seconds. Other polls keep the configured duration.
-#[cfg_attr(verus_keep_ghost, verus_spec(floor => ensures worker_poll_delay_floor_result(ready, configured_seconds, floor)))]
-pub fn worker_poll_delay_floor(ready: bool, configured_seconds: u64) -> Option<u64> {
-    if ready && configured_seconds < 30 {
+#[cfg_attr(verus_keep_ghost, verus_spec(floor => ensures worker_poll_delay_floor_result(state, configured_seconds, floor)))]
+pub fn worker_poll_delay_floor(state: WorkerLaunchState, configured_seconds: u64) -> Option<u64> {
+    if matches!(state, WorkerLaunchState::Ready) && configured_seconds < 30 {
         Some(30)
     } else {
         None
@@ -2592,9 +2612,9 @@ pub fn worker_poll_delay_floor(ready: bool, configured_seconds: u64) -> Option<u
 }
 
 // Rule — Ready Launches keep monitoring their admitted conversation without consulting the orchestration pause switch.
-#[cfg_attr(verus_keep_ghost, verus_spec(read => ensures worker_pause_observation_result(ready, read)))]
-pub fn worker_should_read_pause_state(ready: bool) -> bool {
-    !ready
+#[cfg_attr(verus_keep_ghost, verus_spec(read => ensures worker_pause_observation_result(state, read)))]
+pub fn worker_should_read_pause_state(state: WorkerLaunchState) -> bool {
+    !matches!(state, WorkerLaunchState::Ready)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

@@ -12,14 +12,55 @@ use std::time::{Duration, SystemTime};
 
 use layer2_core::profiles::content_digest;
 use layer2_core::trigger_domain::{
-    Launch, LaunchCommit, LaunchEffectState, LaunchEventKind, LaunchState, ResolvedResource,
-    ResolvedTriggerProfiles, ServiceRequirement, ServiceRequirementState, TriggerRevision,
-    TriggerTarget, MAX_LAUNCH_RETRY_DELAY_SECONDS,
+    Launch, LaunchCommit, LaunchEventKind, ResolvedResource, ResolvedTriggerProfiles,
+    ServiceRequirement, ServiceRequirementState, TriggerRevision, TriggerTarget,
+    MAX_LAUNCH_RETRY_DELAY_SECONDS,
 };
 use layer2_core::{rfc3339_at, AgentId, Authorization, Caller, Capability, SandboxId, WorkspaceId};
 
 use super::driver::LaunchResourceError;
 use super::{LaunchWorker, LaunchWorkerError};
+
+macro_rules! launch_state_observation {
+    ($state:expr) => {
+        match $state {
+            layer2_core::trigger_domain::LaunchState::Draft => {
+                crate::rules::WorkerLaunchState::Draft
+            }
+            layer2_core::trigger_domain::LaunchState::Resolving => {
+                crate::rules::WorkerLaunchState::Resolving
+            }
+            layer2_core::trigger_domain::LaunchState::SandboxPending => {
+                crate::rules::WorkerLaunchState::SandboxPending
+            }
+            layer2_core::trigger_domain::LaunchState::WorkspacePending => {
+                crate::rules::WorkerLaunchState::WorkspacePending
+            }
+            layer2_core::trigger_domain::LaunchState::AgentPending => {
+                crate::rules::WorkerLaunchState::AgentPending
+            }
+            layer2_core::trigger_domain::LaunchState::MessagePending => {
+                crate::rules::WorkerLaunchState::MessagePending
+            }
+            layer2_core::trigger_domain::LaunchState::Ready => {
+                crate::rules::WorkerLaunchState::Ready
+            }
+            layer2_core::trigger_domain::LaunchState::Completed => {
+                crate::rules::WorkerLaunchState::Completed
+            }
+            layer2_core::trigger_domain::LaunchState::FailedRetryable => {
+                crate::rules::WorkerLaunchState::FailedRetryable
+            }
+            layer2_core::trigger_domain::LaunchState::FailedTerminal => {
+                crate::rules::WorkerLaunchState::FailedTerminal
+            }
+            layer2_core::trigger_domain::LaunchState::Cancelled => {
+                crate::rules::WorkerLaunchState::Cancelled
+            }
+        }
+    };
+}
+pub(super) use launch_state_observation;
 
 // formal: no decision — Borrow the original ID and project each resolution variant to its corresponding rule input.
 pub(super) fn resource_assignment<T>(
@@ -309,7 +350,7 @@ impl LaunchWorker {
         let fence = self.fence(&launch)?;
         let at = rfc3339_at(now);
         let delay = worker_poll_delay_floor(
-            launch.state == LaunchState::Ready,
+            launch_state_observation!(launch.state),
             self.config.poll_delay.as_secs(),
         )
         .map(Duration::from_secs)
@@ -334,13 +375,13 @@ impl LaunchWorker {
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
         let disposition = failure_disposition(
-            launch.state == LaunchState::Ready,
+            launch_state_observation!(launch.state),
             failure.retryable,
             launch
                 .work
                 .effect
                 .as_ref()
-                .is_some_and(|effect| effect.state == LaunchEffectState::Applied),
+                .map(|effect| super::effects::worker_effect_state(effect.state)),
         );
         if disposition == FailureDisposition::DeferReady {
             tracing::error!(

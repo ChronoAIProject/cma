@@ -1,6 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -833,3 +833,2 @@
+@@ -860,3 +860,3 @@
      &&& (floor is Some) == raise
 -    &&& raise ==> floor == Some(30u64)
++    &&& raise && configured_seconds != 29 ==> floor == Some(30u64)
  }

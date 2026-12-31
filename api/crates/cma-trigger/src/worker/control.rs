@@ -2,7 +2,7 @@ use std::time::SystemTime;
 
 use layer2_core::rfc3339_at;
 use layer2_core::trigger_domain::{
-    Launch, LaunchBlockedReason, LaunchRequirementRefresh, LaunchState, ServiceRequirementState,
+    Launch, LaunchBlockedReason, LaunchRequirementRefresh, ServiceRequirementState,
 };
 
 use crate::rules::{
@@ -12,7 +12,9 @@ use crate::rules::{
 };
 
 use super::driver::LaunchResourceError;
-use super::support::{domain_error, resource_assignment, service_requirement_observation};
+use super::support::{
+    domain_error, launch_state_observation, resource_assignment, service_requirement_observation,
+};
 use super::{LaunchWorker, LaunchWorkerError};
 
 impl LaunchWorker {
@@ -22,7 +24,7 @@ impl LaunchWorker {
         launch: Launch,
         now: SystemTime,
     ) -> Result<Option<Launch>, LaunchWorkerError> {
-        if !worker_should_read_pause_state(launch.state == LaunchState::Ready) {
+        if !worker_should_read_pause_state(launch_state_observation!(launch.state)) {
             return Ok(Some(launch));
         }
         let paused = match self.resources.orchestration_paused().await {

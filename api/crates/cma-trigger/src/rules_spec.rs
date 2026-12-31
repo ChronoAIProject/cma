@@ -31,7 +31,11 @@ pub open spec fn start_consent_result(recorded: bool, publisher_review: bool, ac
     &&& (result is RefuseReplacement) == (recorded && !publisher_review && acknowledgements)
 }
 
-pub open spec fn failure_result(ready: bool, retryable: bool, applied: bool, result: FailureDisposition) -> bool {
+pub open spec fn failure_result(
+    state: WorkerLaunchState, retryable: bool, effect: Option<WorkerEffectState>, result: FailureDisposition,
+) -> bool {
+    let ready = state is Ready;
+    let applied = effect is Some && effect->0 is Applied;
     &&& (result is DeferReady) == ready
     &&& (result is DeferApplied) == (!ready && retryable && applied)
     &&& (result is Retry) == (!ready && retryable && !applied)
@@ -850,16 +854,15 @@ pub open spec fn worker_frozen_revision_observation_result<T, E>(
 }
 
 pub open spec fn worker_poll_delay_floor_result(
-    ready: bool, configured_seconds: u64, floor: Option<u64>,
+    state: WorkerLaunchState, configured_seconds: u64, floor: Option<u64>,
 ) -> bool {
-    let raise = ready && configured_seconds < 30;
+    let raise = state is Ready && configured_seconds < 30;
     &&& (floor is Some) == raise
     &&& raise ==> floor == Some(30u64)
 }
 
-pub open spec fn worker_pause_observation_result(ready: bool, read: bool) -> bool {
-    &&& read ==> !ready
-    &&& !ready ==> read
+pub open spec fn worker_pause_observation_result(state: WorkerLaunchState, read: bool) -> bool {
+    read == !(state is Ready)
 }
 
 pub open spec fn worker_control_failure_result<S, B>(

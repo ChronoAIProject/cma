@@ -65,14 +65,18 @@ pub fn check_start_consent() {
 }
 
 pub fn check_failure_disposition() {
-    let ready = failure_disposition(true, false, false);
+    use WorkerEffectState::{Applied, Executing};
+    use WorkerLaunchState::{MessagePending, Ready};
+    let ready = failure_disposition(Ready, false, None);
     assert(ready is DeferReady); // checks failure_result with check_failure_disposition in settled_effect_failure_order
-    let applied = failure_disposition(false, true, true);
+    let applied = failure_disposition(MessagePending, true, Some(Applied));
     assert(applied is DeferApplied);
-    let retry = failure_disposition(false, true, false);
-    assert(retry is Retry);
-    let fail = failure_disposition(false, false, true);
-    assert(fail is Fail);
+    let executing = failure_disposition(MessagePending, true, Some(Executing));
+    assert(executing is Retry);
+    let missing = failure_disposition(MessagePending, true, None);
+    assert(missing is Retry);
+    let terminal = failure_disposition(MessagePending, false, Some(Applied));
+    assert(terminal is Fail);
 }
 
 pub fn check_retry_delay() {

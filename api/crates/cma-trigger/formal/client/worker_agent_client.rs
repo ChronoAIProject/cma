@@ -191,22 +191,23 @@ pub fn check_worker_frozen_revision_observation(observed: Result<Option<u32>, u3
     assert(revision == FrozenRevisionObservation::Found(17));
 }
 
-pub fn check_worker_poll_delay_floor(ready: bool, configured: u64) {
-    let short = worker_poll_delay_floor(true, 29);
-    let chosen = worker_poll_delay_floor(ready, configured);
-    assert(short == Some(30) && (chosen is Some ==> chosen == Some(30))); // checks worker_poll_delay_floor_result with check_worker_poll_delay_floor in ready_poll_delay_uses_the_exact_thirty_second_floor
-    let normal = worker_poll_delay_floor(false, 3);
+pub fn check_worker_poll_delay_floor(configured: u64) {
+    use cma_trigger::rules::WorkerLaunchState;
+    let short = worker_poll_delay_floor(WorkerLaunchState::Ready, 29);
+    assert(short == Some(30)); // checks worker_poll_delay_floor_result with check_worker_poll_delay_floor in ready_poll_delay_uses_the_exact_thirty_second_floor
+    let normal = worker_poll_delay_floor(WorkerLaunchState::MessagePending, 29);
     assert(normal is None);
-    let exact = worker_poll_delay_floor(true, 30);
+    let exact = worker_poll_delay_floor(WorkerLaunchState::Ready, 30);
     assert(exact is None);
-    assert((chosen is Some) == (ready && configured < 30));
+    let observing = worker_poll_delay_floor(WorkerLaunchState::MessagePending, configured);
+    assert(observing is None);
 }
 
-pub fn check_worker_pause_observation(ready: bool) {
-    let monitoring = worker_should_read_pause_state(true);
-    let current = worker_should_read_pause_state(ready);
-    assert(!monitoring && (current ==> !ready)); // checks worker_pause_observation_result with check_worker_pause_observation in only_nonready_launches_read_the_orchestration_pause_switch
-    let progressing = worker_should_read_pause_state(false);
+pub fn check_worker_pause_observation() {
+    use cma_trigger::rules::WorkerLaunchState;
+    let monitoring = worker_should_read_pause_state(WorkerLaunchState::Ready);
+    assert(!monitoring); // checks worker_pause_observation_result with check_worker_pause_observation in only_nonready_launches_read_the_orchestration_pause_switch
+    let progressing = worker_should_read_pause_state(WorkerLaunchState::MessagePending);
     assert(progressing);
 }
 
