@@ -910,3 +910,6 @@ mod tool_confirmation;
 
 #[path = "boundary/hosted_exchange.rs"]
 mod hosted_exchange;
+
+#[path = "boundary/prepared_agent_resources.rs"]
+mod prepared_agent_resources;

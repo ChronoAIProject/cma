@@ -1,0 +1,7 @@
+--- a/src/hosted/agent_resource_policy.rs
++++ b/src/hosted/agent_resource_policy.rs
+@@ -66,3 +66,3 @@
+ pub fn prepared_conversation_matches(expected: &str, observed: &str) -> bool {
+-    expected == observed && identifier(observed)
++    expected == observed
+ }

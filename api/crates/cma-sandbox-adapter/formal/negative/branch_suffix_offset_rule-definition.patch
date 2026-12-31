@@ -1,0 +1,7 @@
+--- a/src/hosted/agent_resource_policy_spec.rs
++++ b/src/hosted/agent_resource_policy_spec.rs
+@@ -22,3 +22,3 @@
+         Some(start) => matches && start == 5 + name.len(),
+-        None => !matches,
++        None => true,
+     }

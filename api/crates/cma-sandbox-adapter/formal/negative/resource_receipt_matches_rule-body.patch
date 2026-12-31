@@ -1,0 +1,7 @@
+--- a/src/hosted/agent_resource_policy.rs
++++ b/src/hosted/agent_resource_policy.rs
+@@ -99,3 +99,3 @@
+         && observed.worktree_path_matches
+-        && observed.home_path_matches
++        && true
+         && resource_branch_matches(expected.branch_operation, observed.branch_operation)

@@ -1,0 +1,7 @@
+--- a/src/hosted/agent_resource_policy_spec.rs
++++ b/src/hosted/agent_resource_policy_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn resource_commit_rule(value: Seq<u8>) -> bool {
+-    (value.len() == 40 || value.len() == 64)
++    (40 <= value.len() <= 64)
+         && forall |i: int| 0 <= i < value.len() ==> resource_hex_byte(#[trigger] value[i])

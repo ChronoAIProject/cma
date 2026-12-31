@@ -15,8 +15,77 @@ use cma_sandbox_adapter::hosted_exchange::{self, ExchangeRefusal, RetainedRuntim
 
 #[path = "adapter_agent.rs"]
 mod agent;
-#[path = "adapter_agent_resources.rs"]
-mod agent_resources;
+mod agent_resources {
+    use super::HostedAdapter;
+    use crate::hosted::hosted_control_transport::with_mutation_home;
+    use crate::wire::v4::{
+        AgentResourcePlan, PrepareAgentResourcesRequest, PrepareAgentResourcesResponse,
+        PreparedAgentResources,
+    };
+    use crate::{AdapterError, Result, RuntimeHandle};
+    pub(super) use cma_sandbox_adapter::prepared_agent_resources::worktree_branch_operation;
+    use cma_sandbox_adapter::prepared_agent_resources::{
+        self as resources, PreparedResourceRefusal,
+    };
+
+    // formal: blocked — Supply the original verified runtime Home and provider mutation. | HostedBackend and cross-crate Adapter | Prepare using the original request and scoped transport. | v4_hosted_prepared_adoption_keeps_the_seeded_conversation
+    pub(super) async fn prepare(
+        adapter: &HostedAdapter,
+        handle: &RuntimeHandle,
+        request: &PrepareAgentResourcesRequest,
+    ) -> Result<PrepareAgentResourcesResponse> {
+        resources::prepare(
+            request,
+            async {
+                Ok(adapter
+                    .verify_mutation_target(handle, request)
+                    .await?
+                    .home_directory)
+            },
+            async |home| {
+                with_mutation_home(
+                    handle,
+                    home,
+                    adapter.backend.prepare_agent_resources(handle, request),
+                )
+                .await
+            },
+            refusal,
+        )
+        .await
+    }
+
+    // formal: blocked — Keep Layer 3's original resource receipt result. | Cross-crate Adapter and AdapterError | Return the checked receipt disposition and project its original refusal. | v4_hosted_prepared_adoption_keeps_the_seeded_conversation
+    pub(super) fn validate_receipt(
+        home: &str,
+        plan: &AgentResourcePlan,
+        receipt: &PreparedAgentResources,
+        operation: Option<&str>,
+    ) -> Result<()> {
+        if resources::validate_receipt(home, plan, receipt, operation) {
+            Ok(())
+        } else {
+            Err(refusal(PreparedResourceRefusal::Resources))
+        }
+    }
+
+    // formal: blocked — Return the original typed error for each prepared receipt refusal. | Layer 3 AdapterError | Keep the exact diagnostics in the same order. | v4_hosted_prepared_adoption_keeps_the_seeded_conversation
+    fn refusal(value: PreparedResourceRefusal) -> AdapterError {
+        let message = match value {
+            PreparedResourceRefusal::MutationReceipt => {
+                "runtime receipt changed mutation authority or operation identity"
+            }
+            PreparedResourceRefusal::Resources => "runtime returned mismatched agent resources",
+            PreparedResourceRefusal::Conversation => {
+                "prepared resources returned another conversation"
+            }
+            PreparedResourceRefusal::OutputStream => {
+                "prepared resources returned an invalid output stream"
+            }
+        };
+        AdapterError::Rejected(message.into())
+    }
+}
 #[path = "adapter_context.rs"]
 mod context;
 mod exchange {

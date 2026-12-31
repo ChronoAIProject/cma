@@ -1,0 +1,7 @@
+--- a/src/hosted/agent_resource_policy_spec.rs
++++ b/src/hosted/agent_resource_policy_spec.rs
+@@ -51,3 +51,3 @@
+ pub open spec fn prepared_conversation_matches_rule(expected: &str, observed: &str) -> bool {
+-    expected@ == observed@ && provider_finality_identifier_rule(observed@)
++    expected@ == observed@
+ }

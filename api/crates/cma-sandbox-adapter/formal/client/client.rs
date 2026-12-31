@@ -530,3 +530,5 @@ mod attachment_upload;
 mod tool_confirmation;
 
 mod hosted_exchange;
+
+mod prepared_agent_resources;

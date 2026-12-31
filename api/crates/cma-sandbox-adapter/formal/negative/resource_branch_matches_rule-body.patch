@@ -1,0 +1,7 @@
+--- a/src/hosted/agent_resource_policy.rs
++++ b/src/hosted/agent_resource_policy.rs
+@@ -58,3 +58,3 @@
+     match (expected, observed) {
+-        (_, None) => false,
++        (_, None) => true,
+         (None, Some(_)) => true,

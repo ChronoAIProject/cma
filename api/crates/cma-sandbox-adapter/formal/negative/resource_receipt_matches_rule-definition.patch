@@ -1,0 +1,7 @@
+--- a/src/hosted/agent_resource_policy_spec.rs
++++ b/src/hosted/agent_resource_policy_spec.rs
+@@ -65,3 +65,3 @@
+     &&& expected.agent@ == observed.agent@
+-    &&& observed.worktree_path_matches
++    &&& true
+     &&& observed.home_path_matches

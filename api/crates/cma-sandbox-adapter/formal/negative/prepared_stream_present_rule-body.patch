@@ -1,0 +1,7 @@
+--- a/src/hosted/agent_resource_policy.rs
++++ b/src/hosted/agent_resource_policy.rs
+@@ -71,3 +71,3 @@
+ pub fn prepared_stream_present(stream: u128) -> bool {
+-    stream != 0
++    stream > 1
+ }

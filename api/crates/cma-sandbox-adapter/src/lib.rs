@@ -123,3 +123,5 @@ pub use hosted::acp_ownership;
 pub use hosted::{tool_confirmation, tool_confirmation_policy};
 
 pub use hosted::{exchange_policy, hosted_exchange};
+
+pub use hosted::{agent_resource_policy, prepared_agent_resources};

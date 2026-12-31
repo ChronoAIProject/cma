@@ -36,3 +36,8 @@ pub mod tool_confirmation_policy;
 pub mod exchange_policy;
 #[path = "adapter_exchange.rs"]
 pub mod hosted_exchange;
+
+
+pub mod agent_resource_policy;
+#[path = "adapter_agent_resources.rs"]
+pub mod prepared_agent_resources;

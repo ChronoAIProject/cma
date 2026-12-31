@@ -1415,3 +1415,28 @@ items = [
     "exchange_policy::OpenOptions", "exchange_policy::OpenOptions::CredentialMode",
     "exchange_policy::OpenOptions::RequiredFields", "exchange_policy::OpenOptions::Accepted",
 ]
+
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Match prepared Agent resource receipts to their original Worktree and runtime mutation."
+items = [
+    "prepared_agent_resources", "prepared_agent_resources::prepare",
+    "prepared_agent_resources::validate_receipt", "prepared_agent_resources::worktree_branch_operation",
+    "prepared_agent_resources::PreparedResourceRefusal",
+    "prepared_agent_resources::PreparedResourceRefusal::MutationReceipt",
+    "prepared_agent_resources::PreparedResourceRefusal::Resources",
+    "prepared_agent_resources::PreparedResourceRefusal::Conversation",
+    "prepared_agent_resources::PreparedResourceRefusal::OutputStream",
+    "agent_resource_policy", "agent_resource_policy::branch_suffix_offset",
+    "agent_resource_policy::valid_resource_commit", "agent_resource_policy::resource_base_matches",
+    "agent_resource_policy::resource_branch_matches", "agent_resource_policy::prepared_conversation_matches",
+    "agent_resource_policy::prepared_stream_present", "agent_resource_policy::resource_receipt_matches",
+    "agent_resource_policy::ExpectedResources", "agent_resource_policy::ExpectedResources::agent",
+    "agent_resource_policy::ExpectedResources::workspace", "agent_resource_policy::ExpectedResources::worktree",
+    "agent_resource_policy::ExpectedResources::branch_operation", "agent_resource_policy::ExpectedResources::base",
+    "agent_resource_policy::ObservedResources", "agent_resource_policy::ObservedResources::agent",
+    "agent_resource_policy::ObservedResources::worktree_path_matches",
+    "agent_resource_policy::ObservedResources::home_path_matches",
+    "agent_resource_policy::ObservedResources::branch_operation", "agent_resource_policy::ObservedResources::base",
+]

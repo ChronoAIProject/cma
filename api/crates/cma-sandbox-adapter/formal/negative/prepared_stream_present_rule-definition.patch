@@ -1,0 +1,7 @@
+--- a/src/hosted/agent_resource_policy_spec.rs
++++ b/src/hosted/agent_resource_policy_spec.rs
+@@ -55,3 +55,3 @@
+ pub open spec fn prepared_stream_present_rule(stream: u128) -> bool {
+-    stream > 0
++    stream > 1
+ }
