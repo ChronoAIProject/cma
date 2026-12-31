@@ -37,14 +37,24 @@ pub fn check_recipient_registered(subject: &str, registered: String) {
 pub fn check_literal_contains() {
     let text = [4u8, 5, 6];
     let query = [5u8, 6];
+    let empty_query: [u8; 0] = [];
     let middle = memory_literal_contains(&text, &query);
-    let empty = memory_literal_contains(&text, &[]);
+    let empty = memory_literal_contains(&text, &empty_query);
     let too_long = memory_literal_contains(&query, &text);
     proof {
         assert(text@.skip(1) =~= query@);
         assert(is_prefix(text@.skip(1), query@));
+        assert(0 <= 1int < text@.len() - query@.len() + 1);
+        assert(recipient_match_before(text@, query@, text@.len() - query@.len() + 1));
     }
-    assert(middle && empty && !too_long); // checks memory_literal_contains_result with memory_client::check_literal_contains in memory_directory_preserves_exact_identity_and_literal_order
+    assert(middle); // checks memory_literal_contains_result with memory_client::check_literal_contains in memory_directory_preserves_exact_identity_and_literal_order
+    proof {
+        let nil = empty_query@;
+        assert(is_prefix(text@.skip(0), nil));
+        assert(recipient_match_before(text@, nil, text@.len() + 1));
+        assert(!recipient_match_before(query@, text@, query@.len() - text@.len() + 1));
+    }
+    assert(empty && !too_long);
 }
 
 pub fn check_blob_removal() {
@@ -62,11 +72,18 @@ pub fn check_new_document() {
 
 pub fn check_blob_write() {
     let content = [9u8, 8];
+    let mismatch = [9u8, 7];
+    let prefix = [9u8];
     let absent = memory_blob_write(None, &content);
     let same = memory_blob_write(Some(&content), &content);
-    let other = memory_blob_write(Some(&content), &[9, 7]);
-    let shorter = memory_blob_write(Some(&content), &[9]);
-    assert(absent == Ok(()) && same == Ok(()) && other == Err(DocumentError::Corrupt) && shorter == Err(DocumentError::Corrupt)); // checks memory_blob_write_result with memory_client::check_blob_write in memory_blob_rewrite_requires_the_exact_original_bytes
+    let other = memory_blob_write(Some(&content), &mismatch);
+    let shorter = memory_blob_write(Some(&content), &prefix);
+    proof {
+        assert(content@[1] != mismatch@[1]);
+        assert(content@.len() != prefix@.len());
+    }
+    assert(shorter == Err(DocumentError::Corrupt)); // checks memory_blob_write_result with memory_client::check_blob_write in memory_blob_rewrite_requires_the_exact_original_bytes
+    assert(absent == Ok(()) && same == Ok(()) && other == Err(DocumentError::Corrupt));
 }
 
 pub fn check_blob_read() {
@@ -92,16 +109,24 @@ pub fn check_listing_position() {
     let current = [5u8];
     let older = [4u8];
     let title = [0u8, 6, 7];
+    let unrelated = [2u8];
+    let empty_query: [u8; 0] = [];
     let same = memory_listing_position(&current, &title, Some(&current), None);
     let visible = memory_listing_position(&current, &title, Some(&older), None);
-    let title_longer_than_search = memory_listing_position(&current, &title, None, Some(&[]));
-    let search_longer_than_title = memory_listing_position(&current, &[2], None, Some(&title));
+    let title_longer_than_search = memory_listing_position(&current, &title, None, Some(&empty_query));
+    let search_longer_than_title = memory_listing_position(&current, &unrelated, None, Some(&title));
     proof {
         assert(after_cursor_result(current@, current@, false));
         assert(after_cursor_result(current@, older@, true));
-        assert(is_prefix(title@.skip(0), Seq::<u8>::empty()));
     }
-    assert(!same && visible && title_longer_than_search && !search_longer_than_title); // checks memory_listing_position_result with memory_client::check_listing_position in memory_document_store_preserves_scope_search_and_cursor
+    assert(!same && visible); // checks memory_listing_position_result with memory_client::check_listing_position in memory_document_store_preserves_scope_search_and_cursor
+    proof {
+        let nil = empty_query@;
+        assert(is_prefix(title@.skip(0), nil));
+        assert(recipient_match_before(title@, nil, title@.len() + 1));
+        assert(!recipient_match_before(unrelated@, title@, unrelated@.len() - title@.len() + 1));
+    }
+    assert(title_longer_than_search && !search_longer_than_title);
 }
 
 pub fn check_blob_position() {
