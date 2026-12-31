@@ -3,6 +3,15 @@ use cma_sandbox_ops::title_schedule_rules::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_title_watch_allows_work_rule() {
+    let closed = title_watch_allows_work(None);
+    assert(!closed); // checks title_watch_allows_work_rule with title_schedule_client::check_title_watch_allows_work_rule in title_schedule::scheduler::scheduler_drains_started_titles_when_shutdown_sender_closes
+    let stopped = title_watch_allows_work(Some(true));
+    assert(!stopped);
+    let running = title_watch_allows_work(Some(false));
+    assert(running);
+}
+
 pub fn check_title_discovery_allowed_rule(querying: bool, empty: bool, active: usize, limit: usize) {
     let allowed = title_discovery_allowed(querying, empty, active, limit);
     assert(allowed ==> !querying && empty && active < limit);

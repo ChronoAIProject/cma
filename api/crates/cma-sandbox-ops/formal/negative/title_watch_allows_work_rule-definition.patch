@@ -1,0 +1,7 @@
+--- a/src/title_schedule_rules_spec.rs
++++ b/src/title_schedule_rules_spec.rs
+@@ -2,3 +2,3 @@
+ pub open spec fn title_watch_allows_work_rule(signal: Option<bool>, result: bool) -> bool {
+-    result <==> signal == Some(false)
++    signal.is_some() ==> (result <==> signal == Some(false))
+ }

@@ -3482,6 +3482,7 @@ items = [
     "title_budget::TitleBudget::admit_title",
     "title_schedule_rules",
     "title_schedule_rules::PAGE_SIZE",
+    "title_schedule_rules::title_watch_allows_work",
     "title_schedule_rules::title_discovery_allowed",
     "title_schedule_rules::title_start_allowed",
     "title_schedule_rules::title_queue_prefix",

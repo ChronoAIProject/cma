@@ -169,6 +169,46 @@ mod scheduler {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn scheduler_drains_started_titles_when_shutdown_sender_closes() {
+        let (record, mut events) = mpsc::unbounded_channel();
+        let (stop, shutdown) = watch::channel(false);
+        let mut task = AgentTitleScheduler::new(Arc::new(RecordingWork(record))).spawn(shutdown);
+
+        let reply = page_reply(&mut events, None).await;
+        stop.send(false).unwrap();
+        send_page(reply, &["first", "queued"], None);
+        let (_, running) = started(&mut events, "first").await;
+
+        drop(stop);
+        assert!(timeout(Duration::from_secs(1), &mut task).await.is_err());
+        running.send(Ok(AgentTitleOutcome::Generated)).unwrap();
+        timeout(Duration::from_secs(1), &mut task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            events.try_recv(),
+            Err(mpsc::error::TryRecvError::Disconnected)
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn scheduler_observes_initial_stop_before_discovery() {
+        let (record, mut events) = mpsc::unbounded_channel();
+        let (_stop, shutdown) = watch::channel(true);
+        let task = AgentTitleScheduler::new(Arc::new(RecordingWork(record))).spawn(shutdown);
+
+        timeout(Duration::from_secs(1), task)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            events.try_recv(),
+            Err(mpsc::error::TryRecvError::Disconnected)
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn scheduler_keeps_page_order_cursor_and_dispatch_interval() {
         let (record, mut events) = mpsc::unbounded_channel();
         let (stop, shutdown) = watch::channel(false);

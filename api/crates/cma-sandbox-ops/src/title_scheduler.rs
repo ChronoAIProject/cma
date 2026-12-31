@@ -15,7 +15,7 @@ const START_INTERVAL: Duration = Duration::from_secs(10);
 use crate::lifecycle_admission_rules::lifecycle_task_capacity;
 use crate::title_schedule_rules::{
     title_discovery_allowed, title_failure_label, title_queue_indices, title_start_allowed,
-    TitleFailure, PAGE_SIZE,
+    title_watch_allows_work, TitleFailure, PAGE_SIZE,
 };
 const CONCURRENCY: usize = 4;
 const POLL_INTERVAL: Duration = Duration::from_secs(5);
@@ -53,26 +53,27 @@ impl AgentTitleScheduler {
         }
     }
 
-    // formal: blocked — The Tokio ticker, shutdown watch and join effects execute the proved title discovery, queue and start rules. | title_schedule::scheduler::scheduler_serializes_discovery_and_drains_only_started_titles
+    // formal: blocked — The Tokio watch, ticker and task joins execute title_watch_allows_work and the title discovery, queue and start rules. | title_schedule::scheduler::scheduler_serializes_discovery_and_drains_only_started_titles
     pub fn spawn(self, mut shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
         tokio::spawn(async move {
             let mut work = ScheduledTitles::new(self.worker, self.concurrency, self.start_interval);
             let mut ticker = tokio::time::interval(self.poll_interval);
             ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
             loop {
-                if *shutdown.borrow() {
+                if !title_watch_allows_work(Some(*shutdown.borrow())) {
                     break;
                 }
                 tokio::select! {
                     changed = shutdown.changed() => {
-                        if changed.is_err() || *shutdown.borrow() { break; }
+                        let signal = changed.ok().map(|()| *shutdown.borrow());
+                        if !title_watch_allows_work(signal) { break; }
                     }
                     result = work.tasks.join_next_with_id(), if !work.tasks.is_empty() => {
                         if let Some(result) = result { work.completed(result); }
                     }
                     _ = ticker.tick() => work.poll(),
                 }
-                if !*shutdown.borrow() {
+                if title_watch_allows_work(Some(*shutdown.borrow())) {
                     work.fill_slots(Instant::now);
                 }
             }
