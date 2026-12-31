@@ -24,21 +24,27 @@ pub trait PointReader {
     ) -> impl Future<Output = Result<Option<Document>, TransactionLogError>> + Send;
 }
 
-// formal: core — Issue the original single read with its exact ordered fields. | BSON and async read port | projection::point::filter_fields, projection::point::read_path
+// formal: core — Issue the original single read on the selected path. | BSON and async read port | Read through the preview budget when there is one, otherwise as one measured point. | agent_log_segments::projection::point::rules::read_path
 pub async fn read_point<R: PointReader>(
     reader: &mut R,
     lookup: PointLookup<'_>,
     budget: Option<&mut R::Budget>,
     snapshot: bool,
 ) -> Result<Option<Document>, TransactionLogError> {
-    let mut filter = doc! {};
-    for item in filter_fields(lookup) {
-        filter.insert(item.field, item.value);
-    }
+    let filter = point_filter(lookup);
     match read_path(budget, snapshot) {
         ReadPath::Budgeted { budget } => reader.budgeted(budget, filter).await,
         ReadPath::Point { snapshot } => reader.measured_point(filter, snapshot).await,
     }
+}
+
+// formal: core — Encode the exact ordered fields of one point. | BSON | Insert each planned field and value in order. | agent_log_segments::projection::point::rules::filter_fields
+fn point_filter(lookup: PointLookup<'_>) -> Document {
+    let mut filter = doc! {};
+    for item in filter_fields(lookup) {
+        filter.insert(item.field, item.value);
+    }
+    filter
 }
 
 pub(super) struct MongoPoint<'a, P> {

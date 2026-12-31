@@ -4,6 +4,7 @@ use crate::{
         corrupt, projection, read_observation::ReadPort, reads::metadata, Head,
         TransactionLogError, PROJECTIONS,
     },
+    agent_log_storage::read_plan::agent_point,
     stale_turns::proof_budget::find_with_proof_budget,
 };
 use cma_kit_mongo::majority_collection;
@@ -62,17 +63,18 @@ pub(super) struct MongoCurrent<'a, P> {
 }
 
 impl<P: ReadPort> CurrentStore for MongoCurrent<'_, P> {
-    // formal: no decision — Read and decode the requested Agent row on the caller session and report an absent row as not found.
+    // formal: core — Read the Agent with this exact identity at the caller's read concern. | MongoDB driver and BSON | Read and decode it on the caller's session and report an absent row as not found. | agent_log_storage::read_plan::agent_point
     async fn read_agent(
         &mut self,
         agent_id: &str,
     ) -> Result<(Document, Agent), TransactionLogError> {
         let agents = majority_collection::<Document>(self.database, "agents");
+        let point = agent_point(agent_id, self.snapshot);
         let row = find_with_proof_budget(
             &agents,
-            doc! { "_id": agent_id },
+            doc! { (point.identity.0): point.identity.1 },
             self.session,
-            self.snapshot,
+            point.snapshot,
         )
         .await
         .map_err(TransactionLogError::Driver)?
@@ -117,7 +119,7 @@ impl<P: ReadPort> CurrentStore for MongoCurrent<'_, P> {
         Ok(())
     }
 
-    // formal: core — Validate the exact seal immediately before the captured Head. | MongoDB driver | Read that ordinal on the same snapshot and validate its original link to the observed Head. | reads::metadata::seal_at_from, rules::segment_link
+    // formal: core — Validate the exact seal immediately before the captured Head. | MongoDB driver | Read that ordinal on the same snapshot, match its address and require that it ends where the Head starts. | rules::segment_link
     async fn validate_preceding(
         &mut self,
         head: &Head,

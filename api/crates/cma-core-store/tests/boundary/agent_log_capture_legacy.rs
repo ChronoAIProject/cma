@@ -99,3 +99,11 @@ async fn legacy_capture_qualifies_complete_original_rows() {
     ));
     assert_eq!(reader.calls, [Read::Next]);
 }
+
+#[test]
+fn a_returned_row_reports_its_size_and_the_end_reports_none() {
+    use cma_core_store::agent_log_segments::capture_legacy::rules::observed_bytes;
+    assert_eq!(observed_bytes(Some(&[5, 0, 0, 0, 0])), Some(5));
+    assert_eq!(observed_bytes(Some(&[])), Some(0));
+    assert_eq!(observed_bytes(None), None);
+}

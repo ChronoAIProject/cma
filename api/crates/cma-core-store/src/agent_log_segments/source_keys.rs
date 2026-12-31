@@ -5,7 +5,7 @@ use super::{
 use crate::agent_log_storage::{malformed_source_key, outside_source_range};
 use cma_kit_mongo::majority_collection;
 use layer2_core::sandbox::store::SandboxStoreError;
-use mongodb::{bson::Document, error::ErrorKind, ClientSession, Database};
+use mongodb::{bson::Document, error::ErrorKind, ClientSession, Collection, Database};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[doc(hidden)]
@@ -52,7 +52,7 @@ pub async fn require_index_cached<P: ReadPort>(
     Ok(())
 }
 
-// formal: core — Preserve cache qualification, error precedence and exact source-row absence. | Async MongoDB driver and atomic flag | Use the original session and budget for each probe and execute its selected route. | rules::source_index_plan, rules::source_index_refresh, rules::source_probe_charge, rules::source_range_plan, rules::source_outside
+// formal: core — Refuse a source that holds any row outside the captured range. | Async MongoDB driver and atomic flag | Qualify the index, probe the malformed keys on the caller's session, then the outside range. Each of these steps names its own rule. | agent_log_segments::source_keys::rules::source_outside
 pub async fn prove<P: ReadPort>(
     database: &Database,
     cache: Option<&AtomicBool>,
@@ -62,46 +62,83 @@ pub async fn prove<P: ReadPort>(
     mut budget: Option<&mut PreviewBudget<P>>,
     prefetched_outside: Option<bool>,
 ) -> Result<(), TransactionLogError> {
-    let cache_plan = source_index_plan(cache.map(|cache| (cache, cache.load(Ordering::Acquire))));
-    match &cache_plan {
-        SourceIndexPlan::Qualify(cache) => {
-            require_index_cached(database, cache, budget.as_deref_mut()).await?;
-        }
-        SourceIndexPlan::Inspect => {
-            require_index(database, budget.as_deref_mut()).await?;
-        }
-        SourceIndexPlan::Qualified(_) => {}
-    }
+    let cache_plan = qualify_index(database, cache, budget.as_deref_mut()).await?;
     // Both source queries join the caller's original data snapshot.
     let source = majority_collection::<Document>(database, "agent_log");
     let malformed = malformed_source_key(&source, &head.agent_id, P::SOURCE_KEY_INDEX, snapshot);
     let malformed = match P::measure_segmented_point(malformed.session(&mut *session)).await {
         Ok(row) => row,
         Err(error) => {
-            if let Some(cache) = source_index_refresh(
-                cache_plan,
-                matches!(error.kind.as_ref(), ErrorKind::Command(_)),
-            ) {
-                cache.store(false, Ordering::Release);
-                require_index(database, budget.as_deref_mut()).await?;
-            }
+            requalify_index(database, cache_plan, &error, budget).await?;
             return Err(TransactionLogError::Driver(error));
         }
     };
     charge_probe(budget.as_deref_mut(), malformed.as_ref())?;
-    let found_outside = match source_range_plan(malformed.is_some(), prefetched_outside) {
-        SourceRangePlan::Malformed => return Err(corrupt().into()),
-        SourceRangePlan::Prefetched(found) => found,
+    let found_outside = outside_row::<P>(
+        &source,
+        head,
+        malformed.is_some(),
+        prefetched_outside,
+        session,
+        snapshot,
+        budget,
+    )
+    .await?;
+    source_outside(found_outside).map_err(|_| SandboxStoreError::SequenceConflict.into())
+}
+
+// formal: core — Qualify the source-key index as its cache allows. | Async catalog driver and atomic flag | Inspect an unknown index, qualify an unconfirmed cache and return the followed plan. | agent_log_segments::source_keys::rules::source_index_plan
+async fn qualify_index<'a, P: ReadPort>(
+    database: &Database,
+    cache: Option<&'a AtomicBool>,
+    budget: Option<&mut PreviewBudget<P>>,
+) -> Result<SourceIndexPlan<&'a AtomicBool>, TransactionLogError> {
+    let plan = source_index_plan(cache.map(|cache| (cache, cache.load(Ordering::Acquire))));
+    match &plan {
+        SourceIndexPlan::Qualify(cache) => require_index_cached(database, cache, budget).await?,
+        SourceIndexPlan::Inspect => require_index(database, budget).await?,
+        SourceIndexPlan::Qualified(_) => {}
+    }
+    Ok(plan)
+}
+
+// formal: core — Qualify the index again after a command error under a trusted cache. | Async catalog driver and atomic flag | Withdraw the cached confirmation before the new inspection. | agent_log_segments::source_keys::rules::source_index_refresh
+async fn requalify_index<P: ReadPort>(
+    database: &Database,
+    plan: SourceIndexPlan<&AtomicBool>,
+    error: &mongodb::error::Error,
+    budget: Option<&mut PreviewBudget<P>>,
+) -> Result<(), TransactionLogError> {
+    let command = matches!(error.kind.as_ref(), ErrorKind::Command(_));
+    if let Some(cache) = source_index_refresh(plan, command) {
+        cache.store(false, Ordering::Release);
+        require_index(database, budget).await?;
+    }
+    Ok(())
+}
+
+// formal: core — Find out if the source holds a row outside the captured range. | Async MongoDB driver | Report a malformed key as corrupt, reuse a prefetched answer or read and charge one probe. | agent_log_segments::source_keys::rules::source_range_plan
+async fn outside_row<P: ReadPort>(
+    source: &Collection<Document>,
+    head: &Head,
+    malformed: bool,
+    prefetched: Option<bool>,
+    session: &mut ClientSession,
+    snapshot: bool,
+    budget: Option<&mut PreviewBudget<P>>,
+) -> Result<bool, TransactionLogError> {
+    match source_range_plan(malformed, prefetched) {
+        SourceRangePlan::Malformed => Err(corrupt().into()),
+        SourceRangePlan::Prefetched(found) => Ok(found),
         SourceRangePlan::ReadOutside => {
-            let outside = outside_source_range(&source, &head.agent_id, head.last_seq, snapshot);
+            let outside = outside_source_range(source, &head.agent_id, head.last_seq, snapshot);
             let outside = P::measure_segmented_point(outside.session(session))
                 .await
                 .map_err(TransactionLogError::Driver)?;
             charge_probe(budget, outside.as_ref())?;
-            outside.is_some()
+            Ok(outside.is_some())
         }
-    };
-    source_outside(found_outside).map_err(|_| SandboxStoreError::SequenceConflict.into())
+    }
 }
 
 // formal: core — Charge the precise probe observation only when a budget exists. | BSON serialization | Apply the selected document or empty charge. | agent_log_segments::source_keys::rules::source_probe_charge

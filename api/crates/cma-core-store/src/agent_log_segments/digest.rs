@@ -69,3 +69,16 @@ pub(super) fn hash_parts<'a, const N: usize>(
 pub fn check_leaf(leaves: &Binary, offset: i64, actual: &Binary) -> Result<(), SandboxStoreError> {
     crate::rules::check_leaf_bytes(&leaves.bytes, offset, &actual.bytes).map_err(|()| corrupt())
 }
+
+// formal: core — Compare one original position with its retained leaf. | BSON boundary | Address the leaf with leaf_offset and keep the original arithmetic for a direct caller's invalid coordinates. | agent_log_segments::reads::scan::rules::leaf_offset
+pub(super) fn check_leaf_at(
+    leaves: &Binary,
+    first: i64,
+    position: i64,
+    actual: &Binary,
+) -> Result<(), SandboxStoreError> {
+    // A validated Head or Seal keeps these coordinates in the safe integer range.
+    let offset =
+        super::reads::scan::rules::leaf_offset(position, first).unwrap_or_else(|| position - first);
+    check_leaf(leaves, offset, actual)
+}

@@ -57,3 +57,14 @@ pub fn observe_generation(opened: u64, retired: u64, event: Generation) -> (u64,
         Generation::Other => (opened, retired),
     }
 }
+
+/// Report the exact encoded size of a returned row and nothing at the end of the scan.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures legacy_observed_row_rule(row, result),
+))]
+pub fn observed_bytes(row: Option<&[u8]>) -> Option<usize> {
+    match row {
+        Some(bytes) => Some(bytes.len()),
+        None => None,
+    }
+}

@@ -1,9 +1,13 @@
 use super::{find_with_proof_budget, PreviewBudget, ReadPort, Result, TransactionLogError};
-use mongodb::{bson::Document, options::ReadConcern, ClientSession, Collection};
+use mongodb::{
+    bson::Document,
+    options::{FindOneOptions, ReadConcern},
+    ClientSession, Collection,
+};
 use std::future::Future;
 
 pub mod rules;
-use rules::{metadata_point, MetadataPoint};
+use rules::{metadata_point, point_options, MetadataPoint};
 
 pub trait MetadataReader {
     type Budget;
@@ -83,7 +87,7 @@ impl<P: ReadPort> MetadataReader for MongoMetadataReader<'_, P> {
             .map_err(TransactionLogError::Driver)
     }
 
-    // formal: no decision — Apply the supplied projection, sort and snapshot to the original query.
+    // formal: core — Read with exactly the supplied projection, sort and read concern. | MongoDB driver | Encode the options on the original query and keep the caller's session. | agent_log_segments::reads::metadata::point::rules::point_options
     async fn with_options(
         &mut self,
         filter: Document,
@@ -91,16 +95,14 @@ impl<P: ReadPort> MetadataReader for MongoMetadataReader<'_, P> {
         sort: Option<Document>,
         snapshot: bool,
     ) -> Result<Option<Document>> {
-        let mut find = self.source.find_one(filter);
-        if let Some(projection) = projection {
-            find = find.projection(projection);
-        }
-        if let Some(sort) = sort {
-            find = find.sort(sort);
-        }
-        if snapshot {
-            find = find.read_concern(ReadConcern::snapshot());
-        }
+        let options = point_options(projection, sort, snapshot);
+        let find = self.source.find_one(filter).with_options(
+            FindOneOptions::builder()
+                .projection(options.projection)
+                .sort(options.sort)
+                .read_concern(options.concern.map(ReadConcern::custom))
+                .build(),
+        );
         P::measure_segmented_point(find.session(&mut *self.session))
             .await
             .map_err(TransactionLogError::Driver)

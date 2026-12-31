@@ -1,7 +1,7 @@
 use crate::{
     agent_log_reader_rules::active_proof_write_confirmed,
     agent_log_segments::{
-        active_proof::{rules::signed_agent_revision, ActiveProof},
+        active_proof::{signed_revision, ActiveProof},
         corrupt, Head, TransactionLogError, HEADS,
     },
     agent_log_storage::{fence_prepared_active_head, prepared_active_agent_write},
@@ -34,7 +34,7 @@ pub trait PublicationStore {
     ) -> impl Future<Output = Result<(), TransactionLogError>> + Send;
 }
 
-// formal: core — Write the certificate after both no-op fences match once. | MongoDB driver | Fence the original Head, validate the Agent revision, fence the original Agent and only then upsert the certificate. | agent_log_reader_rules::active_proof_acknowledgement, active_proof::rules::active_certificate_revision_rule
+// formal: core — Write the certificate after both no-op fences match once. | MongoDB driver | Fence the original Head, check the signed Agent revision, fence the original Agent and only then upsert the certificate. | agent_log_reader_rules::active_proof_write_confirmed
 pub async fn publish_with_store(
     store: &mut impl PublicationStore,
     agent: &Agent,
@@ -44,7 +44,7 @@ pub async fn publish_with_store(
     if !active_proof_write_confirmed(store.fence_head(head).await?, false) {
         return Err(SandboxStoreError::Conflict.into());
     }
-    let revision = signed_agent_revision(agent.revision).ok_or_else(corrupt)?;
+    let revision = signed_revision(agent.revision)?;
     let matched = store.fence_agent(agent.id.as_str(), revision, head).await?;
     if !active_proof_write_confirmed(matched, false) {
         return Err(SandboxStoreError::Conflict.into());

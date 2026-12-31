@@ -1,21 +1,25 @@
 //! Bounded capture of original active-tail rows and their latest witness.
 use super::{
-    active_proof::prepare::rules::{prepared_tail_row, TailEntry, TailOwner},
+    active_proof::prepare::tail::check_tail_row,
+    capture_points::rules::{capture_source, CaptureSource},
     corrupt, digest,
     preview_budget::{PreviewBudget, PreviewRows},
     read_observation::{ReadObservation, ReadPort},
-    reads::metadata::containing_from,
+    reads::{
+        metadata::containing_from,
+        scan::{advance, charge_row},
+    },
     Head, Seal, TransactionLogError,
 };
 use crate::{
     agent_log_codec::read_entry,
-    agent_log_reader_rules::{active_tail_complete, bounded_read_bytes, charge_segment_row},
+    agent_log_reader_rules::{active_tail_complete, bounded_read_bytes},
     agent_log_storage::{active_tail_rows, active_tail_source_filter, captured_log_point},
 };
 use std::future::Future;
 
 pub mod rules;
-use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind};
+use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry};
 use mongodb::{
     bson::{doc, Binary, Document, RawDocumentBuf},
     ClientSession, Collection, Database, SessionCursor,
@@ -26,7 +30,7 @@ pub struct ActiveTail {
     pub leaves: Binary,
 }
 
-// formal: core — Read the original bounded active segment on the caller's session and budget. | MongoDB driver | collect_active_tail, reads::scan::rules::next_position, rules::preview_count
+// formal: core — Read the original bounded active segment on the caller's session and budget. | MongoDB driver | Ask for one row above the limit and certify the returned tail. | agent_log_segments::capture_tail::rules::preview_count
 #[allow(clippy::too_many_arguments)]
 pub async fn scan<P: ReadPort>(
     database: &Database,
@@ -46,7 +50,7 @@ pub async fn scan<P: ReadPort>(
         agent.id.as_str(),
         head.active_start_seq,
         head.last_seq,
-        next_position(entry_limit),
+        advance(entry_limit),
         snapshot,
     );
     let cursor = if budget.is_none() {
@@ -91,7 +95,7 @@ pub trait CaptureTailRows {
     fn complete(&mut self) -> Result<(), TransactionLogError>;
 }
 
-// formal: core — Validate each original active row, charge exact bytes and resolve the latest point before completing the scan. | Raw BSON, SHA-256 and async cursor | prepared_tail_row, charge_segment_row, active_tail_complete, reads::scan::rules::next_position, rules::latest_after_scan
+// formal: core — Return only a complete active tail with its exact byte count. | Raw BSON, SHA-256 and async cursor | Charge and check each row, then resolve the latest entry before completing the scan. Each of these steps names its own rule. | agent_log_reader_rules::active_tail_complete
 pub async fn collect_active_tail<R: CaptureTailRows>(
     reader: &mut R,
     agent: &Agent,
@@ -103,46 +107,20 @@ pub async fn collect_active_tail<R: CaptureTailRows>(
     let mut leaves = Vec::new();
     let mut latest_entry = None;
     while let Some(raw) = reader.next().await? {
-        let length = i64::try_from(raw.as_bytes().len()).map_err(|_| corrupt())?;
-        bytes = charge_segment_row(bytes, length, byte_limit).ok_or_else(corrupt)?;
+        bytes = charge_row(bytes, &raw, byte_limit)?;
         let entry = read_entry(&Document::try_from(&raw).map_err(|_| corrupt())?)?;
-        let creation = match &entry.kind {
-            AgentLogKind::Created {
-                workspace_id,
-                worktree_id,
-            } => Some((workspace_id.as_str(), worktree_id.as_str())),
-            _ => None,
-        };
-        if !prepared_tail_row(
-            TailOwner {
-                agent: agent.id.as_str(),
-                workspace: agent.workspace_id.as_str(),
-                worktree: agent.creation_worktree_id().as_str(),
-                last: head.last_seq,
-            },
-            next,
-            TailEntry {
-                agent: entry.agent_id.as_str(),
-                sequence: entry.seq,
-                creation,
-            },
-        ) {
-            return Err(corrupt().into());
-        }
+        check_tail_row(agent, head.last_seq, next, &entry)?;
         leaves.extend_from_slice(
             &digest::leaf(agent.id.as_str(), &head.incarnation, next, raw.as_bytes()).bytes,
         );
         latest_entry = Some(entry);
-        next = next_position(next);
+        next = advance(next);
     }
     if !active_tail_complete(next, head.last_seq, bytes, head.active_bytes) {
         return Err(corrupt().into());
     }
     let leaves = digest::binary(leaves);
-    let latest_entry = match rules::latest_after_scan(latest_entry, agent.conversation.last_seq) {
-        rules::LatestAfterScan::Keep(entry) => entry,
-        rules::LatestAfterScan::Read => Some(reader.latest(agent, head, &leaves).await?),
-    };
+    let latest_entry = latest_entry_after(reader, agent, head, &leaves, latest_entry).await?;
     reader.complete()?;
     Ok(ActiveTail {
         latest_entry,
@@ -150,9 +128,18 @@ pub async fn collect_active_tail<R: CaptureTailRows>(
     })
 }
 
-// formal: core — Advance within validated bounds and preserve overflow for invalid direct input. | Caller-supplied Head and entry limit | Keep the original overflow behavior for a direct caller. | agent_log_segments::reads::scan::rules::next_position
-fn next_position(position: i64) -> i64 {
-    super::reads::scan::rules::next_position(position).unwrap_or_else(|| position + 1)
+// formal: core — Take the latest entry from the scan or from its own certified point. | Async read port | Read the point only when the scan saw no row of a log that has one. | agent_log_segments::capture_tail::rules::latest_after_scan
+async fn latest_entry_after<R: CaptureTailRows>(
+    reader: &mut R,
+    agent: &Agent,
+    head: &Head,
+    leaves: &Binary,
+    scanned: Option<AgentLogEntry>,
+) -> Result<Option<AgentLogEntry>, TransactionLogError> {
+    match rules::latest_after_scan(scanned, agent.conversation.last_seq) {
+        rules::LatestAfterScan::Keep(entry) => Ok(entry),
+        rules::LatestAfterScan::Read => Ok(Some(reader.latest(agent, head, leaves).await?)),
+    }
 }
 
 struct MongoCaptureTail<'a, P: ReadPort> {
@@ -167,17 +154,17 @@ struct MongoCaptureTail<'a, P: ReadPort> {
 }
 
 impl<P: ReadPort> CaptureTailRows for MongoCaptureTail<'_, P> {
-    // formal: no decision — Advance the original selected cursor or preview on the caller's session.
+    // formal: core — Advance the preview when there is a budget, otherwise the opened cursor. | MongoDB driver | Keep the caller's session and report a source without either as corrupt. | agent_log_segments::capture_points::rules::capture_source
     async fn next(&mut self) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
-        if let Some(budget) = self.budget.as_deref_mut() {
-            return self.preview_rows.next(self.session, budget).await;
+        let cursor = self.read.as_mut().zip(self.cursor.as_mut());
+        match capture_source(self.budget.as_deref_mut(), cursor) {
+            CaptureSource::Preview(budget) => self.preview_rows.next(self.session, budget).await,
+            CaptureSource::Cursor((read, cursor)) => read
+                .next_in_session(cursor, self.session)
+                .await
+                .map_err(TransactionLogError::Driver),
+            CaptureSource::Missing => Err(corrupt().into()),
         }
-        self.read
-            .as_mut()
-            .ok_or_else(corrupt)?
-            .next_in_session(self.cursor.as_mut().ok_or_else(corrupt)?, self.session)
-            .await
-            .map_err(TransactionLogError::Driver)
     }
 
     // formal: core — Read the original latest point on the same session, snapshot and preview budget. | MongoDB driver | Supply the same handles, snapshot and budget to the latest-row check. | agent_log_segments::capture_tail::rules::latest_anchor
@@ -200,13 +187,12 @@ impl<P: ReadPort> CaptureTailRows for MongoCaptureTail<'_, P> {
         .await
     }
 
-    // formal: no decision — Apply the original preview budget check, then complete the original scan observation.
+    // formal: core — Finish the source that was scanned. | Preview budget and read observation | Check the budget of a preview; otherwise complete the original observation, which exists only without a budget. | agent_log_segments::capture_points::rules::capture_source
     fn complete(&mut self) -> Result<(), TransactionLogError> {
-        if let Some(budget) = self.budget.as_deref() {
-            budget.check()?;
-        }
-        if let Some(read) = self.read.as_mut() {
-            read.complete();
+        match capture_source(self.budget.as_deref(), self.read.as_mut()) {
+            CaptureSource::Preview(budget) => budget.check()?,
+            CaptureSource::Cursor(read) => read.complete(),
+            CaptureSource::Missing => {}
         }
         Ok(())
     }
@@ -256,7 +242,7 @@ pub trait LatestReads {
     fn complete(&mut self);
 }
 
-// formal: core — Verify the exact latest row against its original active or sealed leaf. | Raw BSON, SHA-256 and async read port | rules::latest_anchor, rules::latest_identity, bounded_read_bytes, reads::scan::rules::leaf_offset, crate::rules::check_leaf_bytes
+// formal: core — Return only the row at the captured position of this Agent. | Raw BSON, SHA-256 and async read port | Select its leaves, bound its size and compare its leaf. Each of these steps names its own rule. | agent_log_segments::capture_tail::rules::latest_identity
 pub async fn latest_with_reader<R: LatestReads>(
     reader: &mut R,
     agent: &str,
@@ -264,32 +250,46 @@ pub async fn latest_with_reader<R: LatestReads>(
     head: &Head,
     active_leaves: &Binary,
 ) -> Result<AgentLogEntry, TransactionLogError> {
-    let seal;
-    let (position, leaves, first) = match rules::latest_anchor(head.last_seq, head.active_start_seq)
-    {
-        rules::LatestAnchor::Active { position, first } => (position, active_leaves, first),
-        rules::LatestAnchor::Sealed(position) => {
-            seal = reader.containing_seal(head, position).await?;
-            (position, &seal.leaf_digests, seal.start_seq)
-        }
-    };
+    let mut seal = None;
+    let (position, leaves, first) = latest_leaves(reader, head, active_leaves, &mut seal).await?;
     let raw = reader.point(agent, position).await?;
-    if bounded_read_bytes(0, raw.as_bytes().len(), 16 * 1024 * 1024).is_none() {
-        return Err(corrupt().into());
-    }
+    check_point_size(&raw)?;
     let entry = read_entry(&Document::try_from(&raw).map_err(|_| corrupt())?)?;
     if !rules::latest_identity(agent, entry.agent_id.as_str(), expected, entry.seq) {
         return Err(corrupt().into());
     }
-    let offset =
-        super::reads::scan::rules::leaf_offset(position, first).unwrap_or_else(|| position - first);
-    digest::check_leaf(
+    digest::check_leaf_at(
         leaves,
-        offset,
+        first,
+        position,
         &digest::leaf(agent, &head.incarnation, position, raw.as_bytes()),
     )?;
     reader.complete();
     Ok(entry)
+}
+
+// formal: core — Select the leaves that certify the latest position. | Async read port | Use the active leaves, or the leaves of the seal that contains it. | agent_log_segments::capture_tail::rules::latest_anchor
+async fn latest_leaves<'a, R: LatestReads>(
+    reader: &mut R,
+    head: &Head,
+    active_leaves: &'a Binary,
+    seal: &'a mut Option<Seal>,
+) -> Result<(i64, &'a Binary, i64), TransactionLogError> {
+    match rules::latest_anchor(head.last_seq, head.active_start_seq) {
+        rules::LatestAnchor::Active { position, first } => Ok((position, active_leaves, first)),
+        rules::LatestAnchor::Sealed(position) => {
+            let seal = seal.insert(reader.containing_seal(head, position).await?);
+            Ok((position, &seal.leaf_digests, seal.start_seq))
+        }
+    }
+}
+
+// formal: core — Bound the latest row before decoding it. | Raw BSON | Report a larger row as corrupt. | agent_log_reader_rules::bounded_read_bytes
+fn check_point_size(raw: &RawDocumentBuf) -> Result<(), SandboxStoreError> {
+    if bounded_read_bytes(0, raw.as_bytes().len(), 16 * 1024 * 1024).is_none() {
+        return Err(corrupt());
+    }
+    Ok(())
 }
 
 struct MongoLatest<'a, P: ReadPort> {
@@ -350,9 +350,10 @@ impl<P: ReadPort> LatestReads for MongoLatest<'_, P> {
         Ok(raw)
     }
 
-    // formal: no decision — Complete the original point observation where it was opened.
+    // formal: core — Complete the point observation where it was opened. | Read observation | It exists only for a point that was read without a budget. | agent_log_segments::capture_points::rules::capture_source
     fn complete(&mut self) {
-        if let Some(read) = self.read.as_mut() {
+        let budget = self.budget.as_deref();
+        if let CaptureSource::Cursor(read) = capture_source(budget, self.read.as_mut()) {
             read.complete();
         }
     }

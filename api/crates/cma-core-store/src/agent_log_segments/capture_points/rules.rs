@@ -24,3 +24,25 @@ pub fn captured_sequence(
 pub fn complete_points(requested: usize, observed: usize) -> bool {
     requested == observed
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CaptureSource<Budget, Cursor> {
+    Preview(Budget),
+    Cursor(Cursor),
+    Missing,
+}
+
+/// Read through the preview budget when there is one, otherwise from the opened cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures capture_source_rule(budget, cursor, result),
+))]
+pub fn capture_source<Budget, Cursor>(
+    budget: Option<Budget>,
+    cursor: Option<Cursor>,
+) -> CaptureSource<Budget, Cursor> {
+    match (budget, cursor) {
+        (Some(budget), _) => CaptureSource::Preview(budget),
+        (None, Some(cursor)) => CaptureSource::Cursor(cursor),
+        (None, None) => CaptureSource::Missing,
+    }
+}

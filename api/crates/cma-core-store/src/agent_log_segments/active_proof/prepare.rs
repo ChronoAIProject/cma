@@ -1,7 +1,7 @@
 //! Single-session preparation of an original active log certificate.
-use super::{decode_optional, rules::signed_agent_revision, ActiveProof};
+use super::{decode_optional, signed_revision, ActiveProof};
 use crate::{
-    agent_log_segments::{corrupt, read_observation::ReadPort, Head, TransactionLogError},
+    agent_log_segments::{read_observation::ReadPort, Head, TransactionLogError},
     agent_log_storage::ACTIVE_PROOFS,
     stale_turns::proof_budget::find_with_proof_budget,
 };
@@ -21,7 +21,7 @@ pub async fn read_database<P: ReadPort>(
     session: &mut ClientSession,
     snapshot: bool,
 ) -> Result<Option<Binary>, TransactionLogError> {
-    signed_agent_revision(agent_revision).ok_or_else(corrupt)?;
+    signed_revision(agent_revision)?;
     let rows = majority_collection::<Document>(database, ACTIVE_PROOFS);
     let query = find_with_proof_budget(&rows, doc! {"_id": &head.agent_id}, session, snapshot);
     let row = P::measure_segmented_point(query)
@@ -71,7 +71,7 @@ pub async fn current<P: ReadPort>(
     current::current_with_store(&mut store, agent_id).await
 }
 
-// formal: core — Certify the original source rows and exact terminal byte count. | MongoDB driver | Pass the exact Agent, Head and caller session through the bounded scan. | active_proof::prepare::rules::active_certificate_tail_row_rule, agent_log_reader_rules::captured_active_tail_complete
+// formal: core — Certify the original source rows and exact terminal byte count. | MongoDB driver | Pass the exact Agent, Head and caller session through the bounded scan. | agent_log_reader_rules::active_tail_complete
 pub async fn scan(
     database: &Database,
     agent: &Agent,
