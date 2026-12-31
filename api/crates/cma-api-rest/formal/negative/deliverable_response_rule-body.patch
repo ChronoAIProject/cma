@@ -1,0 +1,7 @@
+--- a/src/answer_deliverable_rules.rs
++++ b/src/answer_deliverable_rules.rs
+@@ -85,3 +85,3 @@
+     match observed {
+-        Ok(response) => Some(response),
++        Ok(_) => None,
+         Err(_) => None,

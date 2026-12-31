@@ -1,0 +1,7 @@
+--- a/src/answer_deliverable_rules.rs
++++ b/src/answer_deliverable_rules.rs
+@@ -75,3 +75,3 @@
+     [
+-        ("cache-control", "private, no-store"),
++        ("cache-control", "public"),
+         ("x-content-type-options", "nosniff"),

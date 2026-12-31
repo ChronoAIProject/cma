@@ -1,0 +1,6 @@
+--- a/src/answer_deliverable_rules_spec.rs
++++ b/src/answer_deliverable_rules_spec.rs
+@@ -49,3 +49,2 @@
+     &&& ((response.is_none()) <==> (observed is Err))
+-    &&& (observed is Ok ==> response == Some(observed->Ok_0))
+ }

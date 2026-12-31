@@ -5549,3 +5549,34 @@ fn native_media_preference_matches_whole_case_sensitive_members() {
         assert!(!exact_prefer_field_matches(wrong, native));
     }
 }
+
+#[test]
+fn deliverable_access_binds_exact_credentials_and_refusal() {
+    use cma_api_rest::answer_deliverable_rules::deliverable_access_fields;
+    let fields = deliverable_access_fields(
+        "owner",
+        Some(("scoped-context", Some("direct"))),
+        Ok::<_, u16>(Some("document")),
+    ).unwrap();
+    assert_eq!(fields.caller, "owner");
+    assert_eq!(fields.context, Some("scoped-context"));
+    assert_eq!(fields.credential, Some("direct"));
+    assert_eq!(fields.document_token, Some("document"));
+    let omitted = deliverable_access_fields("other", Some(("context", None::<&str>)), Ok::<_, u16>(None::<&str>)).unwrap();
+    assert_eq!(omitted.context, Some("context"));
+    assert_eq!(omitted.credential, None);
+    assert_eq!(deliverable_access_fields("owner", None::<(&str, Option<&str>)>, Err::<(), _>(41)).err(), Some(41));
+}
+
+#[test]
+fn deliverable_privacy_applies_to_completed_and_elapsed_responses() {
+    use cma_api_rest::answer_deliverable_rules::{deliverable_privacy_headers, deliverable_response};
+    assert_eq!(deliverable_privacy_headers(), [
+        ("cache-control", "private, no-store"),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "no-referrer"),
+    ]);
+    assert_eq!(deliverable_response(Ok::<_, ()>(404)), Some(404));
+    assert_eq!(deliverable_response(Ok::<_, ()>(200)), Some(200));
+    assert_eq!(deliverable_response(Err::<u16, _>(())), None);
+}

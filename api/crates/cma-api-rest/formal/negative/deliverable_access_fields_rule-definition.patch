@@ -1,0 +1,8 @@
+--- a/src/answer_deliverable_rules_spec.rs
++++ b/src/answer_deliverable_rules_spec.rs
+@@ -32,4 +32,3 @@
+         &&& (resource.is_none() ==> access.context.is_none() && access.credential.is_none())
+-        &&& (resource.is_some() ==> access.context == Some(resource.unwrap().0)
+-            && access.credential == resource.unwrap().1)
++        &&& (resource.is_some() ==> access.context == Some(resource.unwrap().0))
+     })

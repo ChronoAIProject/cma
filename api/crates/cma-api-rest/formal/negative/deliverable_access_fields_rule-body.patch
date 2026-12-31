@@ -1,0 +1,7 @@
+--- a/src/answer_deliverable_rules.rs
++++ b/src/answer_deliverable_rules.rs
+@@ -57,3 +57,3 @@
+     let (context, credential) = match resource {
+-        Some((context, credential)) => (Some(context), credential),
++        Some((context, _)) => (Some(context), None),
+         None => (None, None),

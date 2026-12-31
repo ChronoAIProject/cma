@@ -35,3 +35,54 @@ pub fn answer_event_sequence(answer: &[u8]) -> Option<u64> {
 pub fn delivery_task_id_allowed(task: &[u8]) -> bool {
     !task.is_empty() && task.len() <= 80
 }
+
+/// Carry the original caller, observed resource context and credential, and token result.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DeliverableAccessFields<C, R, K, T> {
+    pub caller: C,
+    pub context: Option<R>,
+    pub credential: Option<K>,
+    pub document_token: T,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deliverable_access_fields_rule(
+    caller, resource, token, result
+)))]
+pub fn deliverable_access_fields<C, R, K, T, E>(
+    caller: C,
+    resource: Option<(R, Option<K>)>,
+    token: Result<T, E>,
+) -> Result<DeliverableAccessFields<C, R, K, T>, E> {
+    let document_token = token?;
+    let (context, credential) = match resource {
+        Some((context, credential)) => (Some(context), credential),
+        None => (None, None),
+    };
+    Ok(DeliverableAccessFields {
+        caller,
+        context,
+        credential,
+        document_token,
+    })
+}
+
+/// The three cache and browser privacy fields applied to every deliverable response.
+pub type DeliverablePrivacyHeaders = [(&'static str, &'static str); 3];
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deliverable_privacy_headers_rule(result@)))]
+pub fn deliverable_privacy_headers() -> DeliverablePrivacyHeaders {
+    [
+        ("cache-control", "private, no-store"),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "no-referrer"),
+    ]
+}
+
+/// Keep a timely response. The unavailable response is generated only on timeout.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deliverable_response_rule(observed, result)))]
+pub fn deliverable_response<R, E>(observed: Result<R, E>) -> Option<R> {
+    match observed {
+        Ok(response) => Some(response),
+        Err(_) => None,
+    }
+}

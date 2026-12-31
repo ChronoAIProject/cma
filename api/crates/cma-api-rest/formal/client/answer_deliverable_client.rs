@@ -77,4 +77,35 @@ pub fn check_native_media_member() {
     assert(accepted); // checks exact_prefer_member_rule with answer_deliverable_client::check_native_media_member in native_media_preference_matches_whole_case_sensitive_members
 }
 
+pub fn check_deliverable_access_fields(
+    caller: u8, resource: Option<(u8, Option<&str>)>, token: Result<Option<&str>, u16>,
+) {
+    use cma_api_rest::answer_deliverable_rules::deliverable_access_fields;
+    let projected = deliverable_access_fields(caller, resource, token);
+    let direct = deliverable_access_fields(3u8, Some((5u8, Some("direct"))), Ok::<_, u16>(Some("document")));
+    let missing = deliverable_access_fields(3u8, None::<(u8, Option<&str>)>, Ok::<_, u16>(None::<&str>));
+    let rejected = deliverable_access_fields(3u8, Some((5u8, Some("direct"))), Err::<Option<&str>, _>(41u16));
+    assert((resource.is_some() && token is Ok ==> projected->Ok_0.credential == resource.unwrap().1) && direct->Ok_0.credential == Some("direct")); // checks deliverable_access_fields_rule with answer_deliverable_client::check_deliverable_access_fields in deliverable_access_binds_exact_credentials_and_refusal
+    assert(direct->Ok_0.caller == 3 && direct->Ok_0.context == Some(5) && direct->Ok_0.document_token == Some("document"));
+    assert(missing->Ok_0.credential.is_none() && missing->Ok_0.document_token.is_none());
+    assert(rejected == Err(41u16));
+}
+
+pub fn check_deliverable_privacy_headers() {
+    use cma_api_rest::answer_deliverable_rules::deliverable_privacy_headers;
+    let fields = deliverable_privacy_headers();
+    assert(fields@[0].0@ == "cache-control"@ && fields@[0].1@ == "private, no-store"@); // checks deliverable_privacy_headers_rule with answer_deliverable_client::check_deliverable_privacy_headers in deliverable_privacy_applies_to_completed_and_elapsed_responses
+    assert(fields@[1].0@ == "x-content-type-options"@ && fields@[1].1@ == "nosniff"@);
+    assert(fields@[2].0@ == "referrer-policy"@ && fields@[2].1@ == "no-referrer"@);
+}
+
+pub fn check_deliverable_response(observed: Result<u16, ()>) {
+    use cma_api_rest::answer_deliverable_rules::deliverable_response;
+    let result = deliverable_response(observed);
+    let completed = deliverable_response(Ok::<_, ()>(404u16));
+    let elapsed = deliverable_response(Err::<u16, _>(()));
+    assert((observed is Ok ==> result == Some(observed->Ok_0)) && completed == Some(404u16)); // checks deliverable_response_rule with answer_deliverable_client::check_deliverable_response in deliverable_privacy_applies_to_completed_and_elapsed_responses
+    assert(elapsed.is_none());
+}
+
 }

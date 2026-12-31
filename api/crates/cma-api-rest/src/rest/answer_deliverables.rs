@@ -53,22 +53,21 @@ pub fn answer_deliverables_router(service: Arc<AnswerDeliverableService>) -> Rou
         .with_state(service)
 }
 
+// formal: core — Use the exact timeout outcome and apply the proved privacy fields in order. | answer_deliverable_rules::deliverable_response
 async fn private_headers(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
-    let mut response = tokio::time::timeout(std::time::Duration::from_secs(30), next.run(request))
-        .await
-        .unwrap_or_else(|_| problem(DeliverableError::Unavailable));
-    response
-        .headers_mut()
-        .insert(header::CACHE_CONTROL, "private, no-store".parse().unwrap());
-    response
-        .headers_mut()
-        .insert(header::X_CONTENT_TYPE_OPTIONS, "nosniff".parse().unwrap());
-    response
-        .headers_mut()
-        .insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
+    use crate::answer_deliverable_rules::{deliverable_privacy_headers, deliverable_response};
+
+    let observed = tokio::time::timeout(std::time::Duration::from_secs(30), next.run(request)).await;
+    let mut response = deliverable_response(observed)
+        .unwrap_or_else(|| problem(DeliverableError::Unavailable));
+    for (name, value) in deliverable_privacy_headers() {
+        response
+            .headers_mut()
+            .insert(name, axum::http::HeaderValue::from_static(value));
+    }
     response
 }
 
@@ -81,19 +80,28 @@ fn prefers_native_media(headers: &HeaderMap) -> bool {
     })
 }
 
+// formal: core — Preserve the original caller and resource credential with the document token result. | answer_deliverable_rules::deliverable_access_fields
 fn access<'a>(
     caller: &'a layer2_core::Caller,
     resource: &'a Option<AuthenticatedResourceCaller>,
     headers: &'a HeaderMap,
 ) -> Result<DeliverableAccess<'a>, super::documents::DocumentProblem> {
-    Ok(DeliverableAccess {
+    let resource = resource.as_ref().map(|resource| {
+        (
+            &resource.context,
+            resource.credential.as_ref().map(DelegatedCredential::value),
+        )
+    });
+    let fields = crate::answer_deliverable_rules::deliverable_access_fields(
         caller,
-        context: resource.as_ref().map(|resource| &resource.context),
-        credential: resource
-            .as_ref()
-            .and_then(|resource| resource.credential.as_ref())
-            .map(DelegatedCredential::value),
-        document_token: super::documents::share_token(headers)?,
+        resource,
+        super::documents::share_token(headers),
+    )?;
+    Ok(DeliverableAccess {
+        caller: fields.caller,
+        context: fields.context,
+        credential: fields.credential,
+        document_token: fields.document_token,
     })
 }
 
