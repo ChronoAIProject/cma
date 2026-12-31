@@ -43,6 +43,7 @@ mod requests;
 mod source;
 mod spend_ledger;
 pub(super) use spend_ledger::RegistrationReader;
+#[path = "stop_authority_ports.rs"]
 mod stop_authority;
 #[path = "transition_ports.rs"]
 mod transitions;

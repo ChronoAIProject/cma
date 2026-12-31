@@ -1,0 +1,5 @@
+--- a/src/budget_stop_authority_rules.rs
++++ b/src/budget_stop_authority_rules.rs
+@@ -72,1 +72,1 @@
+-        Some((Some(policy), revision)) => Some((policy, revision)),
++        Some((Some(policy), revision)) => Some((policy, 0)),

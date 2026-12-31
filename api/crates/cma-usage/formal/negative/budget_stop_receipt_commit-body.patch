@@ -1,0 +1,5 @@
+--- a/src/budget_stop_authority_rules.rs
++++ b/src/budget_stop_authority_rules.rs
+@@ -60,1 +60,1 @@
+-        BudgetTransitionCommit::Retry => BudgetStopReceiptCommit::Retry,
++        BudgetTransitionCommit::Retry => BudgetStopReceiptCommit::Unavailable,

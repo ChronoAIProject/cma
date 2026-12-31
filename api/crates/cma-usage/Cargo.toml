@@ -4261,3 +4261,43 @@ items = [
     "budget_period_storage::read_batched",
     "budget_period_storage::read_plain",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Fence retained platform spend STOP authority and persist its durable cancellation receipt."
+items = [
+    "budget_stop_authority",
+    "budget_stop_authority_rules",
+    "budget_stop_authority_rules::budget_stop_settings_fence",
+    "budget_stop_authority_rules::budget_stop_enabled_policy",
+    "budget_stop_authority_rules::budget_stop_period_fence",
+    "budget_stop_authority_rules::budget_stop_receipt_reason",
+    "budget_stop_authority_rules::budget_stop_receipt_commit",
+    "budget_stop_authority_rules::BudgetStopSettingsFence",
+    "budget_stop_authority_rules::BudgetStopSettingsFence::NoStop",
+    "budget_stop_authority_rules::BudgetStopSettingsFence::Unavailable",
+    "budget_stop_authority_rules::BudgetStopSettingsFence::Write",
+    "budget_stop_authority_rules::BudgetStopSettingsFence::Write::settings",
+    "budget_stop_authority_rules::BudgetStopSettingsFence::Write::period",
+    "budget_stop_authority_rules::BudgetStopPeriodFence",
+    "budget_stop_authority_rules::BudgetStopPeriodFence::NoStop",
+    "budget_stop_authority_rules::BudgetStopPeriodFence::Unavailable",
+    "budget_stop_authority_rules::BudgetStopPeriodFence::Write",
+    "budget_stop_authority_rules::BudgetStopPeriodFence::Write::0",
+    "budget_stop_authority_rules::BudgetStopReceiptCommit",
+    "budget_stop_authority_rules::BudgetStopReceiptCommit::Recorded",
+    "budget_stop_authority_rules::BudgetStopReceiptCommit::Retry",
+    "budget_stop_authority_rules::BudgetStopReceiptCommit::Unavailable",
+    "budget_stop_authority::fence_platform_stop",
+    "budget_stop_authority::write_platform_stop_receipt",
+    "budget_stop_authority::record_platform_stop_receipt",
+    "budget_stop_authority::PlatformStopStore",
+    "budget_stop_authority::PlatformStopStore::settings",
+    "budget_stop_authority::PlatformStopStore::rows",
+    "budget_stop_authority::PlatformStopStore::schema_version",
+    "budget_stop_authority::PlatformStopTransaction",
+    "budget_stop_authority::PlatformStopTransaction::backoff",
+    "budget_stop_authority::PlatformStopTransaction::start",
+    "budget_stop_authority::PlatformStopTransaction::commit",
+    "budget_stop_authority::PlatformStopTransaction::abort",
+]
