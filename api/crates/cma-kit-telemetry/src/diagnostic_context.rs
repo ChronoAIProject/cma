@@ -2,7 +2,7 @@
 //! route templates and opaque hashes, never resource IDs or payload values.
 use std::{future::Future, sync::Arc};
 
-use crate::diagnostic_context_rules::scoped_context;
+use crate::diagnostic_context_rules::{background_labels, scoped_context};
 
 tokio::task_local! { static CONTEXT: DiagnosticContext; }
 
@@ -15,13 +15,14 @@ pub struct DiagnosticContext {
 }
 
 impl Default for DiagnosticContext {
-    // formal: no decision — Construct fresh labels with the diagnostic defaults.
+    // formal: core — Allocate two fresh strings from the checked default labels. | diagnostic_context_rules::background_labels
     fn default() -> Self {
+        let labels = background_labels("unattributed");
         Self {
-            route: "none".into(),
-            request_hash: "none".into(),
-            worker: "unattributed",
-            phase: "unspecified",
+            route: labels.route.into(),
+            request_hash: labels.request_hash.into(),
+            worker: labels.worker,
+            phase: labels.phase,
         }
     }
 }
@@ -32,11 +33,14 @@ impl DiagnosticContext {
         scoped_context(CONTEXT.try_with(Clone::clone)).unwrap_or_default()
     }
 
-    // formal: no decision — Supply the named worker and the default labels.
+    // formal: core — Allocate fresh strings and retain the checked worker and phase labels. | diagnostic_context_rules::background_labels
     pub fn background(worker: &'static str) -> Self {
+        let labels = background_labels(worker);
         Self {
-            worker,
-            ..Self::default()
+            route: labels.route.into(),
+            request_hash: labels.request_hash.into(),
+            worker: labels.worker,
+            phase: labels.phase,
         }
     }
 

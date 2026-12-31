@@ -126,7 +126,7 @@ pub fn check_completion_gauge(worker: &'static str, phase: &'static str, outcome
 }
 
 use cma_kit_telemetry::{
-    scoped_context,
+    background_labels, scoped_context,
     worker::{worker_drop_plan, worker_initialization, worker_queue_plan, worker_start_plan},
 };
 
@@ -163,5 +163,11 @@ pub fn check_worker_initialization(worker: &'static str) {
     assert(example@ == "observer"@ && series@[0].0@ == "cma_worker_alive"@ // checks worker_initialization_rule with check_worker_initialization in worker_initialization_records_supplied_workers_at_zero
         && series@[4].2->Some_0@ == "discovery"@ && series@[5].2->Some_0@ == "execution"@
         && series@[6].2->Some_0@ == "reconciliation"@);
+}
+
+pub fn check_background_labels(worker: &'static str) {
+    let actual = background_labels(worker);
+    let empty = background_labels("");
+    assert(actual.worker@ == worker@ && actual.route@ == "none"@ && actual.request_hash@ == "none"@ && actual.phase@ == "unspecified"@ && empty.worker@.len() == 0); // checks background_labels_rule with check_background_labels in context_construction_preserves_labels_and_sharing
 }
 }

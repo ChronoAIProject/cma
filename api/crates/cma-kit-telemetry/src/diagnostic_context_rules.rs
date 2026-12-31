@@ -8,3 +8,21 @@ include!("diagnostic_context_spec.rs");
 pub fn scoped_context<T, E>(observed: Result<T, E>) -> Option<T> {
     observed.ok()
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct BackgroundLabels {
+    pub route: &'static str,
+    pub request_hash: &'static str,
+    pub worker: &'static str,
+    pub phase: &'static str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures background_labels_rule(worker, result)))]
+pub fn background_labels(worker: &'static str) -> BackgroundLabels {
+    BackgroundLabels {
+        route: "none",
+        request_hash: "none",
+        worker,
+        phase: "unspecified",
+    }
+}
