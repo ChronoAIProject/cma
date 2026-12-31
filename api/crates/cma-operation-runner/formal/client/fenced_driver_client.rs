@@ -19,14 +19,16 @@ pub fn check_startup_readback_confirmation<T, E>(
     commit: StartupCommitResolution<E>, current: bool, receipt: T,
 ) {
     let ghost original = commit;
-    let result = startup_readback_confirmation(commit, current, receipt);
+    let ghost original_receipt = receipt;
+    let confirmation = startup_readback_confirmation(commit, current, receipt);
+    let ghost result = confirmation;
     let replayed = startup_readback_confirmation(StartupCommitResolution::<u8>::Committed, true, 73u64);
     let displaced = startup_readback_confirmation(StartupCommitResolution::<u8>::Committed, false, 73u64);
     let retry = startup_readback_confirmation(StartupCommitResolution::Retry(3u8), true, 73u64);
     let unknown = startup_readback_confirmation(StartupCommitResolution::Unknown(4u8), true, 73u64);
     let failed = startup_readback_confirmation(StartupCommitResolution::Failed(5u8), true, 73u64);
     let ghost orphaned = result matches Some(StartupReadbackConfirmed::Superseded);
-    let ghost same_receipt = result matches Some(StartupReadbackConfirmed::Replayed(saved)) && saved == receipt;
+    let ghost same_receipt = result matches Some(StartupReadbackConfirmed::Replayed(saved)) && saved == original_receipt;
     let ghost expected = (orphaned <==> original is Committed && !current)
         && (same_receipt <==> original is Committed && current)
         && (result is None <==> !(original is Committed))
