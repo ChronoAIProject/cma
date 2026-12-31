@@ -53,6 +53,7 @@ pub mod deployment_capacity;
 pub mod limits;
 pub mod measured_export_payload;
 pub mod receipt_authority;
+pub mod report_admission_rules;
 pub mod report_options_rules;
 mod report_owner_allocation_rules;
 pub use report_owner_allocation_rules::*;

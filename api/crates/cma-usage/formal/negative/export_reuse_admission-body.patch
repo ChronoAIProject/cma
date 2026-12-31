@@ -1,0 +1,7 @@
+--- a/src/report_admission_rules.rs
++++ b/src/report_admission_rules.rs
+@@ -22,3 +22,3 @@
+ pub fn reuse_admission(failed: bool, state: Option<&str>, expires_at: u64, at: u64) -> Result<()> {
+-    if failed {
++    if failed && expires_at > at {
+         return Err(MetricsError::Unavailable);

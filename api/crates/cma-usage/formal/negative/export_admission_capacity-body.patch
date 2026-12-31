@@ -1,0 +1,7 @@
+--- a/src/report_admission_rules.rs
++++ b/src/report_admission_rules.rs
+@@ -65,3 +65,3 @@
+     let (tenant_room, tenant_overflow) = admission_reservation(tenant, tenant_limit, requested);
+-    let result = if tenant_room && view_queue_room(queued, queue_limit) {
++    let result = if tenant_room {
+         Ok(())

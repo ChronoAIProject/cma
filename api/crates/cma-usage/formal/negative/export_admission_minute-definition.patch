@@ -1,0 +1,7 @@
+--- a/src/report_admission_rules_spec.rs
++++ b/src/report_admission_rules_spec.rs
+@@ -4,3 +4,3 @@
+     &&& minute as int * 60 <= at as int
+-    &&& (at as int) < (minute as int + 1) * 60
++    &&& (at as int) < (minute as int + 2) * 60
+ }

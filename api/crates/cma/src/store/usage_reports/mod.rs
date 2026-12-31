@@ -1,5 +1,4 @@
 //! Isolated, bounded reporting pool and disposable immutable report snapshots.
-mod admission;
 mod aggregate_projections;
 pub(super) use cma_usage::{allocation_operation, ALLOCATION_DB_DEADLINE};
 mod budget;
@@ -56,6 +55,57 @@ impl std::ops::Deref for ReportingStore {
 }
 
 impl ReportingStore {
+    // formal: no decision — Project the application limits into the Usage admission input.
+    fn admission_budget(&self) -> cma_usage::AdmissionBudget {
+        cma_usage::AdmissionBudget {
+            global_bytes: self.budgets.global_bytes,
+            tenant_bytes: self.budgets.tenant_bytes,
+            report_bytes: self.budgets.report_bytes,
+            queue: self.budgets.queue,
+        }
+    }
+
+    // formal: core — Forward the original request and circuit to Usage's MongoDB admission with its proved minute and reuse rules. | cma_usage::report_admission_rules::reuse_admission
+    pub(super) async fn admit(
+        &self,
+        scope: cma_usage::sandbox_metrics::Scope,
+        query: cma_usage::sandbox_metrics::ReportQuery,
+        at: u64,
+    ) -> Result<cma_usage::sandbox_metrics::Report> {
+        self.persistence
+            .submit_report_admission(
+                scope,
+                query,
+                at,
+                self.admission_budget(),
+                &self.notifications,
+                |at| self.check_circuit(at),
+            )
+            .await
+    }
+
+    // formal: core — Use the original MongoDB transaction and notification through Usage's proved admission rules. | cma_usage::report_admission_rules::admission_capacity
+    pub(super) async fn admit_new(
+        &self,
+        scope: cma_usage::sandbox_metrics::Scope,
+        query: cma_usage::sandbox_metrics::ReportQuery,
+        at: u64,
+        hash: String,
+        replacement: Option<&Document>,
+    ) -> Result<cma_usage::sandbox_metrics::Report> {
+        let request = cma_usage::AdmissionRequest {
+            scope: &scope,
+            query: &query,
+            at,
+            hash: &hash,
+            replacement,
+            budget: self.admission_budget(),
+        };
+        self.persistence
+            .commit_report_admission(&request, &self.notifications)
+            .await
+    }
+
     // formal: core — The application circuit precedes the MongoDB retirement sweep and its proved cleanup order. | cma_usage::report_sweep_order
     pub(crate) async fn prune_cache(&self, at: u64) -> Result<()> {
         self.check_circuit(at)?;

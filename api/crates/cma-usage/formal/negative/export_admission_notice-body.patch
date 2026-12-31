@@ -1,0 +1,7 @@
+--- a/src/report_admission_rules.rs
++++ b/src/report_admission_rules.rs
+@@ -158,3 +158,3 @@
+     };
+-    match queued.checked_add(1) {
++    match queued.checked_add(2) {
+         Some(count) => (count, bytes, byte_overflow),

@@ -15,6 +15,7 @@ mod completeness_contract;
 mod measured_payload;
 #[cfg(feature = "reporting")]
 mod measured_records;
+mod report_admission;
 mod report_options;
 #[cfg(feature = "reporting")]
 mod report_owner_allocation;

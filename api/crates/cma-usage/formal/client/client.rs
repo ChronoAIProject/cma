@@ -910,3 +910,4 @@ mod report_owner_allocation;
 mod report_retirement;
 mod report_view_admission;
 mod report_view_finish;
+mod report_admission;

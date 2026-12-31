@@ -1,8 +1,12 @@
 //! Persist report admission under the supplied transaction and budget.
-use super::{decode, encode};
+use super::{decode, encode, ReportNotifications};
+use crate::report_admission_rules::{
+    admission_capacity, admission_minute, admission_notice, pending_report, report_replacement,
+    reuse_admission,
+};
+use crate::report_view_finish_rules::view_finish_ack;
 use crate::sandbox_metrics::{
-    MetricsError, Report, ReportQuery, ReportStatus, Scope, FINALIZATION_DELAY_SECONDS,
-    REPORT_TTL_SECONDS,
+    query_hash, MetricsError, Report, ReportQuery, ReportStatus, Result, Scope,
 };
 use crate::{pool::DB_DEADLINE, transaction_scope as tx, ReportingStore};
 use mongodb::{
@@ -35,6 +39,69 @@ pub struct Admission {
 }
 
 impl ReportingStore {
+    // formal: core — The MongoDB reader uses the proved reuse rule after hashing the original scope, query and proved minute. | reuse_admission | admission_minute
+    pub async fn submit_report_admission(
+        &self,
+        scope: Scope,
+        query: ReportQuery,
+        at: u64,
+        budget: AdmissionBudget,
+        notifications: &ReportNotifications,
+        check_circuit: impl FnOnce(u64) -> Result<()>,
+    ) -> Result<Report> {
+        check_circuit(at)?;
+        let hash = query_hash(&scope, &query, admission_minute(at))?;
+        if let Some(report) = self.read_admitted_report(&hash, at).await? {
+            return Ok(report);
+        }
+        self.commit_report_admission(
+            &AdmissionRequest {
+                scope: &scope,
+                query: &query,
+                at,
+                hash: &hash,
+                replacement: None,
+                budget,
+            },
+            notifications,
+        )
+        .await
+    }
+
+    // formal: core — Wake the Tokio worker after MongoDB commits a new reservation, then log the proved tally. | admission_notice
+    pub async fn commit_report_admission(
+        &self,
+        request: &AdmissionRequest<'_>,
+        notifications: &ReportNotifications,
+    ) -> Result<Report> {
+        let Admission {
+            report,
+            reservation,
+        } = tx::run(
+            &self.client,
+            (self, request),
+            |&(store, request), session| Box::pin(store.admit_report(request, session)),
+            self.transaction_policy,
+        )
+        .await?;
+        if let Some((queued, global)) = reservation {
+            notifications.wake();
+            tracing::info!(target: "cma::store::usage_reports::admission",
+                report_id = %report.report_id,
+                queued_jobs = {
+                    let (queued_jobs, _, overflow) =
+                        admission_notice(queued, global, request.budget.report_bytes);
+                    debug_assert!(!overflow, "attempt to add with overflow");
+                    queued_jobs
+                },
+                reserved_bytes = admission_notice(queued, global, request.budget.report_bytes).1,
+                "sandbox report admitted"
+            );
+        }
+        Ok(report)
+    }
+
+    // formal: core — The MongoDB transaction applies the proved reuse, replacement, reservation and pending-report rules to its retained rows. | reuse_admission | report_replacement | view_finish_ack | admission_capacity | pending_report
     pub async fn admit_report(
         &self,
         request: &AdmissionRequest<'_>,
@@ -66,14 +133,12 @@ impl ReportingStore {
                 .map_err(tx::mongo)?
             {
                 let report: Report = decode(&existing)?;
-                if report.status == ReportStatus::Failed {
-                    return Err(MetricsError::Unavailable.into());
-                }
-                if report.expires_at <= at
-                    || matches!(existing.get_str("state"), Ok("retired" | "view_retired"))
-                {
-                    return Err(MetricsError::Expired.into());
-                }
+                reuse_admission(
+                    report.status == ReportStatus::Failed,
+                    existing.get_str("state").ok(),
+                    report.expires_at,
+                    at,
+                )?;
                 return Ok(Admission {
                     report,
                     reservation: None,
@@ -84,24 +149,32 @@ impl ReportingStore {
             // Release only this exact terminal/expired selection, atomically
             // with the replacement admission. Old descriptors and rows remain
             // addressable under their original report identity and TTL.
-            let id = previous.get_str("_id").map_err(tx::unavailable)?;
+            let identity = report_replacement(
+                previous.get_str("_id").map_err(tx::unavailable)?,
+                hash,
+                previous.get_i64("generation").map_err(tx::unavailable)?,
+                previous.get_str("state").map_err(tx::unavailable)?,
+                previous
+                    .get_i64("logical_expires_at")
+                    .map_err(tx::unavailable)?,
+            );
             let expected = doc! {
-                "_id": id,
-                "query_hash": hash,
-                "generation": previous.get_i64("generation").map_err(tx::unavailable)?,
-                "state": previous.get_str("state").map_err(tx::unavailable)?,
-                "logical_expires_at": previous.get_i64("logical_expires_at").map_err(tx::unavailable)?,
+                "_id": identity.id,
+                "query_hash": identity.hash,
+                "generation": identity.generation,
+                "state": identity.state,
+                "logical_expires_at": identity.expires,
             };
             let changed = self
                 .collection(JOBS)
                 .update_one(
                     expected,
-                    doc! {"$set": {"query_hash": format!("replaced-selection:{id}")}},
+                    doc! {"$set": {"query_hash": format!("replaced-selection:{}", identity.id)}},
                 )
                 .session(&mut *session)
                 .await
                 .map_err(tx::mongo)?;
-            if changed.matched_count != 1 {
+            if !view_finish_ack(changed.matched_count) {
                 return Err(tx::domain(MetricsError::Unavailable));
             }
         }
@@ -142,15 +215,22 @@ impl ReportingStore {
             .collection(JOBS)
             .count_documents(doc! {
                 "state": {"$in": ["pending", "view_pending"]},
-                "logical_expires_at": {"$gt": at as i64},
+                "logical_expires_at": {"$gt": crate::diagnostic_bindings_rules::diagnostic_revision(at)},
             })
             .session(&mut *session)
             .await
             .map_err(tx::mongo)?;
-        if global > request.budget.global_bytes - request.budget.report_bytes
-            || tenant > request.budget.tenant_bytes - request.budget.report_bytes
-            || queued >= request.budget.queue
-        {
+        let (capacity, subtraction_overflow) = admission_capacity(
+            global,
+            tenant,
+            request.budget.global_bytes,
+            request.budget.tenant_bytes,
+            request.budget.report_bytes,
+            queued,
+            request.budget.queue,
+        );
+        debug_assert!(!subtraction_overflow, "attempt to subtract with overflow");
+        if let Err(error) = capacity {
             tracing::warn!(
                 target: "cma::store::usage_reports::admission",
                 global_bytes = global,
@@ -161,14 +241,17 @@ impl ReportingStore {
                 queue_limit = request.budget.queue,
                 "sandbox report admission budget exhausted"
             );
-            return Err(tx::domain(MetricsError::Busy));
+            return Err(tx::domain(error));
         }
         let id = format!("umr_{}", uuid::Uuid::new_v4().simple());
-        let prefix = if scope.admin {
-            "/api/v1/admin/usage/metrics"
-        } else {
-            "/api/v1/usage/metrics"
-        };
+        let pending = pending_report(
+            hash,
+            &scope.principal,
+            scope.admin,
+            at,
+            request.budget.report_bytes,
+        );
+        debug_assert!(!pending.expiry_overflow, "attempt to add with overflow");
         let report = Report {
             schema_version: 1,
             report_id: id.clone(),
@@ -178,8 +261,8 @@ impl ReportingStore {
             effective_range: query.effective_range(at),
             query: query.clone(),
             as_of: at,
-            measurement_cutoff: at.saturating_sub(FINALIZATION_DELAY_SECONDS),
-            expires_at: at + REPORT_TTL_SECONDS,
+            measurement_cutoff: pending.cutoff,
+            expires_at: pending.expires,
             allocation_watermark: String::new(),
             mapping_revision: 0,
             available_from: None,
@@ -187,12 +270,12 @@ impl ReportingStore {
             warnings: Vec::new(),
             source_health: "pending".into(),
             summary: None,
-            poll_url: format!("{prefix}/reports/{id}"),
+            poll_url: format!("{}/reports/{id}", pending.prefix),
             retry_after_seconds: 2,
         };
-        let d = doc! {"_id":&id,"document_schema_version":1_i64,"query_hash":hash,"principal":&scope.principal,"admin":scope.admin,
-        "state":"pending","created_at":at as i64,"lease_until":0_i64,"lease_holder":"","generation":0_i64,
-        "logical_expires_at":report.expires_at as i64,"reserved":true,"reserved_bytes":request.budget.report_bytes,
+        let d = doc! {"_id":&id,"document_schema_version":1_i64,"query_hash":pending.hash,"principal":pending.principal,"admin":pending.admin,
+        "state":"pending","created_at":pending.created_storage,"lease_until":0_i64,"lease_holder":"","generation":0_i64,
+        "logical_expires_at":pending.expires_storage,"reserved":true,"reserved_bytes":pending.reserved_bytes,
         "expires_at":mongodb::bson::Bson::Null,"bytes":0_i64,"record":encode(&report).map_err(tx::domain)?};
         self.collection(JOBS)
             .insert_one(d)

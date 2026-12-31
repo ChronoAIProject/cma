@@ -48,6 +48,27 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decide usage report reuse and reservation capacity before creating a distinct report."
+items = [
+    "report_admission_rules", "report_admission_rules::admission_minute",
+    "report_admission_rules::reuse_admission", "report_admission_rules::admission_reservation",
+    "report_admission_rules::admission_capacity",
+    "report_admission_rules::report_replacement", "report_admission_rules::pending_report",
+    "report_admission_rules::admission_notice", "report_admission_rules::ReportReplacement",
+    "report_admission_rules::ReportReplacement::id", "report_admission_rules::ReportReplacement::hash",
+    "report_admission_rules::ReportReplacement::generation", "report_admission_rules::ReportReplacement::state",
+    "report_admission_rules::ReportReplacement::expires", "report_admission_rules::PendingReport",
+    "report_admission_rules::PendingReport::hash", "report_admission_rules::PendingReport::principal",
+    "report_admission_rules::PendingReport::admin", "report_admission_rules::PendingReport::prefix",
+    "report_admission_rules::PendingReport::cutoff", "report_admission_rules::PendingReport::expires",
+    "report_admission_rules::PendingReport::expiry_overflow",
+    "report_admission_rules::PendingReport::created_storage", "report_admission_rules::PendingReport::expires_storage",
+    "report_admission_rules::PendingReport::reserved_bytes",
+    "ReportingStore::submit_report_admission", "ReportingStore::commit_report_admission",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Publish retained reporting replacements under the original lease and frozen child counts."
 items = [
     "ReportingStore::finish_view",
