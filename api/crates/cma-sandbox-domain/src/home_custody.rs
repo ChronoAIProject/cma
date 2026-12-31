@@ -11,6 +11,20 @@ pub struct NativeClaimState {
     pub cleanup_started: bool,
 }
 
+/// Return the original request and receipt together while the Home is retained.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_home_attachment_rule(released, request, receipt, result)))]
+pub fn retained_home_attachment<'a, Request, Receipt>(
+    released: bool,
+    request: &'a Request,
+    receipt: Option<&'a Receipt>,
+) -> Option<(&'a Request, &'a Receipt)> {
+    if released {
+        return None;
+    }
+    let receipt = receipt?;
+    Some((request, receipt))
+}
+
 /// A released Home or a native pool in cleanup cannot advertise a current Claim.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_claim_visible_rule(released, pool, result)))]
 pub fn native_claim_visible(released: bool, pool: Option<NativeClaimState>) -> bool {

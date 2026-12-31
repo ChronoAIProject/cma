@@ -1,10 +1,19 @@
 use cma_sandbox_domain::home_custody::{
     cleanup_claim_matches, home_storage_reference_matches, native_claim_visible,
-    NativeClaimIdentity, NativeClaimState,
+    retained_home_attachment, NativeClaimIdentity, NativeClaimState,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_retained_home_attachment(request: &u64, receipt: &u32, released: bool) {
+    let original = retained_home_attachment(released, request, Some(receipt));
+    let admitted = retained_home_attachment(false, &17u64, Some(&19u32));
+    let refused = retained_home_attachment(true, &17u64, Some(&19u32));
+    let missing = retained_home_attachment::<_, u32>(false, &17u64, None);
+    assert(refused is None && admitted == Some((&17u64, &19u32)) && missing is None); // checks retained_home_attachment_rule with home_custody_client::check_retained_home_attachment in home_custody::attachment_requires_an_unreleased_home_and_a_retained_receipt
+    assert(original == if released { None } else { Some((request, receipt)) });
+}
 
 pub fn check_native_claim_visibility(released: bool, cleaned: bool, cleanup_started: bool) {
     let visible = native_claim_visible(released, Some(NativeClaimState { cleaned, cleanup_started }));

@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use cma_types::SandboxId;
 
-use crate::home_custody::{home_storage_reference_matches, native_claim_visible, NativeClaimState};
+use crate::home_custody::{
+    home_storage_reference_matches, native_claim_visible, retained_home_attachment, NativeClaimState,
+};
 use crate::home_native::SandboxNativePool;
 use crate::SandboxModelError;
 
@@ -108,13 +110,12 @@ impl<Request: HomeVolumeAuthority + CleanupRequest + Clone> SandboxHome<Request>
         Ok(())
     }
 
-    // formal: open — Prove absence after release and the exact retained allocation and receipt projection.
+    // formal: core — Clone only the retained request and receipt selected by the attachment rule. | home_custody::retained_home_attachment
     pub fn attachment(&self) -> Option<HomeVolumeAttachment<Request>> {
-        if self.released {
-            return None;
-        }
-        self.receipt.as_ref().map(|receipt| HomeVolumeAttachment {
-            request: self.request.clone(),
+        let (request, receipt) =
+            retained_home_attachment(self.released, &self.request, self.receipt.as_ref())?;
+        Some(HomeVolumeAttachment {
+            request: request.clone(),
             receipt: receipt.clone(),
         })
     }

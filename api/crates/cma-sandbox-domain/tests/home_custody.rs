@@ -1,7 +1,18 @@
 use cma_sandbox_domain::home_custody::{
     cleanup_claim_matches, home_storage_reference_matches, native_claim_visible,
-    NativeClaimIdentity, NativeClaimState,
+    retained_home_attachment, NativeClaimIdentity, NativeClaimState,
 };
+
+#[test]
+fn attachment_requires_an_unreleased_home_and_a_retained_receipt() {
+    let request = String::from("retained request");
+    let receipt = String::from("retained receipt");
+    let selected = retained_home_attachment(false, &request, Some(&receipt)).unwrap();
+    assert!(std::ptr::eq(selected.0, &request));
+    assert!(std::ptr::eq(selected.1, &receipt));
+    assert_eq!(retained_home_attachment(true, &request, Some(&receipt)), None);
+    assert_eq!(retained_home_attachment::<_, String>(false, &request, None), None);
+}
 
 #[test]
 fn native_claim_custody_uses_the_original_storage_identity() {

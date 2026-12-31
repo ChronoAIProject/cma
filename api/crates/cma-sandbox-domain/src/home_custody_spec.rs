@@ -1,5 +1,17 @@
 verus! {
 
+pub open spec fn retained_home_attachment_rule<Request, Receipt>(
+    released: bool,
+    request: &Request,
+    receipt: Option<&Receipt>,
+    result: Option<(&Request, &Receipt)>,
+) -> bool {
+    result == match receipt {
+        Some(saved) if !released => Some((request, saved)),
+        _ => None,
+    }
+}
+
 pub open spec fn native_claim_visible_rule(
     released: bool, pool: Option<NativeClaimState>, result: bool,
 ) -> bool {
