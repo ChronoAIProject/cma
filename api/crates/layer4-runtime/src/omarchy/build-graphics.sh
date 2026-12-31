@@ -5,7 +5,7 @@ build_dir=/tmp/cma-omarchy-graphics
 mkdir "$build_dir"
 trap 'rm -rf "$build_dir"' EXIT
 test "$(pacman -Q wlroots0.20)" = 'wlroots0.20 0.20.2-1'
-test "$(pacman -Q aquamarine)" = 'aquamarine 0.15.1-1'
+test "$(pacman -Q aquamarine)" = 'aquamarine 0.16.0-1'
 pacman -Qq | sort > "$build_dir/packages-before"
 pacman -S --disable-sandbox --noconfirm --needed gcc make meson ninja glslang vulkan-headers pkgconf patch cmake hyprwayland-scanner hyprland-protocols glaze
 curl -fsSL https://gitlab.freedesktop.org/wlroots/wlroots/-/archive/0.20.2/wlroots-0.20.2.tar.gz -o "$build_dir/source.tar.gz"
@@ -27,19 +27,12 @@ labwc --version
   sha256sum /tmp/wlroots-vkms.patch /usr/lib/libwlroots-0.20.so
   meson introspect --buildoptions "$build_dir/build"
 } > /usr/share/cma-omarchy/patched-graphics.txt
-# Upstream #415 defers rendering until xdg_surface.configure is acknowledged.
-# Without it, nested Hyprland commits a buffer before the host permits one.
-curl -fsSL https://github.com/hyprwm/aquamarine/archive/refs/tags/v0.15.1.tar.gz -o "$build_dir/aquamarine.tar.gz"
-echo "2f9de98c0bd1b7b1b09c576e390a2fef436449762fb334163c414f0c300296f2  $build_dir/aquamarine.tar.gz" | sha256sum -c -
-# The web commit-patch route throttles CI; the API returns the identical pinned bytes.
-curl -fsSL --connect-timeout 15 --max-time 120 --retry 3 --retry-max-time 180 \
-  -H 'Accept: application/vnd.github.patch' -H 'X-GitHub-Api-Version: 2022-11-28' \
-  https://api.github.com/repos/hyprwm/aquamarine/commits/7bb8bdf4e8fedaf4dfae58512bc4c728671727df \
-  -o "$build_dir/aquamarine.patch"
-echo "542a3075643971d69862e7481446b9ec8f368338d1dcbc13ce26438a0e7e23cf  $build_dir/aquamarine.patch" | sha256sum -c -
+# Aquamarine v0.16.0 includes upstream #415, which defers rendering until
+# xdg_surface.configure is acknowledged.
+curl -fsSL https://github.com/hyprwm/aquamarine/archive/refs/tags/v0.16.0.tar.gz -o "$build_dir/aquamarine.tar.gz"
+echo "42339c3096c9de6582c0d71bc86b7e63334a3faf6a2b917d385ad093caf66c3c  $build_dir/aquamarine.tar.gz" | sha256sum -c -
 mkdir "$build_dir/aquamarine"
 tar xzf "$build_dir/aquamarine.tar.gz" -C "$build_dir/aquamarine" --strip-components=1
-patch --batch --fuzz=0 -d "$build_dir/aquamarine" -p1 < "$build_dir/aquamarine.patch"
 patch --batch --fuzz=0 -d "$build_dir/aquamarine" -p1 < /tmp/aquamarine-fullscreen.patch
 patch --batch --fuzz=0 -d "$build_dir/aquamarine" -p1 < /tmp/aquamarine-shm.patch
 cp /tmp/shm-allocator.hpp "$build_dir/aquamarine/src/backend/cma-shm-allocator.hpp"
@@ -51,8 +44,8 @@ cp -a "$build_dir/aquamarine-installed/usr/lib/"libaquamarine.so* /usr/lib/
 cp -a "$build_dir/aquamarine-installed/usr/include/aquamarine/." /usr/include/aquamarine/
 ldconfig
 {
-  printf '\nAquamarine 0.15.1 with upstream configure fix 7bb8bdf4e8fedaf4dfae58512bc4c728671727df\n'
-  sha256sum "$build_dir/aquamarine.tar.gz" "$build_dir/aquamarine.patch" /tmp/aquamarine-fullscreen.patch /tmp/aquamarine-shm.patch /tmp/shm-allocator.hpp /usr/lib/libaquamarine.so
+  printf '\nAquamarine 0.16.0 with local nested Wayland patches\n'
+  sha256sum "$build_dir/aquamarine.tar.gz" /tmp/aquamarine-fullscreen.patch /tmp/aquamarine-shm.patch /tmp/shm-allocator.hpp /usr/lib/libaquamarine.so
 } >> /usr/share/cma-omarchy/patched-graphics.txt
 bash /tmp/build-hyprland.sh "$build_dir"
 # Keep the runtime's original packages; remove only newly added build tooling.

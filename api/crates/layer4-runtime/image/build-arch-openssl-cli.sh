@@ -5,7 +5,7 @@ export LC_ALL=C
 output=$1
 benchmark_patch=$2
 hardening_check=$3
-source_version=3.6.5
+source_version=4.1.1
 package_version="$source_version-1"
 if [ "$(pacman -Q openssl)" != "openssl $package_version" ]; then
     printf 'Arch OpenSSL package must match reviewed source %s\n' "$package_version" >&2
@@ -28,7 +28,7 @@ cd "$source_dir"
 archive="openssl-$source_version.tar.gz"
 curl -fsSL --connect-timeout 15 --max-time 120 --retry 2 \
     "https://github.com/openssl/openssl/releases/download/openssl-$source_version/$archive" -o "$archive"
-printf '%s  %s\n' a2157c2830efdec3788939b00c9b0638306d3f0bbb76dc4832ee503bb397df98 "$archive" | sha256sum -c -
+printf '%s  %s\n' cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62 "$archive" | sha256sum -c -
 tar -xzf "$archive"
 cd "openssl-$source_version"
 patch --batch --forward --fuzz=0 -p1 < "$benchmark_patch"
