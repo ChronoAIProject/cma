@@ -11,12 +11,14 @@ use layer2_core::trigger_domain::{
 
 use crate::rules::{
     discovered_workspace_target, frozen_resource_pin_matches, launch_resource_identity_matches,
-    should_discover_workspace as discover_workspace, worker_resource_origin,
-    DiscoveredWorkspaceTarget, LaunchProfilePin, LaunchResourceIdentity, WorkerResourceOrigin,
+    worker_discover_workspace, worker_resource_origin, worker_workspace_origin,
+    worker_workspace_profile_matches, DiscoveredWorkspaceTarget, LaunchProfilePin,
+    LaunchResourceIdentity, WorkerResourceOrigin,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
 use super::support::{domain_error, missing_resource, valid_origin_id};
+use super::workspace::{profile_view, workspace_origin_view};
 use super::{FrozenLaunchContext, LaunchWorker, LaunchWorkerError};
 
 impl LaunchWorker {
@@ -274,20 +276,27 @@ fn valid_sandbox(
         && worker_resource_origin(origin, reused, launch.id.as_str())
 }
 
+// formal: core — Use the original frozen nested profile references to decide rediscovery. | rules::worker_discover_workspace
 fn should_discover_workspace(launch: &Launch, context: &FrozenLaunchContext) -> bool {
-    discover_workspace(
+    let target = &context.revision.content.target.workspace_profile;
+    let nested = context
+        .profiles
+        .sandbox
+        .content
+        .workspace_profiles
+        .iter()
+        .map(|reference| (reference.id.as_str(), reference.revision))
+        .collect::<Vec<_>>();
+    worker_discover_workspace(
         launch.resolution.workspace.is_pending(),
         context.revision.content.reuse.workspace == WorkspaceReusePolicy::ReuseExisting,
         matches!(launch.resolution.sandbox, ResolvedResource::Created(_)),
-        context
-            .profiles
-            .sandbox
-            .content
-            .workspace_profiles
-            .contains(&context.revision.content.target.workspace_profile),
+        (target.id.as_str(), target.revision),
+        &nested,
     )
 }
 
+// formal: core — Require the original discovered target and full frozen Workspace profile before reuse. | rules::worker_workspace_profile_matches
 fn valid_discovered_workspace(
     workspace: &layer2_core::sandbox::Workspace,
     launch: &Launch,
@@ -309,44 +318,35 @@ fn valid_discovered_workspace(
             revision: workspace.profile.revision,
         },
         workspace.status == WorkspaceStatus::Removed,
-    ) && frozen_resource_pin_matches(
-        LaunchProfilePin {
-            id: profile.profile_id.as_str(),
-            revision: profile.revision,
-            digest: &profile.digest,
-        },
-        LaunchProfilePin {
-            id: workspace.profile.id.as_str(),
-            revision: workspace.profile.revision,
-            digest: &workspace.profile.digest,
-        },
-        workspace.profile.content == profile.content,
+    ) && worker_workspace_profile_matches(
+        &profile_view(
+            LaunchProfilePin {
+                id: profile.profile_id.as_str(),
+                revision: profile.revision,
+                digest: &profile.digest,
+            },
+            &profile.content,
+        ),
+        &profile_view(
+            LaunchProfilePin {
+                id: workspace.profile.id.as_str(),
+                revision: workspace.profile.revision,
+                digest: &workspace.profile.digest,
+            },
+            &workspace.profile.content,
+        ),
     ) && valid_workspace_origin(&workspace.origin, context)
 }
 
+// formal: core — Check the stored origin against the exact requested profile for a reused Workspace. | rules::worker_workspace_origin
 fn valid_workspace_origin(origin: &WorkspaceOrigin, context: &FrozenLaunchContext) -> bool {
-    let observed = match origin {
-        WorkspaceOrigin::Manual => WorkerResourceOrigin::Manual,
-        WorkspaceOrigin::Trigger { launch_id } => WorkerResourceOrigin::Trigger {
-            launch: launch_id,
-            valid: valid_origin_id(launch_id),
-        },
-        WorkspaceOrigin::Lifecycle { operation_id } => WorkerResourceOrigin::Lifecycle {
-            valid: valid_origin_id(operation_id),
-        },
-        WorkspaceOrigin::SandboxProfile { index } => WorkerResourceOrigin::Profile {
-            matches: context
-                .profiles
-                .sandbox
-                .content
-                .workspace_profiles
-                .get(usize::from(*index))
-                .is_some_and(|reference| {
-                    reference == &context.revision.content.target.workspace_profile
-                }),
-        },
-    };
-    worker_resource_origin(observed, true, "")
+    let target = &context.revision.content.target.workspace_profile;
+    worker_workspace_origin(
+        workspace_origin_view(origin, context),
+        true,
+        "",
+        (target.id.as_str(), target.revision),
+    )
 }
 
 fn service_grant_failure(sandbox: &Sandbox) -> Option<layer2_core::ServiceId> {

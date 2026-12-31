@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -869,3 +869,3 @@
+         && worker_workspace_agent_reference(target, #[trigger] nested@[i]);
+-    &&& discover ==> pending && (reuse || (created_sandbox && installed))
++    &&& discover ==> pending && (reuse || created_sandbox)
+     &&& pending && (reuse || (created_sandbox && installed)) ==> discover

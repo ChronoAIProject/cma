@@ -861,6 +861,16 @@ pub open spec fn worker_workspace_origin_result(
     }
 }
 
+pub open spec fn worker_discover_workspace_result(
+    pending: bool, reuse: bool, created_sandbox: bool, target: (&str, u32),
+    nested: &[(&str, u32)], discover: bool,
+) -> bool {
+    let installed = exists|i: int| 0 <= i < nested@.len()
+        && worker_workspace_agent_reference(target, #[trigger] nested@[i]);
+    &&& discover ==> pending && (reuse || (created_sandbox && installed))
+    &&& pending && (reuse || (created_sandbox && installed)) ==> discover
+}
+
 pub open spec fn workspace_locations_equal(
     expected: WorkspaceLocationView, actual: WorkspaceLocationView,
 ) -> bool {

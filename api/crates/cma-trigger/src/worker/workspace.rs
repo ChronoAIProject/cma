@@ -231,20 +231,7 @@ fn valid_workspace(
     reused: bool,
 ) -> bool {
     let profile = &context.profiles.workspace;
-    let origin = match &workspace.origin {
-        WorkspaceOrigin::Manual => WorkspaceOriginView::Manual,
-        WorkspaceOrigin::SandboxProfile { index } => WorkspaceOriginView::Profile(
-            context
-                .profiles
-                .sandbox
-                .content
-                .workspace_profiles
-                .get(usize::from(*index))
-                .map(|reference| (reference.id.as_str(), reference.revision)),
-        ),
-        WorkspaceOrigin::Trigger { launch_id } => WorkspaceOriginView::Trigger(launch_id),
-        WorkspaceOrigin::Lifecycle { operation_id } => WorkspaceOriginView::Lifecycle(operation_id),
-    };
+    let origin = workspace_origin_view(&workspace.origin, context);
     launch_resource_identity_matches(
         LaunchResourceIdentity {
             owner: launch.owner.as_str(),
@@ -284,7 +271,7 @@ fn valid_workspace(
 }
 
 // formal: no decision — Borrow each original location and content field for the profile comparison.
-fn profile_view<'a>(
+pub(super) fn profile_view<'a>(
     pin: LaunchProfilePin<'a>,
     profile: &'a WorkspaceProfileContent,
 ) -> WorkspaceProfileView<'a> {
@@ -325,6 +312,27 @@ fn profile_view<'a>(
             .iter()
             .map(|item| (item.id.as_str(), item.revision))
             .collect(),
+    }
+}
+
+// formal: no decision — Borrow the stored origin ID or the profile at the original stored index.
+pub(super) fn workspace_origin_view<'a>(
+    origin: &'a WorkspaceOrigin,
+    context: &'a FrozenLaunchContext,
+) -> WorkspaceOriginView<'a> {
+    match origin {
+        WorkspaceOrigin::Manual => WorkspaceOriginView::Manual,
+        WorkspaceOrigin::SandboxProfile { index } => WorkspaceOriginView::Profile(
+            context
+                .profiles
+                .sandbox
+                .content
+                .workspace_profiles
+                .get(usize::from(*index))
+                .map(|reference| (reference.id.as_str(), reference.revision)),
+        ),
+        WorkspaceOrigin::Trigger { launch_id } => WorkspaceOriginView::Trigger(launch_id),
+        WorkspaceOrigin::Lifecycle { operation_id } => WorkspaceOriginView::Lifecycle(operation_id),
     }
 }
 

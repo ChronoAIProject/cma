@@ -2565,6 +2565,33 @@ pub fn worker_workspace_origin(
     }
 }
 
+// Rule — A pending Workspace may be discovered by reuse policy or an exact frozen profile of the new Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(discover => ensures worker_discover_workspace_result(pending, reuse, created_sandbox, target, nested, discover)))]
+pub fn worker_discover_workspace(
+    pending: bool,
+    reuse: bool,
+    created_sandbox: bool,
+    target: (&str, u32),
+    nested: &[(&str, u32)],
+) -> bool {
+    if !pending || !created_sandbox || reuse {
+        return pending && reuse;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= nested.len(),
+            forall|j: int| 0 <= j < i ==> !worker_workspace_agent_reference(target, #[trigger] nested@[j]),
+        decreases nested.len() - i,
+    ))]
+    while i < nested.len() {
+        if worker_profile_reference_matches(target, nested[i]) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkspaceLocationView<'a> {

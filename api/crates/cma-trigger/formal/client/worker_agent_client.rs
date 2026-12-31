@@ -18,6 +18,7 @@ use cma_trigger::rules::{
     worker_resolve_workspace, worker_wait_workspace_action, worker_wait_workspace_target,
     worker_workspace_origin, ResolveWorkspaceAction, WaitWorkspaceAction, WaitWorkspaceTarget,
     WorkspaceLocationView, WorkspaceOriginView, WorkspaceProfileView, worker_workspace_profile_matches,
+    worker_discover_workspace,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -272,6 +273,18 @@ pub fn check_worker_workspace_profile(expected: &WorkspaceProfileView, observed:
         && expected.name@ == observed.name@
         && expected.setup_commands@.len() == observed.setup_commands@.len()
         && expected.agent_profiles@.len() == observed.agent_profiles@.len());
+}
+
+pub fn check_worker_discover_workspace(nested: &[(&str, u32)], target: (&str, u32)) {
+    let wrong = [("nested", 3u32)];
+    let wrong_revision = worker_discover_workspace(true, false, true, ("nested", 4), &wrong);
+    assert(!wrong_revision); // checks worker_discover_workspace_result with check_worker_discover_workspace in workspace_discovery_requires_the_matching_nested_revision
+    let original = [("nested", 4u32)];
+    let exact = worker_discover_workspace(true, false, true, ("nested", 4), &original);
+    assert(exact);
+    let reused = worker_discover_workspace(true, true, false, target, nested);
+    let resolved = worker_discover_workspace(false, true, true, target, nested);
+    assert(reused && !resolved);
 }
 
 pub fn check_worker_retained_agent_recovery(state: Option<WorkerEffectState>) {

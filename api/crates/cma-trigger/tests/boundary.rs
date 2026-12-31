@@ -2602,6 +2602,47 @@ fn workspace_profile_preserves_the_source_and_ordered_content() {
 }
 
 #[test]
+fn workspace_discovery_requires_the_matching_nested_revision() {
+    let target = ("nested", 4);
+    assert!(worker_discover_workspace(
+        true,
+        false,
+        true,
+        target,
+        &[("other", 4), target]
+    ));
+    assert!(!worker_discover_workspace(
+        true,
+        false,
+        true,
+        target,
+        &[("nested", 3)]
+    ));
+    assert!(!worker_discover_workspace(
+        true,
+        false,
+        true,
+        target,
+        &[("other", 4)]
+    ));
+    assert!(worker_discover_workspace(true, true, false, target, &[]));
+    assert!(!worker_discover_workspace(
+        false,
+        true,
+        true,
+        target,
+        &[target]
+    ));
+    assert!(!worker_discover_workspace(
+        true,
+        false,
+        false,
+        target,
+        &[target]
+    ));
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

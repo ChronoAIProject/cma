@@ -498,6 +498,7 @@ items = [
     "rules::WorkspaceOriginView::Lifecycle",
     "rules::WorkspaceOriginView::Lifecycle::0",
     "rules::worker_workspace_origin",
+    "rules::worker_discover_workspace",
     "rules::WorkspaceLocationView",
     "rules::WorkspaceLocationView::RepositorySnapshot",
     "rules::WorkspaceLocationView::RepositorySnapshot::url",
