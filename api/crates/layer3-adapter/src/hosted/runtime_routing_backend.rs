@@ -17,7 +17,7 @@ pub struct RuntimeBackends {
     pub home_routes: Option<Arc<crate::RoutedHomeVolumes>>,
 }
 impl RuntimeBackends {
-    // formal: core | cma_sandbox_adapter::runtime_routing_backend_ingress::admitted_runtime_route
+    // formal: blocked — Look up the configured backend selected by the recorded route. | Cross-crate Adapter and HostedBackend trait objects | Call hosted::runtime_routing_backend_ingress::admitted_runtime_route on the actual ownership and handle. | b6_ingress_router_missing_provider_refuses_without_allocation_or_failover
     fn admitted_backend<T>(
         &self,
         handle: &RuntimeHandle,

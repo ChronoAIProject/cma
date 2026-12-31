@@ -387,7 +387,7 @@ mod write;
 pub(super) mod tests;
 
 impl Bridge {
-    // formal: core | cma_sandbox_adapter::acp_ownership::captured_acp_owner_allows_write
+    // formal: blocked — Read the captured authority and map its checked write admission. | TransportAuthority observation and cross-crate Adapter | Call hosted::acp_ownership_policy::captured_acp_owner_allows_write on the original observation. | hosted::acp::tests::captured_owner_notification_reaches_the_bridge
     pub(super) async fn check_owner(&self) -> crate::Result<()> {
         if cma_sandbox_adapter::acp_ownership::captured_acp_owner_allows_write(
             self.authority
@@ -400,7 +400,7 @@ impl Bridge {
         }
     }
 
-    // formal: inline — Await the same captured authority's revocation.
+    // formal: blocked — Await the original captured authority's revocation notification. | TransportAuthority future and cross-crate Adapter | Forward the original optional notification to captured_owner_revoked. | hosted::acp::tests::captured_owner_notification_reaches_the_bridge
     pub(super) async fn owner_revoked(&self) {
         cma_sandbox_adapter::acp_ownership::captured_owner_revoked(
             self.authority.as_ref().map(|authority| authority.revoked()),

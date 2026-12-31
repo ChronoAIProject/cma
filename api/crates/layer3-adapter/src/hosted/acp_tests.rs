@@ -413,3 +413,24 @@ mod provider_refresh_tests;
 
 #[path = "acp_bounded_dispatch_tests.rs"]
 mod bounded_dispatch_tests;
+
+#[tokio::test]
+async fn captured_owner_notification_reaches_the_bridge() {
+    use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
+
+    let authority = TestAuthority::new(7);
+    let (updates, _receiver) = tokio::sync::mpsc::channel(2);
+    let (opened, _server) = scope(authority.clone(), open_idle_fixture("agent-1", updates)).await;
+    assert_eq!(opened.bridge.check_owner().await, Ok(()));
+    {
+        let mut revoked = std::pin::pin!(opened.bridge.owner_revoked());
+        assert!(futures_util::poll!(&mut revoked).is_pending());
+        authority.revoke();
+        revoked.await;
+    }
+    assert_eq!(
+        opened.bridge.check_owner().await,
+        Err(crate::AdapterError::Rejected("conversation owner expired".into()))
+    );
+    stop(opened).await;
+}
