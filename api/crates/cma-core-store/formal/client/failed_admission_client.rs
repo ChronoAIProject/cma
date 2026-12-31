@@ -44,4 +44,20 @@ verus! {
             && plan.ids@[2]@ == "scmd_b"@ && plan.batch_size == 65_536;
         assert(expected && concrete && missing is None); // checks executing_receipt_lookup_rule with failed_admission_client::linked_executing_receipt_lookup in failed_admission::executing_receipt_lookup_preserves_order_and_page_allowance
     }
+
+    pub fn linked_failed_admission_snapshot(requested: &u32, current: u32) {
+        let actual = matches_failed_admission_snapshot(Some(current), requested,
+            |row: u32| -> (decoded: Result<u32, u32>) ensures decoded == Ok(row), { Ok(row) },
+            |stored: &u32, target: &u32| -> (result: bool)
+                ensures result == (*stored == *target), { *stored == *target });
+        let missing = matches_failed_admission_snapshot(None, requested,
+            |row: u32| -> (decoded: Result<u32, u32>) requires false, ensures decoded == Ok(row), { Ok(row) },
+            |stored: &u32, target: &u32| -> (result: bool)
+                requires false, ensures result == (*stored == *target), { *stored == *target });
+        let failed = matches_failed_admission_snapshot(Some(17u32), requested,
+            |row: u32| -> (decoded: Result<u32, u32>) ensures decoded == Err(row), { Err(row) },
+            |stored: &u32, target: &u32| -> (result: bool)
+                requires false, ensures result == (*stored == *target), { *stored == *target });
+        assert(actual == Ok(current == *requested) && missing == Ok(false) && failed == Err(17)); // checks failed_admission_snapshot_rule with failed_admission_client::linked_failed_admission_snapshot in failed_admission::snapshot_admission_preserves_the_current_row_and_decoder_error
+    }
 }

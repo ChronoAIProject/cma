@@ -37,4 +37,19 @@ verus! {
             &&& lookup.batch_size as int == max_page as int + 1
         }
     }
+
+    #[verifier::prophetic]
+    pub open spec fn failed_admission_snapshot_rule<
+        T, S, E, D: FnOnce(T) -> Result<S, E>, C: FnOnce(&S, &S) -> bool,
+    >(row: Option<T>, requested: &S, decode: D, same: C, result: Result<bool, E>) -> bool {
+        match row {
+            None => result == Ok(false),
+            Some(row) => exists |read: Result<S, E>| #[trigger] decode.ensures((row,), read)
+                && match read {
+                    Err(failure) => result == Err(failure),
+                    Ok(current) => result matches Ok(matches_requested)
+                        && same.ensures((&current, requested), matches_requested),
+                },
+        }
+    }
 }

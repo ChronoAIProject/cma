@@ -12,7 +12,10 @@ use mongodb::options::ReadConcern;
 use crate::{sandbox_control_storage::records, CoreStore};
 
 pub mod rules;
-use rules::{applied_admission_receipt, executing_receipt_lookup, failed_admission_history};
+use rules::{
+    applied_admission_receipt, executing_receipt_lookup, failed_admission_history,
+    matches_failed_admission_snapshot,
+};
 
 type SandboxDecoder = fn(&Document) -> Result<Sandbox, SandboxStoreError>;
 type EventDecoder = fn(&Document) -> Result<SandboxEvent, SandboxStoreError>;
@@ -81,7 +84,12 @@ impl CoreStore {
             .max_time(Duration::from_secs(2))
             .await
             .map_err(unavailable)?;
-        if current.as_ref().map(read_sandbox).transpose()?.as_ref() != Some(sandbox) {
+        if !matches_failed_admission_snapshot(
+            current.as_ref(),
+            sandbox,
+            read_sandbox,
+            |stored, requested| stored == requested,
+        )? {
             return Ok(None);
         }
         let history = failed_admission_history(sandbox.id.as_str());

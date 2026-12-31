@@ -48,3 +48,38 @@ fn executing_receipt_lookup_preserves_order_and_page_allowance() {
     let widest = executing_receipt_lookup(vec!["scmd_test"], u16::MAX).unwrap();
     assert_eq!(widest.batch_size, 65_536);
 }
+
+#[test]
+fn snapshot_admission_preserves_the_current_row_and_decoder_error() {
+    use cma_core_store::sandbox_storage::failed_admission::rules::matches_failed_admission_snapshot;
+
+    for (current, expected) in [(19u32, true), (17, false)] {
+        assert_eq!(
+            matches_failed_admission_snapshot(
+                Some(current),
+                &19,
+                Ok::<_, &str>,
+                |stored, requested| stored == requested,
+            ),
+            Ok(expected)
+        );
+    }
+    assert_eq!(
+        matches_failed_admission_snapshot::<u32, _, &str>(
+            None,
+            &19,
+            |_| panic!("missing snapshot was decoded"),
+            |_, _| panic!("missing snapshot was compared"),
+        ),
+        Ok(false)
+    );
+    assert_eq!(
+        matches_failed_admission_snapshot(
+            Some(17u32),
+            &19,
+            |_| Err("decode failed"),
+            |_, _| panic!("invalid snapshot was compared"),
+        ),
+        Err("decode failed")
+    );
+}

@@ -90,3 +90,24 @@ pub fn executing_receipt_lookup(
         batch_size: max_page as u32 + 1,
     })
 }
+
+/// Only the exact current snapshot permits historical reads. Keep its decoder error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires
+        row matches Some(value) ==> decode.requires((value,)),
+        forall |value: T, decoded: S| row == Some(value) && #[trigger] decode.ensures((value,), Ok(decoded))
+            ==> same.requires((&decoded, requested)),
+    ensures failed_admission_snapshot_rule(row, requested, decode, same, result)
+))]
+pub fn matches_failed_admission_snapshot<T, S, E>(
+    row: Option<T>,
+    requested: &S,
+    decode: impl FnOnce(T) -> Result<S, E>,
+    same: impl FnOnce(&S, &S) -> bool,
+) -> Result<bool, E> {
+    let Some(row) = row else {
+        return Ok(false);
+    };
+    let decoded = decode(row)?;
+    Ok(same(&decoded, requested))
+}
