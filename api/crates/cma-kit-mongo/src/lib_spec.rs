@@ -1,4 +1,5 @@
 pub use bson_values::rules::{finish_record_serialization, record_serialization_result};
+pub use records::rules::{record_version, record_version_rule, StoredRecordVersion};
 pub use durability::rules::{
     majority_collection_options, majority_collection_options_rule, MajorityCollectionOptions,
 };
