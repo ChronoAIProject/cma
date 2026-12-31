@@ -8,6 +8,7 @@ pub mod pods;
 pub mod pool;
 pub mod observation_policy;
 pub mod provision_timing;
+pub mod readiness_observation;
 pub mod resume_timing;
 pub mod target_startup;
 pub mod target_startup_policy;

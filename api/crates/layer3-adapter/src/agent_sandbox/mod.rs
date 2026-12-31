@@ -38,10 +38,36 @@ pub use capacity::{
     RuntimeWorkloadClass,
 };
 pub use claim_guard::NativeClaimGuardReason;
-mod readiness_observation;
 mod retirement;
 pub use claim_guard::with_initial_native_home_readiness_recheck;
-pub use readiness_observation::NativeReadinessObservation;
+
+/// Compatibility wrapper that retains the Layer 3 error type.
+#[derive(Default)]
+pub struct NativeReadinessObservation(
+    cma_sandbox_adapter::readiness_observation::NativeReadinessObservation,
+);
+
+impl NativeReadinessObservation {
+    // formal: core — Forward the original read to the native readiness observation. | cma_sandbox_adapter::agent_sandbox::readiness_observation::pending_after_read
+    pub async fn observe<T>(
+        &self,
+        operation: impl Future<Output = Result<Option<T>>>,
+    ) -> Result<Option<T>> {
+        self.0.observe(operation).await
+    }
+
+    // formal: core — Map the actual readiness observation to the original Layer 3 refusal. | cma_sandbox_adapter::agent_sandbox::readiness_observation::readiness_timeout
+    pub fn timeout(&self) -> AdapterError {
+        AdapterError::NativeClaimNotReady(
+            self.0.timeout(NativeClaimGuardReason::Pending, NativeClaimGuardReason::TimedOut),
+        )
+    }
+
+    // formal: no decision — Forward the watcher observation without changing it.
+    fn set_pending(&self, pending: bool) {
+        self.0.set_pending(pending);
+    }
+}
 mod native_runtime_proof;
 mod receiver_incarnation;
 pub(crate) use native_runtime_proof::NativeRuntimeProof;
@@ -72,7 +98,7 @@ use k8s_openapi::api::core::v1::{PersistentVolumeClaim, Pod};
 use kube::api::{DynamicObject, ListParams};
 use kube::core::{ApiResource, GroupVersionKind};
 use kube::{Api, Client, ResourceExt};
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, future::Future};
 
 pub use connection::{
     resolve_kubernetes_connection, NativeKubernetesConnection, RemoteKubernetesAuth,
