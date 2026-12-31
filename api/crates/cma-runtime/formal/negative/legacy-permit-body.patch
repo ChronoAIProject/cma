@@ -1,0 +1,5 @@
+--- a/src/desktop_process/legacy_plan.rs
++++ b/src/desktop_process/legacy_plan.rs
+@@ -40,1 +40,1 @@
+-        Some(permit) => Some((permit, kills_on_drop)),
++        Some(permit) => Some((permit, !kills_on_drop)),

@@ -1,0 +1,5 @@
+--- a/src/desktop_process/legacy_plan_spec.rs
++++ b/src/desktop_process/legacy_plan_spec.rs
+@@ -31,1 +31,1 @@
+-    &&& action matches LegacyProbe::Wait(millis) ==> millis == 100
++    &&& true

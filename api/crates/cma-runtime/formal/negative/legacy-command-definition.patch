@@ -1,0 +1,5 @@
+--- a/src/desktop_process/legacy_plan_spec.rs
++++ b/src/desktop_process/legacy_plan_spec.rs
+@@ -7,1 +7,1 @@
+-    &&& launch.kill_on_drop
++    &&& true

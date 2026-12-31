@@ -1,0 +1,5 @@
+--- a/src/desktop_process/legacy_plan.rs
++++ b/src/desktop_process/legacy_plan.rs
+@@ -34,1 +34,1 @@
+-    ("CMA_DESKTOP_TOKEN", token)
++    ("CMA_DESKTOP_TOKEN_FILE", token)

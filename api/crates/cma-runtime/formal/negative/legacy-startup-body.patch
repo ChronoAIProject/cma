@@ -1,0 +1,5 @@
+--- a/src/desktop_process/legacy_plan.rs
++++ b/src/desktop_process/legacy_plan.rs
+@@ -116,1 +116,1 @@
+-        LegacyStartup::Exited => LegacyStartupAction::ReportExit,
++        LegacyStartup::Exited => LegacyStartupAction::EndQuietly,

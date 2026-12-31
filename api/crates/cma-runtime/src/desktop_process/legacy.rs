@@ -1,3 +1,9 @@
+use cma_runtime::desktop_legacy_plan::{
+    desktop_join_error, desktop_shutdown_effects, legacy_end_report, legacy_exit_poll,
+    legacy_initial, legacy_probe_step, legacy_ready_token, legacy_release_effects,
+    legacy_startup_action, DesktopShutdownEffect, LegacyEnd, LegacyProbe, LegacyReleaseEffect,
+    LegacyStartup, LegacyStartupAction, LEGACY_PROBE_MILLIS,
+};
 use cma_runtime::desktop_lifecycle::{
     desktop_publish_generation, desktop_start_outcome, DesktopStartOutcome,
 };
@@ -16,17 +22,9 @@ use tokio::time::Instant;
 
 use super::{DesktopGeneration, DesktopLaunch, DesktopProcess, DesktopState, DesktopUnavailable};
 
-pub(crate) const DESKTOP_PROBE_INTERVAL: Duration = Duration::from_millis(100);
-const DESKTOP_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(50);
+pub(crate) const DESKTOP_PROBE_INTERVAL: Duration = Duration::from_millis(LEGACY_PROBE_MILLIS);
 
 type LegacyState = State<DesktopGeneration>;
-
-enum StartupOutcome {
-    Ready,
-    Exited,
-    Timeout,
-    Shutdown,
-}
 
 pub(crate) struct LegacyDesktop {
     config: Option<crate::config::RuntimeConfig>,
@@ -48,17 +46,19 @@ impl LegacyDesktop {
         Self::pending(None, Some(process))
     }
 
+    // formal: core — Preserve the initial configured arguments and shutdown state. | desktop_legacy_plan::legacy_initial
     fn pending(
         config: Option<crate::config::RuntimeConfig>,
         process: Option<DesktopProcess>,
     ) -> Self {
+        let initial = legacy_initial(config, process);
         Self {
-            config,
+            config: initial.config,
             fixture_token: None,
             state: watch::Sender::new(LegacyState::Starting),
-            shutdown: watch::Sender::new(false),
+            shutdown: watch::Sender::new(initial.shutdown),
             launch: DesktopLaunch::default(),
-            process: Arc::new(SyncMutex::new(process)),
+            process: Arc::new(SyncMutex::new(initial.process)),
             startup: Mutex::new(None),
         }
     }
@@ -133,6 +133,7 @@ impl LegacyDesktop {
         self.start_with(budget, connect, launch).await;
     }
 
+    // formal: core — Observe legacy admission, readiness and failure before applying the selected launch effects. | desktop_legacy_plan::legacy_startup_action
     pub(super) async fn start_with<Fut, Start>(
         &self,
         budget: Duration,
@@ -196,40 +197,50 @@ impl LegacyDesktop {
             let probe_process = Arc::clone(&process);
             let probe = async move {
                 loop {
-                    if child_exited(&probe_process, watch_child) {
-                        return StartupOutcome::Exited;
+                    let exited = child_exited(&probe_process, watch_child);
+                    if matches!(legacy_probe_step(exited, None, None), LegacyProbe::Exited) {
+                        return LegacyStartup::Exited;
                     }
-                    if connect().await {
-                        return if child_exited(&probe_process, watch_child) {
-                            StartupOutcome::Exited
-                        } else {
-                            StartupOutcome::Ready
-                        };
+                    match legacy_probe_step(false, Some(connect().await), None) {
+                        LegacyProbe::Confirm => {
+                            let exited = child_exited(&probe_process, watch_child);
+                            return match legacy_probe_step(false, Some(true), Some(exited)) {
+                                LegacyProbe::Ready => LegacyStartup::Ready,
+                                LegacyProbe::Exited => LegacyStartup::Exited,
+                                _ => unreachable!("a completed probe settles readiness"),
+                            };
+                        }
+                        LegacyProbe::Wait(delay) => {
+                            tokio::time::sleep(Duration::from_millis(delay)).await
+                        }
+                        _ => unreachable!("a connection observation selects confirmation or delay"),
                     }
-                    tokio::time::sleep(DESKTOP_PROBE_INTERVAL).await;
                 }
             };
             let outcome = tokio::select! {
                 biased;
-                () = stopped(shutdown.clone()) => StartupOutcome::Shutdown,
-                () = wait_for_exit(&process, watch_child) => StartupOutcome::Exited,
-                () = tokio::time::sleep(budget) => StartupOutcome::Timeout,
+                () = stopped(shutdown.clone()) => LegacyStartup::Shutdown,
+                () = wait_for_exit(&process, watch_child) => LegacyStartup::Exited,
+                () = tokio::time::sleep(budget) => LegacyStartup::Timeout,
                 outcome = probe => outcome,
             };
-            match outcome {
-                StartupOutcome::Ready => {
-                    let token = process
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .as_ref()
-                        .map(|child| child.websocket_token().to_owned())
-                        .or(fixture_token)
-                        .expect("a ready desktop owns a token");
+            match legacy_startup_action(outcome) {
+                LegacyStartupAction::Publish => {
+                    let token = {
+                        let retained = process
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        let current = retained
+                            .as_ref()
+                            .map(|child| child.websocket_token().to_owned());
+                        legacy_ready_token(current, fixture_token)
+                            .expect("a ready desktop owns a token")
+                    };
                     let (generation, owner) = DesktopGeneration::legacy(token).with_invalidation();
                     {
                         let stopped_flag = shutdown.borrow();
                         if !desktop_publish_generation(*stopped_flag) {
-                            drop_process(&process);
+                            apply_release(&state, &process, false);
                             return;
                         }
                         state.send_replace(LegacyState::Ready(generation));
@@ -238,31 +249,31 @@ impl LegacyDesktop {
                         elapsed_ms = started.elapsed().as_millis(),
                         "initial desktop ready"
                     );
-                    tokio::select! {
+                    let end = tokio::select! {
                         biased;
-                        () = stopped(shutdown) => {}
-                        () = wait_for_exit(&process, watch_child) => {
-                            tracing::warn!("desktop launcher exited after readiness");
-                        }
+                        () = stopped(shutdown) => LegacyEnd::Shutdown,
+                        () = wait_for_exit(&process, watch_child) => LegacyEnd::Exited,
+                    };
+                    if legacy_end_report(end) {
+                        tracing::warn!("desktop launcher exited after readiness");
                     }
                     drop(owner);
                 }
-                StartupOutcome::Exited => {
+                LegacyStartupAction::ReportExit => {
                     tracing::error!(
                         elapsed_ms = started.elapsed().as_millis(),
                         "initial desktop exited before readiness"
                     );
                 }
-                StartupOutcome::Timeout => {
+                LegacyStartupAction::ReportTimeout => {
                     tracing::error!(
                         elapsed_ms = started.elapsed().as_millis(),
                         "initial desktop did not become ready"
                     );
                 }
-                StartupOutcome::Shutdown => {}
+                LegacyStartupAction::EndQuietly => {}
             }
-            state.send_replace(LegacyState::Failed);
-            drop_process(&process);
+            apply_release(&state, &process, true);
         }));
     }
 
@@ -279,11 +290,12 @@ impl LegacyDesktop {
         }
     }
 
+    // formal: core — Signal shutdown, wait for the retained task and report its exact join failure. | desktop_legacy_plan::desktop_join_error
     pub(super) async fn shutdown(&self) {
         self.signal_shutdown();
         let mut startup = self.startup.lock().await;
         if let Some(task) = startup.as_mut() {
-            if let Err(error) = task.await {
+            if let Some(error) = desktop_join_error(task.await) {
                 tracing::error!(%error, "desktop startup task failed");
             }
         }
@@ -291,13 +303,21 @@ impl LegacyDesktop {
         drop_process(&self.process);
     }
 
+    // formal: core — Close the launch gate before publishing the selected shutdown value. | desktop_legacy_plan::desktop_shutdown_effects
     fn signal_shutdown(&self) {
-        self.launch.close();
-        self.shutdown.send_replace(true);
+        for effect in desktop_shutdown_effects() {
+            match effect {
+                DesktopShutdownEffect::CloseLaunch => self.launch.close(),
+                DesktopShutdownEffect::SetShutdown(value) => {
+                    self.shutdown.send_replace(value);
+                }
+            }
+        }
     }
 }
 
 impl Drop for LegacyDesktop {
+    // formal: core — Signal the retained background owner through the shutdown effects. | desktop_legacy_plan::desktop_shutdown_effects
     fn drop(&mut self) {
         // The background task retains its process through shutdown even if
         // its owner is dropped while the blocking launch is in flight.
@@ -305,12 +325,14 @@ impl Drop for LegacyDesktop {
     }
 }
 
+// formal: core — Observe the child only for the selected polling schedule. | desktop_legacy_plan::legacy_exit_poll
 async fn wait_for_exit(process: &SyncMutex<Option<DesktopProcess>>, watch_child: bool) {
-    if !watch_child {
+    if let Some(poll) = legacy_exit_poll(watch_child) {
+        while !child_exited(process, true) {
+            tokio::time::sleep(Duration::from_millis(poll)).await;
+        }
+    } else {
         std::future::pending::<()>().await;
-    }
-    while !child_exited(process, true) {
-        tokio::time::sleep(DESKTOP_EXIT_POLL_INTERVAL).await;
     }
 }
 
@@ -327,6 +349,24 @@ fn child_exited(process: &SyncMutex<Option<DesktopProcess>>, watch_child: bool) 
     desktop_child_exited(observed)
 }
 
+// formal: core — Apply the selected failure and child-release effects in order. | desktop_legacy_plan::legacy_release_effects
+fn apply_release(
+    state: &watch::Sender<LegacyState>,
+    process: &SyncMutex<Option<DesktopProcess>>,
+    record_failure: bool,
+) {
+    for effect in legacy_release_effects(record_failure) {
+        match effect {
+            LegacyReleaseEffect::Fail => {
+                state.send_replace(LegacyState::Failed);
+            }
+            LegacyReleaseEffect::Release => drop_process(process),
+            LegacyReleaseEffect::Finish => {}
+        }
+    }
+}
+
+// formal: no decision — Remove and drop the retained process under its mutex.
 fn drop_process(process: &SyncMutex<Option<DesktopProcess>>) {
     let _ = process
         .lock()

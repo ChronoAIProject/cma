@@ -57,3 +57,5 @@ pub mod desktop_confirmation_effects;
 pub mod desktop_guardian_plan;
 #[path = "desktop_process/transport/transport_plan.rs"]
 pub mod desktop_transport_plan;
+#[path = "desktop_process/legacy_plan.rs"]
+pub mod desktop_legacy_plan;

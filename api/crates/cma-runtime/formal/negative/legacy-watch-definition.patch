@@ -1,0 +1,5 @@
+--- a/src/desktop_process/legacy_plan_spec.rs
++++ b/src/desktop_process/legacy_plan_spec.rs
+@@ -22,1 +22,1 @@
+-    &&& observed matches Some(Ok(changed)) ==> status == Some(Ok(changed))
++    &&& true

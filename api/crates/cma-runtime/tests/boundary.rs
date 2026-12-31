@@ -1935,3 +1935,5 @@ mod desktop_confirmation_effects;
 mod desktop_guardian_plan;
 #[path = "boundary/desktop_transport_plan.rs"]
 mod desktop_transport_plan;
+#[path = "boundary/desktop_legacy_plan.rs"]
+mod desktop_legacy_plan;

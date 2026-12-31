@@ -1,0 +1,5 @@
+--- a/src/desktop_process/legacy_plan_spec.rs
++++ b/src/desktop_process/legacy_plan_spec.rs
+@@ -35,1 +35,1 @@
+-    &&& process is Some ==> token == process
++    &&& true

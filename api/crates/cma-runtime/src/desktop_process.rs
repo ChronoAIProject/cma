@@ -2,6 +2,15 @@
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
+#[cfg(not(target_os = "linux"))]
+use cma_runtime::desktop_legacy_plan::desktop_guardian_unavailable;
+#[cfg(target_os = "linux")]
+use cma_runtime::desktop_legacy_plan::DESKTOP_LAUNCHER;
+use cma_runtime::desktop_legacy_plan::{
+    desktop_invalidation_binding, desktop_legacy_command, desktop_observed_invalidation,
+    desktop_spawn_permit, desktop_spawn_token,
+};
+
 #[cfg(target_os = "linux")]
 use cma_runtime::desktop_lifecycle::{
     desktop_cleanup_events, desktop_guardian_success, desktop_signal_error,
@@ -29,10 +38,8 @@ use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::writer_fence::{ManagedChild, ManagedSpawnPermit};
 
-const LAUNCHER: &str = "/usr/local/bin/cma-desktop-session";
-use cma_runtime::desktop_guardian_plan::{
-    DESKTOP_GENERATION_DIR_ENV as GENERATION_DIR_ENV, DESKTOP_TOKEN_FILE_ENV as TOKEN_FILE_ENV,
-};
+#[cfg(target_os = "linux")]
+const LAUNCHER: &str = DESKTOP_LAUNCHER;
 
 #[cfg(target_os = "linux")]
 pub(crate) mod guardian;
@@ -80,9 +87,11 @@ impl DesktopGeneration {
         generation.with_invalidation()
     }
 
+    // formal: core — Retain the new invalidation receiver and return its original owner. | desktop_legacy_plan::desktop_invalidation_binding
     pub(crate) fn with_invalidation(mut self) -> (Self, watch::Sender<()>) {
         let (owner, invalidation) = watch::channel(());
-        self.invalidation = Some(invalidation);
+        let (owner, receiver) = desktop_invalidation_binding(owner, invalidation);
+        self.invalidation = receiver;
         (self, owner)
     }
 
@@ -94,10 +103,9 @@ impl DesktopGeneration {
         desktop_generation_active(self.invalidation_status())
     }
 
+    // formal: core — Project the original native invalidation observation. | desktop_legacy_plan::desktop_observed_invalidation
     fn invalidation_status(&self) -> Option<std::result::Result<bool, ()>> {
-        self.invalidation
-            .as_ref()
-            .map(|signal| signal.has_changed().map_err(|_| ()))
+        desktop_observed_invalidation(self.invalidation.as_ref().map(watch::Receiver::has_changed))
     }
 
     // formal: core — Observe and follow the generation's invalidation watch. | desktop_process_state::desktop_invalidation
@@ -284,19 +292,21 @@ impl DesktopProcess {
         }
     }
 
+    // formal: core — Prepare the exact legacy launcher and remove its guarded-only environment. | desktop_legacy_plan::desktop_legacy_command
     fn start_legacy(
         config: &RuntimeConfig,
         launch: &DesktopLaunch,
     ) -> std::io::Result<Option<Self>> {
-        let mut command = Command::new(LAUNCHER);
+        let options = desktop_legacy_command();
+        let mut command = Command::new(options.executable);
         command
             .env_clear()
             .envs(&config.install_env)
             .current_dir(&config.home);
-        command
-            .env_remove(GENERATION_DIR_ENV)
-            .env_remove(TOKEN_FILE_ENV);
-        Self::spawn_with_gate(command, true, launch)
+        for key in options.remove {
+            command.env_remove(key);
+        }
+        Self::spawn_with_gate(command, options.kill_on_drop, launch)
     }
 
     #[cfg(test)]
@@ -310,13 +320,15 @@ impl DesktopProcess {
             .map(|child| child.expect("test launch gate is open"))
     }
 
+    // formal: core — Spawn only with the retained launch claim and its selected drop behavior. | desktop_legacy_plan::desktop_spawn_permit
     fn spawn_with_gate(
         mut command: Command,
         kill_on_drop: bool,
         launch: &DesktopLaunch,
     ) -> std::io::Result<Option<Self>> {
         let token = uuid::Uuid::new_v4().simple().to_string();
-        command.env("CMA_DESKTOP_TOKEN", &token);
+        let (name, value) = desktop_spawn_token(&token);
+        command.env(name, value);
         // A group belongs only to this desktop. Killing just the launcher
         // bypasses its shell trap and leaves its browser/display children alive.
         #[cfg(unix)]
@@ -336,7 +348,8 @@ impl DesktopProcess {
             });
         }
         let permit = ManagedSpawnPermit::begin();
-        let Some(_spawn) = launch.claim() else {
+        let Some((_spawn, kill_on_drop)) = desktop_spawn_permit(launch.claim(), kill_on_drop)
+        else {
             return Ok(None);
         };
         let child = command.kill_on_drop(kill_on_drop).spawn()?;
@@ -360,13 +373,14 @@ impl DesktopProcess {
     }
 
     #[cfg(not(target_os = "linux"))]
+    // formal: core — Return the stable unsupported guardian refusal on non-Linux hosts. | desktop_legacy_plan::desktop_guardian_unavailable
     fn start_guarded(
         _config: &RuntimeConfig,
         _launch: &DesktopLaunch,
     ) -> std::io::Result<Option<Self>> {
         Err(std::io::Error::new(
             std::io::ErrorKind::Unsupported,
-            "desktop supervision requires Linux child custody",
+            desktop_guardian_unavailable(),
         ))
     }
 

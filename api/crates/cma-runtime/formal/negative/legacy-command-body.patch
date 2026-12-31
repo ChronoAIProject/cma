@@ -1,0 +1,5 @@
+--- a/src/desktop_process/legacy_plan.rs
++++ b/src/desktop_process/legacy_plan.rs
+@@ -28,1 +28,1 @@
+-        kill_on_drop: true,
++        kill_on_drop: false,

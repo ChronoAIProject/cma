@@ -1,0 +1,5 @@
+--- a/src/desktop_process/legacy_plan_spec.rs
++++ b/src/desktop_process/legacy_plan_spec.rs
+@@ -71,1 +71,1 @@
+-    detail@ == "desktop supervision requires Linux child custody"@
++    true

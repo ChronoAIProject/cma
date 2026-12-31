@@ -1,0 +1,5 @@
+--- a/src/desktop_process/legacy_plan.rs
++++ b/src/desktop_process/legacy_plan.rs
+@@ -206,1 +206,1 @@
+-        shutdown: false,
++        shutdown: true,

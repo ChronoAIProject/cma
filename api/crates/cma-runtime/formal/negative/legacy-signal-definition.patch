@@ -1,0 +1,5 @@
+--- a/src/desktop_process/legacy_plan_spec.rs
++++ b/src/desktop_process/legacy_plan_spec.rs
+@@ -57,1 +57,1 @@
+-    &&& effects@[1] == DesktopShutdownEffect::SetShutdown(true)
++    &&& true

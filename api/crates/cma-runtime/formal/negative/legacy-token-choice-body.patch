@@ -1,0 +1,5 @@
+--- a/src/desktop_process/legacy_plan.rs
++++ b/src/desktop_process/legacy_plan.rs
+@@ -89,1 +89,1 @@
+-        Some(token) => Some(token),
++        Some(_) => fixture,
