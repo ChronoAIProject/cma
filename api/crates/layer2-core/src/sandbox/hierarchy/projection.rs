@@ -201,6 +201,8 @@ fn sandbox_record_view<A: DetailAgent>(
             record.agents.len(),
         ),
         sandbox: record.sandbox,
+        credential_renewal_requires_approval: record.credential_renewal_requires_approval,
+        credential_renewal_agent_id: record.credential_renewal_agent_id,
         workspaces,
     })
 }

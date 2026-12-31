@@ -250,6 +250,16 @@ impl From<WorkspaceHierarchySummary> for OwnerWorkspaceSummaryView {
 pub struct OwnerSandboxDetailView {
     #[serde(flatten)]
     pub sandbox: SandboxView,
+    /// Approve the same tools with PUT /api/v1/agents/{id}/service-access. Send
+    /// the current nyxid_services list in both services and expected_services.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub credential_renewal_requires_approval: bool,
+    /// When the current tool access ends, present only while approval is needed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credential_renewal_expires_at: Option<String>,
+    /// Agent that can renew the existing approval, when one is available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub credential_renewal_agent_id: Option<String>,
     /// Agent provider pinned when this Sandbox was created.
     pub agent_provider: AgentProviderValue,
     /// Model access pinned when this Sandbox was created.
@@ -264,6 +274,15 @@ impl From<SandboxHierarchyView> for OwnerSandboxDetailView {
     fn from(value: SandboxHierarchyView) -> Self {
         Self {
             sandbox: SandboxView::from(&value.sandbox),
+            credential_renewal_requires_approval: value.credential_renewal_requires_approval,
+            credential_renewal_expires_at: value
+                .sandbox
+                .credential
+                .current
+                .as_ref()
+                .filter(|_| value.credential_renewal_requires_approval)
+                .map(|key| key.expires_at.clone()),
+            credential_renewal_agent_id: value.credential_renewal_agent_id.map(|id| id.to_string()),
             agent_provider: match value.sandbox.profile.content.agent_provider {
                 layer2_core::profiles::AgentProvider::Codex => AgentProviderValue::Codex,
             },
@@ -449,17 +468,29 @@ pub struct SandboxEventView {
     pub sandbox_id: String,
     pub seq: u64,
     pub appended_at: String,
+    /// Approve again with PUT /api/v1/agents/{id}/service-access, supplying
+    /// the current nyxid_services list as both services and expected_services.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub credential_renewal_requires_approval: bool,
     #[schema(value_type = Object)]
     pub kind: layer2_core::sandbox::SandboxEventKind,
 }
 
 impl From<SandboxEvent> for SandboxEventView {
     fn from(value: SandboxEvent) -> Self {
+        use layer2_core::sandbox::SandboxEventKind;
+        let (kind, credential_renewal_requires_approval) = match value.kind {
+            SandboxEventKind::CredentialRenewalApprovalRequired { key_generation } => {
+                (SandboxEventKind::CredentialChanged { key_generation }, true)
+            }
+            kind => (kind, false),
+        };
         Self {
             sandbox_id: value.sandbox_id.to_string(),
             seq: value.seq,
             appended_at: value.appended_at,
-            kind: value.kind,
+            credential_renewal_requires_approval,
+            kind,
         }
     }
 }

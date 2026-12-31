@@ -1,0 +1,7 @@
+--- a/src/auth/owner_renewal_rules.rs
++++ b/src/auth/owner_renewal_rules.rs
+@@ -72,3 +72,3 @@
+     if let Some(current) = current {
+-        if current == id {
++        if current != id {
+             return true;

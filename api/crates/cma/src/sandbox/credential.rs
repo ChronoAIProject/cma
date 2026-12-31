@@ -62,6 +62,52 @@ impl ManagedSandboxCredentials {
             })
     }
 
+    // formal: blocked — Authorize and revoke the exact retained debt through the provider. | renewal_revocation_debt_result
+    pub(crate) async fn revoke_for_maintenance(
+        &self,
+        sandbox: &Sandbox,
+        debt: &layer2_core::sandbox::SandboxRevokeDebt,
+        prepare_by: tokio::time::Instant,
+    ) -> Result<(), CredentialError> {
+        let retained: Vec<_> = sandbox
+            .credential
+            .revoke_debt
+            .iter()
+            .map(|debt| (debt.provider_key_id.as_str(), debt.queued_at.as_str()))
+            .collect();
+        if !cma_auth::auth::owner_renewal_rules::renewal_revocation_debt_is_retained(
+            (debt.provider_key_id.as_str(), debt.queued_at.as_str()),
+            &retained,
+        ) {
+            return Err(CredentialError::Uncertain);
+        }
+        let authority = maintenance_preparation(prepare_by, async {
+            let authority = self
+                .tokens
+                .maintenance_owner_token(sandbox, &SystemTime::now)
+                .await?;
+            if let Some(approval) = authority.expired_api_approval {
+                self.tokens
+                    .require_renewal_scope(
+                        sandbox,
+                        &authority.value,
+                        approval,
+                        &std::collections::BTreeSet::new(),
+                    )
+                    .await?;
+            }
+            Ok(authority)
+        })
+        .await?;
+        self.issuer
+            .revoke(&debt.provider_key_id, authority.value.expose())
+            .await
+            .map_err(|error| match error {
+                KeyIssuerError::Refused(401 | 403) => CredentialError::RenewalApprovalRequired,
+                error => classify_issuer(error),
+            })
+    }
+
     #[cfg(test)]
     async fn settle_queued(&self, sandbox: &Sandbox) -> Result<(), CredentialError> {
         let revocations = self
@@ -262,6 +308,19 @@ fn custody_error(error: CredentialCustodyError) -> CredentialError {
             CredentialError::Unavailable("credential generation conflict".into())
         }
         CredentialCustodyError::Corrupt(detail) => CredentialError::Security(detail),
+    }
+}
+
+// formal: blocked — Bound only effects preceding a provider mutation. | owner_renewal_rules::renewal_delay
+async fn maintenance_preparation<T>(
+    deadline: tokio::time::Instant,
+    prepare: impl std::future::Future<Output = Result<T, CredentialError>>,
+) -> Result<T, CredentialError> {
+    match tokio::time::timeout_at(deadline, prepare).await {
+        Err(_) | Ok(Err(CredentialError::Unavailable(_))) => {
+            Err(CredentialError::RenewalAuthorityUnavailable)
+        }
+        Ok(result) => result,
     }
 }
 
