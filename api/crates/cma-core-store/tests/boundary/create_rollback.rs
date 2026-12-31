@@ -2,6 +2,70 @@ use cma_core_store::create_rollback::DetachedHomeAuthority;
 use mongodb::bson::doc;
 
 #[test]
+fn detached_home_requires_exclusive_provisioning_and_native_authority() {
+    use cma_core_store::create_rollback::rules::detached_home_route;
+    use cma_sandbox_domain::lease::MajorOpKind::{ProvisionSandbox, ReviveSandbox};
+
+    let detached = Some(("home-a", Some("claim-a")));
+    assert_eq!(
+        detached_home_route(ProvisionSandbox, false, detached),
+        Ok(Some(("home-a", "claim-a"))),
+    );
+    assert_eq!(
+        detached_home_route(ProvisionSandbox, true, detached),
+        Err(())
+    );
+    assert_eq!(detached_home_route(ReviveSandbox, false, detached), Err(()));
+    assert_eq!(
+        detached_home_route(ProvisionSandbox, false, Some(("home-a", None::<&str>))),
+        Err(()),
+    );
+    assert_eq!(
+        detached_home_route::<&str, &str>(ReviveSandbox, true, None),
+        Ok(None)
+    );
+}
+
+#[test]
+fn ordinary_home_routes_only_pending_unattached_records() {
+    use cma_core_store::create_rollback::rules::{
+        ordinary_home_route, OrdinaryHomeRoute, RollbackHomeCandidate,
+    };
+
+    let home = |released, has_receipt, has_native_pool| {
+        Some(RollbackHomeCandidate {
+            home: "home-a",
+            released,
+            has_receipt,
+            has_native_pool,
+        })
+    };
+    assert!(matches!(
+        ordinary_home_route(home(false, false, false), Some(Some("receipt-a"))),
+        OrdinaryHomeRoute::Bind("home-a", "receipt-a"),
+    ));
+    assert!(matches!(
+        ordinary_home_route(home(false, false, false), Some(None::<&str>)),
+        OrdinaryHomeRoute::Keep,
+    ));
+    assert!(matches!(
+        ordinary_home_route(home(false, false, false), None::<Option<&str>>),
+        OrdinaryHomeRoute::Release("home-a"),
+    ));
+    for unavailable in [
+        None,
+        home(true, false, false),
+        home(false, true, false),
+        home(false, false, true),
+    ] {
+        assert!(matches!(
+            ordinary_home_route(unavailable, Some(Some("receipt-a"))),
+            OrdinaryHomeRoute::Conflict,
+        ));
+    }
+}
+
+#[test]
 fn startup_operation_identity_preserves_recorded_keys_and_ingress_scope() {
     use cma_core_store::create_rollback::{
         rules::{startup_identity, StartupIdentity},

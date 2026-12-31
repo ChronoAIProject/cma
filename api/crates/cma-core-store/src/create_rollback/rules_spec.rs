@@ -70,4 +70,37 @@ verus! {
                 _ => false,
             })
     }
+
+    pub open spec fn detached_home_route_rule<D, A>(
+        kind: MajorOpKind, has_observed: bool, detached: Option<(D, Option<A>)>,
+        result: Result<Option<(D, A)>, ()>,
+    ) -> bool {
+        match detached {
+            None => result == Ok(None),
+            Some((home, Some(authority))) => {
+                let allowed = kind == MajorOpKind::ProvisionSandbox && !has_observed;
+                (allowed ==> result == Ok(Some((home, authority))))
+                    && (!allowed ==> result == Err(()))
+            }
+            Some((_, None)) => result == Err(()),
+        }
+    }
+
+    pub open spec fn ordinary_home_route_rule<H, R>(
+        current: Option<RollbackHomeCandidate<H>>, observed: Option<Option<R>>,
+        result: OrdinaryHomeRoute<H, R>,
+    ) -> bool {
+        let pending = current matches Some(home)
+            && !home.released && !home.has_receipt && !home.has_native_pool;
+        match result {
+            OrdinaryHomeRoute::Bind(home, receipt) => pending
+                && (current matches Some(candidate) && candidate.home == home)
+                && observed == Some(Some(receipt)),
+            OrdinaryHomeRoute::Release(home) => pending && observed is None
+                && (current matches Some(candidate) && candidate.home == home),
+            OrdinaryHomeRoute::Keep => (pending && observed == Some(None))
+                || (!pending && observed is None),
+            OrdinaryHomeRoute::Conflict => !pending && observed is Some,
+        }
+    }
 }
