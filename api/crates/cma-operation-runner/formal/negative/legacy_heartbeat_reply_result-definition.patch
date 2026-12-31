@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/heartbeat_receipt_spec.rs
++++ b/src/agent_ownership/heartbeat_receipt_spec.rs
+@@ -9,3 +9,3 @@
+     &&& (result is TimedOut <==> receipt is None || receipt == Some(Err(HeartbeatError::Deadline)))
+-    &&& (result is Unavailable <==>
++    &&& (result is Unavailable ==>
+         (receipt matches Some(Err(HeartbeatError::Store(OwnershipError::Unavailable(_))))))

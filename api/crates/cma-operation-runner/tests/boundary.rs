@@ -351,3 +351,6 @@ mod batch_observation;
 
 #[path = "ownership/batch_write.rs"]
 mod batch_write;
+
+#[path = "ownership/heartbeat_receipt.rs"]
+mod heartbeat_receipt;

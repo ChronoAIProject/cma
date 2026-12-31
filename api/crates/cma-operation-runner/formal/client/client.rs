@@ -786,3 +786,6 @@ mod batch_observation_client;
 
 #[path = "batch_write_client.rs"]
 mod batch_write_client;
+
+#[path = "heartbeat_receipt_client.rs"]
+mod heartbeat_receipt_client;

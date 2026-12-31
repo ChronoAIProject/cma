@@ -1,6 +1,7 @@
 use super::super::remaining_ns;
 use super::super::{HeartbeatError, Membership};
 use super::*;
+use crate::agent_ownership::heartbeat_receipt::{legacy_heartbeat_reply, LegacyHeartbeatReply};
 use crate::ownership::{
     lease_span_is_live, legacy_local_membership, local_member_row, membership_watch_plan,
     LegacyMemberReceipt, MembershipWatchPlan, MembershipWatchState,
@@ -185,8 +186,8 @@ impl OwnershipCoordinator {
             self.maintenance_error("member_local_deadline", None, OwnershipError::Stale)
         })?;
         // Preserve the earlier local-lease boundary when the store's own timer wins.
-        if established_deadline < store_until
-            && Instant::now() >= established_deadline
+        if lease_span_is_live(remaining_ns(store_until, established_deadline))
+            && !lease_span_is_live(remaining_ns(established_deadline, Instant::now()))
             && matches!(heartbeat, Ok(Err(HeartbeatError::Deadline)))
         {
             return Err(self.maintenance_error(
@@ -223,9 +224,12 @@ impl OwnershipCoordinator {
             .map_err(|error| self.maintenance_error("member_store_deadline", None, error))?;
         let stopped = {
             let mut current = self.member_deadline.lock().unwrap();
-            let stopped = self.planned_legacy_stop() && Instant::now() < *current;
+            let stopped = self.planned_legacy_stop()
+                && lease_span_is_live(remaining_ns(*current, Instant::now()));
             if !stopped
-                && (*current <= Instant::now() || self.is_draining() || *self.failed.borrow())
+                && (!lease_span_is_live(remaining_ns(*current, Instant::now()))
+                    || self.is_draining()
+                    || *self.failed.borrow())
             {
                 drop(current);
                 return Err(self.maintenance_error(
@@ -256,22 +260,19 @@ impl OwnershipCoordinator {
     /// Skipping extends neither the member deadline nor any Agent authority:
     /// each keeps its existing store-derived deadline and simply runs out if
     /// the store stays unavailable. Takeover still requires durable expiry.
+    // formal: core — Apply the exact heartbeat reply plan, then sample readiness before recording a skipped tick. | agent_ownership::heartbeat_receipt::legacy_heartbeat_reply
     pub(super) fn heartbeat_membership(
         &self,
         heartbeat: BoundedHeartbeat,
     ) -> Result<Option<(Instant, Membership)>, OwnershipError> {
-        let (reason, error) = match heartbeat {
-            Ok(Ok(sample)) => {
+        let (reason, error) = match legacy_heartbeat_reply(heartbeat.ok()) {
+            LegacyHeartbeatReply::Confirmed(sample) => {
                 self.skipped_heartbeats.store(0, Ordering::Release);
                 return Ok(Some(sample));
             }
-            Err(_) | Ok(Err(HeartbeatError::Deadline)) => {
-                ("heartbeat_call_timeout", deadline_exceeded())
-            }
-            Ok(Err(HeartbeatError::Store(error @ OwnershipError::Unavailable(_)))) => {
-                ("heartbeat_store_unavailable", error)
-            }
-            Ok(Err(HeartbeatError::Store(error))) => {
+            LegacyHeartbeatReply::TimedOut => ("heartbeat_call_timeout", deadline_exceeded()),
+            LegacyHeartbeatReply::Unavailable(error) => ("heartbeat_store_unavailable", error),
+            LegacyHeartbeatReply::Refused(error) => {
                 return Err(self.maintenance_error("member_heartbeat", None, error));
             }
         };

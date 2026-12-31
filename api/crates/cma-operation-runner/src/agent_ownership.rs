@@ -11,6 +11,7 @@ pub mod coordinator_reconciliation;
 mod coordinator_slot;
 mod coordination;
 pub mod heartbeat_diagnostics;
+pub mod heartbeat_receipt;
 pub mod heartbeat_retry;
 pub mod incarnation;
 pub mod lease_operation;
