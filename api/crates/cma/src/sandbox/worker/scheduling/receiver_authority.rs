@@ -175,14 +175,22 @@ impl ReceiverScope {
         if expected != *claim || claim.owner_epoch < self.claim.owner_epoch {
             return Ok(None);
         }
-        let Some(committed) = self.read_matching_operation(claim).await? else {
+        let prepared = layer3_adapter::hosted::has_prepared_revive_receiver();
+        let committed = if prepared {
+            self.refresh_revive_acquisition(claim).await?
+        } else {
+            self.read_matching_operation(claim).await?
+        };
+        let Some(committed) = committed else {
             return Ok(None);
         };
-        if let Some(receiver) = self
-            .take_initial_receiver(&committed, handle, identity)
-            .await?
-        {
-            return Ok(Some((receiver, committed)));
+        if !prepared {
+            if let Some(receiver) = self
+                .take_initial_receiver(&committed, handle, identity)
+                .await?
+            {
+                return Ok(Some((receiver, committed)));
+            }
         }
         let Some(receiver) = self
             .confirm_committed_receiver(&committed, handle, identity)
@@ -193,6 +201,7 @@ impl ReceiverScope {
         Ok(Some((receiver, committed)))
     }
 
+    // formal: blocked — Refresh a live placement and drive pinned renewal via the async custody port. | receiver_renewal::renewal_deadline
     async fn renew_receiver(
         &self,
         committed: &OperationContext,
@@ -204,24 +213,20 @@ impl ReceiverScope {
             let Some(placement_until) = self.ensure_renewal_placement(previous).await else {
                 return self.renewal_ended(receiver, "placement or lease expired", None);
             };
-            // Confirmation observes the live operation under this pin. Read
-            // separately only to establish that a retry has a newer grant.
+            let view = self.routing.snapshot(Instant::now())?;
+            let scope = view.work_scope().filter(|scope| self.holds_shard(scope))?;
+            // The custody port rechecks the bound receiver on the live operation
+            // before and after the exchange. Read separately only when a retry
+            // needs to establish that the grant was extended.
             let current = retry.as_ref().unwrap_or(committed);
             match self
-                .confirm_committed_receiver(
-                    current,
-                    &receiver.handle,
-                    &receiver.acknowledgement.owner.runtime,
-                )
+                .custody
+                .renew_operation_receiver(&scope, current, receiver, previous)
                 .await
             {
-                Ok(Some(renewed)) => {
-                    if let Some(until) = validate_renewed_receiver(
-                        receiver,
-                        &renewed,
-                        previous,
-                        self.accepts_placement(),
-                    ) {
+                Ok(Some(until)) => {
+                    let now = Instant::now();
+                    if now < previous && now < until && self.accepts_placement() {
                         return Some(until);
                     }
                     return self.renewal_ended(
@@ -320,9 +325,17 @@ pub(in crate::sandbox) async fn with_confirmed_sandbox_receiver<F: Future>(
     let Ok(scope) = RECEIVER_SCOPE.try_with(Clone::clone) else {
         return Ok(None);
     };
+    let prepared = layer3_adapter::hosted::has_prepared_revive_receiver();
+    if prepared {
+        let placed = scope.clone();
+        layer3_adapter::hosted::bind_prepared_revive_placement(move || placed.accepts_placement());
+    }
     let Some((receiver, committed)) = scope.confirm_receiver(claim, handle, identity).await? else {
         return Ok(None);
     };
+    if prepared {
+        layer3_adapter::hosted::arm_prepared_revive_send(receiver.valid_until);
+    }
     let (scope_ref, committed_ref, receiver_ref) = (&scope, &committed, &receiver);
     Ok(send_while_authorized(
         receiver_ref,
@@ -337,20 +350,6 @@ pub(in crate::sandbox) async fn with_confirmed_sandbox_receiver<F: Future>(
         },
     )
     .await)
-}
-
-fn validate_renewed_receiver(
-    pinned: &ConfirmedSandboxReceiver,
-    renewed: &ConfirmedSandboxReceiver,
-    previous: Instant,
-    placed: bool,
-) -> Option<Instant> {
-    (placed
-        && renewed.handle == pinned.handle
-        && renewed.acknowledgement == pinned.acknowledgement
-        && Instant::now() < previous
-        && Instant::now() < renewed.valid_until)
-        .then_some(renewed.valid_until)
 }
 
 async fn send_while_authorized<F, R, Fut>(

@@ -735,3 +735,6 @@ include!("operation_context_client.rs");
 include!("ownership_client.rs");
 
 include!("receiver_maintenance_client.rs");
+
+#[path = "receiver_renewal_client.rs"]
+mod receiver_renewal;
