@@ -1,5 +1,6 @@
 use cma_operation_runner::receiver::{agent_stop_workspace, agent_worker_route, native_claim_home_policy, AgentWorkerRoute};
 use cma_operation_runner::receiver::{startup_direct_confirmation, startup_inspection_completion};
+use cma_operation_runner::receiver::workspace_wait_retry_is_superseded;
 use cma_sandbox_domain::status::WorkspaceStatus;
 use cma_runtime_wire::home_volume::{HomeVolumeMode, HomeVolumePolicy};
 use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVersion, QuiescenceTarget};
@@ -289,6 +290,20 @@ pub fn check_agent_stop_workspace(status: Option<WorkspaceStatus>) {
     let removed = agent_stop_workspace(Some(WorkspaceStatus::Removed));
     let missing = agent_stop_workspace(None);
     assert(ready && !removed && !missing);
+}
+
+pub fn check_workspace_wait_retry(observed: Result<Option<u64>, u64>, retained_revision: u64) {
+    let same = workspace_wait_retry_is_superseded(Ok::<_, u64>(Some(7)), 7);
+    assert(same is Ok && !same->Ok_0); // checks workspace_wait_retry_result with check_workspace_wait_retry in receiver_cases::workspace_wait_retry_keeps_equal_and_unreadable_revisions
+    let newer = workspace_wait_retry_is_superseded(Ok::<_, u64>(Some(8)), 7);
+    let missing = workspace_wait_retry_is_superseded(Ok::<_, u64>(None), u64::MAX);
+    let unavailable = workspace_wait_retry_is_superseded(Err(31u64), 7);
+    assert(newer == Ok(true) && missing == Ok(true) && unavailable == Err(31u64));
+    let result = workspace_wait_retry_is_superseded(observed, retained_revision);
+    assert(observed is Err ==> result == Err(observed->Err_0));
+    assert(observed == Ok(None) ==> result == Ok(true));
+    assert(observed is Ok && observed->Ok_0 is Some
+        ==> result is Ok && result->Ok_0 == (observed->Ok_0->Some_0 > retained_revision));
 }
 
 pub fn check_startup_conversation_generation(recorded: u64) {

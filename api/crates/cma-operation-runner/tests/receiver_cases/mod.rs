@@ -287,6 +287,31 @@ fn agent_stop_requires_ready_or_removing_workspace() {
 }
 
 #[test]
+fn workspace_wait_retry_keeps_equal_and_unreadable_revisions() {
+    use cma_operation_runner::receiver::workspace_wait_retry_is_superseded;
+
+    for (observed, retained, superseded) in [
+        (None, u64::MAX, true),
+        (Some(0), 0, false),
+        (Some(7), 8, false),
+        (Some(8), 8, false),
+        (Some(9), 8, true),
+        (Some(u64::MAX), u64::MAX - 1, true),
+        (Some(u64::MAX), u64::MAX, false),
+    ] {
+        assert_eq!(
+            workspace_wait_retry_is_superseded(Ok::<_, &str>(observed), retained),
+            Ok(superseded),
+        );
+    }
+    let unavailable = Err("the Agent read timed out");
+    assert_eq!(
+        workspace_wait_retry_is_superseded(unavailable, 8),
+        Err("the Agent read timed out"),
+    );
+}
+
+#[test]
 fn startup_generation_advances_or_refuses_overflow() {
     assert_eq!(startup_conversation_generation(None), Some(1));
     assert_eq!(startup_conversation_generation(Some(0)), Some(1));

@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -114,3 +114,3 @@
+     let revision = observed->Ok_0;
+-    let superseded = revision is None || revision->Some_0 > retained_revision;
++    let superseded = revision is None || revision->Some_0 >= retained_revision;
+     &&& (result is Ok <==> observed is Ok)

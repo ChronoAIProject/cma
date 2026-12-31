@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -90,3 +90,3 @@
+         Ok(None) => Ok(true),
+-        Ok(Some(revision)) => Ok(revision > retained_revision),
++        Ok(Some(revision)) => Ok(revision >= retained_revision),
+         Err(error) => Err(error),

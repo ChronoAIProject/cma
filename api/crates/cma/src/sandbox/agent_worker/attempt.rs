@@ -2,6 +2,7 @@
 
 use cma_operation_runner::{
     ownership::AcquisitionPlacement,
+    receiver::workspace_wait_retry_is_superseded,
     routing::{acquired_agent_custody_matches, running_agent_custody_matches},
 };
 use futures_util::FutureExt as _;
@@ -220,9 +221,12 @@ impl AgentWorker {
                             let current =
                                 self.workspace_wait_retry_observation(&candidate.id).await;
                             scheduled.record_continuation(attempt, reading, &current);
-                            let current = current
-                                .map_err(|error| attempt.store(Origin::ContinuationRead, error))?;
-                            return Ok(if current.is_none_or(|agent| agent.revision > revision) {
+                            let superseded = workspace_wait_retry_is_superseded(
+                                current.map(|agent| agent.map(|agent| agent.revision)),
+                                revision,
+                            )
+                            .map_err(|error| attempt.store(Origin::ContinuationRead, error))?;
+                            return Ok(if superseded {
                                 ScheduleOutcome::WorkspaceWaitRetrySuperseded
                             } else {
                                 ScheduleOutcome::Idle
@@ -462,12 +466,18 @@ impl AgentWorker {
             .await
     }
 
+    // formal: core — Observe the Agent, then apply receiver::workspace_wait_retry_is_superseded. | cma_operation_runner::receiver::workspace_wait_retry_is_superseded
     pub(in crate::sandbox) async fn workspace_wait_retry_superseded(
         &self,
         id: &AgentId,
         revision: u64,
     ) -> bool {
-        matches!(self.workspace_wait_retry_observation(id).await, Ok(agent) if agent.as_ref().is_none_or(|agent| agent.revision > revision))
+        let observed = self.workspace_wait_retry_observation(id).await;
+        workspace_wait_retry_is_superseded(
+            observed.map(|agent| agent.map(|agent| agent.revision)),
+            revision,
+        )
+        .unwrap_or(false)
     }
 
     async fn workspace_wait_retry_observation(

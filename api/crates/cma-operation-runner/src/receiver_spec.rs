@@ -108,6 +108,16 @@ pub open spec fn agent_stop_workspace_result(status: Option<WorkspaceStatus>, re
     result <==> present
 }
 
+pub open spec fn workspace_wait_retry_result<Error>(
+    observed: Result<Option<u64>, Error>, retained_revision: u64, result: Result<bool, Error>,
+) -> bool {
+    let revision = observed->Ok_0;
+    let superseded = revision is None || revision->Some_0 > retained_revision;
+    &&& (result is Ok <==> observed is Ok)
+    &&& (result is Ok ==> result->Ok_0 == superseded)
+    &&& (result is Err ==> result->Err_0 == observed->Err_0)
+}
+
 pub open spec fn startup_conversation_generation_result(recorded: Option<u64>, result: Option<u64>) -> bool {
     let previous = match recorded {
         None => 0int,

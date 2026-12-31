@@ -80,6 +80,19 @@ pub fn agent_stop_workspace(status: Option<WorkspaceStatus>) -> bool {
     matches!(status, Some(WorkspaceStatus::Ready | WorkspaceStatus::Removing))
 }
 
+/// Rule — A successful read supersedes the Workspace wait only if the Agent is absent or newer. Keep the original read error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_wait_retry_result(observed, retained_revision, result)))]
+pub fn workspace_wait_retry_is_superseded<Error>(
+    observed: Result<Option<u64>, Error>,
+    retained_revision: u64,
+) -> Result<bool, Error> {
+    match observed {
+        Ok(None) => Ok(true),
+        Ok(Some(revision)) => Ok(revision > retained_revision),
+        Err(error) => Err(error),
+    }
+}
+
 /// Rule — Open advances the recorded conversation generation once, treats absence as zero and refuses overflow.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_conversation_generation_result(recorded, result)))]
 pub fn startup_conversation_generation(recorded: Option<u64>) -> Option<u64> {
