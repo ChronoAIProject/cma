@@ -1,0 +1,5 @@
+--- a/src/prepared_wake_policy_spec.rs
++++ b/src/prepared_wake_policy_spec.rs
+@@ -51,1 +51,1 @@
+-        PreparedAttempt::Send { attempt, reset_cooldown: true } => attempts >= 8 && !cooling && attempt == 1,
++        PreparedAttempt::Send { attempt, reset_cooldown: true } => attempts >= 8 && !cooling,

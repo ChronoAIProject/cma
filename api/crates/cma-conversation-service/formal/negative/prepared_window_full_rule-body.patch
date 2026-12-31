@@ -1,0 +1,5 @@
+--- a/src/prepared_wake_policy.rs
++++ b/src/prepared_wake_policy.rs
+@@ -123,1 +123,1 @@
+-    attempts >= MAX_RELAY_ATTEMPTS
++    attempts > MAX_RELAY_ATTEMPTS

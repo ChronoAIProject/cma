@@ -1,3 +1,5 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 
 pub open spec fn prepared_handoff_available_rule(held: usize, available: bool) -> bool {
@@ -27,6 +29,27 @@ pub open spec fn prepared_reply_rule(status: u16, reply: PreparedReply) -> bool 
         PreparedReply::Unsupported => status == 404,
         PreparedReply::Backpressure => status == 429,
         PreparedReply::Refused => status != 204 && status != 404 && status != 429,
+    }
+}
+
+pub open spec fn prepared_receipt_control(ch: char) -> bool {
+    (ch as u32) < 32 || 127 <= (ch as u32) < 160
+}
+
+pub open spec fn prepared_receipt_field_rule(value: &str, required: bool, valid: bool) -> bool {
+    valid <==> ((!required || value@.len() > 0) && value.spec_bytes().len() <= 256
+        && forall|i: int| 0 <= i < value@.len() ==> !prepared_receipt_control(#[trigger] value@[i]))
+}
+
+pub open spec fn prepared_window_full_rule(attempts: u32, full: bool) -> bool {
+    full <==> attempts >= 8
+}
+
+pub open spec fn prepared_attempt_rule(attempts: u32, cooling: bool, action: PreparedAttempt) -> bool {
+    match action {
+        PreparedAttempt::Send { attempt, reset_cooldown: false } => attempts < 8 && attempt == (attempts as int) + 1,
+        PreparedAttempt::Send { attempt, reset_cooldown: true } => attempts >= 8 && !cooling && attempt == 1,
+        PreparedAttempt::Wait => attempts >= 8 && cooling,
     }
 }
 

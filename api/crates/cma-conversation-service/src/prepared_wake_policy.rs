@@ -101,3 +101,43 @@ pub fn prepared_reply(status: u16) -> PreparedReply {
         _ => PreparedReply::Refused,
     }
 }
+
+// Rule — Receipt fields allow at most 256 UTF-8 bytes without C0 or C1 control characters.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures prepared_receipt_field_rule(value, required, valid)))]
+pub fn prepared_receipt_field(value: &str, required: bool) -> bool {
+    (!required || !value.is_empty())
+        && value.as_bytes().len() <= 256
+        && !value.chars().any(
+            #[cfg_attr(verus_keep_ghost, verus_spec(control: bool => ensures control == prepared_receipt_control(ch)))]
+            |ch: char| ch <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&ch),
+        )
+}
+
+/// The original number of sends allowed in a prepared wake window.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_RELAY_ATTEMPTS: u32 = 8;
+
+// Rule — A prepared receipt exhausts its send window at the eighth attempt.
+#[cfg_attr(verus_keep_ghost, verus_spec(full => ensures prepared_window_full_rule(attempts, full)))]
+pub fn prepared_window_full(attempts: u32) -> bool {
+    attempts >= MAX_RELAY_ATTEMPTS
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreparedAttempt {
+    Send { attempt: u32, reset_cooldown: bool },
+    Wait,
+}
+
+// Rule — Use the next attempt in an open window, keep a cooling receipt unchanged, or restart at one.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures prepared_attempt_rule(attempts, cooling, action)))]
+pub fn prepared_attempt(attempts: u32, cooling: bool) -> PreparedAttempt {
+    if !prepared_window_full(attempts) {
+        PreparedAttempt::Send { attempt: attempts + 1, reset_cooldown: false }
+    } else if cooling {
+        PreparedAttempt::Wait
+    } else {
+        PreparedAttempt::Send { attempt: 1, reset_cooldown: true }
+    }
+}

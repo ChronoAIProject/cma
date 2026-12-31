@@ -69,3 +69,26 @@ fn prepared_receipt_replies_keep_distinct_retained_outcomes() {
         assert_eq!(prepared_reply(status), PreparedReply::Refused);
     }
 }
+
+#[test]
+fn prepared_receipt_fields_keep_the_original_text_boundary() {
+    use cma_conversation_service::prepared_wake_policy::prepared_receipt_field;
+    assert!(prepared_receipt_field("", false));
+    assert!(!prepared_receipt_field("", true));
+    assert!(!prepared_receipt_field("\u{85}", false));
+    assert!(prepared_receipt_field(&"é".repeat(128), true));
+    assert!(!prepared_receipt_field(&format!("{}a", "é".repeat(128)), true));
+}
+
+#[test]
+fn prepared_wake_window_opens_again_at_expiry() {
+    use cma_conversation_service::prepared_wake_policy::{
+        prepared_attempt, prepared_window_full, PreparedAttempt,
+    };
+    assert!(!prepared_window_full(7));
+    assert!(prepared_window_full(8));
+    assert_eq!(prepared_attempt(7, true), PreparedAttempt::Send { attempt: 8, reset_cooldown: false });
+    assert_eq!(prepared_attempt(8, true), PreparedAttempt::Wait);
+    assert_eq!(prepared_attempt(8, false), PreparedAttempt::Send { attempt: 1, reset_cooldown: true });
+    assert_eq!(prepared_attempt(u32::MAX, false), PreparedAttempt::Send { attempt: 1, reset_cooldown: true });
+}

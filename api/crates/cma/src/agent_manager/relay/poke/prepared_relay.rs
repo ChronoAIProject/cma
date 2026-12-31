@@ -16,7 +16,11 @@ use axum::{
     extract::{Request, State},
     http::{HeaderMap, Method, StatusCode, Uri},
 };
-use cma_conversation_service::prepared_wake_policy::{prepared_reply, PreparedReply};
+use cma_conversation_service::prepared_wake_policy::{
+    prepared_attempt, prepared_receipt_field, prepared_reply, prepared_window_full, PreparedAttempt,
+    PreparedReply,
+};
+use cma_conversation_service::scheduler_pickup::queue_backoff_pending;
 use layer2_core::warm_pool::WarmPoolLane;
 use tokio::time::Instant;
 
@@ -30,9 +34,9 @@ use crate::{
 
 pub(in crate::agent_manager::relay) const PREPARED_PATH: &str = "/internal/relay/v1/prepared";
 const MAX_RECEIPT_BODY: usize = 4096;
-const MAX_FIELD: usize = 256;
 /// Relay attempts per window; an unaccepted receipt then waits out the cooldown.
-pub(in crate::agent_manager::relay) const MAX_RELAY_ATTEMPTS: u32 = 8;
+#[cfg(test)]
+pub(in crate::agent_manager::relay) use cma_conversation_service::prepared_wake_policy::MAX_RELAY_ATTEMPTS;
 const RELAY_RETRY_COOLDOWN: Duration = Duration::from_secs(30);
 
 /// The wire form of one committed consumption receipt.
@@ -80,8 +84,8 @@ impl PreparedReceipt {
         ];
         if !required
             .iter()
-            .all(|field| !field.is_empty() && bounded(field))
-            || !bounded(&self.origin_pod_uid)
+            .all(|field| prepared_receipt_field(field, true))
+            || !prepared_receipt_field(&self.origin_pod_uid, false)
         {
             return None;
         }
@@ -108,10 +112,6 @@ impl PreparedReceipt {
     }
 }
 
-fn bounded(field: &str) -> bool {
-    field.len() <= MAX_FIELD && !field.chars().any(char::is_control)
-}
-
 /// A receipt in flight to a peer. Unless an owner accepted it, dropping it
 /// hands the receipt back to this member, where a later pass routes it again.
 /// The window's last unaccepted attempt starts the cooldown as it returns.
@@ -123,7 +123,7 @@ struct Forward {
 impl Drop for Forward {
     fn drop(&mut self) {
         if let Some(mut wake) = self.wake.take() {
-            if wake.relay_attempts >= MAX_RELAY_ATTEMPTS && wake.relay_retry_at.is_none() {
+            if prepared_window_full(wake.relay_attempts) && wake.relay_retry_at.is_none() {
                 wake.relay_retry_at = Some(Instant::now() + RELAY_RETRY_COOLDOWN);
             }
             self.home.hold(wake, false, "sender_handoff_full");
@@ -143,21 +143,23 @@ impl WakeAfterCommit {
             self.hold(wake, false, "handoff_full");
             return;
         };
-        if wake.relay_attempts >= MAX_RELAY_ATTEMPTS {
-            // A full window went unaccepted: keep the exact receipt until the
-            // cooldown ends, then open a new window for the same receipt.
-            if wake
-                .relay_retry_at
-                .is_some_and(|retry_at| Instant::now() < retry_at)
-            {
+        let cooling = prepared_window_full(wake.relay_attempts)
+            && wake.relay_retry_at.is_some_and(|retry_at| {
+                queue_backoff_pending(retry_at.checked_duration_since(Instant::now()).map(|time| time.as_nanos()))
+            });
+        match prepared_attempt(wake.relay_attempts, cooling) {
+            PreparedAttempt::Wait => {
                 record_prepared("cooling_down");
                 self.hold(wake, false, "handoff_full");
                 return;
             }
-            wake.relay_attempts = 0;
-            wake.relay_retry_at = None;
+            PreparedAttempt::Send { attempt, reset_cooldown } => {
+                if reset_cooldown {
+                    wake.relay_retry_at = None;
+                }
+                wake.relay_attempts = attempt;
+            }
         }
-        wake.relay_attempts += 1;
         let mut forward = Forward {
             home: self.clone(),
             wake: Some(wake),

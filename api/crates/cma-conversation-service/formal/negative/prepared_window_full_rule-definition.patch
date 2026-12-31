@@ -1,0 +1,5 @@
+--- a/src/prepared_wake_policy_spec.rs
++++ b/src/prepared_wake_policy_spec.rs
+@@ -45,1 +45,1 @@
+-    full <==> attempts >= 8
++    full ==> attempts >= 8

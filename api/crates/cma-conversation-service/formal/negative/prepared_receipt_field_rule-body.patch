@@ -1,0 +1,5 @@
+--- a/src/prepared_wake_policy.rs
++++ b/src/prepared_wake_policy.rs
+@@ -109,1 +109,1 @@
+-        && value.as_bytes().len() <= 256
++        && value.as_bytes().len() <= 257
