@@ -1360,6 +1360,115 @@ items = [
     "turn_points::matches_usage_point",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide how soon a worker looks again at a command that it could not start."
+items = [
+    "recheck_pace",
+    "recheck_pace::before_queue_deadline",
+    "recheck_pace::message_recheck_seconds",
+    "recheck_pace::recheck_cooldown",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound one replayed part of the event history of an Agent."
+items = [
+    "replay_bounds",
+    "replay_bounds::MAX_REPLAY_BYTES",
+    "replay_bounds::MAX_REPLAY_ROWS",
+    "replay_bounds::log_page_next",
+    "replay_bounds::replay_is_complete",
+    "replay_bounds::replay_row_count",
+    "replay_bounds::replay_row_fits",
+    "replay_bounds::replay_suffix_start",
+    "replay_bounds::replay_turn_start",
+    "replay_bounds::valid_replay_limit",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound the verified source pages that a process keeps for later reads."
+items = [
+    "source_cache",
+    "source_cache::MAX_CACHED_BYTES",
+    "source_cache::MAX_CACHED_PAGES",
+    "source_cache::MAX_PAGE_BYTES",
+    "source_cache::MAX_PAGE_ROWS",
+    "source_cache::cacheable_page",
+    "source_cache::evicts_cached_page",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether a retained operation still belongs to the turn that a recovery wants to settle."
+items = [
+    "turn_custody",
+    "turn_custody::TurnOperation",
+    "turn_custody::TurnOperation::generation",
+    "turn_custody::TurnOperation::sequence",
+    "turn_custody::TurnOperation::turn",
+    "turn_custody::blocks_stale_turn",
+    "turn_custody::is_unconfirmed_message",
+    "turn_custody::stops_turn",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether original log rows settle one dispatched command."
+items = [
+    "command_evidence",
+    "command_evidence::CertifiedOutcome",
+    "command_evidence::CertifiedOutcome::Active",
+    "command_evidence::CertifiedOutcome::Completed",
+    "command_evidence::CertifiedOutcome::Failed",
+    "command_evidence::CertifiedOutcome::Interrupted",
+    "command_evidence::CommandRows",
+    "command_evidence::CommandRows::approval",
+    "command_evidence::CommandRows::delivery",
+    "command_evidence::CommandRows::fence",
+    "command_evidence::CommandRows::message",
+    "command_evidence::CommandRows::prewrite",
+    "command_evidence::CommandRows::start",
+    "command_evidence::CommandRows::terminal",
+    "command_evidence::IndexedTurn",
+    "command_evidence::IndexedTurn::approval",
+    "command_evidence::IndexedTurn::end",
+    "command_evidence::IndexedTurn::prewrite",
+    "command_evidence::IndexedTurn::turn",
+    "command_evidence::PrefixRefusal",
+    "command_evidence::PrefixRefusal::NoEarlierRow",
+    "command_evidence::PrefixRefusal::NotAnOrdinaryMessage",
+    "command_evidence::closes_approvals",
+    "command_evidence::evidence_prefix",
+    "command_evidence::matches_certified_end",
+    "command_evidence::matches_command_rows",
+    "command_evidence::next_evidence_row",
+    "command_evidence::settles_captured_head",
+    "command_evidence::valid_certified_row",
+    "command_evidence::valid_pending_approval",
+    "command_evidence::valid_prewrite_end",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide the order of the runtime output receipts of one conversation."
+items = [
+    "receipt_position",
+    "receipt_position::ReceiptStep",
+    "receipt_position::ReceiptStep::Discontinuous",
+    "receipt_position::ReceiptStep::Next",
+    "receipt_position::ReceiptStep::Replayed",
+    "receipt_position::RecordedReceipt",
+    "receipt_position::RecordedReceipt::cursor",
+    "receipt_position::RecordedReceipt::same_payload",
+    "receipt_position::RecordedReceipt::same_stream",
+    "receipt_position::keeps_recorded_receipt",
+    "receipt_position::receipt_step",
+    "receipt_position::supports_reopened_output",
+    "receipt_position::valid_receipt_shape",
+]
+
 [[package.metadata.cma.does_not]]
 check = "clippy"
 text = "Keep ambient observations and operations outside the conversation decisions."
