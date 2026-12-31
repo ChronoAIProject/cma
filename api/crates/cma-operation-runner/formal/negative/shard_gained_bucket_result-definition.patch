@@ -1,0 +1,7 @@
+--- a/src/shard_lifecycle_spec.rs
++++ b/src/shard_lifecycle_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn shard_gained_bucket_result(previous: Seq<u16>, current: Seq<u16>, gained: bool) -> bool {
+-    !gained <==> forall |index: int| 0 <= index < current.len() ==> previous.contains(#[trigger] current[index])
++    !gained ==> forall |index: int| 0 <= index < current.len() ==> previous.contains(#[trigger] current[index])
+ }

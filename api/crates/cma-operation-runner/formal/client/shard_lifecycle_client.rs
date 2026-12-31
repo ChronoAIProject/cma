@@ -1,6 +1,6 @@
 use cma_operation_runner::shard_lifecycle::{
     lifecycle_generations_match, lifecycle_lane_wake, lifecycle_scope_windows,
-    shard_lane_plan, shard_member_offset, shard_member_rank, shard_revision_notice,
+    shard_gained_bucket, shard_lane_plan, shard_member_offset, shard_member_rank, shard_revision_notice,
     shard_sample_window, standalone_membership,
 };
 use cma_sandbox_domain::ownership::Member;
@@ -77,6 +77,24 @@ pub fn check_shard_lane_plan() {
     let empty = shard_lane_plan(true, 0, 8, 10);
     let unchanged = shard_lane_plan(false, 1, 8, 10);
     assert(empty is Quiet && unchanged is Quiet);
+}
+
+pub fn check_shard_gained_bucket() {
+    let previous = [2u16, 4u16];
+    let retained = [4u16];
+    assert forall |left: int, right: int| 0 <= left < right < previous.len()
+        implies #[trigger] previous@[left] < #[trigger] previous@[right] by {
+        assert(left == 0 && right == 1);
+    }
+    let kept = shard_gained_bucket(&previous, &retained);
+    assert(!kept); // checks shard_gained_bucket_result with check_shard_gained_bucket in shard_lifecycle::local_wake_requires_a_new_bucket
+    let inserted = [3u16];
+    let gained = shard_gained_bucket(&previous, &inserted);
+    assert forall |index: int| 0 <= index < previous.len()
+        implies (#[trigger] previous@[index]) != 3 by {
+        assert(index == 0 || index == 1);
+    }
+    assert(gained);
 }
 
 pub fn check_shard_member_rank(member: Member) {

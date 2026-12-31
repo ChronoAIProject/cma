@@ -50,6 +50,10 @@ pub open spec fn shard_lane_plan_result(
     &&& (plan is Wake <==> revised && assigned > 0 && current as int > previous as int + 1)
 }
 
+pub open spec fn shard_gained_bucket_result(previous: Seq<u16>, current: Seq<u16>, gained: bool) -> bool {
+    !gained <==> forall |index: int| 0 <= index < current.len() ==> previous.contains(#[trigger] current[index])
+}
+
 pub open spec fn shard_member_rank_result(
     local: &str, members: Seq<Member>, rank: Option<usize>,
 ) -> bool {

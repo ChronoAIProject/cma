@@ -5,8 +5,9 @@ use cma_operation_runner::{
     ownership::lease_span_is_live,
     routing::{self, eligible_members, Publication, TopologyPlan},
     shard_lifecycle::{
-        shard_lane_plan, shard_member_offset, shard_member_rank, shard_revision_notice,
-        shard_sample_window, standalone_membership, PlacementChange, ShardLanePlan,
+        shard_gained_bucket, shard_lane_plan, shard_member_offset, shard_member_rank,
+        shard_revision_notice, shard_sample_window, standalone_membership, PlacementChange,
+        ShardLanePlan,
     },
 };
 use layer2_core::{
@@ -198,9 +199,9 @@ impl ShardRouter {
             sample.routing_generation,
         ) {
             ShardLanePlan::Quiet => false,
-            ShardLanePlan::CompareAssignments => assigned_buckets
-                .iter()
-                .any(|bucket| previous_buckets.binary_search(bucket).is_err()),
+            ShardLanePlan::CompareAssignments => {
+                shard_gained_bucket(previous_buckets, &assigned_buckets)
+            }
             ShardLanePlan::Wake => true,
         };
         if revised {

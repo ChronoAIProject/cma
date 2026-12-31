@@ -102,6 +102,57 @@ pub fn shard_lane_plan(revised: bool, assigned: usize, previous: u64, current: u
     }
 }
 
+/// The assignment builder supplies both lists in ascending bucket order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires
+        forall |left: int, right: int| 0 <= left < right < previous.len() ==>
+            #[trigger] previous@[left] < #[trigger] previous@[right],
+        forall |left: int, right: int| 0 <= left < right < current.len() ==>
+            #[trigger] current@[left] < #[trigger] current@[right],
+    ensures shard_gained_bucket_result(previous@, current@, result),
+))]
+pub fn shard_gained_bucket(previous: &[u16], current: &[u16]) -> bool {
+    let mut old = 0;
+    let mut new = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            old <= previous.len(), new <= current.len(),
+            forall |left: int, right: int| 0 <= left < right < previous.len() ==>
+                #[trigger] previous@[left] < #[trigger] previous@[right],
+            forall |left: int, right: int| 0 <= left < right < current.len() ==>
+                #[trigger] current@[left] < #[trigger] current@[right],
+            forall |index: int| 0 <= index < new ==> previous@.contains(#[trigger] current@[index]),
+            forall |index: int| 0 <= index < old && new < current.len() ==>
+                (#[trigger] previous@[index]) < current@[new as int],
+        decreases (current.len() - new) + (previous.len() - old),
+    ))]
+    while new < current.len() {
+        let bucket = current[new];
+        if old == previous.len() || previous[old] > bucket {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert forall |index: int| 0 <= index < previous.len()
+                    implies (#[trigger] previous@[index]) != bucket by {
+                    if old < index {
+                        assert(previous@[old as int] < previous@[index]);
+                    }
+                }
+                assert(!previous@.contains(current@[new as int]));
+            }
+            return true;
+        }
+        if previous[old] == bucket {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(previous@.contains(current@[new as int]));
+            }
+            new += 1;
+        }
+        old += 1;
+    }
+    false
+}
+
 /// Only a revised placement with a lane request needs a readiness sample.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_lane_wake_result(revised, requested, result)))]
 pub fn lifecycle_lane_wake(revised: bool, requested: bool) -> bool {

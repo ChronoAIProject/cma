@@ -1118,6 +1118,7 @@ items = [
     "shard_lifecycle::ShardLanePlan::CompareAssignments",
     "shard_lifecycle::ShardLanePlan::Wake",
     "shard_lifecycle::shard_lane_plan",
+    "shard_lifecycle::shard_gained_bucket",
     "receiver::drain_revocation",
     "receiver::drain_failure_phase",
     "receiver::DrainCause",

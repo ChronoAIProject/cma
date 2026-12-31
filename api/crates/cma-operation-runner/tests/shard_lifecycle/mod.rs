@@ -1,7 +1,7 @@
 use cma_operation_runner::agent_ownership::Member;
 use cma_operation_runner::shard_lifecycle::{
     lifecycle_generations_match, lifecycle_lane_wake, lifecycle_scope_windows,
-    shard_lane_plan, shard_member_offset, shard_member_rank, shard_revision_notice,
+    shard_gained_bucket, shard_lane_plan, shard_member_offset, shard_member_rank, shard_revision_notice,
     shard_sample_window, standalone_membership, ShardLanePlan,
 };
 
@@ -94,4 +94,15 @@ fn only_a_local_revised_gap_skips_bucket_comparison() {
     assert_eq!(shard_lane_plan(true, 1, 9, 9), CompareAssignments);
     assert_eq!(shard_lane_plan(true, 0, 8, 10), Quiet);
     assert_eq!(shard_lane_plan(false, 1, 8, 10), Quiet);
+}
+
+#[test]
+fn local_wake_requires_a_new_bucket() {
+    assert!(!shard_gained_bucket(&[], &[]));
+    assert!(shard_gained_bucket(&[], &[0]));
+    assert!(!shard_gained_bucket(&[2, 4], &[4]));
+    assert!(!shard_gained_bucket(&[0, 2, 4, 1023], &[0, 2, 4, 1023]));
+    assert!(shard_gained_bucket(&[2, 4], &[2, 3, 4]));
+    assert!(shard_gained_bucket(&[2, 4], &[2, 4, 5]));
+    assert!(shard_gained_bucket(&[2, 4], &[1, 2]));
 }
