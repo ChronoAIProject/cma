@@ -83,6 +83,22 @@ pub fn nonexecuting_suspend_refusal(stale_fence: bool) -> ImageUpdateRefusal {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageSuspendReplayVerification {
+    Skip,
+    VerifyStopped,
+}
+
+// Rule — Verify a stopped runtime on replay exactly when its suspension permit was retained.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures image_suspend_replay_verification_rule(permit, route)))]
+pub fn image_suspend_replay_verification<P>(permit: Option<&P>) -> ImageSuspendReplayVerification {
+    match permit {
+        Some(_) => ImageSuspendReplayVerification::VerifyStopped,
+        None => ImageSuspendReplayVerification::Skip,
+    }
+}
+
 // Rule — An image suspension can be replayed only after the provider confirms that the runtime is stopped.
 #[cfg_attr(verus_keep_ghost, verus_spec(confirmed => ensures image_suspend_replay_rule(observed, confirmed)))]
 pub fn image_suspend_replay_confirmed<E>(observed: Option<Result<(), E>>) -> bool {

@@ -1,0 +1,7 @@
+--- a/src/credential_material_rules.rs
++++ b/src/credential_material_rules.rs
+@@ -236,3 +236,3 @@
+         Ok(true) => MintWriteDisposition::Written,
+-        Ok(false) => MintWriteDisposition::Refused,
++        Ok(false) => MintWriteDisposition::Uncertain,
+         Err(_) => MintWriteDisposition::Uncertain,

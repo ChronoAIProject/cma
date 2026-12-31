@@ -153,4 +153,14 @@ pub fn check_lifecycle_contextual_parent_rule(
     let both = lifecycle_contextual_parent(Some("workspace"), Some("sandbox"), Some(Some("owner")), "owner");
     assert(match both { ContextualParent::Workspace(id) => id@ == "workspace"@, _ => false }); // checks lifecycle_contextual_parent_rule with lifecycle_authority_client::check_lifecycle_contextual_parent_rule in lifecycle_authority::lifecycle_contextual_parent_rule
 }
+
+pub fn check_lifecycle_replay_sandbox_access_rule<E>(error: E) {
+    let allowed = lifecycle_replay_sandbox_access::<E>(ReplaySandboxRead::Accessible);
+    assert(allowed is Ok);
+    let missing = lifecycle_replay_sandbox_access::<E>(ReplaySandboxRead::Missing);
+    assert(missing matches Err(ReplaySandboxRefusal::Forbidden)); // checks lifecycle_replay_sandbox_access_rule with lifecycle_authority_client::check_lifecycle_replay_sandbox_access_rule in lifecycle_authority::contextual_replay_reads_only_the_admitted_parent
+    let ghost supplied = error;
+    let failed = lifecycle_replay_sandbox_access(ReplaySandboxRead::Failed(error));
+    assert(failed == Err(ReplaySandboxRefusal::Service(supplied)));
+}
 }

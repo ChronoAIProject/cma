@@ -1,5 +1,7 @@
 --- a/src/credential_material_rules_spec.rs
 +++ b/src/credential_material_rules_spec.rs
-@@ -56,1 +56,1 @@
--    result == (!pending && next == Some(requested))
-+    result == (!pending && next == Some(requested)) || (result && next == Some(requested))
+@@ -61,3 +61,3 @@
+ pub open spec fn issuance_generation_allowed_rule(pending: Option<u64>, committed: u64, requested: u64, result: bool) -> bool {
+-    result == (pending.is_none() && requested as int == committed as int + 1)
++    result == (pending.is_none() && requested as int == committed as int + 1) || (result && requested as int == committed as int + 1)
+ }

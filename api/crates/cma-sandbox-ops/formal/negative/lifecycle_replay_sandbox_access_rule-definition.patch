@@ -1,0 +1,7 @@
+--- a/src/lifecycle_authority_rules_spec.rs
++++ b/src/lifecycle_authority_rules_spec.rs
+@@ -86,3 +86,3 @@
+     match result {
+-        Ok(()) => read is Accessible,
++        Ok(()) => read is Accessible || read is Missing,
+         Err(ReplaySandboxRefusal::Forbidden) => read is Missing,

@@ -1,4 +1,8 @@
 verus! {
+pub open spec fn title_watch_allows_work_rule(signal: Option<bool>, result: bool) -> bool {
+    result <==> signal == Some(false)
+}
+
 pub open spec fn title_discovery_allowed_rule(querying: bool, queue_empty: bool, inflight: usize, capacity: usize, result: bool) -> bool {
     !result <==> (querying || !queue_empty || inflight >= capacity)
 }

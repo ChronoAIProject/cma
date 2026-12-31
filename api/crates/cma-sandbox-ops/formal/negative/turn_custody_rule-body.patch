@@ -1,7 +1,6 @@
 --- a/src/operation_rules.rs
 +++ b/src/operation_rules.rs
-@@ -209,3 +209,3 @@
-                 && current.deadline_ms == observed.deadline_ms
--                && current.lease_until_ms >= observed.lease_until_ms
-+
-         }
+@@ -194,3 +194,2 @@
+             current.id == observed.id
+-                && current.kind as u8 == observed.kind as u8
+                 && current.phase as u8 == observed.phase as u8

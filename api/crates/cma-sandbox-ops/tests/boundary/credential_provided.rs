@@ -3,6 +3,7 @@ use cma_sandbox_ops::credential_material::{CredentialCustodyError, CredentialMat
 use cma_sandbox_ops::credential_provided::{retain_supplied, SuppliedCredentialStore};
 use layer2_core::sandbox::{SandboxCredentialAuthority, SandboxCredentialSource};
 use layer2_core::{CoreError, SandboxId, SubjectId};
+use std::sync::Mutex;
 
 fn supplied() -> CredentialMaterial {
     CredentialMaterial {
@@ -24,14 +25,36 @@ fn supplied() -> CredentialMaterial {
     }
 }
 
-struct Duplicate(Option<CredentialMaterial>);
+struct Custody {
+    write: Result<(), CredentialCustodyError>,
+    read: Result<Option<CredentialMaterial>, CredentialCustodyError>,
+    calls: Mutex<Vec<&'static str>>,
+}
+
+impl Custody {
+    fn new(
+        write: Result<(), CredentialCustodyError>,
+        read: Result<Option<CredentialMaterial>, CredentialCustodyError>,
+    ) -> Self {
+        Self {
+            write,
+            read,
+            calls: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn duplicate(read: Option<CredentialMaterial>) -> Self {
+        Self::new(Err(CredentialCustodyError::Duplicate), Ok(read))
+    }
+}
 
 #[async_trait::async_trait]
-impl SuppliedCredentialStore for Duplicate {
+impl SuppliedCredentialStore for Custody {
     async fn insert(&self, material: CredentialMaterial) -> Result<(), CredentialCustodyError> {
         assert_eq!(material.sandbox_id.as_str(), "sandbox");
         assert_eq!(material.authority.generation, 1);
-        Err(CredentialCustodyError::Duplicate)
+        self.calls.lock().unwrap().push("insert");
+        self.write.clone()
     }
 
     async fn get(
@@ -41,13 +64,14 @@ impl SuppliedCredentialStore for Duplicate {
     ) -> Result<Option<CredentialMaterial>, CredentialCustodyError> {
         assert_eq!(sandbox_id.as_str(), "sandbox");
         assert_eq!(generation, 1);
-        Ok(self.0.clone())
+        self.calls.lock().unwrap().push("read");
+        self.read.clone()
     }
 }
 
 #[tokio::test]
 async fn duplicate_supplied_key_requires_exact_durable_material() {
-    retain_supplied(&Duplicate(Some(supplied())), supplied())
+    retain_supplied(&Custody::duplicate(Some(supplied())), supplied())
         .await
         .unwrap();
     let mut foreign = supplied();
@@ -66,12 +90,52 @@ async fn duplicate_supplied_key_requires_exact_durable_material() {
     value.value = SecretValue::new("different".into());
     for different in [foreign, owner, source, hash, scope, value] {
         assert!(matches!(
-            retain_supplied(&Duplicate(Some(different)), supplied()).await,
+            retain_supplied(&Custody::duplicate(Some(different)), supplied()).await,
             Err(CoreError::InvalidState(message)) if message == "provided credential custody conflicts with this binding"
         ));
     }
     assert!(matches!(
-        retain_supplied(&Duplicate(None), supplied()).await,
+        retain_supplied(&Custody::duplicate(None), supplied()).await,
         Err(CoreError::RuntimeUnavailable(message)) if message == "provided credential custody disappeared"
     ));
+}
+
+#[tokio::test]
+async fn supplied_custody_reads_back_only_a_duplicate() {
+    let stored = Custody::new(Ok(()), Ok(None));
+    assert!(retain_supplied(&stored, supplied()).await.is_ok());
+    assert_eq!(*stored.calls.lock().unwrap(), ["insert"]);
+
+    for error in [
+        CredentialCustodyError::Unavailable("unavailable response".into()),
+        CredentialCustodyError::Corrupt("unusable response".into()),
+    ] {
+        let rejected = Custody::new(Err(error), Ok(Some(supplied())));
+        assert!(matches!(
+            retain_supplied(&rejected, supplied()).await,
+            Err(CoreError::RuntimeUnavailable(message)) if message == "provided credential custody is unavailable"
+        ));
+        assert_eq!(*rejected.calls.lock().unwrap(), ["insert"]);
+    }
+
+    let duplicate = Custody::duplicate(Some(supplied()));
+    assert!(retain_supplied(&duplicate, supplied()).await.is_ok());
+    assert_eq!(*duplicate.calls.lock().unwrap(), ["insert", "read"]);
+
+    let missing = Custody::duplicate(None);
+    assert!(matches!(
+        retain_supplied(&missing, supplied()).await,
+        Err(CoreError::RuntimeUnavailable(message)) if message == "provided credential custody disappeared"
+    ));
+    assert_eq!(*missing.calls.lock().unwrap(), ["insert", "read"]);
+
+    let failed = Custody::new(
+        Err(CredentialCustodyError::Duplicate),
+        Err(CredentialCustodyError::Unavailable("read response".into())),
+    );
+    assert!(matches!(
+        retain_supplied(&failed, supplied()).await,
+        Err(CoreError::RuntimeUnavailable(message)) if message == "provided credential custody is unavailable"
+    ));
+    assert_eq!(*failed.calls.lock().unwrap(), ["insert", "read"]);
 }

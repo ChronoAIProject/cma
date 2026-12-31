@@ -2,7 +2,7 @@
 use super::*;
 
 impl ProviderFundingAdapter {
-    // formal: blocked — Async provider recover before identical reserve replay and fenced adoption | absent_receipt_replays_exact_request_and_transport_failure_does_not
+    // formal: blocked — Async provider recover before identical reserve replay and fenced adoption | funding_ports::absent_receipt_replays_exact_request_and_transport_failure_does_not
     pub(super) async fn recover_pending(
         &self,
         state: &mut SandboxBillingState,
@@ -18,7 +18,7 @@ impl ProviderFundingAdapter {
         self.adopt_pending(state, &request, receipt).await
     }
 
-    // formal: blocked — Async ordered generation/quote/pending saves and provider requests using proved capacity, advance, quote and current-window rules | reserve_is_durable_idempotent_and_renews_only_at_boundary
+    // formal: blocked — Async ordered generation/quote/pending saves and provider requests using proved capacity, advance, quote and current-window rules | funding_ports::reserve_is_durable_idempotent_and_renews_only_at_boundary
     pub(super) async fn fund(
         &self,
         sandbox: &Sandbox,

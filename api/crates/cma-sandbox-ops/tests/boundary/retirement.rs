@@ -55,11 +55,11 @@ fn admission_qualifies_every_request_field() {
         now_ms: 0,
     };
     assert!(matches!(
-        request.admit(SandboxStatus::Active, None),
+        request.classify_admission(SandboxStatus::Active, None),
         Ok(RetireAdmission::Seal(lease)) if lease.owner_member == long
     ));
     assert!(matches!(
-        request.admit(SandboxStatus::Retired, None),
+        request.classify_admission(SandboxStatus::Retired, None),
         Ok(RetireAdmission::Replay)
     ));
     let empty_sandbox = SandboxId(String::new());
@@ -87,7 +87,7 @@ fn admission_qualifies_every_request_field() {
         },
     ] {
         assert!(matches!(
-            invalid.admit(SandboxStatus::Retired, None),
+            invalid.classify_admission(SandboxStatus::Retired, None),
             Err(SandboxStoreError::InvalidTransaction(
                 "retirement request identity or time is invalid"
             ))

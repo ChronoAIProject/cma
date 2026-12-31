@@ -98,7 +98,7 @@ pub(super) async fn prepare_unsealed(
         member: &lease.owner_member,
         now_ms: accepted_at_ms,
     };
-    if !matches!(request.admit(predecessor.status, predecessor.op_lease.as_ref()),
+    if !matches!(request.classify_admission(predecessor.status, predecessor.op_lease.as_ref()),
         Ok(RetireAdmission::Seal(expected)) if expected == *lease)
     {
         return Err(invalid());

@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_admission_spec.rs
++++ b/src/worker/lifecycle/image_update_admission_spec.rs
+@@ -40,3 +40,3 @@
+ ) -> bool {
+-    (route is VerifyStopped) <==> permit.is_some()
++    permit.is_some() ==> route is VerifyStopped
+ }

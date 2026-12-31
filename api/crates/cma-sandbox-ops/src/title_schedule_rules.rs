@@ -8,6 +8,12 @@ include!("title_schedule_rules_spec.rs");
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const PAGE_SIZE: u16 = 20;
 
+// Rule — Scheduling may continue only when the observed shutdown signal is false.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures title_watch_allows_work_rule(signal, result)))]
+pub fn title_watch_allows_work(signal: Option<bool>) -> bool {
+    matches!(signal, Some(false))
+}
+
 // Rule — Only an idle discovery lane with an empty queue and one free work slot may request another page.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures title_discovery_allowed_rule(querying, queue_empty, inflight, capacity, result)))]
 pub fn title_discovery_allowed(

@@ -43,19 +43,6 @@ pub fn check_workspace_runtime_rule(high: u64, recorded: Option<u64>, boot: Opti
     assert(old.is_none());
 }
 
-pub fn check_workspace_parent_operation_rule(original: ParentOperation<'_>, current: ParentOperation<'_>) {
-    let ghost original_deadline = original.deadline_ms;
-    let ghost current_deadline = current.deadline_ms;
-    let matched = workspace_same_parent_operation(Some(original), Some(current), true);
-    assert(matched ==> original_deadline == current_deadline); // checks workspace_parent_operation_rule with check_workspace_parent_operation_rule in worker_custody::workspace_parent_operation_rule
-    let absent = workspace_same_parent_operation(None, None, false);
-    assert(absent);
-    let original = ParentOperation { id: "operation", fence: 9, owner: "worker", deadline_ms: 100 };
-    let current = ParentOperation { id: "operation", fence: 9, owner: "worker", deadline_ms: 101 };
-    let changed = workspace_same_parent_operation(Some(original), Some(current), true);
-    assert(!changed);
-}
-
 pub fn check_agent_restart_fence_rule(origin: u64, current: u64) {
     let admitted = admits_agent_restart(true, true, origin, current);
     assert(admitted ==> origin > 0 && origin <= current); // checks agent_restart_fence_rule with check_agent_restart_fence_rule in worker_custody::agent_restart_fence_rule

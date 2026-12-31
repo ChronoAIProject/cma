@@ -12,7 +12,7 @@ pub struct Report<E> {
     pub error: Option<E>,
 }
 
-// formal: blocked — FuturesUnordered and BTreeSet admit bounded work and drain the settled prefix after error or shutdown; slot predicate is proved | observed_error_closes_admission_and_drains_held_siblings_before_return
+// formal: blocked — FuturesUnordered and BTreeSet admit bounded work and drain the settled prefix after error or shutdown; slot predicate is proved | reconciliation_boundary::observed_error_closes_admission_and_drains_held_siblings_before_return
 pub async fn run<T, E, F, Fut>(
     items: impl IntoIterator<Item = T>,
     limit: usize,

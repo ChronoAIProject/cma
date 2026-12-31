@@ -878,6 +878,53 @@ mod skill_cases {
     }
 
     #[test]
+    fn reconnect_compares_the_recorded_settings() {
+        use cma_sandbox_ops::agent_worker::connection_recovery_progress::same_recovery_observation;
+
+        let mut observed = fixture_agent();
+        let mut settings = observed.settings();
+        settings.system_prompt = None;
+        observed.conversation.settings = Some(settings);
+        assert!(same_recovery_observation(&observed, &observed));
+
+        let mut changed = observed.clone();
+        changed.conversation.settings.as_mut().unwrap().system_prompt = Some(String::new());
+        assert!(!same_recovery_observation(&observed, &changed));
+
+        let mut changed = observed.clone();
+        changed.conversation.settings.as_mut().unwrap().permission_mode = PermissionLevel::Guarded;
+        assert!(!same_recovery_observation(&observed, &changed));
+
+        let mut changed = observed.clone();
+        changed.conversation.settings = None;
+        assert!(!same_recovery_observation(&observed, &changed));
+    }
+
+    #[test]
+    fn reconnect_first_dispatch_qualifies_the_new_record() {
+        use cma_sandbox_ops::agent_worker::connection_recovery_progress::same_recovery_observation;
+        use layer2_core::sandbox::FirstMessageRecord;
+
+        let observed = fixture_agent();
+        let mut queued = observed.clone();
+        queued.conversation.first_message = Some(
+            FirstMessageRecord::new("origin", "prompt", observed.created_at.clone()).unwrap(),
+        );
+        assert!(same_recovery_observation(&observed, &queued));
+        assert!(!same_recovery_observation(&queued, &observed));
+
+        let mut working = queued.clone();
+        working.status = AgentStatus::Working;
+        assert!(!same_recovery_observation(&observed, &working));
+
+        let mut invalid = queued.clone();
+        invalid.conversation.first_message.as_mut().unwrap().payload_sha256 = "different".into();
+        assert!(!same_recovery_observation(&observed, &invalid));
+        assert!(!same_recovery_observation(&queued, &invalid));
+        assert!(same_recovery_observation(&invalid, &invalid));
+    }
+
+    #[test]
     fn agent_create_origin_rule() {
         use cma_sandbox_ops::agent_worker::create_completion::{emit, CompletionTiming};
         use std::io::{self, Write};
@@ -2110,6 +2157,12 @@ fn public_retained_journal_requires_the_exact_home() {
 #[path = "boundary/funding_contracts.rs"]
 mod funding_contracts;
 
+#[path = "../src/funding/tests/fixture.rs"]
+mod funding_fixture;
+
+#[path = "boundary/funding_ports.rs"]
+mod funding_ports;
+
 #[path = "boundary/operation_contracts.rs"]
 mod operation_contracts;
 
@@ -2121,6 +2174,12 @@ mod funding_reconciliation;
 
 #[path = "boundary/review_boundary.rs"]
 mod review_boundary;
+
+#[path = "boundary/worker_diagnostics.rs"]
+mod worker_diagnostics;
+
+#[path = "boundary/reconciliation_boundary.rs"]
+mod reconciliation_boundary;
 
 #[path = "boundary/worker_lifecycle.rs"]
 mod worker_lifecycle;

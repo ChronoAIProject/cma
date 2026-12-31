@@ -5,12 +5,12 @@ use super::support::WorkerFailure;
 
 static HOLDS: AtomicU64 = AtomicU64::new(0);
 
-// formal: blocked — Forward the observed failure to the process-local atomic ledger counter | counts_only_holds_with_unknown_occupancy_and_no_caller_payload
+// formal: blocked — Forward the observed failure to the process-local atomic ledger counter | worker_diagnostics::counts_only_holds_with_unknown_occupancy_and_no_caller_payload
 pub fn observe(failure: &WorkerFailure) {
     record(&HOLDS, failure);
 }
 
-// formal: blocked — Atomic saturation, Metrics and root tracing only for closed hold class | counts_only_holds_with_unknown_occupancy_and_no_caller_payload
+// formal: blocked — Atomic saturation, Metrics and root tracing only for closed hold class | worker_diagnostics::counts_only_holds_with_unknown_occupancy_and_no_caller_payload
 fn record(counter: &AtomicU64, failure: &WorkerFailure) {
     if failure.is_startup_hold() {
         metrics::counter!("cma_runtime_startup_holds_total").increment(1);

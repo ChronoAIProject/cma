@@ -32,7 +32,9 @@ fn every_unsealed_status_admits_and_preserves_the_fence_high_water() {
         SandboxStatus::Rotating,
         SandboxStatus::Failed,
     ] {
-        let RetireAdmission::Seal(lease) = request.admit(status, Some(&prior)).unwrap() else {
+        let RetireAdmission::Seal(lease) =
+            request.classify_admission(status, Some(&prior)).unwrap()
+        else {
             panic!("unexpected replay from {status:?}");
         };
         assert_eq!(lease.op_kind, MajorOpKind::RetireSandbox);
@@ -41,7 +43,7 @@ fn every_unsealed_status_admits_and_preserves_the_fence_high_water() {
     }
     for status in [SandboxStatus::Retiring, SandboxStatus::Retired] {
         assert!(matches!(
-            request.admit(status, Some(&prior)).unwrap(),
+            request.classify_admission(status, Some(&prior)).unwrap(),
             RetireAdmission::Replay
         ));
     }

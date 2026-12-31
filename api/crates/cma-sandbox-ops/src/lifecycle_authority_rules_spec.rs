@@ -79,4 +79,14 @@ pub open spec fn lifecycle_contextual_parent_rule(
         ContextualParent::Sandbox(id) => !foreign && workspace.is_none() && sandbox.is_some() && id@ == sandbox.unwrap()@,
     }
 }
+
+pub open spec fn lifecycle_replay_sandbox_access_rule<E>(
+    read: ReplaySandboxRead<E>, result: Result<(), ReplaySandboxRefusal<E>>,
+) -> bool {
+    match result {
+        Ok(()) => read is Accessible,
+        Err(ReplaySandboxRefusal::Forbidden) => read is Missing,
+        Err(ReplaySandboxRefusal::Service(error)) => read == ReplaySandboxRead::Failed(error),
+    }
+}
 }

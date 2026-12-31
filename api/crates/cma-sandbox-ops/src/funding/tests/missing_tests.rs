@@ -1,31 +1,6 @@
 use super::*;
 
 #[tokio::test]
-async fn purged_sandbox_recovers_committed_pending_receipt_without_new_admission() {
-    let h = pending().await;
-    let original = h.saved().await;
-    let pending = original.pending.clone().unwrap();
-    let receipt = h.provider.receipts.lock().unwrap()[&pending.request_id].clone();
-    assert_eq!(h.adapter.renew_due(at(500)).await.unwrap(), 1);
-    let recovered = h.saved().await;
-    assert!(recovered.pending.is_none());
-    assert_eq!(recovered.current.as_ref(), Some(&receipt));
-    assert_eq!(recovered.windows.len(), 1);
-    assert_eq!(recovered.windows[0].window, receipt);
-    assert!(recovered.windows[0].evidence.is_none());
-    assert_eq!(recovered.operation_id, original.operation_id);
-    assert_eq!(recovered.runtime_generation, original.runtime_generation);
-    assert_eq!(h.provider.quotes.load(Ordering::SeqCst), 1);
-    assert_eq!(h.provider.requests.lock().unwrap().as_slice(), &[pending]);
-    assert!(h.provider.evidence.lock().unwrap().is_empty());
-    no_controls(&h);
-    assert_eq!(recovered.retry_at, 560);
-    h.adapter.renew_due(at(561)).await.unwrap();
-    assert_eq!(h.saved().await.windows.len(), 1);
-    assert_eq!(h.provider.recoveries.lock().unwrap().len(), 2);
-}
-
-#[tokio::test]
 async fn missing_receipt_and_lookup_failure_preserve_unknown_intent_and_retry_gate() {
     for outage in [false, true] {
         let h = pending().await;
@@ -48,46 +23,6 @@ async fn missing_receipt_and_lookup_failure_preserve_unknown_intent_and_retry_ga
         assert_eq!(h.provider.recoveries.lock().unwrap().len(), 2);
         assert_eq!(h.provider.requests.lock().unwrap().len(), 1);
         assert_eq!(h.provider.quotes.load(Ordering::SeqCst), 1);
-        assert!(h.provider.evidence.lock().unwrap().is_empty());
-        no_controls(&h);
-    }
-}
-
-#[tokio::test]
-async fn missing_recovery_rejects_local_identity_and_predecessor_conflicts_before_lookup() {
-    for field in [
-        "owner",
-        "sandbox",
-        "generation",
-        "operation",
-        "quote",
-        "predecessor",
-    ] {
-        let h = pending().await;
-        let mut original = h.saved().await;
-        let request = original.pending.as_mut().unwrap();
-        match field {
-            "owner" => request.owner_id = "foreign".into(),
-            "sandbox" => request.sandbox_id = "foreign".into(),
-            "generation" => request.runtime_generation += 1,
-            "operation" => request.operation_id = "foreign".into(),
-            "quote" => request.quote_id = "foreign".into(),
-            "predecessor" => request.previous_window_id = Some("foreign".into()),
-            _ => unreachable!(),
-        }
-        h.state.save(&mut original).await.unwrap();
-        assert!(
-            matches!(
-                h.adapter.reconcile(original.clone(), at(500)).await,
-                Err(FundingError::Invalid(_))
-            ),
-            "{field}"
-        );
-        let saved = h.saved().await;
-        assert_eq!(saved.pending, original.pending, "{field}");
-        assert_eq!(saved.current, original.current, "{field}");
-        assert_eq!(saved.windows, original.windows, "{field}");
-        assert_eq!(h.provider.recoveries.lock().unwrap().len(), 1, "{field}");
         assert!(h.provider.evidence.lock().unwrap().is_empty());
         no_controls(&h);
     }
@@ -201,37 +136,6 @@ async fn missing_recovery_rejects_foreign_receipts_without_adopting_or_sending()
         assert!(saved.windows.is_empty());
         assert!(h.provider.evidence.lock().unwrap().is_empty());
         assert_eq!(h.provider.requests.lock().unwrap().len(), 1);
-        no_controls(&h);
-    }
-}
-
-#[tokio::test]
-async fn failed_or_uncertain_adoption_never_sends_unconfirmed_state_and_restart_is_idempotent() {
-    for committed in [false, true] {
-        let h = pending().await;
-        h.state
-            .events
-            .lock()
-            .unwrap()
-            .push(event(&h.sandbox, 1, 100, 400));
-        if committed {
-            h.state.lose_adoption_ack.store(true, Ordering::SeqCst);
-        } else {
-            h.state.fail_adoption.store(true, Ordering::SeqCst);
-        }
-        assert_eq!(h.adapter.renew_due(at(500)).await.unwrap(), 0);
-        let saved = h.saved().await;
-        assert_eq!(saved.pending.is_none(), committed);
-        assert_eq!(saved.windows.len(), usize::from(committed));
-        assert!(h.provider.evidence.lock().unwrap().is_empty());
-        let restarted =
-            ProviderFundingAdapter::new(h.provider.clone(), h.state.clone(), h.control.clone());
-        restarted.renew_due(at(561)).await.unwrap();
-        restarted.renew_due(at(622)).await.unwrap();
-        assert!(h.saved().await.pending.is_none());
-        assert!(h.saved().await.windows.is_empty());
-        assert_eq!(h.provider.requests.lock().unwrap().len(), 1);
-        assert_eq!(h.provider.evidence.lock().unwrap().len(), 1);
         no_controls(&h);
     }
 }

@@ -1,7 +1,6 @@
 --- a/src/operation_rules.rs
 +++ b/src/operation_rules.rs
-@@ -313,3 +313,3 @@
-         && current.active_turn == observed.active_turn
--        && current.operation_fence == observed.operation_fence
-+
-         && same_settings
+@@ -326,3 +326,2 @@
+                     && before.reasoning_effort as u8 == after.reasoning_effort as u8
+-                    && before.permission_mode as u8 == after.permission_mode as u8
+                     && system_prompt_matches

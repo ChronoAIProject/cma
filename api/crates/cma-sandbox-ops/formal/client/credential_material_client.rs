@@ -1,3 +1,5 @@
+use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
+use cma_sandbox_ops::credential_material::IssuanceIdentity;
 use cma_sandbox_ops::credential_material_rules::*;
 
 verus! {
@@ -87,13 +89,26 @@ pub fn check_image_credential_identity_rule(
     });
     assert(same && !without_endpoint && !changed_grants);
 }
-pub fn check_replayed_material_rule(fence: u64, expiry: Option<u64>, now: u64) {
-    let result = replayed_material(true, fence, 7, 2, 2, "at", "at", expiry, now);
-    assert(result ==> fence == 7 && expiry.is_some() && expiry.unwrap() > now);
-    let accepted = replayed_material(true, 7, 7, 2, 2, "at", "at", Some(51), 50);
+pub fn check_replayed_material_rule(
+    identity: &IssuanceIdentity, recorded_fence: u64, originating_fence: u64,
+    observed_generation: u64, recorded_generation: u64, issued: &str, created: &str,
+    expiry: Option<u64>, now: u64, provider_identity: String, request_digest: String,
+) {
+    let result = replayed_material(
+        identity, recorded_fence, originating_fence, observed_generation, recorded_generation,
+        issued, created, expiry, now,
+    );
+    let ghost live = match expiry { Some(time) => now < time, None => false };
+    let ghost exact = (*identity) is Prepared && recorded_fence == originating_fence
+        && observed_generation == recorded_generation && issued@ == created@ && live;
+    assert(result == exact); // checks replayed_material_rule with check_replayed_material_rule in credential_material::replayed_material_rule
+    let prepared = IssuanceIdentity::Prepared { provider_identity, request_digest };
+    let accepted = replayed_material(&prepared, 7, 7, 2, 2, "at", "at", Some(51), 50);
     assert(accepted);
-    let refused = replayed_material(true, 7, 7, 2, 2, "at", "at", Some(50), 50);
-    assert(!refused); // checks replayed_material_rule with check_replayed_material_rule in credential_material::replayed_material_rule
+    let expired = replayed_material(&prepared, 7, 7, 2, 2, "at", "at", Some(50), 50);
+    assert(!expired);
+    let legacy = replayed_material(&IssuanceIdentity::LegacyUnobserved, 7, 7, 2, 2, "at", "at", Some(51), 50);
+    assert(!legacy);
 }
 pub fn check_issuer_retryable_status_rule(status: u16) {
     let result = issuer_retryable_status(status);
@@ -143,21 +158,42 @@ pub fn check_issuance_scope_current_rule(issued: u64, floor: u64, scope: bool) {
     let result = issuance_scope_current(7, 7, true);
     assert(!result); // checks issuance_scope_current_rule with check_issuance_scope_current_rule in credential_material::issuance_scope_current_rule
 }
-pub fn check_issuance_operation_allowed_rule(admitted: &str, sandbox: &str, kind: bool, executing: bool) {
-    let result = issuance_operation_allowed(admitted, sandbox, kind, executing);
-    assert(result ==> admitted@ == sandbox@ && kind && executing);
-    let result = issuance_operation_allowed("s", "s", true, true);
-    assert(result);
-    let result = issuance_operation_allowed("s", "s", true, false);
-    assert(!result); // checks issuance_operation_allowed_rule with check_issuance_operation_allowed_rule in credential_material::issuance_operation_allowed_rule
+pub fn check_issuance_operation_allowed_rule(
+    admitted: &str, sandbox: &str, issuance: CredentialIssuanceOperation,
+    kind: MajorOpKind, phase: OpExecPhase,
+) {
+    let result = issuance_operation_allowed(admitted, sandbox, issuance, kind, phase);
+    let ghost allowed = match issuance {
+        CredentialIssuanceOperation::Create => kind is ClaimPreparedSandbox || kind is ProvisionSandbox,
+        CredentialIssuanceOperation::Revive => kind is ReviveSandbox,
+    };
+    assert(result == (admitted@ == sandbox@ && allowed && phase is Executing)); // checks issuance_operation_allowed_rule with check_issuance_operation_allowed_rule in credential_material::issuance_operation_allowed_rule
+    let create = CredentialIssuanceOperation::Create;
+    let revive = CredentialIssuanceOperation::Revive;
+    let live = OpExecPhase::Executing;
+    let original = issuance_operation_allowed("one", "one", create, MajorOpKind::ClaimPreparedSandbox, live);
+    assert(original);
+    let foreign_kind = issuance_operation_allowed("one", "one", revive, MajorOpKind::ProvisionSandbox, live);
+    assert(!foreign_kind);
 }
-pub fn check_issuance_generation_allowed_rule(pending: bool, next: Option<u64>, requested: u64) {
-    let result = issuance_generation_allowed(pending, next, requested);
-    assert(result ==> !pending && next == Some(requested));
-    let result = issuance_generation_allowed(false, Some(4), 4);
-    assert(result);
-    let result = issuance_generation_allowed(true, Some(4), 4);
-    assert(!result); // checks issuance_generation_allowed_rule with check_issuance_generation_allowed_rule in credential_material::issuance_generation_allowed_rule
+pub fn check_issuance_generation_allowed_rule(pending: Option<u64>, committed: u64, requested: u64) {
+    let result = issuance_generation_allowed(pending, committed, requested);
+    assert(result == (pending is None && requested as int - 1 == committed as int)); // checks issuance_generation_allowed_rule with check_issuance_generation_allowed_rule in credential_material::issuance_generation_allowed_rule
+    let next = issuance_generation_allowed(None, 3, 4);
+    assert(next);
+    let staged = issuance_generation_allowed(Some(4), 3, 4);
+    assert(!staged);
+    let overflow = issuance_generation_allowed(None, u64::MAX, 0);
+    assert(!overflow);
+}
+pub fn check_mint_write_disposition_rule(write: &Result<bool, u8>) {
+    let disposition = mint_write_disposition(write);
+    let ghost expected = match *write {
+        Ok(true) => MintWriteDisposition::Written,
+        Ok(false) => MintWriteDisposition::Refused,
+        Err(_) => MintWriteDisposition::Uncertain,
+    };
+    assert(disposition == expected); // checks mint_write_disposition_rule with check_mint_write_disposition_rule in credential_material::mint_write_disposition_rule
 }
 pub fn check_mint_result_matches_rule(observed: &str, owner: &str, source: bool, authority: bool, route: bool, material: bool) {
     let result = mint_result_matches(observed, owner, source, authority, route, material);

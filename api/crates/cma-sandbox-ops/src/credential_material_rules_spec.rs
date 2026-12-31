@@ -47,8 +47,8 @@ pub open spec fn image_credential_identity_rule(
     &&& matched ==> same_identity && same_grants
     &&& same_identity && same_grants ==> matched
 }
-pub open spec fn replayed_material_rule(prepared: bool, original_fence: u64, admitted_fence: u64, authority_generation: u64, intent_generation: u64, issued: &str, created: &str, expires: Option<u64>, now: u64, result: bool) -> bool {
-    result == (prepared && original_fence == admitted_fence && authority_generation == intent_generation && issued@ == created@
+pub open spec fn replayed_material_rule(identity: &IssuanceIdentity, original_fence: u64, admitted_fence: u64, authority_generation: u64, intent_generation: u64, issued: &str, created: &str, expires: Option<u64>, now: u64, result: bool) -> bool {
+    result == ((*identity) is Prepared && original_fence == admitted_fence && authority_generation == intent_generation && issued@ == created@
         && expires.is_some() && expires.unwrap() > now)
 }
 pub open spec fn issuer_retryable_status_rule(status: u16, result: bool) -> bool {
@@ -81,11 +81,24 @@ pub open spec fn issuance_resume_rule(owned: bool, unknown: bool, admitted: bool
 pub open spec fn issuance_scope_current_rule(issued: u64, floor: u64, scope_matches: bool, result: bool) -> bool {
     result == (issued > floor && scope_matches)
 }
-pub open spec fn issuance_operation_allowed_rule(admitted_sandbox: &str, sandbox: &str, admitted_kind: bool, executing: bool, result: bool) -> bool {
-    result == (admitted_sandbox@ == sandbox@ && admitted_kind && executing)
+pub open spec fn issuance_operation_allowed_rule(
+    admitted_sandbox: &str, sandbox: &str, issuance: CredentialIssuanceOperation,
+    kind: MajorOpKind, phase: OpExecPhase, result: bool,
+) -> bool {
+    let eligible_kind = (kind is ClaimPreparedSandbox && issuance is Create)
+        || (kind is ProvisionSandbox && issuance is Create)
+        || (kind is ReviveSandbox && issuance is Revive);
+    result == (admitted_sandbox@ == sandbox@ && eligible_kind && phase is Executing)
 }
-pub open spec fn issuance_generation_allowed_rule(pending: bool, next: Option<u64>, requested: u64, result: bool) -> bool {
-    result == (!pending && next == Some(requested))
+pub open spec fn issuance_generation_allowed_rule(pending: Option<u64>, committed: u64, requested: u64, result: bool) -> bool {
+    result == (pending.is_none() && requested as int == committed as int + 1)
+}
+pub open spec fn mint_write_disposition_rule<E>(write: &Result<bool, E>, result: MintWriteDisposition) -> bool {
+    match result {
+        MintWriteDisposition::Written => *write == Ok(true),
+        MintWriteDisposition::Refused => *write == Ok(false),
+        MintWriteDisposition::Uncertain => (*write) is Err,
+    }
 }
 pub open spec fn mint_result_matches_rule(observed_owner: &str, owner: &str, source: bool, authority: bool, route: bool, material: bool, result: bool) -> bool {
     result == (observed_owner@ == owner@ && source && authority && route && material)

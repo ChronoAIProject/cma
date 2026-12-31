@@ -2,34 +2,6 @@
 use super::*;
 
 #[tokio::test]
-async fn non_cohort_generation_remains_unbilled_across_retry_restart_and_sweep() {
-    let mut h = Harness::new();
-    *h.provider.fail_quote.lock().unwrap() = Some(FundingError::NotEnrolled);
-    h.sandbox.runtime = None;
-    assert_eq!(h.fund(100).await.unwrap(), None);
-    let state = h.saved().await;
-    assert_eq!(state.unbilled_generation, Some(1));
-    assert!(state.quote.is_none() && state.pending.is_none() && state.current.is_none());
-    assert!(state.windows.is_empty() && state.last_error.is_none());
-    assert_eq!(state.attempts, 0);
-
-    // A later outage or flag enablement cannot enroll an already free runtime.
-    *h.provider.fail_quote.lock().unwrap() = Some(transient());
-    h.adapter = ProviderFundingAdapter::new(h.provider.clone(), h.state.clone(), h.control.clone());
-    h.sandbox.runtime = sandbox().runtime;
-    assert_eq!(h.fund(200).await.unwrap(), None);
-    h.adapter.settle(&h.sandbox, at(201)).await.unwrap();
-    assert_eq!(h.adapter.renew_due(at(500)).await.unwrap(), 0);
-    h.adapter.reconcile(state, at(500)).await.unwrap();
-    assert_eq!(h.provider.quotes.load(Ordering::SeqCst), 1);
-    assert!(h.provider.requests.lock().unwrap().is_empty());
-    assert!(h.provider.receipts.lock().unwrap().is_empty());
-    assert!(h.provider.evidence.lock().unwrap().is_empty());
-    assert!(h.control.deadlines.lock().unwrap().is_empty());
-    assert!(h.control.pauses.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn non_cohort_resumes_are_unbilled_and_later_enrollment_is_prospective() {
     let mut h = Harness::new();
     *h.provider.fail_quote.lock().unwrap() = Some(FundingError::NotEnrolled);

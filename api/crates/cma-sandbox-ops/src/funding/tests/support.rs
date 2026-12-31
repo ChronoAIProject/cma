@@ -126,6 +126,7 @@ pub(super) struct Provider {
     pub(super) fail_reserve: Mutex<Option<FundingError>>,
     pub(super) lose_reserve: AtomicBool,
     pub(super) lose_evidence: AtomicBool,
+    pub(super) fail_evidence: Mutex<Option<FundingError>>,
     pub(super) fail_recover: AtomicBool,
 }
 impl Provider {
@@ -142,6 +143,7 @@ impl Provider {
             fail_reserve: Mutex::new(None),
             lose_reserve: AtomicBool::new(false),
             lose_evidence: AtomicBool::new(false),
+            fail_evidence: Mutex::new(None),
             fail_recover: AtomicBool::new(false),
         })
     }
@@ -225,6 +227,9 @@ impl FundingProvider for Provider {
             "freeze before first send"
         );
         self.evidence.lock().unwrap().push(request);
+        if let Some(error) = self.fail_evidence.lock().unwrap().take() {
+            return Err(error);
+        }
         if self.lose_evidence.swap(false, Ordering::SeqCst) {
             return Err(transient());
         }
@@ -302,10 +307,4 @@ pub(super) fn replacement(sandbox: &Sandbox) -> Sandbox {
     binding.runtime_id = "runtime-replacement".into();
     next.revision += 1;
     next
-}
-
-pub(crate) fn excluded_funding() -> Arc<dyn SandboxFundingAdapter> {
-    let h = Harness::new();
-    *h.provider.fail_quote.lock().unwrap() = Some(FundingError::NotEnrolled);
-    h.adapter
 }

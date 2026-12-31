@@ -177,7 +177,7 @@ pub(in crate::store) async fn prepare_seal_with_claim(
     }
 
     let lease = match request
-        .admit(parent.status, parent.lease.as_ref())
+        .classify_admission(parent.status, parent.lease.as_ref())
         .map_err(ApplyError::Domain)?
     {
         RetireAdmission::Seal(lease) => {

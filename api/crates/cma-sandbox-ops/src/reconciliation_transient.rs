@@ -46,7 +46,7 @@ fn record(error: AdapterError, failure: Option<StartupFailure>) -> SandboxStoreE
     mapped
 }
 
-// formal: blocked — Async task-local store observation; exact returned error correlation is proved and covered through the scoped entry point | only_the_attempts_own_transient_runtime_failure_is_transient
+// formal: blocked — Async task-local store observation; exact returned error correlation is proved and covered through the scoped entry point | reconciliation_boundary::only_the_attempts_own_transient_runtime_failure_is_transient
 pub async fn classify<T>(
     attempt: impl Future<Output = Result<T, SandboxStoreError>>,
 ) -> (Result<T, SandboxStoreError>, Option<StartupFailure>) {

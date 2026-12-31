@@ -1,7 +1,7 @@
 use super::*;
 
 impl ProviderFundingAdapter {
-    // formal: blocked — Async duplicate receipt lookup and CAS of the whole retained window after exact receipt validation | failed_or_uncertain_adoption_never_sends_unconfirmed_state_and_restart_is_idempotent
+    // formal: blocked — Async duplicate receipt lookup and CAS of the whole retained window after exact receipt validation | funding_ports::failed_or_uncertain_adoption_never_sends_unconfirmed_state_and_restart_is_idempotent
     pub(super) async fn adopt_pending(
         &self,
         state: &mut SandboxBillingState,
@@ -46,7 +46,7 @@ impl ProviderFundingAdapter {
         Ok(())
     }
 
-    // formal: blocked — Async missing Sandbox evidence send and recovery lookup only, with retained pending request validation and bounded retry | purged_sandbox_recovers_committed_pending_receipt_without_new_admission
+    // formal: blocked — Async missing Sandbox evidence send and recovery lookup only, with retained pending request validation and bounded retry | funding_ports::purged_sandbox_recovers_committed_pending_receipt_without_new_admission
     pub(super) async fn reconcile_missing(
         &self,
         mut state: SandboxBillingState,
@@ -86,7 +86,7 @@ impl ProviderFundingAdapter {
         self.state.save(&mut state).await
     }
 
-    // formal: blocked — Async reread and revision fence; keep later retry date using the proved signed timestamp bound | missing_recovery_rejects_local_identity_and_predecessor_conflicts_before_lookup
+    // formal: blocked — Async reread and revision fence; keep later retry date using the proved signed timestamp bound | funding_ports::missing_evidence_rate_limit_extends_only_the_current_revision
     async fn extend_missing_retry(
         &self,
         observed: &SandboxBillingState,

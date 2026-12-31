@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/image_update_admission.rs
++++ b/src/worker/lifecycle/image_update_admission.rs
+@@ -99,3 +99,3 @@
+         Some(_) => ImageSuspendReplayVerification::VerifyStopped,
+-        None => ImageSuspendReplayVerification::Skip,
++        None => ImageSuspendReplayVerification::VerifyStopped,
+     }

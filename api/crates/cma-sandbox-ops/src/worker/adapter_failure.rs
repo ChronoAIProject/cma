@@ -5,7 +5,7 @@ use super::{failure::WorkerFailure, failure_rules};
 
 // formal: blocked — Match legacy provider errors and emit the original bounded failure; replacement, claim, and startup choices use proved rules | failure_worker::adapter_claim_rule
 pub fn adapter_failure(error: AdapterError) -> WorkerFailure {
-    let external = matches!(&error, AdapterError::Unavailable(detail)
+    let runtime_replaced = matches!(&error, AdapterError::Unavailable(detail)
         if crate::work_retry::replaced_runtime(detail));
     let failure = match &error {
         stale @ AdapterError::StaleFence { .. } => {
@@ -20,7 +20,7 @@ pub fn adapter_failure(error: AdapterError) -> WorkerFailure {
         | AdapterError::Unavailable(_) => WorkerFailure::retryable(
             "runtime dependency unavailable",
         )
-        .with_retry_kind(if external {
+        .with_retry_kind(if runtime_replaced {
             WorkRetryFailure::ExternalAction
         } else {
             WorkRetryFailure::Transient

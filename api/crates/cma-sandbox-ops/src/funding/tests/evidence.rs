@@ -61,21 +61,6 @@ async fn partial_window_delivery_advances_only_acknowledged_cursor() {
     assert_eq!(state.evidence_cursor, 2);
 }
 #[tokio::test]
-async fn evidence_failure_does_not_discard_newly_confirmed_coverage() {
-    let h = Harness::new();
-    h.fund(100).await.unwrap();
-    h.fund(370).await.unwrap();
-    h.state
-        .events
-        .lock()
-        .unwrap()
-        .push(event(&h.sandbox, 1, 100, 400));
-    h.provider.lose_evidence.store(true, Ordering::SeqCst);
-    assert_eq!(h.adapter.renew_due(at(401)).await.unwrap(), 1);
-    assert_eq!(h.saved().await.current.unwrap().covered_until, 700);
-    assert_eq!(h.saved().await.windows.len(), 2);
-}
-#[tokio::test]
 async fn paused_retained_disk_renews_without_resurrecting_compute() {
     let h = Harness::new();
     h.fund(100).await.unwrap();

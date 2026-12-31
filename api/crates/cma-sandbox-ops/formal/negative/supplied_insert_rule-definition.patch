@@ -1,0 +1,7 @@
+--- a/src/credential_provided_rules_spec.rs
++++ b/src/credential_provided_rules_spec.rs
+@@ -15,3 +15,3 @@
+     &&& (route is Stored) <==> (result is Ok)
+-    &&& (route is Readback) <==> (result is Err && result.unwrap_err() is Duplicate)
++    &&& (result is Err && result.unwrap_err() is Duplicate) ==> (route is Readback)
+ }

@@ -60,31 +60,3 @@ pub fn workspace_runtime_identity(
         _ => None,
     }
 }
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct ParentOperation<'a> {
-    pub id: &'a str,
-    pub fence: u64,
-    pub owner: &'a str,
-    pub deadline_ms: i64,
-}
-
-// Rule — CLAUDE.md §5, The database is the only authority. A renewal may extend expiry without changing the witnessed parent operation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_parent_operation_rule(original, current, same_kind_and_phase, result)))]
-pub fn workspace_same_parent_operation(
-    original: Option<ParentOperation<'_>>,
-    current: Option<ParentOperation<'_>>,
-    same_kind_and_phase: bool,
-) -> bool {
-    match (original, current) {
-        (None, None) => true,
-        (Some(original), Some(current)) => {
-            original.id == current.id
-                && original.fence == current.fence
-                && original.owner == current.owner
-                && original.deadline_ms == current.deadline_ms
-                && same_kind_and_phase
-        }
-        _ => false,
-    }
-}

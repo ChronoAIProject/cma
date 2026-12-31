@@ -143,144 +143,207 @@ fn retire_binding_hold_rule() {
 
 #[test]
 fn turn_custody_rule() {
-    let result = turn_custody(
-        Some(Custody {
-            operation: "op",
-            fence: 7,
-            originating_fence: 4,
-            owner_member: "member",
-            deadline_ms: 1000,
-            lease_until_ms: 900,
-        }),
-        Some(Custody {
-            operation: "op",
-            fence: 7,
-            originating_fence: 4,
-            owner_member: "member",
-            deadline_ms: 1000,
-            lease_until_ms: 899,
-        }),
-        true,
-    );
-    assert!(!result);
-    let result = turn_custody(
-        Some(Custody {
-            operation: "op",
-            fence: 7,
-            originating_fence: 4,
-            owner_member: "member",
-            deadline_ms: 1000,
-            lease_until_ms: 900,
-        }),
-        Some(Custody {
-            operation: "op",
-            fence: 7,
-            originating_fence: 4,
-            owner_member: "member",
-            deadline_ms: 1000,
-            lease_until_ms: 950,
-        }),
-        true,
-    );
-    assert!(result);
-    let result = turn_custody(None, None, false);
-    assert!(result);
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
+
+    let prior =
+        ActiveOpLease::successor(None, "prior".into(), MajorOpKind::Turn, "member".into(), 0)
+            .unwrap();
+    let observed = ActiveOpLease::successor(
+        Some(&prior),
+        "op".into(),
+        MajorOpKind::Turn,
+        "member".into(),
+        0,
+    )
+    .unwrap();
+    let compare = |current: &ActiveOpLease| turn_custody(Some(&observed), Some(current));
+    assert!(turn_custody(None, None));
+    assert!(!turn_custody(Some(&observed), None));
+    assert!(!turn_custody(None, Some(&observed)));
+    assert!(compare(&observed));
+
+    let mut renewed = observed.clone();
+    renewed.lease_until_ms += 50;
+    assert!(compare(&renewed));
+    assert!(!turn_custody(Some(&renewed), Some(&observed)));
+
+    let mut explicit = serde_json::to_value(&renewed).unwrap();
+    explicit["admitted_fence"] = observed.op_fence.into();
+    let explicit_origin: ActiveOpLease = serde_json::from_value(explicit.clone()).unwrap();
+    assert!(compare(&explicit_origin));
+
+    explicit["admitted_fence"] = prior.op_fence.into();
+    let wrong_origin: ActiveOpLease = serde_json::from_value(explicit).unwrap();
+    assert!(!compare(&wrong_origin));
+
+    let mut wrong_kind = renewed.clone();
+    wrong_kind.op_kind = MajorOpKind::StartAgent;
+    let mut wrong_phase = renewed.clone();
+    wrong_phase.phase = OpExecPhase::FencingRollback;
+    let mut wrong_operation = renewed.clone();
+    wrong_operation.op_id = "foreign".into();
+    let mut wrong_fence = renewed.clone();
+    wrong_fence.op_fence += 1;
+    let mut wrong_owner = renewed.clone();
+    wrong_owner.owner_member = "foreign".into();
+    let mut wrong_deadline = renewed;
+    wrong_deadline.deadline_at_ms += 1;
+    for changed in [
+        wrong_kind,
+        wrong_phase,
+        wrong_operation,
+        wrong_fence,
+        wrong_owner,
+        wrong_deadline,
+    ] {
+        assert!(!compare(&changed), "accepted changed custody: {changed:?}");
+    }
 }
 
 #[test]
 fn first_dispatch_rule() {
-    let result = first_dispatch(FirstDispatch::New {
-        ready: true,
-        no_active_turns: true,
-        queued: true,
-        validated: true,
-        identity: DispatchIdentity {
-            origin: "o",
-            text: "prompt",
-            digest: "digest",
-            attempt: 0,
-            recovery_generation: 0,
-            dispatch_generation: 1,
-            fence_sequence: 0,
-            turn_sequence: None,
+    use cma_sandbox_domain::{first_message_shape::FirstMessageDelivery, status::AgentStatus};
+
+    let absent = || DispatchObservation {
+        status: AgentStatus::Ready,
+        active_turn: None,
+        message: None,
+    };
+    let recorded = |delivery, dispatch_generation| DispatchObservation {
+        message: Some((
+            delivery,
+            DispatchIdentity {
+                origin: "o",
+                text: "prompt",
+                digest: "digest",
+                attempt: 0,
+                recovery_generation: 0,
+                dispatch_generation,
+                fence_sequence: 0,
+                turn_sequence: None,
+            },
+        )),
+        ..absent()
+    };
+    let queued = |generation| recorded(FirstMessageDelivery::Queued, generation);
+    assert_eq!(first_dispatch(absent(), absent()), FirstDispatch::Keep);
+    assert_eq!(first_dispatch(queued(0), absent()), FirstDispatch::Refuse);
+    assert_eq!(
+        first_dispatch(absent(), queued(0)),
+        FirstDispatch::ValidateNew { eligible: true }
+    );
+    for current in [
+        queued(1),
+        recorded(FirstMessageDelivery::DispatchFenced, 0),
+        DispatchObservation {
+            status: AgentStatus::Working,
+            ..queued(0)
         },
-    });
-    assert!(!result);
-    let result = first_dispatch(FirstDispatch::New {
-        ready: true,
-        no_active_turns: true,
-        queued: true,
-        validated: true,
-        identity: DispatchIdentity {
-            origin: "o",
-            text: "prompt",
-            digest: "digest",
-            attempt: 0,
-            recovery_generation: 0,
-            dispatch_generation: 0,
-            fence_sequence: 0,
-            turn_sequence: None,
+        DispatchObservation {
+            active_turn: Some(1),
+            ..queued(0)
         },
-    });
-    assert!(result);
-    let result = first_dispatch(FirstDispatch::Removed);
-    assert!(!result);
+    ] {
+        assert_eq!(
+            first_dispatch(absent(), current),
+            FirstDispatch::ValidateNew { eligible: false }
+        );
+    }
+    for observed in [
+        DispatchObservation {
+            status: AgentStatus::Working,
+            ..absent()
+        },
+        DispatchObservation {
+            active_turn: Some(1),
+            ..absent()
+        },
+    ] {
+        assert_eq!(
+            first_dispatch(observed, queued(0)),
+            FirstDispatch::ValidateNew { eligible: false }
+        );
+    }
+    assert_eq!(
+        first_dispatch(queued(1), recorded(FirstMessageDelivery::WriteConfirmed, 1)),
+        FirstDispatch::Keep
+    );
+    assert_eq!(first_dispatch(queued(0), queued(1)), FirstDispatch::Refuse);
 }
 
 #[test]
 fn recovery_identity_rule() {
-    let result = recovery_identity(
+    use cma_sandbox_domain::profiles::{PermissionLevel, ThinkingEffort};
+
+    let witness = || RecoveryIdentity {
+        agent: "a",
+        owner: "o",
+        created_at: "t",
+        revision: 7,
+        last_seq: 8,
+        conversation: Some("c"),
+        runtime_generation: Some(1),
+        active_turn: Some(2),
+        operation_fence: 4,
+        settings: None,
+    };
+    let settings = || RecoverySettings {
+        model: "model",
+        reasoning_effort: ThinkingEffort::High,
+        permission_mode: PermissionLevel::Guarded,
+        system_prompt: None,
+    };
+    let with_settings = |settings| RecoveryIdentity {
+        settings: Some(settings),
+        ..witness()
+    };
+
+    assert!(!recovery_identity(
+        witness(),
         RecoveryIdentity {
-            agent: "a",
-            owner: "o",
-            created_at: "t",
-            revision: 7,
-            last_seq: 8,
-            conversation: Some("c"),
-            runtime_generation: Some(1),
-            active_turn: Some(2),
-            operation_fence: 4,
-        },
-        RecoveryIdentity {
-            agent: "a",
-            owner: "o",
-            created_at: "t",
             revision: 8,
             last_seq: 9,
-            conversation: Some("c"),
-            runtime_generation: Some(1),
-            active_turn: Some(2),
             operation_fence: 5,
-        },
-        true,
-    );
-    assert!(!result);
-    let result = recovery_identity(
+            ..witness()
+        }
+    ));
+    assert!(recovery_identity(
+        witness(),
         RecoveryIdentity {
-            agent: "a",
-            owner: "o",
-            created_at: "t",
-            revision: 7,
-            last_seq: 8,
-            conversation: Some("c"),
-            runtime_generation: Some(1),
-            active_turn: Some(2),
-            operation_fence: 4,
-        },
-        RecoveryIdentity {
-            agent: "a",
-            owner: "o",
-            created_at: "t",
             revision: 8,
             last_seq: 9,
-            conversation: Some("c"),
-            runtime_generation: Some(1),
-            active_turn: Some(2),
-            operation_fence: 4,
+            ..witness()
+        }
+    ));
+    assert!(recovery_identity(
+        with_settings(settings()),
+        with_settings(settings())
+    ));
+    assert!(!recovery_identity(witness(), with_settings(settings())));
+    assert!(!recovery_identity(with_settings(settings()), witness()));
+    for changed in [
+        RecoverySettings {
+            model: "other",
+            ..settings()
         },
-        true,
-    );
-    assert!(result);
+        RecoverySettings {
+            reasoning_effort: ThinkingEffort::Low,
+            ..settings()
+        },
+        RecoverySettings {
+            permission_mode: PermissionLevel::Autonomous,
+            ..settings()
+        },
+        RecoverySettings {
+            system_prompt: Some(""),
+            ..settings()
+        },
+    ] {
+        assert!(!recovery_identity(
+            with_settings(settings()),
+            with_settings(changed)
+        ));
+    }
 }
 
 #[test]

@@ -1,0 +1,7 @@
+--- a/src/title_schedule_rules.rs
++++ b/src/title_schedule_rules.rs
+@@ -13,3 +13,3 @@
+ pub fn title_watch_allows_work(signal: Option<bool>) -> bool {
+-    matches!(signal, Some(false))
++    !matches!(signal, Some(true))
+ }

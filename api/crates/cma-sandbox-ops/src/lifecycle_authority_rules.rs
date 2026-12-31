@@ -202,3 +202,28 @@ pub fn lifecycle_contextual_parent<'a>(
         },
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReplaySandboxRead<E> {
+    Accessible,
+    Missing,
+    Failed(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReplaySandboxRefusal<E> {
+    Forbidden,
+    Service(E),
+}
+
+// Rule — A missing replay Sandbox is forbidden. Other failures retain the exact service error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_replay_sandbox_access_rule(read, result)))]
+pub fn lifecycle_replay_sandbox_access<E>(
+    read: ReplaySandboxRead<E>,
+) -> Result<(), ReplaySandboxRefusal<E>> {
+    match read {
+        ReplaySandboxRead::Accessible => Ok(()),
+        ReplaySandboxRead::Missing => Err(ReplaySandboxRefusal::Forbidden),
+        ReplaySandboxRead::Failed(error) => Err(ReplaySandboxRefusal::Service(error)),
+    }
+}

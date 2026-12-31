@@ -156,7 +156,7 @@ impl SandboxBillingState {
         }
     }
 
-    // formal: blocked — Derive and store the operation identity from existing legacy Sandbox lease and exact new generation | generation_change_waits_for_coverage_and_evidence_then_requotes
+    // formal: blocked — Derive and store the operation identity from existing legacy Sandbox lease and exact new generation | funding_ports::generation_change_waits_for_coverage_and_evidence_then_requotes
     pub(super) fn start_generation(&mut self, sandbox: &Sandbox, generation: u64) {
         let (source_operation, source_fence) = source_operation(sandbox);
         let keys = DeterministicKeyTree::new(sandbox.id.as_str(), &source_operation, source_fence);
@@ -167,7 +167,7 @@ impl SandboxBillingState {
         self.window_slot = 0;
     }
 
-    // formal: blocked — Checked durable slot increment followed by deterministic operation-key and UUID library conversion | reservation_slot_is_stable_after_reload_and_preserves_legacy_operation
+    // formal: blocked — Checked durable slot increment followed by deterministic operation-key and UUID library conversion | funding_ports::reservation_slot_is_stable_after_reload_and_preserves_legacy_operation
     pub(super) fn reserve_window_id(&mut self) -> Result<String, FundingError> {
         self.window_slot = funding_rules::reservation_slot(self.window_slot)
             .ok_or_else(|| FundingError::Invalid("reservation slot overflow".into()))?;
@@ -197,7 +197,7 @@ fn source_operation(sandbox: &Sandbox) -> (String, u64) {
     (format!("{}:initial", sandbox.id), 1)
 }
 
-// formal: blocked — Convert deterministic key prefix to provider UUID variant without changing receipt format | reserve_is_durable_idempotent_and_renews_only_at_boundary
+// formal: blocked — Convert deterministic key prefix to provider UUID variant without changing receipt format | funding_ports::reserve_is_durable_idempotent_and_renews_only_at_boundary
 fn provider_uuid(key: DerivedOpKey) -> String {
     // The provider requires the version-4 bit pattern on the wire. The
     // remaining bits come from the deterministic funding key.

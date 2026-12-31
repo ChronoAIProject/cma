@@ -1,5 +1,12 @@
 //! Decisions made from Agent and reconciliation operation facts.
 
+use cma_sandbox_domain::{
+    first_message_shape::FirstMessageDelivery,
+    lease::ActiveOpLease,
+    profiles::{PermissionLevel, ThinkingEffort},
+    status::AgentStatus,
+};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -181,33 +188,22 @@ pub fn retire_binding_hold(
     held_revision <= current_revision && exact_owner && handles && volumes && storage && claims
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct Custody<'a> {
-    pub operation: &'a str,
-    pub fence: u64,
-    pub originating_fence: u64,
-    pub owner_member: &'a str,
-    pub deadline_ms: i64,
-    pub lease_until_ms: i64,
-}
-
 // Rule — Retained turn custody is unchanged only for the same operation, kind, phase, fences, holder and deadline, allowing lease renewal in the forward direction only.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_custody_rule(observed, current, same_kind_phase, result)))]
-pub fn turn_custody(
-    observed: Option<Custody<'_>>,
-    current: Option<Custody<'_>>,
-    same_kind_phase: bool,
-) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_custody_rule(observed, current, result)))]
+pub fn turn_custody(observed: Option<&ActiveOpLease>, current: Option<&ActiveOpLease>) -> bool {
     match (observed, current) {
         (None, None) => true,
         (Some(observed), Some(current)) => {
-            same_kind_phase
-                && current.operation == observed.operation
+            let observed = observed.observe();
+            let current = current.observe();
+            current.id == observed.id
+                && current.kind as u8 == observed.kind as u8
+                && current.phase as u8 == observed.phase as u8
                 && current.fence == observed.fence
-                && current.originating_fence == observed.originating_fence
-                && current.owner_member == observed.owner_member
+                && current.origin == observed.origin
+                && current.owner == observed.owner
                 && current.deadline_ms == observed.deadline_ms
-                && current.lease_until_ms >= observed.lease_until_ms
+                && current.until_ms >= observed.until_ms
         }
         _ => false,
     }
@@ -226,47 +222,43 @@ pub struct DispatchIdentity<'a> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum FirstDispatch<'a> {
-    Absent,
-    Removed,
-    New {
-        ready: bool,
-        no_active_turns: bool,
-        queued: bool,
-        validated: bool,
-        identity: DispatchIdentity<'a>,
-    },
-    Existing {
-        observed: DispatchIdentity<'a>,
-        current: DispatchIdentity<'a>,
-    },
+pub struct DispatchObservation<'a> {
+    pub status: AgentStatus,
+    pub active_turn: Option<u64>,
+    pub message: Option<(FirstMessageDelivery, DispatchIdentity<'a>)>,
 }
 
-// Rule — An existing first dispatch retains the exact immutable prompt and attempt identity. A newly queued first prompt is allowed only on two Ready, idle observations, with every dispatch fence and generation still unissued.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_dispatch_rule(change, result)))]
-pub fn first_dispatch(change: FirstDispatch<'_>) -> bool {
-    match change {
-        FirstDispatch::Absent => true,
-        FirstDispatch::Removed => false,
-        FirstDispatch::New {
-            ready,
-            no_active_turns,
-            queued,
-            validated,
-            identity,
-        } => {
-            ready
-                && no_active_turns
-                && queued
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum FirstDispatch {
+    Keep,
+    Refuse,
+    ValidateNew { eligible: bool },
+}
+
+// Rule — Retain an identical first dispatch. A newly recorded prompt needs validation and is eligible only on two Ready, idle observations with unissued dispatch coordinates and queued delivery.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_dispatch_rule(observed, current, result)))]
+pub fn first_dispatch(
+    observed: DispatchObservation<'_>,
+    current: DispatchObservation<'_>,
+) -> FirstDispatch {
+    match (observed.message, current.message) {
+        (None, None) => FirstDispatch::Keep,
+        (Some(_), None) => FirstDispatch::Refuse,
+        (None, Some((delivery, identity))) => FirstDispatch::ValidateNew {
+            eligible: matches!(observed.status, AgentStatus::Ready)
+                && matches!(current.status, AgentStatus::Ready)
+                && observed.active_turn.is_none()
+                && current.active_turn.is_none()
+                && matches!(delivery, FirstMessageDelivery::Queued)
                 && identity.attempt == 0
                 && identity.recovery_generation == 0
                 && identity.dispatch_generation == 0
                 && identity.fence_sequence == 0
-                && identity.turn_sequence.is_none()
-                && validated
-        }
-        FirstDispatch::Existing { observed, current } => {
-            current.origin == observed.origin
+                && identity.turn_sequence.is_none(),
+        },
+        (Some((_, observed)), Some((_, current))) => {
+            if current.origin == observed.origin
                 && current.text == observed.text
                 && current.digest == observed.digest
                 && current.attempt == observed.attempt
@@ -274,8 +266,21 @@ pub fn first_dispatch(change: FirstDispatch<'_>) -> bool {
                 && current.dispatch_generation == observed.dispatch_generation
                 && current.fence_sequence == observed.fence_sequence
                 && current.turn_sequence == observed.turn_sequence
+            {
+                FirstDispatch::Keep
+            } else {
+                FirstDispatch::Refuse
+            }
         }
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RecoverySettings<'a> {
+    pub model: &'a str,
+    pub reasoning_effort: ThinkingEffort,
+    pub permission_mode: PermissionLevel,
+    pub system_prompt: Option<&'a str>,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -289,15 +294,12 @@ pub struct RecoveryIdentity<'a> {
     pub runtime_generation: Option<u64>,
     pub active_turn: Option<u64>,
     pub operation_fence: u64,
+    pub settings: Option<RecoverySettings<'a>>,
 }
 
-// Rule — A recovery publication requires the same Agent, owner, birth identity, prompt/receiver generation, active turn and work fence, with no regression of durable revisions or sequence.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_identity_rule(observed, current, same_settings, result)))]
-pub fn recovery_identity(
-    observed: RecoveryIdentity<'_>,
-    current: RecoveryIdentity<'_>,
-    same_settings: bool,
-) -> bool {
+// Rule — A recovery publication requires the same Agent, owner, birth identity, prompt/receiver generation, active turn, work fence and recorded settings, with no regression of durable revisions or sequence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_identity_rule(observed, current, result)))]
+pub fn recovery_identity(observed: RecoveryIdentity<'_>, current: RecoveryIdentity<'_>) -> bool {
     let conversation_matches = match (observed.conversation, current.conversation) {
         (None, None) => true,
         (Some(observed), Some(current)) => observed == current,
@@ -312,7 +314,21 @@ pub fn recovery_identity(
         && current.runtime_generation == observed.runtime_generation
         && current.active_turn == observed.active_turn
         && current.operation_fence == observed.operation_fence
-        && same_settings
+        && match (observed.settings, current.settings) {
+            (None, None) => true,
+            (Some(before), Some(after)) => {
+                let system_prompt_matches = match (before.system_prompt, after.system_prompt) {
+                    (None, None) => true,
+                    (Some(before), Some(after)) => before == after,
+                    _ => false,
+                };
+                before.model == after.model
+                    && before.reasoning_effort as u8 == after.reasoning_effort as u8
+                    && before.permission_mode as u8 == after.permission_mode as u8
+                    && system_prompt_matches
+            }
+            _ => false,
+        }
 }
 
 // Rule — A protected Sandbox identity or runtime handle is sufficient to keep a runtime out of orphan cleanup.

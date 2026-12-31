@@ -1,0 +1,7 @@
+--- a/src/credential_provided_rules_spec.rs
++++ b/src/credential_provided_rules_spec.rs
+@@ -21,3 +21,3 @@
+ ) -> bool {
+-    &&& (route is Missing) <==> (result is Ok && result.unwrap().is_none())
++    &&& (route is Missing) ==> (result is Ok)
+     &&& (route is Unavailable) <==> (result is Err)

@@ -796,51 +796,50 @@ pub fn check_retire_binding_hold_rule() {
 }
 
 verus! {
-pub fn check_turn_custody_rule() {
-    let result = turn_custody(
-        Some(Custody { operation: "op", fence: 7, originating_fence: 4, owner_member: "member", deadline_ms: 1000, lease_until_ms: 900 }),
-        Some(Custody { operation: "op", fence: 7, originating_fence: 4, owner_member: "member", deadline_ms: 1000, lease_until_ms: 899 }),
-        true,
-    );
-    assert(!result); // checks turn_custody_rule with check_turn_custody_rule in operation_contracts::turn_custody_rule
-    let result = turn_custody(
-        Some(Custody { operation: "op", fence: 7, originating_fence: 4, owner_member: "member", deadline_ms: 1000, lease_until_ms: 900 }),
-        Some(Custody { operation: "op", fence: 7, originating_fence: 4, owner_member: "member", deadline_ms: 1000, lease_until_ms: 950 }),
-        true,
-    );
-    assert(result);
-    let result = turn_custody(None, None, false);
-    assert(result);
+pub fn check_turn_custody_rule(
+    observed: &cma_sandbox_domain::lease::ActiveOpLease,
+    current: &cma_sandbox_domain::lease::ActiveOpLease,
+) {
+    let retained = turn_custody(Some(observed), Some(current));
+    proof {
+        let old = cma_sandbox_domain::lease::lease_facts(observed);
+        let new = cma_sandbox_domain::lease::lease_facts(current);
+        assert(retained ==> new.1 == old.1 && new.7 == old.7 && new.5 >= old.5); // checks turn_custody_rule with check_turn_custody_rule in operation_contracts::turn_custody_rule
+        assert(retained ==> new.0 == old.0 && new.2 == old.2 && new.4 == old.4 && new.6 == old.6);
+    }
+    let same = turn_custody(Some(observed), Some(observed));
+    let absent = turn_custody(None, None);
+    let missing = turn_custody(Some(observed), None);
+    let added = turn_custody(None, Some(current));
+    assert(same && absent && !missing && !added);
 }
 
-pub fn check_first_dispatch_rule() {
-    let result = first_dispatch(FirstDispatch::New {
-        ready: true, no_active_turns: true, queued: true, validated: true,
-        identity: DispatchIdentity { origin: "o", text: "prompt", digest: "digest", attempt: 0, recovery_generation: 0, dispatch_generation: 1, fence_sequence: 0, turn_sequence: None },
-    });
-    assert(!result); // checks first_dispatch_rule with check_first_dispatch_rule in operation_contracts::first_dispatch_rule
-    let result = first_dispatch(FirstDispatch::New {
-        ready: true, no_active_turns: true, queued: true, validated: true,
-        identity: DispatchIdentity { origin: "o", text: "prompt", digest: "digest", attempt: 0, recovery_generation: 0, dispatch_generation: 0, fence_sequence: 0, turn_sequence: None },
-    });
-    assert(result);
-    let result = first_dispatch(FirstDispatch::Removed);
-    assert(!result);
+pub fn check_first_dispatch_rule(observed: DispatchObservation<'_>, current: DispatchObservation<'_>) {
+    let ghost observed_absent = observed.message.is_none();
+    let ghost current_absent = current.message.is_none();
+    let ghost unissued = current.message.is_some()
+        && current.message.unwrap().1.dispatch_generation == 0;
+    let disposition = first_dispatch(observed, current);
+    assert((disposition matches FirstDispatch::ValidateNew { eligible: true }) ==> unissued); // checks first_dispatch_rule with check_first_dispatch_rule in operation_contracts::first_dispatch_rule
+    assert((disposition is ValidateNew) <==> (observed_absent && !current_absent));
+    assert(observed_absent && current_absent ==> disposition is Keep);
+    assert(!observed_absent && current_absent ==> disposition is Refuse);
 }
 
-pub fn check_recovery_identity_rule() {
-    let result = recovery_identity(
-        RecoveryIdentity { agent: "a", owner: "o", created_at: "t", revision: 7, last_seq: 8, conversation: Some("c"), runtime_generation: Some(1), active_turn: Some(2), operation_fence: 4 },
-        RecoveryIdentity { agent: "a", owner: "o", created_at: "t", revision: 8, last_seq: 9, conversation: Some("c"), runtime_generation: Some(1), active_turn: Some(2), operation_fence: 5 },
-        true,
+pub fn check_recovery_identity_rule(observed: RecoveryIdentity<'_>, current: RecoveryIdentity<'_>) {
+    let ghost same_settings_presence = observed.settings.is_some() == current.settings.is_some();
+    let ghost same_permission = !(observed.settings.is_some() && current.settings.is_some())
+        || observed.settings.unwrap().permission_mode == current.settings.unwrap().permission_mode;
+    let ghost fence_matches = observed.operation_fence == current.operation_fence;
+    let retained = recovery_identity(observed, current);
+    assert(retained ==> same_permission); // checks recovery_identity_rule with check_recovery_identity_rule in operation_contracts::recovery_identity_rule
+    assert(retained ==> same_settings_presence && fence_matches);
+
+    let retained = recovery_identity(
+        RecoveryIdentity { agent: "a", owner: "o", created_at: "t", revision: 7, last_seq: 8, conversation: Some("c"), runtime_generation: Some(1), active_turn: Some(2), operation_fence: 4, settings: None },
+        RecoveryIdentity { agent: "a", owner: "o", created_at: "t", revision: 8, last_seq: 9, conversation: Some("c"), runtime_generation: Some(1), active_turn: Some(2), operation_fence: 4, settings: None },
     );
-    assert(!result); // checks recovery_identity_rule with check_recovery_identity_rule in operation_contracts::recovery_identity_rule
-    let result = recovery_identity(
-        RecoveryIdentity { agent: "a", owner: "o", created_at: "t", revision: 7, last_seq: 8, conversation: Some("c"), runtime_generation: Some(1), active_turn: Some(2), operation_fence: 4 },
-        RecoveryIdentity { agent: "a", owner: "o", created_at: "t", revision: 8, last_seq: 9, conversation: Some("c"), runtime_generation: Some(1), active_turn: Some(2), operation_fence: 4 },
-        true,
-    );
-    assert(result);
+    assert(retained);
 }
 
 pub fn check_runtime_protection_rule(sandbox: bool, handle: bool) {
