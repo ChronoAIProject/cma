@@ -64,4 +64,55 @@ pub open spec fn import_file_identity_rule(
     result <==> retained == observed
 }
 
+
+pub open spec fn import_absolute_path_rule(path: Seq<u8>, accepted: bool) -> bool {
+    accepted <==> 0 < path.len() && path[0] == 47
+}
+
+pub open spec fn import_directory_step_rule<T>(
+    part: ImportNativePart<T>, step: ImportDirectoryStep<T>,
+) -> bool {
+    &&& (step is KeepRoot <==> part is Root)
+    &&& (step is Refuse <==> part is Other)
+    &&& match part {
+        ImportNativePart::Normal(name) => step == ImportDirectoryStep::Open(name),
+        _ => !(step is Open),
+    }
+}
+
+pub open spec fn import_open_flags_rule(
+    platform: ImportOpenFlags, requested: ImportOpen, flags: i32,
+) -> bool {
+    let bound = match requested {
+        ImportOpen::Child(extra) => extra | platform.no_follow | platform.nonblocking,
+        ImportOpen::Enumeration(directory) => directory,
+    };
+    flags == bound | platform.close_on_exec | platform.read_only
+}
+
+pub open spec fn import_open_descriptor_rule(fd: i32, owned: Option<i32>) -> bool {
+    &&& (owned.is_none() <==> fd < 0)
+    &&& (owned.is_some() ==> owned == Some(fd))
+}
+
+pub open spec fn import_directory_end_rule(errno: Option<i32>, finished: bool) -> bool {
+    finished <==> errno.is_some() && errno.unwrap() == 0
+}
+
+pub open spec fn import_mount_flag_rule(flags: u64, readonly_bit: u64, read_only: bool) -> bool {
+    read_only <==> (flags & readonly_bit) > 0
+}
+
+pub open spec fn import_read_probe_rule(maximum: u64, probe: Option<u64>) -> bool {
+    &&& (probe.is_none() <==> maximum == u64::MAX)
+    &&& (probe.is_some() ==> probe.unwrap() as int == maximum as int + 1)
+}
+
+pub open spec fn import_read_progress_rule(
+    remaining: u64, received: u64, next: Option<u64>,
+) -> bool {
+    &&& (next.is_some() <==> 1 <= received <= remaining)
+    &&& (next.is_some() ==> next.unwrap() as int + received == remaining)
+}
+
 }

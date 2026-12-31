@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io.rs
++++ b/src/ledger_import_io.rs
+@@ -214,3 +214,3 @@
+ pub fn import_absolute_path(path: &[u8]) -> bool {
+-    !path.is_empty() && path[0] == b'/'
++    !path.is_empty() && path[0] != b'/'
+ }

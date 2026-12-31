@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io_spec.rs
++++ b/src/ledger_import_io_spec.rs
+@@ -102,3 +102,3 @@
+ pub open spec fn import_mount_flag_rule(flags: u64, readonly_bit: u64, read_only: bool) -> bool {
+-    read_only <==> (flags & readonly_bit) > 0
++    read_only <==> flags > 0
+ }

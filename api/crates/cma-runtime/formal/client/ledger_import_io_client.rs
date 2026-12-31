@@ -5,6 +5,11 @@ use cma_runtime::ledger_import_io::{
     import_hash_chunk, import_owned_file, import_private_file, import_private_mode,
     import_file_identity_matches, import_read_size_matches,
 };
+use cma_runtime::ledger_import_io::{
+    ImportDirectoryStep, ImportNativePart, ImportOpen, ImportOpenFlags, import_absolute_path,
+    import_directory_ended, import_directory_step, import_mount_flag, import_open_descriptor,
+    import_open_flags, import_read_probe, import_read_progress,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -143,6 +148,81 @@ pub fn check_identity(retained: &Identity, observed: &Identity) {
         && retained.bytes == observed.bytes && retained.mode == observed.mode
         && retained.links == observed.links && retained.modified == observed.modified
         && retained.changed == observed.changed);
+}
+
+
+pub fn check_absolute_path() {
+    proof {
+        reveal_byteslit(b"/");
+        reveal_byteslit(b"relative");
+        reveal_byteslit(b"");
+    }
+    let root: &[u8] = b"/";
+    let relative: &[u8] = b"relative";
+    let empty: &[u8] = b"";
+    assert(root@.len() == 1 && root@[0] == b'/');
+    assert(relative@.len() == 8 && relative@[0] == b'r' && empty@.len() == 0);
+    let accepted = import_absolute_path(root);
+    let refused = import_absolute_path(relative);
+    let missing = import_absolute_path(empty);
+    assert(accepted && !refused && !missing); // checks import_absolute_path_rule with ledger_import_io_client::check_absolute_path in ledger_import_io::directory_traversal_starts_only_at_an_absolute_root
+}
+
+pub fn check_directory_step() {
+    let root = import_directory_step(ImportNativePart::<u8>::Root);
+    let component = import_directory_step(ImportNativePart::Normal(17u8));
+    let invalid = import_directory_step(ImportNativePart::<u8>::Other);
+    assert(root is KeepRoot && component == ImportDirectoryStep::Open(17u8) && invalid is Refuse); // checks import_directory_step_rule with ledger_import_io_client::check_directory_step in ledger_import_io::directory_steps_preserve_the_original_normal_component
+}
+
+pub fn check_open_flags() {
+    assert(((16i32 | 2i32 | 8i32) | 4i32 | 1i32) == 31i32) by (bit_vector);
+    assert(((16i32 | 2i32) | 4i32 | 1i32) == 23i32) by (bit_vector);
+    assert((16i32 | 4i32 | 1i32) == 21i32) by (bit_vector);
+    let child = import_open_flags(ImportOpenFlags { read_only: 1, no_follow: 2, close_on_exec: 4, nonblocking: 8 }, ImportOpen::Child(16));
+    let enumeration = import_open_flags(ImportOpenFlags { read_only: 1, no_follow: 2, close_on_exec: 4, nonblocking: 8 }, ImportOpen::Enumeration(16));
+    assert(child == 31 && enumeration == 21); // checks import_open_flags_rule with ledger_import_io_client::check_open_flags in ledger_import_io::child_and_enumeration_keep_their_own_descriptor_flags
+}
+
+pub fn check_open_descriptor(fd: i32) {
+    let zero = import_open_descriptor(0);
+    let positive = import_open_descriptor(17);
+    let negative = import_open_descriptor(-1);
+    assert(zero == Some(0) && positive == Some(17) && negative.is_none()); // checks import_open_descriptor_rule with ledger_import_io_client::check_open_descriptor in ledger_import_io::descriptor_zero_is_valid_and_negative_values_are_failures
+    let owned = import_open_descriptor(fd);
+    assert(owned == if fd >= 0 { Some(fd) } else { None });
+}
+
+pub fn check_directory_end() {
+    let normal = import_directory_ended(Some(0));
+    let failed = import_directory_ended(Some(5));
+    let missing = import_directory_ended(None);
+    assert(normal && !failed && !missing); // checks import_directory_end_rule with ledger_import_io_client::check_directory_end in ledger_import_io::directory_eof_requires_explicit_zero_errno
+}
+
+pub fn check_mount_flag() {
+    assert(0b1100u64 & 0b0100u64 != 0 && 0b1000u64 & 0b0100u64 == 0) by (bit_vector);
+    let present = import_mount_flag(0b1100, 0b0100);
+    let missing = import_mount_flag(0b1000, 0b0100);
+    assert(present && !missing); // checks import_mount_flag_rule with ledger_import_io_client::check_mount_flag in ledger_import_io::read_only_requires_the_specific_native_mount_bit
+}
+
+pub fn check_read_probe(maximum: u64) {
+    let exact = import_read_probe(4096);
+    let overflow = import_read_probe(u64::MAX);
+    assert(exact == Some(4097) && overflow.is_none()); // checks import_read_probe_rule with ledger_import_io_client::check_read_probe in ledger_import_io::read_probe_adds_exactly_one_byte
+    let probe = import_read_probe(maximum);
+    assert(probe.is_some() ==> probe.unwrap() as int == maximum as int + 1);
+}
+
+pub fn check_read_progress(remaining: u64, received: u64) {
+    let partial = import_read_progress(7, 4);
+    let complete = import_read_progress(7, 7);
+    let eof = import_read_progress(7, 0);
+    let oversize = import_read_progress(7, 8);
+    assert(partial == Some(3) && complete == Some(0) && eof.is_none() && oversize.is_none()); // checks import_read_progress_rule with ledger_import_io_client::check_read_progress in ledger_import_io::read_progress_consumes_only_the_returned_bytes
+    let next = import_read_progress(remaining, received);
+    assert(next.is_some() ==> 0 < received <= remaining && next.unwrap() as int + received == remaining);
 }
 
 }

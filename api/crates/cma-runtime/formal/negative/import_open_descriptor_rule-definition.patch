@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io_spec.rs
++++ b/src/ledger_import_io_spec.rs
+@@ -93,3 +93,3 @@
+ pub open spec fn import_open_descriptor_rule(fd: i32, owned: Option<i32>) -> bool {
+-    &&& (owned.is_none() <==> fd < 0)
++    &&& (owned.is_none() <==> fd <= 0)
+     &&& (owned.is_some() ==> owned == Some(fd))

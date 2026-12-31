@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io.rs
++++ b/src/ledger_import_io.rs
+@@ -278,3 +278,3 @@
+ pub fn import_open_descriptor(fd: i32) -> Option<i32> {
+-    if fd < 0 { None } else { Some(fd) }
++    if fd <= 0 { None } else { Some(fd) }
+ }

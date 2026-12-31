@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io.rs
++++ b/src/ledger_import_io.rs
+@@ -286,3 +286,3 @@
+ pub fn import_directory_ended(errno: Option<i32>) -> bool {
+-    errno == Some(0)
++    errno == Some(0) || errno.is_none()
+ }

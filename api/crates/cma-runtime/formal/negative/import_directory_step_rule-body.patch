@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io.rs
++++ b/src/ledger_import_io.rs
+@@ -225,3 +225,3 @@
+         ImportNativePart::Normal(name) => ImportDirectoryStep::Open(name),
+-        ImportNativePart::Other => ImportDirectoryStep::Refuse,
++        ImportNativePart::Other => ImportDirectoryStep::KeepRoot,
+     }

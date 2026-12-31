@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io_spec.rs
++++ b/src/ledger_import_io_spec.rs
+@@ -107,3 +107,3 @@
+     &&& (probe.is_none() <==> maximum == u64::MAX)
+-    &&& (probe.is_some() ==> probe.unwrap() as int == maximum as int + 1)
++    &&& (probe.is_some() ==> probe.unwrap() as int == maximum as int)
+ }

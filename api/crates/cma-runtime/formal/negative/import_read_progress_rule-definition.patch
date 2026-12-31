@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io_spec.rs
++++ b/src/ledger_import_io_spec.rs
+@@ -113,3 +113,3 @@
+ ) -> bool {
+-    &&& (next.is_some() <==> 1 <= received <= remaining)
++    &&& (next.is_some() <==> received <= remaining)
+     &&& (next.is_some() ==> next.unwrap() as int + received == remaining)

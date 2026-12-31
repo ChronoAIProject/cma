@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io.rs
++++ b/src/ledger_import_io.rs
+@@ -250,3 +250,3 @@
+     let flags = match requested {
+-        ImportOpen::Child(extra) => retained | platform.no_follow | platform.nonblocking | extra,
++        ImportOpen::Child(extra) => retained | platform.no_follow | extra,
+         ImportOpen::Enumeration(directory) => retained | directory,

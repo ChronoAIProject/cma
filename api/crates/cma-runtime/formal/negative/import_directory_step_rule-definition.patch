@@ -1,0 +1,9 @@
+--- a/src/ledger_import_io_spec.rs
++++ b/src/ledger_import_io_spec.rs
+@@ -74,4 +74,4 @@
+ ) -> bool {
+-    &&& (step is KeepRoot <==> part is Root)
+-    &&& (step is Refuse <==> part is Other)
++    &&& (step is KeepRoot <==> part is Root || part is Other)
++    &&& (step is Refuse <==> false)
+     &&& match part {

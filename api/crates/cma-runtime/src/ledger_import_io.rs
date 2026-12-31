@@ -192,3 +192,125 @@ pub fn import_file_identity_matches(retained: &Identity, observed: &Identity) ->
         && retained.modified == observed.modified
         && retained.changed == observed.changed
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImportNativePart<T> {
+    Root,
+    Normal(T),
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImportDirectoryStep<T> {
+    KeepRoot,
+    Open(T),
+    Refuse,
+}
+
+// Rule — Only an absolute Unix path can begin traversal at the root descriptor.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures import_absolute_path_rule(path@, accepted),
+))]
+pub fn import_absolute_path(path: &[u8]) -> bool {
+    !path.is_empty() && path[0] == b'/'
+}
+
+// Rule — Keep the existing root, open the exact ordinary component, or refuse before opening a child.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures import_directory_step_rule(part, step),
+))]
+pub fn import_directory_step<T>(part: ImportNativePart<T>) -> ImportDirectoryStep<T> {
+    match part {
+        ImportNativePart::Root => ImportDirectoryStep::KeepRoot,
+        ImportNativePart::Normal(name) => ImportDirectoryStep::Open(name),
+        ImportNativePart::Other => ImportDirectoryStep::Refuse,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ImportOpenFlags {
+    pub read_only: i32,
+    pub no_follow: i32,
+    pub close_on_exec: i32,
+    pub nonblocking: i32,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ImportOpen {
+    Child(i32),
+    Enumeration(i32),
+}
+
+// Rule — Child opens retain descriptor protections and explicit flags. Enumeration opens a fresh directory descriptor.
+#[cfg_attr(verus_keep_ghost, verus_spec(flags =>
+    ensures import_open_flags_rule(platform, requested, flags),
+))]
+pub fn import_open_flags(platform: ImportOpenFlags, requested: ImportOpen) -> i32 {
+    let retained = platform.read_only | platform.close_on_exec;
+    let flags = match requested {
+        ImportOpen::Child(extra) => retained | platform.no_follow | platform.nonblocking | extra,
+        ImportOpen::Enumeration(directory) => retained | directory,
+    };
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        let read_only = platform.read_only;
+        let close_on_exec = platform.close_on_exec;
+        let no_follow = platform.no_follow;
+        let nonblocking = platform.nonblocking;
+        match requested {
+            ImportOpen::Child(extra) => {
+                assert((read_only | close_on_exec) | no_follow | nonblocking | extra
+                    == (extra | no_follow | nonblocking) | close_on_exec | read_only) by (bit_vector);
+            }
+            ImportOpen::Enumeration(directory) => {
+                assert((read_only | close_on_exec) | directory
+                    == directory | close_on_exec | read_only) by (bit_vector);
+            }
+        }
+    }
+    flags
+}
+
+// Rule — A nonnegative native descriptor carries the original value for ownership transfer.
+#[cfg_attr(verus_keep_ghost, verus_spec(owned =>
+    ensures import_open_descriptor_rule(fd, owned),
+))]
+pub fn import_open_descriptor(fd: i32) -> Option<i32> {
+    if fd < 0 { None } else { Some(fd) }
+}
+
+// Rule — An empty enumeration result means EOF only with an explicit zero errno.
+#[cfg_attr(verus_keep_ghost, verus_spec(finished =>
+    ensures import_directory_end_rule(errno, finished),
+))]
+pub fn import_directory_ended(errno: Option<i32>) -> bool {
+    errno == Some(0)
+}
+
+// Rule — A successful mount observation must contain the platform read-only bit.
+#[cfg_attr(verus_keep_ghost, verus_spec(read_only =>
+    ensures import_mount_flag_rule(flags, readonly_bit, read_only),
+))]
+pub fn import_mount_flag(flags: u64, readonly_bit: u64) -> bool {
+    flags & readonly_bit != 0
+}
+
+// Rule — Ask the reader for one more byte so an oversized file cannot look exactly complete.
+#[cfg_attr(verus_keep_ghost, verus_spec(probe =>
+    ensures import_read_probe_rule(maximum, probe),
+))]
+pub fn import_read_probe(maximum: u64) -> Option<u64> {
+    maximum.checked_add(1)
+}
+
+// Rule — Progress requires a nonempty observed chunk within the bytes still owed.
+#[cfg_attr(verus_keep_ghost, verus_spec(next =>
+    ensures import_read_progress_rule(remaining, received, next),
+))]
+pub fn import_read_progress(remaining: u64, received: u64) -> Option<u64> {
+    if received == 0 {
+        None
+    } else {
+        remaining.checked_sub(received)
+    }
+}

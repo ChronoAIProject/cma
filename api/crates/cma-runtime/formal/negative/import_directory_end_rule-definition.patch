@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io_spec.rs
++++ b/src/ledger_import_io_spec.rs
+@@ -98,3 +98,3 @@
+ pub open spec fn import_directory_end_rule(errno: Option<i32>, finished: bool) -> bool {
+-    finished <==> errno.is_some() && errno.unwrap() == 0
++    finished <==> errno.is_none() || errno.unwrap() == 0
+ }

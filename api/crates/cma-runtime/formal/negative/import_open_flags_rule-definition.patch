@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io_spec.rs
++++ b/src/ledger_import_io_spec.rs
+@@ -86,3 +86,3 @@
+     let bound = match requested {
+-        ImportOpen::Child(extra) => extra | platform.no_follow | platform.nonblocking,
++        ImportOpen::Child(extra) => extra | platform.no_follow,
+         ImportOpen::Enumeration(directory) => directory,

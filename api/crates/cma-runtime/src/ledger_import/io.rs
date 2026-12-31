@@ -7,15 +7,24 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path};
 
 use cma_runtime::ledger_import_io::{
-    ImportComponent, import_bounded_private_file, import_component, import_directory_skips,
-    import_file_identity_matches, import_hash_chunk, import_owned_file, import_private_file,
-    import_read_size_matches,
+    ImportComponent, ImportDirectoryStep, ImportNativePart, ImportOpen, ImportOpenFlags,
+    import_absolute_path, import_bounded_private_file, import_component, import_directory_ended,
+    import_directory_skips, import_directory_step, import_file_identity_matches, import_hash_chunk,
+    import_mount_flag, import_open_descriptor, import_open_flags, import_owned_file,
+    import_private_file, import_read_probe, import_read_progress, import_read_size_matches,
 };
 
 use super::{Budget, changed, invalid, invalid_guard, invalid_io};
 use crate::failure::Result;
 
 pub(crate) struct Directory(pub(super) File);
+
+const OPEN_FLAGS: ImportOpenFlags = ImportOpenFlags {
+    read_only: libc::O_RDONLY,
+    no_follow: libc::O_NOFOLLOW,
+    close_on_exec: libc::O_CLOEXEC,
+    nonblocking: libc::O_NONBLOCK,
+};
 
 pub(crate) use cma_runtime::ledger_import_io::Identity;
 
@@ -28,6 +37,7 @@ impl Directory {
             .map_err(|_| super::plan_io::storage())
     }
 
+    // formal: core — Inspect the original descriptor only after proving the private regular-file observations. | ledger_import_io::import_private_file
     pub(super) fn file_identity(&self, name: &str) -> Result<Identity> {
         let file = self.open_at(name, 0)?.ok_or_else(changed)?;
         let metadata = file
@@ -45,6 +55,7 @@ impl Directory {
         Ok(Identity::from(metadata))
     }
 
+    // formal: core — Require exact progress and retained file identity while streaming the original contents. | ledger_import_io::import_read_progress
     pub(super) fn hash_file(
         &self,
         name: &str,
@@ -79,11 +90,9 @@ impl Directory {
             let count = file
                 .read(&mut buffer[..size])
                 .map_err(|e| invalid_io("io.hash_file.read", e))?;
-            if count == 0 {
-                return Err(changed());
-            }
+            let next = import_read_progress(remaining, count as u64).ok_or_else(changed)?;
             hash.update(&buffer[..count]);
-            remaining -= count as u64;
+            remaining = next;
         }
         let current = self.open_at(name, 0)?.ok_or_else(changed)?;
         if !import_file_identity_matches(
@@ -105,6 +114,7 @@ impl Directory {
         Ok(crate::command::hex(&hash.finalize()))
     }
 
+    // formal: core — Use the checked read probe and require the original observed identity before returning decoded data. | ledger_import_io::import_read_probe
     pub(super) fn deserialize<T: serde::de::DeserializeOwned>(
         &self,
         name: &str,
@@ -142,7 +152,9 @@ impl Directory {
             }
         }
         let mut reader = HashReader {
-            reader: std::io::BufReader::new((&file).take(maximum + 1)),
+            reader: std::io::BufReader::new(
+                (&file).take(import_read_probe(maximum).ok_or_else(invalid)?),
+            ),
             hash: Sha256::new(),
         };
         // Stream decoding: never retain a second manifest-sized byte buffer.
@@ -168,15 +180,21 @@ impl Directory {
         Ok((value, crate::command::hex(&reader.hash.finalize())))
     }
 
+    // formal: core — Open only an absolute path, keeping the root and descending through original normal components. | ledger_import_io::import_directory_step
     pub(crate) fn open(path: &Path) -> Result<Self> {
-        if !path.is_absolute() {
+        if !import_absolute_path(path.as_os_str().as_encoded_bytes()) {
             return Err(invalid_guard("io.open.absolute_path"));
         }
         let mut directory = Self(File::open("/").map_err(|e| invalid_io("io.open.root", e))?);
         for part in path.components() {
-            match part {
-                Component::RootDir => {}
-                Component::Normal(name) => {
+            let observed = match part {
+                Component::RootDir => ImportNativePart::Root,
+                Component::Normal(name) => ImportNativePart::Normal(name),
+                _ => ImportNativePart::Other,
+            };
+            match import_directory_step(observed) {
+                ImportDirectoryStep::KeepRoot => {}
+                ImportDirectoryStep::Open(name) => {
                     directory = directory
                         .child(
                             name.to_str()
@@ -184,7 +202,9 @@ impl Directory {
                         )?
                         .ok_or_else(|| invalid_guard("io.open.existing_component"))?;
                 }
-                _ => return Err(invalid_guard("io.open.normal_component")),
+                ImportDirectoryStep::Refuse => {
+                    return Err(invalid_guard("io.open.normal_component"));
+                }
             }
         }
         Ok(directory)
@@ -223,17 +243,17 @@ impl Directory {
             libc::openat(
                 self.0.as_raw_fd(),
                 name.as_ptr(),
-                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK | flags,
+                import_open_flags(OPEN_FLAGS, ImportOpen::Child(flags)),
             )
         };
-        if fd < 0 {
+        let Some(fd) = import_open_descriptor(fd) else {
             let error = std::io::Error::last_os_error();
             return if error.kind() == std::io::ErrorKind::NotFound {
                 Ok(None)
             } else {
                 Err(invalid_io("io.open_at.openat", error))
             };
-        }
+        };
         // SAFETY: openat returned a new owned descriptor.
         Ok(Some(unsafe { File::from_raw_fd(fd) }))
     }
@@ -247,15 +267,11 @@ impl Directory {
             libc::openat(
                 self.0.as_raw_fd(),
                 dot.as_ptr(),
-                libc::O_RDONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+                import_open_flags(OPEN_FLAGS, ImportOpen::Enumeration(libc::O_DIRECTORY)),
             )
         };
-        if fd < 0 {
-            return Err(invalid_io(
-                "io.names.openat",
-                std::io::Error::last_os_error(),
-            ));
-        }
+        let fd = import_open_descriptor(fd)
+            .ok_or_else(|| invalid_io("io.names.openat", std::io::Error::last_os_error()))?;
         // SAFETY: fdopendir takes ownership only on success.
         let stream = unsafe { libc::fdopendir(fd) };
         if stream.is_null() {
@@ -290,7 +306,7 @@ impl Directory {
             let entry = unsafe { libc::readdir(stream.0) };
             if entry.is_null() {
                 let error = std::io::Error::last_os_error();
-                if error.raw_os_error() != Some(0) {
+                if !import_directory_ended(error.raw_os_error()) {
                     return Err(invalid_io("io.names.readdir", error));
                 }
                 break;
@@ -327,6 +343,7 @@ impl Directory {
         self.read_checked(name, maximum, budget, true)
     }
 
+    // formal: core — Apply the requested mount observation and exact bounded descriptor read. | ledger_import_io::import_read_probe
     fn read_checked(
         &self,
         name: &str,
@@ -354,7 +371,7 @@ impl Directory {
         budget.file(before.bytes)?;
         let mut bytes = Vec::with_capacity(usize::try_from(before.bytes).map_err(|_| invalid())?);
         (&mut file)
-            .take(maximum + 1)
+            .take(import_read_probe(maximum).ok_or_else(invalid)?)
             .read_to_end(&mut bytes)
             .map_err(|e| invalid_io("io.read.read_to_end", e))?;
         if !import_read_size_matches(bytes.len() as u64, before.bytes)
@@ -397,6 +414,7 @@ fn set_errno(value: i32) {
     }
 }
 
+// formal: core — Read the native mount result and interpret the platform's read-only flag. | ledger_import_io::import_mount_flag
 pub(crate) fn mounted_read_only(file: &File) -> Result<bool> {
     let mut status = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: file owns a live descriptor and fstatvfs initializes status on success.
@@ -407,7 +425,10 @@ pub(crate) fn mounted_read_only(file: &File) -> Result<bool> {
         ));
     }
     // SAFETY: the successful call initialized status.
-    Ok(unsafe { status.assume_init() }.f_flag & libc::ST_RDONLY != 0)
+    Ok(import_mount_flag(
+        unsafe { status.assume_init() }.f_flag as u64,
+        libc::ST_RDONLY as u64,
+    ))
 }
 
 impl Directory {

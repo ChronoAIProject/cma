@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io.rs
++++ b/src/ledger_import_io.rs
+@@ -294,3 +294,3 @@
+ pub fn import_mount_flag(flags: u64, readonly_bit: u64) -> bool {
+-    flags & readonly_bit != 0
++    flags != 0
+ }

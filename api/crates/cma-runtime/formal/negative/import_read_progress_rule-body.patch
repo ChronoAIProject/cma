@@ -1,0 +1,12 @@
+--- a/src/ledger_import_io.rs
++++ b/src/ledger_import_io.rs
+@@ -310,7 +310,3 @@
+ pub fn import_read_progress(remaining: u64, received: u64) -> Option<u64> {
+-    if received == 0 {
+-        None
+-    } else {
+-        remaining.checked_sub(received)
+-    }
+-}
++    remaining.checked_sub(received)
++}

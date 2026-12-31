@@ -1,0 +1,7 @@
+--- a/src/ledger_import_io_spec.rs
++++ b/src/ledger_import_io_spec.rs
+@@ -68,3 +68,3 @@
+ pub open spec fn import_absolute_path_rule(path: Seq<u8>, accepted: bool) -> bool {
+-    accepted <==> 0 < path.len() && path[0] == 47
++    accepted <==> 0 < path.len()
+ }
