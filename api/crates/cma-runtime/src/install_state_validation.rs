@@ -118,12 +118,12 @@ fn invalid(detail: impl Into<String>) -> RuntimeError {
     RuntimeError::rejected("install_state_invalid", detail)
 }
 
-// formal: blocked — Decode the checked bounded journal bytes through Serde. | install_file_bound
+// formal: core — Decode the journal bytes read through the checked bounds. | read_state_bytes
 pub(crate) fn read_record(path: &Path) -> Result<InstallRecord> {
     serde_json::from_slice(&read_state_file(path)?).map_err(|error| invalid(error.to_string()))
 }
 
-// formal: blocked — Open the filesystem entry without following symlinks and check its handle. | install_file_bound
+// formal: core — Open the filesystem entry without following symlinks and read it through the checked bounds. | read_state_bytes
 pub(crate) fn read_state_file(path: &Path) -> Result<Vec<u8>> {
     let mut options = OpenOptions::new();
     options.read(true);
@@ -138,7 +138,7 @@ pub(crate) fn read_state_file(path: &Path) -> Result<Vec<u8>> {
     read_state_bytes(&mut file)
 }
 
-// formal: blocked — Check observed metadata and bytes around the bounded filesystem read. | install_file_bound
+// formal: core — Apply the checked metadata and byte bounds around the filesystem read. | install_file_bound
 fn read_state_bytes(file: &mut File) -> Result<Vec<u8>> {
     let metadata = file
         .metadata()
@@ -156,7 +156,6 @@ fn read_state_bytes(file: &mut File) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-// formal: blocked — Encode JSON and resume a filesystem write at the checked staged byte offset. | install_staged_suffix
 pub(crate) fn stage_record(config: &RuntimeConfig, record: &InstallRecord) -> Result<PathBuf> {
     let bytes = serde_json::to_vec(record).map_err(|error| invalid(error.to_string()))?;
     if !install_byte_bound(bytes.len() as u64) {
