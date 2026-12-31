@@ -175,4 +175,8 @@ async fn launch_target_reads_exact_revision_only_when_sandbox_is_unresolved() {
     .unwrap();
     assert!(selected.contains(&ServiceId::new("api-example")));
     assert!(selected.contains(&ServiceId::new("cma:codex-subscription")));
+    assert_eq!(
+        selected,
+        ["api-example", "api-baseline", "cma:codex-subscription"].map(ServiceId::new)
+    );
 }

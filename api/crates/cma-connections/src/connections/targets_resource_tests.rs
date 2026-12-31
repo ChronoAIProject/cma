@@ -172,3 +172,23 @@ async fn agent_lookup_checks_owner_and_lifecycle_before_parent_read() {
     );
     lookup.assert_finished();
 }
+
+#[tokio::test]
+async fn sandbox_lookup_preserves_grant_order_and_the_legacy_managed_service() {
+    let id = SandboxId("sandbox".into());
+    let mut row = sandbox("requester", SandboxStatus::Active);
+    row.profile.model_access = ModelAccess::ChronoaiManaged;
+    row.profile.service_scopes = ["api-ungranted", "api-priority"]
+        .map(ServiceId::new)
+        .to_vec();
+    row.grants = ["api-extra", "api-priority", "api-extra", "chrono-llm"]
+        .map(ServiceId::new)
+        .to_vec();
+
+    let lookup = Lookup::new([Read::Sandbox(Ok(Some(row)))]);
+    assert_eq!(
+        sandbox_services(&lookup, &caller(), &id).await.unwrap(),
+        ["api-priority", "api-extra", "chrono-llm"].map(ServiceId::new)
+    );
+    lookup.assert_finished();
+}
