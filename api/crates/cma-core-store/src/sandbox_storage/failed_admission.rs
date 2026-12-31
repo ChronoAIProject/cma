@@ -94,10 +94,10 @@ impl CoreStore {
             .sort(doc! { "seq": history.sequence_order })
             .limit(history.limit)
             .read_concern(ReadConcern::snapshot())
-        .session(&mut session)
-        .max_time(Duration::from_secs(2))
-        .await
-        .map_err(unavailable)?;
+            .session(&mut session)
+            .max_time(Duration::from_secs(2))
+            .await
+            .map_err(unavailable)?;
         let mut transitions = Vec::new();
         while let Some(document) = cursor
             .next(&mut session)

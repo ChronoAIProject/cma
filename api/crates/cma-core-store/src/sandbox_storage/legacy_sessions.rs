@@ -17,7 +17,7 @@ use rules::{
 };
 
 impl CoreStore {
-    // formal: core — Validate the lease target before fencing its parent and inserting. | MongoDB and RFC 3339 | Call the exact target and timestamp rules in the original order. | rules::valid_legacy_timed_target
+    // formal: core — Validate the lease, fence the parent and preserve the insert error. | MongoDB and RFC 3339 | Map a duplicate key to Conflict and retain the original text for other errors. | rules::valid_legacy_timed_target, rules::legacy_session_write, cma_kit_mongo::transactions::is_duplicate_key
     pub async fn open_sandbox_session(
         &self,
         sandbox_id: &SandboxId,
