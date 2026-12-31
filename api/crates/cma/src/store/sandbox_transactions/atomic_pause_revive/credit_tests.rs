@@ -928,7 +928,7 @@ async fn credit_interrupt_successor_reaches_pause_after_the_exact_cutoff() {
     let (acks, _receiver) = tokio::sync::mpsc::channel(1);
     let receipt = RuntimeOutputReceipt::new(
         RuntimeOutputSource {
-            stream_id: "credit-interrupt-test".into(),
+            stream_id: "d1e88b46-2faf-48da-8db1-c735ac8d7630".into(),
             cursor: 1,
             native_conversation_id: active.conversation.conversation_id.clone().unwrap(),
             payload_sha256: "a".repeat(64),

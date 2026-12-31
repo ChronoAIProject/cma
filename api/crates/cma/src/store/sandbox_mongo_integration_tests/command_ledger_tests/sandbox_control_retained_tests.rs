@@ -473,7 +473,10 @@ async fn restricted_revive_preserves_the_pending_pause_of_retained_recovery() {
         scheduled.disposition,
         SandboxLifecycleCommandDisposition::Scheduled
     );
-    let (active, _) = active_pause_fixture(&store, "recovery-credit").await;
+    // This test exercises the parent's interrupted Pause. Keep the cohort empty
+    // so a live child Pause lease does not block runtime-loss recovery.
+    let active = MongoSandboxStore::retained_pause_fixture_sandbox();
+    store.create_sandbox(active.clone()).await.unwrap();
     let at = layer2_core::now_rfc3339();
     let mut tx = client.start_session().await.unwrap();
     let (tx, pausing, pause) = stage_pause(&store, &mut tx, &active, "recovery-credit-pause", &at)
