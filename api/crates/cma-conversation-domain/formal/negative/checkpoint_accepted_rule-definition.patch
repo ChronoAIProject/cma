@@ -1,0 +1,7 @@
+--- a/src/checkpoint_output_spec.rs
++++ b/src/checkpoint_output_spec.rs
+@@ -24,3 +24,3 @@
+ ) -> bool {
+-    accepted == (checkpoint_output_rule(conversation_id, output, true)
++    accepted ==> (checkpoint_output_rule(conversation_id, output, true)
+         && encoded_bytes is Some && encoded_bytes->0 <= 8_388_608)

@@ -1,3 +1,6 @@
+use cma_conversation_domain::checkpoint_output::{
+    checkpoint_accepted, checkpoint_digest_valid, CheckpointOutput,
+};
 use cma_conversation_domain::message_checkpoint::{
     appended_row_valid, checkpoint_advance, checkpoint_current, checkpoint_reanchors,
     checkpoint_shape_valid, CheckpointAdvance, CheckpointAnchor, CheckpointShape,
@@ -32,11 +35,10 @@ pub struct AgentMessageCheckpoint {
 impl AgentMessageCheckpoint {
     pub fn validate(&self) -> Result<(), SandboxStoreError> {
         let invalid = || SandboxStoreError::Corrupt("invalid agent message checkpoint".into());
-        let hex64 = |text: &str| text.len() == 64 && text.bytes().all(|b| b.is_ascii_hexdigit());
         let shape = CheckpointShape {
             version: self.version,
             update_id_valid: uuid::Uuid::parse_str(&self.update_id).is_ok(),
-            fingerprint_valid: hex64(&self.update_fingerprint),
+            fingerprint_valid: checkpoint_digest_valid(&self.update_fingerprint),
             conversation_id_bytes: self.native_conversation_id.len(),
             runtime_generation: self.runtime_generation,
             active_turn: self.active_turn,
@@ -61,16 +63,14 @@ impl AgentMessageCheckpoint {
             }
             previous = Some(entry.seq);
         }
-        if let Some(output) = &self.output {
-            if output.native_conversation_id != self.native_conversation_id
-                || uuid::Uuid::parse_str(&output.stream_id).is_err()
-                || output.cursor == 0
-                || !hex64(&output.payload_sha256)
-            {
-                return Err(invalid());
-            }
-        }
-        if serde_json::to_vec(self).map_err(|_| invalid())?.len() > 8 * 1024 * 1024 {
+        let output = self.output.as_ref().map(|output| CheckpointOutput {
+            conversation_id: &output.native_conversation_id,
+            stream_id_valid: uuid::Uuid::parse_str(&output.stream_id).is_ok(),
+            cursor: output.cursor,
+            digest: &output.payload_sha256,
+        });
+        let encoded_bytes = serde_json::to_vec(self).ok().map(|encoded| encoded.len());
+        if !checkpoint_accepted(&self.native_conversation_id, output, encoded_bytes) {
             return Err(invalid());
         }
         Ok(())
