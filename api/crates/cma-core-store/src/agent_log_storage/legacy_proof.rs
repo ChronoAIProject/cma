@@ -25,11 +25,7 @@ use crate::{
     task_audit::{measure_evidence_read, EvidenceRead},
 };
 use cma_kit_mongo::signed;
-use futures_util::future::BoxFuture;
-use layer2_core::{
-    ids::AgentId,
-    sandbox::{store::SandboxStoreError, Agent, AgentLogEntry},
-};
+use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry};
 use mongodb::{
     bson::{doc, Document, RawDocumentBuf},
     ClientSession,

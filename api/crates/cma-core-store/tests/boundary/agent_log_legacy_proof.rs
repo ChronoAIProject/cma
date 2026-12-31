@@ -5,7 +5,6 @@ use super::{
 use cma_core_store::{
     agent_log_codec::log_document,
     agent_log_segments::{
-        capture_legacy::LegacyScan,
         log_store::AgentLogs,
         preview_budget::PreviewBudget,
         read_observation::{ReadObservation, ReadPort},
@@ -20,7 +19,6 @@ use cma_core_store::{
     },
     transaction_terminal::publication::start_transaction,
 };
-use futures_util::future::BoxFuture;
 use layer2_core::{
     ids::{AgentId, WorkspaceId},
     sandbox::{
@@ -185,20 +183,6 @@ pub(super) fn steps(server: &Server) -> Vec<String> {
         }
     };
     commands.iter().map(named).collect()
-}
-
-/// Scan accounting that only runs the reads.
-pub(super) struct PlainScan;
-
-impl LegacyScan for PlainScan {
-    fn observe<'a, F>(&'a mut self, future: F, _: bool) -> BoxFuture<'a, F::Output>
-    where
-        F: Future + Send + 'a,
-    {
-        Box::pin(future)
-    }
-    fn document(&mut self, _: usize) {}
-    fn complete(&mut self) {}
 }
 
 pub(super) fn agent_at(last: u64) -> Agent {

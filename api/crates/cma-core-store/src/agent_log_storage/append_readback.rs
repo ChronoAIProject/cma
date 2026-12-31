@@ -1,7 +1,7 @@
 //! Snapshot reads that settle an append or find the latest turn from the original log.
 use super::{
-    legacy_proof::{trusted_summary, LogVisit},
-    summary::LogSummary,
+    complete_scan::{complete, CompleteScanOptions, IntegrityFailurePolicy},
+    legacy_proof::trusted_summary,
 };
 use crate::agent_log_segments::log_store::AgentLogs;
 use crate::agent_log_storage::scan_telemetry::ScanCaller;
@@ -12,10 +12,8 @@ use crate::{
         event_views::turn_start,
         read_observation::{ReadObservation, ReadPort},
         writer_commit::rules::stored_exactly,
-        TransactionLogError,
     },
 };
-use futures_util::future::BoxFuture;
 use layer2_core::{
     sandbox::{store::SandboxStoreError, Agent, AgentLogCheckpoint, AgentLogEntry},
     AgentId,

@@ -236,8 +236,8 @@ fn a_carried_checkpoint_describes_the_publication() {
                 '_,
                 u8,
                 u8,
-                Vec<u8>,
                 fn(&u8, &u8) -> bool,
+                Vec<u8>,
                 fn(&Vec<u8>, &Vec<u8>) -> bool,
             >,
         >

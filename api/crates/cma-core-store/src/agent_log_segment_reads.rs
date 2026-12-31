@@ -359,7 +359,7 @@ where
     D: FnMut(&[AgentLogEntry]) -> bool + Send,
 {
     let Some(head) = PreparedIntegrity
-        .read_head(store, &expected.id, session)
+        .read_head(&store, &expected.id, session)
         .await?
     else {
         return Err(SandboxStoreError::NotFound);

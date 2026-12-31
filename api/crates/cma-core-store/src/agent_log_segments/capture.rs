@@ -1,7 +1,7 @@
 //! Read-only captured source. Unsupported contexts refuse before any write.
 use super::{
     active_proof::{self, prepare::rules::preceding_ordinal},
-    capture_legacy::{self, LegacyScan},
+    capture_legacy,
     capture_point_context::{self, LegacyPointContext, PointContext},
     capture_point_rules::permits_point_sequences,
     corrupt,

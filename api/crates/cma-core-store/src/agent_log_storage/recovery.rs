@@ -7,10 +7,9 @@ use crate::{
     agent_log_codec::{log_id, read_entry},
     agent_log_segments::TransactionLogError,
 };
-use futures_util::future::BoxFuture;
 use layer2_core::ids::AgentId;
 use mongodb::{
-    bson::{doc, Document, RawDocumentBuf},
+    bson::{doc, Document},
     ClientSession,
 };
 

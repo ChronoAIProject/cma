@@ -2,14 +2,11 @@
 
 use super::{
     agent_log_document,
-    scan::{self, CompleteScan},
-    scan_options::ScanOptions,
-    semantic_audit::{self},
+    legacy_proof::{quarantine_row, trusted_summary, validate_summary},
+    semantic_audit,
     summary::LogSummary,
-    INTEGRITY_HASH_BYTES,
 };
 use crate::agent_log_segments::log_store::AgentLogs;
-use crate::agent_log_storage::legacy_proof::quarantine_row;
 use crate::agent_log_storage::scan_telemetry::ScanCaller;
 use crate::transaction_terminal::GuardedTerminal as _;
 use crate::{
@@ -17,12 +14,11 @@ use crate::{
     agent_log_segments::{read_format, read_observation::ReadPort, TransactionLogError},
     task_audit::{measure_evidence_read, EvidenceRead},
 };
-use futures_util::future::BoxFuture;
 use layer2_core::{
     ids::AgentId,
     sandbox::{store::SandboxStoreError, Agent, AgentLogEntry},
 };
-use mongodb::{bson::Document, ClientSession, Collection};
+use mongodb::bson::Document;
 
 #[doc(hidden)]
 #[path = "complete_scan_rules.rs"]
@@ -127,8 +123,8 @@ pub async fn publication_summary<A: Sync, P: ReadPort>(
     row: &Document,
     session: &mut mongodb::ClientSession,
 ) -> Result<LogSummary, TransactionLogError> {
-    let trusted = trusted_summary(store, agent, row, caller, session, false);
-    if let Some(summary) = Box::pin(trusted).await? {
+    let summary = trusted_summary(store, agent, row, caller, session, false);
+    if let Some(summary) = Box::pin(summary).await? {
         return Ok(summary);
     }
     let mut entries = Vec::new();
@@ -172,7 +168,7 @@ where
         failure_policy,
     } = options;
     let mut visitor_failed = false;
-    let visit = |entry| {
+    let visit = |entry: AgentLogEntry| {
         if let (
             Some(agent),
             layer2_core::sandbox::AgentLogKind::Created {

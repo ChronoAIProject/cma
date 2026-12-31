@@ -5,11 +5,10 @@ use crate::agent_log_segments::read_observation::ReadPort;
 use crate::agent_log_segments::TransactionLogError;
 use crate::agent_log_storage::legacy_proof::quarantine_row;
 use crate::transaction_terminal::GuardedTerminal as _;
-use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogCheckpoint, AgentLogEntry};
 use mongodb::{
     bson::{doc, Document},
-    ClientSession, Collection,
+    ClientSession,
 };
 
 #[doc(hidden)]

@@ -3,7 +3,7 @@ use super::agent_log_legacy_proof::checkpoint as audited;
 use super::played_server::{self, aborted, page, refused, sent, take, uncertain, Server};
 use super::store_errors::every_store_error;
 use super::{retained_decisions, workspace_removal_children::workspace as sample_workspace};
-use cma_core_store::agent_log_segments::FORMAT;
+use cma_core_store::agent_log_segments::{TransactionLogError, FORMAT};
 use cma_core_store::agent_log_storage::{
     legacy_append::{empty_summary, integrity_document},
     parse_integrity, INTEGRITY_FIELD,

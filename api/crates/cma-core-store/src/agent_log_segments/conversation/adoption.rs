@@ -24,7 +24,7 @@ use crate::{
         log_store::agent_database,
         publication::PublicationIdentity,
         read_format,
-        read_observation::ReadPort as _,
+        read_observation::ReadPort,
         transaction_scope::{TransactionIdentity, TransactionScope},
         writer_admission::{self, Admission, AdmissionKind},
         writer_bootstrap::BootstrapPlan,

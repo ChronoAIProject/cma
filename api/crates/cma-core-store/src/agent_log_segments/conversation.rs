@@ -26,7 +26,7 @@ use super::{
     capture::{self, CaptureScope},
     publication::{self, PublicationIdentity},
     read_format,
-    read_observation::ReadPort as _,
+    read_observation::ReadPort,
     writer_commit::{self, AggregateUpdate, PublicationInput, Recorded},
     writer_plan::needs_normal_rollover,
     writer_readback, TransactionLogError,

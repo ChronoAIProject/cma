@@ -37,9 +37,9 @@ fn database(store: &LentStore) -> Database {
 
 /// The stored audit with a lease that is still live.
 fn live() -> Progress {
-    let mut progress = progress::read(stored(), AGENT, "audit").unwrap();
-    progress.expires_at_ms = i64::MAX;
-    progress
+    let mut row = stored();
+    row.insert("expires_at_ms", i64::MAX);
+    progress::read(row, AGENT, "audit").unwrap()
 }
 
 /// The commands of one step. A driver may send the same commit again.

@@ -2,12 +2,12 @@
 
 use super::{
     legacy_source_rows,
-    scan_options::{cursor_mode, CursorMode, ScanOptions},
+    scan_options::{cursor_mode, CursorMode, ScanOptions, COMPLETE_SCAN_BATCH},
+    scan_telemetry::{execution_sections::MonotonicClock, rules::scan_batch, Scan, ScanCaller},
     summary::LogSummary,
     INTEGRITY_HASH_BYTES,
 };
 use crate::agent_log_segments::log_store::AgentLogs;
-use crate::agent_log_storage::scan_telemetry::ScanCaller;
 use crate::{
     agent_log_codec::read_entry,
     agent_log_reader_rules::{bounded_read_bytes, legacy_scan_limit, next_legacy_row},
@@ -17,6 +17,7 @@ use crate::{
         transcript_materialize::header::metadata_matches,
         TransactionLogError,
     },
+    task_audit::{measure_evidence_read, EvidenceRead},
 };
 use futures_util::TryStreamExt;
 use layer2_core::{

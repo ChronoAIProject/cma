@@ -18,8 +18,8 @@ use mongodb::{
 /// Every one names the session of the caller.
 fn reads(server: &Server, session: &ClientSession) -> Vec<(Document, bool)> {
     let read = |command: Document| {
-        assert_eq!(command.get_str("find"), Ok("agent_log"));
-        assert_eq!(command.get_document("lsid"), Ok(session.id()));
+        assert_eq!(command.get_str("find").unwrap(), "agent_log");
+        assert_eq!(command.get_document("lsid").unwrap(), session.id());
         let projection = command.get_document("projection").ok();
         let only_id = projection == Some(&doc! { "_id": 1_i32 });
         assert!(only_id || projection.is_none(), "{projection:?}");

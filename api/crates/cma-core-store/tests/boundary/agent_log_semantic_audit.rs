@@ -59,9 +59,9 @@ async fn semantic_audit_revokes_only_the_matching_checkpoint() {
         },
         ..valid
     }];
-    let refused = audit_observed(store.logs(), &agent, &damaged, &mut session, Some(&row)).await;
+    let revoked = audit_observed(store.logs(), &agent, &damaged, &mut session, Some(&row)).await;
     assert!(matches!(
-        refused,
+        revoked,
         Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(message)))
             if message == "retained semantic history has no matching creation"
     ));

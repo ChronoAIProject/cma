@@ -296,7 +296,7 @@ async fn a_claim_writes_the_agent_that_it_observed() {
     assert_eq!(child, filter);
     let fields = change.get_document("$set").unwrap();
     assert_eq!(fields.get_i64("revision").unwrap(), 6);
-    assert_eq!(fields.get_i64("owner_epoch"), Ok(3));
+    assert_eq!(fields.get_i64("owner_epoch").unwrap(), 3);
     let carried = parse_integrity(fields).unwrap().unwrap();
     assert_eq!(carried.bound_agent_revision, 6);
 }

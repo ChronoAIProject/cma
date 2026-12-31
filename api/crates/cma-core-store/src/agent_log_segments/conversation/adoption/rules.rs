@@ -2,7 +2,7 @@
 
 use crate::agent_log_segments::writer_gate::rules::cohort_contains;
 use crate::compared::rules::{same_values, Compared};
-use cma_conversation_types::sandbox::agent_operation::AgentOperationKind;
+use cma_conversation_types::sandbox::AgentOperationKind;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;

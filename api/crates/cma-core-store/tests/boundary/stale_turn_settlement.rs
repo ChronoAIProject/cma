@@ -414,10 +414,10 @@ fn unavailable(result: Result<(), SandboxStoreError>, detail: &str) {
 async fn only_the_current_owner_settles() {
     // Each case names the answer and how often the held authority was asked for it.
     let settles = |coordinated, held: Option<(bool, u64)>, instance| {
-        let asked = Cell::new(0);
+        let asked = &Cell::new(0);
         let held_token = held.map(|(_, epoch)| OwnershipToken { epoch, ..token() });
         let authority = held.zip(held_token.as_ref()).map(|((live, _), held)| {
-            let is_current = || {
+            let is_current = move || {
                 asked.set(asked.get() + 1);
                 live
             };

@@ -19,7 +19,7 @@ use super::{
     capture::CaptureScope,
     publication::{self, PublicationIdentity},
     read_format,
-    read_observation::ReadPort as _,
+    read_observation::ReadPort,
     writer_commit::{self, AggregateUpdate, PublicationInput, Recorded},
     writer_plan::AppendCapacity,
     TransactionLogError,
