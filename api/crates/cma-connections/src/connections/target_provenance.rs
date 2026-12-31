@@ -1,9 +1,8 @@
 use cma_sandbox_domain::status::SandboxStatus;
 use cma_types::{AgentId, SandboxId, ServiceId, SubjectId};
-use layer2_core::profiles::SandboxProfileContent;
 
 use super::ConnectionAgentFacts;
-use crate::rules::{ProvenanceReadError, RepositoryBindingObservations};
+use crate::rules::{ConnectionCredentialKind, ProvenanceReadError, RepositoryBindingObservations};
 
 /// The checked creation owner and retained Agent and Sandbox from one store read.
 pub struct ConnectionProvenanceFacts {
@@ -19,9 +18,20 @@ pub struct ConnectionScopeSandbox {
     pub id: SandboxId,
     pub owner: SubjectId,
     pub status: SandboxStatus,
-    pub profile: SandboxProfileContent,
-    pub binding: RepositoryBindingObservations,
-    pub selection: Option<ConnectionBindingSelection>,
+    pub source: ConnectionCredentialKind,
+    pub content: Box<dyn ConnectionScopeContent>,
+}
+
+/// Evaluate the admitted scope against the retained Sandbox without another store read.
+pub trait ConnectionScopeContent: Send + Sync {
+    fn services_for_grants(&self, grants: &[ServiceId]) -> Vec<ServiceId>;
+
+    fn binding_observations(
+        &self,
+    ) -> (
+        RepositoryBindingObservations,
+        Option<ConnectionBindingSelection>,
+    );
 }
 
 pub struct ConnectionBindingSelection {

@@ -32,7 +32,7 @@ pub use target_baseline::ConnectionBaselineLookup;
 pub use target_profiles::{ConnectionProfileFacts, ConnectionProfileLookup};
 pub use target_provenance::{
     ConnectionBindingSelection, ConnectionProvenanceFacts, ConnectionProvenanceLookup,
-    ConnectionScopeSandbox,
+    ConnectionScopeContent, ConnectionScopeSandbox,
 };
 pub use target_resources::{
     ConnectionAgentFacts, ConnectionResourceLookup, ConnectionSandboxFacts,

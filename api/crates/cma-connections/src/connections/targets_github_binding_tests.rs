@@ -32,7 +32,6 @@ fn project_binding(
         scope_runtime_matches: Some(sandbox.runtime_matches),
         operation_in_flight: sandbox.operation_in_flight,
         sandbox_valid: sandbox.valid,
-        source: ConnectionCredentialKind::Managed,
         credential_valid: credential.validate(),
         delivered: credential.delivered,
         pending: credential.pending.is_some(),
@@ -56,7 +55,13 @@ fn project_binding(
     } else {
         SandboxStatus::Paused
     };
-    binding(Some(1), status, &observed, selection.as_ref())
+    binding(
+        Some(1),
+        status,
+        ConnectionCredentialKind::Managed,
+        &observed,
+        selection.as_ref(),
+    )
 }
 
 #[test]

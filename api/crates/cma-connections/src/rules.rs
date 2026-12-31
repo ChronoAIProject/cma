@@ -2488,7 +2488,6 @@ pub struct RepositoryBindingObservations {
     pub scope_runtime_matches: Option<bool>,
     pub operation_in_flight: bool,
     pub sandbox_valid: bool,
-    pub source: ConnectionCredentialKind,
     pub credential_valid: bool,
     pub delivered: bool,
     pub pending: bool,
@@ -2505,11 +2504,12 @@ pub struct BindingCandidate<'a> {
     pub revision: u64,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observed_repository_binding_rule(observed, agent_generation, sandbox_status, selection, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observed_repository_binding_rule(observed, agent_generation, sandbox_status, source, selection, result)))]
 pub fn observed_repository_binding<'a>(
     observed: &RepositoryBindingObservations,
     agent_generation: Option<u64>,
     sandbox_status: u8,
+    source: ConnectionCredentialKind,
     selection: Option<BindingCandidate<'a>>,
 ) -> BindingProgress<'a> {
     let runtime_matches = binding_runtime_matches(
@@ -2525,7 +2525,7 @@ pub fn observed_repository_binding<'a>(
             Some(generation) => generation <= observed.generation_floor,
             None => true,
         };
-    let managed = connection_credential_is_managed(observed.source);
+    let managed = connection_credential_is_managed(source);
     let candidate = match &selection {
         Some(chosen) => Some((chosen.service, chosen)),
         None => None,

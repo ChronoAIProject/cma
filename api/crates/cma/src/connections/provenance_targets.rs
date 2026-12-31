@@ -1,7 +1,7 @@
 use cma_connections::{
     ConnectionAgentFacts, ConnectionBindingSelection, ConnectionCredentialKind,
-    ConnectionProvenanceFacts, ConnectionProvenanceLookup, ConnectionScopeSandbox,
-    ProvenanceReadError, RepositoryBindingObservations,
+    ConnectionProvenanceFacts, ConnectionProvenanceLookup, ConnectionScopeContent,
+    ConnectionScopeSandbox, ProvenanceReadError, RepositoryBindingObservations,
 };
 use layer2_core::{
     resource_access::ResourceOwner,
@@ -9,7 +9,7 @@ use layer2_core::{
         store::{AgentProvenanceStore, SandboxStoreError},
         Sandbox, SandboxCredentialSource,
     },
-    AgentId,
+    AgentId, ServiceId,
 };
 
 use crate::store::MongoSandboxStore;
@@ -43,49 +43,66 @@ impl ConnectionProvenanceLookup for MongoSandboxStore {
             },
             agent_stopping: agent.requested_stop_reason.is_some(),
             agent_runtime_generation: agent.conversation.runtime_generation,
-            sandbox: observe_sandbox(lineage.sandbox),
+            sandbox: ConnectionScopeSandbox {
+                id: lineage.sandbox.id.clone(),
+                owner: lineage.sandbox.owner.clone(),
+                status: lineage.sandbox.status,
+                source: credential_kind(&lineage.sandbox.credential.source),
+                content: Box::new(SandboxScopeContent(lineage.sandbox)),
+            },
         })
     }
 }
 
-// formal: blocked — Layer 2 RuntimeBinding equality and Sandbox validators supply model facts. Connections observed_repository_binding decides eligibility, delivery and rotation. | binding_requires_delivery_for_the_current_scope_generation
-fn observe_sandbox(sandbox: Sandbox) -> ConnectionScopeSandbox {
-    let credential = &sandbox.credential;
-    let runtime = sandbox.runtime.as_ref();
-    let scope = credential.service_scope.as_ref();
-    let binding = RepositoryBindingObservations {
-        runtime_generation: runtime.and_then(|runtime| runtime.provision_generation),
-        scope_runtime_matches: runtime
-            .zip(scope)
-            .map(|(runtime, scope)| scope.runtime == *runtime),
-        operation_in_flight: sandbox.in_flight_operation().is_some(),
-        sandbox_valid: sandbox.validate().is_ok(),
-        source: credential_kind(&credential.source),
-        credential_valid: credential.validate(),
-        delivered: credential.delivered,
-        pending: credential.pending.is_some(),
-        current_generation: credential
-            .current
-            .as_ref()
-            .map(|current| current.generation),
-        generation_floor: credential.service_access_generation_floor(),
-        key_generation: credential.key_generation,
-    };
-    let selection = credential
-        .selected_connection()
-        .map(|selection| ConnectionBindingSelection {
-            service: selection.service.clone(),
-            connection_id: selection.connection_id.clone(),
-            in_scope: selection.matches_scope(&credential.effective_reaches()),
-            revision: scope.map_or(0, |scope| scope.revision),
-        });
-    ConnectionScopeSandbox {
-        id: sandbox.id,
-        owner: sandbox.owner,
-        status: sandbox.status,
-        profile: sandbox.profile.content,
-        binding,
-        selection,
+struct SandboxScopeContent(Sandbox);
+
+impl ConnectionScopeContent for SandboxScopeContent {
+    // formal: no decision — Pass the admitted service IDs to the original profile model.
+    fn services_for_grants(&self, grants: &[ServiceId]) -> Vec<ServiceId> {
+        self.0
+            .profile
+            .content
+            .connection_services_for_grants(grants)
+    }
+
+    // formal: blocked — Layer 2 RuntimeBinding equality and Sandbox validators supply model facts. Connections observed_repository_binding decides eligibility, delivery and rotation. | binding_requires_delivery_for_the_current_scope_generation
+    fn binding_observations(
+        &self,
+    ) -> (
+        RepositoryBindingObservations,
+        Option<ConnectionBindingSelection>,
+    ) {
+        let sandbox = &self.0;
+        let credential = &sandbox.credential;
+        let runtime = sandbox.runtime.as_ref();
+        let scope = credential.service_scope.as_ref();
+        let binding = RepositoryBindingObservations {
+            runtime_generation: runtime.and_then(|runtime| runtime.provision_generation),
+            scope_runtime_matches: runtime
+                .zip(scope)
+                .map(|(runtime, scope)| scope.runtime == *runtime),
+            operation_in_flight: sandbox.in_flight_operation().is_some(),
+            sandbox_valid: sandbox.validate().is_ok(),
+            credential_valid: credential.validate(),
+            delivered: credential.delivered,
+            pending: credential.pending.is_some(),
+            current_generation: credential
+                .current
+                .as_ref()
+                .map(|current| current.generation),
+            generation_floor: credential.service_access_generation_floor(),
+            key_generation: credential.key_generation,
+        };
+        let selection =
+            credential
+                .selected_connection()
+                .map(|selection| ConnectionBindingSelection {
+                    service: selection.service.clone(),
+                    connection_id: selection.connection_id.clone(),
+                    in_scope: selection.matches_scope(&credential.effective_reaches()),
+                    revision: scope.map_or(0, |scope| scope.revision),
+                });
+        (binding, selection)
     }
 }
 

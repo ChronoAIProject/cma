@@ -1389,6 +1389,7 @@ pub open spec fn observed_repository_binding_rule(
     observed: &RepositoryBindingObservations,
     agent_generation: Option<u64>,
     sandbox_status: u8,
+    source: ConnectionCredentialKind,
     selection: Option<BindingCandidate<'_>>,
     result: BindingProgress<'_>,
 ) -> bool {
@@ -1396,7 +1397,7 @@ pub open spec fn observed_repository_binding_rule(
         && observed.runtime_generation == agent_generation
         && observed.scope_runtime_matches != Some(false)
         && !observed.operation_in_flight && observed.sandbox_valid
-        && (observed.source is Managed || observed.source is ManagedConnection)
+        && (source is Managed || source is ManagedConnection)
         && observed.credential_valid;
     let has_selection = selection is Some && selection->Some_0.service@ == "api-github"@;
     &&& !eligible ==> result is Unknown

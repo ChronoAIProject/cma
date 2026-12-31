@@ -8,7 +8,7 @@ use crate::rules::{
     observed_repository_binding, BindingCandidate, BindingProgress, RepositoryBindingObservations,
     ACTIVE_SANDBOX_TARGET_TAG,
 };
-use crate::ConnectionBindingSelection;
+use crate::{ConnectionBindingSelection, ConnectionCredentialKind};
 
 const _: () = assert!(SandboxStatus::Active as u8 == ACTIVE_SANDBOX_TARGET_TAG);
 
@@ -16,6 +16,7 @@ const _: () = assert!(SandboxStatus::Active as u8 == ACTIVE_SANDBOX_TARGET_TAG);
 pub(super) fn binding(
     agent_runtime_generation: Option<u64>,
     status: SandboxStatus,
+    source: ConnectionCredentialKind,
     observed: &RepositoryBindingObservations,
     selection: Option<&ConnectionBindingSelection>,
 ) -> GitHubBindingFacts {
@@ -23,6 +24,7 @@ pub(super) fn binding(
         observed,
         agent_runtime_generation,
         status as u8,
+        source,
         selection.map(|selection| BindingCandidate {
             service: selection.service.as_str(),
             connection: &selection.connection_id,

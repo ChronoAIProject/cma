@@ -46,7 +46,7 @@ pub async fn resolve(
                 &sandbox.id.0,
                 &snapshot.agent.sandbox.0,
                 sandbox.status as u8,
-                sandbox.binding.source,
+                sandbox.source,
             )
         })
         .ok_or(ConnectionError::NotFound)?;
@@ -57,13 +57,16 @@ pub async fn resolve(
     }
     // Resolving this target establishes only connection prerequisites;
     // it never records consent, issues a key or changes Sandbox scope.
+    let services = sandbox.content.services_for_grants(&selected);
+    let (observed, selection) = sandbox.content.binding_observations();
     Ok(RepositoryTarget {
-        services: sandbox.profile.connection_services_for_grants(&selected),
+        services,
         binding: github_binding::binding(
             snapshot.agent_runtime_generation,
             sandbox.status,
-            &sandbox.binding,
-            sandbox.selection.as_ref(),
+            sandbox.source,
+            &observed,
+            selection.as_ref(),
         ),
     })
 }
