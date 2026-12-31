@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -926,2 +926,2 @@
+         &&& boot is None || suspended->Some_0.boot_id is None
+-            || boot->Some_0@ == suspended->Some_0.boot_id->Some_0@
++            || boot->Some_0@ != suspended->Some_0.boot_id->Some_0@

@@ -260,4 +260,87 @@ pub open spec fn recovery_receipt_members_rule(
     }
 }
 
+pub open spec fn recovery_binding_matches_rule(
+    suspended: Option<&RuntimeBinding>, runtime_id: &str, generation: u64,
+    boot: Option<&str>, result: bool,
+) -> bool {
+    result <==> suspended is None || {
+        &&& suspended->Some_0.runtime_id@ == runtime_id@
+        &&& suspended->Some_0.provision_generation == Some(generation)
+        &&& boot is None || suspended->Some_0.boot_id is None
+            || boot->Some_0@ == suspended->Some_0.boot_id->Some_0@
+    }
+}
+
+pub open spec fn recovery_quiescence_state_rule(
+    admitted: u64, receipt: Option<&SandboxUnpublishedRecoveryQuiescence>, runtime: Option<&RuntimeBinding>,
+    suspended: Option<&RuntimeBinding>, reservation: Option<&SandboxRuntimeProvisionReservation>,
+    high_water: u64, generation: u64, boot: Option<&str>, result: bool,
+) -> bool {
+    result <==> {
+        ||| receipt is Some && exists|at: u64| cma_types::clock::checked::timestamp(
+            vstd::utf8::encode_utf8(receipt->Some_0.completed_at@), Some(at)
+        ) && admitted <= at
+        ||| {
+            &&& receipt is None && runtime is None && suspended is Some && reservation is None
+            &&& high_water >= generation
+            &&& boot is Some ==> high_water == generation
+        }
+    }
+}
+
+pub open spec fn recovery_update_operation_rule(
+    operation: Option<&ActiveOpLease>, result: Option<&ActiveOpLease>,
+) -> bool {
+    if operation is Some && lease_facts(operation->Some_0).1 is UpdateSandboxImage {
+        result == operation
+    } else {
+        result is None
+    }
+}
+
+pub open spec fn recovery_identity_home_rule(
+    sandbox: &SandboxId, owner: &SubjectId, profile: &SandboxProfileId, revision: u32, digest: &str,
+    home: Option<&SandboxHomeRecovery>, retained_sandbox: &SandboxId, retained_owner: &SubjectId,
+    retained_profile: &SandboxProfileId, retained_revision: u32, retained_digest: &str,
+    result: Option<&SandboxHomeRecovery>,
+) -> bool {
+    if (sandbox.0@, owner.0@, profile.0@, revision, digest@)
+        == (retained_sandbox.0@, retained_owner.0@, retained_profile.0@, retained_revision, retained_digest@) {
+        result == home
+    } else {
+        result is None
+    }
+}
+
+pub open spec fn recovery_source_header_rule(
+    operation: &ActiveOpLease, retained_operation: &str, sandbox: &SandboxId, proved_sandbox: &SandboxId,
+    home: &SandboxHomeRecovery, generation: u64, identity: &str, boot: Option<&str>,
+    absent: bool, conversations: &[SandboxRecoveryConversationProof], result: bool,
+) -> bool {
+    result <==> {
+        &&& lease_facts(operation).0 == retained_operation@
+        &&& sandbox.0@ == proved_sandbox.0@
+        &&& (home.source_generation, home.home_identity@) == (generation, identity@)
+        &&& boot is None ==> absent && conversations@.len() == 0
+    }
+}
+
+pub open spec fn recovery_agent_covered(
+    rows: Seq<SandboxRecoveryConversationProof>, agent: &SandboxRotationAgentIdentity,
+) -> bool {
+    exists|i: int| 0 <= i < rows.len() && rows[i].agent_id.0@ == agent.agent_id.0@
+        && rows[i].conversation_id@ == agent.conversation_id@
+}
+
+pub open spec fn recovery_agent_members_rule(
+    rows: Seq<SandboxRecoveryConversationProof>, agents: Seq<SandboxRotationAgentIdentity>, result: bool,
+) -> bool {
+    result <==> {
+        &&& rows.len() == agents.len()
+        &&& recovery_unique_pairs_rule(rows, true)
+        &&& forall|i: int| 0 <= i < agents.len() ==> recovery_agent_covered(rows, &agents[i])
+    }
+}
+
 }

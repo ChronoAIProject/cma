@@ -1,12 +1,11 @@
 //! Retained unpublished-recovery evidence and quiescence binding.
-use std::collections::BTreeSet;
 
 use cma_types::{seconds_from_rfc3339, AgentId, SandboxId, SandboxProfileId, SubjectId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::home_recovery_records::SandboxHomeRecovery;
-use crate::lease::{ActiveOpLease, MajorOpKind};
+use crate::lease::ActiveOpLease;
 use crate::recovery_generation::provider_source_generation;
 use crate::rotation_records::SandboxRotationIdentity;
 use crate::runtime_binding::RuntimeBinding;
@@ -205,7 +204,7 @@ impl SandboxUnpublishedRecoveryState {
         )
     }
 
-    // formal: open — Prove retained operation, source and exact conversation lineage.
+    // formal: open — The linked recovery admission rules are checked. Rotation identity validation still needs its exact identity and participant rule.
     pub fn validate_for(
         &self,
         sandbox: &impl UnpublishedRecoverySource,
@@ -213,68 +212,64 @@ impl SandboxUnpublishedRecoveryState {
         self.proof.validate_provider_plan()?;
         let source = sandbox.unpublished_recovery_source();
         self.validate_reserved_provision_for(&source)?;
-        let operation = source
-            .operation
-            .filter(|lease| lease.op_kind == MajorOpKind::UpdateSandboxImage)
+        let operation = crate::sandbox_operation::recovery_update_operation(source.operation)
             .ok_or_else(invalid)?;
         self.identity.validate()?;
         let identity = &self.identity;
-        if &identity.sandbox_id != source.sandbox_id
-            || &identity.owner != source.owner
-            || &identity.profile_id != source.profile_id
-            || identity.profile_revision != source.profile_revision
-            || identity.profile_digest != source.profile_digest
+        let home = crate::sandbox_operation::recovery_identity_home(
+            source.sandbox_id,
+            source.owner,
+            source.profile_id,
+            source.profile_revision,
+            source.profile_digest,
+            source.home,
+            &identity.sandbox_id,
+            &identity.owner,
+            &identity.profile_id,
+            identity.profile_revision,
+            &identity.profile_digest,
+        ).ok_or_else(invalid)?;
+        if !crate::sandbox_operation::recovery_source_header(
+            operation,
+            &self.operation_id,
+            source.sandbox_id,
+            &self.proof.sandbox_id,
+            home,
+            self.proof.runtime_generation,
+            &self.proof.home_identity,
+            self.proof.boot_id.as_deref(),
+            self.proof.runtime_process_absent,
+            &self.proof.conversations,
+        )
+            || !crate::sandbox_operation::recovery_agent_members(
+                &self.proof.conversations,
+                &identity.agents,
+            )
         {
             return Err(invalid());
         }
-        let home = source.home.ok_or_else(invalid)?;
-        let conversations = self
-            .proof
-            .conversations
-            .iter()
-            .map(|proof| (&proof.agent_id, proof.conversation_id.as_str()))
-            .collect::<BTreeSet<_>>();
-        if self.operation_id != operation.op_id
-            || &self.proof.sandbox_id != source.sandbox_id
-            || self.proof.runtime_generation != home.source_generation
-            || self.proof.home_identity != home.home_identity
-            || (self.proof.boot_id.is_none()
-                && (!self.proof.runtime_process_absent || !self.proof.conversations.is_empty()))
-            || conversations.len() != self.proof.conversations.len()
-            || conversations.len() != identity.agents.len()
-            || identity.agents.iter().any(|agent| {
-                !conversations.contains(&(&agent.agent_id, agent.conversation_id.as_str()))
-            })
-        {
+        if !crate::sandbox_operation::recovery_binding_matches(
+            source.suspended_runtime,
+            &self.proof.runtime_id,
+            self.proof.runtime_generation,
+            self.proof.boot_id.as_deref(),
+        ) {
             return Err(invalid());
-        }
-        if let Some(binding) = source.suspended_runtime {
-            if self.proof.runtime_id != binding.runtime_id
-                || Some(self.proof.runtime_generation) != binding.provision_generation
-                || self
-                    .proof
-                    .boot_id
-                    .as_ref()
-                    .is_some_and(|boot| binding.boot_id.as_ref().is_some_and(|held| held != boot))
-            {
-                return Err(invalid());
-            }
         }
         let admitted_at = seconds_from_rfc3339(&self.admitted_at).ok_or_else(invalid)?;
         if let Some(receipt) = &self.quiescence {
             self.validate_receipt(receipt)?;
-            if seconds_from_rfc3339(&receipt.completed_at)
-                .is_none_or(|completed| completed < admitted_at)
-            {
-                return Err(invalid());
-            }
-        } else if source.runtime.is_some()
-            || source.suspended_runtime.is_none()
-            || source.reservation.is_some()
-            || (source.generation_high_water != self.proof.runtime_generation
-                && (self.proof.boot_id.is_some()
-                    || source.generation_high_water < self.proof.runtime_generation))
-        {
+        }
+        if !crate::sandbox_operation::recovery_quiescence_state(
+            admitted_at,
+            self.quiescence.as_ref(),
+            source.runtime,
+            source.suspended_runtime,
+            source.reservation,
+            source.generation_high_water,
+            self.proof.runtime_generation,
+            self.proof.boot_id.as_deref(),
+        ) {
             return Err(invalid());
         }
         Ok(())

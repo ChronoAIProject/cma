@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -965,2 +965,2 @@
+ ) -> bool {
+-    if operation is Some && lease_facts(operation->Some_0).1 is UpdateSandboxImage {
++    if operation is Some && lease_facts(operation->Some_0).1 is ReviveSandbox {

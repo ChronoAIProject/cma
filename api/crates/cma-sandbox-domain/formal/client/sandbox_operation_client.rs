@@ -4,9 +4,12 @@ use cma_sandbox_domain::sandbox_operation::{
     operation_owns_work, provider_plan_bytes, provider_plan_inputs, provider_plan_matches,
     provider_plan_object,
     recovery_receipt_preserved, recovery_record_fields, recovery_record_retained, recovery_save,
-    recovery_conversation_index, recovery_pairs_covered, recovery_receipt_header,
+    recovery_agent_members, recovery_binding_matches, recovery_conversation_index,
+    recovery_identity_home, recovery_pairs_covered, recovery_quiescence_state, recovery_receipt_header,
+    recovery_source_header, recovery_update_operation,
     recovery_receipt_members, recovery_unique_pairs, reserved_recovery_valid, RecoveryRecord,
 };
+use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_sandbox_domain::status::SandboxStatus;
 use vstd::prelude::*;
 
@@ -161,6 +164,68 @@ pub fn check_recovery_receipt_members(
 {
     let invalid_digest = recovery_receipt_members(actual, actual);
     assert(!invalid_digest); // checks recovery_receipt_members_rule with sandbox_operation_client::check_recovery_receipt_members in sandbox_operation::recovery_conversations_are_exact_and_order_independent
+}
+
+pub fn check_recovery_binding(
+    binding: &RuntimeBinding, boot: &str,
+)
+    requires binding.provision_generation == Some(3), binding.boot_id is Some, binding.boot_id->Some_0@ != boot@,
+{
+    let mismatch = recovery_binding_matches(Some(binding), binding.runtime_id.as_str(), 3, Some(boot));
+    let unknown = recovery_binding_matches(Some(binding), binding.runtime_id.as_str(), 3, None);
+    assert(!mismatch && unknown); // checks recovery_binding_matches_rule with sandbox_operation_client::check_recovery_binding in sandbox_operation::receipt_requires_the_original_runtime_and_valid_completion
+}
+
+pub fn check_recovery_quiescence_state(binding: &RuntimeBinding) {
+    let earlier = recovery_quiescence_state(1, None, None, Some(binding), None, 4, 3, None);
+    let newer = recovery_quiescence_state(1, None, None, Some(binding), None, 2, 3, None);
+    assert(earlier && !newer); // checks recovery_quiescence_state_rule with sandbox_operation_client::check_recovery_quiescence_state in sandbox_operation::receipt_requires_the_original_runtime_and_valid_completion
+}
+
+pub fn check_recovery_update_operation(operation: &ActiveOpLease)
+    requires lease_facts(operation).1 is UpdateSandboxImage,
+{
+    let selected = recovery_update_operation(Some(operation));
+    assert(selected == Some(operation)); // checks recovery_update_operation_rule with sandbox_operation_client::check_recovery_update_operation in sandbox_operation::recovery_requires_the_exact_profile_and_home
+}
+
+pub fn check_recovery_identity_home(
+    sandbox: &cma_types::SandboxId, owner: &cma_types::SubjectId, profile: &cma_types::SandboxProfileId,
+    home: &cma_sandbox_domain::home_recovery_records::SandboxHomeRecovery, digest: &str,
+) {
+    let exact = recovery_identity_home(
+        sandbox, owner, profile, 1, digest, Some(home), sandbox, owner, profile, 1, digest,
+    );
+    let stale = recovery_identity_home(
+        sandbox, owner, profile, 1, digest, Some(home), sandbox, owner, profile, 2, digest,
+    );
+    assert(exact == Some(home) && stale is None); // checks recovery_identity_home_rule with sandbox_operation_client::check_recovery_identity_home in sandbox_operation::recovery_requires_the_exact_profile_and_home
+}
+
+pub fn check_recovery_source_header(
+    operation: &ActiveOpLease, sandbox: &cma_types::SandboxId,
+    home: &cma_sandbox_domain::home_recovery_records::SandboxHomeRecovery,
+) {
+    let id = operation.observe().id;
+    let admitted = recovery_source_header(
+        operation, id, sandbox, sandbox, home, home.source_generation, home.home_identity.as_str(), None, true, &[],
+    );
+    let active = recovery_source_header(
+        operation, id, sandbox, sandbox, home, home.source_generation, home.home_identity.as_str(), None, false, &[],
+    );
+    assert(admitted && !active); // checks recovery_source_header_rule with sandbox_operation_client::check_recovery_source_header in sandbox_operation::recovery_requires_the_exact_profile_and_home
+}
+
+pub fn check_recovery_agent_members(
+    rows: &[cma_sandbox_domain::unpublished_recovery_records::SandboxRecoveryConversationProof],
+    agents: &[cma_sandbox_domain::rotation_records::SandboxRotationAgentIdentity],
+)
+    requires rows@.len() == 1, agents@.len() == 1,
+        rows@[0].agent_id.0@ != agents@[0].agent_id.0@,
+        rows@[0].conversation_id@ == agents@[0].conversation_id@,
+{
+    let shares_conversation = recovery_agent_members(rows, agents);
+    assert(!shares_conversation); // checks recovery_agent_members_rule with sandbox_operation_client::check_recovery_agent_members in sandbox_operation::recovery_conversations_are_exact_and_order_independent
 }
 
 }

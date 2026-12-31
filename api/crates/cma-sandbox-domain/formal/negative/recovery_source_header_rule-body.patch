@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -1547,2 +1547,2 @@
+         && home.home_identity.as_str() == identity
+-        && (boot.is_some() || (absent && conversations.is_empty()))
++        && (boot.is_some() || (!absent && conversations.is_empty()))
