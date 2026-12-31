@@ -20,6 +20,7 @@ mod native_connection_retry;
 mod native_pod_tracking;
 mod native_pool_association;
 mod native_pool_quantity;
+#[path = "native_pool_spec_client.rs"]
 mod native_pool_spec;
 mod native_pool_trace;
 mod observation_policy_client;
