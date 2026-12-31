@@ -1,3 +1,5 @@
+use cma_sandbox_domain::status::WorkspaceStatus;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -21,18 +23,40 @@ pub fn workspace_failure_action(retryable: bool, custody_deferred: bool) -> Work
     }
 }
 
-// Rule — CLAUDE.md §5, Runtime identity and persistent homes. Terminal repository preparation may carry runtime evidence only for the initial repository Workspace and the current durable runtime generation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_failure_generation_rule(initial, repository, retryable, failure_class, recorded, current, result)))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RepositoryPreparationSource {
+    RepositorySnapshot,
+    PublicRepositorySnapshot,
+    GitRepository,
+    Empty,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RepositoryPreparation<'a> {
+    pub status: WorkspaceStatus,
+    pub source: RepositoryPreparationSource,
+    pub resolved_commit: Option<&'a str>,
+    pub has_recovery: bool,
+}
+
+// Rule — CLAUDE.md §5, Runtime identity and persistent homes. Terminal repository evidence belongs to an initial repository snapshot and the current recorded runtime generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_failure_generation_rule(preparation, retryable, failure_class, recorded, current, result)))]
 pub fn repository_failure_generation(
-    initial: bool,
-    repository: bool,
+    preparation: RepositoryPreparation<'_>,
     retryable: bool,
     failure_class: &str,
     recorded: Option<u64>,
     current: u64,
 ) -> Option<u64> {
-    if initial
-        && repository
+    if matches!(preparation.status, WorkspaceStatus::Preparing)
+        && preparation.resolved_commit.is_none()
+        && !preparation.has_recovery
+        && matches!(
+            preparation.source,
+            RepositoryPreparationSource::RepositorySnapshot
+                | RepositoryPreparationSource::PublicRepositorySnapshot
+        )
         && !retryable
         && (failure_class == "repository_connection_required"
             || failure_class == "repository_unavailable"
@@ -51,24 +75,33 @@ pub fn repository_failure_generation(
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum WorkspaceFailureAttempt {
     NoWitness,
-    RecordFailure,
+    InspectLast(usize),
     Conflict,
 }
 
-// Rule — CLAUDE.md §5, The database is the only authority. A terminal preparation failure may settle only the last, still-unsettled recovery attempt.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_failure_attempt_rule(preparing, recovery, recorded, result)))]
+// Rule — An eligible recovery can supply only its last recorded attempt as a terminal failure witness.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_failure_attempt_rule(status, attempts, result)))]
 pub fn workspace_failure_attempt(
-    preparing: bool,
-    recovery: bool,
-    recorded: Option<(bool, bool)>,
+    status: WorkspaceStatus,
+    attempts: Option<usize>,
 ) -> WorkspaceFailureAttempt {
-    if !preparing || !recovery {
-        WorkspaceFailureAttempt::NoWitness
-    } else if recorded == Some((false, false)) {
-        WorkspaceFailureAttempt::RecordFailure
-    } else {
-        WorkspaceFailureAttempt::Conflict
+    if !matches!(status, WorkspaceStatus::Preparing) {
+        return WorkspaceFailureAttempt::NoWitness;
     }
+    match attempts {
+        None => WorkspaceFailureAttempt::NoWitness,
+        Some(0) => WorkspaceFailureAttempt::Conflict,
+        Some(count) => WorkspaceFailureAttempt::InspectLast(count - 1),
+    }
+}
+
+// Rule — Preserve a completed attempt or its previously recorded failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_attempt_pending_rule(failed, completed, result)))]
+pub fn workspace_attempt_pending<Failure, Completion>(
+    failed: Option<&Failure>,
+    completed: Option<&Completion>,
+) -> bool {
+    failed.is_none() && completed.is_none()
 }
 
 // Rule — CLAUDE.md §5, The database is the only authority. Publish a rescheduled Workspace at exactly the next revision, refusing overflow.

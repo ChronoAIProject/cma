@@ -1,14 +1,15 @@
 //! Qualify retained repository and attempt evidence for terminal Workspace failure.
 use layer2_core::sandbox::{
     store::{RepositoryPreparationRuntime, SandboxStoreError},
-    Sandbox, TypedFailure, Workspace, WorkspaceSource, WorkspaceStatus,
+    Sandbox, TypedFailure, Workspace, WorkspaceSource,
 };
 
 use super::workspace_settlement_rules::{
-    repository_failure_generation, workspace_failure_attempt, WorkspaceFailureAttempt,
+    repository_failure_generation, workspace_attempt_pending, workspace_failure_attempt,
+    RepositoryPreparation, RepositoryPreparationSource, WorkspaceFailureAttempt,
 };
 
-// formal: blocked — Carry the exact bound runtime and key generation into terminal repository preparation settlement. | layer2-core Workspace, Sandbox, RuntimeBinding and RepositoryPreparationRuntime | repository_failure_generation proves eligibility and the admitted generation. | workspace_settlement::terminal_repository_evidence_requires_the_current_initial_runtime
+// formal: core — Qualify the actual Workspace preparation and exact bound runtime generation before returning repository failure evidence | workspace_worker::workspace_settlement_rules::repository_failure_generation
 pub fn repository_preparation_evidence(
     workspace: &Workspace,
     sandbox: &Sandbox,
@@ -16,13 +17,23 @@ pub fn repository_preparation_evidence(
     retryable: bool,
 ) -> Option<RepositoryPreparationRuntime> {
     let binding = sandbox.runtime.as_ref()?;
+    let source = match workspace.source {
+        WorkspaceSource::RepositorySnapshot { .. } => {
+            RepositoryPreparationSource::RepositorySnapshot
+        }
+        WorkspaceSource::PublicRepositorySnapshot { .. } => {
+            RepositoryPreparationSource::PublicRepositorySnapshot
+        }
+        WorkspaceSource::GitRepository { .. } => RepositoryPreparationSource::GitRepository,
+        WorkspaceSource::Empty => RepositoryPreparationSource::Empty,
+    };
     let generation = repository_failure_generation(
-        workspace.is_initial_preparation(),
-        matches!(
-            workspace.source,
-            WorkspaceSource::RepositorySnapshot { .. }
-                | WorkspaceSource::PublicRepositorySnapshot { .. }
-        ),
+        RepositoryPreparation {
+            status: workspace.status,
+            source,
+            resolved_commit: workspace.resolved_commit.as_deref(),
+            has_recovery: workspace.work.prepare_recovery.is_some(),
+        },
         retryable,
         failure_class,
         binding.provision_generation,
@@ -35,31 +46,27 @@ pub fn repository_preparation_evidence(
     })
 }
 
-// formal: blocked — Store failure evidence only on the exact pending recovery attempt. | layer2-core WorkspacePrepareRecoveryAttempt Vec and TypedFailure | workspace_failure_attempt selects whether to update, refuse or leave the attempt alone. | workspace_settlement::only_a_pending_preparation_attempt_records_terminal_failure
+// formal: core — Use the proved last-attempt index and preserve its existing completion or failure before writing. | workspace_worker::workspace_settlement_rules::workspace_failure_attempt
 pub fn record_failed_preparation_attempt(
     workspace: &mut Workspace,
     failure: &TypedFailure,
 ) -> Result<(), SandboxStoreError> {
-    let recovering = workspace.work.prepare_recovery.is_some();
-    let attempt = workspace
-        .work
-        .prepare_recovery
-        .as_mut()
-        .and_then(|recovery| recovery.attempts.last_mut());
-    let recorded = attempt
-        .as_ref()
-        .map(|attempt| (attempt.failed.is_some(), attempt.completion.is_some()));
-    match workspace_failure_attempt(
-        workspace.status == WorkspaceStatus::Preparing,
-        recovering,
-        recorded,
-    ) {
-        WorkspaceFailureAttempt::NoWitness => Ok(()),
-        WorkspaceFailureAttempt::Conflict => Err(SandboxStoreError::WorkspaceRecoveryConflict),
-        WorkspaceFailureAttempt::RecordFailure => {
-            let attempt = attempt.ok_or(SandboxStoreError::WorkspaceRecoveryConflict)?;
-            attempt.failed = Some(failure.clone());
-            Ok(())
+    let recovery = &mut workspace.work.prepare_recovery;
+    let attempts = recovery.as_ref().map(|recovery| recovery.attempts.len());
+    let index = match workspace_failure_attempt(workspace.status, attempts) {
+        WorkspaceFailureAttempt::NoWitness => return Ok(()),
+        WorkspaceFailureAttempt::Conflict => {
+            return Err(SandboxStoreError::WorkspaceRecoveryConflict);
         }
+        WorkspaceFailureAttempt::InspectLast(index) => index,
+    };
+    let attempt = recovery
+        .as_mut()
+        .and_then(|recovery| recovery.attempts.get_mut(index))
+        .ok_or(SandboxStoreError::WorkspaceRecoveryConflict)?;
+    if !workspace_attempt_pending(attempt.failed.as_ref(), attempt.completion.as_ref()) {
+        return Err(SandboxStoreError::WorkspaceRecoveryConflict);
     }
+    attempt.failed = Some(failure.clone());
+    Ok(())
 }

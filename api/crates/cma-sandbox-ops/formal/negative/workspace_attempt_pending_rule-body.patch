@@ -1,0 +1,7 @@
+--- a/src/workspace_worker/workspace_settlement_rules.rs
++++ b/src/workspace_worker/workspace_settlement_rules.rs
+@@ -103,3 +103,3 @@
+ ) -> bool {
+-    failed.is_none() && completed.is_none()
++    failed.is_none() && (completed.is_none() || failed.is_none())
+ }
