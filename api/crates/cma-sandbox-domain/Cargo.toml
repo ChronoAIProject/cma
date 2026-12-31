@@ -417,6 +417,7 @@ items = [
     "lease::ActiveOpLease::renews",
     "lease::ActiveOpLease::confirms_rollback_of",
     "lease::ActiveOpLease::successor",
+    "lease::ActiveOpLease::is_admission_successor",
     "lease::ActiveOpLease::take_over",
     "lease::MajorOpKind",
     "lease::MajorOpKind::ClaimPreparedSandbox",
