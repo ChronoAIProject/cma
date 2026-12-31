@@ -47,6 +47,40 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Select missing attachment recovery using the exact retained candidate and observed capacity disposition."
+items = [
+    "missing_recovery",
+    "missing_recovery::MissingRecovery",
+    "missing_recovery::MissingRecovery::Attached",
+    "missing_recovery::MissingRecovery::ReconciliationPending",
+    "missing_recovery::MissingRecovery::AlreadyScheduled",
+    "missing_recovery::MissingRecovery::Superseded",
+    "missing_recovery::MissingRecovery::NotEligible",
+    "missing_recovery::MissingRecovery::InspectionParked",
+    "missing_recovery::MissingRecovery::CapacityDeferred",
+    "missing_recovery::MissingRecovery::CapacityInvalidEvidence",
+    "missing_recovery::MissingRecovery::CapacityUnavailable",
+    "missing_recovery::MissingRecovery::StoreUnavailable",
+    "missing_recovery::CapacityObservation",
+    "missing_recovery::CapacityObservation::Ordinary",
+    "missing_recovery::CapacityObservation::Ordinary::expected_revision",
+    "missing_recovery::CapacityObservation::Recovered",
+    "missing_recovery::CapacityObservation::Deferred",
+    "missing_recovery::CapacityObservation::InvalidEvidence",
+    "missing_recovery::CapacityObservation::Unavailable",
+    "missing_recovery::MissingRecoveryPort",
+    "missing_recovery::MissingRecoveryPort::unresolved_reason",
+    "missing_recovery::MissingRecoveryPort::record_missing_attachment",
+    "missing_recovery::MissingRecoveryPort::route_capacity",
+    "missing_recovery::recovery_agent",
+    "missing_recovery::recovery_after_inspection",
+    "missing_recovery::recovery_after_capacity",
+    "missing_recovery::schedule_missing",
+    "missing_recovery::candidate_fields",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Select interrupt discovery and admit command pages to the existing scheduler queue."
 items = [
     "scheduler_pickup",

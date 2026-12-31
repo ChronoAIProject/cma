@@ -14,8 +14,10 @@ use tokio::time::Instant;
 use super::{LiveAgentRegistry, RegistryEntry};
 use layer2_core::sandbox::{AgentRuntimeError, AgentRuntimeTarget};
 
+#[path = "recovery/missing_port.rs"]
 mod missing;
 
+use cma_conversation_service::missing_recovery::MissingRecovery;
 use cma_conversation_service::live_recovery_selection::{
     live_recovery_attachment, live_recovery_watermark, reconnect_source, reconnect_target_matches,
     AttachmentIdentity, AttachmentSlot, ConnectionEnd,
@@ -157,7 +159,7 @@ impl LiveAgentConnectionLossHandler for DurableAgentConnectionLossHandler {
             return;
         }
         let result = self.schedule_missing(target, registry).await;
-        if result == missing::MissingRecovery::ReconciliationPending {
+        if result == MissingRecovery::ReconciliationPending {
             if let Some(on_demand) = &self.on_demand {
                 on_demand.request(&target.agent_id);
             }
@@ -176,9 +178,7 @@ impl LiveAgentConnectionLossHandler for DurableAgentConnectionLossHandler {
             return;
         };
         let mut events = wake.subscribe();
-        if self.schedule_missing(target, registry).await
-            != missing::MissingRecovery::ReconciliationPending
-        {
+        if self.schedule_missing(target, registry).await != MissingRecovery::ReconciliationPending {
             return;
         }
         demand.request(&target.agent_id);

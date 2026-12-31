@@ -71,6 +71,8 @@ pub mod ownership;
 pub mod live_publication;
 #[doc(hidden)]
 pub mod live_recovery_selection;
+#[doc(hidden)]
+pub mod missing_recovery;
 mod preparation;
 mod production;
 #[doc(hidden)]

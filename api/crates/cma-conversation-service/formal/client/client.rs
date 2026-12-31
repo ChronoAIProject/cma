@@ -21,6 +21,7 @@ include!("observation_trace_client.rs");
 include!("observation_control_client.rs");
 mod provider_tool_policy_client;
 mod scheduler_pickup_client;
+mod missing_recovery_client;
 include!("ownership_client.rs");
 include!("live_recovery_selection_client.rs");
 include!("public_streams_client.rs");

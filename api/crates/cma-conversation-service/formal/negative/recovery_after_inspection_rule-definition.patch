@@ -1,0 +1,5 @@
+--- a/src/missing_recovery_spec.rs
++++ b/src/missing_recovery_spec.rs
+@@ -22,1 +22,1 @@
+-        Err(MissingRecovery::NotEligible) => inspection matches Ok(false) && !eligible,
++        Err(MissingRecovery::NotEligible) => (inspection matches Ok(false) && !eligible) || (inspection matches Ok(true)),

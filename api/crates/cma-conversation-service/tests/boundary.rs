@@ -4,6 +4,8 @@ mod first_message;
 mod live_recovery_selection;
 #[path = "boundary/scheduler_pickup.rs"]
 mod scheduler_pickup;
+#[path = "boundary/missing_recovery.rs"]
+mod missing_recovery;
 #[path = "boundary/operation_parent.rs"]
 mod operation_parent;
 #[path = "boundary/linear_input.rs"]
