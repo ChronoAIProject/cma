@@ -573,6 +573,17 @@ fn model_listing_count_includes_unselectable_rows() {
     );
 }
 
+fn sandbox_content() -> cma_platform::profiles::SandboxProfileContent {
+    serde_json::from_value(json!({
+        "cpu_millis": 100,
+        "memory_mib": 128,
+        "agent_provider": "codex",
+        "model_access": "chronoai_managed",
+        "max_workspaces": 1,
+        "max_agents_per_workspace": 1,
+    }))
+    .unwrap()
+}
 
 #[test]
 fn internal_profiles_require_private_visibility() {
@@ -649,9 +660,6 @@ fn internal_profiles_require_private_visibility() {
     assert_eq!(agent.validate(), Ok(()));
 }
 
-
-
-
 #[test]
 fn cross_owner_effects_require_confirmation_for_the_exact_revision() {
     use cma_platform::profiles::{require_trust_confirmation, MarketplaceError, TrustConfirmation};
@@ -677,9 +685,6 @@ fn cross_owner_effects_require_confirmation_for_the_exact_revision() {
         );
     }
 }
-
-
-
 
 #[test]
 fn budget_errors_preserve_client_codes() {

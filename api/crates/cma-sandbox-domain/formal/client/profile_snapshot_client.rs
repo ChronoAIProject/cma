@@ -8,7 +8,7 @@ pub fn check_profile_command_kind(bytes: &[u8]) {
     let plain_bytes: &[u8] = &[b'x'; 1];
     assert(plain_bytes@ =~= seq![b'x']);
     let plain = classify_profile_command(plain_bytes);
-    assert(plain == Some(ProfileCommandKind::SingleLine)); // checks profile_command_kind_rule with check_profile_command_kind in profile_commands_preserve_byte_and_heredoc_boundaries
+    assert(plain == Some(ProfileCommandKind::SingleLine)); // checks profile_command_kind_rule with profile_snapshot_client::check_profile_command_kind in profile_commands_preserve_byte_and_heredoc_boundaries
     let multiline_bytes: &[u8] = &[b'\n'; 1];
     assert(multiline_bytes@ =~= seq![b'\n']);
     assert(multiline_bytes@[0] == b'\n');
@@ -30,7 +30,7 @@ pub fn check_profile_command_kind(bytes: &[u8]) {
 
 pub fn check_profile_command_admission(kind: Option<ProfileCommandKind>, complete: bool) {
     let unclosed = require_profile_command(Some(ProfileCommandKind::Multiline), false, 8u8);
-    assert(unclosed == Err(8)); // checks profile_command_admission_rule with check_profile_command_admission in profile_commands_preserve_byte_and_heredoc_boundaries
+    assert(unclosed == Err(8)); // checks profile_command_admission_rule with profile_snapshot_client::check_profile_command_admission in profile_commands_preserve_byte_and_heredoc_boundaries
     let closed = require_profile_command(Some(ProfileCommandKind::Multiline), true, 8u8);
     assert(closed == Ok(()));
     let single = require_profile_command(Some(ProfileCommandKind::SingleLine), false, 8u8);
@@ -47,7 +47,7 @@ pub fn check_heredoc_marker(line: &[u8]) {
     assert(markers@ =~= seq![b'<', b'<', b'<']);
     assert(markers@[0] == b'<' && markers@[1] == b'<' && markers@[2] == b'<');
     let first = first_heredoc_marker(markers);
-    assert(first == Some(0)); // checks heredoc_marker_rule with check_heredoc_marker in profile_commands_preserve_byte_and_heredoc_boundaries
+    assert(first == Some(0)); // checks heredoc_marker_rule with profile_snapshot_client::check_heredoc_marker in profile_commands_preserve_byte_and_heredoc_boundaries
     let empty: &[u8] = &[];
     let missing = first_heredoc_marker(empty);
     assert(missing is None);
@@ -62,7 +62,7 @@ pub fn check_heredoc_delimiter_bounds(token: &[u8]) {
     assert(quoted@ =~= seq![b'\'', b'X', b'\'']);
     assert(quoted@[0] == b'\'' && quoted@[2] == b'\'');
     let inner = heredoc_delimiter_bounds(quoted);
-    assert(inner == (1, 2)); // checks heredoc_delimiter_bounds_rule with check_heredoc_delimiter_bounds in profile_commands_preserve_byte_and_heredoc_boundaries
+    assert(inner == (1, 2)); // checks heredoc_delimiter_bounds_rule with profile_snapshot_client::check_heredoc_delimiter_bounds in profile_commands_preserve_byte_and_heredoc_boundaries
     let lone: &[u8] = &[b'\''; 1];
     assert(lone@ =~= seq![b'\'']);
     let unchanged = heredoc_delimiter_bounds(lone);
@@ -78,7 +78,7 @@ pub fn check_heredoc_token_end(declaration: &[u8]) {
     assert(followed@[0] == b'A' && followed@[1] == b'\x0b' && followed@[2] == b'B');
     assert(followed@[3] == b'\t' && followed@[4] == b'C');
     let token_end = heredoc_token_end(followed);
-    assert(token_end == 3); // checks heredoc_token_end_rule with check_heredoc_token_end in profile_commands_preserve_byte_and_heredoc_boundaries
+    assert(token_end == 3); // checks heredoc_token_end_rule with profile_snapshot_client::check_heredoc_token_end in profile_commands_preserve_byte_and_heredoc_boundaries
     let empty: &[u8] = &[];
     let empty_end = heredoc_token_end(empty);
     assert(empty_end == 0);
@@ -96,7 +96,7 @@ pub fn check_heredoc_terminator(line: &[u8], delimiter: &[u8], strip_tabs: bool)
     assert(token@ =~= seq![b'X']);
     assert(tabbed@[0] == b'\t' && tabbed@[1] == b'X' && token@[0] == b'X');
     let plain = matches_heredoc_terminator(tabbed, token, false);
-    assert(!plain); // checks heredoc_terminator_rule with check_heredoc_terminator in profile_commands_preserve_byte_and_heredoc_boundaries
+    assert(!plain); // checks heredoc_terminator_rule with profile_snapshot_client::check_heredoc_terminator in profile_commands_preserve_byte_and_heredoc_boundaries
     let indented = matches_heredoc_terminator(tabbed, token, true);
     assert(indented);
     let result = matches_heredoc_terminator(line, delimiter, strip_tabs);
@@ -114,7 +114,7 @@ pub fn check_complete_heredoc_pair(lines: &[HeredocLine<'_>]) {
     ];
     assert(reversed@.len() == 2 && reversed@[0].declaration is None);
     let no_following_line = contains_heredoc_pair(reversed);
-    assert(!no_following_line); // checks complete_heredoc_rule with check_complete_heredoc_pair in profile_commands_preserve_byte_and_heredoc_boundaries
+    assert(!no_following_line); // checks complete_heredoc_rule with profile_snapshot_client::check_complete_heredoc_pair in profile_commands_preserve_byte_and_heredoc_boundaries
     let ordered: &[HeredocLine<'_>] = &[
         HeredocLine { text: marker, declaration: Some((token, false)) },
         HeredocLine { text: token, declaration: None },
@@ -137,7 +137,7 @@ pub fn check_runtime_image_syntax(valid: &str, uppercase: &str, sample: &str)
 {
     assert(uppercase.spec_bytes()[9] == b'A');
     let broken = valid_runtime_image(uppercase);
-    assert(!broken); // checks runtime_image_rule with check_runtime_image_syntax in runtime_image_uses_a_repository_and_a_lowercase_sha256_digest
+    assert(!broken); // checks runtime_image_rule with profile_snapshot_client::check_runtime_image_syntax in runtime_image_uses_a_repository_and_a_lowercase_sha256_digest
     let ghost bytes = valid.spec_bytes();
     assert(bytes.subrange(1,9) =~= seq![b'@', b's', b'h', b'a', b'2', b'5', b'6', b':']);
     assert(forall|i: int| 9 <= i < 73 ==> #[trigger] bytes[i] == b'a');
@@ -151,12 +151,12 @@ pub fn check_runtime_image_syntax(valid: &str, uppercase: &str, sample: &str)
 
 pub fn check_workspace_name(bytes: &[u8]) {
     let actual = workspace_name(bytes);
-    assert(actual == (1 <= bytes@.len() <= 64 && alphanumeric(bytes@[0]) && forall|i:int| 0 < i < bytes@.len() ==> workspace_name_byte(#[trigger] bytes@[i]))); // checks workspace_name_rule with check_workspace_name in workspace_name_requires_an_ascii_letter_or_digit_first
+    assert(actual == (1 <= bytes@.len() <= 64 && alphanumeric(bytes@[0]) && forall|i:int| 0 < i < bytes@.len() ==> workspace_name_byte(#[trigger] bytes@[i]))); // checks workspace_name_rule with profile_snapshot_client::check_workspace_name in workspace_name_requires_an_ascii_letter_or_digit_first
 }
 
 pub fn check_model_connection() {
     let both = model_connection(false, true, true);
-    assert(both is Managed); // checks model_connection_rule with check_model_connection in existing_grants_preserve_the_legacy_model_connection_until_replaced
+    assert(both is Managed); // checks model_connection_rule with profile_snapshot_client::check_model_connection in existing_grants_preserve_the_legacy_model_connection_until_replaced
     let old = model_connection(false, false, true);
     assert(old is LegacyManaged);
     let separate = model_connection(true, true, true);
@@ -165,7 +165,7 @@ pub fn check_model_connection() {
 
 pub fn check_agent_content() {
     let blank = agent_content_refusal(true, 33, 32_769, true);
-    assert(blank is Some && blank->Some_0 is Model); // checks agent_content_rule with check_agent_content in agent_content_reports_the_first_invalid_field
+    assert(blank is Some && blank->Some_0 is Model); // checks agent_content_rule with profile_snapshot_client::check_agent_content in agent_content_reports_the_first_invalid_field
     let too_many = agent_content_refusal(false, 33, 32_769, true);
     assert(too_many is Some && too_many->Some_0 is SkillCount);
     let valid = agent_content_refusal(false, 32, 32_768, false);
@@ -180,7 +180,7 @@ pub fn check_sandbox_capacity() {
         cpu_millis: 99, memory_mib: 16385, image_valid: false,
         max_workspaces: 0, max_agents: 17, workspace_profiles: 3, has_unpublished_reference: true,
     });
-    assert(refused is Some && refused->Some_0 is Cpu); // checks sandbox_capacity_rule with check_sandbox_capacity in sandbox_capacity_reports_the_first_invalid_field
+    assert(refused is Some && refused->Some_0 is Cpu); // checks sandbox_capacity_rule with profile_snapshot_client::check_sandbox_capacity in sandbox_capacity_reports_the_first_invalid_field
     let accepted = sandbox_capacity_refusal(SandboxBounds {
         min_cpu_millis: 100, max_cpu_millis: 8000, min_memory_mib: 128, max_memory_mib: 16384,
     }, SandboxCapacity {
