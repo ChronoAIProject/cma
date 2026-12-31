@@ -19,7 +19,11 @@ impl AgentTitleService {
         )
         .await
         .map_err(|_| AgentTitleServiceError::GenerationUnavailable)?;
-        let prepared = match title_preparation(prepared.map_err(|error| error.budget_error())) {
+        let preparation = match prepared {
+            Ok(capability) => Ok(capability),
+            Err(error) => Err(error.budget_error()),
+        };
+        let prepared = match title_preparation(preparation) {
             TitlePrepared::Ready(capability) => capability,
             TitlePrepared::Budget(reason) => return Err(AgentTitleServiceError::Budget(reason)),
             TitlePrepared::Unavailable => {

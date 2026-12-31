@@ -233,10 +233,10 @@ impl Pools {
         if !serialize_ordinary(class) {
             return pool.available_permits();
         }
-        let updated = self
-            .concurrency
-            .as_ref()
-            .and_then(|current| current.borrow().1.ordinary_relay_requests);
+        let updated = match &self.concurrency {
+            Some(current) => current.borrow().1.ordinary_relay_requests,
+            None => None,
+        };
         ordinary_room(
             usize::from(MAX_ORDINARY_RELAY_REQUESTS),
             pool.available_permits(),
