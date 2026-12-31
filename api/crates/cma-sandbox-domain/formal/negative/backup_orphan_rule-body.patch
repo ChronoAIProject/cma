@@ -1,0 +1,7 @@
+--- a/src/home_backup/orphan.rs
++++ b/src/home_backup/orphan.rs
+@@ -100,3 +100,3 @@
+         observed.ready && observed.creation_time.is_some() && observed.source_reference.is_some();
+-    Ok(orphan_disposition(catalog, tombstoned, complete))
++    Ok(orphan_disposition(catalog, false, complete))
+ }

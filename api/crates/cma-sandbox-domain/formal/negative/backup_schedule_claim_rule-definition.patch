@@ -1,0 +1,8 @@
+--- a/src/home_backup/model_spec.rs
++++ b/src/home_backup/model_spec.rs
+@@ -159,3 +159,4 @@
+             Ok(_) => match schedule.lease {
+-                None => backup_checked_schedule_offer(schedule, at, lease, checked, result),
++                None => backup_checked_schedule_offer(schedule, at, lease, checked, result)
++                    || *result == Err(HomeBackupError::Exhausted),
+                 Some(previous) => match backup_timestamp_value(previous.expires_at@) {

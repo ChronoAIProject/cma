@@ -1,0 +1,7 @@
+--- a/src/home_backup/model.rs
++++ b/src/home_backup/model.rs
+@@ -607,3 +607,3 @@
+     if !attempt_valid {
+-        return Err(HomeBackupError::Invalid("invalid holder attempt"));
++        return Err(HomeBackupError::Invalid("invalid lease token"));
+     }

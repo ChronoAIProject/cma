@@ -1,0 +1,7 @@
+--- a/src/home_backups/expiry_rules.rs
++++ b/src/home_backups/expiry_rules.rs
+@@ -128,3 +128,3 @@
+ ) -> bool {
+-    matches!(state, HomeBackupScheduleState::Erasing) && !has_in_flight && !has_lease
++    matches!(state, HomeBackupScheduleState::Erasing) && !has_in_flight
+ }

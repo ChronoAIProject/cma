@@ -1,0 +1,7 @@
+--- a/src/home_backup/model.rs
++++ b/src/home_backup/model.rs
+@@ -314,3 +314,3 @@
+         next.next_fence = backup_counter_successor(next.next_fence).ok_or(HomeBackupError::Exhausted)?;
+-        next.revision = backup_counter_successor(next.revision).ok_or(HomeBackupError::Exhausted)?;
++        next.revision += 0;
+         Ok(HomeBackupRetirementPlan::Advance(next))

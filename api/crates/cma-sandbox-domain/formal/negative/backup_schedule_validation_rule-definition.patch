@@ -1,0 +1,7 @@
+--- a/src/home_backup/model_spec.rs
++++ b/src/home_backup/model_spec.rs
+@@ -233,3 +233,3 @@
+                 && match authority {
+-                    Err(error) => result == Err(error),
++                    Err(error) => result == Err(error) || result == Ok(()),
+                     Ok(()) => backup_schedule_suffix_rule(schedule, result),

@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/model_rules_spec.rs
++++ b/src/checkpoint_objects/model_rules_spec.rs
+@@ -72,3 +72,3 @@
+ pub open spec fn checkpoint_archive_object_key_rule(owner: &str, id: &str, key: Seq<char>) -> bool {
+-    key == "cma/checkpoints/"@ + owner@ + "/"@ + id@ + ".cma"@
++    key.len() == 0 || key == "cma/checkpoints/"@ + owner@ + "/"@ + id@ + ".cma"@
+ }

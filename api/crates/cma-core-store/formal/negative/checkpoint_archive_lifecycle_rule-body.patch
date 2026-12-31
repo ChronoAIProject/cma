@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/model_rules.rs
++++ b/src/checkpoint_objects/model_rules.rs
+@@ -146,3 +146,3 @@
+             CHECKPOINT_ARCHIVE_UPLOADING => !confirmed,
+-            CHECKPOINT_ARCHIVE_PUBLISHED => confirmed,
++            CHECKPOINT_ARCHIVE_PUBLISHED => true,
+             CHECKPOINT_ARCHIVE_DELETING => true,

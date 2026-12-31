@@ -1,0 +1,7 @@
+--- a/src/home_backups/capture_rules_spec.rs
++++ b/src/home_backups/capture_rules_spec.rs
+@@ -55,3 +55,3 @@
+         && backup.epoch == schedule.lease->Some_0.fence
+-        && backup.state is Requested && backup.revision == 1
++        && backup.state is Requested && backup.revision <= 1
+         && backup.lease is None && backup.next_fence == 1

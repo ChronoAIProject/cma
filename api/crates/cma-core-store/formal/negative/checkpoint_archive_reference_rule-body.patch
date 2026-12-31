@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/model_rules.rs
++++ b/src/checkpoint_objects/model_rules.rs
+@@ -66,3 +66,3 @@
+         || reference[71] != b'm'
+-        || reference[72] != b'a'
++        || reference[72] != b'b'
+     {

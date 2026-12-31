@@ -1,0 +1,7 @@
+--- a/src/home_backups/capture_rules.rs
++++ b/src/home_backups/capture_rules.rs
+@@ -96,3 +96,3 @@
+     let running = match lease_ends {
+-        Some(end) => end > now,
++        Some(end) => end >= now,
+         None => false,

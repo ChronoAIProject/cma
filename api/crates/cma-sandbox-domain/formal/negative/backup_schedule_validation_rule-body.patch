@@ -1,0 +1,7 @@
+--- a/src/home_backup/model.rs
++++ b/src/home_backup/model.rs
+@@ -295,3 +295,3 @@
+         self.validate_schedule_prefix()?;
+-        check_backup_authority(&self.lease, self.next_fence, checked)?;
++        let _ = check_backup_authority(&self.lease, self.next_fence, checked);
+         self.validate_schedule_suffix()

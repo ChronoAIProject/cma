@@ -15,13 +15,20 @@ use super::checkpoint_storage::CheckpointBlobStore;
 use super::durability::majority_collection;
 
 mod download;
-mod model;
+use cma_core_store::checkpoint_objects::model;
+#[cfg(test)]
+#[path = "checkpoint_objects/model_fixtures.rs"]
+mod model_fixtures;
 mod purge;
 mod retention;
 #[path = "checkpoint_objects/tombstone_authority.rs"]
 mod tombstones;
 
-use model::{ensure_indexes, validate_sandbox_id, GATES, MANIFESTS, TOMBSTONES};
+use model::{manifest_indexes, validate_sandbox_id};
+
+const MANIFESTS: &str = "checkpoint_objects";
+const GATES: &str = "checkpoint_archive_gates";
+const TOMBSTONES: &str = "checkpoint_archive_tombstones";
 pub(super) use retention::{prune_evicted, RetentionError};
 
 /// Mongo-backed archive authority shared by all sandbox-confined views.
@@ -65,7 +72,11 @@ impl MongoCheckpointObjectStore {
         super::schema::ensure_collections(database, &[MANIFESTS, GATES, TOMBSTONES]).await?;
 
         let manifests = majority_collection(database, MANIFESTS);
-        ensure_indexes(&manifests).await?;
+        super::schema::startup_indexes(&manifests, manifest_indexes())
+            .await
+            .map_err(|_| {
+                StoreError::Unavailable("checkpoint archive indexes are not usable".into())
+            })?;
         let tombstones = majority_collection(database, TOMBSTONES);
         tombstones::ensure_indexes(&tombstones).await?;
 

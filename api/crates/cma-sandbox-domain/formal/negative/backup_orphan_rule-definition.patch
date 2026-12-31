@@ -1,0 +1,8 @@
+--- a/src/home_backup/orphan_spec.rs
++++ b/src/home_backup/orphan_spec.rs
+@@ -70,3 +70,4 @@
+     let complete = observed.ready && observed.creation_time is Some && observed.source_reference is Some;
+-    let accepted = result is Ok && orphan_disposition_rule(catalog, tombstoned, complete, result->Ok_0);
++    let accepted = result is Ok && (orphan_disposition_rule(catalog, tombstoned, complete, result->Ok_0)
++        || result->Ok_0 is ImportByCreationTime);
+     exists|observation: Result<(), HomeBackupError>| #[trigger] orphan_observation_rule(observed, now, observation)

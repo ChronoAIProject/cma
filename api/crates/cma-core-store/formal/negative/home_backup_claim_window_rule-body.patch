@@ -1,0 +1,7 @@
+--- a/src/home_backups/expiry_rules.rs
++++ b/src/home_backups/expiry_rules.rs
+@@ -58,3 +58,3 @@
+             HomeBackupTimeTest {
+-                operator: "$lte",
++                operator: "$gt",
+                 time: lease,

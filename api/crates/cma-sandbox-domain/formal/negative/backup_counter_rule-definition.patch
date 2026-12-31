@@ -1,0 +1,7 @@
+--- a/src/home_backup/model_spec.rs
++++ b/src/home_backup/model_spec.rs
+@@ -24,3 +24,3 @@
+ pub open spec fn backup_counter_rule(value: u64, result: Result<(), HomeBackupError>) -> bool {
+-    result == if 0 < value <= i64::MAX as u64 {
++    result == if value <= i64::MAX as u64 {
+         Ok(())

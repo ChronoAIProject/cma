@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/model_rules_spec.rs
++++ b/src/checkpoint_objects/model_rules_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn checkpoint_archive_capture_rule(epoch: u64, fence: u64, valid: bool) -> bool {
+-    valid == (epoch > 0 && fence > 0)
++    valid ==> (epoch > 0 && fence > 0)
+ }

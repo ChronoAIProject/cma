@@ -1,0 +1,7 @@
+--- a/src/home_backup/model.rs
++++ b/src/home_backup/model.rs
+@@ -383,3 +383,3 @@
+         }
+-        let next_fence = backup_counter_successor(self.next_fence).ok_or(HomeBackupError::Exhausted)?;
++        let next_fence = backup_counter_successor(self.revision).ok_or(HomeBackupError::Exhausted)?;
+         let revision = backup_counter_successor(self.revision).ok_or(HomeBackupError::Exhausted)?;
