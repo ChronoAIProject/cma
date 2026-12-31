@@ -25,8 +25,6 @@ pub struct ClaimParent<'a> {
     /// A checkpoint of it is being captured.
     pub captured: bool,
     pub status: SandboxStatus,
-    /// The connection of this Agent has been restored after a new runtime.
-    pub restored: bool,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -42,10 +40,12 @@ pub enum ParentAnswer {
 // Rule — A writer needs the Sandbox of its own owner, outside its archive, its capture and its rotation.
 #[cfg_attr(verus_keep_ghost, verus_spec(answer => ensures claim_parent_rule(parent, answer)))]
 pub fn parent_answer(parent: ClaimParent<'_>) -> ParentAnswer {
-    let rotating = matches!(parent.status, SandboxStatus::Rotating);
     if parent.owner != parent.agent_owner {
         ParentAnswer::NotFound
-    } else if parent.archive_pending || parent.captured || (rotating && !parent.restored) {
+    } else if parent.archive_pending
+        || parent.captured
+        || matches!(parent.status, SandboxStatus::Rotating)
+    {
         ParentAnswer::Hold
     } else {
         ParentAnswer::Admit

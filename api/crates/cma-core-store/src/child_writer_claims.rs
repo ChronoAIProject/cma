@@ -350,7 +350,6 @@ async fn apply<C: Sync>(
         archive_pending: parent.retirement_archive_pending(),
         captured: parent.lifecycle.checkpoint_capture.is_some(),
         status: parent.status,
-        restored: parent.restored_connection_is_ready(agent),
     };
     match parent_answer(observed) {
         ParentAnswer::NotFound => return Err(ClaimError::domain(SandboxStoreError::NotFound)),

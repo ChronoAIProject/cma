@@ -11,7 +11,9 @@ use cma_core_store::work_publication::FenceError;
 use cma_core_store::CoreStore;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentWorkClaimDetail as Detail, SandboxStoreError};
-use layer2_core::sandbox::{Agent, AgentOrigin, AgentStatus, Sandbox, SandboxStatus};
+use layer2_core::sandbox::{
+    Agent, AgentOrigin, AgentStatus, RuntimeBinding, Sandbox, SandboxStatus,
+};
 use layer2_core::SubjectId;
 use mongodb::bson::{doc, serialize_to_bson, Document, Timestamp};
 use mongodb::error::Error;
@@ -307,9 +309,8 @@ async fn a_held_parent_or_child_takes_no_writer() {
         archive_pending: false,
         captured: false,
         status: SandboxStatus::Active,
-        restored: false,
     };
-    // Only a rotating parent waits for its restored connection. The rule reads no other status.
+    // Only a rotating parent holds. The rule reads no other status.
     for status in [
         SandboxStatus::Provisioning,
         SandboxStatus::Active,
@@ -328,11 +329,6 @@ async fn a_held_parent_or_child_takes_no_writer() {
             ParentAnswer::Admit
         };
         assert_eq!(parent_answer(parent), answer, "{status:?}");
-        let restored = ClaimParent {
-            restored: true,
-            ..parent
-        };
-        assert_eq!(parent_answer(restored), ParentAnswer::Admit, "{status:?}");
     }
     for (parent, answer) in [
         (
@@ -368,11 +364,27 @@ async fn a_held_parent_or_child_takes_no_writer() {
         assert_eq!(parent_answer(parent), answer, "{parent:?}");
     }
 
+    // A restored connection counts only once its operation has published Active. Until then the parent holds.
+    let mut agent = observed();
+    agent.conversation.conversation_id = Some("conversation-1".into());
+    let mut parent = sandbox();
+    parent.runtime = Some(RuntimeBinding {
+        boot_id: None,
+        runtime_id: "runtime-1".into(),
+        runtime_version: "1".into(),
+        provision_generation: agent.conversation.runtime_generation,
+        bound_at: parent.updated_at.clone(),
+    });
+    let revive = MajorOpKind::ReviveSandbox;
+    let lease = ActiveOpLease::successor(None, "revive".into(), revive, "member".into(), 1);
+    parent.hydrate_operation_lease(lease);
+    assert!(parent.restored_connection_is_ready(&agent));
+    parent.status = SandboxStatus::Rotating;
+    assert!(!parent.restored_connection_is_ready(&agent));
     let fixture = Fixture::new().await;
-    let mut rotating = sandbox();
-    rotating.status = SandboxStatus::Rotating;
-    fixture.attempt(sandbox_row(&rotating), agent_row(&observed()));
-    assert_eq!(fixture.claim(claimed()).await, Ok(false));
+    fixture.attempt(sandbox_row(&parent), agent_row(&agent));
+    agent.revision += 1;
+    assert_eq!(fixture.claim(agent).await, Ok(false));
     assert_eq!(
         sent(&fixture.server),
         ["aggregate", "find sandboxes", ABORT]

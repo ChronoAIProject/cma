@@ -1,7 +1,6 @@
 --- a/src/child_writer_claims/rules.rs
 +++ b/src/child_writer_claims/rules.rs
-@@ -47,3 +47,3 @@
-         ParentAnswer::NotFound
--    } else if parent.archive_pending || parent.captured || (rotating && !parent.restored) {
-+    } else if parent.archive_pending || (rotating && !parent.restored) {
-         ParentAnswer::Hold
+@@ -45,3 +45,2 @@
+     } else if parent.archive_pending
+-        || parent.captured
+         || matches!(parent.status, SandboxStatus::Rotating)

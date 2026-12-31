@@ -6,7 +6,7 @@ pub open spec fn claim_revision_rule(observed: u64, claimed: u64, next: bool) ->
 }
 
 pub open spec fn claim_parent_rule(parent: ClaimParent<'_>, answer: ParentAnswer) -> bool {
-    let held = parent.archive_pending || parent.captured || (parent.status is Rotating && !parent.restored);
+    let held = parent.archive_pending || parent.captured || parent.status is Rotating;
     let same_owner = parent.owner@ == parent.agent_owner@;
     &&& (answer is NotFound <==> !same_owner)
     &&& (answer is Hold <==> same_owner && held)

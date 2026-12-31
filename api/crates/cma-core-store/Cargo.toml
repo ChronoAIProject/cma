@@ -5759,7 +5759,6 @@ items = [
     "child_writer_claims::rules::ClaimParent::archive_pending",
     "child_writer_claims::rules::ClaimParent::captured",
     "child_writer_claims::rules::ClaimParent::owner",
-    "child_writer_claims::rules::ClaimParent::restored",
     "child_writer_claims::rules::ClaimParent::status",
     "child_writer_claims::rules::ClaimTerm",
     "child_writer_claims::rules::ClaimTerm::Absent",

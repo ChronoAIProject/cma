@@ -18,14 +18,13 @@ verus! {
     pub fn a_captured_parent_takes_no_writer(own: &str, other: &str)
         requires own@ != other@,
     {
-        let open = ClaimParent { owner: own, agent_owner: own, archive_pending: false, captured: false, status: SandboxStatus::Active, restored: false };
+        let open = ClaimParent { owner: own, agent_owner: own, archive_pending: false, captured: false, status: SandboxStatus::Active };
         let admitted = parent_answer(open);
-        let restored = parent_answer(ClaimParent { status: SandboxStatus::Rotating, restored: true, ..open });
         let rotating = parent_answer(ClaimParent { status: SandboxStatus::Rotating, ..open });
         let captured = parent_answer(ClaimParent { captured: true, ..open });
         let archived = parent_answer(ClaimParent { archive_pending: true, ..open });
         let foreign = parent_answer(ClaimParent { owner: other, captured: true, ..open });
-        assert(admitted is Admit && restored is Admit && rotating is Hold && captured is Hold && archived is Hold && foreign is NotFound); // checks claim_parent_rule as writer-claim-parent with child_writer_claims_client::a_captured_parent_takes_no_writer in child_writer_claims::a_held_parent_or_child_takes_no_writer
+        assert(admitted is Admit && rotating is Hold && captured is Hold && archived is Hold && foreign is NotFound); // checks claim_parent_rule as writer-claim-parent with child_writer_claims_client::a_captured_parent_takes_no_writer in child_writer_claims::a_held_parent_or_child_takes_no_writer
     }
 
     pub fn a_moved_agent_is_not_claimed(revision: u64, sequence: u64)
