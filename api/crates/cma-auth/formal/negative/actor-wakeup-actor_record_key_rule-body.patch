@@ -1,0 +1,7 @@
+--- a/src/actor_rules.rs
++++ b/src/actor_rules.rs
+@@ -248,3 +248,3 @@
+ pub fn actor_record_key_matches(stored: &str, derived: &str) -> bool {
+-    stored == derived
++    !stored.is_empty()
+ }

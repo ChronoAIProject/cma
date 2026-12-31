@@ -113,6 +113,31 @@ pub open spec fn actor_sender_identity_rule(identity: &ActorIdentity, allowed: b
         && actor_sender_field_shape(identity.platform, 32)
 }
 
+pub open spec fn actor_record_key_rule(stored: &str, derived: &str, matches: bool) -> bool {
+    matches <==> stored@ == derived@
+}
+
+pub open spec fn actor_record_checks_rule<O, C, W>(
+    origin: Option<O>, consent: Option<C>, wakeup: Option<W>,
+    checks: [Option<ActorRecordCheck<O, C, W>>; 3],
+) -> bool {
+    &&& match checks@[0] {
+        Some(ActorRecordCheck::Origin(value)) => origin == Some(value),
+        None => origin is None,
+        _ => false,
+    }
+    &&& match checks@[1] {
+        Some(ActorRecordCheck::Consent(value)) => consent == Some(value),
+        None => consent is None,
+        _ => false,
+    }
+    &&& match checks@[2] {
+        Some(ActorRecordCheck::Wakeup(value)) => wakeup == Some(value),
+        None => wakeup is None,
+        _ => false,
+    }
+}
+
 pub open spec fn actor_link_fields_rule(facts: &ActorLinkFacts, result: Result<(), StoreError>) -> bool {
     let authority = facts.authority;
     let active_evidence = (authority.activation is LegacyChatProof && facts.confirmation_digest is Some)

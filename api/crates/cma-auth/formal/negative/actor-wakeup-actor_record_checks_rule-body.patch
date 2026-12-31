@@ -1,0 +1,7 @@
+--- a/src/actor_rules.rs
++++ b/src/actor_rules.rs
+@@ -278,3 +278,3 @@
+         match wakeup {
+-            Some(wakeup) => Some(ActorRecordCheck::Wakeup(wakeup)),
++            Some(_) => None,
+             None => None,

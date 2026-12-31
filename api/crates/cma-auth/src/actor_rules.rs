@@ -241,6 +241,47 @@ pub fn actor_sender_field_allowed(value: &str, max_bytes: usize) -> bool {
         )
 }
 
+// Rule — A stored actor key must equal the key derived from its original sender.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    ensures actor_record_key_rule(stored, derived, matches),
+))]
+pub fn actor_record_key_matches(stored: &str, derived: &str) -> bool {
+    stored == derived
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ActorRecordCheck<O, C, W> {
+    Origin(O),
+    Consent(C),
+    Wakeup(W),
+}
+
+// Rule — Check the original origin, browser consent and wakeup in that order, skipping absent records.
+#[cfg_attr(verus_keep_ghost, verus_spec(checks =>
+    ensures actor_record_checks_rule(origin, consent, wakeup, checks),
+))]
+pub fn actor_record_checks<O, C, W>(
+    origin: Option<O>,
+    consent: Option<C>,
+    wakeup: Option<W>,
+) -> [Option<ActorRecordCheck<O, C, W>>; 3] {
+    [
+        match origin {
+            Some(origin) => Some(ActorRecordCheck::Origin(origin)),
+            None => None,
+        },
+        match consent {
+            Some(consent) => Some(ActorRecordCheck::Consent(consent)),
+            None => None,
+        },
+        match wakeup {
+            Some(wakeup) => Some(ActorRecordCheck::Wakeup(wakeup)),
+            None => None,
+        },
+    ]
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ActorLinkFacts<'a> {
     pub actor_key_matches: bool,

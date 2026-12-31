@@ -1,0 +1,7 @@
+--- a/src/actor_rules_spec.rs
++++ b/src/actor_rules_spec.rs
+@@ -116,3 +116,3 @@
+ pub open spec fn actor_record_key_rule(stored: &str, derived: &str, matches: bool) -> bool {
+-    matches <==> stored@ == derived@
++    matches ==> stored@ == derived@
+ }

@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{profile::Profile, SecretDigest};
 use crate::actor_rules::{
-    self, ActorAuthority, ActorLinkFacts, ActorOriginFacts, BrowserConsentFacts,
+    self, actor_record_checks, actor_record_key_matches, ActorAuthority, ActorLinkFacts,
+    ActorOriginFacts, ActorRecordCheck, BrowserConsentFacts,
 };
 pub use crate::actor_rules::{ActorActivation, ActorGrant, ActorGrantScope};
 use crate::actor_wakeup_rules::{wakeup_authority_matches, ActorIdentity, OriginIdentity};
@@ -201,10 +202,11 @@ impl ActorLinkRecord {
         )
     }
 
-    // formal: open — Read the actor identity and origin validation around the proved stored-field checks. | validate_actor_link_record
+    // Validate the actor key and fields before applying the origin, consent and wakeup checks. The first error short-circuits.
+    // formal: core — Perform the proved record checks on the original evidence in order. | actor_rules::actor_record_checks
     pub fn validate(&self) -> Result<(), StoreError> {
         ActorLinkFacts {
-            actor_key_matches: self.actor_key == self.actor.key()?,
+            actor_key_matches: actor_record_key_matches(&self.actor_key, &self.actor.key()?),
             authority: self.authority(),
             revision: self.revision,
             confirmation_digest: self.confirmation_digest.as_deref(),
@@ -214,23 +216,30 @@ impl ActorLinkRecord {
                 .is_some_and(|consent| consent.approved_at.is_some()),
         }
         .validate()?;
-        if let Some(origin) = &self.origin {
-            origin.validate(&self.actor)?;
-        }
-        if let Some(consent) = &self.browser_consent {
-            BrowserConsentFacts {
-                activation: &self.activation,
-                has_subject: self.subject.is_some(),
-                attempt_digest: &consent.attempt_digest,
-                browser_digest: &consent.browser_digest,
-                csrf_token: &consent.csrf_token,
-                review_revision: consent.review_revision,
-                revision: self.revision,
+        for check in actor_record_checks(
+            self.origin.as_ref(),
+            self.browser_consent.as_ref(),
+            self.wakeup.as_ref(),
+        )
+        .into_iter()
+        .flatten()
+        {
+            match check {
+                ActorRecordCheck::Origin(origin) => origin.validate(&self.actor)?,
+                ActorRecordCheck::Consent(consent) => BrowserConsentFacts {
+                    activation: &self.activation,
+                    has_subject: self.subject.is_some(),
+                    attempt_digest: &consent.attempt_digest,
+                    browser_digest: &consent.browser_digest,
+                    csrf_token: &consent.csrf_token,
+                    review_revision: consent.review_revision,
+                    revision: self.revision,
+                }
+                .validate()?,
+                ActorRecordCheck::Wakeup(wakeup) => {
+                    actor_rules::validate_wakeup(self.origin.is_some(), &wakeup.notification_id)?;
+                }
             }
-            .validate()?;
-        }
-        if let Some(wakeup) = &self.wakeup {
-            actor_rules::validate_wakeup(self.origin.is_some(), &wakeup.notification_id)?;
         }
         Ok(())
     }

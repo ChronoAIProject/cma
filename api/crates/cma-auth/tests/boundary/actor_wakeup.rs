@@ -369,3 +369,26 @@ fn actor_origin_preserves_source_refusal_priority() {
     facts.binding_generation = 1;
     assert!(facts.validate_after_source(Ok::<(), u64>(())).is_ok());
 }
+
+#[test]
+fn actor_record_key_matches_the_original_derived_key() {
+    use cma_auth::actor_rules::actor_record_key_matches;
+
+    assert!(actor_record_key_matches("digest", "digest"));
+    assert!(!actor_record_key_matches("digest", "Digest"));
+    assert!(!actor_record_key_matches("digest", "digest-prefix"));
+}
+
+#[test]
+fn actor_record_orders_the_original_optional_evidence() {
+    use cma_auth::actor_rules::{actor_record_checks, ActorRecordCheck::*};
+
+    assert_eq!(
+        actor_record_checks(Some(3), Some("consent"), Some(true)),
+        [Some(Origin(3)), Some(Consent("consent")), Some(Wakeup(true))]
+    );
+    assert_eq!(
+        actor_record_checks(None::<u64>, Some("same"), None::<bool>),
+        [None, Some(Consent("same")), None]
+    );
+}

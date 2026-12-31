@@ -1,4 +1,4 @@
-use cma_auth::{actor_rules::{actor_sender_field_allowed, actor_sender_identity_allowed, ActorOriginFacts, actor_confirmation_action, actor_confirmation_entry, actor_confirmation_window, ActorActivation, ActorAuthority, ActorConfirmationAction, ActorConfirmationEntry, ActorGrantScope}, actor_wakeup_rules::*};
+use cma_auth::{actor_rules::{actor_record_checks, actor_record_key_matches, ActorRecordCheck, actor_sender_field_allowed, actor_sender_identity_allowed, ActorOriginFacts, actor_confirmation_action, actor_confirmation_entry, actor_confirmation_window, ActorActivation, ActorAuthority, ActorConfirmationAction, ActorConfirmationEntry, ActorGrantScope}, actor_wakeup_rules::*};
 use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
 
 verus! {
@@ -212,6 +212,20 @@ pub fn check_actor_origin_source(facts: &ActorOriginFacts) {
     let refused = facts.validate_after_source(Err(7u64));
     let accepted = facts.validate_after_source(Ok::<(), u64>(()));
     assert((refused matches Err(StoreError::Unavailable(message)) && message@ == "actor link store is unavailable"@) && (accepted is Ok ==> facts.binding_generation > 0)); // checks actor_origin_source_rule as actor-wakeup-actor_origin_source_rule with check_actor_origin_source in actor_wakeup::actor_origin_preserves_source_refusal_priority
+}
+
+pub fn check_actor_record_key(stored: &str, derived: &str) {
+    let actual = actor_record_key_matches(stored, derived);
+    let equal = actor_record_key_matches("digest", "digest");
+    let different = actor_record_key_matches("digest", "Digest");
+    assert((actual <==> stored@ == derived@) && equal && !different); // checks actor_record_key_rule as actor-wakeup-actor_record_key_rule with check_actor_record_key in actor_wakeup::actor_record_key_matches_the_original_derived_key
+}
+
+pub fn check_actor_record_checks(origin: Option<u64>, consent: Option<u64>, wakeup: Option<u64>) {
+    let actual = actor_record_checks(origin, consent, wakeup);
+    let all = actor_record_checks(Some(3u64), Some(5u64), Some(7u64));
+    let gap = actor_record_checks(None::<u64>, Some(5u64), None::<u64>);
+    assert((actual@[0] matches Some(ActorRecordCheck::Origin(value)) ==> origin == Some(value)) && all@[0] == Some(ActorRecordCheck::Origin(3u64)) && all@[1] == Some(ActorRecordCheck::Consent(5u64)) && all@[2] == Some(ActorRecordCheck::Wakeup(7u64)) && gap@[0] is None && gap@[1] == Some(ActorRecordCheck::Consent(5u64)) && gap@[2] is None); // checks actor_record_checks_rule as actor-wakeup-actor_record_checks_rule with check_actor_record_checks in actor_wakeup::actor_record_orders_the_original_optional_evidence
 }
 
 }
