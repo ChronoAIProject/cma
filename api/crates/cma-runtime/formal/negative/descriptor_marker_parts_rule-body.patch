@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor.rs
++++ b/src/ledger_descriptor.rs
+@@ -372,3 +372,3 @@
+         generation,
+-        ["mutation-authority", "runtime-mutations"],
++        ["runtime-mutations", "mutation-authority"],
+         BARRIER,

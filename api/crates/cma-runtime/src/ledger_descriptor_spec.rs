@@ -152,4 +152,19 @@ pub open spec fn barrier_publication_rule<T>(
     &&& result.is_some() ==> result == Some((parent, destination))
 }
 
+pub open spec fn historical_descriptor_header_rule<Predecessor>(result: (u8, Option<Predecessor>)) -> bool {
+    result == (2u8, None)
+}
+
+pub open spec fn descriptor_install_parts_rule(result: (&str, &str)) -> bool {
+    result.0@ == "runtime-state"@ && result.1@ == "mutation-ledger-v2.required.json"@
+}
+
+pub open spec fn descriptor_marker_parts_rule(generation: u64, result: (u64, [&str; 2], &str)) -> bool {
+    &&& result.0 == generation
+    &&& result.1@[0]@ == "mutation-authority"@
+    &&& result.1@[1]@ == "runtime-mutations"@
+    &&& result.2@ == "mutation-ledger-v2.required.json"@
+}
+
 }

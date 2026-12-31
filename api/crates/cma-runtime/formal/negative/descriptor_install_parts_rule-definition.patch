@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor_spec.rs
++++ b/src/ledger_descriptor_spec.rs
+@@ -159,3 +159,3 @@
+ pub open spec fn descriptor_install_parts_rule(result: (&str, &str)) -> bool {
+-    result.0@ == "runtime-state"@ && result.1@ == "mutation-ledger-v2.required.json"@
++    result.0@ == "state"@ && result.1@ == "mutation-ledger-v2.required.json"@
+ }

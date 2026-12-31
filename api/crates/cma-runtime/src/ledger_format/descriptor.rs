@@ -3,16 +3,17 @@ use std::path::PathBuf;
 
 use sha2::{Digest, Sha256};
 
-use super::{hold_at, io, BARRIER, MANIFEST};
+use super::{hold_at, io, MANIFEST};
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
 
 use cma_runtime::ledger_descriptor::{
     barrier_contents, barrier_entry_matches, barrier_inventory_matches, barrier_publication,
     conversion_intent, descriptor_application_matches, descriptor_database_version_matches,
-    descriptor_generation_bytes, descriptor_identity_matches, descriptor_path_matches,
-    descriptor_predecessor, descriptor_store_spelling_matches, descriptor_version,
-    exact_intent_encoding, fresh_descriptor, fresh_intent_encoding, historical_fresh_intent,
+    descriptor_generation_bytes, descriptor_identity_matches, descriptor_install_parts,
+    descriptor_marker_parts, descriptor_path_matches, descriptor_predecessor,
+    descriptor_store_spelling_matches, descriptor_version, exact_intent_encoding, fresh_descriptor,
+    fresh_intent_encoding, historical_descriptor_header, historical_fresh_intent,
     historical_generation_matches, historical_schema_digest_matches, historical_schema_field_fits,
     sealed_fresh_intent, unused_historical_ledger, DescriptorIdentity, HistoricalAccounting,
 };
@@ -77,6 +78,7 @@ impl FreshIntent {
         Ok(intent)
     }
 
+    // formal: no decision — Borrow the optional digest from the original intent.
     pub(super) fn database_sha256(&self) -> Option<&str> {
         self.database_sha256.as_deref()
     }
@@ -242,12 +244,16 @@ impl Descriptor {
         }
         Ok(descriptor)
     }
+    // formal: core — Replace the checked historical header and retain the remaining descriptor fields. | ledger_descriptor::historical_descriptor_header
     pub(super) fn historical(&self) -> Self {
-        let mut historical = self.clone();
-        historical.version = LEGACY_VERSION;
-        historical.predecessor = None;
-        historical
+        let (version, predecessor) = historical_descriptor_header();
+        Self {
+            version,
+            predecessor,
+            ..self.clone()
+        }
     }
+    // formal: no decision — Serialize the original descriptor and format the Serde failure.
     pub(super) fn bytes(&self) -> Result<Vec<u8>> {
         serde_json::to_vec(self).map_err(|_| hold_at("descriptor.encode"))
     }
@@ -369,26 +375,29 @@ impl Descriptor {
         descriptor_generation_bytes(&generation, self.born)
             .ok_or_else(|| hold_at("descriptor.database_generation"))
     }
+    // formal: core — Join the checked installation components under the original transfer root. | ledger_descriptor::descriptor_install_parts
     pub(super) fn install(&self) -> PathBuf {
-        self.transfer_root.join("runtime-state").join(BARRIER)
+        let (directory, marker) = descriptor_install_parts();
+        self.transfer_root.join(directory).join(marker)
     }
+    // formal: core — Render the observed generation and join the checked marker components in their original order. | ledger_descriptor::descriptor_marker_parts
     pub(super) fn markers(&self, generation: u64) -> Vec<PathBuf> {
-        ["mutation-authority", "runtime-mutations"]
+        let (generation, directories, marker) = descriptor_marker_parts(generation);
+        directories
             .into_iter()
             .map(|name| {
                 self.state_root
                     .join(format!("process-generation-{generation}"))
                     .join(name)
-                    .join(BARRIER)
+                    .join(marker)
             })
             .collect()
     }
+    // formal: core — Apply the marker plan to installation, the base state and the original birth generation in order. | ledger_descriptor::descriptor_marker_parts
     pub(super) fn base_markers(&self) -> Vec<PathBuf> {
+        let (_, directories, marker) = descriptor_marker_parts(self.born);
         let mut paths = vec![self.install()];
-        paths.extend(
-            ["mutation-authority", "runtime-mutations"]
-                .map(|name| self.state_root.join(name).join(BARRIER)),
-        );
+        paths.extend(directories.map(|name| self.state_root.join(name).join(marker)));
         paths.extend(self.markers(self.born));
         paths
     }
@@ -444,6 +453,7 @@ impl Descriptor {
         }
         Ok(())
     }
+    // formal: core — Execute the checked marker publication in the caller's supplied order. | ledger_descriptor::barrier_publication
     pub(super) fn publish(&self, paths: impl IntoIterator<Item = PathBuf>) -> Result<()> {
         for (index, path) in paths.into_iter().enumerate() {
             let _ = index;

@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor_spec.rs
++++ b/src/ledger_descriptor_spec.rs
+@@ -164,3 +164,3 @@
+     &&& result.0 == generation
+-    &&& result.1@[0]@ == "mutation-authority"@
++    &&& result.1@[0]@ == "runtime-mutations"@
+     &&& result.1@[1]@ == "runtime-mutations"@

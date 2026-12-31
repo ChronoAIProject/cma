@@ -55,7 +55,7 @@ pub fn check_intent_encoding(observed: &[u8], encoded: &[u8]) {
         assert(right@ =~= b"ac"@);
     }
     assert(!changed) by { // checks exact_intent_encoding_rule with ledger_descriptor_client::check_intent_encoding in ledger_descriptor::retained_intents_require_exact_bindings
-        assert(left@[0 + 1] != right@[1]);
+        assert(left@[1int] != right@[1int]);
     }
     let exact = exact_intent_encoding(left, left);
     let prefix = exact_intent_encoding(left, b"a");
@@ -212,8 +212,9 @@ pub fn check_barrier_contents(
     let exact = barrier_contents(root, &[descendant, root], &[2], &[4]);
     let prefix = barrier_contents(root, &[descendant], &[2], &[4]);
     let unconverted = barrier_contents(root, &[], &[2], &[4]);
-    assert(exact@ == seq![2u8] && prefix@ == seq![4u8] && unconverted@ == seq![4u8]
-        && (historical.len() == 0 ==> actual == current_bytes)); // checks barrier_contents_rule with ledger_descriptor_client::check_barrier_contents in ledger_descriptor::historical_barriers_require_exact_paths_names_and_isolation
+    let ghost correct_selection = exact@ == seq![2u8] && prefix@ == seq![4u8] && unconverted@ == seq![4u8]
+        && (historical.len() == 0 ==> actual == current_bytes);
+    assert(correct_selection); // checks barrier_contents_rule with ledger_descriptor_client::check_barrier_contents in ledger_descriptor::historical_barriers_require_exact_paths_names_and_isolation
 }
 
 pub fn check_fresh_encoding(digest: Option<&str>) {
@@ -250,6 +251,21 @@ pub fn check_barrier_publication(parent: u8, marker: u8, empty: bool) {
     let exact = barrier_publication(12u8, 13, true);
     let occupied = barrier_publication(12u8, 13, false);
     assert(actual == (if empty { Some((parent, marker)) } else { None }) && exact == Some((12u8, 13)) && occupied.is_none()); // checks barrier_publication_rule with ledger_descriptor_client::check_barrier_publication in ledger_descriptor::historical_barriers_require_exact_paths_names_and_isolation
+}
+
+pub fn check_historical_header() {
+    let historical = historical_descriptor_header::<u64>();
+    assert(historical.0 == 2 && historical.1.is_none()); // checks historical_descriptor_header_rule with ledger_descriptor_client::check_historical_header in ledger_descriptor::descriptor_marker_plan_preserves_original_order
+}
+
+pub fn check_install_parts() {
+    let path = descriptor_install_parts();
+    assert(path.0@ == "runtime-state"@ && path.1@ == "mutation-ledger-v2.required.json"@); // checks descriptor_install_parts_rule with ledger_descriptor_client::check_install_parts in ledger_descriptor::descriptor_marker_plan_preserves_original_order
+}
+
+pub fn check_marker_parts(generation: u64) {
+    let (seen, names, marker) = descriptor_marker_parts(generation);
+    assert(seen == generation && names@[0]@ == "mutation-authority"@ && names@[1]@ == "runtime-mutations"@ && marker@ == "mutation-ledger-v2.required.json"@); // checks descriptor_marker_parts_rule with ledger_descriptor_client::check_marker_parts in ledger_descriptor::descriptor_marker_plan_preserves_original_order
 }
 
 }

@@ -144,6 +144,43 @@ fn converted_descriptor_keeps_historical_barriers_and_refuses_extra_entries() {
     assert_eq!(std::fs::read(extra).unwrap(), b"retained");
 }
 
+#[test]
+fn descriptor_marker_paths_follow_the_original_transfer_state_and_generation_order() {
+    let fixture = Fixture::new();
+    let config = &fixture.config;
+    let mut descriptor = Descriptor::new(config, uuid::Uuid::nil().to_string()).unwrap();
+    descriptor.born = 42;
+    descriptor.predecessor = Some(Predecessor {
+        generation: 41,
+        database_sha256: "a".repeat(64),
+    });
+    assert_eq!(
+        descriptor.base_markers(),
+        [
+            config
+                .checkpoint_root
+                .join("runtime-state/mutation-ledger-v2.required.json"),
+            config
+                .state_root
+                .join("mutation-authority/mutation-ledger-v2.required.json"),
+            config
+                .state_root
+                .join("runtime-mutations/mutation-ledger-v2.required.json"),
+            config
+                .state_root
+                .join("process-generation-42/mutation-authority/mutation-ledger-v2.required.json"),
+            config
+                .state_root
+                .join("process-generation-42/runtime-mutations/mutation-ledger-v2.required.json"),
+        ]
+    );
+    let historical = descriptor.historical();
+    assert_eq!(historical.version, 2);
+    assert!(historical.predecessor.is_none());
+    assert_eq!(historical.store, descriptor.store);
+    assert_eq!(historical.base_markers(), descriptor.base_markers());
+}
+
 async fn close(ledger: Arc<Ledger>) {
     Arc::try_unwrap(ledger).ok().unwrap().close().await.unwrap();
 }

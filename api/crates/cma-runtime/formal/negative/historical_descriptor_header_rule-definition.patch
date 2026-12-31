@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor_spec.rs
++++ b/src/ledger_descriptor_spec.rs
+@@ -155,3 +155,3 @@
+ pub open spec fn historical_descriptor_header_rule<Predecessor>(result: (u8, Option<Predecessor>)) -> bool {
+-    result == (2u8, None)
++    result == (4u8, None)
+ }

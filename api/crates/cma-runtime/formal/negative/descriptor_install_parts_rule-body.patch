@@ -1,0 +1,7 @@
+--- a/src/ledger_descriptor.rs
++++ b/src/ledger_descriptor.rs
+@@ -362,3 +362,3 @@
+ pub fn descriptor_install_parts() -> (&'static str, &'static str) {
+-    ("runtime-state", BARRIER)
++    ("state", BARRIER)
+ }

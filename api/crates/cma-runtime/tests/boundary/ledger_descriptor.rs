@@ -238,3 +238,20 @@ fn historical_accounting_refuses_any_prior_effect() {
         assert!(!unused_historical_ledger(changed, [false; 5]));
     }
 }
+
+#[test]
+fn descriptor_marker_plan_preserves_original_order() {
+    assert_eq!(historical_descriptor_header::<u64>(), (2, None));
+    assert_eq!(
+        descriptor_install_parts(),
+        ("runtime-state", "mutation-ledger-v2.required.json")
+    );
+    assert_eq!(
+        descriptor_marker_parts(42),
+        (
+            42,
+            ["mutation-authority", "runtime-mutations"],
+            "mutation-ledger-v2.required.json"
+        )
+    );
+}

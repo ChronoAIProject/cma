@@ -346,3 +346,31 @@ pub fn barrier_publication<T>(parent: T, destination: T, empty: bool) -> Option<
         None
     }
 }
+
+// Rule — Re-encode the live record as version two without carrying a predecessor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures historical_descriptor_header_rule::<Predecessor>(result),
+))]
+pub fn historical_descriptor_header<Predecessor>() -> (u8, Option<Predecessor>) {
+    (LEGACY_VERSION, None)
+}
+
+// Rule — Retained installation barriers always live under the transfer root's runtime state.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures descriptor_install_parts_rule(result),
+))]
+pub fn descriptor_install_parts() -> (&'static str, &'static str) {
+    ("runtime-state", BARRIER)
+}
+
+// Rule — Each runtime generation and the base layout use authority before mutation state.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures descriptor_marker_parts_rule(generation, result),
+))]
+pub fn descriptor_marker_parts(generation: u64) -> (u64, [&'static str; 2], &'static str) {
+    (
+        generation,
+        ["mutation-authority", "runtime-mutations"],
+        BARRIER,
+    )
+}
