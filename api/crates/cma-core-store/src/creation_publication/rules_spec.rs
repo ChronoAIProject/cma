@@ -70,18 +70,18 @@ pub open spec fn own_lease(origin: PublishedOrigin, lease: Option<(&str, &str)>)
     &&& origin matches PublishedOrigin::Lifecycle(operation) && operation@ == (lease->0).0@
 }
 
-pub open spec fn publication_route_rule<F>(
-    fence: Option<F>, origin: PublishedOrigin, lease: Option<(&str, &str)>, route: PublicationRoute<F>,
+pub open spec fn creation_route_rule<F>(
+    fence: Option<F>, origin: PublishedOrigin, lease: Option<(&str, &str)>, route: CreationRoute<F>,
 ) -> bool {
     match route {
-        PublicationRoute::Nothing => fence is None,
-        PublicationRoute::Direct(own) => fence == Some(own) && origin is Manual && lease is None,
-        PublicationRoute::Linked { fence: own, id, token } => {
+        CreationRoute::Nothing => fence is None,
+        CreationRoute::Direct(own) => fence == Some(own) && origin is Manual && lease is None,
+        CreationRoute::Linked { fence: own, id, token } => {
             &&& fence == Some(own)
             &&& own_lease(origin, lease)
             &&& lease == Some((id, token))
         },
-        PublicationRoute::Refused => {
+        CreationRoute::Refused => {
             &&& fence is Some
             &&& !(origin is Manual && lease is None)
             &&& !own_lease(origin, lease)

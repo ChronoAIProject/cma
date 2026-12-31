@@ -7,7 +7,7 @@ use cma_core_store::creation_publication::{
     refuse_validation,
     rules::{
         claim_proceeds, claim_split, claimed_fence, commits_outcome, confirmed_commit,
-        publication_route, settlement_attempt, settlement_step, ClaimSeen, PublicationRoute,
+        creation_route, settlement_attempt, settlement_step, ClaimSeen, CreationRoute,
         PublishedOrigin, SettlementEnd, SettlementStep,
     },
     transient_label, transition_claimed_outcome, write_claimed_outcome, LinkedCreation,
@@ -339,25 +339,25 @@ async fn a_sandbox_is_published_on_the_path_of_its_origin() {
     use PublishedOrigin::{Lifecycle, Manual, Other};
     let lease = Some((ID, TOKEN));
     for (origin, lease, route) in [
-        (Manual, None, PublicationRoute::Direct(5)),
-        (Manual, lease, PublicationRoute::Refused),
-        (Lifecycle(ID), None, PublicationRoute::Refused),
-        (Lifecycle("other"), lease, PublicationRoute::Refused),
-        (Other, None, PublicationRoute::Refused),
-        (Other, lease, PublicationRoute::Refused),
+        (Manual, None, CreationRoute::Direct(5)),
+        (Manual, lease, CreationRoute::Refused),
+        (Lifecycle(ID), None, CreationRoute::Refused),
+        (Lifecycle("other"), lease, CreationRoute::Refused),
+        (Other, None, CreationRoute::Refused),
+        (Other, lease, CreationRoute::Refused),
         (
             Lifecycle(ID),
             lease,
-            PublicationRoute::Linked {
+            CreationRoute::Linked {
                 fence: 5,
                 id: ID,
                 token: TOKEN,
             },
         ),
     ] {
-        assert_eq!(publication_route(Some(5), origin, lease), route);
-        let nothing = publication_route(None::<u8>, origin, lease);
-        assert_eq!(nothing, PublicationRoute::Nothing);
+        assert_eq!(creation_route(Some(5), origin, lease), route);
+        let nothing = creation_route(None::<u8>, origin, lease);
+        assert_eq!(nothing, CreationRoute::Nothing);
     }
 
     let lifecycle = |id: &str| SandboxOrigin::Lifecycle {

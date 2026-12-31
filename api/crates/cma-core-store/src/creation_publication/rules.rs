@@ -132,7 +132,7 @@ pub enum PublishedOrigin<'a> {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
-pub enum PublicationRoute<'a, F> {
+pub enum CreationRoute<'a, F> {
     /// The admission has no creation evidence, so nothing is written.
     Nothing,
     Refused,
@@ -147,22 +147,22 @@ pub enum PublicationRoute<'a, F> {
 }
 
 /// Rule — A creation without evidence publishes nothing and goes on. A manual Sandbox without a lifecycle lease publishes directly, and a lifecycle Sandbox only under the lease of its own operation. Everything else is refused.
-#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures publication_route_rule(fence, origin, lease, route)))]
-pub fn publication_route<'a, F>(
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures creation_route_rule(fence, origin, lease, route)))]
+pub fn creation_route<'a, F>(
     fence: Option<F>,
     origin: PublishedOrigin<'a>,
     lease: Option<(&'a str, &'a str)>,
-) -> PublicationRoute<'a, F> {
+) -> CreationRoute<'a, F> {
     let fence = match fence {
         Some(fence) => fence,
-        None => return PublicationRoute::Nothing,
+        None => return CreationRoute::Nothing,
     };
     match (origin, lease) {
-        (PublishedOrigin::Manual, None) => PublicationRoute::Direct(fence),
+        (PublishedOrigin::Manual, None) => CreationRoute::Direct(fence),
         (PublishedOrigin::Lifecycle(operation), Some((id, token))) if operation == id => {
-            PublicationRoute::Linked { fence, id, token }
+            CreationRoute::Linked { fence, id, token }
         }
-        _ => PublicationRoute::Refused,
+        _ => CreationRoute::Refused,
     }
 }
 

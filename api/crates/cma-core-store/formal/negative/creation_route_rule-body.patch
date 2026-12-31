@@ -1,7 +1,7 @@
 --- a/src/creation_publication/rules.rs
 +++ b/src/creation_publication/rules.rs
 @@ -161,3 +161,3 @@
-         (PublishedOrigin::Manual, None) => PublicationRoute::Direct(fence),
+         (PublishedOrigin::Manual, None) => CreationRoute::Direct(fence),
 -        (PublishedOrigin::Lifecycle(operation), Some((id, token))) if operation == id => {
 +        (PublishedOrigin::Lifecycle(_), Some((id, token))) => {
-             PublicationRoute::Linked { fence, id, token }
+             CreationRoute::Linked { fence, id, token }
