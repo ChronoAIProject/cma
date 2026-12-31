@@ -514,8 +514,8 @@ use crate::rotation_records::SandboxRotationIdentity;
 use crate::rotation_records::{SandboxRotationSource, SandboxRotationSourceView};
 use crate::runtime_update_records::{SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState};
 use crate::sandbox_event::SandboxEventKind;
-use crate::status::{AgentStatus, WorkspaceStatus};
+use crate::status::AgentStatus;
 use crate::unpublished_recovery_records::{
     SandboxUnpublishedRecoveryProof, SandboxUnpublishedRecoveryState,
 };
-use crate::workspace::{Workspace, WorkspaceOrigin};
+use crate::workspace::Workspace;
