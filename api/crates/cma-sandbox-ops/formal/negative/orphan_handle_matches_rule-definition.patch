@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_orphan_rules_spec.rs
++++ b/src/sandbox/reconciliation_orphan_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn orphan_handle_matches_rule(expected: &[u8], observed: &[u8], same: bool) -> bool {
+-    same <==> expected@ =~= observed@
++    same ==> expected@ =~= observed@
+ }

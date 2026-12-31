@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_orphan_rules.rs
++++ b/src/sandbox/reconciliation_orphan_rules.rs
+@@ -55,3 +55,3 @@
+     if suspended_matches
+-        || observed_generation > authority.high_water
++        || observed_generation >= authority.high_water
+         || (observed_generation == authority.high_water && !settled_unbound)

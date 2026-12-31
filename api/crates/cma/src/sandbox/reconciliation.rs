@@ -44,6 +44,9 @@ use cma_sandbox_ops::reconciliation_diagnostics as diagnostics;
 mod direct_update;
 #[path = "reconciliation_loss_port.rs"]
 mod loss_observation;
+use cma_sandbox_ops::sandbox::reconciliation_orphan_runtime::{
+    reconcile_orphan_runtime, OrphanRuntimeStore,
+};
 use cma_sandbox_ops::sandbox::reconciliation_pending_homes::{
     PendingHomesPage, PendingHomesSchedule, PendingHomesSweep,
 };
@@ -330,68 +333,7 @@ impl SandboxReconciler {
         &self,
         observation: &RuntimeObservation,
     ) -> Result<(), SandboxStoreError> {
-        let id = SandboxId(observation.sandbox_id.clone());
-        // Read pool authority first: a concurrent claim publishes its owned
-        // Sandbox atomically, before the following fresh owned-record read.
-        if self
-            .store
-            .unowned_runtime_authority(&id, observation.generation, observation.handle.as_str())
-            .await?
-        {
-            return Ok(());
-        }
-        let current = self.store.reconciliation_sandbox(&id).await?;
-        if matches!(current, ReconciliationSandbox::Quarantined) {
-            return Ok(());
-        }
-        if let ReconciliationSandbox::Present(current) = current {
-            current
-                .validate()
-                .map_err(|error| corrupt(&error.to_string()))?;
-            // A settled pause/retirement cannot bind an equal generation;
-            // any later revive reserves a newer one before provider I/O.
-            let settled_unbound = current.runtime.is_none()
-                && matches!(
-                    current.status,
-                    SandboxStatus::Paused | SandboxStatus::Retiring | SandboxStatus::Retired
-                )
-                && current.lifecycle.runtime_provision.is_none()
-                && current.in_flight_operation().is_none()
-                && current.lifecycle.checkpoint_capture.is_none();
-            if current
-                .lifecycle
-                .suspended_runtime
-                .as_ref()
-                .is_some_and(|binding| binding.runtime_id == observation.handle.0)
-                || observation.generation > current.lifecycle.runtime_generation_high_water
-                || (observation.generation == current.lifecycle.runtime_generation_high_water
-                    && !settled_unbound)
-                || current.runtime.as_ref().is_some_and(|binding| {
-                    binding.runtime_id == observation.handle.0
-                        || binding.provision_generation.is_none()
-                })
-            {
-                return Ok(());
-            }
-            // Older recovery records can reserve a successor generation
-            // without retaining the original provider binding. Its object
-            // still owns the home; only explicit retirement may delete it.
-            if observation.handle.as_str().starts_with("agent-sandbox:")
-                && current
-                    .lifecycle
-                    .home
-                    .as_ref()
-                    .is_some_and(|home| !home.released)
-            {
-                return Ok(());
-            }
-        }
-        self.check_orphan_claim().await?;
-        self.adapter
-            .reclaim_runtime(observation)
-            .await
-            .map_err(provider_error)?;
-        Ok(())
+        reconcile_orphan_runtime(self, observation).await
     }
 
     #[cfg(test)]
@@ -406,6 +348,41 @@ impl SandboxReconciler {
                 return Ok(authority.items);
             }
         }
+    }
+}
+
+#[async_trait::async_trait]
+impl OrphanRuntimeStore for SandboxReconciler {
+    async fn unowned_runtime_authority(
+        &self,
+        id: &SandboxId,
+        generation: u64,
+        handle: &str,
+    ) -> Result<bool, SandboxStoreError> {
+        self.store
+            .unowned_runtime_authority(id, generation, handle)
+            .await
+    }
+
+    async fn reconciliation_sandbox(
+        &self,
+        id: &SandboxId,
+    ) -> Result<ReconciliationSandbox, SandboxStoreError> {
+        self.store.reconciliation_sandbox(id).await
+    }
+
+    async fn check_orphan_claim(&self) -> Result<(), SandboxStoreError> {
+        Self::check_orphan_claim(self).await
+    }
+
+    async fn reclaim_runtime(
+        &self,
+        observation: &RuntimeObservation,
+    ) -> Result<(), SandboxStoreError> {
+        self.adapter
+            .reclaim_runtime(observation)
+            .await
+            .map_err(provider_error)
     }
 }
 

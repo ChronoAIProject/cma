@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_orphan_rules_spec.rs
++++ b/src/sandbox/reconciliation_orphan_rules_spec.rs
+@@ -25,3 +25,3 @@
+         && crate::rules::prefix_matches(observed_handle@, b"agent-sandbox:"@);
+-    retain <==> (current || suspended || home || observed_generation > authority.high_water
++    !retain ==> !(current || suspended || home || observed_generation > authority.high_water
+         || (observed_generation == authority.high_water && !settled))

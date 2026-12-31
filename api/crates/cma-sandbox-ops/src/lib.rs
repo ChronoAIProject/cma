@@ -202,6 +202,8 @@ pub mod workspace_worker {
 pub mod sandbox {
     pub mod agent_scheduler_diagnostics;
     pub mod reconciliation_checkpoint;
+    pub mod reconciliation_orphan_rules;
+    pub mod reconciliation_orphan_runtime;
     pub mod reconciliation_pending_homes;
     pub mod reconciliation_platform;
     pub mod reconciliation_platform_rules;

@@ -1561,3 +1561,6 @@ mod reconciliation_checkpoint_client;
 
 #[path = "reconciliation_startup_binding_client.rs"]
 mod reconciliation_startup_binding_client;
+
+#[path = "reconciliation_orphan_client.rs"]
+mod reconciliation_orphan_client;

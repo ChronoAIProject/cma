@@ -1,0 +1,7 @@
+--- a/src/sandbox/reconciliation_orphan_rules.rs
++++ b/src/sandbox/reconciliation_orphan_rules.rs
+@@ -32,3 +32,3 @@
+ pub fn orphan_handle_matches(expected: &[u8], observed: &[u8]) -> bool {
+-    expected.len() == observed.len() && byte_prefix(expected, observed)
++    byte_prefix(expected, observed)
+ }
