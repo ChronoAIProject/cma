@@ -143,7 +143,7 @@ pub async fn check_fence(
 
 /// Apply an operator update to the in-flight lifecycle state held by this fence.
 /// Keep the lease fence on completion so a subsequent claim can advance it.
-// formal: no decision — Forward the original arguments with an empty additional predicate.
+// formal: core — Await the guarded transition with the original arguments and an empty additional predicate. | guarded::rules::guarded_write_matched
 pub async fn transition_with_fence(
     coll: &Collection<Document>,
     session: &mut ClientSession,
