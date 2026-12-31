@@ -1,0 +1,7 @@
+--- a/src/binding/profile_equality_spec.rs
++++ b/src/binding/profile_equality_spec.rs
+@@ -160,3 +160,3 @@
+     let value = service.0@;
+-    integration == (value != routes.managed@ && value != routes.legacy_managed@ && value != routes.subscription@)
++    integration == (value != routes.managed@ && value != routes.legacy_managed@)
+ }

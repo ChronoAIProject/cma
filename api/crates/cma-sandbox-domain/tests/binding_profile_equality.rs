@@ -182,3 +182,31 @@ fn negotiation_refusal_preserves_original_rows_and_exact_text() {
     );
     assert_eq!(original.refused[before.len() + 1].reason, "another reason");
 }
+
+#[test]
+fn baseline_services_keep_existing_grants_and_exclude_provider_routes() {
+    use cma_types::ServiceId;
+
+    let mut original = profile();
+    let environment = original.environment.as_mut().unwrap();
+    let routes = environment.sandbox.agent_provider.connection_services();
+    environment.sandbox.service_scopes = vec![
+        ServiceId("z-service".into()),
+        ServiceId(routes.managed.into()),
+        ServiceId("z-service".into()),
+    ];
+    environment.include_baseline_services(vec![
+        ServiceId(routes.managed.into()),
+        ServiceId(routes.legacy_managed.into()),
+        ServiceId(routes.subscription.into()),
+        ServiceId("a-service".into()),
+        ServiceId("z-service".into()),
+    ]);
+    let retained: Vec<_> = environment
+        .sandbox
+        .service_scopes
+        .iter()
+        .map(ServiceId::as_str)
+        .collect();
+    assert_eq!(retained, ["a-service", routes.managed, "z-service"]);
+}

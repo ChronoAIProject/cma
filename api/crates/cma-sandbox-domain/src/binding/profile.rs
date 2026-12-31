@@ -1,4 +1,5 @@
 use crate::profiles::{AgentProfileContent, SandboxProfileContent, WorkspaceProfileContent};
+use cma_sandbox_contract::agent_provider::ModelConnectionServices;
 use cma_types::{ServiceId, SubjectId};
 use serde::{Deserialize, Serialize};
 
@@ -56,7 +57,7 @@ pub struct BindingEnvironmentPlan {
 }
 
 impl BindingEnvironmentPlan {
-    // formal: open — Prove model-route precedence and the exact sorted service set.
+    // formal: open — The model-route filter is verified; the sorted unique union still needs qualification.
     pub fn include_baseline_services(&mut self, baseline: Vec<ServiceId>) {
         let routes = self.sandbox.agent_provider.connection_services();
         let services = &mut self.sandbox.service_scopes;
@@ -64,7 +65,7 @@ impl BindingEnvironmentPlan {
         services.extend(
             baseline
                 .into_iter()
-                .filter(|service| !routes.contains(service.as_str())),
+                .filter(|service| is_baseline_integration_service(service, routes)),
         );
         services.sort();
         services.dedup();
@@ -344,4 +345,13 @@ pub fn append_binding_refusal(refused: &mut Vec<BindingFieldRefusal>, field: &st
         field: field.to_owned(),
         reason,
     });
+}
+
+/// Baseline integration services cannot replace one of the provider's model routes.
+#[cfg_attr(verus_keep_ghost, verus_spec(integration => ensures baseline_integration_service_rule(service, routes, integration)))]
+pub fn is_baseline_integration_service(
+    service: &ServiceId,
+    routes: ModelConnectionServices,
+) -> bool {
+    !routes.contains(service.as_str())
 }

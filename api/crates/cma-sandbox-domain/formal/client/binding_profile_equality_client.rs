@@ -1,3 +1,6 @@
+use cma_sandbox_contract::agent_provider::ModelConnectionServices;
+use cma_sandbox_domain::binding::profile::is_baseline_integration_service;
+use cma_types::ServiceId;
 use cma_sandbox_domain::binding::profile::append_binding_refusal;
 use cma_sandbox_domain::binding::profile::{first_retained_skill_update, same_retained_runtime_configuration};
 use cma_sandbox_contract::provider_selection::AgentProvider;
@@ -118,6 +121,12 @@ pub fn check_appended_binding_refusal(mut rows: Vec<BindingFieldRefusal>, field:
     assert(rows@.last().reason@ == expected_reason); // checks appended_binding_refusal_rule with binding_profile_equality_client::check_appended_binding_refusal in binding_profile_equality::negotiation_refusal_preserves_original_rows_and_exact_text
     assert(rows@.len() == before.len() + 1 && rows@.take(before.len() as int) == before);
     assert(rows@.last().field@ == field@);
+}
+
+pub fn check_baseline_integration_service(service: &ServiceId, routes: ModelConnectionServices) {
+    let included = is_baseline_integration_service(service, routes);
+    assert(included ==> service.0@ != routes.subscription@); // checks baseline_integration_service_rule with binding_profile_equality_client::check_baseline_integration_service in binding_profile_equality::baseline_services_keep_existing_grants_and_exclude_provider_routes
+    assert(included ==> service.0@ != routes.managed@ && service.0@ != routes.legacy_managed@);
 }
 
 }

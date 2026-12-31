@@ -154,4 +154,11 @@ pub open spec fn appended_binding_refusal_rule(
         && refusal_identity(&after[before.len() as int]) == (field, reason)
 }
 
+pub open spec fn baseline_integration_service_rule(
+    service: &ServiceId, routes: ModelConnectionServices, integration: bool,
+) -> bool {
+    let value = service.0@;
+    integration == (value != routes.managed@ && value != routes.legacy_managed@ && value != routes.subscription@)
+}
+
 }
