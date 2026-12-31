@@ -268,12 +268,13 @@ pub enum BundleSuffix {
     ensures bundle_suffix_rule(raw, plan),
 ))]
 pub fn bundle_suffix(raw: &str) -> BundleSuffix {
+    let _bytes = raw.as_bytes();
     let mut chars = raw.chars();
     let mut offset = 0;
     #[cfg(verus_keep_ghost)]
     ::vstd::prelude::proof_decl! { let ghost mut index = 0int; }
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant 0 <= index <= raw@.len(), offset <= raw.len(),
+        invariant 0 <= index <= raw@.len(), offset <= _bytes.len(), _bytes@ == raw.spec_bytes(),
             chars.remaining() == raw@.skip(index),
             bundle_json_whitespace(raw@, index),
             offset as int + vstd::utf8::encode_utf8(chars.remaining()).len() == raw.spec_bytes().len(),
@@ -300,7 +301,7 @@ pub fn bundle_suffix(raw: &str) -> BundleSuffix {
             reveal_with_fuel(vstd::utf8::encode_utf8, 2);
             assert(vstd::utf8::encode_utf8(prior).len() == width + vstd::utf8::encode_utf8(chars.remaining()).len());
             assert(offset as int + width <= raw.spec_bytes().len());
-            assert(raw.spec_bytes().len() == raw.len());
+            assert(raw.spec_bytes().len() == _bytes.len());
         }
         if !ch.is_whitespace() {
             return if ch == ',' {

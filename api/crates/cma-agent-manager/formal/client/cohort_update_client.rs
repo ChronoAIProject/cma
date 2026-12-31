@@ -9,11 +9,11 @@ pub fn check_render(sample: Option<&CohortSample<u64>>, zero: u64) {
     let good = cohort_update(None, 17u64, Ok("stable".to_owned()));
     let failed = cohort_update(good.last_good, 19u64, Err("timeout"));
     let retained = cohort_render_sample(Some(&failed), zero);
-    let ghost expected = match (sample, fields) {
+    let ghost expected = match (sample, &fields) {
         (None, None) => true,
         (Some(input), Some(row)) => row.attempted == input.attempted && row.success == input.success
-            && row.error == input.error && match input.last_good {
-                Some((at, text)) => row.success_at == at && row.payload is Some && row.payload->0@ == text@,
+            && row.error == input.error && match &input.last_good {
+                Some((at, text)) => row.success_at == *at && row.payload is Some && row.payload->0@ == text@,
                 None => row.success_at == zero && row.payload is None,
             },
         _ => false,

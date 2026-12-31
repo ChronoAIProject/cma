@@ -55,7 +55,7 @@ proof fn repeated_comma_count(count: nat)
     }
 }
 
-ub fn check_comma_split_examples() {
+pub fn check_comma_split_examples() {
     let empty_fields = split_admission_cohort(",");
     let refused = split_admission_cohort(",,,,,,,,,,,,,,,,");
     proof {
