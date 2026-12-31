@@ -4,7 +4,8 @@ use super::*;
 use crate::agent_ownership::heartbeat_receipt::{legacy_heartbeat_reply, LegacyHeartbeatReply};
 use crate::ownership::{
     lease_span_is_live, legacy_local_membership, local_member_row, membership_watch_plan,
-    LegacyMemberReceipt, MembershipWatchPlan, MembershipWatchState,
+    membership_watch_state, watch_routing_member, LegacyMemberReceipt, MembershipWatchPlan,
+    MembershipWatchState,
 };
 use std::sync::OnceLock;
 
@@ -366,11 +367,14 @@ impl OwnershipCoordinator {
     }
 
     /// Withdraw an expired view without extending any local or durable lease.
+    // formal: core — Apply the checked state to the retained view and clock sample under the member lock. | ownership::membership_watch_state
     pub fn expire_membership_view(&self) {
         let _deadline = self.member_deadline.lock().unwrap();
-        let expired = matches!(&*self.membership_updates.borrow(),
-            MembershipUpdate::Confirmed(view) if !lease_span_is_live(remaining_ns(view.valid_until, Instant::now())));
-        if expired {
+        let observed = match &*self.membership_updates.borrow() {
+            MembershipUpdate::Confirmed(view) => Some(remaining_ns(view.valid_until, Instant::now())),
+            MembershipUpdate::Unavailable { .. } => None,
+        };
+        if matches!(membership_watch_state(observed), MembershipWatchState::Expired) {
             self.withdraw_membership();
         }
     }
@@ -455,15 +459,10 @@ impl OwnershipCoordinator {
         self.membership_updates.send_modify(|update| {
             let (sequence, routing_generation) = update.counters();
             let now = Instant::now();
-            let previous = match update {
-                MembershipUpdate::Confirmed(view)
-                    if !lease_span_is_live(remaining_ns(view.valid_until, now)) =>
-                {
-                    MembershipWatchState::Expired
-                }
-                MembershipUpdate::Confirmed(_) => MembershipWatchState::Live,
-                MembershipUpdate::Unavailable { .. } => MembershipWatchState::Unavailable,
-            };
+            let previous = membership_watch_state(match update {
+                MembershipUpdate::Confirmed(view) => Some(remaining_ns(view.valid_until, now)),
+                MembershipUpdate::Unavailable { .. } => None,
+            });
             let candidate_live = lease_span_is_live(remaining_ns(valid_until, now));
             let eligibility_changed = candidate_live
                 && match update {
@@ -506,13 +505,15 @@ impl OwnershipCoordinator {
     }
 }
 
+// formal: core — Apply the exact routing predicate to each Member using the same Store sample. | ownership::watch_routing_member
 fn eligible_members(membership: &Membership) -> impl Iterator<Item = &Member> {
     membership
         .members
         .iter()
-        .filter(|member| !member.draining && member.is_live(membership.now_ms))
+        .filter(|member| watch_routing_member(member, membership.now_ms))
 }
 
+// formal: core — Project the exact eligible identities and sort by the existing string order. | ownership::watch_routing_member
 fn eligible_ids(membership: &Membership) -> Vec<&str> {
     let mut ids: Vec<_> = eligible_members(membership)
         .map(|member| member.instance_id.as_str())

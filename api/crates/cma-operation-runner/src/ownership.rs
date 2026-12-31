@@ -1230,6 +1230,23 @@ pub enum MembershipWatchState {
     Expired,
 }
 
+/// A retained view is live only strictly before expiry. Preserve the
+/// distinction between a missing view and a spent retained view.
+#[cfg_attr(verus_keep_ghost, verus_spec(state => ensures membership_watch_state_result(remaining_ns, state)))]
+pub fn membership_watch_state(remaining_ns: Option<i128>) -> MembershipWatchState {
+    match remaining_ns {
+        Some(span) if lease_span_is_live(span) => MembershipWatchState::Live,
+        Some(_) => MembershipWatchState::Expired,
+        None => MembershipWatchState::Unavailable,
+    }
+}
+
+/// The ownership watch advertises exactly live, non-draining rows.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures watch_routing_member_result(member, now_ms, result)))]
+pub fn watch_routing_member(member: &Member, now_ms: i64) -> bool {
+    !member.draining && member.is_live(now_ms)
+}
+
 /// The view to record and the routing generation events it carries.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

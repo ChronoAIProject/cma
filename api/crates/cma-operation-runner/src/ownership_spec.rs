@@ -518,6 +518,17 @@ pub open spec fn drained_local_membership_result(
         ==> (result is Ok ==> result->Ok_0 == member.expires_at_ms))
 }
 
+pub open spec fn membership_watch_state_result(
+    remaining_ns: Option<i128>, state: MembershipWatchState,
+) -> bool {
+    &&& (state is Unavailable <==> remaining_ns is None)
+    &&& (state is Live <==> (remaining_ns matches Some(span) && span > 0))
+}
+
+pub open spec fn watch_routing_member_result(member: &Member, now_ms: i64, result: bool) -> bool {
+    !result <==> member.draining || member.expires_at_ms <= now_ms
+}
+
 pub open spec fn membership_watch_result(
     previous: MembershipWatchState, candidate_live: bool, eligibility_changed: bool,
     result: MembershipWatchPlan,

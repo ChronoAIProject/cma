@@ -2267,6 +2267,8 @@ items = [
     "ownership::SampledDeadline::remaining_ns",
     "ownership::local_renewal",
     "ownership::membership_watch_plan",
+    "ownership::membership_watch_state",
+    "ownership::watch_routing_member",
     "ownership::missing_receiver_action",
     "ownership::owner_renewal_gate",
     "ownership::preferred_reconciliation_defer",

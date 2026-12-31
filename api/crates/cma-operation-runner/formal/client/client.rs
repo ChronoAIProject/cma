@@ -789,3 +789,6 @@ mod batch_write_client;
 
 #[path = "heartbeat_receipt_client.rs"]
 mod heartbeat_receipt_client;
+
+#[path = "membership_watch_client.rs"]
+mod membership_watch_client;

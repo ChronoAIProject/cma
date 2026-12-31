@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -524,3 +524,3 @@
+     &&& (state is Unavailable <==> remaining_ns is None)
+-    &&& (state is Live <==> (remaining_ns matches Some(span) && span > 0))
++    &&& ((state is Live <==> (remaining_ns matches Some(span) && span > 0)) || remaining_ns == Some(0))
+ }

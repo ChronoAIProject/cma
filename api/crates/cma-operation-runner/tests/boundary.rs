@@ -354,3 +354,6 @@ mod batch_write;
 
 #[path = "ownership/heartbeat_receipt.rs"]
 mod heartbeat_receipt;
+
+#[path = "ownership/membership_watch.rs"]
+mod membership_watch;

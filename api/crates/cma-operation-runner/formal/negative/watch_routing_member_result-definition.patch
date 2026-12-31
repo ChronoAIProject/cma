@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -528,3 +528,3 @@
+ pub open spec fn watch_routing_member_result(member: &Member, now_ms: i64, result: bool) -> bool {
+-    !result <==> member.draining || member.expires_at_ms <= now_ms
++    (!result <==> member.draining || member.expires_at_ms <= now_ms) || member.expires_at_ms == now_ms
+ }

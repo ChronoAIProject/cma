@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -1246,3 +1246,3 @@
+ pub fn watch_routing_member(member: &Member, now_ms: i64) -> bool {
+-    !member.draining && member.is_live(now_ms)
++    !member.draining && (member.is_live(now_ms) || member.expires_at_ms == now_ms)
+ }
