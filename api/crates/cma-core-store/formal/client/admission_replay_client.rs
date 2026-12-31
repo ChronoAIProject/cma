@@ -1,13 +1,33 @@
 use cma_core_store::sandbox_storage::admission_replay::rules::{
     admission_insert_failure, admission_replay_event, admission_settings_failure,
     confirm_admission_event, confirm_admission_rows, decode_unique_replay, origin_query,
-    prepared_machine_entry, prepared_refill_identity,
+    prepared_machine_entry, prepared_refill_identity, sandbox_admission_attempt_available,
+    sandbox_admission_retry_ms,
     replay_fingerprint, replay_lookup_plan, required_replay_filter, unique_candidate,
     AdmissionSettingsFailure, AmbiguousOrigin, ReplayDecodeError, ReplayOrigin,
 };
 use vstd::prelude::*;
 
 verus! {
+    pub fn linked_sandbox_admission_attempt_available(failures: usize) {
+        let available = sandbox_admission_attempt_available(failures);
+        let last = sandbox_admission_attempt_available(31);
+        let exhausted = sandbox_admission_attempt_available(32);
+        assert(available == (failures <= 31) && last && !exhausted); // checks sandbox_admission_attempt_rule with admission_replay_client::linked_sandbox_admission_attempt_available in admission_replay::sandbox_admission_retry_stops_before_a_thirty_third_attempt
+    }
+
+    pub fn linked_sandbox_admission_retry_ms(attempt: usize, seed: u64) {
+        let actual = sandbox_admission_retry_ms(attempt, seed);
+        let shortest = sandbox_admission_retry_ms(0, 32);
+        let longest = sandbox_admission_retry_ms(6, 31);
+        let fifth = sandbox_admission_retry_ms(5, 64);
+        proof { reveal_with_fuel(vstd::arithmetic::power::pow, 6); }
+        let ghost exact = 1 <= actual && actual <= 63
+            && (attempt >= 6 ==> actual as int == 32 + (seed % 32) as int)
+            && shortest == 1 && longest == 63 && fifth == 16;
+        assert(exact); // checks sandbox_admission_retry_delay_rule with admission_replay_client::linked_sandbox_admission_retry_ms in admission_replay::sandbox_admission_backoff_keeps_capped_delay_and_jitter
+    }
+
     pub fn linked_prepared_refill_identity(operation_id: &str, sandbox_id: &str, outcome: &str) {
         let observed = prepared_refill_identity(Some(operation_id), sandbox_id, outcome);
         let hit = prepared_refill_identity(Some("op-one"), "sbx-one", "hit");

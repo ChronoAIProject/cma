@@ -1,4 +1,16 @@
+use vstd::arithmetic::power::pow;
+use vstd::prelude::proof;
+
 verus! {
+    pub open spec fn sandbox_admission_attempt_rule(failures: usize, available: bool) -> bool {
+        available <==> failures < 32
+    }
+
+    pub open spec fn sandbox_admission_retry_delay_rule(attempt: usize, seed: u64, millis: u64) -> bool {
+        let doubles = if attempt <= 1 { 0nat } else if attempt >= 6 { 5nat } else { (attempt - 1) as nat };
+        millis == pow(2, doubles) + (seed % 32) as int && 1 <= millis && millis <= 63
+    }
+
     pub open spec fn prepared_refill_identity_rule(
         operation_id: Option<&str>, sandbox_id: &str, outcome: &str,
         result: Option<PreparedRefillIdentity>,

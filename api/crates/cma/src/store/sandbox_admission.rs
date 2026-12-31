@@ -112,9 +112,13 @@ impl SandboxAdmissionStore for MongoSandboxStore {
     }
 }
 
+#[cfg(test)]
 fn admission_retry_delay(attempt: usize) -> Duration {
-    let exponent = u32::try_from(attempt.saturating_sub(1)).unwrap_or(u32::MAX);
-    Duration::from_millis(1_u64.checked_shl(exponent).unwrap_or(u64::MAX).min(32))
+    Duration::from_millis(
+        cma_core_store::sandbox_storage::admission_replay::rules::sandbox_admission_retry_ms(
+            attempt, 0,
+        ),
+    )
 }
 
 async fn apply<F>(

@@ -12,11 +12,11 @@ use crate::store::sandbox_mongo::{
 };
 use cma_core_store::sandbox_storage::admission_replay::rules::{
     admission_replay_event, confirm_admission_event, confirm_admission_rows,
-    prepared_machine_entry, prepared_refill_identity,
+    prepared_machine_entry, prepared_refill_identity, sandbox_admission_attempt_available,
+    sandbox_admission_retry_ms,
 };
 use layer2_core::warm_pool::WarmPoolLane;
 
-const TRANSACTION_ATTEMPTS: usize = 32;
 const PREPARED_WAIT: Duration = Duration::from_millis(2_500);
 const PREPARED_POLL: Duration = Duration::from_millis(50);
 
@@ -25,8 +25,8 @@ const PREPARED_POLL: Duration = Duration::from_millis(50);
 mod commit_readback_tests;
 
 fn jittered_retry_delay(attempt: usize) -> Duration {
-    let jitter = (uuid::Uuid::new_v4().as_u128() as u64) & 31;
-    admission_retry_delay(attempt) + Duration::from_millis(jitter)
+    let seed = uuid::Uuid::new_v4().as_u128() as u64;
+    Duration::from_millis(sandbox_admission_retry_ms(attempt, seed))
 }
 
 impl MongoSandboxStore {
@@ -77,7 +77,7 @@ impl MongoSandboxStore {
         let mut requested_health = false;
         let mut delay = Duration::ZERO;
         loop {
-            if failures >= TRANSACTION_ATTEMPTS {
+            if !sandbox_admission_attempt_available(failures) {
                 return Err(SandboxStoreError::Unavailable(format!(
                     "sandbox admission exhausted its retry budget: {}",
                     last_transient.unwrap_or_else(|| "no driver result".into()),

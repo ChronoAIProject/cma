@@ -5,6 +5,16 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+use runtime_proofs::*;
+
+mod runtime_proofs {
+    #[allow(unused_macros)]
+    macro_rules! proof {
+        ($($step:tt)*) => {};
+    }
+    pub(super) use proof;
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum ReplayOrigin<'a> {
     Manual,
@@ -246,4 +256,31 @@ pub fn prepared_refill_identity<'a>(
 #[cfg_attr(verus_keep_ghost, verus_spec(included => ensures prepared_machine_entry_rule(name, value, included)))]
 pub fn prepared_machine_entry(name: &str, value: &str) -> bool {
     name == "CMA_MACHINE_INCLUDED" && value == "1"
+}
+
+/// Exhaust the failure budget before opening another transaction.
+#[cfg_attr(verus_keep_ghost, verus_spec(available => ensures sandbox_admission_attempt_rule(failures, available)))]
+pub fn sandbox_admission_attempt_available(failures: usize) -> bool {
+    failures < 32
+}
+
+/// The original backoff starts at one millisecond and caps at 32 before jitter.
+#[cfg_attr(verus_keep_ghost, verus_spec(millis => ensures sandbox_admission_retry_delay_rule(attempt, seed, millis)))]
+pub fn sandbox_admission_retry_ms(attempt: usize, seed: u64) -> u64 {
+    let base: u64 = match attempt {
+        0 | 1 => 1,
+        2 => 2,
+        3 => 4,
+        4 => 8,
+        5 => 16,
+        _ => 32,
+    };
+    let jitter = seed & 31;
+    proof! {
+        reveal_with_fuel(pow, 6);
+        assert(1 <= base <= 32);
+        assert(jitter == seed % 32) by(bit_vector) requires jitter == seed & 31;
+        assert(jitter < 32) by(bit_vector) requires jitter == seed & 31;
+    }
+    base + jitter
 }

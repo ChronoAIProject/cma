@@ -7,6 +7,32 @@ use layer2_core::sandbox::{store::SandboxStoreError, SandboxOrigin};
 use mongodb::bson::doc;
 
 #[test]
+fn sandbox_admission_retry_stops_before_a_thirty_third_attempt() {
+    use cma_core_store::sandbox_storage::admission_replay::rules::sandbox_admission_attempt_available;
+
+    assert!(sandbox_admission_attempt_available(0));
+    assert!(sandbox_admission_attempt_available(31));
+    assert!(!sandbox_admission_attempt_available(32));
+    assert!(!sandbox_admission_attempt_available(usize::MAX));
+}
+
+#[test]
+fn sandbox_admission_backoff_keeps_capped_delay_and_jitter() {
+    use cma_core_store::sandbox_storage::admission_replay::rules::sandbox_admission_retry_ms;
+
+    assert_eq!(
+        (0..=8)
+            .map(|attempt| sandbox_admission_retry_ms(attempt, 0))
+            .collect::<Vec<_>>(),
+        [1, 1, 2, 4, 8, 16, 32, 32, 32]
+    );
+    assert_eq!(sandbox_admission_retry_ms(0, 32), 1);
+    assert_eq!(sandbox_admission_retry_ms(5, 64), 16);
+    assert_eq!(sandbox_admission_retry_ms(6, 31), 63);
+    assert_eq!(sandbox_admission_retry_ms(usize::MAX, u64::MAX), 63);
+}
+
+#[test]
 fn prepared_refill_keeps_the_lifecycle_operation_and_sandbox() {
     use cma_core_store::sandbox_storage::admission_replay::rules::{
         prepared_refill_identity, PreparedRefillIdentity,
