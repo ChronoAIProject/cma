@@ -3,6 +3,5 @@
 @@ -254,3 +254,3 @@
          && (agent.revision > agent.written_revision
 -            || (agent.revision == agent.written_revision && agent.same_lease))
--}
 +            || agent.revision == agent.written_revision)
-+}
+ }
