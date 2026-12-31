@@ -13,6 +13,7 @@ pub mod lane_records;
 pub mod lane_settlement_rules;
 mod ledger;
 pub mod pickup;
+pub mod pickup_page;
 pub mod reconcile_head_lookup;
 mod reconcile_heads;
 pub mod reconciliation_filter;
