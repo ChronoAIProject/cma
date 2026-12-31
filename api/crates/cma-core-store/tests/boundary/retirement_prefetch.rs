@@ -143,8 +143,8 @@ fn prefetch_stages_keep_their_original_terms() {
 
     let stage = legacy_log_tail_lookup("agent_log");
     let lookup = stage.get_document("$lookup").expect("a $lookup stage");
-    assert_eq!(lookup.get_str("from"), Ok("agent_log"));
-    assert_eq!(lookup.get_str("as"), Ok("legacy_log_tail"));
+    assert_eq!(lookup.get_str("from").ok(), Some("agent_log"));
+    assert_eq!(lookup.get_str("as").ok(), Some("legacy_log_tail"));
     assert_eq!(
         lookup.get_array("pipeline").expect("a tail pipeline"),
         &vec![
