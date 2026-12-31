@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/pod_policy_rules_spec.rs
++++ b/src/agent_sandbox/pool/pod_policy_rules_spec.rs
+@@ -8,3 +8,3 @@
+     match result {
+-        PoolPolicySchema::V1 => !group.is_some() && !network.is_some(),
++        PoolPolicySchema::V1 => !group.is_some(),
+         PoolPolicySchema::V2(policy) => group.is_none() && network == Some(policy),

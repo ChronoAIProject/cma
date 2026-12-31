@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/pod_policy_rules.rs
++++ b/src/agent_sandbox/pool/pod_policy_rules.rs
+@@ -21,3 +21,3 @@
+         (None, None) => PoolPolicySchema::V1,
+-        (Some(network), None) => PoolPolicySchema::V2(network),
++        (Some(_), None) => PoolPolicySchema::V1,
+         (network, Some(group)) => PoolPolicySchema::V3(network, group),
