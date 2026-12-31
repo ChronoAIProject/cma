@@ -1,0 +1,7 @@
+--- a/src/home_backup/orphan_spec.rs
++++ b/src/home_backup/orphan_spec.rs
+@@ -35,3 +35,3 @@
+ ) -> bool {
+-    result == (left is Some && right is Some && left->Some_0@ != right->Some_0@)
++    result ==> (left is Some && right is Some && left->Some_0@ != right->Some_0@)
+ }

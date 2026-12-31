@@ -1,0 +1,7 @@
+--- a/src/home_backup/model_spec.rs
++++ b/src/home_backup/model_spec.rs
+@@ -57,3 +57,3 @@
+                         &&& next.next_fence as int == schedule.next_fence as int + 1
+-                        &&& next.revision as int == schedule.revision as int + 1
++                        &&& next.revision as int >= schedule.revision as int
+                         &&& next.id == schedule.id

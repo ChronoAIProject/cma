@@ -1,0 +1,7 @@
+--- a/src/home_backup/deletion.rs
++++ b/src/home_backup/deletion.rs
+@@ -135,3 +135,3 @@
+     ) -> Result<Self, HomeBackupError> {
+-        self.check_deletion_completion(observation, now)?;
++        let _ = self.check_deletion_completion(observation, now);
+         self.publish_deletion_completion(observation)

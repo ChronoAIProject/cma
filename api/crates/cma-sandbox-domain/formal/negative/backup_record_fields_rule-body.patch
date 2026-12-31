@@ -1,0 +1,7 @@
+--- a/src/home_backup/model.rs
++++ b/src/home_backup/model.rs
+@@ -461,3 +461,3 @@
+         }
+-        if distinct != self.custody.auth_key_ids.len() {
++        if distinct > self.custody.auth_key_ids.len() {
+             return Err(HomeBackupError::Invalid("duplicate custody key identity"));

@@ -21,6 +21,8 @@ include!("command_ledger_client.rs");
 include!("command_parent_client.rs");
 include!("command_readiness_client.rs");
 include!("home_backup_client.rs");
+mod home_backup_model_client;
+mod home_backup_orphan_client;
 include!("lease_client.rs");
 include!("ownership_client.rs");
 include!("placement_client.rs");

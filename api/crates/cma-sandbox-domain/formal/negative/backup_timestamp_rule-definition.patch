@@ -1,0 +1,7 @@
+--- a/src/home_backup/clock_value_spec.rs
++++ b/src/home_backup/clock_value_spec.rs
+@@ -29,3 +29,3 @@
+     &&& match result {
+-        Ok(time) => utc_timestamp(encode_utf8(value@), Some(time)),
++        Ok(time) => utc_timestamp(encode_utf8(value@), Some(time)) || time == 0,
+         Err(error) => utc_timestamp(encode_utf8(value@), None)

@@ -1,0 +1,7 @@
+--- a/src/home_backup/model_spec.rs
++++ b/src/home_backup/model_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn backup_identifier_rule(value: &str, result: Result<(), HomeBackupError>) -> bool {
+-    result == if backup_identifier_view(value@) { Ok(()) } else {
++    result == if backup_identifier_view(value@) || value@.last().is_whitespace() { Ok(()) } else {
+         Err(HomeBackupError::Invalid("invalid identifier"))

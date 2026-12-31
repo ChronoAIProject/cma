@@ -1,0 +1,7 @@
+--- a/src/home_backup/deletion.rs
++++ b/src/home_backup/deletion.rs
+@@ -175,3 +175,3 @@
+         let expires = checked_expiry?;
+-        if expires <= at || !observation.absent
++        if expires < at || !observation.absent
+             || observation.snapshot_name.as_str() != self.storage.snapshot_name.as_str()
