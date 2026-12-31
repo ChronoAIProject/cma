@@ -1,6 +1,8 @@
 use cma_runtime::ledger_selection::{
     guard_inode_set_matches, guard_opening, guard_path_metadata, guard_writer_matches, ledger_open,
-    selection_route, GuardOpening, LedgerOpen, SelectionProbe, SelectionRoute,
+    retained_device_differs, retained_version_requires_conversion, selection_probe_name,
+    selection_route, unpublished_step, GuardOpening, LedgerOpen, SelectionProbe, SelectionRoute,
+    UnpublishedObservation, UnpublishedStep,
 };
 
 #[test]
@@ -100,4 +102,60 @@ fn retained_selection_must_keep_its_original_writer() {
         ledger_open(None::<&str>, Some("writer"), None::<&str>, false),
         Legacy,
     ));
+}
+
+#[test]
+fn selection_probe_keeps_its_exact_filename() {
+    assert_eq!(
+        selection_probe_name(SelectionProbe::Conversion),
+        ".mutation-ledger-ring.conversion.json"
+    );
+    assert_eq!(
+        selection_probe_name(SelectionProbe::Fresh),
+        ".mutation-ledger-v2.fresh.json"
+    );
+    assert_eq!(
+        selection_probe_name(SelectionProbe::Manifest),
+        "mutation-ledger-v2.current.json"
+    );
+    assert_eq!(
+        selection_probe_name(SelectionProbe::Lock),
+        "mutation-ledger-v2.lock"
+    );
+}
+
+#[test]
+fn unpublished_selection_preserves_the_freshness_observation_order() {
+    use UnpublishedObservation::{BindingPresent, HomeAssigned, TransferEmpty};
+    use UnpublishedStep::{InspectBinding, InspectState, InspectTransfer, Legacy};
+    assert!(matches!(unpublished_step(HomeAssigned(false)), Legacy));
+    assert!(matches!(
+        unpublished_step(HomeAssigned(true)),
+        InspectBinding
+    ));
+    assert!(matches!(unpublished_step(BindingPresent(true)), Legacy));
+    assert!(matches!(
+        unpublished_step(BindingPresent(false)),
+        InspectTransfer
+    ));
+    assert!(matches!(unpublished_step(TransferEmpty(false)), Legacy));
+    assert!(matches!(
+        unpublished_step(TransferEmpty(true)),
+        InspectState
+    ));
+}
+
+#[test]
+fn only_the_current_version_skips_conversion() {
+    assert!(retained_version_requires_conversion(2));
+    assert!(retained_version_requires_conversion(3));
+    assert!(!retained_version_requires_conversion(4));
+    assert!(retained_version_requires_conversion(5));
+}
+
+#[test]
+fn device_diagnostic_requires_two_different_observations() {
+    assert!(!retained_device_differs(None, 0));
+    assert!(!retained_device_differs(Some(4), 4));
+    assert!(retained_device_differs(Some(4), 5));
 }

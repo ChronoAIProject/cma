@@ -1,5 +1,7 @@
 use cma_runtime::ledger_selection::{
-    guard_inode_set_matches, guard_opening, guard_path_metadata, guard_writer_matches, ledger_open, selection_route, SelectionProbe,
+    guard_inode_set_matches, guard_opening, guard_path_metadata, guard_writer_matches, ledger_open,
+    retained_device_differs, retained_version_requires_conversion, selection_probe_name,
+    selection_route, unpublished_step, SelectionProbe, UnpublishedObservation,
 };
 use vstd::prelude::*;
 
@@ -48,6 +50,36 @@ pub fn check_ledger_open() {
     let fresh = ledger_open(None::<u8>, Some(3u8), None::<u8>, true);
     let legacy = ledger_open(None::<u8>, Some(3u8), None::<u8>, false);
     assert(held is Retained && held->Retained_0 == 2 && held->Retained_1 == 3 && held->Retained_2 == Some(4u8) && absent is Hold && fresh is Fresh && fresh->Fresh_0 == Some(3u8) && legacy is Legacy); // checks ledger_open_rule with ledger_selection_client::check_ledger_open in ledger_selection::retained_selection_must_keep_its_original_writer
+}
+
+pub fn check_selection_probe_name() {
+    let name = selection_probe_name(SelectionProbe::Fresh);
+    let expected = ".mutation-ledger-v2.fresh.json";
+    proof! { reveal_strlit(".mutation-ledger-v2.fresh.json"); }
+    assert(name@ =~= expected@); // checks selection_probe_name_rule with ledger_selection_client::check_selection_probe_name in ledger_selection::selection_probe_keeps_its_exact_filename
+}
+
+pub fn check_unpublished_step() {
+    let unassigned = unpublished_step(UnpublishedObservation::HomeAssigned(false));
+    let binding = unpublished_step(UnpublishedObservation::HomeAssigned(true));
+    let already_bound = unpublished_step(UnpublishedObservation::BindingPresent(true));
+    let transfer = unpublished_step(UnpublishedObservation::BindingPresent(false));
+    let state = unpublished_step(UnpublishedObservation::TransferEmpty(true));
+    let nonempty = unpublished_step(UnpublishedObservation::TransferEmpty(false));
+    assert(unassigned is Legacy && binding is InspectBinding && already_bound is Legacy && transfer is InspectTransfer && state is InspectState && nonempty is Legacy); // checks unpublished_step_rule with ledger_selection_client::check_unpublished_step in ledger_selection::unpublished_selection_preserves_the_freshness_observation_order
+}
+
+pub fn check_retained_version() {
+    let historical = retained_version_requires_conversion(2);
+    let current = retained_version_requires_conversion(4);
+    assert(historical && !current); // checks retained_version_rule with ledger_selection_client::check_retained_version in ledger_selection::only_the_current_version_skips_conversion
+}
+
+pub fn check_retained_devices() {
+    let first = retained_device_differs(None, 3);
+    let unchanged = retained_device_differs(Some(3), 3);
+    let different = retained_device_differs(Some(2), 3);
+    assert(!first && !unchanged && different); // checks retained_device_difference_rule with ledger_selection_client::check_retained_devices in ledger_selection::device_diagnostic_requires_two_different_observations
 }
 
 }

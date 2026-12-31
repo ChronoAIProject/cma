@@ -1,0 +1,7 @@
+--- a/src/ledger_selection.rs
++++ b/src/ledger_selection.rs
+@@ -170,3 +170,3 @@
+         SelectionProbe::Conversion => CONVERSION_INTENT,
+-        SelectionProbe::Fresh => INTENT,
++        SelectionProbe::Fresh => MANIFEST,
+         SelectionProbe::Manifest => MANIFEST,

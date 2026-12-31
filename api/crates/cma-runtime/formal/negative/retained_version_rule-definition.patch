@@ -1,0 +1,7 @@
+--- a/src/ledger_selection_spec.rs
++++ b/src/ledger_selection_spec.rs
+@@ -77,3 +77,3 @@
+ pub open spec fn retained_version_rule(version: u8) -> bool {
+-    version != 4u8
++    version == 4u8
+ }

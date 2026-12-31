@@ -1,0 +1,7 @@
+--- a/src/ledger_selection.rs
++++ b/src/ledger_selection.rs
+@@ -198,3 +198,3 @@
+         UnpublishedObservation::HomeAssigned(true) => UnpublishedStep::InspectBinding,
+-        UnpublishedObservation::BindingPresent(false) => UnpublishedStep::InspectTransfer,
++        UnpublishedObservation::BindingPresent(true) => UnpublishedStep::InspectTransfer,
+         UnpublishedObservation::TransferEmpty(true) => UnpublishedStep::InspectState,

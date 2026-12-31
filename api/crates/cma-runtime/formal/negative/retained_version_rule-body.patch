@@ -1,0 +1,7 @@
+--- a/src/ledger_selection.rs
++++ b/src/ledger_selection.rs
+@@ -209,3 +209,3 @@
+ pub fn retained_version_requires_conversion(version: u8) -> bool {
+-    version != LIVE_VERSION
++    version == LIVE_VERSION
+ }

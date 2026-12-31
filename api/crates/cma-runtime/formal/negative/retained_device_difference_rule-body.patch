@@ -1,0 +1,7 @@
+--- a/src/ledger_selection.rs
++++ b/src/ledger_selection.rs
+@@ -218,3 +218,3 @@
+     match previous {
+-        Some(previous) => previous != observed,
++        Some(previous) => previous == observed,
+         None => false,

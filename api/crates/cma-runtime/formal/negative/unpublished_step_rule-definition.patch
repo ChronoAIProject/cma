@@ -1,0 +1,12 @@
+--- a/src/ledger_selection_spec.rs
++++ b/src/ledger_selection_spec.rs
+@@ -68,3 +68,3 @@
+     &&& (next is InspectBinding <==> observation == UnpublishedObservation::HomeAssigned(true))
+-    &&& (next is InspectTransfer <==> observation == UnpublishedObservation::BindingPresent(false))
++    &&& (next is InspectTransfer <==> observation == UnpublishedObservation::BindingPresent(true))
+     &&& (next is InspectState <==> observation == UnpublishedObservation::TransferEmpty(true))
+@@ -72,3 +72,3 @@
+             observation == UnpublishedObservation::HomeAssigned(false)
+-         || observation == UnpublishedObservation::BindingPresent(true)
++         || observation == UnpublishedObservation::BindingPresent(false)
+          || observation == UnpublishedObservation::TransferEmpty(false))

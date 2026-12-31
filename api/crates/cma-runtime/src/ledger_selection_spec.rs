@@ -54,4 +54,32 @@ pub open spec fn ledger_open_rule<Descriptor, Writer, Pending>(
     &&& (action is Fresh ==> action == LedgerOpen::Fresh(writer))
 }
 
+
+pub open spec fn selection_probe_name_rule(probe: SelectionProbe, name: &str) -> bool {
+    &&& (probe is Conversion ==> name@ =~= ".mutation-ledger-ring.conversion.json"@)
+    &&& (probe is Fresh ==> name@ =~= ".mutation-ledger-v2.fresh.json"@)
+    &&& (probe is Manifest ==> name@ =~= "mutation-ledger-v2.current.json"@)
+    &&& (probe is Lock ==> name@ =~= "mutation-ledger-v2.lock"@)
+}
+
+pub open spec fn unpublished_step_rule(
+    observation: UnpublishedObservation, next: UnpublishedStep,
+) -> bool {
+    &&& (next is InspectBinding <==> observation == UnpublishedObservation::HomeAssigned(true))
+    &&& (next is InspectTransfer <==> observation == UnpublishedObservation::BindingPresent(false))
+    &&& (next is InspectState <==> observation == UnpublishedObservation::TransferEmpty(true))
+    &&& (next is Legacy <==>
+            observation == UnpublishedObservation::HomeAssigned(false)
+         || observation == UnpublishedObservation::BindingPresent(true)
+         || observation == UnpublishedObservation::TransferEmpty(false))
+}
+
+pub open spec fn retained_version_rule(version: u8) -> bool {
+    version != 4u8
+}
+
+pub open spec fn retained_device_difference_rule(previous: Option<u64>, observed: u64) -> bool {
+    previous.is_some() && previous != Some(observed)
+}
+
 }

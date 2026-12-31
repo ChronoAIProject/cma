@@ -1,0 +1,7 @@
+--- a/src/ledger_selection_spec.rs
++++ b/src/ledger_selection_spec.rs
+@@ -59,3 +59,3 @@
+     &&& (probe is Conversion ==> name@ =~= ".mutation-ledger-ring.conversion.json"@)
+-    &&& (probe is Fresh ==> name@ =~= ".mutation-ledger-v2.fresh.json"@)
++    &&& (probe is Fresh ==> name@ =~= "mutation-ledger-v2.current.json"@)
+     &&& (probe is Manifest ==> name@ =~= "mutation-ledger-v2.current.json"@)

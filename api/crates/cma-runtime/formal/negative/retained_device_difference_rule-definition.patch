@@ -1,0 +1,7 @@
+--- a/src/ledger_selection_spec.rs
++++ b/src/ledger_selection_spec.rs
+@@ -81,3 +81,3 @@
+ pub open spec fn retained_device_difference_rule(previous: Option<u64>, observed: u64) -> bool {
+-    previous.is_some() && previous != Some(observed)
++    previous == Some(observed)
+ }

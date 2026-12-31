@@ -2,6 +2,7 @@
 
 use crate::enforcement::exact_bytes;
 use crate::filesystem_rules::descriptor_identity_matches as inode_matches;
+use crate::ledger_descriptor::LIVE_VERSION;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -141,5 +142,81 @@ pub fn ledger_open<Descriptor, Writer, Pending>(
         },
         None if fresh => LedgerOpen::Fresh(writer),
         None => LedgerOpen::Legacy,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const CONVERSION_INTENT: &str = ".mutation-ledger-ring.conversion.json";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const INTENT: &str = ".mutation-ledger-v2.fresh.json";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MANIFEST: &str = "mutation-ledger-v2.current.json";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const LOCK: &str = "mutation-ledger-v2.lock";
+
+// Rule — Bind every retained-state observation to its original filename.
+#[cfg_attr(verus_keep_ghost, verus_spec(name =>
+    ensures selection_probe_name_rule(probe, name),
+))]
+pub fn selection_probe_name(probe: SelectionProbe) -> &'static str {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_strlit(".mutation-ledger-ring.conversion.json");
+        reveal_strlit(".mutation-ledger-v2.fresh.json");
+        reveal_strlit("mutation-ledger-v2.current.json");
+        reveal_strlit("mutation-ledger-v2.lock");
+    }
+    match probe {
+        SelectionProbe::Conversion => CONVERSION_INTENT,
+        SelectionProbe::Fresh => INTENT,
+        SelectionProbe::Manifest => MANIFEST,
+        SelectionProbe::Lock => LOCK,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum UnpublishedObservation {
+    HomeAssigned(bool),
+    BindingPresent(bool),
+    TransferEmpty(bool),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum UnpublishedStep {
+    Legacy,
+    InspectBinding,
+    InspectTransfer,
+    InspectState,
+}
+
+// Rule — Home assignment, absence of a binding and an empty transfer dir qualify the next read.
+#[cfg_attr(verus_keep_ghost, verus_spec(next =>
+    ensures unpublished_step_rule(observation, next),
+))]
+pub fn unpublished_step(observation: UnpublishedObservation) -> UnpublishedStep {
+    match observation {
+        UnpublishedObservation::HomeAssigned(true) => UnpublishedStep::InspectBinding,
+        UnpublishedObservation::BindingPresent(false) => UnpublishedStep::InspectTransfer,
+        UnpublishedObservation::TransferEmpty(true) => UnpublishedStep::InspectState,
+        _ => UnpublishedStep::Legacy,
+    }
+}
+
+// Rule — Select conversion for every retained format except the current indexed format.
+#[cfg_attr(verus_keep_ghost, verus_spec(required =>
+    ensures required == retained_version_rule(version),
+))]
+pub fn retained_version_requires_conversion(version: u8) -> bool {
+    version != LIVE_VERSION
+}
+
+// Rule — A different device requests a diagnostic only after an earlier device has been observed.
+#[cfg_attr(verus_keep_ghost, verus_spec(different =>
+    ensures different == retained_device_difference_rule(previous, observed),
+))]
+pub fn retained_device_differs(previous: Option<u64>, observed: u64) -> bool {
+    match previous {
+        Some(previous) => previous != observed,
+        None => false,
     }
 }

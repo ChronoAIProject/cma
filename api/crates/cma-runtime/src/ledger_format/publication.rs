@@ -23,8 +23,7 @@ use crate::config::RuntimeConfig;
 use crate::failure::Result;
 use crate::mutation_ledger::Ledger;
 
-pub(super) const INTENT: &str = ".mutation-ledger-v2.fresh.json";
-pub(super) const CONVERSION_INTENT: &str = ".mutation-ledger-ring.conversion.json";
+pub(super) use cma_runtime::ledger_selection::{CONVERSION_INTENT, INTENT};
 pub(super) const CONVERSION_STAGE: &str = ".mutation-ledger-ring.preparing";
 const CONVERSION_TEMP: &str = ".mutation-ledger-ring.current.tmp";
 const CONVERSION_INTENT_TEMP: &str = ".mutation-ledger-ring.conversion.tmp";

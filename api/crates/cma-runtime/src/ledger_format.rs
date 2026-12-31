@@ -24,7 +24,9 @@ use cma_runtime::ledger_descriptor::{
 use cma_runtime::ledger_publication::{publication_descriptor_matches, publication_entry};
 use cma_runtime::ledger_selection::{
     guard_inode_set_matches, guard_opening, guard_path_metadata, guard_writer_matches, ledger_open,
-    selection_route, GuardOpening, LedgerOpen, SelectionProbe, SelectionRoute,
+    retained_device_differs, retained_version_requires_conversion, selection_probe_name,
+    selection_route, unpublished_step, GuardOpening, LedgerOpen, SelectionProbe, SelectionRoute,
+    UnpublishedObservation, UnpublishedStep, LOCK, MANIFEST,
 };
 
 use crate::config::RuntimeConfig;
@@ -33,9 +35,7 @@ use crate::mutation_ledger::Ledger;
 use descriptor::{ConversionIntent, Descriptor, Predecessor, LIVE_VERSION};
 
 pub(crate) use cma_runtime::ledger_descriptor::BARRIER;
-const MANIFEST: &str = "mutation-ledger-v2.current.json";
 const TEMP: &str = ".mutation-ledger-v2.current.tmp";
-const LOCK: &str = "mutation-ledger-v2.lock";
 const STAGE: &str = ".mutation-ledger-v2.preparing";
 const DATABASE: &str = "mutation-ledger-v2";
 
@@ -131,13 +131,8 @@ pub(crate) fn select(config: &RuntimeConfig) -> Result<Selection> {
     loop {
         match state {
             SelectionRoute::Inspect(probe) => {
-                let name = match probe {
-                    SelectionProbe::Conversion => publication::CONVERSION_INTENT,
-                    SelectionProbe::Fresh => publication::INTENT,
-                    SelectionProbe::Manifest => MANIFEST,
-                    SelectionProbe::Lock => LOCK,
-                };
-                state = selection_route(probe, io::exists(&root.join(name))?);
+                let path = root.join(selection_probe_name(probe));
+                state = selection_route(probe, io::exists(&path)?);
             }
             SelectionRoute::ResumeConversion => {
                 retained_transfer(config)?;
@@ -203,9 +198,20 @@ pub(crate) fn select(config: &RuntimeConfig) -> Result<Selection> {
     }
     // Legacy/no-home and previously initialized homes retain V1. An empty G+1
     // process root does not establish freshness of the retained home.
-    let mut fresh = config.home_identity.is_some()
-        && !io::exists(&config.state_root.join("home-binding"))?
-        && io::empty(&config.checkpoint_root.join("runtime-state"))?;
+    let mut step = unpublished_step(UnpublishedObservation::HomeAssigned(
+        config.home_identity.is_some(),
+    ));
+    if matches!(step, UnpublishedStep::InspectBinding) {
+        step = unpublished_step(UnpublishedObservation::BindingPresent(io::exists(
+            &root.join("home-binding"),
+        )?));
+    }
+    if matches!(step, UnpublishedStep::InspectTransfer) {
+        step = unpublished_step(UnpublishedObservation::TransferEmpty(io::empty(
+            &config.checkpoint_root.join("runtime-state"),
+        )?));
+    }
+    let mut fresh = matches!(step, UnpublishedStep::InspectState);
     if fresh {
         io::directories(&config.state_root)?;
         for entry in std::fs::read_dir(&config.state_root)
@@ -254,7 +260,7 @@ impl Selection {
                     }
                     None => {}
                 }
-                if descriptor.version != LIVE_VERSION {
+                if retained_version_requires_conversion(descriptor.version) {
                     descriptor = prepare_conversion(config, descriptor).await?;
                     publication::resume_conversion(config, &descriptor)?;
                 }
@@ -401,7 +407,7 @@ fn retained_transfer(config: &RuntimeConfig) -> Result<()> {
                 )
             })?
             .dev();
-        different_devices |= device.is_some_and(|expected| expected != dev);
+        different_devices |= retained_device_differs(device, dev);
         device = Some(dev);
     }
     if different_devices {
