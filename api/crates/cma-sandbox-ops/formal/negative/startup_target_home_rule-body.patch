@@ -1,0 +1,5 @@
+--- a/src/reconciliation_startup_targets/rules.rs
++++ b/src/reconciliation_startup_targets/rules.rs
+@@ -283,1 +283,1 @@
+-        if pool.cleanup {
++        if pool.cleanup && pool.assigned.is_none() {

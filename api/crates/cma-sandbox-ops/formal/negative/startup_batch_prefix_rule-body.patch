@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -833,2 +833,2 @@
+-        if !succeeded[index] {
+-            return index;
++        if !succeeded[index] {
++            return succeeded.len();

@@ -1,0 +1,5 @@
+--- a/src/reconciliation_startup_targets/rules_spec.rs
++++ b/src/reconciliation_startup_targets/rules_spec.rs
+@@ -72,1 +72,1 @@
+-                    && startup_alias_at(aliases@[2], StartupAliasKind::NativeMemberUid, uid),
++                    && aliases@[2].is_some() && aliases@[2].unwrap().value@ == uid@,
