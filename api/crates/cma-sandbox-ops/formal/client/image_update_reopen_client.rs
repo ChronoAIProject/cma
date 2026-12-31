@@ -40,11 +40,11 @@ pub fn check_image_reopen_conversation_rule(conversation: &str) {
 
 pub fn check_image_reopen_publication_claim_rule(admitted: ReceiverClaim<'_>, observed: ReceiverClaim<'_>) {
     let result = image_reopen_publication_claim_matches(admitted, observed);
-    let before = lease_facts(admitted.lease);
-    let after = lease_facts(observed.lease);
-    let same_lease = (before.0, before.1, before.2, before.3, before.4, before.6, before.7)
+    let ghost before = lease_facts(admitted.lease);
+    let ghost after = lease_facts(observed.lease);
+    let ghost same_lease = (before.0, before.1, before.2, before.3, before.4, before.6, before.7)
         == (after.0, after.1, after.2, after.3, after.4, after.6, after.7);
-    let same_receiver = admitted.sandbox@ == observed.sandbox@
+    let ghost same_receiver = admitted.sandbox@ == observed.sandbox@
         && admitted.generation == observed.generation
         && admitted.attempt == observed.attempt
         && receiver_resource_frame(admitted.resource) == receiver_resource_frame(observed.resource)
