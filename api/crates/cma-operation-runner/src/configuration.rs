@@ -62,7 +62,7 @@ impl<Lifecycle> ManagerState<Lifecycle> {
         }
     }
 
-    // formal: core — Close local admission, then close coordinator admission and the registered lifecycle. | configuration::stop_manager_admission
+    // formal: core — Close local admission, then close coordinator admission and the registered lifecycle. | configuration::lifecycle_admission_shutdown
     pub fn stop_admission(
         &self,
         stop_coordinator: impl FnOnce(),
@@ -76,7 +76,7 @@ impl<Lifecycle> ManagerState<Lifecycle> {
         );
     }
 
-    // formal: core — Read coordinator readiness only when the local admission flag still serves. | configuration::observe_manager_ready
+    // formal: core — Read coordinator readiness only when the local admission flag still serves. | configuration::manager_ready_action
     pub fn is_ready(&self, coordinator_ready: impl FnOnce() -> bool) -> bool {
         observe_manager_ready(self.serving.load(Ordering::Acquire), coordinator_ready)
     }
@@ -397,7 +397,7 @@ pub fn observe_manager_failure(coordinator_ready: bool, draining: impl FnOnce() 
     action == ManagerFailureAction::Fail
 }
 
-// formal: core — Apply the readiness and drain rule before awaiting the failure write or waiting on the same watch and one-second retry. | configuration::observe_manager_failure
+// formal: core — Apply the readiness and drain rule before awaiting the failure write or waiting on the same watch and one-second retry. | configuration::manager_failure_action
 pub async fn wait_for_manager_failure<Fail: Future<Output = ()>>(
     mut failure: watch::Receiver<bool>,
     mut coordinator_ready: impl FnMut() -> bool,
