@@ -14,7 +14,7 @@ pub use crate::rules::{
 use crate::rules::{policy_owner_index, projected_index_field, share_index};
 
 /// Encode the indexed fields of the validated policy sidecar.
-// formal: blocked — Encode the supplied policy identity and index. | BSON | bson::doc! encodes the fixed keys and policy_owner_index proves the owner values. | store_records::resource_indexes_preserve_authority_fields
+// formal: core — Encode the supplied policy identity and proved indexed owner. | rules::policy_owner_index
 pub fn policy_fields(
     sandbox: &SandboxId,
     owner: &ResourceOwner,
@@ -32,7 +32,7 @@ pub fn policy_fields(
 }
 
 /// Encode the complete share envelope using the caller's validated wire payload.
-// formal: blocked — Encode the retained share and its indexed fields. | BSON | bson::doc! encodes the exact keys and iterator projection serializes accepted subjects in stored order. share_index proves selector identity, revocation and optional subjects. | store_records::resource_indexes_preserve_authority_fields
+// formal: core — Encode the proved share selector, revocation and accepted subjects. | rules::share_index
 pub fn share_document(
     sandbox: &SandboxId,
     share: &ResourceShare,
@@ -63,7 +63,7 @@ pub fn share_document(
 }
 
 /// Check every required projected field against the decoded record.
-// formal: blocked — Compare the actual BSON values with the required projection. | BSON | Document iteration and BSON equality compare the stored values; projected_index_field proves that only the decoded payload is excluded. | store_records::resource_indexes_preserve_authority_fields
+// formal: core — Compare BSON equality for exactly the indexed fields named by the rule. | rules::projected_index_field
 pub fn projection_matches(document: &Document, expected: &Document) -> bool {
     expected
         .iter()

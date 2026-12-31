@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -616,5 +616,5 @@
+     match root {
+         SnapshotRoot::Sandbox => out is Sandbox,
+-        SnapshotRoot::Agent => out is Agent,
++        SnapshotRoot::Agent => out is Agent || out is None,
+         SnapshotRoot::Workspace | SnapshotRoot::Worktree => out is None,
+     }

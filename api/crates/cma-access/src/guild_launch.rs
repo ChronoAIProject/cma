@@ -32,7 +32,7 @@ pub struct GuildLaunchAuthorization<S> {
 
 /// Send or interrupt on the owner's Agent, or wake that Agent's Sandbox.
 /// The command store binds interrupts to the turn the same grant began.
-// formal: blocked — Check the target and capability, owner standing, and live personal ownership in order. | async_trait GuildLaunchResources and Authorization::none | guild_launch_target and require_guild_launch_owner prove the exact refusals. AccessDecision::guild_launch retains only the selected capability; the returned caller carries no ordinary capabilities. | guild_launch::guild_grant_checks_scope_and_standing_before_authorizing
+// formal: core — Apply the target and capability rule before checking standing and the original live owner with require_guild_launch_owner. | rules::guild_launch_target
 pub async fn authorize_guild_launch<R: GuildLaunchResources>(
     resources: &R,
     owner: &SubjectId,

@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1713,5 +1713,5 @@
+     match root {
+         SnapshotRoot::Sandbox => SnapshotRootSidecar::Sandbox,
+-        SnapshotRoot::Agent => SnapshotRootSidecar::Agent,
++        SnapshotRoot::Agent => SnapshotRootSidecar::None,
+         SnapshotRoot::Workspace | SnapshotRoot::Worktree => SnapshotRootSidecar::None,
+     }

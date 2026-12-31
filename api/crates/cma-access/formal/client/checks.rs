@@ -1079,6 +1079,29 @@ pub fn check_snapshot_route(target: &ResourceTarget) {
     assert(!route.join_worktree && !route.join_workspace && !route.join_sandbox && !route.join_assigned);
 }
 
+pub fn check_snapshot_root_sidecar() {
+    let sandbox = snapshot_root_sidecar(SnapshotRoot::Sandbox);
+    let agent = snapshot_root_sidecar(SnapshotRoot::Agent);
+    let workspace = snapshot_root_sidecar(SnapshotRoot::Workspace);
+    let worktree = snapshot_root_sidecar(SnapshotRoot::Worktree);
+    assert(sandbox is Sandbox && agent is Agent && workspace is None && worktree is None); // checks snapshot_root_sidecar_result with check_snapshot_root_sidecar in store_snapshot::snapshot_roots_apply_only_their_own_sidecar_projection
+}
+
+pub fn check_snapshot_share_plan() {
+    let agent = ResourceTarget::Agent { agent_id: AgentId("agt_review".to_string()) };
+    let sandbox = ResourceTarget::Sandbox { sandbox_id: SandboxId("sbx_review".to_string()) };
+    let workspace = ResourceTarget::Workspace { workspace_id: WorkspaceId("wks_review".to_string()) };
+    let worktree = ResourceTarget::Worktree { worktree_id: WorktreeId("wkt_review".to_string()) };
+    let agent_shares = snapshot_share_plan(&agent, true);
+    let sandbox_shares = snapshot_share_plan(&sandbox, false);
+    let workspace_shares = snapshot_share_plan(&workspace, false);
+    let worktree_shares = snapshot_share_plan(&worktree, true);
+    assert(agent_shares.limit == 129 && sandbox_shares.limit == 129 && workspace_shares.limit == 129 && worktree_shares.limit == 129); // checks snapshot_share_plan_result with check_snapshot_share_plan in store_snapshot::share_and_receipt_plans_preserve_filters_limits_and_output_rows
+    assert(agent_shares.scope is JoinedSandboxAndAgent && agent_shares.scope->JoinedSandboxAndAgent_0@ == "agt_review"@);
+    assert(sandbox_shares.scope is DirectSandbox && sandbox_shares.scope->DirectSandbox_0@ == "sbx_review"@);
+    assert(workspace_shares.scope is JoinedSandbox && worktree_shares.scope is JoinedSandbox);
+}
+
 pub fn check_snapshot_ancestry(target: &ResourceTarget, rows: &[u8]) {
     use cma_access::store_snapshot::{snapshot_ancestry, SnapshotAncestryError};
     let selected = snapshot_ancestry(target, rows);

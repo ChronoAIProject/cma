@@ -8,11 +8,15 @@ use cma_types::{ids::AgentCommandId, resource_access::ResourceTarget, AgentId};
 pub use crate::rules::{
     active_shares_allowed, inventory_share_scan_limit, lineage_fence_rows, observation_budget,
     observation_cohort, observation_shares_allowed, parent_inventory_rows_allowed,
-    snapshot_ancestry, snapshot_fixed_rows_present, snapshot_query_rows_allowed, snapshot_row_bounds,
-    snapshot_row_layout, LineageFenceRows, LineageRevision, ObservationCohort, ParentInventoryRows,
-    SnapshotAncestry, SnapshotAncestryError, SnapshotRoot, SnapshotRowLayout, ANCESTRY_ROWS,
+    snapshot_ancestry, snapshot_fixed_rows_present, snapshot_query_rows_allowed,
+    snapshot_row_bounds, snapshot_row_layout, LineageFenceRows, LineageRevision, ObservationCohort,
+    ParentInventoryRows, SnapshotAncestry, SnapshotAncestryError, SnapshotRoot, SnapshotRowLayout,
+    ANCESTRY_ROWS,
 };
-use crate::rules::{lineage_fence_revision, snapshot_route, LineageFenceSchema, SnapshotRoute};
+use crate::rules::{
+    lineage_fence_revision, snapshot_route, snapshot_share_plan, LineageFenceSchema,
+    SnapshotRootSidecar, SnapshotRoute, SnapshotShareScope,
+};
 
 /// Physical collection names provided by the caller's store.
 pub struct SnapshotCollections<'a> {
@@ -24,7 +28,7 @@ pub struct SnapshotCollections<'a> {
 }
 
 /// Encode the fence filter for one captured row before its update.
-// formal: blocked — Encode the exact stored revision and schema filter. | BSON | lineage_fence_revision selects the signed revision and schema; BSON encodes the supplied row ID and selected predicate. | store_snapshot::lineage_fences_preserve_order_bounds_and_agent_schemas
+// formal: core — Encode the signed stored revision and selected schema predicate. | rules::lineage_fence_revision
 pub fn lineage_fence_filter(
     id: &str,
     revision: u64,
@@ -48,13 +52,12 @@ const FIELDS: [&str; ANCESTRY_ROWS] = [
     "policy",
 ];
 
-// formal: blocked — Encode the lineage stages and emit each original row separately. | BSON | bson::doc! and format! assemble the stages. snapshot_route proves the typed target, key and joins. | store_snapshot::lineage_plans_select_the_exact_root_and_joins
+// formal: core — Encode the proved lineage stages and retain each original row separately. | rules::snapshot_route
 pub fn plan(
     collections: &SnapshotCollections<'_>,
     target: &ResourceTarget,
 ) -> (SnapshotRoot, Vec<Document>) {
-    let route = snapshot_route(target);
-    let mut pipeline = plan_joins(collections, &route);
+    let (route, mut pipeline) = plan_joins(collections, target);
     // Intermediate aggregation documents may exceed the BSON output limit.
     // Emit each unchanged source record separately, so legal retained ancestry
     // is not required to fit into a single combined 16 MiB result document.
@@ -70,41 +73,41 @@ pub fn plan(
     (route.root, pipeline)
 }
 
-// formal: blocked — Add active share and optional receipt rows after ancestry. | BSON | bson::doc! and format! assemble the stages. snapshot_route proves the target and snapshot_row_bounds proves the bounded rows. | store_snapshot::share_and_receipt_plans_preserve_filters_limits_and_output_rows
+// formal: core — Encode the proved share selector and limit and retain the optional receipt in its own row. | rules::snapshot_share_plan
 pub fn plan_with_shares(
     collections: &SnapshotCollections<'_>,
     target: &ResourceTarget,
     shares: &str,
     receipt: Option<(&str, &AgentCommandId)>,
 ) -> (SnapshotRoot, Vec<Document>) {
-    let route = snapshot_route(target);
-    let mut pipeline = plan_joins(collections, &route);
-    let (fixed, max_docs) = snapshot_row_bounds(receipt.is_some());
-    let share_limit = (max_docs - fixed) as i64;
-    let shares_lookup = match route.root {
-        SnapshotRoot::Sandbox => doc! { "$lookup": {
+    let (route, mut pipeline) = plan_joins(collections, target);
+    let share_plan = snapshot_share_plan(target, receipt.is_some());
+    let share_limit = share_plan.limit;
+    let shares_lookup = match share_plan.scope {
+        SnapshotShareScope::DirectSandbox(id) => doc! { "$lookup": {
             "from": shares,
             "pipeline": [
                 { "$match": {
-                    "sandbox_id": route.id,
+                    "sandbox_id": id,
                     "revoked": false,
                     "selector_kind": "sandbox",
-                    "selector_id": route.id,
+                    "selector_id": id,
                 } },
                 { "$sort": { "_id": 1 } },
                 { "$limit": share_limit },
             ],
             "as": "shares",
         } },
-        SnapshotRoot::Agent | SnapshotRoot::Workspace | SnapshotRoot::Worktree => {
+        scope => {
             let sandbox = doc! {
                 "selector_kind": "sandbox",
                 "$expr": scalar_or_array_eq("$selector_id", "$$sbx_id"),
             };
-            let selector = if matches!(route.root, SnapshotRoot::Agent) {
-                doc! { "$or": [sandbox, { "selector_kind": "agent", "selector_id": route.id }] }
-            } else {
-                sandbox
+            let selector = match scope {
+                SnapshotShareScope::JoinedSandboxAndAgent(id) => {
+                    doc! { "$or": [sandbox, { "selector_kind": "agent", "selector_id": id }] }
+                }
+                _ => sandbox,
             };
             // Guard the joined parent. Filtering the foreign field with $ne:null
             // would hide malformed [null, id] shares from the record decoder.
@@ -155,15 +158,19 @@ fn scalar_or_array_eq(field: &str, expected: &str) -> Document {
     ] }
 }
 
-// formal: blocked — Encode the retained lineage route. | BSON | bson::doc!, Document and format! assemble the aggregation stages for the proved snapshot_route. | store_snapshot::lineage_plans_select_the_exact_root_and_joins
-fn plan_joins(collections: &SnapshotCollections<'_>, route: &SnapshotRoute<'_>) -> Vec<Document> {
+// formal: core — Encode the proved root projection and exact ancestor joins. | rules::snapshot_route
+fn plan_joins<'a>(
+    collections: &SnapshotCollections<'_>,
+    target: &'a ResourceTarget,
+) -> (SnapshotRoute<'a>, Vec<Document>) {
+    let route = snapshot_route(target);
     let mut wrapped = Document::new();
     wrapped.insert(route.root_field, "$$ROOT");
     let mut pipeline = vec![doc! {"$match":{"_id":route.id}}];
-    match route.root {
-        SnapshotRoot::Sandbox => pipeline.push(sandbox_sidecar_projection()),
-        SnapshotRoot::Agent => pipeline.push(agent_sidecar_projection()),
-        SnapshotRoot::Worktree | SnapshotRoot::Workspace => {}
+    match route.root_sidecar {
+        SnapshotRootSidecar::Sandbox => pipeline.push(sandbox_sidecar_projection()),
+        SnapshotRootSidecar::Agent => pipeline.push(agent_sidecar_projection()),
+        SnapshotRootSidecar::None => {}
     }
     pipeline.push(doc! {"$replaceWith":wrapped});
     if route.join_worktree {
@@ -203,7 +210,7 @@ fn plan_joins(collections: &SnapshotCollections<'_>, route: &SnapshotRoute<'_>) 
         "sandbox._id",
         "policy",
     );
-    pipeline
+    (route, pipeline)
 }
 
 /// Drop unused top-level operational sidecars from Agent documents without
@@ -291,7 +298,7 @@ fn join(pipeline: &mut Vec<Document>, collection: &str, local: &str, field: &str
 }
 
 /// Read each selected Agent's lineage as separate source records.
-// formal: blocked — Encode the Agent cohort match and ancestry rows. | BSON | BSON macro and BTreeSet iteration encode the supplied unique sorted IDs. snapshot_route proves the Agent lineage plan. | store_snapshot::observation_queries_keep_the_cohort_and_budgets
+// formal: core — Encode the proved Agent ancestry plan and supplied sorted cohort IDs. | rules::snapshot_route
 pub fn observation_lineage(
     collections: &SnapshotCollections<'_>,
     first: &AgentId,

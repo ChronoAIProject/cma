@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -650,5 +650,5 @@
+
+ pub open spec fn snapshot_share_plan_result(target: &ResourceTarget, out: SnapshotSharePlan) -> bool {
+-    &&& out.limit == 129
++    &&& 128 <= out.limit <= 129
+     &&& match target {
+         ResourceTarget::Sandbox { sandbox_id } =>

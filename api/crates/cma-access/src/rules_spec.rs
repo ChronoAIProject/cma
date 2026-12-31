@@ -612,6 +612,14 @@ pub open spec fn lineage_fence_revision_result(
     }
 }
 
+pub open spec fn snapshot_root_sidecar_result(root: SnapshotRoot, out: SnapshotRootSidecar) -> bool {
+    match root {
+        SnapshotRoot::Sandbox => out is Sandbox,
+        SnapshotRoot::Agent => out is Agent,
+        SnapshotRoot::Workspace | SnapshotRoot::Worktree => out is None,
+    }
+}
+
 pub open spec fn snapshot_route_result(target: &ResourceTarget, out: SnapshotRoute<'_>) -> bool {
     &&& (out.root is Agent <==> target is Agent)
     &&& (out.root is Worktree <==> target is Worktree)
@@ -627,6 +635,7 @@ pub open spec fn snapshot_route_result(target: &ResourceTarget, out: SnapshotRou
         ResourceTarget::Sandbox { sandbox_id } =>
             out.id@ == sandbox_id.0@ && out.root_field@ == "sandbox"@,
     }
+    &&& snapshot_root_sidecar_result(out.root, out.root_sidecar)
     &&& (out.join_worktree <==> target is Agent)
     &&& (out.join_workspace <==> target is Agent || target is Worktree)
     &&& (out.join_sandbox <==> !(target is Sandbox))
@@ -637,6 +646,17 @@ pub open spec fn snapshot_row_limits(receipt: bool, out: (usize, usize)) -> bool
     &&& (!receipt ==> out.0 == 6)
     &&& (receipt ==> out.0 == 7)
     &&& out.1 as int - out.0 as int == 129
+}
+
+pub open spec fn snapshot_share_plan_result(target: &ResourceTarget, out: SnapshotSharePlan) -> bool {
+    &&& out.limit == 129
+    &&& match target {
+        ResourceTarget::Sandbox { sandbox_id } =>
+            out.scope is DirectSandbox && out.scope->DirectSandbox_0@ == sandbox_id.0@,
+        ResourceTarget::Agent { agent_id } =>
+            out.scope is JoinedSandboxAndAgent && out.scope->JoinedSandboxAndAgent_0@ == agent_id.0@,
+        ResourceTarget::Workspace { .. } | ResourceTarget::Worktree { .. } => out.scope is JoinedSandbox,
+    }
 }
 
 pub open spec fn snapshot_query_rows_result(receipt: bool, rows: usize, out: bool) -> bool {

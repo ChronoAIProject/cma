@@ -48,7 +48,7 @@ impl ErasureKeys {
 }
 
 /// Check the retained envelope and decode any additive attribution.
-// formal: blocked — Check the complete BSON envelope and decode its attribution. | BSON and Serde | erasure_key_count_supported and erasure_key_field_supported prove the limits and string requirement before the BSON equality and typed decoder. | execution_erasure::erasure_key_envelopes_preserve_legacy_rows_and_typed_attribution
+// formal: core — Check the actual BSON fields with erasure_key_count_supported and the field rule before exact envelope comparison and Serde decoding. | rules::erasure_key_field_supported
 pub fn read_keys(
     document: &Document,
     mut expected: Document,
@@ -75,7 +75,7 @@ pub fn read_keys(
 }
 
 /// Encode erasure keys from the authority retained at admission.
-// formal: blocked — Encode the retained Sandbox, personal owner, actor and share. | BSON and opaque-ID constructors | BSON encodes the fields after the existing wire identifier checks. erasure_attribution proves which inputs supply each optional key. | execution_erasure::attribution_preserves_identity_and_optional_fields
+// formal: core — Validate opaque identifiers and encode ownership and actor fields selected by the attribution rule. | rules::erasure_attribution
 pub fn attribution_document(
     sandbox: &str,
     owner: &ResourceOwner,

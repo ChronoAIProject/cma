@@ -354,3 +354,73 @@ fn snapshot_layout_keeps_ancestry_receipt_and_shares_distinct() {
         );
     }
 }
+
+#[test]
+fn snapshot_roots_apply_only_their_own_sidecar_projection() {
+    for (target, sidecar) in [
+        (
+            ResourceTarget::Sandbox {
+                sandbox_id: SandboxId("sbx_1".into()),
+            },
+            Some(("op_rollback_proof", "agent_log_integrity_v1")),
+        ),
+        (
+            ResourceTarget::Agent {
+                agent_id: AgentId("agt_1".into()),
+            },
+            Some(("agent_log_integrity_v1", "op_rollback_proof")),
+        ),
+        (
+            ResourceTarget::Workspace {
+                workspace_id: WorkspaceId("wks_1".into()),
+            },
+            None,
+        ),
+        (
+            ResourceTarget::Worktree {
+                worktree_id: WorktreeId("wkt_1".into()),
+            },
+            None,
+        ),
+    ] {
+        let (_, stages) = plan(&COLLECTIONS, &target);
+        match sidecar {
+            Some((present, absent)) => {
+                let fields = stages[1].get_document("$set").unwrap();
+                assert_eq!(fields.get_str(present).unwrap(), "$$REMOVE");
+                assert!(!fields.contains_key(absent));
+                assert!(stages[2].contains_key("$replaceWith"));
+            }
+            None => assert!(stages[1].contains_key("$replaceWith")),
+        }
+    }
+}
+
+#[test]
+fn workspace_and_worktree_share_queries_use_only_the_joined_sandbox() {
+    for target in [
+        ResourceTarget::Workspace {
+            workspace_id: WorkspaceId("wks_1".into()),
+        },
+        ResourceTarget::Worktree {
+            worktree_id: WorktreeId("wkt_1".into()),
+        },
+    ] {
+        let (_, stages) = plan_with_shares(&COLLECTIONS, &target, "share_rows", None);
+        assert_eq!(
+            stages[stages.len() - 4],
+            doc! {"$lookup":{
+                "from":"share_rows", "localField":"sandbox._id", "foreignField":"sandbox_id",
+                "let":{"sbx_id":"$sandbox._id"},
+                "pipeline":[
+                    {"$match":{"revoked":false,"$expr":{"$eq":[{"$type":"$$sbx_id"},"string"]}}},
+                    {"$match":{"selector_kind":"sandbox","$expr":{"$cond":[
+                        {"$isArray":"$selector_id"},{"$in":["$$sbx_id","$selector_id"]},
+                        {"$eq":["$selector_id","$$sbx_id"]}
+                    ]}}},
+                    {"$sort":{"_id":1}}, {"$limit":129_i64}
+                ], "as":"shares"
+            }}
+        );
+    }
+}

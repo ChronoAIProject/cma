@@ -1688,11 +1688,31 @@ pub fn lineage_fence_revision(
     })
 }
 
+/// Projection applied before wrapping the physical root row.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotRootSidecar {
+    Sandbox,
+    Agent,
+    None,
+}
+
+// Rule — Only Sandbox and Agent roots carry operational sidecars.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures snapshot_root_sidecar_result(root, out)))]
+pub fn snapshot_root_sidecar(root: SnapshotRoot) -> SnapshotRootSidecar {
+    match root {
+        SnapshotRoot::Sandbox => SnapshotRootSidecar::Sandbox,
+        SnapshotRoot::Agent => SnapshotRootSidecar::Agent,
+        SnapshotRoot::Workspace | SnapshotRoot::Worktree => SnapshotRootSidecar::None,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct SnapshotRoute<'a> {
     pub root: SnapshotRoot,
     pub id: &'a str,
     pub root_field: &'static str,
+    pub root_sidecar: SnapshotRootSidecar,
     pub join_worktree: bool,
     pub join_workspace: bool,
     pub join_sandbox: bool,
@@ -1716,6 +1736,7 @@ pub fn snapshot_route(target: &ResourceTarget) -> SnapshotRoute<'_> {
         root,
         id,
         root_field,
+        root_sidecar: snapshot_root_sidecar(root),
         join_worktree: matches!(root, Agent),
         join_workspace: matches!(root, Agent | Worktree),
         join_sandbox: !matches!(root, Sandbox),
@@ -1729,6 +1750,41 @@ pub fn snapshot_route(target: &ResourceTarget) -> SnapshotRoute<'_> {
 pub fn snapshot_row_bounds(receipt: bool) -> (usize, usize) {
     let fixed = ANCESTRY_ROWS + if receipt { 1 } else { 0 };
     (fixed, fixed + MAX_ACTIVE_RESOURCE_SHARES + 1)
+}
+
+/// The selector scope is tied to the actual target and its original ID.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SnapshotShareScope<'a> {
+    DirectSandbox(&'a str),
+    JoinedSandbox,
+    JoinedSandboxAndAgent(&'a str),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SnapshotSharePlan<'a> {
+    pub scope: SnapshotShareScope<'a>,
+    pub limit: i64,
+}
+
+// Rule — Seek the target's permitted selectors and retain one share beyond the active limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures snapshot_share_plan_result(target, out)))]
+pub fn snapshot_share_plan(target: &ResourceTarget, receipt: bool) -> SnapshotSharePlan<'_> {
+    let scope = match target {
+        ResourceTarget::Sandbox { sandbox_id } => {
+            SnapshotShareScope::DirectSandbox(sandbox_id.as_str())
+        }
+        ResourceTarget::Agent { agent_id } => {
+            SnapshotShareScope::JoinedSandboxAndAgent(agent_id.as_str())
+        }
+        ResourceTarget::Workspace { .. } | ResourceTarget::Worktree { .. } => {
+            SnapshotShareScope::JoinedSandbox
+        }
+    };
+    let (fixed, maximum) = snapshot_row_bounds(receipt);
+    SnapshotSharePlan {
+        scope,
+        limit: (maximum - fixed) as i64,
+    }
 }
 
 /// The combined query can retain all fixed rows and the share lookahead.

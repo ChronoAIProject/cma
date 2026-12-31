@@ -7,7 +7,7 @@ pub use crate::rules::{discovery_lookahead, DiscoveryKind, DiscoveryScope, Disco
 
 /// Build each independently bounded prefix in the order the store reads it.
 /// The store compares complete candidate records before releasing the page.
-// formal: blocked — Encode the candidate lookup and bounded prefix. | BSON | bson::doc! and format! encode the join fields, grouping and sort order. discovery_sources, discovery_filter, discovery_join and discovery_lookahead prove source order, recipient filters, join direction and the page bound. | store_discovery::discovery_preserves_owned_and_shared_queries
+// formal: core — Encode each proved source, admission filter, join and bound in read order. | rules::discovery_sources
 pub fn plan(
     kind: DiscoveryKind,
     scope: &DiscoveryScope<'_>,
@@ -19,9 +19,7 @@ pub fn plan(
     discovery_sources(kind, scope)
         .into_iter()
         .map(|source| {
-            let filter_plan = discovery_filter(kind, scope, source)
-                .expect("discovery sources only select owner evidence for organizations");
-            let admission = admission_filter(filter_plan);
+            let admission = admission_filter(kind, scope, source);
             let (local, foreign, row) = discovery_join(kind, source);
             let row_path = format!("${row}");
             let pipeline = vec![
@@ -39,8 +37,14 @@ pub fn plan(
         .collect()
 }
 
-// formal: blocked — Encode each source's indexed ownership, link or grant predicates. | BSON | bson::doc! encodes the predicates selected by discovery_filter. SubjectId::as_str and iteration project the retained identity fields. | store_discovery::discovery_preserves_owned_and_shared_queries
-fn admission_filter(filter: DiscoveryFilter<'_>) -> Document {
+// formal: core — Encode the proved indexed ownership, link or grant predicates. | rules::discovery_filter
+fn admission_filter(
+    kind: DiscoveryKind,
+    scope: &DiscoveryScope<'_>,
+    source: DiscoverySource,
+) -> Document {
+    let filter = discovery_filter(kind, scope, source)
+        .expect("discovery sources only select owner evidence for organizations");
     match filter {
         DiscoveryFilter::Owner(organization) => {
             doc! {"owner_kind":"organization","owner_subject":organization.as_str()}

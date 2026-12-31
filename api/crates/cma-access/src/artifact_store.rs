@@ -21,7 +21,7 @@ pub fn artifact_metadata_projection() -> Document {
 }
 
 /// Plan a page under the caller's validated Agent and binding filter.
-// formal: blocked — Encode the exclusive cursor and metadata-only page. | bson::Document and bson::doc! | artifact_page_bounds proves the cursor and lookahead. | artifact_store::artifact_pages_preserve_metadata_and_lookahead
+// formal: core — Encode the proved exclusive cursor and lookahead with the fixed metadata projection. | rules::artifact_page_bounds
 pub fn artifact_page_query(
     mut filter: Document,
     cursor: Option<&str>,

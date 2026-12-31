@@ -12,7 +12,7 @@ pub struct PendingRevocationQuery {
 }
 
 /// Plan the pending page using the stored operation ID as the exclusive cursor.
-// formal: blocked — Encode the pending filter, cursor and sort. | bson::Document and bson::doc! | pending_revocation_plan proves the exact filter keys, exclusive cursor, sort, and limit. | revocation_store::pending_queries_preserve_phase_cursor_and_limit
+// formal: core — Encode the proved phase filter, exclusive cursor, sort and limit. | rules::pending_revocation_plan
 pub fn pending_revocation_query(
     after: Option<&Digest>,
     limit: u32,
