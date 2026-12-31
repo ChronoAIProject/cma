@@ -124,6 +124,32 @@ fn window_reservations_are_keyed_and_expire_together() {
 }
 
 #[test]
+fn poisoned_window_reuses_the_original_reservations() {
+    use cma_kit_http::window::WindowQuota;
+    use std::{
+        hash::{Hash, Hasher},
+        panic::{catch_unwind, AssertUnwindSafe},
+    };
+
+    #[derive(Clone, Eq, PartialEq)]
+    struct Key(u8);
+
+    impl Hash for Key {
+        fn hash<H: Hasher>(&self, state: &mut H) {
+            assert_ne!(self.0, 9, "fixture poisons the held quota lock");
+            self.0.hash(state);
+        }
+    }
+
+    let quota = Arc::new(WindowQuota::default());
+    quota.reserve(Key(1), 86, 1).unwrap().commit();
+    assert!(catch_unwind(AssertUnwindSafe(|| quota.reserve(Key(9), 86, 1))).is_err());
+    assert!(quota.reserve(Key(1), 86, 1).is_none());
+    quota.reserve(Key(2), 86, 1).unwrap().commit();
+    assert!(quota.reserve(Key(2), 86, 1).is_none());
+}
+
+#[test]
 fn cooldowns_retain_live_slots_within_the_key_limit() {
     use cma_kit_http::cooldown::{CooldownRefusal, Cooldowns};
     use std::time::Instant;

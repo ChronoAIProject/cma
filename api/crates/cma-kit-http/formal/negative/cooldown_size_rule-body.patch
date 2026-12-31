@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1025,3 +1025,3 @@
+ pub fn cooldown_size(observed: usize) -> usize {
+-    observed
++    0
+ }

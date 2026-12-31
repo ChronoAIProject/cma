@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1042,3 +1042,3 @@
+ ) -> ([usize; N], usize) {
+-    (credits, max_callers)
++    (credits, 0)
+ }

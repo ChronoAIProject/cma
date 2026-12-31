@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -610,3 +610,3 @@
+ ) -> bool {
+-    recover <==> (*observation is Err)
++    true
+ }

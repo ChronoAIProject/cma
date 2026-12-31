@@ -4,7 +4,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use crate::rules::WindowRelease;
+use crate::rules::{self, WindowRelease};
 
 struct Usage<K> {
     window: u64,
@@ -17,11 +17,11 @@ pub struct WindowQuota<K> {
 }
 
 impl<K> Default for WindowQuota<K> {
-    // formal: no decision — Create an empty local counter.
+    // formal: core — Start with the checked window number and empty counts. | rules::initial_quota_window
     fn default() -> Self {
         Self {
             usage: Mutex::new(Usage {
-                window: 0,
+                window: rules::initial_quota_window(),
                 keys: HashMap::new(),
             }),
         }
@@ -29,9 +29,14 @@ impl<K> Default for WindowQuota<K> {
 }
 
 impl<K> WindowQuota<K> {
-    // formal: no decision — Borrow the map in the same mutex guard even after poison.
+    // formal: core — Keep the original lock guard and recover its contents if poisoned. | rules::window_lock
     fn lock(&self) -> MutexGuard<'_, Usage<K>> {
-        self.usage.lock().unwrap_or_else(PoisonError::into_inner)
+        let observation = self.usage.lock();
+        if rules::window_lock(&observation) {
+            observation.unwrap_or_else(PoisonError::into_inner)
+        } else {
+            observation.unwrap()
+        }
     }
 }
 

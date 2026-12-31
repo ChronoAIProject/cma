@@ -1004,4 +1004,41 @@ pub fn check_address_bits_rule(v4: u32, v6: u128) {
         && example4 == Ok(0x10203040u32) && example6 == Err(0xffff10203040u128));
 }
 
+pub fn check_cooldown_size_rule(count: usize) {
+    let observed = cooldown_size(count);
+    let empty = cooldown_size(0);
+    let filled = cooldown_size(19);
+    assert(observed == count && empty == 0 && filled == 19); // checks cooldown_size_rule with check_cooldown_size_rule in cooldowns_retain_live_slots_within_the_key_limit
+}
+
+pub fn check_keyed_budget_inputs_rule<const N: usize>(
+    quotas: [u32; N], interval: u64, ordinal: u64,
+) {
+    let supplied = keyed_budget_inputs(quotas, interval, ordinal);
+    let literal = keyed_budget_inputs([90u32, 600u32], 256u64, 1u64);
+    assert(supplied.0 == quotas && supplied.1 == interval && supplied.2 == ordinal // checks keyed_budget_inputs_rule with check_keyed_budget_inputs_rule in keyed_budgets_separate_keys_and_slots
+        && literal.0@ == seq![90u32, 600u32] && literal.1 == 256 && literal.2 == 1);
+}
+
+pub fn check_stage_budget_inputs_rule<const N: usize>(
+    credits: [usize; N], max_callers: usize,
+) {
+    let supplied = stage_budget_inputs(credits, max_callers);
+    let literal = stage_budget_inputs([0usize, 12usize], 17);
+    assert(supplied.0 == credits && supplied.1 == max_callers // checks stage_budget_inputs_rule with check_stage_budget_inputs_rule in admission_waiters_and_stage_refusal_order
+        && literal.0@ == seq![0usize, 12usize] && literal.1 == 17);
+}
+
+pub fn check_initial_quota_window_rule() {
+    let window = initial_quota_window();
+    assert(window == 0); // checks initial_quota_window_rule with check_initial_quota_window_rule in window_reservations_are_keyed_and_expire_together
+}
+
+pub fn check_window_lock_rule(guard: u64, poison: u64) {
+    let ready = window_lock::<u64, u64>(&Ok(guard));
+    let recover = window_lock::<u64, u64>(&Err(poison));
+    let literal = window_lock::<u64, u64>(&Err(17));
+    assert(!ready && recover && literal); // checks window_lock_rule with check_window_lock_rule in poisoned_window_reuses_the_original_reservations
+}
+
 }

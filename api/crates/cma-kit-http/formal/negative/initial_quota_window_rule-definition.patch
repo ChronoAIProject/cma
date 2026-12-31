@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -604,3 +604,3 @@
+ pub open spec fn initial_quota_window_rule(result: u64) -> bool {
+-    result == 0
++    true
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1052,3 +1052,3 @@
+ pub fn window_lock<Guard, Poisoned>(observation: &Result<Guard, Poisoned>) -> bool {
+-    observation.is_err()
++    false
+ }

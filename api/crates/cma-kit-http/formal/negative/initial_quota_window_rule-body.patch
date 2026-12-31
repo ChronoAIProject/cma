@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1047,3 +1047,3 @@
+ pub fn initial_quota_window() -> u64 {
+-    0
++    1
+ }

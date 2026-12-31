@@ -19,18 +19,18 @@ pub struct Cooldowns<K, const SLOTS: usize> {
 }
 
 impl<K: Ord, const SLOTS: usize> Cooldowns<K, SLOTS> {
-    // formal: no decision — Allocate the empty map with the supplied capacity.
+    // formal: core — Set up the empty map with the supplied capacity. | rules::cooldown_size
     pub fn new(capacity: usize) -> Self {
         Self {
-            capacity,
+            capacity: rules::cooldown_size(capacity),
             entries: Mutex::new(BTreeMap::new()),
         }
     }
 
     /// Count stored keys, including any awaiting expiry cleanup.
-    // formal: no decision — Read the stored key count under its lock.
+    // formal: core — Report the complete stored key count from the locked map. | rules::cooldown_size
     pub fn entry_count(&self) -> usize {
-        self.entries.lock().unwrap().len()
+        rules::cooldown_size(self.entries.lock().unwrap().len())
     }
 
     // formal: core — Apply the checked cooldown plan to the original key and slot under the map lock. | rules::cooldown_plan

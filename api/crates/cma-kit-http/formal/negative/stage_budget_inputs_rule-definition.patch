@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -600,3 +600,3 @@
+ ) -> bool {
+-    result.0 == credits && result.1 == max_callers
++    result.0 == credits
+ }

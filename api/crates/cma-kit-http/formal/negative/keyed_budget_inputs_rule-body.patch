@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1034,3 +1034,3 @@
+ ) -> ([Quota; N], Interval, u64) {
+-    (quotas, interval, ordinal)
++    (quotas, interval, 0)
+ }

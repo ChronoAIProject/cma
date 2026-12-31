@@ -1020,3 +1020,35 @@ pub fn address_bits(address: Address) -> Result<u32, u128> {
         Address::V6(bits) => Err(bits),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cooldown_size_rule(observed, result)))]
+pub fn cooldown_size(observed: usize) -> usize {
+    observed
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures keyed_budget_inputs_rule(quotas, interval, ordinal, result)))]
+pub fn keyed_budget_inputs<Quota, Interval, const N: usize>(
+    quotas: [Quota; N],
+    interval: Interval,
+    ordinal: u64,
+) -> ([Quota; N], Interval, u64) {
+    (quotas, interval, ordinal)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stage_budget_inputs_rule(credits, max_callers, result)))]
+pub fn stage_budget_inputs<const N: usize>(
+    credits: [usize; N],
+    max_callers: usize,
+) -> ([usize; N], usize) {
+    (credits, max_callers)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initial_quota_window_rule(result)))]
+pub fn initial_quota_window() -> u64 {
+    0
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures window_lock_rule(observation, result)))]
+pub fn window_lock<Guard, Poisoned>(observation: &Result<Guard, Poisoned>) -> bool {
+    observation.is_err()
+}

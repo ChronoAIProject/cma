@@ -18,8 +18,10 @@ pub struct KeyedBudgets<K: Hash + Eq + Clone, const N: usize> {
 
 impl<K: Hash + Eq + Clone, const N: usize> KeyedBudgets<K, N> {
     /// Set the cleanup interval and the ordinal of the first call to `maintain`.
-    // formal: no decision — Construct one governor limiter per supplied quota and initialize the cleanup counter at the supplied ordinal.
+    // formal: core — Keep every quota in order and initialize cleanup from the supplied period and ordinal. | rules::keyed_budget_inputs
     pub fn new(quotas: [Quota; N], cleanup_interval: NonZeroU64, first_ordinal: u64) -> Self {
+        let (quotas, cleanup_interval, first_ordinal) =
+            rules::keyed_budget_inputs(quotas, cleanup_interval, first_ordinal);
         Self {
             limiters: quotas.map(RateLimiter::keyed),
             decisions: AtomicU64::new(first_ordinal),

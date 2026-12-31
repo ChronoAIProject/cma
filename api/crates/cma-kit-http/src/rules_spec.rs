@@ -582,4 +582,33 @@ pub open spec fn address_bits_rule(address: Address, result: Result<u32, u128>) 
     }
 }
 
+pub open spec fn cooldown_size_rule(observed: usize, result: usize) -> bool {
+    result == observed
+}
+
+pub open spec fn keyed_budget_inputs_rule<Quota, Interval, const N: usize>(
+    quotas: [Quota; N], interval: Interval, ordinal: u64,
+    result: ([Quota; N], Interval, u64),
+) -> bool {
+    &&& result.0 == quotas
+    &&& result.1 == interval
+    &&& result.2 == ordinal
+}
+
+pub open spec fn stage_budget_inputs_rule<const N: usize>(
+    credits: [usize; N], max_callers: usize, result: ([usize; N], usize),
+) -> bool {
+    result.0 == credits && result.1 == max_callers
+}
+
+pub open spec fn initial_quota_window_rule(result: u64) -> bool {
+    result == 0
+}
+
+pub open spec fn window_lock_rule<Guard, Poisoned>(
+    observation: &Result<Guard, Poisoned>, recover: bool,
+) -> bool {
+    recover <==> (*observation is Err)
+}
+
 }

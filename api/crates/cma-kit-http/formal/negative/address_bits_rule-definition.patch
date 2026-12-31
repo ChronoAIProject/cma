@@ -1,14 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -580,6 +580,6 @@
+@@ -580,3 +580,3 @@
          Ok(word) => address == Address::V4(word),
 -        Err(word) => address == Address::V6(word),
--    }
--}
--
--}
 +        Err(_) => true,
-+    }
-+}
-+
-+}
+     }

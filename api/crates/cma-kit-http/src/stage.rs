@@ -47,8 +47,9 @@ pub struct StageBudget<const CLASSES: usize> {
 
 impl<const CLASSES: usize> StageBudget<CLASSES> {
     /// Set an independent concurrency budget for each class and a shared caller limit.
-    // formal: no decision — Construct one semaphore per supplied capacity and allocate empty registration state.
+    // formal: core — Construct each class semaphore from its supplied capacity and retain the shared caller cap. | rules::stage_budget_inputs
     pub fn new(credits: [usize; CLASSES], max_callers: usize) -> Arc<Self> {
+        let (credits, max_callers) = crate::rules::stage_budget_inputs(credits, max_callers);
         Arc::new(Self {
             lifecycle: credits.map(|credits| Arc::new(Semaphore::new(credits))),
             held: Mutex::new(Held {
