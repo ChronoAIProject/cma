@@ -618,7 +618,7 @@ pub fn check_conversation_authority_read(parent: &str, child_binding: &str, chil
         Err(reason) => reason@ == "binding uniqueness is unverified; prepare schema and restart"@,
         _ => false,
     };
-    assert( // checks conversation_authority_read_rule with binding_fence_cases::check_conversation_authority_read in binding_documents::binding_command_fences_use_exact_authority_and_fresh_input
+    assert( // checks conversation_authority_read_rule with binding_fence_cases::check_conversation_authority_read in binding_documents::conversation_authority_checks_original_records_after_the_parent_fence
         absent == Ok(None) && refused_exactly && exact
     );
 }
@@ -629,7 +629,7 @@ pub fn check_conversation_authority_row(observed: Option<u16>) {
     let ghost expected = match observed { Some(row) => Ok(row), None => Err(13u8) };
     let retained = conversation_authority_row(Some(17u16), 13u8);
     let missing = conversation_authority_row(None::<u16>, 13u8);
-    assert( // checks conversation_authority_row_rule with binding_fence_cases::check_conversation_authority_row in binding_documents::binding_command_fences_use_exact_authority_and_fresh_input
+    assert( // checks conversation_authority_row_rule with binding_fence_cases::check_conversation_authority_row in binding_documents::conversation_authority_checks_original_records_after_the_parent_fence
         actual == expected && retained == Ok(17u16) && missing == Err(13u8)
     );
 }

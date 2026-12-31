@@ -1155,3 +1155,112 @@ async fn continuation_retry_lookup_keeps_missing_and_corrupt_associations_distin
     peer.abort();
     assert!(peer.await.unwrap_err().is_cancelled());
 }
+
+#[tokio::test]
+async fn conversation_authority_checks_original_records_after_the_parent_fence() {
+    use cma_gateway::binding_store::{
+        read_binding_record, read_conversation_record, BindingFenceStore, FenceError,
+    };
+    use layer2_core::sandbox::binding::{BindingConversationAuthority, BindingConversationState};
+    use mongodb::bson::doc;
+
+    fn decode_record<T: serde::de::DeserializeOwned>(row: &Document) -> Result<T, String> {
+        let record = row.get_document("record").map_err(|error| error.to_string())?;
+        mongodb::bson::deserialize_from_document(record.clone()).map_err(|error| error.to_string())
+    }
+
+    let read_parent = |row| read_binding_record(&row, decode_record);
+    let read_child = |row| read_conversation_record(&row, decode_record);
+    let mut parent = binding();
+    parent.state = BindingState::Ready;
+    parent.work = BindingWork::Idle;
+    let mut child = BindingConversation::new(&parent, "authority-child".into(), NOW.into()).unwrap();
+    child.state = BindingConversationState::Ready;
+    let mut changed_child = child.clone();
+    changed_child.revision += 1;
+    let parent_row = binding_document(&parent, 11).unwrap();
+    let child_row = conversation_document(&child, 11).unwrap();
+    let changed_row = conversation_document(&changed_child, 11).unwrap();
+    let proof = BindingConversationAuthority {
+        binding: parent,
+        conversation: child,
+    };
+
+    let fence_missed = doc! {"ok": 1, "n": 0, "nModified": 0};
+    let fence_matched = doc! {"ok": 1, "n": 1, "nModified": 1};
+    let (client, mut commands, peer) = mongo_peer::start([
+        fence_missed,
+        fence_matched.clone(),
+        mongo_peer::find_reply("bindings", Some(parent_row.clone())),
+        mongo_peer::find_reply("conversations", None),
+        fence_matched.clone(),
+        mongo_peer::find_reply("bindings", Some(parent_row.clone())),
+        mongo_peer::find_reply("conversations", Some(changed_row)),
+        fence_matched,
+        mongo_peer::find_reply("bindings", Some(parent_row)),
+        mongo_peer::find_reply("conversations", Some(child_row)),
+    ])
+    .await;
+    let database = client.database("retry_fixture");
+    let records = database.collection("bindings");
+    let conversations = database.collection("conversations");
+    let unverified = BindingFenceStore::new(&records, &conversations, false, 11);
+    let mut session = client.start_session().await.unwrap();
+
+    assert!(unverified
+        .conversation_authority(None, &mut session, read_parent, read_child)
+        .await
+        .is_ok());
+    assert!(matches!(
+        unverified
+            .conversation_authority(Some(&proof), &mut session, read_parent, read_child)
+            .await,
+        Err(FenceError::Domain(SandboxStoreError::Unavailable(reason)))
+            if reason == "binding uniqueness is unverified; prepare schema and restart"
+    ));
+    assert!(commands.try_recv().is_err());
+
+    let store = BindingFenceStore::new(&records, &conversations, true, 11);
+    let mut observed_session = None;
+    for (reads, accepted) in [(false, false), (true, false), (true, false), (true, true)] {
+        let result = store
+            .conversation_authority(Some(&proof), &mut session, read_parent, read_child)
+            .await;
+        if accepted {
+            assert!(result.is_ok());
+        } else {
+            assert!(matches!(result, Err(FenceError::Domain(SandboxStoreError::Conflict))));
+        }
+
+        let fence = commands.try_recv().expect("parent fence");
+        assert_eq!(fence.get_str("update").unwrap(), "bindings");
+        let [Bson::Document(update)] = fence.get_array("updates").unwrap().as_slice() else {
+            panic!("expected one parent update");
+        };
+        assert_eq!(
+            update.get_document("q").unwrap(),
+            &doc! {"_id": "binding-one", "revision": 1_i64, "document_schema_version": 11_i64}
+        );
+        assert_eq!(
+            update.get_document("u").unwrap(),
+            &doc! {"$inc": {"admission_fence": 1_i64}}
+        );
+        let fence_session = fence.get_document("lsid").unwrap();
+        assert_eq!(observed_session.get_or_insert_with(|| fence_session.clone()), fence_session);
+        if reads {
+            for (collection, filter) in [
+                ("bindings", doc! {"_id": "binding-one"}),
+                ("conversations", doc! {"_id": "binding-one:00000000000000000001:authority-child"}),
+            ] {
+                let read = commands.try_recv().expect("retained record read");
+                assert_eq!(read.get_str("find").unwrap(), collection);
+                assert_eq!(read.get_document("filter").unwrap(), &filter);
+                assert_eq!(read.get_document("lsid").unwrap(), fence_session);
+            }
+        }
+        assert!(commands.try_recv().is_err());
+    }
+
+    peer.abort();
+    assert!(peer.await.unwrap_err().is_cancelled());
+}
