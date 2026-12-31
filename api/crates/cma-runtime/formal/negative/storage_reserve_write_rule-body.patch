@@ -2,6 +2,6 @@
 +++ b/src/ledger_store_paths.rs
 @@ -60,3 +60,3 @@
  pub fn storage_reserve_writes() -> (u8, u64) {
--    (0xa5, RESERVE_BYTES / RESERVE_BLOCK_BYTES as u64)
-+    (0xa6, RESERVE_BYTES / RESERVE_BLOCK_BYTES as u64)
+-    (0xa5, 256)
++    (0xa6, 256)
  }

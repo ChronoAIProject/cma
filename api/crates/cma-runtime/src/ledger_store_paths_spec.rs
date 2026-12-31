@@ -20,7 +20,7 @@ pub open spec fn storage_reserve_full_rule(remaining: u64) -> bool {
 
 pub open spec fn storage_reserve_write_rule(plan: (u8, u64)) -> bool {
     &&& RESERVE_BLOCK_BYTES == 65_536
-    &&& plan.1 as int * RESERVE_BLOCK_BYTES == 16_777_216
+    &&& plan.1 == 256
     &&& plan.0 == 0xa5
 }
 

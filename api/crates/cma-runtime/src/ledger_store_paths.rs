@@ -58,5 +58,5 @@ pub fn storage_reserve_is_full(remaining: u64) -> bool {
     ensures storage_reserve_write_rule(plan),
 ))]
 pub fn storage_reserve_writes() -> (u8, u64) {
-    (0xa5, RESERVE_BYTES / RESERVE_BLOCK_BYTES as u64)
+    (0xa5, 256)
 }
