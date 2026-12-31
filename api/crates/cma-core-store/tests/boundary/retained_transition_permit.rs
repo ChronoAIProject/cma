@@ -1,5 +1,5 @@
 use super::retained_decisions::sandbox;
-use super::retained_revive_readback::{revive, unreachable_store, NoRows};
+use super::retained_revive_readback::{revive, unreachable_session, unreachable_store, NoRows};
 use cma_core_store::retained_provider_readback::rules::PermitAction;
 use cma_core_store::retained_provider_readback::transition_permit_rules::{
     dispatch_open, retained_permit_request, retained_permit_route, stored_permit_use,
@@ -211,4 +211,57 @@ async fn a_refused_permit_request_reads_no_row() {
         store.read_revive_resume_replay(&NoRows, &child).await,
         Ok(None)
     );
+}
+
+#[tokio::test]
+async fn only_an_applied_write_is_committed() {
+    use cma_core_store::retained_provider_readback::settlement::settle_retained_write;
+    use cma_core_store::sandbox_transactions::ApplyError;
+
+    let kept: [(
+        Result<Confirmed<u8>, ApplyError>,
+        Result<Confirmed<u8>, SandboxStoreError>,
+    ); 5] = [
+        (Ok(Confirmed::Applied(1)), Ok(Confirmed::Applied(1))),
+        (Ok(Confirmed::Replayed(2)), Ok(Confirmed::Replayed(2))),
+        (Ok(Confirmed::StaleFence), Ok(Confirmed::StaleFence)),
+        (Ok(Confirmed::Superseded), Ok(Confirmed::Superseded)),
+        (
+            Err(ApplyError::Domain(SandboxStoreError::Conflict)),
+            Err(SandboxStoreError::Conflict),
+        ),
+    ];
+    for (staged, expected) in kept {
+        let (_, _, mut session) = unreachable_session().await;
+        session.start_transaction().await.unwrap();
+        let settled = settle_retained_write(&NoRows, &mut session, staged, |_| {
+            panic!("an answered commit is not read back")
+        })
+        .await;
+        assert_eq!(settled, expected);
+    }
+}
+
+#[test]
+fn only_an_unknown_commit_is_read_back() {
+    use cma_core_store::retained_provider_readback::settlement_rules::{
+        settled_commit, SettledCommit,
+    };
+    use cma_kit_mongo::transactions::CommitResolution;
+
+    assert!(matches!(
+        settled_commit(CommitResolution::<u8>::Committed),
+        SettledCommit::Applied
+    ));
+    assert!(matches!(
+        settled_commit(CommitResolution::Unknown(1)),
+        SettledCommit::ReadBack(1)
+    ));
+    // A retry must not send the same provider request again.
+    for commit in [CommitResolution::Retry(1), CommitResolution::Failed(1)] {
+        assert!(matches!(
+            settled_commit(commit),
+            SettledCommit::Unavailable(1)
+        ));
+    }
 }

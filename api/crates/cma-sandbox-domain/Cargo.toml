@@ -732,7 +732,17 @@ items = [
     "home_recovery::native_claim_source",
     "home_recovery::received_claim_named",
     "home_recovery::resume_notice_valid",
+    "home_recovery::retained_runtime",
+    "home_recovery::revive_holds_home",
     "home_recovery::unpublished_runtime_stopped",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which numbered operation a Sandbox state still holds."
+items = [
+    "sandbox_operation",
+    "sandbox_operation::operation_owns_work",
 ]
 
 [[package.metadata.cma.does]]

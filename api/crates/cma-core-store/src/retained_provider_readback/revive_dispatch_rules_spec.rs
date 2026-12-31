@@ -38,4 +38,13 @@ pub open spec fn stored_dispatch_rule(
     &&& (stored is Recorded) == (existing_is_same == Some(true))
 }
 
+pub open spec fn dispatched_pair_rule<D, P>(
+    dispatch: Option<D>, permit: Option<P>, pair: Option<(D, P)>,
+) -> bool {
+    match pair {
+        Some((sent, permitted)) => dispatch == Some(sent) && permit == Some(permitted),
+        None => dispatch is None || permit is None,
+    }
+}
+
 } // verus!

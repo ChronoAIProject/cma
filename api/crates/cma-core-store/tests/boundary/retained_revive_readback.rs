@@ -253,3 +253,128 @@ fn a_revive_publication_needs_its_own_dispatch() {
         Err(ApplyError::Domain(SandboxStoreError::Corrupt(_)))
     ));
 }
+
+fn runtime_target() -> QuiescenceTarget {
+    QuiescenceTarget::RetainedRuntime {
+        runtime_id: "runtime-a".into(),
+        boot_id: "boot-a".into(),
+        home_identity: "home-a".into(),
+    }
+}
+
+#[tokio::test]
+async fn a_target_of_another_operation_reads_no_row() {
+    use cma_core_store::retained_provider_readback::revive_readback_rules::{
+        retained_target, RetainedTarget,
+    };
+    use cma_operation_runner::fenced_timeout::ProviderObjectVersion;
+
+    let store = unreachable_store().await;
+    let mut pause = revive();
+    pause.lease.op_kind = MajorOpKind::PauseSandbox;
+    let mut misplaced = revive();
+    misplaced.quiescence_target = runtime_target();
+    assert_eq!(
+        store
+            .read_revive_unlaunched_source(&NoRows, &misplaced)
+            .await,
+        Ok(None)
+    );
+    assert_eq!(
+        store.read_pause_suspend_replay(&NoRows, &pause).await,
+        Ok(None)
+    );
+    // The right target of each operation reaches the driver.
+    pause.quiescence_target = runtime_target();
+    assert!(matches!(
+        store.read_pause_suspend_replay(&NoRows, &pause).await,
+        Err(SandboxStoreError::Unavailable(_))
+    ));
+    assert!(matches!(
+        store
+            .read_revive_unlaunched_source(&NoRows, &revive())
+            .await,
+        Err(SandboxStoreError::Unavailable(_))
+    ));
+
+    let version = |uid: &str| ProviderObjectVersion {
+        uid: uid.into(),
+        resource_version: "3".into(),
+    };
+    let target = QuiescenceTarget::Allocation {
+        allocation_id: "allocation-a".into(),
+        claim: Some(version("claim-a")),
+        controller: Some(version("controller-a")),
+    };
+    let Some(RetainedTarget::Revive(allocation)) =
+        retained_target(MajorOpKind::ReviveSandbox, &target, 7)
+    else {
+        panic!("a Revive reads its allocation")
+    };
+    let claim = allocation.claim.unwrap();
+    assert_eq!(
+        (claim.uid, claim.resource_version, allocation.controller_uid),
+        ("claim-a", "3", Some("controller-a"))
+    );
+    assert_eq!(
+        (allocation.allocation_id, allocation.generation),
+        ("allocation-a", 7)
+    );
+    let target = runtime_target();
+    let Some(RetainedTarget::Pause(runtime)) =
+        retained_target(MajorOpKind::PauseSandbox, &target, 7)
+    else {
+        panic!("a Pause reads its retained runtime")
+    };
+    assert_eq!(
+        (runtime.runtime_id, runtime.boot_id, runtime.home_identity),
+        ("runtime-a", "boot-a", "home-a")
+    );
+    assert!(retained_target(MajorOpKind::UpdateSandboxImage, &target, 7).is_none());
+}
+
+#[test]
+fn a_row_needs_its_target_and_a_renewed_lease() {
+    use cma_core_store::retained_provider_readback::revive_readback_rules::{
+        retained_custody, stored_target_matches, RetainedCustody,
+    };
+
+    let requested = runtime_target();
+    let same = |stored: &QuiescenceTarget, requested: &QuiescenceTarget| stored == requested;
+    assert!(stored_target_matches(
+        Some(&runtime_target()),
+        &requested,
+        same
+    ));
+    assert!(!stored_target_matches(None, &requested, same));
+    assert!(!stored_target_matches(
+        Some(&revive().quiescence_target),
+        &requested,
+        same
+    ));
+
+    let admitted = revive_lease();
+    let mut renewed = revive_lease();
+    renewed.lease_until_ms += 1;
+    assert!(matches!(
+        retained_custody(Some(&renewed), &admitted),
+        RetainedCustody::Held(lease) if *lease == renewed
+    ));
+    assert!(matches!(
+        retained_custody(None, &admitted),
+        RetainedCustody::Missing
+    ));
+    for change in [
+        (|lease| lease.owner_member = "member-b".into()) as fn(&mut ActiveOpLease),
+        |lease| lease.op_fence += 1,
+        |lease| lease.phase = OpExecPhase::FencingRollback,
+        |lease| lease.lease_until_ms -= 1,
+    ] {
+        let mut other = revive_lease();
+        change(&mut other);
+        assert!(matches!(
+            retained_custody(Some(&other), &admitted),
+            RetainedCustody::Superseded
+        ));
+    }
+}

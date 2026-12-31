@@ -1,6 +1,6 @@
 use cma_core_store::retained_provider_readback::revive_dispatch_rules::{
-    lower_hex_32, revive_dispatch_authorized, revive_dispatch_request, stored_dispatch,
-    ReviveDispatchFacts,
+    dispatched_pair, lower_hex_32, revive_dispatch_authorized, revive_dispatch_request,
+    stored_dispatch, ReviveDispatchFacts,
 };
 use cma_sandbox_domain::{lease::MajorOpKind, status::SandboxStatus, OpExecPhase};
 use vstd::prelude::*;
@@ -56,5 +56,13 @@ verus! {
         let repeated = stored_dispatch(Some(true));
         let other = stored_dispatch(Some(false));
         assert(first is Record && repeated is Recorded && other is Conflict); // checks stored_dispatch_rule with retained_revive_dispatch_client::one_operation_records_one_dispatch in retained_revive_dispatch::one_operation_records_one_dispatch
+    }
+
+    pub fn a_receiver_needs_a_dispatch_and_a_permit(dispatch: u64, permit: u8) {
+        let both = dispatched_pair(Some(dispatch), Some(permit));
+        let unsent = dispatched_pair(None::<u64>, Some(permit));
+        let unpermitted = dispatched_pair(Some(dispatch), None::<u8>);
+        let ghost exact = both == Some((dispatch, permit)) && unsent is None && unpermitted is None;
+        assert(exact); // checks dispatched_pair_rule with retained_revive_dispatch_client::a_receiver_needs_a_dispatch_and_a_permit in retained_revive_dispatch::a_row_needs_both_its_dispatch_and_its_permit
     }
 }

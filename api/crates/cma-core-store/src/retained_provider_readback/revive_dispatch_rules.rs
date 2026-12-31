@@ -111,3 +111,12 @@ pub fn stored_dispatch(existing_is_same: Option<bool>) -> StoredDispatch {
         Some(false) => StoredDispatch::Conflict,
     }
 }
+
+/// Rule — Only a row that holds both a dispatch and its permit has a receiver.
+#[cfg_attr(verus_keep_ghost, verus_spec(pair => ensures dispatched_pair_rule(dispatch, permit, pair)))]
+pub fn dispatched_pair<D, P>(dispatch: Option<D>, permit: Option<P>) -> Option<(D, P)> {
+    match (dispatch, permit) {
+        (Some(dispatch), Some(permit)) => Some((dispatch, permit)),
+        _ => None,
+    }
+}

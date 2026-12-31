@@ -27,6 +27,7 @@ pub mod placement;
 pub mod profile_roster;
 pub mod readiness;
 mod repository_credential_requirement;
+pub mod sandbox_operation;
 pub mod share_change;
 pub mod status;
 

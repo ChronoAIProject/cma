@@ -1,14 +1,16 @@
 //! Bind one reopened batch to its replacement receiver before it is sent.
 
 use super::revive_dispatch_rules::{
-    lower_hex_32, revive_dispatch_authorized, revive_dispatch_request, stored_dispatch,
-    ReviveDispatchFacts, StoredDispatch,
+    dispatched_pair, lower_hex_32, revive_dispatch_authorized, revive_dispatch_request,
+    stored_dispatch, ReviveDispatchFacts, StoredDispatch,
 };
 use super::revive_readback::{
-    db_unavailable, domain_error, executing_before_deadline, retained_snapshot_matches,
-    RetainedReviveRecords,
+    db_unavailable, executing_before_deadline, retained_snapshot_matches, RetainedReviveRecords,
 };
-use super::revive_readback_rules::{retained_read_guard, RetainedReadGuard};
+use super::revive_readback_rules::{
+    retained_custody, retained_read_guard, RetainedCustody, RetainedReadGuard,
+};
+use super::settlement::settle_retained_write;
 use super::{
     check_provider_permit, decode_revive_dispatch, encode_revive_dispatch, permit_action,
     provider_image_matches, ExpectedProviderPermit, ReviveBatchDispatch,
@@ -16,11 +18,9 @@ use super::{
 use crate::guarded::{check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome};
 use crate::rules::lower_hex_64;
 use crate::sandbox_storage::operation_readback::OperationCommitReadback;
+use crate::sandbox_transactions::operation_phase_rules::confirmed_transition;
 use crate::sandbox_transactions::{conflict, corrupt, ApplyError};
-use crate::transaction_terminal::publication::{
-    commit_transaction, start_transaction, CommitOutcome,
-};
-use crate::transaction_terminal::GuardedTerminal as _;
+use crate::transaction_terminal::publication::start_transaction;
 use crate::work_schema::numbered_phase::operation_phase_filter;
 use crate::CoreStore;
 use cma_kit_mongo::signed;
@@ -72,7 +72,7 @@ impl CoreStore {
 
     /// Confirm the batch binding in Mongo before the worker sends it. A lost
     /// Mongo response yields a retry, which reuses the same durable dispatch.
-    // formal: blocked — Send only a confirmed dispatch of this Sandbox and generation. | MongoDB session and runtime status | Decided by retained_provider_readback::revive_dispatch_rules::revive_dispatch_request. | unanswered_reads::an_unread_sandbox_records_no_dispatch
+    // formal: blocked — Send only a confirmed dispatch of this Sandbox and generation. | MongoDB session and runtime status | Decided by retained_provider_readback::revive_dispatch_rules::revive_dispatch_request, sandbox_transactions::operation_phase_rules::confirmed_transition, retained_provider_readback::settlement_rules::staged_write and retained_provider_readback::settlement_rules::settled_commit. | unanswered_reads::an_unread_sandbox_records_no_dispatch
     pub async fn confirm_revive_batch_dispatch(
         &self,
         records: &(impl RetainedReviveRecords + OperationCommitReadback),
@@ -99,38 +99,21 @@ impl CoreStore {
         start_transaction(&mut session)
             .await
             .map_err(db_unavailable)?;
-        let refused = match self
+        let staged = self
             .stage_revive_batch(records, &mut session, sandbox, ctx, dispatch)
             .await
-        {
-            Ok(TransitionOutcome::Applied) => None,
-            Ok(TransitionOutcome::StaleFence) => Some(Ok(Confirmed::StaleFence)),
-            Ok(TransitionOutcome::Superseded) => Some(Ok(Confirmed::Superseded)),
-            Err(error) => Some(Err(domain_error(error))),
-        };
-        if let Some(refused) = refused {
-            session.abort_guarded().await.map_err(db_unavailable)?;
-            return refused;
-        }
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Ok(Confirmed::Applied(())),
-            CommitOutcome::Unknown(error) => {
-                let mut replay = reviving_filter(ctx)?;
-                replay.insert("$and", [executing_before_deadline()]);
-                replay.insert(
-                    "op_revive_dispatch",
-                    encode_revive_dispatch(dispatch)
-                        .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?,
-                );
-                records
-                    .read_operation_commit(&session, replay, error)
-                    .await?;
-                Ok(Confirmed::Replayed(()))
-            }
-            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-                Err(db_unavailable(error))
-            }
-        }
+            .map(confirmed_transition);
+        settle_retained_write(records, &mut session, staged, |()| {
+            let mut replay = reviving_filter(ctx)?;
+            replay.insert("$and", [executing_before_deadline()]);
+            replay.insert(
+                "op_revive_dispatch",
+                encode_revive_dispatch(dispatch)
+                    .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?,
+            );
+            Ok(replay)
+        })
+        .await
     }
 
     /// Record the exact runtime and batch before network dispatch. A caller may
@@ -202,25 +185,24 @@ impl CoreStore {
 }
 
 /// Return the dispatch of this row only when it still authorizes its receiver.
-// formal: blocked — A row without a dispatch or permit, or under another lease, has no receiver. A dispatch that no longer matches is a conflict. | BSON row and Sandbox aggregate | Decided by cma_sandbox_domain::lease::ActiveOpLease::renews, retained_provider_readback::revive_dispatch_rules::revive_dispatch_authorized and retained_provider_readback::rules::provider_permit_matches. | retained_revive_dispatch::a_row_needs_both_its_dispatch_and_its_permit
+// formal: blocked — A row without a dispatch or permit, or under another lease, has no receiver. A dispatch that no longer matches is a conflict. | BSON row and Sandbox aggregate | Decided by retained_provider_readback::revive_dispatch_rules::dispatched_pair, retained_provider_readback::revive_readback_rules::retained_custody, cma_sandbox_domain::home_recovery::retained_runtime, cma_sandbox_domain::home_recovery::revive_holds_home, cma_sandbox_domain::home_recovery::unpublished_runtime_stopped, cma_sandbox_domain::home_recovery::home_recovery_valid, retained_provider_readback::revive_dispatch_rules::revive_dispatch_authorized and retained_provider_readback::rules::provider_permit_matches. | retained_revive_dispatch::a_row_needs_both_its_dispatch_and_its_permit
 pub fn revive_dispatch_from_row(
     ctx: &OperationContext,
     row: &Document,
     decode: impl Fn(&Document) -> Result<Sandbox, SandboxStoreError>,
 ) -> Result<Option<ReviveBatchDispatch>, SandboxStoreError> {
-    let (Some(dispatch), Some(permit)) = (
+    let Some((dispatch, permit)) = dispatched_pair(
         row.get("op_revive_dispatch"),
         row.get("op_runtime_transition_permit"),
     ) else {
         return Ok(None);
     };
     let sandbox = decode(row)?;
-    let current = sandbox
-        .in_flight_operation()
-        .ok_or(SandboxStoreError::Conflict)?;
-    if !current.renews(&ctx.lease) {
-        return Ok(None);
-    }
+    let current = match retained_custody(sandbox.in_flight_operation(), &ctx.lease) {
+        RetainedCustody::Held(current) => current,
+        RetainedCustody::Missing => return Err(SandboxStoreError::Conflict),
+        RetainedCustody::Superseded => return Ok(None),
+    };
     let decode_error = |error: bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
     let dispatch = decode_revive_dispatch(dispatch).map_err(decode_error)?;
     let permit: RuntimeTransitionPermit =

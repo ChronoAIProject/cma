@@ -1,13 +1,14 @@
 //! Read the current retained operation and the batch that a Revive reopens.
 
 use super::revive_readback_rules::{
-    reopen_deletions, retained_read_guard, revive_generation_pinned, revive_slot_ready,
-    ReopenDeletions, RetainedReadGuard,
+    compared_lease, reopen_deletions, retained_custody, retained_read_guard, retained_target,
+    revive_generation_pinned, revive_slot_ready, stored_target_matches, ReopenDeletions,
+    RetainedCustody, RetainedReadGuard, RetainedTarget,
 };
 use super::{
     check_revive_provider_source, check_revive_publication, decode_revive_dispatch,
-    provider_row_matches, read_provider_row, verified_revive_source, ProviderClaimVersion,
-    ReviveAllocation, ReviveBatchDispatch, ReviveCredentialRenewal,
+    provider_row_matches, read_provider_row, verified_revive_source, ReviveBatchDispatch,
+    ReviveCredentialRenewal,
 };
 use crate::retained_revive_agents::{read_paused_agents, RetainedReviveAgentReadError};
 use crate::sandbox_transactions::ApplyError;
@@ -100,19 +101,18 @@ impl CoreStore {
     }
 
     /// Read the retained source for the exact allocation that a Revive has pinned.
-    // formal: blocked — Read the current Revive row and qualify its source against the pinned allocation. | MongoDB driver, BSON and Sandbox aggregates | Decided by retained_provider_readback::rules::revive_source_authority_matches. | retained_revive_readback::another_operation_is_refused_before_any_read
+    // formal: blocked — Read the current Revive row and qualify its source against the pinned allocation. | MongoDB driver, BSON and Sandbox aggregates | Decided by retained_provider_readback::revive_readback_rules::retained_target and retained_provider_readback::rules::revive_source_authority_matches. | retained_revive_readback::a_target_of_another_operation_reads_no_row
     pub async fn read_revive_provider_source(
         &self,
         records: &impl RetainedReviveRecords,
         ctx: &OperationContext,
         evidence: Document,
     ) -> Result<Option<(Sandbox, Document)>, SandboxStoreError> {
-        let QuiescenceTarget::Allocation {
-            allocation_id,
-            claim,
-            controller,
-        } = &ctx.quiescence_target
-        else {
+        let Some(RetainedTarget::Revive(allocation)) = retained_target(
+            MajorOpKind::ReviveSandbox,
+            &ctx.quiescence_target,
+            ctx.runtime_generation,
+        ) else {
             return Ok(None);
         };
         let Some((sandbox, row)) = self
@@ -127,27 +127,13 @@ impl CoreStore {
         else {
             return Ok(None);
         };
-        check_revive_provider_source(
-            &sandbox,
-            &row,
-            &ReviveAllocation {
-                allocation_id,
-                generation: ctx.runtime_generation,
-                claim: claim.as_ref().map(|claim| ProviderClaimVersion {
-                    uid: &claim.uid,
-                    resource_version: &claim.resource_version,
-                }),
-                controller_uid: controller
-                    .as_ref()
-                    .map(|controller| controller.uid.as_str()),
-            },
-        )?;
+        check_revive_provider_source(&sandbox, &row, &allocation)?;
         Ok(Some((sandbox, row)))
     }
 
     /// Majority read of the exact current retained operation, including scalar
     /// phase guards, the original deadline and any forward-only lease renewal.
-    // formal: blocked — Read one admitted row, then keep it only for the same counters, target and renewed lease. | MongoDB driver, BSON and Sandbox aggregates | Decided by retained_provider_readback::revive_readback_rules::retained_read_guard, retained_provider_readback::rules::retained_provider_counters_match and cma_sandbox_domain::lease::ActiveOpLease::renews. | retained_revive_readback::another_operation_is_refused_before_any_read
+    // formal: blocked — Read one admitted row, then keep it only for the same counters, target and renewed lease. | MongoDB driver, BSON and Sandbox aggregates | Decided by retained_provider_readback::revive_readback_rules::retained_read_guard, retained_provider_readback::rules::retained_provider_counters_match, retained_provider_readback::revive_readback_rules::stored_target_matches, cma_sandbox_domain::sandbox_operation::operation_owns_work and retained_provider_readback::revive_readback_rules::retained_custody. | retained_revive_readback::another_operation_is_refused_before_any_read
     pub async fn read_retained_provider_row(
         &self,
         records: &impl RetainedReviveRecords,
@@ -180,16 +166,19 @@ impl CoreStore {
             .cloned()
             .and_then(|value| bson::deserialize_from_bson::<QuiescenceTarget>(value).ok());
         if !provider_row_matches(&row, ctx.attempt, ctx.runtime_generation)
-            || target.as_ref() != Some(&ctx.quiescence_target)
+            || !stored_target_matches(
+                target.as_ref(),
+                &ctx.quiescence_target,
+                |recorded, requested| recorded == requested,
+            )
         {
             return Ok(None);
         }
         let sandbox = records.decode_sandbox(&row)?;
-        let lease = sandbox
-            .in_flight_operation()
-            .ok_or(SandboxStoreError::Conflict)?;
-        if !lease.renews(&ctx.lease) {
-            return Ok(None);
+        match retained_custody(sandbox.in_flight_operation(), &ctx.lease) {
+            RetainedCustody::Held(_) => {}
+            RetainedCustody::Missing => return Err(SandboxStoreError::Conflict),
+            RetainedCustody::Superseded => return Ok(None),
         }
         Ok(Some((sandbox, row)))
     }
@@ -366,7 +355,7 @@ pub fn read_revive_authority(
 }
 
 /// Whether the row is the expected Sandbox after zero or more lease renewals.
-// formal: blocked — Accept a renewed lease and otherwise require the same Sandbox. | BSON and Sandbox aggregate equality | Decided by cma_sandbox_domain::lease::ActiveOpLease::renews. | retained_revive_readback::a_snapshot_accepts_only_a_renewal_of_its_lease
+// formal: blocked — Accept a renewed lease and otherwise require the same Sandbox. | BSON and Sandbox aggregate equality | Decided by retained_provider_readback::revive_readback_rules::compared_lease. | retained_revive_readback::a_snapshot_accepts_only_a_renewal_of_its_lease
 pub fn retained_snapshot_matches(
     row: &Document,
     expected: &Sandbox,
@@ -374,11 +363,7 @@ pub fn retained_snapshot_matches(
 ) -> Result<bool, ApplyError> {
     let actual = decode(row).map_err(ApplyError::Domain)?;
     let mut expected = expected.clone();
-    if let (Some(previous), Some(current)) = (expected.operation_lease(), actual.operation_lease())
-    {
-        if current.renews(previous) {
-            expected.hydrate_operation_lease(Some(current.clone()));
-        }
-    }
+    let lease = compared_lease(expected.operation_lease(), actual.operation_lease()).cloned();
+    expected.hydrate_operation_lease(lease);
     Ok(actual == expected)
 }

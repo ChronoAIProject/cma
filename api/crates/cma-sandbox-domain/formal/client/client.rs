@@ -6,6 +6,7 @@ mod connection_scope_client;
 mod first_message_shape_client;
 mod home_recovery_client;
 mod profile_roster_client;
+mod sandbox_operation_client;
 
 include!("access_audit_client.rs");
 include!("access_services_client.rs");
