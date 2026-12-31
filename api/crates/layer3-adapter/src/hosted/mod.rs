@@ -7,6 +7,7 @@ mod acp_correlation;
 mod acp_credit_diagnostic;
 mod acp_credit_failure;
 mod acp_handshake;
+mod acp_handshake_rules;
 mod acp_inbound;
 mod acp_loaded_choices;
 mod acp_observations;

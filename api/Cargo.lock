@@ -854,6 +854,7 @@ dependencies = [
  "cma-operation",
  "cma-runtime-wire",
  "cma-sandbox-domain",
+ "tokio",
 ]
 
 [[package]]

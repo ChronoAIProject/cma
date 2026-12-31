@@ -87,8 +87,4 @@ pub(super) open spec fn confirmation_update_rule<T>(confirmed: bool, receipt: Op
     }
 }
 
-pub(super) open spec fn retained_reopen(reopened: bool, applied: bool, active: bool, result: bool) -> bool {
-    result == (reopened && !(applied || active))
-}
-
 }

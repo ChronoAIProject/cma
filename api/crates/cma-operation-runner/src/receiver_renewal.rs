@@ -8,6 +8,25 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("receiver_renewal_spec.rs");
 
+/// Rule — Send a plain challenge for Standard. For Startup, send an opted-in challenge only with eligible grant coverage.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    pinned_renewal_challenge_rule(installed, startup_eligible, remaining_ms, startup_floor_ms, result),
+))]
+pub fn pinned_renewal_challenge(
+    installed: SandboxReceiverLease,
+    startup_eligible: bool,
+    remaining_ms: u64,
+    startup_floor_ms: u64,
+) -> Option<bool> {
+    match installed {
+        SandboxReceiverLease::Standard => Some(false),
+        SandboxReceiverLease::Startup if startup_eligible && remaining_ms >= startup_floor_ms => {
+            Some(true)
+        }
+        SandboxReceiverLease::Startup => None,
+    }
+}
+
 /// Rule — A pinned renewal accepts only its installed receiver lease on a challenge that qualifies for that lease.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
     pinned_receiver_offer_rule(opted_in, advertised_ms, installed, result),

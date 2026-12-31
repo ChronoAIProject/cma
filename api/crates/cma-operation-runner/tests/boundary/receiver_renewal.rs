@@ -1,6 +1,26 @@
 use cma_operation_runner::receiver_renewal::{accepts_pinned_receiver_offer, renewal_deadline};
 
 #[test]
+fn pinned_renewal_challenge_uses_installed_lease_and_actual_coverage() {
+    use cma_operation_runner::receiver_renewal::pinned_renewal_challenge;
+    use cma_runtime_wire::owner_protocol::SandboxReceiverLease::{Standard, Startup};
+
+    for (lease, eligible, remaining, floor, expected) in [
+        (Standard, false, 0, 4_000, Some(false)),
+        (Standard, true, 8_000, 4_000, Some(false)),
+        (Startup, false, 8_000, 4_000, None),
+        (Startup, true, 3_999, 4_000, None),
+        (Startup, true, 4_000, 4_000, Some(true)),
+        (Startup, true, u64::MAX, u64::MAX, Some(true)),
+    ] {
+        assert_eq!(
+            pinned_renewal_challenge(lease, eligible, remaining, floor),
+            expected
+        );
+    }
+}
+
+#[test]
 fn renewal_refuses_expiry_and_inadequate_grant() {
     let receipt = 80_000_000;
     let previous = 667_000_000;

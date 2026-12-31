@@ -1,8 +1,24 @@
-use cma_operation_runner::receiver_renewal::{accepts_pinned_receiver_offer, renewal_deadline};
+use cma_operation_runner::receiver_renewal::{
+    accepts_pinned_receiver_offer, pinned_renewal_challenge, renewal_deadline,
+};
 use cma_runtime_wire::owner_protocol::SandboxReceiverLease;
 use vstd::prelude::*;
 
 verus! {
+    pub fn check_pinned_renewal_challenge(
+        installed: SandboxReceiverLease, eligible: bool, remaining_ms: u64, floor_ms: u64,
+    ) {
+        let short = pinned_renewal_challenge(SandboxReceiverLease::Startup, true, 3_999, 4_000);
+        let exact = pinned_renewal_challenge(SandboxReceiverLease::Startup, true, 4_000, 4_000);
+        let ineligible = pinned_renewal_challenge(SandboxReceiverLease::Startup, false, 5_000, 4_000);
+        let standard = pinned_renewal_challenge(SandboxReceiverLease::Standard, false, 0, 4_000);
+        assert(short == None && exact == Some(true) && ineligible == None && standard == Some(false)); // checks pinned_renewal_challenge_rule with receiver_renewal::check_pinned_renewal_challenge in receiver_renewal::pinned_renewal_challenge_uses_installed_lease_and_actual_coverage
+        let result = pinned_renewal_challenge(installed, eligible, remaining_ms, floor_ms);
+        assert(result == Some(false) <==> installed is Standard);
+        assert(result == Some(true) <==> installed is Startup && eligible && remaining_ms >= floor_ms);
+        assert(result is None <==> installed is Startup && (!eligible || remaining_ms < floor_ms));
+    }
+
     pub fn check_renewal_window() {
         let midpoint = renewal_deadline(0, 80_000_000, 240_000_000, 667_000_000, 1_040_000_000, 1_000);
         assert(midpoint.is_none());

@@ -1,4 +1,17 @@
 verus! {
+    pub open spec fn pinned_renewal_challenge_rule(
+        installed: SandboxReceiverLease,
+        startup_eligible: bool,
+        remaining_ms: u64,
+        startup_floor_ms: u64,
+        result: Option<bool>,
+    ) -> bool {
+        let covered = startup_eligible && remaining_ms >= startup_floor_ms;
+        &&& (result == Some(false) <==> installed is Standard)
+        &&& (result == Some(true) <==> installed is Startup && covered)
+        &&& (result is None <==> installed is Startup && !covered)
+    }
+
     pub open spec fn renewal_window_result(
         start_ns: u64,
         receipt_ns: u64,
