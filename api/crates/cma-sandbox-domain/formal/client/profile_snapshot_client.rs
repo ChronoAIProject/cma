@@ -1,4 +1,4 @@
-use cma_sandbox_domain::profiles::rules::*;
+use cma_sandbox_domain::profiles::{heredoc::*, rules::*};
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
@@ -230,6 +230,30 @@ pub fn check_profile_raw_command() {
     let closed = require_raw_profile_command(newline, found, 7u8);
     assert(!profile_command_kind_rule(newline, None));
     assert(closed is Ok);
+}
+
+pub fn check_heredoc_space_width() {
+    let nbsp: &[u8] = &[0xc2, 0xa0];
+    let width = heredoc_space_width(nbsp);
+    assert(nbsp@ =~= seq![0xc2u8, 0xa0]);
+    assert(width == 2); // checks heredoc_space_width_rule with profile_snapshot_client::check_heredoc_space_width in profile_snapshot_boundary::profile_heredoc_whitespace_matches_unicode
+}
+
+pub fn check_heredoc_space_end() {
+    let command: &[u8] = &[b'\t', 0xc2, 0xa0, b'Q'];
+    let offset = heredoc_space_end(command);
+    assert(command@ =~= seq![b'\t', 0xc2u8, 0xa0, b'Q']);
+    reveal_with_fuel(heredoc_trim_end, 4);
+    assert(command@.skip(1) =~= seq![0xc2u8, 0xa0, b'Q']);
+    assert(command@.skip(3) =~= seq![b'Q']);
+    assert(offset == 3); // checks heredoc_space_end_rule with profile_snapshot_client::check_heredoc_space_end in profile_snapshot_boundary::profile_heredoc_whitespace_matches_unicode
+}
+
+pub fn check_heredoc_declaration() {
+    let no_marker: &[u8] = &[b'Q'];
+    let no_declaration = heredoc_declaration(no_marker);
+    assert(no_marker@ =~= seq![b'Q']);
+    assert(no_declaration is None); // checks heredoc_declaration_rule with profile_snapshot_client::check_heredoc_declaration in profile_snapshot_boundary::profile_commands_preserve_byte_and_heredoc_boundaries
 }
 
 } // verus!

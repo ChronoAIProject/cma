@@ -4,6 +4,7 @@ pub mod agent;
 pub mod common;
 pub mod connection_rules;
 mod connections;
+pub mod heredoc;
 pub mod rules;
 pub mod sandbox;
 pub mod sandbox_admission_checks;

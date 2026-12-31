@@ -1,0 +1,7 @@
+--- a/src/profiles/heredoc.rs
++++ b/src/profiles/heredoc.rs
+@@ -20,3 +20,3 @@
+     if bytes[0] == 0xc2 && matches!(bytes[1], 0x85 | 0xa0) {
+-        return 2;
++        return 1;
+     }
