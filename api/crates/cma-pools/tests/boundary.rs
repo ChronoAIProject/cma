@@ -26,6 +26,49 @@ mod released_runtime;
 mod warm_pool;
 
 #[test]
+fn qualification_target_read_preserves_raw_bytes() {
+    use cma_pools::qualification_read::target_document_bytes;
+    use std::future::{ready, Future};
+    use std::task::{Context, Poll, Waker};
+
+    let reads = std::cell::Cell::new(0);
+    let cx = &mut Context::from_waker(Waker::noop());
+    let present = std::pin::pin!(target_document_bytes(
+        "pool-a",
+        |id| {
+            assert_eq!(id, "pool-a");
+            reads.set(reads.get() + 1);
+            ready(Ok::<_, u8>(Some([9, 0, 7, 255])))
+        },
+        |raw| raw.to_vec(),
+    ));
+    assert_eq!(present.poll(cx), Poll::Ready(Ok(Some(vec![9, 0, 7, 255]))));
+
+    let absent = std::pin::pin!(target_document_bytes(
+        "pool-b",
+        |id| {
+            assert_eq!(id, "pool-b");
+            reads.set(reads.get() + 1);
+            ready(Ok::<Option<()>, u8>(None))
+        },
+        |_| panic!("absence has no document bytes"),
+    ));
+    assert_eq!(absent.poll(cx), Poll::Ready(Ok(None)));
+
+    let failed = std::pin::pin!(target_document_bytes(
+        "pool-c",
+        |id| {
+            assert_eq!(id, "pool-c");
+            reads.set(reads.get() + 1);
+            ready(Err::<Option<()>, _>(17))
+        },
+        |_| panic!("a failed read has no document bytes"),
+    ));
+    assert_eq!(failed.poll(cx), Poll::Ready(Err(17)));
+    assert_eq!(reads.get(), 3);
+}
+
+#[test]
 fn prepared_lane_plans_keep_first_error_and_exact_slice() {
     use cma_pools::prepared_plan_set::build_prepared_plans;
     use cma_pools::warm_pool::WarmPoolLane;

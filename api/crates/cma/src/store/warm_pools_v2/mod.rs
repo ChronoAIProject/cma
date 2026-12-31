@@ -13,8 +13,6 @@ pub(crate) mod mutation_permits;
 pub(crate) mod prepared_buffer;
 mod prepared_predecessor;
 mod prepared_surplus;
-#[cfg(feature = "qualification-hooks")]
-mod qualification;
 mod reconcile_txns;
 mod release_queries;
 mod release_txns;
@@ -497,3 +495,23 @@ mod tests;
 pub(crate) use tests::{
     insert_provisioning_sandbox, migrate_test_db, synthetic_op_ctx, synthetic_pool_target,
 };
+
+
+#[cfg(feature = "qualification-hooks")]
+impl MongoWarmPoolV2Store {
+    /// The original target BSON for the qualification receipt.
+    pub(crate) async fn target_document_bytes(
+        &self,
+        pool_id: &str,
+    ) -> Result<Option<Vec<u8>>, WarmPoolV2StoreError> {
+        use mongodb::bson::RawDocumentBuf;
+
+        let targets = self.targets.clone_with_type::<RawDocumentBuf>();
+        cma_pools::qualification_read::target_document_bytes(
+            pool_id,
+            |id| async move { Ok(targets.find_one(doc! { "_id": id }).await?) },
+            RawDocumentBuf::into_bytes,
+        )
+        .await
+    }
+}

@@ -15,6 +15,7 @@ mod prepared_pass;
 pub mod promotion_writes;
 pub use warm_pool::lease::provider_authority;
 mod proof_annotations;
+pub mod qualification_read;
 pub mod release_step;
 pub mod released_runtime;
 mod runtime_image;
