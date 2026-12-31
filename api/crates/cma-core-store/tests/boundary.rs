@@ -815,3 +815,6 @@ mod recovery_carrier_replace;
 
 #[path = "boundary/recovery_carrier_envelope.rs"]
 mod recovery_carrier_envelope;
+
+#[path = "boundary/recovery_original_open.rs"]
+mod recovery_original_open;
