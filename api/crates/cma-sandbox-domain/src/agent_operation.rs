@@ -302,7 +302,7 @@ impl AgentOperationRecord {
     /// the prompt frame. Never infer non-delivery from silence or other errors.
     /// The operator must still fence the original Agent/turn and preserve its
     /// message, history and runtime; this method does not retry any input.
-    // formal: open — valid_retired_prompt_recovery proves eligibility; prove the exact recovered record and validation order.
+    // formal: core — Validate then require exact retired-link evidence before recording the checked pre-write failure and validating again. | agent_operation::terminal_delivery::record_retired_prompt_failure
     pub fn recover_retired_prompt_before_write(
         &mut self,
         at: String,
@@ -324,13 +324,12 @@ impl AgentOperationRecord {
                 "agent.operation.pre_write_recovery",
             ));
         }
-        self.state = AgentOperationDelivery::PreWriteFailed;
-        self.failed_at = Some(at.clone());
-        self.failure = Some(AgentOperationFailure::new(
-            "input_not_written",
-            "the retired conversation link refused this prompt before writing it",
+        terminal_delivery::record_retired_prompt_failure(
+            &mut self.state,
+            &mut self.failed_at,
+            &mut self.failure,
             at,
-        )?);
+        )?;
         self.validate()
     }
 

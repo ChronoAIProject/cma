@@ -109,7 +109,34 @@ fn retired_prompt_recovery_requires_exact_evidence() {
         .unwrap();
     assert_eq!(record.state, AgentOperationDelivery::PreWriteFailed);
     assert_eq!(record.failed_at.as_deref(), Some(LATER));
-    assert_eq!(record.failure.as_ref().unwrap().code, "input_not_written");
+    let failure = record.failure.as_ref().unwrap();
+    assert_eq!(failure.code, "input_not_written");
+    assert_eq!(
+        failure.detail,
+        "the retired conversation link refused this prompt before writing it"
+    );
+    assert_eq!(failure.occurred_at, LATER);
+
+    let mut invalid = original.clone();
+    invalid.intent = AgentOperationIntent::SendMessage {
+        payload_sha256: "short".into(),
+    };
+    let invalid_before = invalid.clone();
+    assert_eq!(
+        invalid.recover_retired_prompt_before_write(LATER.into()),
+        Err(SandboxModelError::invalid_value("agent.operation.intent"))
+    );
+    assert_eq!(invalid, invalid_before);
+    let mut wrong_intent = original.clone();
+    wrong_intent.intent = AgentOperationIntent::Interrupt;
+    let wrong_before = wrong_intent.clone();
+    assert_eq!(
+        wrong_intent.recover_retired_prompt_before_write(LATER.into()),
+        Err(SandboxModelError::invalid_value(
+            "agent.operation.pre_write_recovery"
+        ))
+    );
+    assert_eq!(wrong_intent, wrong_before);
     assert_eq!(record.intent, original.intent);
     assert_eq!(record.dispatch_fenced_at, original.dispatch_fenced_at);
     assert_eq!(record.sequence, 31);
