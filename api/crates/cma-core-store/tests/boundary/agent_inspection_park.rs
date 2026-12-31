@@ -1,6 +1,10 @@
+use super::{
+    mongo_peer::{found, Peer},
+    retained_decisions,
+};
 use cma_core_store::agent_inspection_park::{
     connection, filter, for_claim, for_recovery, marker_custody, rules, ClaimPark, ClaimStep,
-    NumberedPark, RetainedClaim, RetainedRefusal, FIELD,
+    InspectionConfirmation, NumberedPark, RetainedClaim, RetainedRefusal, CLAIM_PROOF, FIELD,
 };
 use layer2_core::agent_ownership::{OwnershipFailure, OwnershipToken};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
@@ -41,6 +45,35 @@ fn with(mut park: Document, field: &str, value: impl Into<Bson>) -> Document {
 
 fn lease(kind: MajorOpKind) -> ActiveOpLease {
     ActiveOpLease::successor(None, "operation".into(), kind, "worker".into(), 1_000).unwrap()
+}
+
+/// The confirmation of a park that the claim of a Start consumed.
+pub(super) async fn confirmation() -> InspectionConfirmation {
+    let start = lease(MajorOpKind::StartAgent);
+    let marker = doc! {
+        "id": PARK, "retry_claimed": true, "operation": &start.op_id, "binding": binding(),
+        "fence": start.op_fence as i64, "originating_fence": start.originating_fence() as i64,
+    };
+    let proof = doc! {"id": PARK, "binding": binding()};
+    let row = doc! {"_id": AGENT, FIELD: marker, CLAIM_PROOF: proof};
+    let peer = Peer::start(move |command| {
+        command.get_str("find").ok()?;
+        found(command, vec![row.clone()])
+    })
+    .await;
+    let claimed = retained_decisions::agent();
+    let owner = OwnershipToken {
+        agent_id: claimed.id.clone(),
+        instance_id: "worker".into(),
+        epoch: 7,
+        protocol: 1,
+    };
+    let runtime = mongodb::bson::deserialize_from_document(binding()).unwrap();
+    peer.store()
+        .inspection_confirmation(&claimed, Some(&owner), &start, &runtime)
+        .await
+        .unwrap()
+        .unwrap()
 }
 
 #[test]
