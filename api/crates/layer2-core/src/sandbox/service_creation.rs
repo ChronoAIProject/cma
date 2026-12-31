@@ -61,14 +61,8 @@ impl SandboxService {
         caller: &Caller,
         request: CreateSandbox,
     ) -> Result<Sandbox, SandboxServiceError> {
-        self.admit_lifecycle(
-            caller,
-            request,
-            None,
-            None,
-            SandboxCredentialSource::Managed,
-        )
-        .await
+        self.admit_lifecycle(caller, request, None, None, None)
+            .await
     }
 
     /// Trusted admission using the initiating lifecycle worker's claim.
@@ -92,21 +86,17 @@ impl SandboxService {
         creation_fence: Option<CreationFence>,
         connection: Option<InitialServiceConnection>,
     ) -> Result<Sandbox, SandboxServiceError> {
-        let source = connection.map_or(SandboxCredentialSource::Managed, |initial| {
-            SandboxCredentialSource::ManagedConnection { initial }
-        });
-        self.admit_lifecycle(caller, request, Some(lease), creation_fence, source)
+        self.admit_lifecycle(caller, request, Some(lease), creation_fence, connection)
             .await
     }
 
-    async fn admit_lifecycle(
+    /// Check an exact historical request without ever allocating a Sandbox.
+    pub async fn replay_for_lifecycle(
         &self,
         caller: &Caller,
-        request: CreateSandbox,
-        lifecycle_lease: Option<&str>,
-        creation_fence: Option<CreationFence>,
-        credential_source: SandboxCredentialSource,
-    ) -> Result<Sandbox, SandboxServiceError> {
+        request: &CreateSandbox,
+        connection: Option<&InitialServiceConnection>,
+    ) -> Result<Option<Sandbox>, SandboxServiceError> {
         require(caller, Capability::UseOwnSandboxes)?;
         require(caller, Capability::CreateSandbox)?;
         request.origin.validate()?;
@@ -120,12 +110,27 @@ impl SandboxService {
             .await
             .map_err(store_error)?
         {
-            let sandbox = reconcile_launch_replay(caller, &request, exact_name.as_deref(), replay)?;
-            if sandbox.credential.source.initial_connection()
-                != credential_source.initial_connection()
-            {
+            let sandbox = reconcile_launch_replay(caller, request, exact_name.as_deref(), replay)?;
+            if sandbox.credential.source.initial_connection() != connection {
                 return Err(SandboxServiceError::SandboxOriginConflict);
             }
+            return Ok(Some(sandbox));
+        }
+        Ok(None)
+    }
+
+    async fn admit_lifecycle(
+        &self,
+        caller: &Caller,
+        request: CreateSandbox,
+        lifecycle_lease: Option<&str>,
+        creation_fence: Option<CreationFence>,
+        connection: Option<InitialServiceConnection>,
+    ) -> Result<Sandbox, SandboxServiceError> {
+        if let Some(sandbox) = self
+            .replay_for_lifecycle(caller, &request, connection.as_ref())
+            .await?
+        {
             return Ok(sandbox);
         }
         let (policy, profile) = self
@@ -140,7 +145,9 @@ impl SandboxService {
                 class: SandboxLimitClass::Owner,
                 lifecycle_lease,
                 creation_fence,
-                credential_source,
+                credential_source: connection.map_or(SandboxCredentialSource::Managed, |initial| {
+                    SandboxCredentialSource::ManagedConnection { initial }
+                }),
             },
             policy,
         )

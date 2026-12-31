@@ -2950,6 +2950,7 @@ items = [
     "sandbox::SandboxService::pause",
     "sandbox::SandboxService::read",
     "sandbox::SandboxService::repair_service_grant_for_launch",
+    "sandbox::SandboxService::replay_for_lifecycle",
     "sandbox::SandboxService::require_connections",
     "sandbox::SandboxService::revive",
     "sandbox::SandboxService::revive_for_command",
