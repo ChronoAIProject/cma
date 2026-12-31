@@ -112,7 +112,7 @@ impl ResourceCommandExecution {
         inspect_lineage_target(&agent, &lineage.sandbox, command)
     }
 
-    // formal: no decision — A waiting Stop passes on a hint. The durable records decide.
+    // formal: blocked — Only a waiting Stop passes on a hint about the send before it. | Agent operation service | The shared service holds the runtime registry, and its own proved projection decides whether the send is unclear. | execution::session_capacity_tests::hints::only_a_waiting_stop_asks_about_the_send_before_it
     fn ask_for_blocked_stop(&self, agent: &Agent, command: &AdmittedAgentCommand) {
         if command.receipt.envelope.command == AgentCommand::Interrupt {
             self.operations.request_send_proof(agent);
@@ -173,7 +173,7 @@ fn command_entry_for(command: &AdmittedAgentCommand) -> CommandEntry {
 
 #[async_trait::async_trait]
 impl AgentCommandExecution for ResourceCommandExecution {
-    // formal: no decision — Pass on a hint. The durable records decide the check.
+    // formal: blocked — Pass on the copied result as a hint. The durable records decide the check. | Agent operation service | The shared service holds the runtime registry, and its own proved projection decides whether the send is unclear. | execution::session_capacity_tests::hints::a_copied_result_asks_only_when_the_send_is_unclear
     fn result_copied(&self, command: &AdmittedAgentCommand) {
         self.operations.request_command_proof(command);
     }
