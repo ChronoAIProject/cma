@@ -2,6 +2,7 @@
 
 pub mod adoption_witness;
 pub mod contention;
+pub mod pending_adoption;
 pub mod publication_log;
 pub mod retry_audit;
 pub mod sign_in;

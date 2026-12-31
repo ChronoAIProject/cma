@@ -300,7 +300,7 @@ fn lease_facts<'a>(lease: &'a ActiveOpLease, expires_at: Option<&'a str>) -> Lea
 }
 
 // formal: blocked — Name the state that decides whether a step is pending. | Layer 2 Agent | Each stored value is borrowed unchanged. | adoption_witness::only_an_executing_start_or_restart_is_pending
-fn step_facts(agent: &Agent) -> StepFacts<'_> {
+pub(super) fn step_facts(agent: &Agent) -> StepFacts<'_> {
     StepFacts {
         status: agent.status,
         operation: agent

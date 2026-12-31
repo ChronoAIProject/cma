@@ -18,6 +18,7 @@ use layer2_core::sandbox::Agent;
 use mongodb::bson::{doc, Document, Timestamp};
 use mongodb::{options::ReadConcern, ClientSession};
 
+use cma_core_store::agent_worker_transaction::pending_adoption::lineage::fence_replacement;
 use cma_core_store::child_writer_claim_diagnostics as diagnostics;
 
 enum ClaimError {
@@ -264,11 +265,12 @@ async fn apply(
         .map_err(ClaimError::read)?
         .ok_or(ClaimError::domain(SandboxStoreError::NotFound))?;
     let current = read_agent(&current_row).map_err(ClaimError::domain)?;
-    if !super::agent_worker_transaction::pending_adoption::fence_replacement(
-        store,
+    if !fence_replacement(
+        store.core(),
         &current_row,
         &current,
         &parent,
+        store.segment_adoption_enabled,
         session,
     )
     .await

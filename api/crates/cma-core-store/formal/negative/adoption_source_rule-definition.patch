@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/pending_adoption/rules_spec.rs
++++ b/src/agent_worker_transaction/pending_adoption/rules_spec.rs
+@@ -62,3 +62,2 @@
+         &&& change.generation.0 == change.generation.1
+-        &&& change.same_receipts
+         &&& {

@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/pending_adoption/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/rules.rs
+@@ -94,3 +94,2 @@
+         && now_ms < lease.until_ms
+-        && now_ms < lease.deadline_ms
+ }

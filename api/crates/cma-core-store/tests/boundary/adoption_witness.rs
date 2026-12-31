@@ -23,7 +23,7 @@ fn lineage() -> Binary {
     }
 }
 
-fn starting() -> Agent {
+pub(super) fn starting() -> Agent {
     let mut agent = super::retained_decisions::agent();
     agent.status = AgentStatus::Starting;
     agent.ready_at = None;

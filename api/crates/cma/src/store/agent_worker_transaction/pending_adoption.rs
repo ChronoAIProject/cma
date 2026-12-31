@@ -9,19 +9,12 @@ use crate::store::agent_log_segments::{
     writer_bootstrap::BootstrapPlan,
     writer_gate, writer_plan, writer_reconcile,
 };
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::{
-    agent_capacity_recovery::{CapacityRecoveryContext, CapacityRecoveryDisposition},
-    AgentLogKind, Workspace,
-};
-use mongodb::bson::Binary;
+use crate::store::sandboxes::read_sandbox;
 
-mod lineage;
 pub(in crate::store) mod retirement;
 mod staging;
 #[cfg(test)]
 pub(crate) mod test_hooks;
-pub(in crate::store) use lineage::fence_replacement;
 pub(in crate::store) mod witness {
     pub(in crate::store) use cma_core_store::agent_worker_transaction::adoption_witness::*;
 
@@ -30,7 +23,8 @@ pub(in crate::store) mod witness {
         super::ApplyError::Domain(unavailable())
     }
 }
-use witness::{identity, rules::ReplacementFence, State, Witness};
+use cma_core_store::agent_worker_transaction::pending_adoption::{is_publication, lineage};
+use witness::{identity, State, Witness};
 
 pub(super) struct Source {
     current: Agent,
@@ -101,37 +95,6 @@ fn event_agent(kind: &layer2_core::sandbox::SandboxEventKind) -> Result<&str, Ap
         }
         _ => Err(witness::unresolved()),
     }
-}
-
-fn is_publication(current: &Agent, mutation: &AgentWorkMutation) -> bool {
-    matches!(
-        mutation.agent_logs.as_slice(),
-        [
-            AgentLogKind::ConversationOpened { .. },
-            AgentLogKind::StatusChanged {
-                from: AgentStatus::Starting,
-                to: AgentStatus::Ready,
-            }
-        ]
-    ) || is_connection_completion(current, mutation)
-}
-
-fn is_connection_completion(current: &Agent, mutation: &AgentWorkMutation) -> bool {
-    current.status == AgentStatus::Restarting
-        && current.operation_lease().is_some_and(|lease| {
-            lease.op_kind == MajorOpKind::RestartAgent
-                && lease.phase == OpExecPhase::Executing
-                && lease.op_fence == mutation.fence
-                && lease.owner_member == mutation.holder
-        })
-        && mutation.agent.status == AgentStatus::Ready
-        && mutation.agent.operation_lease().is_none()
-        && current.conversation.conversation_id.is_some()
-        && current.conversation.conversation_id == mutation.agent.conversation.conversation_id
-        && mutation.agent_logs.is_empty()
-        && current.conversation.last_seq == mutation.agent.conversation.last_seq
-        && mutation.worktree.is_none()
-        && mutation.sandbox_event.is_none()
 }
 
 pub(super) async fn select(
@@ -304,7 +267,7 @@ async fn select_source(
     {
         return Ok(None);
     }
-    let lineage = lineage::read(store, current, scope).await?;
+    let lineage = lineage::read(store.core(), current, read_sandbox, scope).await?;
     if lineage.revisions() != observed {
         return Err(witness::unresolved());
     }
@@ -328,12 +291,12 @@ pub(super) async fn capture_prepared(
         return Err(witness::unresolved());
     }
     witness.require_source(current, mutation)?;
-    let parents = lineage::read(store, current, scope).await?;
+    let parents = lineage::read(store.core(), current, read_sandbox, scope).await?;
     parents.require(current, mutation, &layer2_core::now_rfc3339())?;
     if parents.proof().map_err(ApplyError::Domain)? != witness.lineage {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    parents.fence(store, current, scope).await?;
+    parents.fence(store.core(), current, scope).await?;
     Ok(capture::capture_transaction(store, current, scope).await?)
 }
 
