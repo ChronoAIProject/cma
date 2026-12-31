@@ -236,6 +236,13 @@ mod timeout_proof_tests {
     impl TimeoutPersistence for ConfirmedRollback {
         type Error = SandboxStoreError;
 
+        async fn refresh_incarnation(
+            &self,
+            context: &OperationContext,
+        ) -> Result<Option<OperationContext>, SandboxStoreError> {
+            Ok(Some(context.clone()))
+        }
+
         async fn mark_fencing_rollback(
             &self,
             _: &OperationContext,
