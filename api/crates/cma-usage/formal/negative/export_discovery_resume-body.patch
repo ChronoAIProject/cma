@@ -1,0 +1,7 @@
+--- a/src/measured_discovery_plan.rs
++++ b/src/measured_discovery_plan.rs
+@@ -77,3 +77,3 @@
+ pub fn discovery_resume(count: usize, previous: Option<String>) -> Option<String> {
+-    if count >= DISCOVERY_PAGE_SIZE {
++    if count >= DISCOVERY_PAGE_SIZE - 1 {
+         previous

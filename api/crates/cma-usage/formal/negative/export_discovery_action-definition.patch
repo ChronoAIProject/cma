@@ -1,0 +1,7 @@
+--- a/src/measured_discovery_plan_spec.rs
++++ b/src/measured_discovery_plan_spec.rs
+@@ -39,3 +39,3 @@
+             &&& writes@[0] is Stream
+-            &&& writes@[1] is DeliveryIndex
++            &&& true
+         },

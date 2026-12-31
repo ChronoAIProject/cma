@@ -3,7 +3,7 @@ mod cli;
 mod completeness;
 mod completeness_rebuild;
 mod delivery_sources;
-mod discovery;
+mod discovery_sources;
 mod freeze;
 mod keys {
     use super::{corrupt, unavailable, Document, SandboxStoreError};

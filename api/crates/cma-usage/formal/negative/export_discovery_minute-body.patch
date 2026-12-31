@@ -1,0 +1,7 @@
+--- a/src/measured_discovery_plan.rs
++++ b/src/measured_discovery_plan.rs
+@@ -13,3 +13,3 @@
+     let upper = timestamp.checked_add(59)?;
+-    Some(upper / 60 * 60)
++    Some(upper / 60)
+ }

@@ -1,0 +1,7 @@
+--- a/src/measured_discovery_plan_spec.rs
++++ b/src/measured_discovery_plan_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn discovery_issuer_rule(expected: &str, retained: &str, matches: bool) -> bool {
+-    matches <==> expected@ == retained@
++    expected@ == retained@ ==> matches
+ }

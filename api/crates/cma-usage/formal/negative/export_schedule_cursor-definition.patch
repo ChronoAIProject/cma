@@ -1,0 +1,7 @@
+--- a/src/measured_discovery_plan_spec.rs
++++ b/src/measured_discovery_plan_spec.rs
+@@ -53,3 +53,3 @@
+         None => keys.len() == 0,
+-        Some(last) => keys.len() > 0 && last@ == keys[keys.len() - 1]@,
++        Some(last) => keys.len() > 0 && (last@ == keys[keys.len() - 1]@ || last@ == keys[0]@),
+     }

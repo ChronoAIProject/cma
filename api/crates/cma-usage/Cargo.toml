@@ -48,6 +48,25 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Discover measured streams and schedule retained keys under the caller transaction."
+items = [
+    "measured_discovery_storage::discover_measured", "measured_discovery_storage::next_measured_page",
+    "measured_discovery_storage::DiscoveryError", "measured_discovery_storage::DiscoveryError::Driver",
+    "measured_discovery_storage::DiscoveryError::Source", "measured_discovery_storage::DiscoveryError::Record",
+    "measured_discovery_storage::DiscoveryError::Key", "measured_discovery_storage::DiscoveryError::Corrupt",
+    "measured_discovery_storage::DiscoverySource", "measured_discovery_storage::DiscoverySource::id",
+    "measured_discovery_storage::DiscoverySource::source_epoch", "measured_discovery_storage::DiscoverySource::namespace",
+    "measured_discovery_storage::DiscoverySource::owner", "measured_discovery_storage::DiscoverySource::owner_issuer",
+    "measured_discovery_storage::DiscoverySource::sandbox_id", "measured_discovery_storage::DiscoverySource::capture_start",
+    "measured_discovery_storage::DiscoverySource::tracking_started_at", "measured_discovery_storage::DiscoveryRequest",
+    "measured_discovery_storage::DiscoveryRequest::namespace", "measured_discovery_storage::DiscoveryRequest::owner_issuer",
+    "measured_discovery_storage::DiscoveryRequest::now", "measured_discovery_storage::DiscoverySources",
+    "measured_discovery_storage::DiscoverySources::Error", "measured_discovery_storage::DiscoverySources::decode_authority",
+    "measured_discovery_storage::DiscoverySources::decode_source", "measured_discovery_storage::DiscoverySources::measured_stream_id",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Read typed measured delivery inventory and preserve exact stream custody."
 items = [
     "measured_delivery_storage::delivery_document", "measured_delivery_storage::measured_delivery_page",

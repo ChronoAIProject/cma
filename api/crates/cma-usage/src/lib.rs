@@ -19,6 +19,7 @@ mod measured_payload_rules;
 #[allow(dead_code, reason = "used by the reporting storage feature")]
 mod measured_record_rules;
 mod measured_delivery_plan;
+mod measured_discovery_plan;
 #[allow(dead_code, reason = "used by the reporting storage feature")]
 mod projection_batch_rules;
 mod range;
@@ -84,6 +85,7 @@ mod store {
     pub mod allocation_buckets;
     pub mod completeness_outcome;
     pub mod measured_delivery;
+    pub mod measured_discovery;
     pub mod measured_export_keys;
     pub mod measured_export_records;
     pub mod mongo;
@@ -166,3 +168,6 @@ pub use store::billing_authority_format;
 
 #[cfg(feature = "reporting")]
 pub use store::measured_delivery as measured_delivery_storage;
+
+#[cfg(feature = "reporting")]
+pub use store::measured_discovery as measured_discovery_storage;

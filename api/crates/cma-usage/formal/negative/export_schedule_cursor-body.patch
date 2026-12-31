@@ -1,0 +1,7 @@
+--- a/src/measured_discovery_plan.rs
++++ b/src/measured_discovery_plan.rs
+@@ -91,3 +91,3 @@
+     } else {
+-        Some(keys[keys.len() - 1].as_str())
++        Some(keys[0].as_str())
+     }

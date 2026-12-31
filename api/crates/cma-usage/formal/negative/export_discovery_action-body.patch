@@ -1,0 +1,7 @@
+--- a/src/measured_discovery_plan.rs
++++ b/src/measured_discovery_plan.rs
+@@ -69,3 +69,3 @@
+         minute: discovery_start(authority_start, rounded),
+-        writes: [DiscoveryWrite::Stream, DiscoveryWrite::DeliveryIndex],
++        writes: [DiscoveryWrite::DeliveryIndex, DiscoveryWrite::Stream],
+     })

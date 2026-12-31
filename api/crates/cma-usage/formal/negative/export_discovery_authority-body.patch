@@ -1,0 +1,7 @@
+--- a/src/measured_discovery_plan.rs
++++ b/src/measured_discovery_plan.rs
+@@ -26,3 +26,3 @@
+ ) -> bool {
+-    namespace == expected_namespace && issuer == expected_issuer && first_minute.is_multiple_of(60)
++    namespace == expected_namespace && issuer == expected_issuer && first_minute.is_multiple_of(61)
+ }

@@ -1,0 +1,7 @@
+--- a/src/measured_discovery_plan_spec.rs
++++ b/src/measured_discovery_plan_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn discovery_start_rule(authority_start: u64, rounded_source_start: u64, start: u64) -> bool {
+-    start >= authority_start && start >= rounded_source_start && (start == authority_start || start == rounded_source_start)
++    start >= authority_start && (start == authority_start || start == rounded_source_start)
+ }

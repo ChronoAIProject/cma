@@ -246,3 +246,10 @@ measured_delivery_plan::delivery_cursor	deciding	measured delivery	Resume at the
 measured_delivery_plan::measured_delivery_fields	deciding	measured delivery	Admit the current schema and both original UUIDs.	Independent client and paired controls.	proof	export_measured_delivery_fields
 measured_delivery_plan::measured_delivery_key	deciding	measured delivery	Match the exact typed delivery key suffix under the namespace prefix.	Independent client and paired controls.	proof	export_measured_delivery_key
 measured_delivery_plan::measured_delivery_stream	deciding	measured delivery	Bind the retained metadata to the same delivery stream.	Independent client and paired controls.	proof	export_measured_delivery_stream
+measured_discovery_plan::discovery_minute	deciding	measured discovery	Round up exactly or refuse overflow.	Independent client and paired controls.	proof	export_discovery_minute
+measured_discovery_plan::discovery_authority_matches	deciding	measured discovery	Match both authority identities and minute alignment.	Independent client and paired controls.	proof	export_discovery_authority
+measured_discovery_plan::discovery_issuer_matches	deciding	measured discovery	Match the exact retained owner issuer.	Independent client and paired controls.	proof	export_discovery_issuer
+measured_discovery_plan::discovery_start	deciding	measured discovery	Use the later accounting start.	Independent client and paired controls.	proof	export_discovery_start
+measured_discovery_plan::discovery_action	deciding	measured discovery	Create a missing stream before its delivery index and refuse an overflowing minute.	Independent client and paired controls.	proof	export_discovery_action
+measured_discovery_plan::discovery_resume	deciding	measured discovery	Retain the final source cursor only on a full discovery page.	Independent client and paired controls.	proof	export_discovery_resume
+measured_discovery_plan::measured_schedule_cursor	deciding	measured discovery	Persist the last actual scheduled key or null for an empty page.	Independent client and paired controls.	proof	export_schedule_cursor
