@@ -1,0 +1,5 @@
+--- a/src/measured_transaction_rules.rs
++++ b/src/measured_transaction_rules.rs
+@@ -16,1 +16,1 @@
+-        None => None,
++        None => Some(Ok(staged)),

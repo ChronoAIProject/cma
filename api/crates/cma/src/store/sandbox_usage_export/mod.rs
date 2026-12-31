@@ -162,12 +162,6 @@ fn corrupt() -> SandboxStoreError {
     SandboxStoreError::Corrupt("allocated usage evidence integrity conflict".into())
 }
 
-async fn retry_delay(attempt: usize) {
-    if attempt > 0 {
-        tokio::time::sleep(std::time::Duration::from_millis(25 << (attempt - 1))).await;
-    }
-}
-
 #[cfg(test)]
 mod fixture_tests;
 #[cfg(test)]

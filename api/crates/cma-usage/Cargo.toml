@@ -3836,3 +3836,23 @@ items = [
     "measured_prepare::MeasuredPrepareError::Corrupt",
     "measured_prepare::MeasuredPrepareError::AllocatedRecord",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Run the measured usage write with bounded retries and return the staged value after the guarded commit."
+items = [
+    "measured_transaction",
+    "measured_transaction::run_measured_transaction",
+    "measured_transaction::MeasuredTransactionBodyError",
+    "measured_transaction::MeasuredTransactionBodyError::Domain",
+    "measured_transaction::MeasuredTransactionBodyError::Domain::0",
+    "measured_transaction::MeasuredTransactionBodyError::Driver",
+    "measured_transaction::MeasuredTransactionBodyError::Driver::0",
+    "measured_transaction::MeasuredTransactionError",
+    "measured_transaction::MeasuredTransactionError::Domain",
+    "measured_transaction::MeasuredTransactionError::Domain::0",
+    "measured_transaction::MeasuredTransactionError::Unavailable",
+    "measured_transaction::MeasuredTransactionError::Conflict",
+    "measured_transaction_rules",
+    "measured_transaction_rules::measured_transaction_finish",
+]

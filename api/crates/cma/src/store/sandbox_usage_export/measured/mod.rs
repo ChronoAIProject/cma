@@ -114,6 +114,7 @@ mod records {
     }
 }
 mod repair;
+#[path = "transaction_ports.rs"]
 mod transaction;
 pub(crate) use bridge::retain_binding_bridge;
 pub(crate) use cli::run_repair_command;
