@@ -1,7 +1,9 @@
 use cma_core_store::agent_log_segments::{
     writer_plan::{
-        batch::stamp, plan, preflight::PublicationBinding, AppendCapacity, EncodedBatch,
-        RolloverPermission, SourceFormat,
+        batch::{append, stamp, Assembly, AssemblyError, SourceRow},
+        plan,
+        preflight::PublicationBinding,
+        AppendCapacity, EncodedBatch, RolloverPermission, SourceFormat,
     },
     Head, MIGRATION, READER,
 };
@@ -10,6 +12,7 @@ use layer2_core::{
     sandbox::{store::SandboxStoreError, AgentLogEntry, AgentLogKind},
 };
 use mongodb::bson::{spec::BinarySubtype, Binary};
+use std::cell::RefCell;
 
 #[test]
 fn batch_stamp_uses_the_observed_rows_bytes_and_head() {
@@ -31,6 +34,114 @@ fn batch_stamp_uses_the_observed_rows_bytes_and_head() {
     let empty = stamp(head, 0, 0).unwrap();
     assert_eq!((empty.row_count, empty.encoded_bytes), (0, 0));
     assert!(stamp(head, 65, 16_385).is_none());
+}
+
+#[test]
+fn assembly_appends_only_the_constructed_row_from_the_measured_bytes() {
+    let head = PublicationBinding {
+        agent: "agt_assembly",
+        incarnation: "retained",
+        last_seq: 5,
+    };
+    let source = SourceRow {
+        agent: head.agent,
+        sequence: 7,
+        created: false,
+    };
+    let mut batch = Assembly {
+        rows: vec![5u8],
+        encoded_bytes: 9,
+    };
+    let calls = RefCell::new(Vec::new());
+
+    let wrong = SourceRow {
+        agent: "agt_other",
+        ..source
+    };
+    assert_eq!(
+        append(
+            &mut batch,
+            head,
+            wrong,
+            || {
+                calls.borrow_mut().push("encode");
+                Err::<Vec<u8>, _>("encoder")
+            },
+            |_| {
+                calls.borrow_mut().push("construct");
+                Ok(77)
+            },
+        ),
+        Err(AssemblyError::RowIdentity)
+    );
+    assert!(calls.borrow().is_empty());
+
+    assert_eq!(
+        append(
+            &mut batch,
+            head,
+            source,
+            || {
+                calls.borrow_mut().push("encode");
+                Ok(vec![9, 1])
+            },
+            |bytes| {
+                calls.borrow_mut().push("construct");
+                assert_eq!(bytes, [9, 1]);
+                Err("raw")
+            },
+        ),
+        Err(AssemblyError::Encode("raw"))
+    );
+    assert_eq!((*calls.borrow()).as_slice(), ["encode", "construct"]);
+    assert_eq!(batch.rows, [5]);
+    assert_eq!(batch.encoded_bytes, 9);
+
+    calls.borrow_mut().clear();
+    assert_eq!(
+        append(
+            &mut batch,
+            head,
+            source,
+            || {
+                calls.borrow_mut().push("encode");
+                Ok(vec![9, 1])
+            },
+            |bytes| {
+                calls.borrow_mut().push("construct");
+                assert_eq!(bytes, [9, 1]);
+                Ok::<_, &str>(77)
+            },
+        ),
+        Ok(())
+    );
+    assert_eq!((*calls.borrow()).as_slice(), ["encode", "construct"]);
+    assert_eq!(batch.rows, [5, 77]);
+    assert_eq!(batch.encoded_bytes, 11);
+
+    calls.borrow_mut().clear();
+    assert_eq!(
+        append(
+            &mut batch,
+            head,
+            SourceRow {
+                sequence: 8,
+                ..source
+            },
+            || {
+                calls.borrow_mut().push("encode");
+                Ok(vec![0; 16_777_217])
+            },
+            |_| {
+                calls.borrow_mut().push("construct");
+                Ok::<_, &str>(91)
+            },
+        ),
+        Err(AssemblyError::Capacity)
+    );
+    assert_eq!((*calls.borrow()).as_slice(), ["encode"]);
+    assert_eq!(batch.rows, [5, 77]);
+    assert_eq!(batch.encoded_bytes, 11);
 }
 
 #[test]

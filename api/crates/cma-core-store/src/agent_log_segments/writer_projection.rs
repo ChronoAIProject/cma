@@ -4,7 +4,6 @@ use layer2_core::sandbox::{
     store::SandboxStoreError, Agent, AgentLogEntry, AgentLogProjectionState,
 };
 use mongodb::bson::{self, Document};
-use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -13,6 +12,7 @@ use super::{corrupt, digest, evidence, Head};
 
 pub mod custody;
 pub mod limits;
+pub mod rows;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -34,7 +34,7 @@ pub struct ProjectionDelta {
     pub evidence: Vec<Document>,
 }
 
-// formal: open — Fold the exact publication projection delta. | Custody, sequence and BSON budgets use verified rules. The evidence map still needs a rule for its selected values and order.
+// formal: core — Fold the publication projection and retain the latest evidence per ID. | Agent log fold and BSON codec | Keep source folding, row serialization and final-row validation in their original order. | writer_projection::rows::writer_evidence_row_update_rule
 pub fn plan(
     current: &Agent,
     next: &Agent,
@@ -81,13 +81,12 @@ pub fn plan(
     let (state, changes) = state
         .plan_publication(current, next, logs)
         .map_err(SandboxStoreError::Corrupt)?;
-    let mut evidence_rows = BTreeMap::new();
-    for change in changes {
-        let row = evidence::plan(after, change)?;
-        let key = row.get_str("_id").map_err(|_| corrupt())?.to_owned();
-        evidence_rows.insert(key, row);
-    }
-    for row in evidence_rows.values() {
+    let evidence_rows = coalesce_evidence_rows(
+        changes
+            .into_iter()
+            .map(|change| evidence::plan(after, change)),
+    )?;
+    for row in &evidence_rows {
         evidence::read_evidence(
             after,
             row.get_str("kind").map_err(|_| corrupt())?,
@@ -110,7 +109,7 @@ pub fn plan(
             .ok()
             .map(|bytes| bytes.len()),
     ) || !limits::evidence_rows_allowed(evidence_rows.len())
-        || evidence_rows.values().any(|row| {
+        || evidence_rows.iter().any(|row| {
             !limits::bytes_allowed(bson::serialize_to_vec(row).ok().map(|bytes| bytes.len()))
         })
     {
@@ -120,6 +119,24 @@ pub fn plan(
         expected_revision: before.revision,
         expected_through: before.last_seq,
         projection,
-        evidence: evidence_rows.into_values().collect(),
+        evidence: evidence_rows,
     })
+}
+
+/// Collect the final BSON row per stored ID, in ascending ID order.
+// formal: core — Select the last encoded evidence row for each stored ID. | BSON ID decoding | Pass the original ID bytes and document to the update rule, then return the selected documents in order. | writer_projection::rows::writer_evidence_row_update_rule
+pub fn coalesce_evidence_rows(
+    encoded: impl IntoIterator<Item = Result<Document, SandboxStoreError>>,
+) -> Result<Vec<Document>, SandboxStoreError> {
+    let mut evidence_rows = Vec::new();
+    for row in encoded {
+        let row = row?;
+        let key = row
+            .get_str("_id")
+            .map_err(|_| corrupt())?
+            .as_bytes()
+            .to_vec();
+        rows::upsert(&mut evidence_rows, rows::KeyedRow { key, row });
+    }
+    Ok(evidence_rows.into_iter().map(|entry| entry.row).collect())
 }

@@ -767,3 +767,6 @@ mod startup_open_rules;
 
 #[path = "boundary/startup_open_codec.rs"]
 mod startup_open_codec;
+
+#[path = "boundary/writer_projection_rows.rs"]
+mod writer_projection_rows;
