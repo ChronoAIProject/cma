@@ -80,3 +80,15 @@ fn pool_recovery_returns_the_exact_guarded_pool() {
     );
     assert_eq!(recover_guarded_pool(false, "pool-original"), None);
 }
+
+#[test]
+fn recovery_admission_requires_the_exact_generation_successor() {
+    use cma_core_store::sandbox_storage::executing_home_recovery::rules::next_recovery_admission_generation;
+
+    assert_eq!(next_recovery_admission_generation(0), Some(1));
+    assert_eq!(
+        next_recovery_admission_generation(u64::MAX - 1),
+        Some(u64::MAX)
+    );
+    assert_eq!(next_recovery_admission_generation(u64::MAX), None);
+}

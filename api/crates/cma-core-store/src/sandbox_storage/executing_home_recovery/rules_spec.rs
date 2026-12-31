@@ -1,4 +1,9 @@
 verus! {
+    pub open spec fn recovery_admission_generation_rule(high_water: u64, next: Option<u64>) -> bool {
+        &&& ((next is None) <==> high_water == u64::MAX)
+        &&& (next matches Some(generation) ==> generation as int == high_water as int + 1)
+    }
+
     pub open spec fn claim_guard_identity_rule(
         guard: ClaimGuardIdentity<'_>, operation: ClaimGuardIdentity<'_>, accepted: bool,
     ) -> bool {

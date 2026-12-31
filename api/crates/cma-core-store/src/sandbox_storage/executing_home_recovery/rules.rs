@@ -72,3 +72,9 @@ pub fn recover_guarded_pool<T>(qualified: bool, pool: T) -> Option<T> {
         None
     }
 }
+
+/// Advance from the retained runtime generation without wrapping.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures recovery_admission_generation_rule(high_water, next)))]
+pub fn next_recovery_admission_generation(high_water: u64) -> Option<u64> {
+    high_water.checked_add(1)
+}

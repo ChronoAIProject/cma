@@ -2,6 +2,8 @@
 use super::*;
 use crate::store::sandbox_transactions::atomic_update::ImageUpdateTarget;
 use crate::store::sandboxes::sandbox_replacement_fields;
+use cma_core_store::agent_access_requests::worker_rules::exactly_one_match;
+use cma_core_store::sandbox_storage::executing_home_recovery::rules::next_recovery_admission_generation;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{
     apply_unpublished_runtime_recovery, SandboxUnpublishedRecoveryMutation,
@@ -63,12 +65,10 @@ pub(super) async fn commit(
         .as_deref()
         .and_then(|home| home.retained_native_claim())
         .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
-    let generation = mutation
-        .sandbox
-        .lifecycle
-        .runtime_generation_high_water
-        .checked_add(1)
-        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
+    let generation = next_recovery_admission_generation(
+        mutation.sandbox.lifecycle.runtime_generation_high_water,
+    )
+    .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?;
     let target = ImageUpdateTarget {
         request_id: lease.op_id.clone(),
         operation_id: lease.op_id.clone(),
@@ -125,7 +125,7 @@ pub(super) async fn commit(
         .session(&mut *session)
         .await
         .map_err(ApplyError::Driver)?;
-    if result.matched_count != 1 {
+    if !exactly_one_match(result.matched_count) {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
     Ok(mutation)

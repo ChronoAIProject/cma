@@ -1,10 +1,22 @@
 use cma_core_store::sandbox_storage::executing_home_recovery::rules::{
-    claim_guard_matches, initial_home_read, recover_guarded_pool, select_home_record,
+    claim_guard_matches, initial_home_read, next_recovery_admission_generation,
+    recover_guarded_pool, select_home_record,
     ClaimGuardIdentity, HomeRecord, RecoveryOperation, RecoveryPhase,
 };
 use vstd::prelude::*;
 
 verus! {
+    pub fn linked_recovery_admission_generation(high_water: u64) {
+        let next = next_recovery_admission_generation(high_water);
+        let first = next_recovery_admission_generation(0);
+        let last = next_recovery_admission_generation(u64::MAX - 1);
+        let overflow = next_recovery_admission_generation(u64::MAX);
+        let ghost exact = (high_water < u64::MAX ==> (next matches Some(generation) && generation as int == high_water as int + 1))
+            && (high_water == u64::MAX ==> next is None)
+            && first == Some(1) && last == Some(u64::MAX) && overflow is None;
+        assert(exact); // checks recovery_admission_generation_rule with executing_home_recovery_client::linked_recovery_admission_generation in executing_home_recovery::recovery_admission_requires_the_exact_generation_successor
+    }
+
     pub fn linked_create_claim_guard(guard: ClaimGuardIdentity<'_>, operation: ClaimGuardIdentity<'_>) {
         let guard_id = guard.operation_id;
         let guard_origin = guard.origin_fence;
