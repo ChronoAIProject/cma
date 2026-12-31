@@ -1,11 +1,9 @@
 use cma_operation_runner::receiver::{
     cached_receiver_has_headroom, cached_receiver_matches, receiver_window_live, CachedReceiver,
-    ReceiverIdentity, ReceiverPlacementRenewal,
+    ReceiverIdentity,
 };
 use cma_sandbox_ops::receiver_incarnation::resolve_receiver_server_clock;
-use cma_sandbox_ops::worker::receiver_placement::{
-    self, renewal_placement, RENEWAL_GRANT_MIN_REMAINING,
-};
+use cma_sandbox_ops::worker::receiver_placement::{self, RENEWAL_GRANT_MIN_REMAINING};
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::RuntimeHandle;
 use tokio::time::Instant;
@@ -43,20 +41,24 @@ impl ReceiverScope {
         .await
     }
 
-    // formal: core — Refresh durable custody and execute any placement refresh it still needs. | receiver::receiver_placement_renewal
+    // formal: blocked — Relay the original Store and placement refresh ports. | MongoSandboxStore and DispatchRouting | receiver_placement::refresh_renewal_grant | sandbox::worker::scheduling::receiver_authority::tests::renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody
     pub(super) async fn refresh_renewal_grant(&self, committed: &OperationContext) {
-        if let Ok(status) = persisted_sandbox_status(committed.lease.op_kind) {
-            let phases = self.store.sandbox_phases(status.as_str());
-            let _ = phases.renew_owned_operation_lease(committed).await;
-        }
-        if matches!(
-            renewal_placement(self.placement_deadline()),
-            ReceiverPlacementRenewal::Refresh
-        ) {
-            self.routing
-                .refresh_placement_view(RENEWAL_GRANT_MIN_REMAINING)
-                .await;
-        }
+        receiver_placement::refresh_renewal_grant(
+            committed.lease.op_kind,
+            |status| async move {
+                self.store
+                    .sandbox_phases(status.as_str())
+                    .renew_owned_operation_lease(committed)
+                    .await
+            },
+            || self.placement_deadline(),
+            async {
+                self.routing
+                    .refresh_placement_view(RENEWAL_GRANT_MIN_REMAINING)
+                    .await
+            },
+        )
+        .await;
     }
 
     // formal: core — Check the cached binding before taking the slot, then confirm the live lease and placement. | receiver::cached_receiver_matches

@@ -2015,6 +2015,7 @@ items = [
     "worker::receiver_placement::RENEWAL_GRANT_MIN_REMAINING",
     "worker::receiver_placement::renewal_placement",
     "worker::receiver_placement::ensure_renewal_placement",
+    "worker::receiver_placement::refresh_renewal_grant",
     "worker::receiver_placement::while_held",
     "worker::receiver_placement::while_placed",
     "worker::receiver_placement_rules",

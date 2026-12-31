@@ -5,10 +5,14 @@ use std::task::Poll;
 use std::time::Duration;
 
 use cma_operation_runner::{
-    receiver::{receiver_placement_renewal, receiver_window_live, ReceiverPlacementRenewal},
+    receiver::{
+        receiver_placement_renewal, receiver_window_live, sandbox_worker_status,
+        ReceiverPlacementRenewal,
+    },
     routing::running_placement_holds,
 };
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
+use layer2_core::sandbox::lifecycle::{MajorOpKind, SandboxStatus};
 use layer2_core::SandboxId;
 use tokio::sync::watch;
 use tokio::time::{sleep_until, Instant};
@@ -18,7 +22,7 @@ use super::receiver_placement_rules::placement_loss_reason;
 pub const RENEWAL_GRANT_MIN_REMAINING: Duration =
     Duration::from_millis(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS + 1_000);
 
-// formal: core — Sample the time after reading a present placement and pass its original expiry into the renewal rule. | receiver_placement_renewal
+// formal: blocked — Sample time for a present placement and preserve its exact expiry. | Tokio Instant | receiver_placement_renewal | receiver_placement::receiver_renewal_checks_both_expiry_edges
 pub fn renewal_placement(placement: Option<Instant>) -> ReceiverPlacementRenewal<Instant> {
     receiver_placement_renewal(
         placement.map(|until| {
@@ -57,6 +61,24 @@ pub async fn ensure_renewal_placement(
                 )
             })
         }
+    }
+}
+
+// formal: blocked — Renew the supported persisted phase before observing and refreshing placement. | Store renewal, Tokio Instant and placement refresh future | sandbox_worker_status, receiver_placement_renewal | receiver_placement::receiver_grant_refresh_keeps_store_and_placement_order
+pub async fn refresh_renewal_grant<Renewal: Future>(
+    kind: MajorOpKind,
+    renew: impl FnOnce(SandboxStatus) -> Renewal,
+    placement: impl FnOnce() -> Option<Instant>,
+    refresh: impl Future<Output = bool>,
+) {
+    if let Some(status) = sandbox_worker_status(kind) {
+        let _ = renew(status).await;
+    }
+    if matches!(
+        renewal_placement(placement()),
+        ReceiverPlacementRenewal::Refresh
+    ) {
+        refresh.await;
     }
 }
 

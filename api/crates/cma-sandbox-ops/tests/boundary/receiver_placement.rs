@@ -74,6 +74,78 @@ async fn receiver_renewal_checks_both_expiry_edges() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn receiver_grant_refresh_keeps_store_and_placement_order() {
+    use cma_sandbox_ops::worker::receiver_placement::{
+        refresh_renewal_grant, RENEWAL_GRANT_MIN_REMAINING,
+    };
+    use layer2_core::sandbox::lifecycle::{MajorOpKind, SandboxStatus};
+    use std::{cell::RefCell, time::Duration};
+    use tokio::time::{advance, Instant};
+
+    let now = Instant::now();
+    let calls = RefCell::new(Vec::new());
+    let live_until = now + RENEWAL_GRANT_MIN_REMAINING;
+
+    refresh_renewal_grant(
+        MajorOpKind::ReviveSandbox,
+        |status| {
+            let calls = &calls;
+            async move {
+                assert_eq!(status, SandboxStatus::Reviving);
+                calls.borrow_mut().push("store");
+                advance(Duration::from_millis(1)).await;
+                Err::<(), _>("unavailable")
+            }
+        },
+        || {
+            assert_eq!(Instant::now(), now + Duration::from_millis(1));
+            calls.borrow_mut().push("placement");
+            Some(live_until)
+        },
+        async {
+            calls.borrow_mut().push("refresh");
+            false
+        },
+    )
+    .await;
+    assert_eq!(*calls.borrow(), ["store", "placement", "refresh"]);
+
+    calls.borrow_mut().clear();
+    refresh_renewal_grant(
+        MajorOpKind::StartAgent,
+        |_| async {
+            panic!("a child operation has no Sandbox phase");
+        },
+        || {
+            calls.borrow_mut().push("placement");
+            Some(Instant::now() + RENEWAL_GRANT_MIN_REMAINING)
+        },
+        async { panic!("placement at the exact margin needs no refresh") },
+    )
+    .await;
+    assert_eq!(*calls.borrow(), ["placement"]);
+
+    calls.borrow_mut().clear();
+    refresh_renewal_grant(
+        MajorOpKind::PauseSandbox,
+        |status| {
+            let calls = &calls;
+            async move {
+                assert_eq!(status, SandboxStatus::Pausing);
+                calls.borrow_mut().push("store");
+            }
+        },
+        || {
+            calls.borrow_mut().push("placement");
+            None
+        },
+        async { panic!("an absent placement needs no refresh") },
+    )
+    .await;
+    assert_eq!(*calls.borrow(), ["store", "placement"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn exact_expiry_refuses_before_the_effect_is_polled() {
     use cma_sandbox_ops::worker::receiver_placement::while_placed;
     use std::cell::Cell;
