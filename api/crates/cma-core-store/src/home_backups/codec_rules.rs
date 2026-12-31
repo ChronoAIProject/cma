@@ -1,5 +1,6 @@
 //! Acceptance rules for the Home Backup BSON envelope.
 
+use cma_kit_mongo::integer::{signed_value, unsigned_value};
 use cma_sandbox_domain::home_backup::HomeBackupError;
 
 #[cfg(verus_keep_ghost)]
@@ -80,5 +81,39 @@ pub fn home_backup_error_message(error: &HomeBackupError) -> String {
         HomeBackupError::Exhausted => "home backup counter exhausted".to_owned(),
         HomeBackupError::Unavailable => "home backup store unavailable".to_owned(),
         HomeBackupError::CommitUnknown => "home backup transaction outcome unknown".to_owned(),
+    }
+}
+
+/// Rule — Store a counter unchanged when it fits a signed BSON integer. Otherwise use the caller's refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(stored =>
+    requires refusal.requires(()),
+    ensures home_backup_signed_counter_rule(value, refusal, stored)
+))]
+pub fn home_backup_signed_counter<E>(value: u64, refusal: impl FnOnce() -> E) -> Result<i64, E> {
+    match signed_value(value) {
+        Some(stored) => Ok(stored),
+        None => Err(refusal()),
+    }
+}
+
+/// Rule — Read a stored counter unchanged unless it is negative. A negative one has only the caller's refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(counter =>
+    requires refusal.requires(()),
+    ensures home_backup_stored_counter_rule(stored, refusal, counter)
+))]
+pub fn home_backup_stored_counter<E>(stored: i64, refusal: impl FnOnce() -> E) -> Result<u64, E> {
+    match unsigned_value(stored) {
+        Some(counter) => Ok(counter),
+        None => Err(refusal()),
+    }
+}
+
+/// Rule — A transient MongoDB reply is a conflict. Every other failure makes the store unavailable.
+#[cfg_attr(verus_keep_ghost, verus_spec(error => ensures home_backup_store_failure_rule(transient, error)))]
+pub fn home_backup_store_failure(transient: bool) -> HomeBackupError {
+    if transient {
+        HomeBackupError::Conflict
+    } else {
+        HomeBackupError::Unavailable
     }
 }

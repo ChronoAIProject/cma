@@ -1,5 +1,4 @@
 //! Strict versioned DTOs preserve the catalog's provider-facing BSON names.
-use cma_kit_mongo::integer::{signed_value, unsigned_value};
 use cma_sandbox_domain::home_backup::*;
 use cma_types::StoreError;
 use mongodb::bson::{deserialize_from_document, serialize_to_document, Document};
@@ -7,7 +6,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::home_backups::codec_rules::{
     home_backup_envelope_matches, home_backup_id_matches, home_backup_restore_pins,
-    home_backup_version_matches, HOME_BACKUP_SCHEMA_VERSION,
+    home_backup_signed_counter, home_backup_stored_counter, home_backup_version_matches,
+    HOME_BACKUP_SCHEMA_VERSION,
 };
 
 // The persisted tags and fields retain their original Serde representation
@@ -84,7 +84,7 @@ struct StoredLease {
     expires_at: String,
 }
 impl StoredLease {
-    // formal: core — Project the lease fields in stored order while checking the signed fence. | home_backups::codec::signed
+    // formal: core — Project the lease fields in stored order while checking the signed fence. | home_backups::codec_rules::home_backup_signed_counter
     fn encode(value: &HomeBackupLease) -> Result<Self, StoreError> {
         Ok(Self {
             holder: value.holder.clone(),
@@ -93,7 +93,7 @@ impl StoredLease {
             expires_at: value.expires_at.clone(),
         })
     }
-    // formal: core — Preserve the lease fields while refusing a negative stored fence. | home_backups::codec::unsigned
+    // formal: core — Preserve the lease fields while refusing a negative stored fence. | home_backups::codec_rules::home_backup_stored_counter
     fn decode(self) -> Result<HomeBackupLease, StoreError> {
         Ok(HomeBackupLease {
             holder: self.holder,
@@ -179,7 +179,7 @@ struct StoredCustody {
     auth_key_ids: Vec<String>,
 }
 
-// formal: core — Validate the schedule and encode its versioned BSON after checked fence conversions. | home_backups::codec::signed
+// formal: core — Validate the schedule and encode its versioned BSON after checked fence conversions. | Domain validation and BSON serialization | The Domain check runs first, then each counter must fit. | home_backups::codec_rules::home_backup_signed_counter
 pub fn schedule_document(value: &HomeBackupSchedule) -> Result<Document, StoreError> {
     value.validate().map_err(corrupt_home_backup)?;
     let stored = StoredSchedule {
@@ -205,7 +205,7 @@ pub fn schedule_document(value: &HomeBackupSchedule) -> Result<Document, StoreEr
     Ok(document)
 }
 
-// formal: core — Validate the backup and encode its versioned BSON after checked counter conversions. | home_backups::codec::signed
+// formal: core — Validate the backup and encode its versioned BSON after checked counter conversions. | Domain validation and BSON serialization | The Domain check runs first, then each counter must fit. | home_backups::codec_rules::home_backup_signed_counter
 pub fn backup_document(value: &HomeBackup) -> Result<Document, StoreError> {
     value.validate().map_err(corrupt_home_backup)?;
     let stored = StoredBackup {
@@ -350,13 +350,13 @@ pub fn read_backup(mut document: Document) -> Result<HomeBackup, StoreError> {
     Ok(value)
 }
 
-// formal: core — Use the Mongo integer width rule and preserve the Home Backup range refusal. | cma_kit_mongo::integer::signed_value
+// formal: core — Use the Mongo integer width rule and preserve the Home Backup range refusal. | home_backups::codec_rules::home_backup_signed_counter
 pub fn signed(value: u64) -> Result<i64, StoreError> {
-    signed_value(value).ok_or_else(|| corrupt("fence exceeds signed storage range"))
+    home_backup_signed_counter(value, || corrupt("fence exceeds signed storage range"))
 }
-// formal: core — Convert the retained signed integer or preserve the standard conversion error. | cma_kit_mongo::integer::unsigned_value
+// formal: core — Convert the retained signed integer or preserve the standard conversion error. | home_backups::codec_rules::home_backup_stored_counter
 fn unsigned(value: i64) -> Result<u64, StoreError> {
-    unsigned_value(value).ok_or_else(stored_counter_out_of_range)
+    home_backup_stored_counter(value, stored_counter_out_of_range)
 }
 
 // formal: no decision — Return the historical TryFromIntError display for a retained counter.

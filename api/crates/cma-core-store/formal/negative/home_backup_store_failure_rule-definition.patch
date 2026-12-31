@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules_spec.rs
++++ b/src/home_backups/codec_rules_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn home_backup_store_failure_rule(transient: bool, error: HomeBackupError) -> bool {
+-    error == if transient { HomeBackupError::Conflict } else { HomeBackupError::Unavailable }
++    transient ==> error == HomeBackupError::Conflict
+ }

@@ -120,3 +120,31 @@ pub fn indexed_turn_read(
         _ => ordinal != 1,
     }
 }
+
+/// The Agent log events that can carry or end a turn.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LogEvent {
+    TurnStarted(u64),
+    TurnCompleted(u64),
+    TurnFailed(u64),
+    TurnInterrupted(u64),
+    Stopped,
+    Deleted,
+    Other,
+}
+
+/// Rule — Completion, failure and interruption finish their own turn. Stop and Delete end any turn.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures turn_event_rule(event, result),
+))]
+pub fn turn_event(event: LogEvent) -> TurnEvent {
+    match event {
+        LogEvent::TurnStarted(turn) => TurnEvent::Started(turn),
+        LogEvent::TurnCompleted(turn) => TurnEvent::Finished(turn),
+        LogEvent::TurnFailed(turn) => TurnEvent::Finished(turn),
+        LogEvent::TurnInterrupted(turn) => TurnEvent::Finished(turn),
+        LogEvent::Stopped => TurnEvent::StoppedOrDeleted,
+        LogEvent::Deleted => TurnEvent::StoppedOrDeleted,
+        LogEvent::Other => TurnEvent::Other,
+    }
+}

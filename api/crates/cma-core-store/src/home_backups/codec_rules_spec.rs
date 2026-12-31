@@ -34,4 +34,28 @@ pub open spec fn home_backup_error_message_rule(error: &HomeBackupError, message
     }
 }
 
+#[verifier::prophetic]
+pub open spec fn home_backup_signed_counter_rule<E, Refusal: FnOnce() -> E>(
+    value: u64, refusal: Refusal, stored: Result<i64, E>,
+) -> bool {
+    match stored {
+        Ok(counter) => counter as int == value as int,
+        Err(error) => value > i64::MAX as u64 && refusal.ensures((), error),
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn home_backup_stored_counter_rule<E, Refusal: FnOnce() -> E>(
+    stored: i64, refusal: Refusal, counter: Result<u64, E>,
+) -> bool {
+    match counter {
+        Ok(value) => value as int == stored as int,
+        Err(error) => stored < 0 && refusal.ensures((), error),
+    }
+}
+
+pub open spec fn home_backup_store_failure_rule(transient: bool, error: HomeBackupError) -> bool {
+    error == if transient { HomeBackupError::Conflict } else { HomeBackupError::Unavailable }
+}
+
 }

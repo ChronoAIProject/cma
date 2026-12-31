@@ -66,4 +66,16 @@ pub open spec fn turn_digits_rule(value: u64, text: Seq<char>) -> bool {
     &&& decimal_value(text) == value as int
 }
 
+pub open spec fn turn_event_rule(event: LogEvent, result: TurnEvent) -> bool {
+    match event {
+        LogEvent::TurnStarted(turn) => result == TurnEvent::Started(turn),
+        LogEvent::TurnCompleted(turn) => result == TurnEvent::Finished(turn),
+        LogEvent::TurnFailed(turn) => result == TurnEvent::Finished(turn),
+        LogEvent::TurnInterrupted(turn) => result == TurnEvent::Finished(turn),
+        LogEvent::Stopped => result == TurnEvent::StoppedOrDeleted,
+        LogEvent::Deleted => result == TurnEvent::StoppedOrDeleted,
+        LogEvent::Other => result == TurnEvent::Other,
+    }
+}
+
 }

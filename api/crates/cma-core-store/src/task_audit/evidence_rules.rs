@@ -1,3 +1,4 @@
+use cma_conversation_types::sandbox::agent_io::AgentResponseStatus;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -67,6 +68,19 @@ pub enum AuditStatus {
     Completed,
     Failed,
     Cancelled,
+}
+
+// Rule — Each stored response status keeps its own audit status.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures audit_response_status_rule(status, result)))]
+pub fn audit_response_status(status: AgentResponseStatus) -> AuditStatus {
+    match status {
+        AgentResponseStatus::Queued => AuditStatus::Queued,
+        AgentResponseStatus::InProgress => AuditStatus::InProgress,
+        AgentResponseStatus::WaitingAction => AuditStatus::WaitingAction,
+        AgentResponseStatus::Completed => AuditStatus::Completed,
+        AgentResponseStatus::Failed => AuditStatus::Failed,
+        AgentResponseStatus::Cancelled => AuditStatus::Cancelled,
+    }
 }
 
 // Rule — Only an explicit predispatch failure receipt or cancellation is terminal.

@@ -27,6 +27,17 @@ verus! {
         }
     }
 
+    pub open spec fn audit_response_status_rule(status: AgentResponseStatus, result: AuditStatus) -> bool {
+        match status {
+            AgentResponseStatus::Queued => result == AuditStatus::Queued,
+            AgentResponseStatus::InProgress => result == AuditStatus::InProgress,
+            AgentResponseStatus::WaitingAction => result == AuditStatus::WaitingAction,
+            AgentResponseStatus::Completed => result == AuditStatus::Completed,
+            AgentResponseStatus::Failed => result == AuditStatus::Failed,
+            AgentResponseStatus::Cancelled => result == AuditStatus::Cancelled,
+        }
+    }
+
     pub open spec fn audit_undispatched_rule(status: AuditStatus, failure: bool, label: &str) -> bool {
         let unfinished = status == AuditStatus::Queued || status == AuditStatus::WaitingAction;
         let receipt = status == AuditStatus::Cancelled || (status == AuditStatus::Failed && failure);

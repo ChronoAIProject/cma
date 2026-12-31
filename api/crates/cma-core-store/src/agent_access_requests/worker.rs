@@ -5,10 +5,7 @@ use mongodb::{bson::doc, bson::Document, ClientSession, Collection};
 
 pub use super::query_rules::ACTIVE;
 use super::worker_rules::exactly_one_match;
-use super::{
-    document, encode_live_lease, lease_filter, query_rules, read, AgentAccessLease,
-    AgentAccessRecord,
-};
+use super::{document, lease_filter, query_rules, read, AgentAccessLease, AgentAccessRecord};
 
 #[derive(Debug)]
 pub enum WorkerStoreError {
@@ -113,10 +110,9 @@ pub fn leased_replacement_filter(
     previous_revision: u64,
     schema_version: i64,
 ) -> Result<Document, AgentAccessError> {
-    let live = query_rules::live_lease(&lease.id, &lease.token, &lease.holder, now, schema_version);
-    let plan = query_rules::replacement(&lease.id, previous_revision, schema_version, live)
+    let plan = query_rules::replacement(&lease.id, previous_revision, schema_version, ())
         .ok_or(AgentAccessError::Unavailable)?;
-    let mut predicate = encode_live_lease(plan.lease);
+    let mut predicate = lease_filter(lease, now, schema_version);
     predicate.insert("record.revision", plan.revision);
     Ok(predicate)
 }

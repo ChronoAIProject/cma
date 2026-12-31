@@ -1,3 +1,4 @@
+use cma_conversation_types::sandbox::agent_io::AgentResponseStatus;
 use cma_core_store::task_audit::{cli_rules::*, cohort_rules::*, evidence_rules::*, rules::*};
 use vstd::prelude::*;
 
@@ -444,5 +445,15 @@ verus! {
         let refused = audit_observed_evidence(evidence, Err::<(), u8>(1));
         let cleared = audit_observed_evidence(None::<u64>, Ok::<(), u8>(()));
         assert(refused.is_none() && cleared.is_none());
+    }
+
+    fn response_status() {
+        let queued = audit_response_status(AgentResponseStatus::Queued);
+        let running = audit_response_status(AgentResponseStatus::InProgress);
+        let waiting = audit_response_status(AgentResponseStatus::WaitingAction);
+        let completed = audit_response_status(AgentResponseStatus::Completed);
+        let failed = audit_response_status(AgentResponseStatus::Failed);
+        let cancelled = audit_response_status(AgentResponseStatus::Cancelled);
+        assert(queued is Queued && running is InProgress && waiting is WaitingAction && completed is Completed && failed is Failed && cancelled is Cancelled); // checks audit_response_status_rule with task_audit_client::response_status in task_audit::each_response_status_keeps_its_audit_status
     }
 }
