@@ -562,3 +562,16 @@ fn authorization_audit_projects_actual_capability_and_identity() {
 
 #[path = "boundary_cases/connection_scope.rs"]
 mod connection_scope_cases;
+
+#[test]
+fn sandbox_credential_prerequisite_codes() {
+    use cma_sandbox_domain::SandboxCredentialPrerequisiteError::*;
+    let services = vec![cma_types::ServiceId::new("api-example")];
+    for (error, expected) in [
+        (SetupRequired, "sandbox_credential_setup_required"),
+        (ConnectionsRequired { services }, "connections_required"),
+        (Unavailable("fixture".into()), "connection_unavailable"),
+    ] {
+        assert_eq!(error.code(), expected);
+    }
+}

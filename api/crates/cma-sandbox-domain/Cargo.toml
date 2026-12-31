@@ -27,6 +27,19 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Preserve the typed Sandbox credential prerequisite refusals and their codes."
+items = [
+    "SandboxCredentialPrerequisiteError",
+    "SandboxCredentialPrerequisiteError::ConnectionsRequired",
+    "SandboxCredentialPrerequisiteError::ConnectionsRequired::services",
+    "SandboxCredentialPrerequisiteError::SetupRequired",
+    "SandboxCredentialPrerequisiteError::Unavailable",
+    "SandboxCredentialPrerequisiteError::Unavailable::0",
+    "SandboxCredentialPrerequisiteError::code",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide when a retained Home Backup is due for expiry and classify validated orphan observations."
 items = [
     "backup_retention",

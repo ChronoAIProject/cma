@@ -15,6 +15,7 @@ pub mod capacity_recovery;
 pub mod command_ledger;
 pub mod command_parent;
 pub mod connection_scope;
+mod credential_prerequisite_error;
 mod error;
 mod execution_phase;
 pub mod first_message_shape;
@@ -26,5 +27,9 @@ pub mod queued_message;
 pub mod readiness;
 pub mod status;
 
+pub use credential_prerequisite_error::SandboxCredentialPrerequisiteError;
 pub use error::SandboxModelError;
 pub use execution_phase::OpExecPhase;
+
+#[cfg(verus_keep_ghost)]
+include!("lib_spec.rs");
