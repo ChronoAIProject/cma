@@ -8,7 +8,10 @@ use layer2_core::sandbox::{Sandbox, SandboxOrigin};
 use mongodb::bson::{doc, Document};
 
 pub mod rules;
-use rules::{origin_query, replay_fingerprint, unique_candidate, AmbiguousOrigin, ReplayOrigin};
+use rules::{
+    decode_unique_replay, origin_query, replay_fingerprint, unique_candidate, ReplayDecodeError,
+    ReplayOrigin,
+};
 
 const REPLAY_CANDIDATE_LIMIT: i64 = 2;
 type WorkQuery = fn(Document) -> Document;
@@ -111,7 +114,7 @@ impl CoreStore {
     }
 }
 
-// formal: blocked — Project the Layer 2 origin tag and render origin_query's two index clauses in MongoDB BSON.
+// formal: core — Project the existing origin and render the checked owner and both origin clauses. | BSON Document | Keep the exact index and embedded-record values. | rules::origin_query
 pub fn origin_filter(owner: &str, origin: &SandboxOrigin) -> Option<Document> {
     let origin = match origin {
         SandboxOrigin::Manual => ReplayOrigin::Manual,
@@ -127,20 +130,20 @@ pub fn origin_filter(owner: &str, origin: &SandboxOrigin) -> Option<Document> {
     })
 }
 
-// formal: blocked — Run the BSON decoder only for the sole document selected by unique_candidate.
+// formal: core — Decode only the checked sole BSON document and retain its result or error. | BSON Document | Map ambiguous origin to the original corruption reason. | rules::unique_candidate, rules::decode_unique_replay
 pub fn unique_origin_replay(
     documents: Vec<Document>,
     decode: Decoder,
 ) -> Result<Option<SandboxAdmissionReplay>, SandboxStoreError> {
-    unique_candidate(&documents)
-        .map_err(|AmbiguousOrigin| {
+    decode_unique_replay(unique_candidate(&documents), decode).map_err(|error| match error {
+        ReplayDecodeError::Ambiguous => {
             SandboxStoreError::Corrupt("multiple sandboxes claim one admission origin".into())
-        })?
-        .map(decode)
-        .transpose()
+        }
+        ReplayDecodeError::Decode(original) => original,
+    })
 }
 
-// formal: blocked — The Layer 2 aggregate crosses replay_fingerprint unchanged and its refusal maps to the original error.
+// formal: core — Return the original retained aggregate when the supplied replay fingerprints agree. | Layer 2 Sandbox | Map disagreement to the existing origin conflict. | rules::replay_fingerprint
 fn classify_replay_record(
     admission: &SandboxAdmission,
     replay: SandboxAdmissionReplay,

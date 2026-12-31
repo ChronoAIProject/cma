@@ -38,4 +38,20 @@ verus! {
         &&& ((result is None) <==> stored@ != requested@)
         &&& match result { Some(retained) => retained == sandbox, None => true }
     }
+
+    #[verifier::prophetic]
+    pub open spec fn decode_unique_replay_rule<T, R, E, F: FnOnce(T) -> Result<R, E>>(
+        candidate: Result<Option<T>, AmbiguousOrigin>, decode: F,
+        result: Result<Option<R>, ReplayDecodeError<E>>,
+    ) -> bool {
+        match candidate {
+            Err(_) => result == Err(ReplayDecodeError::Ambiguous),
+            Ok(None) => result == Ok(None),
+            Ok(Some(row)) => exists |decoded: Result<R, E>| #[trigger] decode.ensures((row,), decoded)
+                && match decoded {
+                    Ok(value) => result == Ok(Some(value)),
+                    Err(error) => result == Err(ReplayDecodeError::Decode(error)),
+                },
+        }
+    }
 }

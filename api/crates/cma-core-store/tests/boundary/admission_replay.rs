@@ -1,5 +1,7 @@
 use cma_core_store::sandbox_storage::admission_replay::{
-    origin_filter, rules::replay_fingerprint, unique_origin_replay,
+    origin_filter,
+    rules::{decode_unique_replay, replay_fingerprint, AmbiguousOrigin, ReplayDecodeError},
+    unique_origin_replay,
 };
 use layer2_core::sandbox::{store::SandboxStoreError, SandboxOrigin};
 use mongodb::bson::doc;
@@ -66,4 +68,24 @@ fn replay_accepts_only_the_exact_fingerprint_and_keeps_the_original_row() {
     );
     assert_eq!(replay_fingerprint("same", "Same", "retained"), None);
     assert_eq!(replay_fingerprint("same", "same ", "retained"), None);
+}
+
+#[test]
+fn replay_decoder_preserves_selected_success_and_error() {
+    assert_eq!(
+        decode_unique_replay(Ok(Some(37)), Ok::<u32, u32>),
+        Ok(Some(37))
+    );
+    assert_eq!(
+        decode_unique_replay(Ok(Some(37)), Err::<u32, u32>),
+        Err(ReplayDecodeError::Decode(37)),
+    );
+    assert_eq!(
+        decode_unique_replay::<u32, u32, u32>(Ok(None), |_| panic!("missing candidate")),
+        Ok(None),
+    );
+    assert_eq!(
+        decode_unique_replay::<u32, u32, u32>(Err(AmbiguousOrigin), |_| panic!("ambiguous origin")),
+        Err(ReplayDecodeError::Ambiguous),
+    );
 }

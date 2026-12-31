@@ -1,5 +1,6 @@
 use cma_core_store::sandbox_storage::admission_replay::rules::{
-    origin_query, replay_fingerprint, unique_candidate, ReplayOrigin,
+    decode_unique_replay, origin_query, replay_fingerprint, unique_candidate, AmbiguousOrigin,
+    ReplayDecodeError, ReplayOrigin,
 };
 use vstd::prelude::*;
 
@@ -44,5 +45,17 @@ verus! {
             && (result matches Some(value) ==> value == sandbox)
             && exact == Some(27) && (changed is None);
         assert(exact_result); // checks replay_fingerprint_rule with admission_replay_client::linked_replay_fingerprint in admission_replay::replay_accepts_only_the_exact_fingerprint_and_keeps_the_original_row
+    }
+
+    pub fn linked_decode_unique_replay(value: u32) {
+        let none = decode_unique_replay(Ok(None),
+            |row: u32| -> (output: Result<u32, u32>) requires false, ensures output == Ok(row), { Ok(row) });
+        let many = decode_unique_replay(Err(AmbiguousOrigin),
+            |row: u32| -> (output: Result<u32, u32>) requires false, ensures output == Ok(row), { Ok(row) });
+        let retained = decode_unique_replay(Ok(Some(value)),
+            |row: u32| -> (output: Result<u32, u32>) ensures output == Ok(row), { Ok(row) });
+        let rejected = decode_unique_replay(Ok(Some(37u32)),
+            |row: u32| -> (output: Result<u32, u32>) ensures output == Err(row), { Err(row) });
+        assert(none == Ok(None) && many == Err(ReplayDecodeError::Ambiguous) && retained == Ok(Some(value)) && rejected == Err(ReplayDecodeError::Decode(37))); // checks decode_unique_replay_rule with admission_replay_client::linked_decode_unique_replay in admission_replay::replay_decoder_preserves_selected_success_and_error
     }
 }

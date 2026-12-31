@@ -65,3 +65,32 @@ pub fn replay_fingerprint<T>(stored: &str, requested: &str, sandbox: T) -> Optio
         None
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReplayDecodeError<E> {
+    Ambiguous,
+    Decode(E),
+}
+
+/// Decode only the selected row, preserving the decoder result verbatim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires match candidate {
+        Ok(Some(row)) => decode.requires((row,)),
+        _ => true,
+    },
+    ensures decode_unique_replay_rule(candidate, decode, result)
+))]
+pub fn decode_unique_replay<T, R, E>(
+    candidate: Result<Option<T>, AmbiguousOrigin>,
+    decode: impl FnOnce(T) -> Result<R, E>,
+) -> Result<Option<R>, ReplayDecodeError<E>> {
+    match candidate {
+        Err(AmbiguousOrigin) => Err(ReplayDecodeError::Ambiguous),
+        Ok(None) => Ok(None),
+        Ok(Some(row)) => match decode(row) {
+            Ok(replay) => Ok(Some(replay)),
+            Err(error) => Err(ReplayDecodeError::Decode(error)),
+        },
+    }
+}
