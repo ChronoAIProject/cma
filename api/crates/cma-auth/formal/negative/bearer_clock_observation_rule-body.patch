@@ -1,0 +1,7 @@
+--- a/src/custody_rules.rs
++++ b/src/custody_rules.rs
+@@ -52,3 +52,3 @@
+         Some(Ok(expiry)) => Ok(Some(expiry)),
+-        Some(Err(_)) => Err(invalid_bearer()),
++        Some(Err(_)) => Ok(None),
+     }

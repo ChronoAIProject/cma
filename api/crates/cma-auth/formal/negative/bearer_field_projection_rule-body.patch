@@ -1,0 +1,7 @@
+--- a/src/custody_rules.rs
++++ b/src/custody_rules.rs
+@@ -37,3 +37,3 @@
+         subject_has_text: cma_types::nonblank(subject),
+-        subject_len: subject.as_bytes().len(),
++        subject_len: issuer.as_bytes().len(),
+         credential,

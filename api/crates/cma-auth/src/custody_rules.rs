@@ -18,6 +18,44 @@ pub struct BearerCustodyFields<'a> {
     pub expiry: Option<(u64, u32)>,
 }
 
+// Rule — Carry the exact text bounds and credential bytes from the same bearer record.
+// The byte slices link the observed lengths to their Verus views.
+#[allow(clippy::needless_as_bytes)]
+#[cfg_attr(verus_keep_ghost, verus_spec(fields =>
+    ensures bearer_field_projection_rule(issuer, subject, credential, token, expiry, fields),
+))]
+pub fn observe_bearer_fields<'a>(
+    issuer: &str,
+    subject: &str,
+    credential: &'a [u8],
+    token: &'a [u8],
+    expiry: Option<(u64, u32)>,
+) -> BearerCustodyFields<'a> {
+    BearerCustodyFields {
+        issuer_has_text: cma_types::nonblank(issuer),
+        issuer_len: issuer.as_bytes().len(),
+        subject_has_text: cma_types::nonblank(subject),
+        subject_len: subject.as_bytes().len(),
+        credential,
+        token,
+        expiry,
+    }
+}
+
+// Rule — Preserve absence or the exact clock observation and refuse an expiry that predates the epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures bearer_clock_observation_rule(observed, result),
+))]
+pub fn observe_bearer_clock<E>(
+    observed: Option<Result<(u64, u32), E>>,
+) -> Result<Option<(u64, u32)>, StoreError> {
+    match observed {
+        None => Ok(None),
+        Some(Ok(expiry)) => Ok(Some(expiry)),
+        Some(Err(_)) => Err(invalid_bearer()),
+    }
+}
+
 impl BearerCustodyFields<'_> {
     // Rule — Accept only bounded nonblank identity fields, lowercase hexadecimal credential
     // IDs, header-safe tokens, and an absent or positive whole-second stored expiry.

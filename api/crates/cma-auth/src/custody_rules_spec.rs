@@ -1,5 +1,7 @@
 verus! {
 
+use vstd::string::StringSliceAdditionalSpecFns;
+
 pub open spec fn lowercase_hex(byte: u8) -> bool {
     48 <= byte <= 57 || 97 <= byte <= 102
 }
@@ -10,6 +12,30 @@ pub open spec fn bearer_token_byte(byte: u8) -> bool {
 
 pub open spec fn malformed_bearer(error: StoreError) -> bool {
     crate::fencing::malformed_record_error(error, "API bearer custody identity is invalid")
+}
+
+pub open spec fn bearer_field_projection_rule(
+    issuer: &str, subject: &str, credential: &[u8], token: &[u8],
+    expiry: Option<(u64, u32)>, fields: BearerCustodyFields,
+) -> bool {
+    &&& fields.issuer_has_text == cma_types::resource_access::has_non_whitespace(issuer@)
+    &&& fields.issuer_len == issuer.spec_bytes().len()
+    &&& fields.subject_has_text == cma_types::resource_access::has_non_whitespace(subject@)
+    &&& fields.subject_len == subject.spec_bytes().len()
+    &&& fields.credential@ == credential@
+    &&& fields.token@ == token@
+    &&& fields.expiry == expiry
+}
+
+pub open spec fn bearer_clock_observation_rule<E>(
+    observed: Option<Result<(u64, u32), E>>,
+    result: Result<Option<(u64, u32)>, StoreError>,
+) -> bool {
+    match result {
+        Ok(None) => observed is None,
+        Ok(Some(expiry)) => observed == Some(Ok(expiry)),
+        Err(error) => (observed matches Some(value) && value is Err) && malformed_bearer(error),
+    }
 }
 
 pub open spec fn bearer_fields_valid(fields: &BearerCustodyFields) -> bool {

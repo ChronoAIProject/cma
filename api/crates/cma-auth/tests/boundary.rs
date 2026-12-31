@@ -727,3 +727,6 @@ mod retained_identity;
 
 #[path = "boundary/creation_refusal.rs"]
 mod creation_refusal;
+
+#[path = "boundary/bearer_projection.rs"]
+mod bearer_projection;
