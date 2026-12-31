@@ -16,7 +16,7 @@ use mongodb::{
     bson::{doc, Binary, Document},
     ClientSession, Collection, Database,
 };
-use std::sync::atomic::AtomicBool;
+use std::{future::Future, sync::atomic::AtomicBool};
 
 use super::preview_budget::PreviewBudget;
 

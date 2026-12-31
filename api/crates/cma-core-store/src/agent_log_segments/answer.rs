@@ -10,6 +10,7 @@ use layer2_core::sandbox::{
     Agent, AgentLogEntry, AgentTranscriptMessage, AgentTranscriptRole,
 };
 use mongodb::ClientSession;
+use std::future::Future;
 
 #[doc(hidden)]
 #[path = "answer_rules.rs"]
