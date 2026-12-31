@@ -5,6 +5,7 @@ use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::read_sandbox;
 use cma_core_store::guarded::GuardedWriteError;
+use cma_core_store::retained_provider_readback::revive_dispatch::revive_dispatch_from_row;
 use cma_core_store::retained_provider_readback::revive_readback::{
     executing_before_deadline, RetainedReviveInputs, RetainedReviveRecords,
 };
@@ -20,7 +21,7 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, Sandbox, SandboxReviveCause};
 use layer2_core::AgentId;
 use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
-use layer3_adapter::RuntimeTransitionPermit;
+use layer3_adapter::{RuntimeHandle, RuntimeStatus, RuntimeTransitionPermit};
 use mongodb::bson::{self, Bson, Document};
 use mongodb::ClientSession;
 
@@ -30,7 +31,8 @@ mod admission;
 mod agents;
 #[path = "atomic_pause_revive/command.rs"]
 mod command;
-#[path = "atomic_pause_revive/dispatch.rs"]
+#[cfg(test)]
+#[path = "atomic_pause_revive/dispatch_tests.rs"]
 mod dispatch;
 #[path = "atomic_pause_revive/pause.rs"]
 mod pause;
@@ -138,6 +140,43 @@ impl MongoSandboxStore {
         ctx: &OperationContext,
     ) -> Result<Option<RetainedReviveInputs>, SandboxStoreError> {
         self.core().read_retained_revive_inputs(self, ctx).await
+    }
+
+    pub(crate) async fn read_revive_receiver_dispatch(
+        &self,
+        ctx: &OperationContext,
+    ) -> Result<Option<ReviveBatchDispatch>, SandboxStoreError> {
+        self.core().read_revive_receiver_dispatch(self, ctx).await
+    }
+
+    pub(crate) fn revive_dispatch_from_row(
+        ctx: &OperationContext,
+        row: &Document,
+    ) -> Result<Option<ReviveBatchDispatch>, SandboxStoreError> {
+        revive_dispatch_from_row(ctx, row, read_sandbox)
+    }
+
+    /// Bind the batch before the worker sends it. A lost response repeats the
+    /// same durable dispatch.
+    pub(crate) async fn confirm_revive_batch_dispatch(
+        &self,
+        ctx: &OperationContext,
+        sandbox: &Sandbox,
+        runtime: &RuntimeHandle,
+        observed: &RuntimeStatus,
+        payload_sha256: &str,
+        tombstones: &[RetainedDirectoryTombstone],
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        let dispatch = ReviveBatchDispatch {
+            runtime_id: runtime.0.clone(),
+            boot_id: observed.boot_id.clone(),
+            home_identity: observed.home_identity.clone(),
+            payload_sha256: payload_sha256.to_owned(),
+            tombstones: tombstones.to_vec(),
+        };
+        self.core()
+            .confirm_revive_batch_dispatch(self, ctx, sandbox, observed, &dispatch)
+            .await
     }
 
     pub(crate) async fn read_revive_resume_replay(

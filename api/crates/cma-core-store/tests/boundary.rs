@@ -1243,6 +1243,9 @@ mod pause_publication;
 #[path = "boundary/pause_suspend_source.rs"]
 mod pause_suspend_source;
 
+#[path = "boundary/retained_revive_dispatch.rs"]
+mod retained_revive_dispatch;
+
 #[path = "boundary/retained_revive_readback.rs"]
 mod retained_revive_readback;
 

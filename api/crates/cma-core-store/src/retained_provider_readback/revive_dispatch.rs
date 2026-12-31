@@ -1,51 +1,58 @@
-use crate::sandbox::worker::fenced_timeout::OperationContext;
-use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
-use crate::store::sandbox_transactions::ApplyError;
-use crate::store::sandboxes::read_sandbox;
-use cma_core_store::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
+//! Bind one reopened batch to its replacement receiver before it is sent.
+
+use super::revive_dispatch_rules::{
+    lower_hex_32, revive_dispatch_authorized, revive_dispatch_request, stored_dispatch,
+    ReviveDispatchFacts, StoredDispatch,
 };
-use cma_core_store::retained_provider_readback::{
+use super::revive_readback::{
+    db_unavailable, domain_error, executing_before_deadline, retained_snapshot_matches,
+    RetainedReviveRecords,
+};
+use super::revive_readback_rules::{retained_read_guard, RetainedReadGuard};
+use super::{
     check_provider_permit, decode_revive_dispatch, encode_revive_dispatch, permit_action,
-    provider_image_matches, ExpectedProviderPermit,
+    provider_image_matches, ExpectedProviderPermit, ReviveBatchDispatch,
 };
+use crate::guarded::{check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome};
+use crate::rules::lower_hex_64;
+use crate::sandbox_storage::operation_readback::OperationCommitReadback;
+use crate::sandbox_transactions::{conflict, corrupt, ApplyError};
+use crate::transaction_terminal::publication::{
+    commit_transaction, start_transaction, CommitOutcome,
+};
+use crate::transaction_terminal::GuardedTerminal as _;
+use crate::work_schema::numbered_phase::operation_phase_filter;
+use crate::CoreStore;
+use cma_kit_mongo::signed;
+use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext, OperationResource};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
-use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
-use mongodb::bson::{self, doc};
+use layer3_adapter::{RuntimeStatus, RuntimeTransitionAction, RuntimeTransitionPermit};
+use mongodb::bson::{self, doc, Document};
 use mongodb::options::ReadConcern;
 use mongodb::ClientSession;
 
-use super::{
-    conflict, corrupt, db_unavailable, executing_before_deadline, guarded_error,
-    ReviveBatchDispatch,
-};
-use cma_core_store::retained_provider_readback::revive_readback::retained_snapshot_matches;
-
-impl MongoSandboxStore {
+impl CoreStore {
     /// Read a persisted replacement receiver only under the live Op 7 attempt.
     /// The caller must still challenge the observed boot and recheck custody.
-    pub(crate) async fn read_revive_receiver_dispatch(
+    // formal: blocked — Read the dispatched row only for an executing Revive before its deadline. | MongoDB driver and BSON | retained_provider_readback::revive_readback_rules::retained_read_guard, retained_provider_readback::revive_dispatch_rules::revive_dispatch_authorized
+    pub async fn read_revive_receiver_dispatch(
         &self,
+        records: &impl RetainedReviveRecords,
         ctx: &OperationContext,
     ) -> Result<Option<ReviveBatchDispatch>, SandboxStoreError> {
-        use crate::sandbox::worker::fenced_timeout::OperationResource;
-
-        if ctx.resource != OperationResource::Sandbox
-            || ctx.lease.op_kind != MajorOpKind::ReviveSandbox
-            || ctx.lease.phase != OpExecPhase::Executing
-        {
+        let guard = retained_read_guard(
+            ctx.resource == OperationResource::Sandbox,
+            ctx.lease.op_kind == MajorOpKind::ReviveSandbox,
+            ctx.lease.phase,
+        );
+        if !matches!(guard, RetainedReadGuard::BeforeDeadline) {
             return Ok(None);
         }
-        let phase = crate::store::work_schema::sandbox_phase_filter(
-            SandboxStatus::Reviving.as_str(),
-            ctx,
-            OpExecPhase::Executing,
-            true,
-        )?;
+        let phase = reviving_filter(ctx)?;
         let Some(row) = self
-            .sandboxes
+            .sandboxes()
             .find_one(doc! {
                 "$and": [
                     phase,
@@ -60,145 +67,68 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
-        Self::revive_dispatch_from_row(ctx, &row)
-    }
-
-    pub(crate) fn revive_dispatch_from_row(
-        ctx: &OperationContext,
-        row: &mongodb::bson::Document,
-    ) -> Result<Option<ReviveBatchDispatch>, SandboxStoreError> {
-        use crate::store::sandboxes::read_sandbox;
-        use layer3_adapter::{RuntimeTransitionAction, RuntimeTransitionPermit};
-        if !row.contains_key("op_revive_dispatch")
-            || !row.contains_key("op_runtime_transition_permit")
-        {
-            return Ok(None);
-        }
-        let sandbox = read_sandbox(row)?;
-        let current = sandbox
-            .in_flight_operation()
-            .ok_or(SandboxStoreError::Conflict)?;
-        if !current.renews(&ctx.lease) {
-            return Ok(None);
-        }
-        let decode_error =
-            |error: mongodb::bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
-        let dispatch = decode_revive_dispatch(
-            row.get("op_revive_dispatch")
-                .ok_or(SandboxStoreError::Conflict)?,
-        )
-        .map_err(decode_error)?;
-        let permit: RuntimeTransitionPermit = bson::deserialize_from_bson(
-            row.get("op_runtime_transition_permit")
-                .cloned()
-                .ok_or(SandboxStoreError::Conflict)?,
-        )
-        .map_err(decode_error)?;
-        let source = sandbox
-            .retained_runtime_binding()
-            .ok_or(SandboxStoreError::Conflict)?;
-        let recovery = sandbox
-            .retained_home_recovery()
-            .ok_or(SandboxStoreError::Conflict)?;
-        sandbox
-            .verify_revive_home(recovery, current)
-            .map_err(|_| SandboxStoreError::Conflict)?;
-        let native = sandbox
-            .lifecycle
-            .home
-            .as_ref()
-            .and_then(|home| home.receipt.as_ref())
-            .and_then(|receipt| receipt.native_authority.as_ref())
-            .ok_or(SandboxStoreError::Conflict)?;
-        if !valid_revive_dispatch(ctx, &sandbox, &dispatch)
-            || !provider_image_matches(row, &source.runtime_version)
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let key = ctx.keys().supervisor_operation_key("revive.resume");
-        check_provider_permit(
-            &permit,
-            &ExpectedProviderPermit {
-                operation_id: key.as_str(),
-                action: permit_action(RuntimeTransitionAction::Resume),
-                runtime_id: &source.runtime_id,
-                generation: source.provision_generation,
-                controller_uid: &native.sandbox_uid,
-            },
-        )?;
-        Ok(Some(dispatch))
+        revive_dispatch_from_row(ctx, &row, |row| records.decode_sandbox(row))
     }
 
     /// Confirm the batch binding in Mongo before the worker sends it. A lost
     /// Mongo response yields a retry, which reuses the same durable dispatch.
-    pub(crate) async fn confirm_revive_batch_dispatch(
+    // formal: blocked — Send only a confirmed dispatch of this Sandbox and generation. | MongoDB session and runtime status | retained_provider_readback::revive_dispatch_rules::revive_dispatch_request
+    pub async fn confirm_revive_batch_dispatch(
         &self,
-        ctx: &crate::sandbox::worker::fenced_timeout::OperationContext,
+        records: &(impl RetainedReviveRecords + OperationCommitReadback),
+        ctx: &OperationContext,
         sandbox: &Sandbox,
-        runtime: &layer3_adapter::RuntimeHandle,
-        observed: &layer3_adapter::RuntimeStatus,
-        payload_sha256: &str,
-        tombstones: &[RetainedDirectoryTombstone],
-    ) -> Result<crate::sandbox::worker::fenced_timeout::Confirmed<()>, SandboxStoreError> {
-        use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationResource};
-        use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
-        use crate::store::transaction_terminal::GuardedTerminal as _;
-        use crate::store::work_schema::sandbox_phase_filter;
-
-        if ctx.resource != OperationResource::Sandbox
-            || ctx.sandbox_id != sandbox.id
-            || ctx.runtime_generation != observed.generation
-            || observed.sandbox_id != sandbox.id.as_str()
-        {
+        observed: &RuntimeStatus,
+        dispatch: &ReviveBatchDispatch,
+    ) -> Result<Confirmed<()>, SandboxStoreError> {
+        if !revive_dispatch_request(
+            ctx.resource == OperationResource::Sandbox,
+            ctx.sandbox_id == sandbox.id,
+            observed.sandbox_id == sandbox.id.as_str(),
+            ctx.runtime_generation,
+            observed.generation,
+        ) {
             return Ok(Confirmed::Superseded);
         }
-        let dispatch = ReviveBatchDispatch {
-            runtime_id: runtime.0.clone(),
-            boot_id: observed.boot_id.clone(),
-            home_identity: observed.home_identity.clone(),
-            payload_sha256: payload_sha256.to_owned(),
-            tombstones: tombstones.to_vec(),
+        let mut session = self
+            .database()
+            .client()
+            .start_session()
+            .await
+            .map_err(db_unavailable)?;
+        start_transaction(&mut session)
+            .await
+            .map_err(db_unavailable)?;
+        let refused = match self
+            .stage_revive_batch(records, &mut session, sandbox, ctx, dispatch)
+            .await
+        {
+            Ok(TransitionOutcome::Applied) => None,
+            Ok(TransitionOutcome::StaleFence) => Some(Ok(Confirmed::StaleFence)),
+            Ok(TransitionOutcome::Superseded) => Some(Ok(Confirmed::Superseded)),
+            Err(error) => Some(Err(domain_error(error))),
         };
-        let unavailable =
-            |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
-        let mut session = self.client.start_session().await.map_err(unavailable)?;
-        start_transaction(&mut session).await.map_err(unavailable)?;
-        let staged = self
-            .stage_revive_batch(&mut session, sandbox, ctx, &dispatch)
-            .await;
-        match staged {
-            Ok(TransitionOutcome::Applied) => match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok(Confirmed::Applied(())),
-                CommitOutcome::Unknown(error) => {
-                    let mut replay = sandbox_phase_filter(
-                        SandboxStatus::Reviving.as_str(),
-                        ctx,
-                        OpExecPhase::Executing,
-                        true,
-                    )?;
-                    replay.insert("$and", [executing_before_deadline()]);
-                    replay.insert(
-                        "op_revive_dispatch",
-                        encode_revive_dispatch(&dispatch)
-                            .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?,
-                    );
-                    self.read_sandbox_operation_commit(&session, replay, error)
-                        .await?;
-                    Ok(Confirmed::Replayed(()))
-                }
-                CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-                    Err(unavailable(error))
-                }
-            },
-            outcome => {
-                session.abort_guarded().await.map_err(unavailable)?;
-                match outcome {
-                    Ok(TransitionOutcome::StaleFence) => Ok(Confirmed::StaleFence),
-                    Ok(TransitionOutcome::Superseded) => Ok(Confirmed::Superseded),
-                    Err(ApplyError::Domain(error)) => Err(error),
-                    Err(ApplyError::Driver(error)) => Err(unavailable(error)),
-                    Ok(TransitionOutcome::Applied) => unreachable!("the staged success commits"),
-                }
+        if let Some(refused) = refused {
+            session.abort_guarded().await.map_err(db_unavailable)?;
+            return refused;
+        }
+        match commit_transaction(&mut session).await {
+            CommitOutcome::Committed => Ok(Confirmed::Applied(())),
+            CommitOutcome::Unknown(error) => {
+                let mut replay = reviving_filter(ctx)?;
+                replay.insert("$and", [executing_before_deadline()]);
+                replay.insert(
+                    "op_revive_dispatch",
+                    encode_revive_dispatch(dispatch)
+                        .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?,
+                );
+                records
+                    .read_operation_commit(&session, replay, error)
+                    .await?;
+                Ok(Confirmed::Replayed(()))
+            }
+            CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
+                Err(db_unavailable(error))
             }
         }
     }
@@ -206,21 +136,18 @@ impl MongoSandboxStore {
     /// Record the exact runtime and batch before network dispatch. A caller may
     /// send the batch only after this transaction's write is confirmed and must
     /// abort the transaction on error.
-    pub(in crate::store) async fn stage_revive_batch(
+    // formal: blocked — Record one dispatch under the current fence, the open deadline and the same Sandbox snapshot. | MongoDB session, BSON and Sandbox aggregate | retained_provider_readback::revive_dispatch_rules::revive_dispatch_authorized, retained_provider_readback::revive_dispatch_rules::stored_dispatch
+    pub async fn stage_revive_batch(
         &self,
+        records: &impl RetainedReviveRecords,
         session: &mut ClientSession,
         sandbox: &Sandbox,
         ctx: &OperationContext,
         dispatch: &ReviveBatchDispatch,
     ) -> Result<TransitionOutcome, ApplyError> {
-        use crate::store::work_schema::sandbox_phase_filter;
-
         let lease = &ctx.lease;
         let id = sandbox.id.as_str();
-        match check_fence(&self.sandboxes, session, id, lease.op_fence)
-            .await
-            .map_err(guarded_error)?
-        {
+        match check_fence(&self.sandboxes(), session, id, lease.op_fence).await? {
             FenceCheck::Current => {}
             FenceCheck::StaleFence => return Ok(TransitionOutcome::StaleFence),
             FenceCheck::Superseded => return Ok(TransitionOutcome::Superseded),
@@ -228,16 +155,10 @@ impl MongoSandboxStore {
         let Some(source) = sandbox.lifecycle.suspended_runtime.as_ref() else {
             return Ok(TransitionOutcome::Superseded);
         };
-        if !valid_revive_dispatch(ctx, sandbox, dispatch) {
+        if !dispatch_authorized(ctx, sandbox, dispatch) {
             return Ok(TransitionOutcome::Superseded);
         }
-        let authority = sandbox_phase_filter(
-            SandboxStatus::Reviving.as_str(),
-            ctx,
-            OpExecPhase::Executing,
-            true,
-        )
-        .map_err(ApplyError::Domain)?;
+        let authority = reviving_filter(ctx).map_err(ApplyError::Domain)?;
         let predicate = doc! { "$and": [
             authority,
             executing_before_deadline(),
@@ -248,7 +169,7 @@ impl MongoSandboxStore {
             },
         ] };
         let Some(row) = self
-            .sandboxes
+            .sandboxes()
             .find_one(predicate.clone())
             .session(&mut *session)
             .await
@@ -256,20 +177,18 @@ impl MongoSandboxStore {
         else {
             return Ok(TransitionOutcome::Superseded);
         };
-        if !retained_snapshot_matches(&row, sandbox, read_sandbox)? {
+        if !retained_snapshot_matches(&row, sandbox, |row| records.decode_sandbox(row))? {
             return Ok(TransitionOutcome::Superseded);
         }
-        let serialized =
-            encode_revive_dispatch(dispatch).map_err(|error| corrupt(error.to_string()))?;
-        if let Some(existing) = row.get("op_revive_dispatch") {
-            return if existing == &serialized {
-                Ok(TransitionOutcome::Applied)
-            } else {
-                Err(conflict())
-            };
+        let serialized = encode_revive_dispatch(dispatch).map_err(corrupt)?;
+        let existing = row.get("op_revive_dispatch");
+        match stored_dispatch(existing.map(|existing| *existing == serialized)) {
+            StoredDispatch::Record => {}
+            StoredDispatch::Recorded => return Ok(TransitionOutcome::Applied),
+            StoredDispatch::Conflict => return Err(conflict()),
         }
-        transition_with_fence_where(
-            &self.sandboxes,
+        let recorded = transition_with_fence_where(
+            &self.sandboxes(),
             session,
             id,
             lease.op_fence,
@@ -277,206 +196,104 @@ impl MongoSandboxStore {
             predicate,
             doc! { "$set": { "op_revive_dispatch": serialized } },
         )
-        .await
-        .map_err(guarded_error)
+        .await?;
+        Ok(recorded)
     }
 }
 
-fn valid_revive_dispatch(
+/// Return the dispatch of this row only when it still authorizes its receiver.
+// formal: blocked — A row without a dispatch or permit, or under another lease, has no receiver. A dispatch that no longer matches is a conflict. | BSON row and Sandbox aggregate | cma_sandbox_domain::lease::ActiveOpLease::renews, retained_provider_readback::revive_dispatch_rules::revive_dispatch_authorized, retained_provider_readback::rules::provider_permit_matches
+pub fn revive_dispatch_from_row(
     ctx: &OperationContext,
-    sandbox: &Sandbox,
-    dispatch: &ReviveBatchDispatch,
-) -> bool {
-    let Some(source) = sandbox.lifecycle.suspended_runtime.as_ref() else {
-        return false;
+    row: &Document,
+    decode: impl Fn(&Document) -> Result<Sandbox, SandboxStoreError>,
+) -> Result<Option<ReviveBatchDispatch>, SandboxStoreError> {
+    let (Some(dispatch), Some(permit)) = (
+        row.get("op_revive_dispatch"),
+        row.get("op_runtime_transition_permit"),
+    ) else {
+        return Ok(None);
     };
-    let valid_digest = |value: &str, length| {
-        value.len() == length
-            && value
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    };
-    ctx.lease.op_kind == MajorOpKind::ReviveSandbox
-        && ctx.lease.phase == OpExecPhase::Executing
-        && sandbox.status == SandboxStatus::Reviving
-        && ctx.sandbox_id == sandbox.id
-        && ctx.runtime_generation == sandbox.lifecycle.runtime_generation_high_water
-        && ctx.owner_epoch != 0
-        && ctx.runtime_generation != 0
-        && valid_digest(&dispatch.boot_id, 32)
-        && valid_digest(&dispatch.payload_sha256, 64)
-        && source.runtime_id == dispatch.runtime_id
-        && source.boot_id.as_ref() != Some(&dispatch.boot_id)
-        && sandbox
-            .retained_home_recovery()
-            .is_some_and(|home| home.home_identity == dispatch.home_identity)
-}
-
-#[cfg(test)]
-#[path = "dispatch_grant_tests.rs"]
-mod grant_tests;
-
-#[cfg(test)]
-async fn prepared_dispatch_fixture() -> (
-    mongodb::Client,
-    String,
-    MongoSandboxStore,
-    Sandbox,
-    OperationContext,
-    ReviveBatchDispatch,
-    layer3_adapter::RuntimeTransitionPermit,
-) {
-    use crate::sandbox::worker::fenced_timeout::Confirmed;
-    use crate::store::sandbox_maintenance::mongo_integration_tests::database;
-    use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
-    use layer3_adapter::{RuntimeHandle, RuntimeTransitionAction, RuntimeTransitionPermit};
-
-    let (client, name, store) = database().await;
-    let at = layer2_core::now_rfc3339();
-    let target = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
-    let (sandbox, _) = store.admit_retained_reopen_slots(&at, &target, None).await;
-    let ctx = store
-        .read_admitted_sandbox_operation(
-            &sandbox.id,
-            layer2_core::sandbox_shard_id(sandbox.id.as_str()),
-        )
-        .await
-        .unwrap()
-        .unwrap();
-    let source = sandbox.retained_runtime_binding().unwrap();
-    let recovery = sandbox.retained_home_recovery().unwrap();
-    let dispatch = ReviveBatchDispatch {
-        runtime_id: source.runtime_id.clone(),
-        boot_id: "b".repeat(32),
-        home_identity: recovery.home_identity.clone(),
-        payload_sha256: "c".repeat(64),
-        tombstones: Vec::new(),
-    };
-    assert_eq!(
-        store.read_revive_receiver_dispatch(&ctx).await.unwrap(),
-        None
-    );
-    let mut session = client.start_session().await.unwrap();
-    start_transaction(&mut session).await.unwrap();
-    assert!(matches!(
-        store
-            .stage_revive_batch(&mut session, &sandbox, &ctx, &dispatch)
-            .await,
-        Ok(TransitionOutcome::Applied)
-    ));
-    assert!(matches!(
-        commit_transaction(&mut session).await,
-        CommitOutcome::Committed
-    ));
-    assert_eq!(
-        store.read_revive_receiver_dispatch(&ctx).await.unwrap(),
-        None
-    );
-
+    let sandbox = decode(row)?;
+    let current = sandbox
+        .in_flight_operation()
+        .ok_or(SandboxStoreError::Conflict)?;
+    if !current.renews(&ctx.lease) {
+        return Ok(None);
+    }
+    let decode_error = |error: bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
+    let dispatch = decode_revive_dispatch(dispatch).map_err(decode_error)?;
+    let permit: RuntimeTransitionPermit =
+        bson::deserialize_from_bson(permit.clone()).map_err(decode_error)?;
+    let source = sandbox
+        .retained_runtime_binding()
+        .ok_or(SandboxStoreError::Conflict)?;
+    let recovery = sandbox
+        .retained_home_recovery()
+        .ok_or(SandboxStoreError::Conflict)?;
+    sandbox
+        .verify_revive_home(recovery, current)
+        .map_err(|_| SandboxStoreError::Conflict)?;
     let native = sandbox
         .lifecycle
         .home
         .as_ref()
-        .unwrap()
-        .receipt
-        .as_ref()
-        .unwrap()
-        .native_authority
-        .as_ref()
-        .unwrap();
-    let permit = RuntimeTransitionPermit {
-        runtime: RuntimeHandle(source.runtime_id.clone()),
-        generation: source.provision_generation.unwrap(),
-        controller_uid: native.sandbox_uid.clone(),
-        resource_version: "fixture-version".into(),
-        operation_id: ctx
-            .keys()
-            .supervisor_operation_key("revive.resume")
-            .to_string(),
-        action: RuntimeTransitionAction::Resume,
-    };
-    assert!(matches!(
-        store.retained_transition_permit(&ctx, &sandbox, Some(&permit)).await.unwrap(),
-        Confirmed::Applied(Some(ref saved)) if saved == &permit
-    ));
-    assert_eq!(
-        store.read_revive_receiver_dispatch(&ctx).await.unwrap(),
-        Some(dispatch.clone())
-    );
-    (client, name, store, sandbox, ctx, dispatch, permit)
+        .and_then(|home| home.receipt.as_ref())
+        .and_then(|receipt| receipt.native_authority.as_ref())
+        .ok_or(SandboxStoreError::Conflict)?;
+    if !dispatch_authorized(ctx, &sandbox, &dispatch)
+        || !provider_image_matches(row, &source.runtime_version)
+    {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let key = ctx.keys().supervisor_operation_key("revive.resume");
+    check_provider_permit(
+        &permit,
+        &ExpectedProviderPermit {
+            operation_id: key.as_str(),
+            action: permit_action(RuntimeTransitionAction::Resume),
+            runtime_id: &source.runtime_id,
+            generation: source.provision_generation,
+            controller_uid: &native.sandbox_uid,
+        },
+    )?;
+    Ok(Some(dispatch))
 }
 
-#[cfg(test)]
-pub(super) async fn verify_revive_receiver_readback() {
-    let (client, name, store, sandbox, ctx, dispatch, permit) = prepared_dispatch_fixture().await;
-    for stale in [
-        {
-            let mut stale = ctx.clone();
-            stale.lease.op_fence += 1;
-            stale
-        },
-        {
-            let mut stale = ctx.clone();
-            stale.attempt += 1;
-            stale
-        },
-        {
-            let mut stale = ctx.clone();
-            stale.owner_epoch += 1;
-            stale
-        },
-        {
-            let mut stale = ctx.clone();
-            stale.lease.phase = OpExecPhase::FencingRollback;
-            stale
-        },
-    ] {
-        assert_eq!(
-            store.read_revive_receiver_dispatch(&stale).await.unwrap(),
-            None
-        );
-    }
-    let filter = doc! {"_id": sandbox.id.as_str()};
-    for (field, replacement, original) in [
-        (
-            "op_revive_dispatch.boot_id",
-            "a".repeat(32),
-            dispatch.boot_id,
-        ),
-        (
-            "op_revive_dispatch.home_identity",
-            "different-home".into(),
-            dispatch.home_identity,
-        ),
-        (
-            "op_runtime_transition_permit.operation_id",
-            "foreign-operation".into(),
-            permit.operation_id,
-        ),
-    ] {
-        store
-            .sandboxes
-            .update_one(filter.clone(), doc! {"$set": {field: replacement}})
-            .await
-            .unwrap();
-        assert_eq!(
-            store.read_revive_receiver_dispatch(&ctx).await,
-            Err(SandboxStoreError::Conflict)
-        );
-        store
-            .sandboxes
-            .update_one(filter.clone(), doc! {"$set": {field: original}})
-            .await
-            .unwrap();
-    }
-    store
-        .sandboxes
-        .update_one(filter, doc! {"$set": {"op_lease.lease_until_ms": 0_i64}})
-        .await
-        .unwrap();
-    assert_eq!(
-        store.read_revive_receiver_dispatch(&ctx).await.unwrap(),
-        None
-    );
-    client.database(&name).drop().await.unwrap();
+// formal: no decision — Select the held Revive while it executes.
+fn reviving_filter(ctx: &OperationContext) -> Result<Document, SandboxStoreError> {
+    operation_phase_filter(
+        SandboxStatus::Reviving.as_str(),
+        ctx,
+        OpExecPhase::Executing,
+        true,
+    )
+}
+
+// formal: core — Observe the retained runtime, home and digests of this dispatch. | retained_provider_readback::revive_dispatch_rules::revive_dispatch_authorized, retained_provider_readback::revive_dispatch_rules::lower_hex_32, rules::lower_hex_64
+fn dispatch_authorized(
+    ctx: &OperationContext,
+    sandbox: &Sandbox,
+    dispatch: &ReviveBatchDispatch,
+) -> bool {
+    let source = sandbox.lifecycle.suspended_runtime.as_deref();
+    revive_dispatch_authorized(&ReviveDispatchFacts {
+        kind: ctx.lease.op_kind,
+        phase: ctx.lease.phase,
+        status: sandbox.status,
+        same_sandbox: ctx.sandbox_id == sandbox.id,
+        owner_epoch: ctx.owner_epoch,
+        generation: ctx.runtime_generation,
+        newest_generation: sandbox.lifecycle.runtime_generation_high_water,
+        boot_is_exact: lower_hex_32(dispatch.boot_id.as_bytes()),
+        payload_is_exact: lower_hex_64(dispatch.payload_sha256.as_bytes()),
+        runtime: &dispatch.runtime_id,
+        retained_runtime: source.map(|source| source.runtime_id.as_str()),
+        boot: &dispatch.boot_id,
+        stopped_boot: source.and_then(|source| source.boot_id.as_deref()),
+        home: &dispatch.home_identity,
+        retained_home: sandbox
+            .retained_home_recovery()
+            .map(|home| home.home_identity.as_str()),
+    })
 }
