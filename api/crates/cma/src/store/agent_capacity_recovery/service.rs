@@ -154,10 +154,12 @@ impl RecoveryService {
         let result = status::read(
             &self.store,
             &authorized,
-            id,
-            request,
-            &layer2_core::now_rfc3339(),
-            self.features.enabled || self.store.segment_adoption_enabled,
+            status::StatusRequest {
+                agent: id,
+                request,
+                now: &layer2_core::now_rfc3339(),
+                observe_cohort: self.features.enabled || self.store.segment_adoption_enabled,
+            },
             &mut scope,
         )
         .await;

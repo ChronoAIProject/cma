@@ -34,6 +34,7 @@ pub mod settlement_claim;
 pub mod settlement_quota;
 pub mod source;
 pub mod source_receipt;
+pub mod status;
 pub mod status_projection;
 pub mod transactions;
 pub mod worker;

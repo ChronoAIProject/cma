@@ -75,7 +75,30 @@ pub(super) mod source {
         cma_core_store::agent_capacity_recovery::source::envelope_filter::<CmaReadPort>(agent, row)
     }
 }
-pub(super) mod status;
+mod status {
+    //! Give the recovery status of Core Store this store's records.
+    use super::authority;
+    use crate::store::{
+        agent_log_integrity::TransactionLogError,
+        agent_log_segments::transaction_scope::TransactionScope, MongoSandboxStore,
+    };
+    use cma_core_store::agent_capacity_recovery::status;
+    pub(super) use cma_core_store::agent_capacity_recovery::status::StatusRequest;
+    use layer2_core::{
+        resource_access::AuthorizedResource,
+        sandbox::agent_capacity_recovery::commands::RecoveryStatus,
+    };
+
+    // formal: no decision — Supply the application's stores.
+    pub(super) async fn read(
+        store: &MongoSandboxStore,
+        authorized: &AuthorizedResource,
+        input: StatusRequest<'_>,
+        scope: &mut TransactionScope<'_>,
+    ) -> Result<RecoveryStatus, TransactionLogError> {
+        status::read(&authority::store(store), authorized, input, scope).await
+    }
+}
 pub(super) mod transactions;
 mod worker_store;
 
