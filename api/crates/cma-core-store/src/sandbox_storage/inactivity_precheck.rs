@@ -8,55 +8,51 @@
 //! avoids an aborted multi-document write transaction and child/log reads.
 
 use layer2_core::sandbox::store::{SandboxInactivityPauseRequest, SandboxStoreError};
-use layer2_core::sandbox::{Sandbox, SandboxStatus};
+use layer2_core::sandbox::Sandbox;
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::ReadConcern;
 
 use crate::CoreStore;
 
 pub mod rules;
-use rules::{fast_ineligible, unpinned_pause, DesktopFence, PauseSnapshot, PauseStatus};
+use rules::{
+    decode_pause_row, fast_ineligible_for_cause, pause_lookup, pause_read_row, pause_status,
+    DesktopFence, PauseSnapshot,
+};
 
 type Decoder = fn(&Document) -> Result<Sandbox, SandboxStoreError>;
 
 impl CoreStore {
-    // formal: blocked — Use the checked revision gate before the MongoDB majority lookup and decode.
+    // formal: core — Apply the checked ID filter to the existing majority read and forward its selected row. | MongoDB majority read | Absent rows and driver errors fall through to the caller's transaction. | rules::pause_lookup, rules::pause_read_row
     pub async fn inactivity_pause_fast_ineligible(
         &self,
         request: &SandboxInactivityPauseRequest,
         decode: Decoder,
     ) -> bool {
-        if !unpinned_pause(request.expected_policy_revision) {
+        let Some((field, value)) = pause_lookup(
+            request.expected_policy_revision,
+            request.sandbox_id.as_str(),
+        ) else {
             return false;
-        }
-        match self
+        };
+        let row = self
             .sandboxes()
-            .find_one(doc! { "_id": request.sandbox_id.as_str() })
+            .find_one(doc! { field: value })
             .read_concern(ReadConcern::majority())
-            .await
-        {
-            Ok(Some(document)) => document_is_fast_ineligible(&document, request, decode),
-            _ => false,
-        }
+            .await;
+        pause_read_row(row)
+            .is_some_and(|document| document_is_fast_ineligible(&document, request, decode))
     }
 }
 
-// formal: blocked — Decode the original Sandbox and raw BSON observations for fast_ineligible.
+// formal: core — Route the supplied Sandbox decoder and pass its original identity, status, keep-alive and BSON field observations to the refusal rule. | BSON Document and Layer 2 Sandbox | Read last_seq as Int64 and preserve absent or signed Desktop fence observations. | rules::decode_pause_row, rules::pause_status, rules::fast_ineligible_for_cause
 pub fn document_is_fast_ineligible(
     document: &Document,
     request: &SandboxInactivityPauseRequest,
     decode: Decoder,
 ) -> bool {
-    if !unpinned_pause(request.expected_policy_revision) {
+    let Some(sandbox) = decode_pause_row(request.expected_policy_revision, document, decode) else {
         return false;
-    }
-    let Ok(sandbox) = decode(document) else {
-        return false;
-    };
-    let status = match sandbox.status {
-        SandboxStatus::Active => PauseStatus::Active,
-        SandboxStatus::Pausing => PauseStatus::Pausing,
-        _ => PauseStatus::Other,
     };
     let desktop_fence = match document.get("desktop_activity_fence") {
         None => DesktopFence::Absent,
@@ -64,12 +60,12 @@ pub fn document_is_fast_ineligible(
         Some(Bson::Int32(value)) => DesktopFence::Integer(i64::from(*value)),
         Some(_) => DesktopFence::Other,
     };
-    fast_ineligible(
+    fast_ineligible_for_cause(
         request.sandbox_id.as_str(),
-        request.cause.honours_keep_alive(),
+        request.cause,
         PauseSnapshot {
             sandbox_id: sandbox.id.as_str(),
-            status,
+            status: pause_status(sandbox.status),
             always_on: sandbox.profile.always_on,
             last_seq: document.get_i64("last_seq").ok(),
             desktop_fence,

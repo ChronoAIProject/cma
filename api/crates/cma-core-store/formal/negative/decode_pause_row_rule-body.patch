@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/inactivity_precheck/rules.rs
++++ b/src/sandbox_storage/inactivity_precheck/rules.rs
+@@ -69,3 +69,3 @@
+         match decode(document) {
+-            Ok(sandbox) => Some(sandbox),
++            Ok(_) => None,
+             Err(_) => None,
