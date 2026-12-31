@@ -9,7 +9,7 @@ pub(super) async fn download(
     object_reference: &str,
 ) -> AdapterResult<CheckpointArchiveDownload> {
     validate_reference(object_reference)?;
-    let manifest = find_manifest(store, sandbox_id, object_reference)
+    let manifest = find_manifest(&store.manifests, sandbox_id, object_reference)
         .await?
         .ok_or_else(|| rejected("checkpoint archive was not found"))?;
     if manifest.sandbox_id != sandbox_id || manifest.object_reference != object_reference {

@@ -124,7 +124,7 @@ pub(super) async fn prepare(
         phase: HomeSnapshotExportJobPhase::Ready,
     });
     let manifest = super::super::model::find_manifest(
-        &store.checkpoint_objects,
+        &store.checkpoint_objects.manifests,
         current.id.as_str(),
         &checkpoint.object_reference,
     )

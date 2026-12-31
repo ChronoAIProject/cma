@@ -1,68 +1,48 @@
-use layer2_core::{operation_keys::DeterministicKeyTree, StoreError};
+//! Stored checkpoint archive manifests and their indexes.
+
+use cma_types::operation_keys::DeterministicKeyTree;
 use layer3_adapter::hosted::MAX_CHECKPOINT_ARCHIVE_BYTES;
-use layer3_adapter::Result as AdapterResult;
+use layer3_adapter::{AdapterError, Result as AdapterResult};
 use mongodb::bson::{doc, DateTime, Document};
 use mongodb::options::IndexOptions;
 use mongodb::{Collection, IndexModel};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{rejected, unavailable, MongoCheckpointObjectStore};
-#[cfg(test)]
-use crate::store::checkpoint_storage::UPLOAD_LIFETIME;
-use crate::store::schema::DOCUMENT_SCHEMA_VERSION;
+use super::model_rules::{
+    checkpoint_archive_capture_valid, checkpoint_archive_digest_and_size_valid,
+    checkpoint_archive_lifecycle_valid, checkpoint_archive_manifest_identity_valid,
+    checkpoint_archive_object_key, checkpoint_archive_published_lookup,
+    checkpoint_archive_reference_digest, checkpoint_archive_sandbox_id_valid,
+    checkpoint_archive_storage_key_matches, CHECKPOINT_ARCHIVE_DELETING,
+    CHECKPOINT_ARCHIVE_PUBLISHED, CHECKPOINT_ARCHIVE_UPLOADING,
+};
+use crate::checkpoint_storage::checkpoint_object_key;
 
-pub(super) const MANIFESTS: &str = "checkpoint_objects";
-pub(super) const GATES: &str = "checkpoint_archive_gates";
-pub(super) const TOMBSTONES: &str = "checkpoint_archive_tombstones";
-pub(super) const SHARED_RECEIPT_STATE: &str = "shared_receipt";
-
-#[cfg(test)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct ArchiveIdentity {
-    pub object_reference: String,
-    pub sha256: String,
-    pub size_bytes: u64,
-}
-
-#[cfg(test)]
-impl ArchiveIdentity {
-    pub(super) fn from_input(
-        object_reference: String,
-        sha256: String,
-        size_bytes: u64,
-    ) -> AdapterResult<Self> {
-        if !valid_archive_identity(&object_reference, &sha256, size_bytes) {
-            return Err(rejected("checkpoint archive metadata is invalid"));
-        }
-        Ok(Self {
-            object_reference,
-            sha256,
-            size_bytes,
-        })
-    }
-}
+pub const SHARED_RECEIPT_STATE: &str = "shared_receipt";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum ArchiveState {
-    Uploading,
-    Published,
-    Deleting,
+#[repr(u8)]
+pub enum ArchiveState {
+    Uploading = CHECKPOINT_ARCHIVE_UPLOADING,
+    Published = CHECKPOINT_ARCHIVE_PUBLISHED,
+    Deleting = CHECKPOINT_ARCHIVE_DELETING,
 }
 
 /// Persisted capture authority for a staged offline export. A successor claim
 /// uses a new object key so deletion of an abandoned stage cannot erase it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct SnapshotExportOrigin {
-    pub(super) capture_epoch: u64,
-    pub(super) claim_fence: u64,
+pub struct SnapshotExportOrigin {
+    pub capture_epoch: u64,
+    pub claim_fence: u64,
 }
 
 impl SnapshotExportOrigin {
-    fn stage_id(self, sandbox_id: &str) -> AdapterResult<String> {
-        if self.capture_epoch == 0 || self.claim_fence == 0 {
+    // formal: core — Qualify the original capture coordinates before deriving the existing stage key. | checkpoint_objects::model_rules::checkpoint_archive_capture_valid
+    pub fn stage_id(self, sandbox_id: &str) -> AdapterResult<String> {
+        if !checkpoint_archive_capture_valid(self.capture_epoch, self.claim_fence) {
             return Err(rejected("snapshot export capture authority is invalid"));
         }
         let capture_id = format!("{sandbox_id}-checkpoint-{}", self.capture_epoch);
@@ -74,7 +54,7 @@ impl SnapshotExportOrigin {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct ManifestDoc {
+pub struct ManifestDoc {
     #[serde(rename = "_id")]
     pub id: String,
     pub document_schema_version: i64,
@@ -87,142 +67,55 @@ pub(super) struct ManifestDoc {
     pub upload_confirmed: bool,
     pub cleanup_after: DateTime,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) snapshot_export: Option<SnapshotExportOrigin>,
+    pub snapshot_export: Option<SnapshotExportOrigin>,
 }
 
-impl ManifestDoc {
-    #[cfg(test)]
-    pub(super) fn historical_snapshot_fixture(
-        sandbox_id: &str,
-        identity: &ArchiveIdentity,
-        origin: SnapshotExportOrigin,
-        now: DateTime,
-    ) -> AdapterResult<Self> {
-        validate_sandbox_id(sandbox_id)?;
-        Ok(Self::stage(
-            origin.stage_id(sandbox_id)?,
-            sandbox_id,
-            identity,
-            Some(origin),
-            now,
-        ))
-    }
-
-    #[cfg(test)]
-    pub(super) fn new(sandbox_id: &str, identity: &ArchiveIdentity, now: DateTime) -> Self {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
-        let sequence = NEXT_STAGE.fetch_add(1, Ordering::Relaxed);
-        Self::stage(
-            format!("cpa_{sequence:032x}"),
-            sandbox_id,
-            identity,
-            None,
-            now,
-        )
-    }
-
-    #[cfg(test)]
-    fn stage(
-        id: String,
-        sandbox_id: &str,
-        identity: &ArchiveIdentity,
-        snapshot_export: Option<SnapshotExportOrigin>,
-        now: DateTime,
-    ) -> Self {
-        Self {
-            object_key: crate::store::checkpoint_storage::checkpoint_object_key(
-                object_key(sandbox_id, &id),
-                identity.size_bytes,
-            ),
-            id,
-            document_schema_version: DOCUMENT_SCHEMA_VERSION,
-            sandbox_id: sandbox_id.to_owned(),
-            object_reference: identity.object_reference.clone(),
-            sha256: identity.sha256.clone(),
-            size_bytes: identity.size_bytes as i64,
-            state: ArchiveState::Uploading,
-            upload_confirmed: false,
-            snapshot_export,
-            cleanup_after: DateTime::from_millis(
-                now.timestamp_millis()
-                    .saturating_add(UPLOAD_LIFETIME.as_millis() as i64),
-            ),
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn matches(&self, sandbox_id: &str, identity: &ArchiveIdentity) -> bool {
-        self.sandbox_id == sandbox_id
-            && self.object_reference == identity.object_reference
-            && self.sha256 == identity.sha256
-            && self.size_bytes == identity.size_bytes as i64
-    }
-}
-
-pub(super) fn validate_sandbox_id(sandbox_id: &str) -> AdapterResult<()> {
-    if sandbox_id.len() > 4
-        && sandbox_id.len() <= 128
-        && sandbox_id.starts_with("sbx_")
-        && sandbox_id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-    {
+// formal: core — Keep the historical byte-level Sandbox grammar and typed rejection. | checkpoint_objects::model_rules::checkpoint_archive_sandbox_id_valid
+pub fn validate_sandbox_id(sandbox_id: &str) -> AdapterResult<()> {
+    if checkpoint_archive_sandbox_id_valid(sandbox_id.as_bytes()) {
         Ok(())
     } else {
         Err(rejected("checkpoint archive sandbox identity is invalid"))
     }
 }
 
-pub(super) fn validate_reference(reference: &str) -> AdapterResult<()> {
-    reference_digest(reference)
+// formal: core — Reject references outside the historical byte grammar. | checkpoint_objects::model_rules::checkpoint_archive_reference_digest
+pub fn validate_reference(reference: &str) -> AdapterResult<()> {
+    checkpoint_archive_reference_digest(reference.as_bytes())
         .map(|_| ())
         .ok_or_else(|| rejected("checkpoint archive reference is invalid"))
 }
 
-fn valid_archive_identity(reference: &str, sha256: &str, size_bytes: u64) -> bool {
-    reference_digest(reference) == Some(sha256)
-        && (1..=MAX_CHECKPOINT_ARCHIVE_BYTES).contains(&size_bytes)
-}
-
-fn reference_digest(reference: &str) -> Option<&str> {
-    let digest = reference.strip_prefix("home-")?.strip_suffix(".cma")?;
-    (digest.len() == 64
-        && digest
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')))
-    .then_some(digest)
-}
-
-fn object_key(sandbox_id: &str, id: &str) -> String {
-    format!(
-        "cma/checkpoints/{:x}/{id}.cma",
-        Sha256::digest(sandbox_id.as_bytes())
+// formal: core — Compare the retained reference and digest over the archive storage bound. | checkpoint_objects::model_rules::checkpoint_archive_digest_and_size_valid
+pub fn valid_archive_identity(reference: &str, sha256: &str, size_bytes: u64) -> bool {
+    checkpoint_archive_digest_and_size_valid(
+        reference.as_bytes(),
+        sha256.as_bytes(),
+        size_bytes,
+        MAX_CHECKPOINT_ARCHIVE_BYTES,
     )
 }
 
-#[cfg(test)]
-pub(super) fn manifest_document(manifest: &ManifestDoc) -> AdapterResult<Document> {
-    mongodb::bson::serialize_to_document(manifest)
-        .map_err(|_| unavailable("checkpoint archive metadata could not be encoded"))
+// formal: core — Format the existing owner digest before composing the checked object key. | checkpoint_objects::model_rules::checkpoint_archive_object_key
+pub fn object_key(sandbox_id: &str, id: &str) -> String {
+    let owner_digest = format!("{:x}", Sha256::digest(sandbox_id.as_bytes()));
+    checkpoint_archive_object_key(&owner_digest, id)
 }
 
-pub(super) fn read_manifest(document: Document) -> AdapterResult<ManifestDoc> {
+// formal: core — Bind each decoded field to the manifest identity, stage, lifecycle and digest checks. | checkpoint_objects::model_rules::checkpoint_archive_manifest_identity_valid
+pub fn read_manifest(document: Document) -> AdapterResult<ManifestDoc> {
     let manifest: ManifestDoc = mongodb::bson::deserialize_from_document(document)
         .map_err(|_| unavailable("checkpoint archive metadata is corrupt"))?;
-    let id = manifest.id.strip_prefix("cpa_");
-    let valid = manifest.document_schema_version == DOCUMENT_SCHEMA_VERSION
-        && validate_sandbox_id(&manifest.sandbox_id).is_ok()
-        && id.is_some_and(|value| {
-            value.len() == 32
-                && value
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
-        })
-        && valid_stage_identity(&manifest)
-        && manifest.cleanup_after.timestamp_millis() > 0
-        && (manifest.state != ArchiveState::Published || manifest.upload_confirmed)
-        && (manifest.state != ArchiveState::Uploading || !manifest.upload_confirmed)
+    let valid = checkpoint_archive_manifest_identity_valid(
+        manifest.document_schema_version,
+        manifest.sandbox_id.as_bytes(),
+        manifest.id.as_bytes(),
+    ) && valid_stage_identity(&manifest)
+        && checkpoint_archive_lifecycle_valid(
+            manifest.state as u8,
+            manifest.upload_confirmed,
+            manifest.cleanup_after.timestamp_millis(),
+        )
         && u64::try_from(manifest.size_bytes).ok().is_some_and(|size| {
             valid_archive_identity(&manifest.object_reference, &manifest.sha256, size)
         });
@@ -233,38 +126,43 @@ pub(super) fn read_manifest(document: Document) -> AdapterResult<ManifestDoc> {
     }
 }
 
+// formal: core — Compare observed identity with the original derived stage and storage keys. | checkpoint_objects::model_rules::checkpoint_archive_storage_key_matches
 fn valid_stage_identity(manifest: &ManifestDoc) -> bool {
     let key = object_key(&manifest.sandbox_id, &manifest.id);
-    let versioned_key = crate::store::checkpoint_storage::checkpoint_object_key(
-        key.clone(),
-        manifest.size_bytes as u64,
-    );
-    match manifest.snapshot_export {
-        Some(origin) => {
-            origin.stage_id(&manifest.sandbox_id).as_deref().ok() == Some(manifest.id.as_str())
-                && manifest.object_key == versioned_key
-        }
-        None => manifest.object_key == key || manifest.object_key == versioned_key,
-    }
+    let versioned_key = checkpoint_object_key(key.clone(), manifest.size_bytes as u64);
+    let derived = manifest
+        .snapshot_export
+        .map(|origin| origin.stage_id(&manifest.sandbox_id).ok());
+    checkpoint_archive_storage_key_matches(
+        &manifest.object_key,
+        &manifest.id,
+        &key,
+        &versioned_key,
+        derived.as_ref().map(|id| id.as_deref()),
+    )
 }
 
-pub(super) async fn find_manifest(
-    store: &MongoCheckpointObjectStore,
+// formal: core — Query the exact published identity and apply the historical strict reader. | checkpoint_objects::model_rules::checkpoint_archive_published_lookup
+pub async fn find_manifest(
+    manifests: &Collection<Document>,
     sandbox_id: &str,
     object_reference: &str,
 ) -> AdapterResult<Option<ManifestDoc>> {
-    store.manifests.find_one(doc! { "sandbox_id": sandbox_id, "object_reference": object_reference, "state": "published" })
-        .await.map_err(|_| unavailable("checkpoint archive manifest lookup failed"))?.map(read_manifest).transpose()
-}
-
-pub(super) async fn ensure_indexes(manifests: &Collection<Document>) -> Result<(), StoreError> {
-    crate::store::schema::startup_indexes(manifests, manifest_indexes())
+    let filter = checkpoint_archive_published_lookup(sandbox_id, object_reference);
+    manifests
+        .find_one(doc! {
+            "sandbox_id": filter.sandbox_id,
+            "object_reference": filter.object_reference,
+            "state": filter.state,
+        })
         .await
-        .map_err(|_| StoreError::Unavailable("checkpoint archive indexes are not usable".into()))?;
-    Ok(())
+        .map_err(|_| unavailable("checkpoint archive manifest lookup failed"))?
+        .map(read_manifest)
+        .transpose()
 }
 
-pub(super) fn manifest_indexes() -> Vec<IndexModel> {
+// formal: no decision — Construct the three historical indexes with their exact keys and options.
+pub fn manifest_indexes() -> Vec<IndexModel> {
     vec![
         IndexModel::builder()
             .keys(doc! { "sandbox_id": 1, "object_reference": 1 })
@@ -285,52 +183,12 @@ pub(super) fn manifest_indexes() -> Vec<IndexModel> {
     ]
 }
 
-#[cfg(test)]
-#[cfg(test)]
-pub(super) fn sha256_hex(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+// formal: no decision — Preserve the existing typed adapter refusal and text.
+fn rejected(message: &'static str) -> AdapterError {
+    AdapterError::Rejected(message.into())
 }
 
-#[cfg(test)]
-mod snapshot_export_tests {
-    use super::*;
-
-    #[test]
-    fn historical_snapshot_stage_validates_capture_authority_and_storage_key() {
-        let digest = sha256_hex(b"exported home");
-        let identity =
-            ArchiveIdentity::from_input(format!("home-{digest}.cma"), digest, 13).unwrap();
-        let stage = |capture_epoch, claim_fence| {
-            ManifestDoc::historical_snapshot_fixture(
-                "sbx_offline_export",
-                &identity,
-                SnapshotExportOrigin {
-                    capture_epoch,
-                    claim_fence,
-                },
-                DateTime::from_millis(1),
-            )
-        };
-        let original = stage(3, 4).unwrap();
-        let replay = stage(3, 4).unwrap();
-        assert_eq!(original, replay);
-        assert_ne!(original.object_key, stage(3, 5).unwrap().object_key);
-        assert_ne!(original.object_key, stage(4, 4).unwrap().object_key);
-        assert!(stage(0, 4).is_err());
-        assert!(stage(3, 0).is_err());
-        assert_eq!(
-            read_manifest(manifest_document(&original).unwrap()).unwrap(),
-            original
-        );
-
-        let mut changed = original.clone();
-        changed.snapshot_export.as_mut().unwrap().claim_fence += 1;
-        assert!(read_manifest(manifest_document(&changed).unwrap()).is_err());
-
-        let historical =
-            ManifestDoc::new("sbx_offline_export", &identity, DateTime::from_millis(1));
-        let document = manifest_document(&historical).unwrap();
-        assert!(!document.contains_key("snapshot_export"));
-        assert_eq!(read_manifest(document).unwrap(), historical);
-    }
+// formal: no decision — Preserve the existing typed adapter failure and text.
+fn unavailable(message: &'static str) -> AdapterError {
+    AdapterError::Unavailable(message.into())
 }

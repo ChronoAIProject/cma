@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/model_rules_spec.rs
++++ b/src/checkpoint_objects/model_rules_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn checkpoint_archive_sandbox_id_rule(id: Seq<u8>, valid: bool) -> bool {
+-    valid == (
++    valid ==> (
+         5 <= id.len() <= 128

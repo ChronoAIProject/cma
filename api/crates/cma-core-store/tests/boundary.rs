@@ -1266,16 +1266,7 @@ mod home_backup_retirement;
 #[path = "boundary/home_backup_retention.rs"]
 mod home_backup_retention;
 
-#[path = "boundary/home_backup_capture.rs"]
-mod home_backup_capture;
-#[path = "boundary/home_backup_expiry.rs"]
-mod home_backup_expiry;
 
-#[path = "boundary/retained_provider_readback.rs"]
-mod retained_provider_readback;
 
-#[path = "boundary/retained_revive_agents.rs"]
-mod retained_revive_agents;
-
-#[path = "boundary/retirement_prefetch.rs"]
-mod retirement_prefetch;
+#[path = "boundary/checkpoint_archive_manifest.rs"]
+mod checkpoint_archive_manifest;

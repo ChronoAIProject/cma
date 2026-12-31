@@ -1,0 +1,7 @@
+--- a/src/checkpoint_objects/model_rules.rs
++++ b/src/checkpoint_objects/model_rules.rs
+@@ -181,3 +181,3 @@
+         object_reference,
+-        state: "published",
++        state: "deleting",
+     }
