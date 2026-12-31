@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3894,3 +3894,3 @@
+         AgentRefusal::Incarnation | AgentRefusal::ExternalApprovalCapability => Some(409),
+-        AgentRefusal::Missing => Some(404),
++        AgentRefusal::Missing => Some(403),
+         AgentRefusal::History | AgentRefusal::Unavailable => Some(503),

@@ -1,7 +1,7 @@
 use super::{Following, Uuid};
 use crate::{
     conversation::{may_release_live_event, LiveAudience},
-    replay_rules::{agent_tail_read, AgentTailRead},
+    replay_rules::{agent_tail_read, denied_frame, release_authorized, AgentTailRead, DeniedFrame},
     stream_telemetry::{self, Kind, Poll},
 };
 use axum::response::{
@@ -11,6 +11,7 @@ use axum::response::{
 use layer2_core::sandbox::agent_event_read_diagnostics as read_diagnostics;
 use std::{convert::Infallible, time::Duration};
 
+// formal: core — Stop or recheck a denied frame and gate the public error on current authority. | replay_rules::denied_frame
 pub(super) fn response(open: Following) -> Response {
     let approval_preference = open.approval_preference.clone();
     let trace_id = read_diagnostics::enabled().then(Uuid::new_v4);
@@ -18,17 +19,19 @@ pub(super) fn response(open: Following) -> Response {
         loop {
             if let Some(frame) = open.pending.pop_front() {
                 if !open.release(&frame).await {
-                    if !frame.live
-                        || (open.state.event_wake && open.release_failed)
-                        || (!open.state.event_wake
-                            && open
+                    match denied_frame(frame.live, open.state.event_wake, open.release_failed) {
+                        DeniedFrame::Stop => return None,
+                        DeniedFrame::Recheck => {
+                            let result = open
                                 .state
                                 .reads
                                 .validate_event_stream(&open.authorization)
-                                .await
-                                .is_err())
-                    {
-                        return None;
+                                .await;
+                            if !release_authorized(Some(result)) {
+                                return None;
+                            }
+                        }
+                        DeniedFrame::Resume => {}
                     }
                     continue;
                 }
@@ -82,14 +85,13 @@ pub(super) fn response(open: Following) -> Response {
                 outcome
             };
             if let Err(error) = result {
-                let authorized = matches!(
+                let authorized = release_authorized(
                     crate::durable_recovery::read(
                         open.durable_recovery,
                         open.authorization.read_deadline(),
-                        open.state.reads.validate_event_stream(&open.authorization)
+                        open.state.reads.validate_event_stream(&open.authorization),
                     )
                     .await,
-                    Some(Ok(()))
                 );
                 if let (Some(trace_id), Some(failure)) = (trace_id, failure) {
                     open.trace_read_failure(trace_id, failure, error, authorized);

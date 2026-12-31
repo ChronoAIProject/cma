@@ -3833,3 +3833,109 @@ pub fn observation_failure(failed: bool, code: &'static str) -> Option<&'static 
 pub fn replay_fallback<T>(observation: Option<&T>, personal: bool, enabled: bool) -> bool {
     observation.is_none() && personal && enabled
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentRefusal {
+    LiveCapacity,
+    LiveUnavailable,
+    Query,
+    Cursor,
+    Incarnation,
+    BeyondHead,
+    History,
+    Unavailable,
+    Missing,
+    ExternalApprovalCapability,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AgentReadFault {
+    Missing,
+    Forbidden,
+    AccessMissing,
+    AccessDenied,
+    UnsafeShare,
+    StoreMissing,
+    NotMember,
+    Corrupt,
+    InvalidPage,
+    Other,
+}
+
+// Rule — Conceal the same missing and unauthorized resources. Keep integrity and cursor failures separate.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_read_refusal_rule(fault, result)))]
+pub fn agent_read_refusal(fault: AgentReadFault) -> AgentRefusal {
+    match fault {
+        AgentReadFault::Corrupt => AgentRefusal::History,
+        AgentReadFault::InvalidPage => AgentRefusal::BeyondHead,
+        AgentReadFault::Other => AgentRefusal::Unavailable,
+        _ => AgentRefusal::Missing,
+    }
+}
+
+// Rule — An invalid cursor, a changed incarnation and a future position are distinct public errors.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cursor_refusal_rule(fault, result)))]
+pub fn cursor_refusal(fault: CursorRefusal) -> AgentRefusal {
+    match fault {
+        CursorRefusal::Malformed => AgentRefusal::Cursor,
+        CursorRefusal::WrongIncarnation => AgentRefusal::Incarnation,
+        CursorRefusal::BeyondHead => AgentRefusal::BeyondHead,
+    }
+}
+
+// Rule — A live capacity failure uses the relay response. Other Agent events use their fixed public status.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_http_rule(error, result)))]
+pub fn agent_http(error: AgentRefusal) -> Option<u16> {
+    match error {
+        AgentRefusal::LiveCapacity | AgentRefusal::LiveUnavailable => None,
+        AgentRefusal::Query | AgentRefusal::Cursor | AgentRefusal::BeyondHead => Some(400),
+        AgentRefusal::Incarnation | AgentRefusal::ExternalApprovalCapability => Some(409),
+        AgentRefusal::Missing => Some(404),
+        AgentRefusal::History | AgentRefusal::Unavailable => Some(503),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum DeniedFrame {
+    Stop,
+    Recheck,
+    Resume,
+}
+
+// Rule — A denied durable frame always closes. A failed live wake closes before the reader can continue.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures denied_frame_rule(live, wake, failed, result)))]
+pub fn denied_frame(live: bool, wake: bool, failed: bool) -> DeniedFrame {
+    if !live {
+        return DeniedFrame::Stop;
+    }
+    if !wake {
+        return DeniedFrame::Recheck;
+    }
+    if failed { DeniedFrame::Stop } else { DeniedFrame::Resume }
+}
+
+// Rule — Terminal diagnostics require the original terminal cursor and turn and an active observer.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == terminal_trace_rule(terminal, observer)))]
+pub fn terminal_trace<T>(terminal: Option<(u64,u64)>, observer: Option<T>) -> Option<((u64,u64),T)> {
+    Some((terminal?, observer?))
+}
+
+// Rule — Publish the fixed, nonsecret code and guidance for each Agent event refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_problem_rule(error, result)))]
+pub fn agent_problem(error: AgentRefusal) -> (&'static str, &'static str) {
+    match error {
+        AgentRefusal::LiveCapacity => ("relay_observer_capacity_exhausted", "Agent observation capacity is temporarily unavailable."),
+        AgentRefusal::LiveUnavailable => ("agent_owner_unavailable", "Agent observation capacity is temporarily unavailable."),
+        AgentRefusal::Query => ("invalid_agent_events_query", "Supply the documented Agent event query exactly once per field."),
+        AgentRefusal::Cursor => ("invalid_agent_cursor", "Supply a valid cursor from this Agent event API."),
+        AgentRefusal::Incarnation => ("agent_incarnation_changed", "The cursor does not belong to this Agent incarnation."),
+        AgentRefusal::BeyondHead => ("agent_cursor_beyond_head", "The cursor exceeds this Agent's durable history head."),
+        AgentRefusal::History => ("agent_history_unavailable", "The requested Agent history cannot be verified."),
+        AgentRefusal::Unavailable => ("agent_read_unavailable", "Agent history is temporarily unavailable."),
+        AgentRefusal::Missing => ("agent_not_found", "The Agent is unavailable to this caller."),
+        AgentRefusal::ExternalApprovalCapability => ("external_approval_capability_required", "This conversation requires external approval support. Reload with a compatible client."),
+    }
+}

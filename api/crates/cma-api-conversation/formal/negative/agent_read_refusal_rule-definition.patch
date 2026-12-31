@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1915,3 +1915,3 @@
+             AgentRefusal::BeyondHead => fault is InvalidPage,
+-            AgentRefusal::Unavailable => fault is Other,
++            AgentRefusal::Unavailable => fault is Other || fault is UnsafeShare,
+             _ => false,

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3937,3 +3937,3 @@
+         AgentRefusal::Unavailable => ("agent_read_unavailable", "Agent history is temporarily unavailable."),
+-        AgentRefusal::Missing => ("agent_not_found", "The Agent is unavailable to this caller."),
++        AgentRefusal::Missing => ("agent_read_unavailable", "The Agent is unavailable to this caller."),
+         AgentRefusal::ExternalApprovalCapability => ("external_approval_capability_required", "This conversation requires external approval support. Reload with a compatible client."),

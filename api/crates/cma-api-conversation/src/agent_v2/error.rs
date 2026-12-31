@@ -1,8 +1,11 @@
+use crate::replay_rules::{
+    agent_http, agent_problem, agent_read_refusal, AgentReadFault, AgentRefusal,
+};
 use axum::{http::StatusCode, response::Response};
 use layer2_core::resource_access::{
     AccessError, MembershipError, ResourceAccessError, ResourceAccessStoreError,
 };
-use layer2_core::sandbox::AgentReadError;
+use layer2_core::sandbox::{AgentLiveError, AgentReadError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Error {
@@ -17,71 +20,88 @@ pub(super) enum Error {
     ExternalApprovalCapability,
 }
 impl Error {
+    // formal: no decision — Preserve the precise public error variant from the reader.
+    fn refusal(self) -> AgentRefusal {
+        match self {
+            Self::Live(AgentLiveError::Capacity) => AgentRefusal::LiveCapacity,
+            Self::Live(AgentLiveError::Unavailable) => AgentRefusal::LiveUnavailable,
+            Self::Query => AgentRefusal::Query,
+            Self::Cursor => AgentRefusal::Cursor,
+            Self::Incarnation => AgentRefusal::Incarnation,
+            Self::BeyondHead => AgentRefusal::BeyondHead,
+            Self::History => AgentRefusal::History,
+            Self::Unavailable => AgentRefusal::Unavailable,
+            Self::Missing => AgentRefusal::Missing,
+            Self::ExternalApprovalCapability => AgentRefusal::ExternalApprovalCapability,
+        }
+    }
+
+    // formal: core — Use the public code for the original event error. | replay_rules::agent_problem
     pub fn code(self) -> &'static str {
-        match self {
-            Self::Live(layer2_core::sandbox::AgentLiveError::Capacity) => {
-                "relay_observer_capacity_exhausted"
-            }
-            Self::Live(layer2_core::sandbox::AgentLiveError::Unavailable) => {
-                "agent_owner_unavailable"
-            }
-            Self::Query => "invalid_agent_events_query",
-            Self::Cursor => "invalid_agent_cursor",
-            Self::Incarnation => "agent_incarnation_changed",
-            Self::BeyondHead => "agent_cursor_beyond_head",
-            Self::History => "agent_history_unavailable",
-            Self::Unavailable => "agent_read_unavailable",
-            Self::Missing => "agent_not_found",
-            Self::ExternalApprovalCapability => "external_approval_capability_required",
-        }
+        agent_problem(self.refusal()).0
     }
+
+    // formal: core — Use the public guidance for the original event error. | replay_rules::agent_problem
     pub fn message(self) -> &'static str {
-        match self {
-            Self::Live(_) => "Agent observation capacity is temporarily unavailable.",
-            Self::Query => "Supply the documented Agent event query exactly once per field.",
-            Self::Cursor => "Supply a valid cursor from this Agent event API.",
-            Self::Incarnation => "The cursor does not belong to this Agent incarnation.",
-            Self::BeyondHead => "The cursor exceeds this Agent's durable history head.",
-            Self::History => "The requested Agent history cannot be verified.",
-            Self::Unavailable => "Agent history is temporarily unavailable.",
-            Self::Missing => "The Agent is unavailable to this caller.",
-            Self::ExternalApprovalCapability => "This conversation requires external approval support. Reload with a compatible client.",
-        }
+        agent_problem(self.refusal()).1
     }
+
+    // formal: core — Preserve the relay-specific response and the selected Agent event status. | replay_rules::agent_http
     pub fn response(self) -> Response {
-        if let Self::Live(error) = self {
+        let Some(status) = agent_http(self.refusal()) else {
+            let Self::Live(error) = self else {
+                unreachable!("only live observer errors use the relay response");
+            };
             return crate::conversation::live_failure(error);
-        }
-        let status = match self {
-            Self::Live(_) => unreachable!("handled above"),
-            Self::Query | Self::Cursor | Self::BeyondHead => StatusCode::BAD_REQUEST,
-            Self::Incarnation => StatusCode::CONFLICT,
-            Self::ExternalApprovalCapability => StatusCode::CONFLICT,
-            Self::Missing => StatusCode::NOT_FOUND,
-            Self::History | Self::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
         };
+        let status = StatusCode::from_u16(status).expect("fixed Agent event status");
         crate::conversation::failure(status, self.code(), self.message())
     }
 }
-impl From<AgentReadError> for Error {
-    fn from(value: AgentReadError) -> Self {
+
+impl From<AgentRefusal> for Error {
+    // formal: no decision — Carry the selected public refusal into the Agent event response.
+    fn from(value: AgentRefusal) -> Self {
         match value {
-            AgentReadError::NotFound
-            | AgentReadError::Forbidden
-            | AgentReadError::Access(ResourceAccessError::Access(
-                AccessError::NotFound
-                | AccessError::Forbidden
-                | AccessError::UnsafeInteractiveShare,
-            ))
-            | AgentReadError::Access(ResourceAccessError::Store(
-                ResourceAccessStoreError::NotFound,
-            ))
-            | AgentReadError::Access(ResourceAccessError::Membership(MembershipError::NotMember)) => {
-                Self::Missing
-            }
-            AgentReadError::Corrupt(_) => Self::History,
-            AgentReadError::InvalidPage => Self::BeyondHead,
-            _ => Self::Unavailable,
+            AgentRefusal::LiveCapacity => Self::Live(AgentLiveError::Capacity),
+            AgentRefusal::LiveUnavailable => Self::Live(AgentLiveError::Unavailable),
+            AgentRefusal::Query => Self::Query,
+            AgentRefusal::Cursor => Self::Cursor,
+            AgentRefusal::Incarnation => Self::Incarnation,
+            AgentRefusal::BeyondHead => Self::BeyondHead,
+            AgentRefusal::History => Self::History,
+            AgentRefusal::Unavailable => Self::Unavailable,
+            AgentRefusal::Missing => Self::Missing,
+            AgentRefusal::ExternalApprovalCapability => Self::ExternalApprovalCapability,
         }
+    }
+}
+
+impl From<AgentReadError> for Error {
+    // formal: core — Conceal unauthorized resources and retain distinct history and position failures. | replay_rules::agent_read_refusal
+    fn from(value: AgentReadError) -> Self {
+        let fault = match value {
+            AgentReadError::NotFound => AgentReadFault::Missing,
+            AgentReadError::Forbidden => AgentReadFault::Forbidden,
+            AgentReadError::Access(ResourceAccessError::Access(AccessError::NotFound)) => {
+                AgentReadFault::AccessMissing
+            }
+            AgentReadError::Access(ResourceAccessError::Access(AccessError::Forbidden)) => {
+                AgentReadFault::AccessDenied
+            }
+            AgentReadError::Access(ResourceAccessError::Access(
+                AccessError::UnsafeInteractiveShare,
+            )) => AgentReadFault::UnsafeShare,
+            AgentReadError::Access(ResourceAccessError::Store(
+                ResourceAccessStoreError::NotFound,
+            )) => AgentReadFault::StoreMissing,
+            AgentReadError::Access(ResourceAccessError::Membership(MembershipError::NotMember)) => {
+                AgentReadFault::NotMember
+            }
+            AgentReadError::Corrupt(_) => AgentReadFault::Corrupt,
+            AgentReadError::InvalidPage => AgentReadFault::InvalidPage,
+            _ => AgentReadFault::Other,
+        };
+        agent_read_refusal(fault).into()
     }
 }

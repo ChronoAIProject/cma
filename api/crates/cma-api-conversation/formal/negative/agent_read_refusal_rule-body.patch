@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3872,3 +3872,3 @@
+         AgentReadFault::InvalidPage => AgentRefusal::BeyondHead,
+-        AgentReadFault::Other => AgentRefusal::Unavailable,
++        AgentReadFault::UnsafeShare => AgentRefusal::Unavailable,
+         _ => AgentRefusal::Missing,

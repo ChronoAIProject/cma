@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1943,3 +1943,3 @@
+             DeniedFrame::Stop => !live || (wake && failed),
+-            DeniedFrame::Recheck => live && !wake,
++            DeniedFrame::Recheck => !wake,
+             DeniedFrame::Resume => live && wake && !failed,

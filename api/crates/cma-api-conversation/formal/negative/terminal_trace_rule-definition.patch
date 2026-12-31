@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1950,3 +1950,3 @@
+         match (terminal, observer) {
+-            (Some(pair), Some(port)) => Some((pair, port)),
++            (Some(pair), Some(port)) => None,
+             _ => None,

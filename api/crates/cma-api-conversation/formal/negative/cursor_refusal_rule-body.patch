@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3882,3 +3882,3 @@
+         CursorRefusal::Malformed => AgentRefusal::Cursor,
+-        CursorRefusal::WrongIncarnation => AgentRefusal::Incarnation,
++        CursorRefusal::WrongIncarnation => AgentRefusal::Cursor,
+         CursorRefusal::BeyondHead => AgentRefusal::BeyondHead,

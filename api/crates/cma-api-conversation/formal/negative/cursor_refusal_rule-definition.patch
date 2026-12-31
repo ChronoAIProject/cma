@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1922,3 +1922,3 @@
+         match result {
+-            AgentRefusal::Cursor => fault is Malformed,
++            AgentRefusal::Cursor => fault is Malformed || fault is WrongIncarnation,
+             AgentRefusal::Incarnation => fault is WrongIncarnation,

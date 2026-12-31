@@ -6,6 +6,7 @@ use layer2_core::{
 use sha2::{Digest, Sha256};
 
 impl Following {
+    // formal: no decision — Record the observed failure and authorization result with the original cursor.
     pub(super) fn trace_read_failure(
         &self,
         trace_id: Uuid,

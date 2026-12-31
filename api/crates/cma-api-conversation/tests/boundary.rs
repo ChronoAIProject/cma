@@ -666,6 +666,34 @@ async fn expect_problem(router: &axum::Router, request: Request<Body>, status: u
 }
 
 #[tokio::test]
+async fn agent_event_errors_keep_the_public_status_code_and_detail() {
+    let router = agent::router(false).await;
+    for (path, status, code, detail) in [
+        (
+            "/api/v2/agents/agt_fixture/events/head?other=1",
+            400,
+            "invalid_agent_events_query",
+            "Supply the documented Agent event query exactly once per field.",
+        ),
+        (
+            "/api/v2/agents/agt_absent/events/head",
+            404,
+            "agent_not_found",
+            "The Agent is unavailable to this caller.",
+        ),
+    ] {
+        let response = router.clone().oneshot(agent::request(path, None)).await.unwrap();
+        assert_eq!(response.status(), status);
+        assert_eq!(response.headers()["content-type"], "application/problem+json");
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["status"], status);
+        assert_eq!(body["code"], code);
+        assert_eq!(body["detail"], detail);
+    }
+}
+
+#[tokio::test]
 async fn agent_event_refuses_a_foreign_cursor_before_its_bound() {
     let router = agent::router(false).await;
     let cursor = format!("ag1.{}.18446744073709551615", "a".repeat(64));

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -3910,3 +3910,3 @@
+ pub fn denied_frame(live: bool, wake: bool, failed: bool) -> DeniedFrame {
+-    if !live {
++    if live {
+         return DeniedFrame::Stop;

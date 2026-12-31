@@ -114,20 +114,24 @@ pub(super) fn items(
 }
 
 /// An ignored preference preserves old servers and strict old event consumers during rollout.
+// formal: no decision — Supply the fixed message bindings token to the shared preference reader.
 pub(super) fn message_bindings(headers: &axum::http::HeaderMap) -> bool {
     preference(headers, "cma-message-bindings")
 }
 
+// formal: no decision — Supply the fixed live timestamps token to the shared preference reader.
 pub(super) fn live_timestamps(headers: &axum::http::HeaderMap) -> bool {
     preference(headers, "cma-live-observed-at")
 }
 
+// formal: no decision — Supply the fixed tool output token to the shared preference reader.
 pub(super) fn tool_output(headers: &axum::http::HeaderMap) -> bool {
     preference(headers, "cma-tool-output")
 }
 
 pub(crate) use crate::tool_exit_codes;
 
+// formal: no decision — Supply the fixed retained output token to the shared preference reader.
 pub(super) fn retained_output(headers: &axum::http::HeaderMap) -> bool {
     preference(headers, "cma-retained-output")
 }

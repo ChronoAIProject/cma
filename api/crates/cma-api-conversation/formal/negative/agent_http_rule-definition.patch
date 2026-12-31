@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -1934,3 +1934,3 @@
+             Some(404) => error is Missing,
+-            Some(409) => error is Incarnation || error is ExternalApprovalCapability,
++            Some(409) => error is Missing || error is Incarnation || error is ExternalApprovalCapability,
+             Some(503) => error is History || error is Unavailable,

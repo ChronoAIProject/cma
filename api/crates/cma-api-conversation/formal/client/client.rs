@@ -1,4 +1,8 @@
 use cma_api_conversation::{
+    agent_http, agent_problem, agent_read_refusal, cursor_refusal, denied_frame, terminal_trace,
+    AgentReadFault, AgentRefusal, DeniedFrame,
+};
+use cma_api_conversation::{
     binding_refresh, binding_release, legacy_start, observation_failure, observation_notice,
     receipt_read, replay_fallback, replay_format, replay_opening, response_frame_id,
     response_page_entry, response_page_seen, BindingRelease, ObservationNotice, ReceiptRead,
@@ -3072,5 +3076,83 @@ verus! {
         assert(!held);
         let result = replay_fallback(observation, personal, enabled);
         assert(result == (personal && enabled && observation.is_none()));
+    }
+
+    pub fn check_agent_read_refusal(fault: AgentReadFault) {
+        let denied = agent_read_refusal(AgentReadFault::UnsafeShare);
+        assert(denied == AgentRefusal::Missing); // checks agent_read_refusal_rule with check_agent_read_refusal in agent_event_errors_keep_the_public_status_code_and_detail
+        let unavailable = agent_read_refusal(AgentReadFault::Other);
+        assert(unavailable == AgentRefusal::Unavailable);
+        let invalid = agent_read_refusal(AgentReadFault::InvalidPage);
+        assert(invalid == AgentRefusal::BeyondHead);
+        let ghost integrity = fault is Corrupt;
+        let ghost hidden = fault is Forbidden || fault is AccessDenied || fault is UnsafeShare || fault is NotMember;
+        let result = agent_read_refusal(fault);
+        assert((result is History) == integrity);
+        assert(hidden ==> result is Missing);
+    }
+
+    pub fn check_cursor_refusal(fault: CursorRefusal) {
+        let foreign = cursor_refusal(CursorRefusal::WrongIncarnation);
+        assert(foreign == AgentRefusal::Incarnation); // checks cursor_refusal_rule with check_cursor_refusal in agent_event_refuses_a_foreign_cursor_before_its_bound
+        let invalid = cursor_refusal(CursorRefusal::Malformed);
+        assert(invalid == AgentRefusal::Cursor);
+        let future = cursor_refusal(CursorRefusal::BeyondHead);
+        assert(future == AgentRefusal::BeyondHead);
+        let ghost changed = fault is WrongIncarnation;
+        let result = cursor_refusal(fault);
+        assert((result is Incarnation) == changed);
+    }
+
+    pub fn check_agent_http(error: AgentRefusal) {
+        let missing = agent_http(AgentRefusal::Missing);
+        assert(missing == Some(404)); // checks agent_http_rule with check_agent_http in agent_event_errors_keep_the_public_status_code_and_detail
+        let invalid = agent_http(AgentRefusal::Query);
+        assert(invalid == Some(400));
+        let live = agent_http(AgentRefusal::LiveCapacity);
+        assert(live.is_none());
+        let result = agent_http(error);
+        assert(result.is_none() == (error is LiveCapacity || error is LiveUnavailable));
+        assert((result == Some(409)) == (error is Incarnation || error is ExternalApprovalCapability));
+        assert((result == Some(503)) == (error is Unavailable || error is History));
+    }
+
+    pub fn check_denied_frame(live: bool, wake: bool, failed: bool) {
+        let denied = denied_frame(false, false, false);
+        assert(denied == DeniedFrame::Stop); // checks denied_frame_rule with check_denied_frame in agent_stream_rejects_stale_attachment_and_expiry
+        let retry = denied_frame(true, false, true);
+        assert(retry == DeniedFrame::Recheck);
+        let skip = denied_frame(true, true, false);
+        assert(skip == DeniedFrame::Resume);
+        let result = denied_frame(live, wake, failed);
+        assert((result is Stop) == (!live || (wake && failed)));
+        assert((result is Recheck) == (live && !wake));
+        assert((result is Resume) == (live && wake && !failed));
+    }
+
+    pub fn check_terminal_trace(terminal: Option<(u64,u64)>, observer: Option<u64>) {
+        let absent = terminal_trace(None, Some(2u64));
+        assert(absent.is_none());
+        let available = terminal_trace(Some((9,3)), Some(2u64));
+        assert(available == Some(((9,3),2))); // checks terminal_trace_rule with check_terminal_trace in agent_stream_releases_only_current_fragments
+        let recorded = terminal_trace(terminal, observer);
+        assert(recorded.is_some() == (terminal.is_some() && observer.is_some()));
+        if let Some((pair, port)) = recorded {
+            assert(terminal == Some(pair) && observer == Some(port));
+        }
+    }
+
+    pub fn check_agent_problem(error: AgentRefusal) {
+        let missing = agent_problem(AgentRefusal::Missing);
+        assert(missing.0@ == "agent_not_found"@ && missing.1@ == "The Agent is unavailable to this caller."@); // checks agent_problem_rule with check_agent_problem in agent_event_errors_keep_the_public_status_code_and_detail
+        let cursor = agent_problem(AgentRefusal::Cursor);
+        assert(cursor.0@ == "invalid_agent_cursor"@ && cursor.1@ == "Supply a valid cursor from this Agent event API."@);
+        let public = agent_problem(error);
+        if matches!(error, AgentRefusal::Query) {
+            assert(public.0@ == "invalid_agent_events_query"@);
+        }
+        if matches!(error, AgentRefusal::Missing) {
+            assert(public.0@ == "agent_not_found"@);
+        }
     }
 }

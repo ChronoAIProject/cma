@@ -1906,4 +1906,67 @@ verus! {
     pub open spec fn replay_fallback_rule<T>(observation: Option<&T>, personal: bool, enabled: bool) -> bool {
         (personal && enabled) && observation is None
     }
+
+    pub open spec fn agent_read_refusal_rule(fault: AgentReadFault, result: AgentRefusal) -> bool {
+        match result {
+            AgentRefusal::Missing => fault is Missing || fault is Forbidden || fault is AccessMissing
+                || fault is AccessDenied || fault is UnsafeShare || fault is StoreMissing || fault is NotMember,
+            AgentRefusal::History => fault is Corrupt,
+            AgentRefusal::BeyondHead => fault is InvalidPage,
+            AgentRefusal::Unavailable => fault is Other,
+            _ => false,
+        }
+    }
+
+    pub open spec fn cursor_refusal_rule(fault: CursorRefusal, result: AgentRefusal) -> bool {
+        match result {
+            AgentRefusal::Cursor => fault is Malformed,
+            AgentRefusal::Incarnation => fault is WrongIncarnation,
+            AgentRefusal::BeyondHead => fault is BeyondHead,
+            _ => false,
+        }
+    }
+
+    pub open spec fn agent_http_rule(error: AgentRefusal, result: Option<u16>) -> bool {
+        match result {
+            None => error is LiveCapacity || error is LiveUnavailable,
+            Some(400) => error is Query || error is Cursor || error is BeyondHead,
+            Some(404) => error is Missing,
+            Some(409) => error is Incarnation || error is ExternalApprovalCapability,
+            Some(503) => error is History || error is Unavailable,
+            _ => false,
+        }
+    }
+
+    pub open spec fn denied_frame_rule(live: bool, wake: bool, failed: bool, result: DeniedFrame) -> bool {
+        match result {
+            DeniedFrame::Stop => !live || (wake && failed),
+            DeniedFrame::Recheck => live && !wake,
+            DeniedFrame::Resume => live && wake && !failed,
+        }
+    }
+
+    pub open spec fn terminal_trace_rule<T>(terminal: Option<(u64,u64)>, observer: Option<T>) -> Option<((u64,u64),T)> {
+        match (terminal, observer) {
+            (Some(pair), Some(port)) => Some((pair, port)),
+            _ => None,
+        }
+    }
+
+    pub open spec fn agent_problem_rule(error: AgentRefusal, result: (&'static str, &'static str)) -> bool {
+        let code = result.0@;
+        let message = result.1@;
+        match error {
+            AgentRefusal::LiveCapacity => code == "relay_observer_capacity_exhausted"@ && message == "Agent observation capacity is temporarily unavailable."@,
+            AgentRefusal::LiveUnavailable => code == "agent_owner_unavailable"@ && message == "Agent observation capacity is temporarily unavailable."@,
+            AgentRefusal::Query => code == "invalid_agent_events_query"@ && message == "Supply the documented Agent event query exactly once per field."@,
+            AgentRefusal::Cursor => code == "invalid_agent_cursor"@ && message == "Supply a valid cursor from this Agent event API."@,
+            AgentRefusal::Incarnation => code == "agent_incarnation_changed"@ && message == "The cursor does not belong to this Agent incarnation."@,
+            AgentRefusal::BeyondHead => code == "agent_cursor_beyond_head"@ && message == "The cursor exceeds this Agent's durable history head."@,
+            AgentRefusal::History => code == "agent_history_unavailable"@ && message == "The requested Agent history cannot be verified."@,
+            AgentRefusal::Unavailable => code == "agent_read_unavailable"@ && message == "Agent history is temporarily unavailable."@,
+            AgentRefusal::Missing => code == "agent_not_found"@ && message == "The Agent is unavailable to this caller."@,
+            AgentRefusal::ExternalApprovalCapability => code == "external_approval_capability_required"@ && message == "This conversation requires external approval support. Reload with a compatible client."@,
+        }
+    }
 }

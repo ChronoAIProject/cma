@@ -111,11 +111,11 @@ impl Following {
         true
     }
 
+    // formal: core — Record the original terminal pair only with a current observer. | replay_rules::terminal_trace
     fn trace_release(&mut self, frame: &Frame, outcome: Outcome, started: Option<Instant>) {
-        let Some((cursor, turn)) = frame.terminal else {
-            return;
-        };
-        let Some(observer) = terminal_observation::active() else {
+        let Some(((cursor, turn), observer)) =
+            crate::replay_rules::terminal_trace(frame.terminal, terminal_observation::active())
+        else {
             return;
         };
         // A reader or reconnect can release the same durable cursor again.
