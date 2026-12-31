@@ -1,5 +1,6 @@
 use cma_sandbox_domain::status::{
-    AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus, TERMINAL_STATUS_NAMES,
+    sandbox_status_form, stored_sandbox_status, AgentStatus, SandboxStatus, WorkspaceStatus,
+    WorktreeStatus, TERMINAL_STATUS_NAMES,
 };
 use cma_sandbox_domain::{SandboxCredentialPrerequisiteError, SandboxModelError};
 use serde_json::{from_value, json, to_value};
@@ -133,6 +134,93 @@ fn sandbox_status_traits() {
     const ACTIVE_ACCEPTS_WORK: bool = SandboxStatus::Active.accepts_work();
     const RETIRED: &str = SandboxStatus::Retired.name();
     assert_eq!((ACTIVE_ACCEPTS_WORK, RETIRED), (true, "retired"));
+}
+
+/// The derived codec that stored the status before.
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename = "SandboxStatus", rename_all = "snake_case")]
+enum DerivedSandboxStatus {
+    Provisioning,
+    Active,
+    Pausing,
+    Paused,
+    Reviving,
+    Rotating,
+    Retiring,
+    Failed,
+    Retired,
+}
+
+#[test]
+fn sandbox_status_keeps_every_stored_form() {
+    use serde::{
+        de::{value, IntoDeserializer},
+        Deserialize,
+    };
+    fn outcome<T: std::fmt::Debug, E: ToString>(read: Result<T, E>) -> Result<String, String> {
+        read.map(|status| format!("{status:?}"))
+            .map_err(|error| error.to_string())
+    }
+    let mut accepted = 0;
+    let mut same = |new: Result<String, String>, old: Result<String, String>| {
+        accepted += usize::from(old.is_ok());
+        assert_eq!(new, old);
+    };
+    let tags = [
+        "provisioning",
+        "active",
+        "pausing",
+        "paused",
+        "reviving",
+        "rotating",
+        "retiring",
+        "failed",
+        "retired",
+        "",
+        "Active",
+        "resuming",
+    ];
+    for tag in tags {
+        for form in [
+            json!(tag),
+            json!({tag: null}),
+            json!({tag: 1}),
+            json!({tag: null, "second": null}),
+            json!([tag]),
+        ] {
+            same(
+                outcome(from_value::<SandboxStatus>(form.clone())),
+                outcome(from_value::<DerivedSandboxStatus>(form.clone())),
+            );
+            let text = form.to_string();
+            same(
+                outcome(serde_json::from_str::<SandboxStatus>(&text)),
+                outcome(serde_json::from_str::<DerivedSandboxStatus>(&text)),
+            );
+        }
+    }
+    for form in [json!(null), json!(0), json!(true), json!({})] {
+        same(
+            outcome(from_value::<SandboxStatus>(form.clone())),
+            outcome(from_value::<DerivedSandboxStatus>(form)),
+        );
+    }
+    for place in 0..12_u32 {
+        let read = || IntoDeserializer::<value::Error>::into_deserializer(place);
+        same(
+            outcome(SandboxStatus::deserialize(read())),
+            outcome(DerivedSandboxStatus::deserialize(read())),
+        );
+    }
+    // Nine tags as text and as a key without content, both from a value and from a text, and nine places.
+    assert_eq!(accepted, 9 * 4 + 9);
+    for place in 0..9 {
+        let status = stored_sandbox_status(place).unwrap();
+        assert_eq!(sandbox_status_form(status), (place, status.as_str()));
+        let old = DerivedSandboxStatus::deserialize(json!(status.as_str())).unwrap();
+        assert_eq!(to_value(status).unwrap(), to_value(old).unwrap());
+    }
+    assert_eq!(stored_sandbox_status(9), None);
 }
 
 #[test]
