@@ -1,4 +1,7 @@
-use cma_operation_runner::workspace::attempt::{initialization_request_allowed, inspection_retry, setup_timeouts};
+use cma_operation_runner::workspace::attempt::{
+    initialization_request_allowed, initialization_send_action, initialization_target_action,
+    inspection_retry, setup_timeouts, InitializationAttempt,
+};
 
 verus! {
 
@@ -25,6 +28,18 @@ pub fn check_inspection_retry() {
     assert(transient);
     let retryable = inspection_retry("workspace_parent_retired", true);
     assert(retryable);
+}
+
+pub fn check_initialization_target_action<Target, Refusal>(observed: Result<Target, Refusal>) {
+    let result = initialization_target_action::<Target, (), Refusal>(observed);
+    assert((observed is Err) ==> result == Err(InitializationAttempt::TargetRefused(observed->Err_0))); // checks initialization_target_action_result with check_initialization_target_action in workspace_attempt::initialization_keeps_the_effect_order_and_exact_second_budget
+    assert((observed is Ok) ==> result == Ok(observed->Ok_0));
+}
+
+pub fn check_initialization_send_action<Reply>(observed: Option<Reply>) {
+    let result = initialization_send_action::<Reply, ()>(observed);
+    assert((observed is Some) ==> result == InitializationAttempt::Dispatched(observed->Some_0)); // checks initialization_send_action_result with check_initialization_send_action in workspace_attempt::initialization_keeps_the_effect_order_and_exact_second_budget
+    assert((observed is None) ==> result is FenceExpired);
 }
 
 }

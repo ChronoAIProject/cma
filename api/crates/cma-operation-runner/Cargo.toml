@@ -298,6 +298,8 @@ items = [
     "workspace::attempt::InitializationPort::sample_budget",
     "workspace::attempt::InitializationPort::send",
     "workspace::attempt::InitializationPort::transfer_prepared",
+    "workspace::attempt::initialization_target_action",
+    "workspace::attempt::initialization_send_action",
     "workspace::attempt::prepare_initialization",
     "workspace::attempt::run_initialization",
     "workspace::attempt::SetupTimeouts",
