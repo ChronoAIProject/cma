@@ -1,4 +1,4 @@
-use cma_conversation_domain::{next_log_sequence, observe_log_sequence};
+use cma_conversation_domain::{forgotten_resource, next_log_sequence, observe_log_sequence};
 
 verus! {
 
@@ -19,6 +19,13 @@ pub fn check_observe_log_sequence(cursor: u64, tail: u64) {
     let keeps_cursor = observe_log_sequence(8, 3);
     let equal = observe_log_sequence(8, 8);
     assert(observed == (if cursor >= tail { cursor } else { tail }) && follows_tail == 8 && keeps_cursor == 8 && equal == 8); // checks observe_log_sequence_rule with check_observe_log_sequence in sequence::log_sequence_observation_preserves_the_highest_value
+}
+
+pub fn check_forgotten_resource(resource_id: &str) {
+    let key = forgotten_resource(resource_id);
+    let first = forgotten_resource("a");
+    let second = forgotten_resource("b");
+    assert(key@ == resource_id@ && first@ == "a"@ && second@ == "b"@); // checks forgotten_resource_rule with check_forgotten_resource in sequence::forget_preserves_other_resource_reservations
 }
 
 } // verus!

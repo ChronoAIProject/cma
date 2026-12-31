@@ -14,4 +14,8 @@ pub open spec fn observe_log_sequence_rule(cursor: u64, tail: u64, observed: u64
     &&& observed == cursor || observed == tail
 }
 
+pub open spec fn forgotten_resource_rule(resource_id: &str, key: &str) -> bool {
+    key@ == resource_id@
+}
+
 } // verus!

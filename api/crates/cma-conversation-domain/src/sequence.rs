@@ -36,12 +36,12 @@ impl Sequences {
     }
 
     /// Drop process-local state after the durable owner is gone.
-    // formal: no decision — Remove the supplied resource key under the sequence mutex.
+    // formal: core — Remove the exact supplied resource key under the sequence mutex. | sequence::forgotten_resource
     pub fn forget(&self, resource_id: &str) {
         self.issued
             .lock()
             .unwrap_or_else(|lock| lock.into_inner())
-            .remove(resource_id);
+            .remove(forgotten_resource(resource_id));
     }
 }
 
@@ -55,6 +55,12 @@ pub fn next_log_sequence(cursor: u64, floor: u64) -> u64 {
 #[cfg_attr(verus_keep_ghost, verus_spec(observed => ensures observe_log_sequence_rule(cursor, tail, observed)))]
 pub fn observe_log_sequence(cursor: u64, tail: u64) -> u64 {
     cursor.max(tail)
+}
+
+// Projection — Use the supplied resource identifier as the sole key for removal.
+#[cfg_attr(verus_keep_ghost, verus_spec(key => ensures forgotten_resource_rule(resource_id, key)))]
+pub fn forgotten_resource(resource_id: &str) -> &str {
+    resource_id
 }
 
 #[cfg(test)]

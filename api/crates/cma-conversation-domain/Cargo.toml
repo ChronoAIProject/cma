@@ -76,6 +76,7 @@ items = [
 check = "exports"
 text = "Reserve the next durable log sequence and retain newer process-local reservations."
 items = [
+    "forgotten_resource",
     "next_log_sequence",
     "observe_log_sequence",
     "Sequences",

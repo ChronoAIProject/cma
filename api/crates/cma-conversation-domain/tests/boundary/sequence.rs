@@ -1,4 +1,6 @@
-use cma_conversation_domain::{next_log_sequence, observe_log_sequence, Sequences};
+use cma_conversation_domain::{
+    forgotten_resource, next_log_sequence, observe_log_sequence, Sequences,
+};
 
 #[test]
 fn next_log_sequence_advances_the_highest_value_until_saturation() {
@@ -29,4 +31,16 @@ fn log_sequence_observation_preserves_the_highest_value() {
     assert_eq!(sequences.observe("conversation", 2), 4);
     assert_eq!(sequences.observe("conversation", 8), 8);
     assert_eq!(sequences.next("conversation", 3), 9);
+}
+
+#[test]
+fn forget_preserves_other_resource_reservations() {
+    let sequences = Sequences::default();
+    assert_eq!(forgotten_resource("a"), "a");
+    assert_eq!(forgotten_resource("b"), "b");
+    assert_eq!(sequences.next("a", 4), 5);
+    assert_eq!(sequences.next("b", 9), 10);
+    sequences.forget("a");
+    assert_eq!(sequences.next("a", 0), 1);
+    assert_eq!(sequences.next("b", 0), 11);
 }

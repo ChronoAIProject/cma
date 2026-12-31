@@ -1,0 +1,5 @@
+--- a/src/sequence_spec.rs
++++ b/src/sequence_spec.rs
+@@ -18,1 +18,1 @@
+-    key@ == resource_id@
++    true
