@@ -2575,6 +2575,20 @@ items = [
     "cold_allocation_telemetry::ColdAllocationPhases::outcome",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Reconcile retained usage cursors and calculate the evidence delivery retry delay."
+items = [
+    "usage_delivery_reconciliation",
+    "usage_delivery_reconciliation::CursorInspectionError",
+    "usage_delivery_reconciliation::CursorInspectionError::Unavailable",
+    "usage_delivery_reconciliation::CursorInspectionError::Conflict",
+    "usage_delivery_reconciliation::cursor_digest_reads",
+    "usage_delivery_reconciliation::check_cursor_digest",
+    "usage_delivery_reconciliation::inspect_cursor_digests",
+    "usage_delivery_reconciliation::retry_seconds",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Define billing prices or drive sandbox lifecycle transitions."
