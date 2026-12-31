@@ -20,8 +20,8 @@ use layer2_core::sandbox::{
         StaleTurnSettlement,
     },
     Agent, AgentLogEntry, AgentLogKind, AgentMessageAssembly, AgentOperationDelivery,
-    AgentOperationIntent, AgentOperationRecord, AgentStatus, AgentUpdateOutcome, RuntimeBinding,
-    Sandbox, SandboxStatus,
+    AgentOperationIntent, AgentOperationRecord, AgentStatus, AgentUpdateOutcome,
+    ExternalApprovalResolution, RuntimeBinding, Sandbox, SandboxStatus, TypedFailure,
 };
 use layer2_core::{AgentId, RuntimeCapabilities, RuntimeCapability};
 use layer3_adapter::stale_turn::{SealedOutput, StaleTurnSeal, SEAL_VERSION};
@@ -553,6 +553,64 @@ async fn the_receipt_stands_on_the_settled_command() {
     }
     let published = PUBLISHED.lock().unwrap();
     assert!(published.contains(&(NOW.to_owned(), "committed")));
+}
+
+#[test]
+fn only_two_events_end_a_stale_turn() {
+    let failure = TypedFailure {
+        class: "agent_turn_no_progress".into(),
+        detail: "no progress".into(),
+    };
+    let turn_sequence = 11;
+    let failed = AgentLogKind::TurnFailed {
+        turn_sequence,
+        failure,
+    };
+    assert_eq!(turn_end(&failed), TurnEnd::Failed(11));
+    let interrupted = AgentLogKind::TurnInterrupted { turn_sequence };
+    assert_eq!(turn_end(&interrupted), TurnEnd::Interrupted(11));
+
+    // Every other event that names a turn, and two that name none.
+    for open in [
+        AgentLogKind::TurnStarted {
+            turn_sequence,
+            model: None,
+            origin_key: None,
+        },
+        AgentLogKind::TurnMetadataSet {
+            turn_sequence,
+            metadata: Default::default(),
+        },
+        AgentLogKind::TurnCompleted { turn_sequence },
+        AgentLogKind::ExternalApprovalRequested {
+            approval_id: "one".into(),
+            provider: "provider".into(),
+            turn_sequence,
+            revision: 1,
+            waiting_since: NOW.into(),
+            deadline_at: NOW.into(),
+        },
+        AgentLogKind::ExternalApprovalResolved {
+            approval_id: "one".into(),
+            provider: "provider".into(),
+            turn_sequence,
+            revision: 1,
+            resolution: ExternalApprovalResolution::Expired,
+        },
+        AgentLogKind::UsageUpdated {
+            input_tokens: 1,
+            output_tokens: 1,
+            context_used: 1,
+            context_window: None,
+            turn_sequence: Some(turn_sequence),
+            turn_input_tokens: 1,
+            turn_output_tokens: 1,
+        },
+        AgentLogKind::ConversationGap { frames: 1 },
+        AgentLogKind::Deleted,
+    ] {
+        assert_eq!(turn_end(&open), TurnEnd::Open, "{open:?}");
+    }
 }
 
 #[tokio::test]

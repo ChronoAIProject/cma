@@ -445,15 +445,18 @@ impl<P: SettlementPort> SettlementStore<'_, P> {
             .transpose()
             .map_err(unavailable)?;
         let entry = stored.as_ref().map(read_entry).transpose()?;
-        let confirmed = entry.as_ref().is_some_and(|entry| {
-            let stored = StoredEvent {
-                agent: entry.agent_id.as_str(),
-                sequence: entry.seq,
-                same_kind: entry.kind == event.kind,
-                at: &entry.appended_at,
-            };
-            event_confirms_receipt(stored, agent.id.as_str(), event.seq, &receipt.terminal_at)
-        });
+        let confirmed = match &entry {
+            Some(entry) => {
+                let stored = StoredEvent {
+                    agent: entry.agent_id.as_str(),
+                    sequence: entry.seq,
+                    same_kind: entry.kind == event.kind,
+                    at: &entry.appended_at,
+                };
+                event_confirms_receipt(stored, agent.id.as_str(), event.seq, &receipt.terminal_at)
+            }
+            None => false,
+        };
         if !confirmed {
             return Err(unavailable(
                 "stale-turn receipt has no matching terminal event",
@@ -548,7 +551,7 @@ fn proof_read_error(error: ScanError) -> TransactionLogError {
     TransactionLogError::Domain(unavailable(error))
 }
 
-// formal: core — Find the event of the proof that ends its turn. | Domain event | Read the turn of the event and wrap the first match. | stale_turns::settlement::rules::event_ends_turn
+// formal: core — Find the event of the proof that ends its turn. | Domain event | stale_turns::settlement::turn_end reads the turn of each event, and the first match is taken. | stale_turns::settlement::rules::event_ends_turn
 fn terminal_event(
     proof: &StaleTurnSettlement,
 ) -> Result<(u64, &AgentLogEntry), TransactionLogError> {
@@ -558,23 +561,21 @@ fn terminal_event(
         .conversation
         .active_turn
         .ok_or(CONFLICT)?;
-    proof
-        .checkpoint()
-        .outcome
-        .appended
-        .iter()
-        .find(|event| {
-            let end = match &event.kind {
-                AgentLogKind::TurnFailed { turn_sequence, .. } => TurnEnd::Failed(*turn_sequence),
-                AgentLogKind::TurnInterrupted { turn_sequence } => {
-                    TurnEnd::Interrupted(*turn_sequence)
-                }
-                _ => TurnEnd::Open,
-            };
-            event_ends_turn(end, turn, proof.interrupt().is_some())
-        })
-        .map(|event| (turn, event))
-        .ok_or(CONFLICT)
+    for event in &proof.checkpoint().outcome.appended {
+        if event_ends_turn(turn_end(&event.kind), turn, proof.interrupt().is_some()) {
+            return Ok((turn, event));
+        }
+    }
+    Err(CONFLICT)
+}
+
+// formal: blocked — Name the turn that a failed or an interrupted event ends. No other event ends a stale turn. | Domain event | The event type belongs to another crate. | stale_turn_settlement::only_two_events_end_a_stale_turn
+pub fn turn_end(kind: &AgentLogKind) -> TurnEnd {
+    match kind {
+        AgentLogKind::TurnFailed { turn_sequence, .. } => TurnEnd::Failed(*turn_sequence),
+        AgentLogKind::TurnInterrupted { turn_sequence } => TurnEnd::Interrupted(*turn_sequence),
+        _ => TurnEnd::Open,
+    }
 }
 
 // formal: no decision — Answer a failure for which the read budget is no reason.

@@ -4287,6 +4287,7 @@ items = [
     "stale_turns::settlement::rules::source_is_unsettled",
     "stale_turns::settlement::rules::term_path",
     "stale_turns::settlement::rules::turn_length",
+    "stale_turns::settlement::turn_end",
 ]
 
 [[package.metadata.cma.does]]

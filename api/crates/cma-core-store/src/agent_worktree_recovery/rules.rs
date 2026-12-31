@@ -87,7 +87,7 @@ pub enum UncertainCommit<M, T> {
     Prove { written: M, at: T },
 }
 
-// Rule — An uncertain commit is never repeated. Its written change is searched at the time of the session.
+// Rule — No new transaction starts after an uncertain commit. Its written change is searched at the time of the session.
 #[cfg_attr(verus_keep_ghost, verus_spec(next => ensures recovery_uncertain_rule(written, at, next)))]
 pub fn uncertain_commit<M, T>(written: Option<M>, at: Option<T>) -> UncertainCommit<M, T> {
     match written {
