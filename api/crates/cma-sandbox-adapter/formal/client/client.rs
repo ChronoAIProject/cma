@@ -552,3 +552,5 @@ mod hosted_reply;
 mod hosted_runtime_decode;
 
 mod hosted_observation;
+
+mod hosted_sign_in;

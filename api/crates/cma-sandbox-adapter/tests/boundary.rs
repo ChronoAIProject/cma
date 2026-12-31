@@ -943,3 +943,6 @@ mod hosted_runtime_decode;
 
 #[path = "boundary/hosted_observation.rs"]
 mod hosted_observation;
+
+#[path = "boundary/hosted_sign_in.rs"]
+mod hosted_sign_in;

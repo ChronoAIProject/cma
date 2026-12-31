@@ -117,6 +117,7 @@ mod retained_json;
 #[path = "runtime_decode_bridge.rs"]
 mod runtime_decode;
 mod sandbox_owner;
+#[path = "sign_in_retention_bridge.rs"]
 mod sign_in_retention;
 mod startup_timing;
 mod subscriptions;

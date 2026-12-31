@@ -1,0 +1,7 @@
+--- a/src/hosted/sign_in_policy.rs
++++ b/src/hosted/sign_in_policy.rs
+@@ -21,3 +21,3 @@
+         url: url?,
+-        code: if user_code.is_some() { user_code } else { code },
++        code,
+         message,

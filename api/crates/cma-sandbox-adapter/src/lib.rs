@@ -147,3 +147,5 @@ pub use hosted::{runtime_decode, runtime_decode_policy};
 pub use hosted::{acp_observations as hosted_observations,
     observation_policy as hosted_observation_policy,
     observation_retention as hosted_observation_retention};
+
+pub use hosted::{sign_in_policy as hosted_sign_in_policy, sign_in_retention as hosted_sign_in};

@@ -1661,3 +1661,20 @@ items = [
     "hosted_observation_policy::hosted_observation_storage",
     "hosted_observation_policy::hosted_observation_usage",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select and weigh the original Hosted sign-in notice fields."
+items = [
+    "hosted_sign_in",
+    "hosted_sign_in::read",
+    "hosted_sign_in::from_frame",
+    "hosted_sign_in::weight",
+    "hosted_sign_in_policy",
+    "hosted_sign_in_policy::SignInFields",
+    "hosted_sign_in_policy::SignInFields::url",
+    "hosted_sign_in_policy::SignInFields::code",
+    "hosted_sign_in_policy::SignInFields::message",
+    "hosted_sign_in_policy::sign_in_fields",
+    "hosted_sign_in_policy::sign_in_frame",
+]

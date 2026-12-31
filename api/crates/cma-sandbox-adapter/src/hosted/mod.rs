@@ -78,3 +78,6 @@ pub mod runtime_decode_policy;
 pub mod acp_observations;
 pub mod observation_policy;
 pub mod observation_retention;
+
+pub mod sign_in_policy;
+pub mod sign_in_retention;

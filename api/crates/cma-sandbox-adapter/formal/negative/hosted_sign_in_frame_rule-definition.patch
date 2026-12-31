@@ -1,0 +1,7 @@
+--- a/src/hosted/sign_in_policy_spec.rs
++++ b/src/hosted/sign_in_policy_spec.rs
+@@ -20,3 +20,3 @@
+     if method is Some && method->Some_0@ == "elicitation/create"@ {
+-        result == params
++        result is None || result == params
+     } else {

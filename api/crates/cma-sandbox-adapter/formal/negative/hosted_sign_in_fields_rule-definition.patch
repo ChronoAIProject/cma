@@ -1,0 +1,7 @@
+--- a/src/hosted/sign_in_policy_spec.rs
++++ b/src/hosted/sign_in_policy_spec.rs
+@@ -11,3 +11,3 @@
+         Some(fields) => url == Some(fields.url) && fields.message == message
+-            && fields.code == (if user_code is Some { user_code } else { code }),
++            && (fields.code == user_code || fields.code == code),
+         None => url is None,

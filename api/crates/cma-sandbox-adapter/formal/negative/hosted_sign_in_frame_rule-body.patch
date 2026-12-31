@@ -1,0 +1,7 @@
+--- a/src/hosted/sign_in_policy.rs
++++ b/src/hosted/sign_in_policy.rs
+@@ -30,3 +30,3 @@
+         if method == "elicitation/create" {
+-            return params;
++            return None;
+         }
