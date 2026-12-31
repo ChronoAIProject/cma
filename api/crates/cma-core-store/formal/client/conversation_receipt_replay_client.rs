@@ -1,5 +1,5 @@
 use cma_core_store::conversation_receipt_replay::{
-    receipt_includes, receipt_progress, receipt_row, receipt_tail_matches, ReceiptRow, ReceiptState,
+    receipt_agent_query, receipt_includes, receipt_progress, receipt_row, receipt_tail_matches, ReceiptRow, ReceiptState,
 };
 use vstd::prelude::*;
 
@@ -50,5 +50,14 @@ verus! {
                 }
             }
         }
+    }
+
+    fn check_receipt_agent_query(agent: &str) {
+        proof! { reveal_strlit("_id"); reveal_strlit("agt_requested"); }
+        let query = receipt_agent_query("agt_requested");
+        assert(query.0@ == "_id"@); // checks receipt_agent_query_rule with conversation_receipt_replay_client::check_receipt_agent_query in conversation_receipt_replay::receipt_query_keeps_the_exact_agent_key
+        assert(query.1@ == "agt_requested"@);
+        let actual = receipt_agent_query(agent);
+        assert(actual.0@ == "_id"@ && actual.1@ == agent@);
     }
 }

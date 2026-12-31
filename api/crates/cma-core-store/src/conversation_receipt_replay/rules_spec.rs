@@ -24,4 +24,8 @@ verus! {
             result == prior
         }
     }
+
+    pub open spec fn receipt_agent_query_rule(agent: &str, query: (&str, &str)) -> bool {
+        query.0@ == "_id"@ && query.1@ == agent@
+    }
 }
