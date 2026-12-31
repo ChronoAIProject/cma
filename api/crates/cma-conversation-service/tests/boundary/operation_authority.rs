@@ -62,3 +62,32 @@ fn operation_authority_preserves_caller_and_scope() {
     assert!(operation_authority(None::<u8>, Some(9u16)) == OperationAuthority::Command(9u16));
     assert!(operation_authority(None::<u8>, None::<u16>) == OperationAuthority::Personal);
 }
+
+#[test]
+fn owned_agent_refusals_preserve_visibility_order() {
+    use cma_conversation_service::operation_authority::rules::{
+        authorized_operation_read, AgentReadAccess, AgentReadRefusal,
+    };
+    use cma_sandbox_domain::status::AgentStatus::{Ready, Working};
+
+    let scoped = AgentReadAccess::Scoped;
+    let allowed = AgentReadAccess::Personal { interact: true };
+    let denied = AgentReadAccess::Personal { interact: false };
+    let stopped = Some(&"owner stop");
+    assert_eq!(
+        authorized_operation_read("agent", "other", scoped, Working, stopped),
+        Err(AgentReadRefusal::NotFound)
+    );
+    assert_eq!(
+        authorized_operation_read("agent", "agent", denied, Working, stopped),
+        Err(AgentReadRefusal::NotFound)
+    );
+    assert_eq!(
+        authorized_operation_read("agent", "agent", scoped, Working, stopped),
+        Err(AgentReadRefusal::Stopped(Working))
+    );
+    assert_eq!(
+        authorized_operation_read("agent", "agent", allowed, Ready, None::<&&str>),
+        Ok(())
+    );
+}

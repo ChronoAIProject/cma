@@ -66,4 +66,27 @@ pub fn check_operation_authority(settings: Option<u8>, command: Option<u16>) {
     assert(result is Personal <==> settings is None && command is None);
 }
 
+pub fn check_authorized_operation_read(
+    requested: &str,
+    observed: &str,
+    access: cma_conversation_service::operation_authority::rules::AgentReadAccess,
+    status: AgentStatus,
+    stop_reason: Option<&u64>,
+) {
+    use cma_conversation_service::operation_authority::rules::{
+        authorized_operation_read, AgentReadAccess, AgentReadRefusal,
+    };
+
+    let denied = AgentReadAccess::Personal { interact: false };
+    let denied_read = authorized_operation_read("agent", "agent", denied, AgentStatus::Working, Some(&2u64));
+    assert(denied_read == Err(AgentReadRefusal::NotFound)); // checks authorized_operation_read_rule with operation_authority_client::check_authorized_operation_read in operation_authority::owned_agent_refusals_preserve_visibility_order
+    let scoped = authorized_operation_read("agent", "agent", AgentReadAccess::Scoped, AgentStatus::Working, Some(&2u64));
+    assert(scoped == Err(AgentReadRefusal::Stopped(AgentStatus::Working)));
+    let accepted = authorized_operation_read("agent", "agent", AgentReadAccess::Scoped, AgentStatus::Ready, None::<&u64>);
+    assert(accepted is Ok);
+    let checked = authorized_operation_read(requested, observed, access, status, stop_reason);
+    assert(requested@ != observed@ ==> checked == Err(AgentReadRefusal::NotFound));
+    assert(checked == Err(AgentReadRefusal::Stopped(status)) ==> requested@ == observed@ && stop_reason is Some);
+}
+
 }

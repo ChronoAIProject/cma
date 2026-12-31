@@ -1,0 +1,9 @@
+--- a/src/operation_authority/rules_spec.rs
++++ b/src/operation_authority/rules_spec.rs
+@@ -48,5 +48,5 @@
+         Ok(()) => visible && stop_reason is None,
+         Err(AgentReadRefusal::NotFound) => !visible,
+-        Err(AgentReadRefusal::Stopped(original)) => visible && stop_reason is Some && original == status,
++        Err(AgentReadRefusal::Stopped(original)) => stop_reason is Some && original == status,
+     }
+ }

@@ -82,3 +82,38 @@ pub fn operation_authority<S, C>(settings: Option<S>, command: Option<C>) -> Ope
         (None, None) => OperationAuthority::Personal,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum AgentReadAccess {
+    Scoped,
+    Personal { interact: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentReadRefusal {
+    NotFound,
+    Stopped(AgentStatus),
+}
+
+// Rule — An unrecognized or inaccessible Agent is absent to the caller.
+// Only an identified and authorized Agent may return its original stop status.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures authorized_operation_read_rule(requested, observed, access, status, stop_reason, result)))]
+pub fn authorized_operation_read<R>(
+    requested: &str,
+    observed: &str,
+    access: AgentReadAccess,
+    status: AgentStatus,
+    stop_reason: Option<&R>,
+) -> Result<(), AgentReadRefusal> {
+    if !operation_agent_identity(requested, observed)
+        || matches!(access, AgentReadAccess::Personal { interact: false })
+    {
+        return Err(AgentReadRefusal::NotFound);
+    }
+    match operation_agent_stop(status, stop_reason) {
+        Ok(()) => Ok(()),
+        Err(status) => Err(AgentReadRefusal::Stopped(status)),
+    }
+}

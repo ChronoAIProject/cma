@@ -34,4 +34,21 @@ pub open spec fn operation_authority_rule<S, C>(settings: Option<S>, command: Op
     }
 }
 
+pub open spec fn authorized_operation_read_rule<R>(
+    requested: &str,
+    observed: &str,
+    access: AgentReadAccess,
+    status: AgentStatus,
+    stop_reason: Option<&R>,
+    result: Result<(), AgentReadRefusal>,
+) -> bool {
+    let visible = requested@ == observed@
+        && (access is Scoped || access == AgentReadAccess::Personal { interact: true });
+    match result {
+        Ok(()) => visible && stop_reason is None,
+        Err(AgentReadRefusal::NotFound) => !visible,
+        Err(AgentReadRefusal::Stopped(original)) => visible && stop_reason is Some && original == status,
+    }
+}
+
 }

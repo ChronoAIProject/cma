@@ -1,0 +1,9 @@
+--- a/src/operation_authority/rules.rs
++++ b/src/operation_authority/rules.rs
+@@ -109,5 +109,5 @@
+ ) -> Result<(), AgentReadRefusal> {
+     if !operation_agent_identity(requested, observed)
+-        || matches!(access, AgentReadAccess::Personal { interact: false })
++        || matches!(access, AgentReadAccess::Personal { interact: true })
+     {
+         return Err(AgentReadRefusal::NotFound);

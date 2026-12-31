@@ -1,7 +1,7 @@
 use super::*;
 use crate::operation_authority::rules::{
-    operation_agent_identity, operation_agent_stop, operation_authority, operation_caller,
-    OperationAuthority, OperationCaller,
+    authorized_operation_read, operation_authority, operation_caller, AgentReadAccess,
+    AgentReadRefusal, OperationAuthority, OperationCaller,
 };
 use layer2_core::resource_access::{AccessDecision, ResourceCapability};
 use layer2_core::sandbox::{agent_io::resource_operation_error, Sandbox};
@@ -29,6 +29,7 @@ impl AgentOperationService {
 
     }
 
+    // formal: core — Bind the observed Agent to its source and apply the exact refusal order. | operation_authority::rules::authorized_operation_read
     pub(crate) async fn owned_agent(
         &self,
         caller: &Caller,
@@ -48,25 +49,33 @@ impl AgentOperationService {
             OperationAuthority::Personal => None,
         };
         let (agent, parent) = if let Some(lineage) = lineage {
-            let agent = lineage
-                .agent
-                .filter(|agent| operation_agent_identity(id.as_str(), agent.id.as_str()))
-                .ok_or(AgentOperationError::NotFound)?;
-            (agent, Some(lineage.sandbox))
+            (lineage.agent, Some(lineage.sandbox))
         } else {
             let agent = AgentStore::get_agent(self.store.as_ref(), id)
                 .await
-                .map_err(operation_store_error)?
-                .filter(|agent| {
-                    operation_agent_identity(id.as_str(), agent.id.as_str())
-                        && AccessDecision::personal(caller, &agent.owner)
-                            .allows(ResourceCapability::Interact)
-                })
-                .ok_or(AgentOperationError::NotFound)?;
+                .map_err(operation_store_error)?;
             (agent, None)
         };
-        operation_agent_stop(agent.status, agent.requested_stop_reason.as_ref())
-            .map_err(|status| AgentOperationError::StatusConflict { status })?;
+        let agent = agent.ok_or(AgentOperationError::NotFound)?;
+        let access = if parent.is_some() {
+            AgentReadAccess::Scoped
+        } else {
+            AgentReadAccess::Personal {
+                interact: AccessDecision::personal(caller, &agent.owner)
+                    .allows(ResourceCapability::Interact),
+            }
+        };
+        authorized_operation_read(
+            id.as_str(),
+            agent.id.as_str(),
+            access,
+            agent.status,
+            agent.requested_stop_reason.as_ref(),
+        )
+        .map_err(|refusal| match refusal {
+            AgentReadRefusal::NotFound => AgentOperationError::NotFound,
+            AgentReadRefusal::Stopped(status) => AgentOperationError::StatusConflict { status },
+        })?;
         Ok((agent, parent))
     }
 }
