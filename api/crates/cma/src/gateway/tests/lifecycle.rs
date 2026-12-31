@@ -33,15 +33,14 @@ pub(super) fn external_at(server: &Server, base: &str, public: &str) -> Arc<Gate
         auth: Arc::new(Tokens),
         gateway: client::GatewayClient::new(
             http.clone(),
-            GatewayConfig {
+            gateway_endpoints(&GatewayConfig {
                 binding_preparation_enabled: false,
                 conversation_reset_enabled: false,
                 base_url: base.into(),
                 public_url: public.into(),
                 public_api_url: public.into(),
                 public_api_aliases: vec![],
-            }
-            .endpoints(),
+            }),
             "https://nyx.example".into(),
         )
         .unwrap(),

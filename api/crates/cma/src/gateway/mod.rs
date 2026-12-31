@@ -47,6 +47,16 @@ impl OwnerTokens for AuthState {
         AuthState::bot_owner_token(self, owner).await
     }
 }
+// formal: no decision — Borrow the four configured endpoint fields as supplied.
+fn gateway_endpoints(config: &GatewayConfig) -> client::GatewayEndpoints<'_> {
+    client::GatewayEndpoints {
+        base_url: &config.base_url,
+        public_url: &config.public_url,
+        public_api_url: &config.public_api_url,
+        public_api_aliases: &config.public_api_aliases,
+    }
+}
+
 impl GatewayBots {
     pub fn new(
         config: &GatewayConfig,
@@ -65,7 +75,7 @@ impl GatewayBots {
             auth,
             gateway: client::GatewayClient::new(
                 http.clone(),
-                config.endpoints(),
+                gateway_endpoints(config),
                 nyxid_url.trim_end_matches('/').into(),
             )?,
             nyxid: nyxid::NyxidClient {

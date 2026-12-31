@@ -82,15 +82,14 @@ async fn generic_channel_creation_and_updates_never_send_native_platform_or_rout
     let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let client = client::GatewayClient::new(
         reqwest::Client::new(),
-        GatewayConfig {
+        gateway_endpoints(&GatewayConfig {
             binding_preparation_enabled: false,
             conversation_reset_enabled: false,
             base_url: base.clone(),
             public_url: base.clone(),
             public_api_url: "https://new-bot.example/event-gateway".into(),
             public_api_aliases: vec!["https://bot.example/event-gateway".into()],
-        }
-        .endpoints(),
+        }),
         "https://identity.example".into(),
     )
     .unwrap();

@@ -276,15 +276,14 @@ impl GatewayBots {
             auth: std::sync::Arc::new(NoBotTokens),
             gateway: GatewayClient::new(
                 http.clone(),
-                crate::config::GatewayConfig {
+                super::gateway_endpoints(&crate::config::GatewayConfig {
                     binding_preparation_enabled: false,
                     conversation_reset_enabled: false,
                     base_url: gateway_base.into(),
                     public_url: gateway_base.into(),
                     public_api_url: gateway_base.into(),
                     public_api_aliases: vec![],
-                }
-                .endpoints(),
+                }),
                 identity.into(),
             )
             .unwrap(),
