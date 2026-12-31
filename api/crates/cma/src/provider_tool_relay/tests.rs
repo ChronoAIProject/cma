@@ -153,7 +153,9 @@ async fn relay_refuses_redirect_encoded_or_oversized_responses_and_escaped_crede
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_GATEWAY, "mode {mode}");
         let body = to_bytes(response.into_body(), 1024).await.unwrap();
-        assert!(!contains(&body, SECRET.as_bytes()));
+        assert!(!body
+            .windows(SECRET.len())
+            .any(|part| part == SECRET.as_bytes()));
         assert_eq!(
             calls.load(Ordering::SeqCst),
             1,
