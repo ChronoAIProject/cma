@@ -51,7 +51,9 @@ impl OwnershipCoordinator {
         };
         let (operation, may_publish) = match existing {
             Some(operation) => {
-                if target.is_some_and(|target| operation.placement_target() != Some(target)) {
+                if target.is_some_and(|target| {
+                    !Self::matches_captured_placement(target, operation.placement_target())
+                }) {
                     return Ok(None);
                 }
                 (operation, false)

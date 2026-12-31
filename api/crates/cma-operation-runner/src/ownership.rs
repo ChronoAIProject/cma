@@ -3,6 +3,7 @@
 use cma_sandbox_contract::owner_protocol::ReceiverConfirmationCustody;
 use cma_sandbox_domain::lease::{ActiveOpLease, OpExecPhase};
 use cma_sandbox_domain::ownership::{Member, Membership, OwnershipError, PROTOCOL_VERSION};
+use cma_types::{AgentId, SandboxId};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -73,6 +74,29 @@ pub fn same_owner(admitted: OwnerIdentity<'_>, received: OwnerIdentity<'_>) -> b
         && admitted.instance_id == received.instance_id
         && admitted.epoch == received.epoch
         && admitted.protocol == received.protocol
+}
+
+/// The two durable identifiers in an Agent placement.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct AcquisitionPlacement<'a> {
+    pub agent: &'a AgentId,
+    pub sandbox: &'a SandboxId,
+}
+
+/// A scoped acquisition may reuse only the same captured Agent and Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acquisition_placement_result(requested, captured, result)))]
+pub fn acquisition_placement_matches(
+    requested: AcquisitionPlacement<'_>,
+    captured: Option<AcquisitionPlacement<'_>>,
+) -> bool {
+    match captured {
+        Some(captured) => {
+            requested.agent.as_str() == captured.agent.as_str()
+                && requested.sandbox.as_str() == captured.sandbox.as_str()
+        }
+        None => false,
+    }
 }
 
 /// A late grant is confirmed only by the same owner with at least the original expiry.

@@ -798,3 +798,6 @@ mod late_acquisition_client;
 
 #[path = "legacy_handoff_client.rs"]
 mod legacy_handoff_client;
+
+#[path = "acquisition_placement_client.rs"]
+mod acquisition_placement_client;

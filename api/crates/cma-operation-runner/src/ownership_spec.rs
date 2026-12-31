@@ -58,6 +58,14 @@ pub open spec fn owner_identity_result(
         == (received.agent_id@, received.instance_id@, received.epoch, received.protocol))
 }
 
+pub open spec fn acquisition_placement_result(
+    requested: AcquisitionPlacement<'_>, captured: Option<AcquisitionPlacement<'_>>, result: bool,
+) -> bool {
+    result <==> (captured matches Some(placement)
+        && (requested.agent.0@, requested.sandbox.0@)
+            == (placement.agent.0@, placement.sandbox.0@))
+}
+
 pub open spec fn late_acquisition_readback_result(
     granted: (OwnerIdentity<'_>, i64), readback: Option<(OwnerIdentity<'_>, i64)>, result: bool,
 ) -> bool {

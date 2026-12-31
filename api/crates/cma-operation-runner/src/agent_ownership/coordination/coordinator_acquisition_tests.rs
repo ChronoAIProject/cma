@@ -5,6 +5,10 @@ use crate::agent_ownership::coordination::{
 };
 
 async fn coordinator() -> Arc<OwnershipCoordinator> {
+    coordinator_with_policy(MaintenancePolicy::ContainFailures).await
+}
+
+async fn coordinator_with_policy(policy: MaintenancePolicy) -> Arc<OwnershipCoordinator> {
     OwnershipCoordinator::register_with_policy(
         Arc::new(MemoryOwnershipStore::at_fixed_time(1)),
         Member {
@@ -17,7 +21,7 @@ async fn coordinator() -> Arc<OwnershipCoordinator> {
             max_owned_agents: 1,
         },
         false,
-        MaintenancePolicy::ContainFailures,
+        policy,
     )
     .await
     .unwrap()
@@ -859,5 +863,24 @@ async fn late_grants_need_a_confirmed_local_lease_for_both_commands_and_relays()
                 assert!(manager.local(&id).await.is_none(), "{outcome}");
             }
         }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn wrong_parent_does_not_join_or_consume_a_pending_acquisition() {
+    for policy in [MaintenancePolicy::Legacy, MaintenancePolicy::ContainFailures] {
+        let manager = coordinator_with_policy(policy).await;
+        let id = AgentId("agent".into());
+        let target = manager.store.placement_target(&id).await.unwrap().unwrap();
+        let pending = manager.start_acquisition_for(&id, None, Some(&target)).unwrap();
+        let wrong = AgentPlacementTarget {
+            agent_id: id.clone(),
+            sandbox_id: cma_types::SandboxId("other-parent".into()),
+        };
+        assert!(manager.acquire_target(&wrong).await.unwrap().is_none());
+        let slots = manager.owned.lock().unwrap();
+        let slot = slots.get(&id).unwrap();
+        assert!(slot.authority.is_none());
+        assert!(Arc::ptr_eq(slot.acquisition.as_ref().unwrap(), &pending));
     }
 }

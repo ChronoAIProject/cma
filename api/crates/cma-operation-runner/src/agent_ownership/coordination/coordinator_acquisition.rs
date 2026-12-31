@@ -6,9 +6,10 @@ use crate::agent_ownership::coordination::{
     Settlement, PROTOCOL_VERSION,
 };
 use crate::ownership::{
-    acquired_custody, acquisition_identity_matches, acquisition_is_newer, acquisition_publication,
-    late_acquisition_readback_matches, lease_span_is_live, renewal_lifetime_ms, same_owner,
-    AcquiredCustody, AcquisitionPublicationFacts, AcquisitionRefusal, SampledDeadline,
+    acquired_custody, acquisition_identity_matches, acquisition_is_newer,
+    acquisition_placement_matches, acquisition_publication, late_acquisition_readback_matches,
+    lease_span_is_live, renewal_lifetime_ms, same_owner, AcquiredCustody, AcquisitionPlacement,
+    AcquisitionPublicationFacts, AcquisitionRefusal, SampledDeadline,
 };
 
 impl OwnershipCoordinator {
@@ -84,7 +85,9 @@ impl OwnershipCoordinator {
             None => None,
         };
         if let Some(operation) = existing {
-            if target.is_some_and(|target| operation.placement_target() != Some(target)) {
+            if target.is_some_and(|target| {
+                !Self::matches_captured_placement(target, operation.placement_target())
+            }) {
                 return Ok(None);
             }
             return self
@@ -123,11 +126,30 @@ impl OwnershipCoordinator {
             .await
     }
 
+    // formal: core — Borrow the Agent and Sandbox identifiers carried by the canonical placement records. | ownership::acquisition_placement_matches
+    pub(super) fn matches_captured_placement(
+        requested: &AgentPlacementTarget,
+        captured: Option<&AgentPlacementTarget>,
+    ) -> bool {
+        let requested = AcquisitionPlacement {
+            agent: &requested.agent_id,
+            sandbox: &requested.sandbox_id,
+        };
+        let captured = captured.map(|placement| AcquisitionPlacement {
+            agent: &placement.agent_id,
+            sandbox: &placement.sandbox_id,
+        });
+        acquisition_placement_matches(requested, captured)
+    }
+
+    // formal: core — A scoped request needs the proved exact placement before returning the retained Arc. | ownership::acquisition_placement_matches
     pub(super) fn match_acquired_parent(
         authority: Arc<Authority>,
         target: Option<&AgentPlacementTarget>,
     ) -> Result<Option<Arc<Authority>>, OwnershipError> {
-        if target.is_some_and(|target| authority.placement_target() != Some(target)) {
+        if target.is_some_and(|target| {
+            !Self::matches_captured_placement(target, authority.placement_target())
+        }) {
             return Err(OwnershipError::Stale);
         }
         Ok(Some(authority))

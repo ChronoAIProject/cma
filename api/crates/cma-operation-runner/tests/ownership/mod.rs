@@ -1272,3 +1272,30 @@ fn legacy_retirement_readbacks_keep_their_distinct_rules() {
         Some(OwnerIdentity { epoch: 8, ..owner })
     ));
 }
+
+#[test]
+fn acquisition_requires_both_captured_placement_ids() {
+    use cma_operation_runner::ownership::{acquisition_placement_matches, AcquisitionPlacement};
+    use cma_types::{AgentId, SandboxId};
+
+    let agent = AgentId("agent".into());
+    let sandbox = SandboxId("sandbox".into());
+    let foreign_agent = AgentId("foreign-agent".into());
+    let foreign_sandbox = SandboxId("foreign-sandbox".into());
+    let requested = AcquisitionPlacement {
+        agent: &agent,
+        sandbox: &sandbox,
+    };
+    assert!(acquisition_placement_matches(requested, Some(requested)));
+    assert!(!acquisition_placement_matches(requested, None));
+    let wrong_agent = AcquisitionPlacement {
+        agent: &foreign_agent,
+        ..requested
+    };
+    assert!(!acquisition_placement_matches(requested, Some(wrong_agent)));
+    let wrong_parent = AcquisitionPlacement {
+        sandbox: &foreign_sandbox,
+        ..requested
+    };
+    assert!(!acquisition_placement_matches(requested, Some(wrong_parent)));
+}
