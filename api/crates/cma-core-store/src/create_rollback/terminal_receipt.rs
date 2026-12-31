@@ -1,5 +1,6 @@
 //! Decode and validate the stored Create rollback receipt without starting a transaction.
 
+use super::rules::{detached_home_route, ordinary_home_route, OrdinaryHomeRoute, RollbackHomeCandidate};
 use super::{DetachedHomeAuthority, RollbackHome};
 use crate::{work_schema::sandbox_terminal_receipt_fence, CoreStore};
 use layer2_core::sandbox::{
@@ -57,15 +58,10 @@ pub fn bind_rollback_home(
     detached_home: Option<&DetachedHomeAuthority>,
     claim_cleanup: Option<&NativePoolCleanup>,
 ) -> Result<(), SandboxStoreError> {
-    if let Some(detached) = detached_home {
-        if kind != MajorOpKind::ProvisionSandbox || observed_home.is_some() {
-            return Err(SandboxStoreError::Conflict);
-        }
-        let origin = detached
-            .home_receipt
-            .native_authority
-            .as_deref()
-            .ok_or(SandboxStoreError::Conflict)?;
+    let detached = detached_home.map(|home| (home, home.home_receipt.native_authority.as_deref()));
+    if let Some((detached, origin)) = detached_home_route(kind, observed_home.is_some(), detached)
+        .map_err(|()| SandboxStoreError::Conflict)?
+    {
         match failed.lifecycle.home.as_deref_mut() {
             None => {
                 failed.lifecycle.home = Some(Box::new(SandboxHome {
@@ -101,19 +97,27 @@ pub fn bind_rollback_home(
         }
         return Ok(());
     }
-    let unreconciled_home = failed
+    let current = failed
         .lifecycle
         .home
         .as_deref_mut()
-        .filter(|home| !home.released && home.receipt.is_none() && home.native_pool.is_none());
-    match (unreconciled_home, observed_home) {
-        (Some(home), Some(RollbackHome::Observed(receipt))) => home
+        .map(|home| RollbackHomeCandidate {
+            released: home.released,
+            has_receipt: home.receipt.is_some(),
+            has_native_pool: home.native_pool.is_some(),
+            home,
+        });
+    let observed = observed_home.map(|observation| match observation {
+        RollbackHome::Observed(receipt) => Some(receipt),
+        RollbackHome::Outstanding => None,
+    });
+    match ordinary_home_route(current, observed) {
+        OrdinaryHomeRoute::Bind(home, receipt) => home
             .bind(*receipt)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
-        (Some(_), Some(RollbackHome::Outstanding)) => {}
-        (Some(home), None) => home.released = true,
-        (None, Some(_)) => return Err(SandboxStoreError::Conflict),
-        (None, None) => {}
+        OrdinaryHomeRoute::Release(home) => home.released = true,
+        OrdinaryHomeRoute::Keep => {}
+        OrdinaryHomeRoute::Conflict => return Err(SandboxStoreError::Conflict),
     }
     if let Some(cleanup) = claim_cleanup {
         let native = failed

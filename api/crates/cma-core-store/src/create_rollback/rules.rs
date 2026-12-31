@@ -159,3 +159,63 @@ pub fn startup_publication<W, E, C>(
         settlement,
     ]
 }
+
+/// A detached Home requires cold provisioning, no competing observation, and native authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures detached_home_route_rule(kind, has_observed, detached, result),
+))]
+pub fn detached_home_route<D, A>(
+    kind: MajorOpKind,
+    has_observed: bool,
+    detached: Option<(D, Option<A>)>,
+) -> Result<Option<(D, A)>, ()> {
+    match detached {
+        None => Ok(None),
+        Some((home, Some(authority)))
+            if matches!(kind, MajorOpKind::ProvisionSandbox) && !has_observed =>
+        {
+            Ok(Some((home, authority)))
+        }
+        Some(_) => Err(()),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RollbackHomeCandidate<H> {
+    pub home: H,
+    pub released: bool,
+    pub has_receipt: bool,
+    pub has_native_pool: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum OrdinaryHomeRoute<H, R> {
+    Bind(H, R),
+    Release(H),
+    Keep,
+    Conflict,
+}
+
+/// Bind or release only a pending, non-pool Home. An outstanding observation waits.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures ordinary_home_route_rule(current, observed, result),
+))]
+pub fn ordinary_home_route<H, R>(
+    current: Option<RollbackHomeCandidate<H>>,
+    observed: Option<Option<R>>,
+) -> OrdinaryHomeRoute<H, R> {
+    let pending = match current {
+        Some(candidate)
+            if !candidate.released && !candidate.has_receipt && !candidate.has_native_pool =>
+        {
+            Some(candidate.home)
+        }
+        _ => None,
+    };
+    match (pending, observed) {
+        (Some(home), Some(Some(receipt))) => OrdinaryHomeRoute::Bind(home, receipt),
+        (Some(home), None) => OrdinaryHomeRoute::Release(home),
+        (Some(_), Some(None)) | (None, None) => OrdinaryHomeRoute::Keep,
+        (None, Some(_)) => OrdinaryHomeRoute::Conflict,
+    }
+}

@@ -1,7 +1,8 @@
 use cma_core_store::create_rollback::rules::{
-    compact_home_receipt_matches, prepared_agent_lease_matches, startup_failure_route,
-    startup_identity, startup_lineage_matches, startup_publication, startup_receipt_matches,
-    startup_write_authority, StartupFailureRoute, StartupIdentity, StartupPublication,
+    compact_home_receipt_matches, detached_home_route, ordinary_home_route,
+    prepared_agent_lease_matches, startup_failure_route, startup_identity, startup_lineage_matches,
+    startup_publication, startup_receipt_matches, startup_write_authority, OrdinaryHomeRoute,
+    RollbackHomeCandidate, StartupFailureRoute, StartupIdentity, StartupPublication,
 };
 use cma_sandbox_domain::{
     lease::{LeaseObservation, MajorOpKind},
@@ -146,5 +147,42 @@ verus! {
             && with_receipt@[2] == Some(StartupPublication::SettleCommand(3u64))
             && without_receipt@[2] is None;
         assert(exact); // checks startup_publication_rule with create_rollback_client::linked_startup_publication in create_rollback::startup_publication_writes_agent_before_parent_and_command
+    }
+
+    pub fn linked_detached_home_route(kind: MajorOpKind, has_observed: bool, input: Option<(u64, Option<u64>)>) {
+        let decision = detached_home_route(kind, has_observed, input);
+        let provisioning = detached_home_route(MajorOpKind::ProvisionSandbox, false, Some((17u64, Some(29u64))));
+        let competing = detached_home_route(MajorOpKind::ProvisionSandbox, true, Some((17u64, Some(29u64))));
+        let foreign = detached_home_route(MajorOpKind::ReviveSandbox, false, Some((17u64, Some(29u64))));
+        let ghost exact = (match decision {
+            Ok(None) => input is None,
+            Ok(Some((home, authority))) => kind is ProvisionSandbox && !has_observed
+                && input == Some((home, Some(authority))),
+            Err(()) => input is Some && (kind != MajorOpKind::ProvisionSandbox || has_observed
+                || (input matches Some((_, authority)) && authority is None)),
+        }) && provisioning == Ok(Some((17u64, 29u64))) && competing == Err(()) && foreign == Err(());
+        assert(exact); // checks detached_home_route_rule with create_rollback_client::linked_detached_home_route in create_rollback::detached_home_requires_exclusive_provisioning_and_native_authority
+    }
+
+    pub fn linked_ordinary_home_route(
+        home: u64, released: bool, has_receipt: bool, has_native_pool: bool, observation: Option<Option<u64>>,
+    ) {
+        let decision = ordinary_home_route(Some(RollbackHomeCandidate {
+            home, released, has_receipt, has_native_pool,
+        }), observation);
+        let pending = ordinary_home_route(Some(RollbackHomeCandidate {
+            home: 13u64, released: false, has_receipt: false, has_native_pool: false,
+        }), Some(Some(21u64)));
+        let settled = ordinary_home_route(Some(RollbackHomeCandidate {
+            home: 13u64, released: false, has_receipt: true, has_native_pool: false,
+        }), Some(Some(21u64)));
+        let ghost available = !released && !has_receipt && !has_native_pool;
+        let ghost exact = (match observation {
+            Some(Some(receipt)) if available => decision == OrdinaryHomeRoute::Bind(home, receipt),
+            None if available => decision == OrdinaryHomeRoute::Release(home),
+            Some(_) if !available => decision is Conflict,
+            _ => decision is Keep,
+        }) && pending == OrdinaryHomeRoute::Bind(13u64, 21u64) && settled is Conflict;
+        assert(exact); // checks ordinary_home_route_rule with create_rollback_client::linked_ordinary_home_route in create_rollback::ordinary_home_routes_only_pending_unattached_records
     }
 }
