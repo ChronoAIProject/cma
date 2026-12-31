@@ -4,8 +4,12 @@ pub open spec fn diff_char_boundary(input: Seq<u8>, end: int) -> bool {
     end == 0 || end == input.len() || (0 < end < input.len() && (input[end] < 0x80 || input[end] > 0xBF))
 }
 
+pub open spec fn diff_quota(written: usize) -> int {
+    if written <= 16384 { 16384 - (written as int) } else { 0 }
+}
+
 pub open spec fn diff_append_rule(input: Seq<u8>, written: usize, plan: DiffAppend) -> bool {
-    let quota = max(0, 16384 - (written as int));
+    let quota = diff_quota(written);
     &&& plan.bytes <= input.len()
     &&& plan.bytes <= quota
     &&& diff_char_boundary(input, plan.bytes as int)
@@ -24,7 +28,7 @@ pub open spec fn diff_line_rule(before: DiffLineCounts, change: DiffLineChange, 
 
 pub open spec fn diff_report_mode_rule<T>(files: Seq<(T, FileDiffCounts)>, mode: DiffReportMode) -> bool {
     &&& (mode is Empty <==> files.is_empty())
-    &&& (mode is Incomplete <==> exists|n: int| 0 <= n < files.len() && !#[trigger] files[n].1.exact)
+    &&& (mode is Incomplete <==> exists|n: int| 0 <= n < files.len() && !(#[trigger] files[n].1.exact))
 }
 
 

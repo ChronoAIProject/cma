@@ -126,7 +126,10 @@ pub fn diff_append(input: &[u8], written: usize) -> DiffAppend {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             input@.len() == input.len(),
-            max_end == min(input@.len() as int, max(0, 16384 - (written as int))),
+            budget == diff_quota(written),
+            max_end <= budget,
+            max_end <= input.len(),
+            max_end == budget || max_end == input.len(),
             end <= max_end <= input.len(),
             forall|n: int| end < n <= max_end ==> !diff_char_boundary(input@, n),
         decreases end
@@ -202,7 +205,7 @@ pub fn diff_report_mode<T>(files: &[(T, FileDiffCounts)]) -> DiffReportMode {
         invariant
             index <= files.len(),
             forall|n: int| 0 <= n < index ==> #[trigger] files@[n].1.exact,
-        decreases files.len() - index,
+        decreases files.len() - index
     ))]
     while index < files.len() {
         if !files[index].1.exact {
@@ -228,7 +231,7 @@ pub fn diff_total_lines<T>(files: &[(T, FileDiffCounts)]) -> Option<DiffLineCoun
             index <= files.len(),
             (total.added as int, total.removed as int) == diff_counts_through(files@, index as int),
             forall|n: int| 0 <= n <= index ==> #[trigger] diff_counts_fit(files@, n),
-        decreases files.len() - index,
+        decreases files.len() - index
     ))]
     while index < files.len() {
         let lines = files[index].1.lines;
@@ -245,7 +248,7 @@ mod budget_tests {
     use super::*;
     #[test]
     fn degraded_file_has_no_exact_totals_and_does_not_spend_the_next_files_budget() {
-        let fields: agent_client_protocol_schema::v1::ToolCallUpdateFields =
+        let fields: crate::ToolCallUpdateFields =
             serde_json::from_value(serde_json::json!({"content":[
                 {"type":"diff", "path":"first", "oldText":"a\nb\nc\n", "newText":"a\nx\nc\n"},
                 {"type":"diff", "path":"second", "oldText":"before\n", "newText":"after\n"}
