@@ -1,5 +1,6 @@
 import {
   ApiError,
+  raceWithAbortSignal,
   type Cma,
   type V2ResponseReceipt,
   type V2ResponseControls,
@@ -15,7 +16,7 @@ import {
 } from './journal';
 import { IdentityChangedError } from './identity';
 import { inputRetryAt, recoverAgentInput, submitAgentInput } from './submit';
-import { createTransportPreparation } from './preparation';
+import { createTransportPreparation, type OpeningAccountRead } from './preparation';
 import { withRequestRecovery, type RecoveryPolicy, type RequestRecovery } from './requestRecovery';
 import { StopRetryObservation } from './stopRetryObservation';
 import {
@@ -359,12 +360,18 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
     expectedOwner?: string,
     onIdentity?: (session: AgentV2Session) => void,
     onFinalCheck?: () => void,
+    account?: OpeningAccountRead,
   ): Promise<AgentV2Session | undefined> => {
     read.signal?.throwIfAborted();
     const checkIdentity =
       expectedOwner === undefined ? undefined : guardAgentTransportIdentity(options.storage);
-    const user = await gate.check(read.signal);
+    const earlyAccount =
+      account === undefined || read.signal === undefined
+        ? undefined
+        : await raceWithAbortSignal(read.signal, () => account);
+    const user = earlyAccount === undefined ? await gate.check(read.signal) : earlyAccount.user;
     read.signal?.throwIfAborted();
+    earlyAccount?.assertCurrent();
     checkIdentity?.();
     if (expectedOwner !== undefined && user !== expectedOwner) throw new IdentityChangedError();
     if (user === undefined) throw new Error('Sign in to open this Agent.');
@@ -394,7 +401,7 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
     }
     // Eligibility crosses an IO boundary, so only an existing v2 selection can
     // reuse the immediately preceding account check. Legacy semantics stay intact.
-    if (!IDENTITY_HANDOFF_ENABLED || selected !== 'responses_v2') {
+    if (!IDENTITY_HANDOFF_ENABLED || selected !== 'responses_v2' || earlyAccount !== undefined) {
       onFinalCheck?.();
       await session.authorize(read.signal);
     }
@@ -416,6 +423,19 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
   return {
     open,
     legacySession,
+    /** Overlap only the account read with access classification. */
+    async readOpeningAccount(signal: AbortSignal): OpeningAccountRead {
+      const assertCurrent = guardAgentTransportIdentity(options.storage);
+      const user = await gate.check(signal);
+      signal.throwIfAborted();
+      return {
+        user,
+        assertCurrent() {
+          signal.throwIfAborted();
+          assertCurrent();
+        },
+      };
+    },
     identityFence: () => guardAgentTransportIdentity(options.storage),
     ...createTransportPreparation(select, open, gate.check),
   };

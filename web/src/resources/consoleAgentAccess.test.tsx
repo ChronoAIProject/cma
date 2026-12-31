@@ -172,6 +172,8 @@ it.each(['personal', 'shared', 'denied'] as const)(
   'keeps transport selection and protected loading behind %s access classification',
   async (access) => {
     const h = harness();
+    let finishAccount!: (owner: string) => void;
+    h.currentUser.mockImplementationOnce(() => new Promise((resolve) => (finishAccount = resolve)));
     const sdk = createClient({ fetch: async () => Response.json({ ...WIRE_AGENT, id: 'agt_1' }) });
     const detail = await sdk.agents.readAccessible('agt_1');
     let finish!: (value: typeof detail) => void;
@@ -198,7 +200,11 @@ it.each(['personal', 'shared', 'denied'] as const)(
       });
       return { state, controller };
     });
-    await act(async () => {});
+    await waitFor(() => expect(h.currentUser).toHaveBeenCalledOnce());
+    const [accountSignal] = h.currentUser.mock.calls[0]!;
+    expect(accountSignal?.aborted).toBe(false);
+    if (access === 'personal') await act(async () => finishAccount('alice'));
+    expect(sessionStorage.length).toBe(0);
     expect(h.eligibility).not.toHaveBeenCalled();
     expect(h.snapshot).not.toHaveBeenCalled();
     expect(h.head).not.toHaveBeenCalled();
@@ -213,6 +219,10 @@ it.each(['personal', 'shared', 'denied'] as const)(
       expect(h.snapshot).toHaveBeenCalled();
       expect(h.head).toHaveBeenCalled();
     } else {
+      expect(accountSignal?.aborted).toBe(true);
+      await act(async () => finishAccount('alice'));
+      expect(sessionStorage.length).toBe(0);
+      expect(h.eligibility).not.toHaveBeenCalled();
       expect(view.result.current.state.personalAgentId).toBeUndefined();
       expect(agentRead).not.toHaveBeenCalled();
       expect(h.snapshot).not.toHaveBeenCalled();
@@ -226,6 +236,8 @@ it.each(['personal', 'shared', 'denied'] as const)(
 
 it('classifies a directly opened retired Agent without preparing any runtime projections', async () => {
   const h = harness();
+  let finishAccount!: (owner: string) => void;
+  h.currentUser.mockImplementationOnce(() => new Promise((resolve) => (finishAccount = resolve)));
   const sdk = createClient({
     fetch: async () =>
       Response.json({
@@ -238,7 +250,12 @@ it('classifies a directly opened retired Agent without preparing any runtime pro
   const prepare = vi.spyOn(client.agentTransport!, 'prepareOpening');
   const read = vi.spyOn(client, 'readAgent');
   const view = renderHook(() => useConsoleAgentAccess(client, 'agt_1', 'alice', 0, navigate, true));
+  await waitFor(() => expect(h.currentUser).toHaveBeenCalledOnce());
+  const [accountSignal] = h.currentUser.mock.calls[0]!;
   await waitFor(() => expect(view.result.current.agentAccess.state.status).toBe('ready'));
+  expect(accountSignal?.aborted).toBe(true);
+  await act(async () => finishAccount('alice'));
+  expect(sessionStorage.length).toBe(0);
   expect(view.result.current.personalAgentId).toBe('agt_1');
   expect(prepare).not.toHaveBeenCalled();
   expect(h.eligibility).not.toHaveBeenCalled();

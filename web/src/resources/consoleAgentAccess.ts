@@ -138,6 +138,10 @@ export function useConsoleAgentAccess(
       retired,
     agentAccess.personalLineage,
     authEpoch,
+    client.resourceViews !== undefined &&
+      hasCurrentIdentity &&
+      !opening.retained &&
+      agentAccess.state.status === 'loading',
   );
   const showDownloadNotice =
     visible &&
