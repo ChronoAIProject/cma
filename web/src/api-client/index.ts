@@ -1,5 +1,14 @@
 export { SandboxFundingError, type SandboxStanding } from './sandbox-funding.js';
 export { retryAfterMilliseconds, readBytes, errorFromBody, readJsonBody } from './http.js';
+export {
+  MAX_RETRY_DELAY_MS,
+  jitteredRetryDelay,
+  retryDelay,
+  serverDelay,
+  validRetryDelay,
+  waitForDelay,
+  waitUntil,
+} from './retry.js';
 /** Typed, repository-only client for CMA's public resource APIs. */
 
 export { Cma, createClient } from './client.js';

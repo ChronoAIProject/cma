@@ -1,7 +1,7 @@
 import { beforeEach, expect, it } from 'vitest';
 import { TransportError } from '@cma/client';
 import { harness, json } from './controller.fixture';
-import { checkRestoredStop, recoverV2Control } from './controls';
+import { checkStop, recoverV2Control } from './controls';
 import { controlReceipt } from './controls.fixture';
 import { clearAgentTransport } from './journal';
 import { IdentityChangedError } from './identity';
@@ -38,6 +38,11 @@ it.each([
       order.push('lookup');
       return lookupResponse();
     });
+    const observe = h.observe.getMockImplementation()!;
+    h.observe.mockImplementation((...args) => {
+      order.push('target');
+      return observe(...args);
+    });
     const submit = h.control.getMockImplementation()!;
     h.control.mockImplementation(async (...args) => {
       order.push('POST');
@@ -46,8 +51,16 @@ it.each([
 
     await recoverV2Control(h.session, new AbortController().signal);
 
-    expect(order).toEqual(['identity', 'lookup', 'identity', 'POST', 'identity']);
-    expect(h.observe).not.toHaveBeenCalled();
+    expect(order).toEqual([
+      'identity',
+      'lookup',
+      'identity',
+      'target',
+      'identity',
+      'POST',
+      'identity',
+    ]);
+    expect(h.stopAccess).toHaveBeenCalledOnce();
     expect(h.control.mock.calls[0]![0]).toBe(h.intent.responseId);
     const request = h.control.mock.calls[0]![1]!;
     expect(JSON.parse(String(request.body))).toEqual(h.intent.body);
@@ -70,7 +83,9 @@ it.each(['account', 'unavailable', 'abort', 'epoch', 'intent'] as const)(
       if (change === 'intent') h.session.journal.refusedControl(h.intent.key);
       return 'alice';
     });
-    await expect(recoverV2Control(h.session, controller.signal)).rejects.toThrow();
+    const recovery = recoverV2Control(h.session, controller.signal);
+    if (change === 'intent') await recovery;
+    else await expect(recovery).rejects.toThrow();
     expect(h.control).not.toHaveBeenCalled();
     expect(h.controlLookup).not.toHaveBeenCalled();
     expect(h.observe).not.toHaveBeenCalled();
@@ -81,9 +96,12 @@ it.each(['account', 'unavailable'] as const)(
   'does not publish acceptance after a post-response %s failure',
   async (failure) => {
     const h = await retained();
-    h.currentUser.mockResolvedValueOnce('alice').mockResolvedValueOnce('alice');
-    if (failure === 'account') h.currentUser.mockResolvedValueOnce('bob');
-    else h.currentUser.mockRejectedValueOnce(new Error('identity unavailable'));
+    const submit = h.control.getMockImplementation()!;
+    h.control.mockImplementationOnce((...args) => {
+      if (failure === 'account') h.currentUser.mockResolvedValueOnce('bob');
+      else h.currentUser.mockRejectedValueOnce(new Error('identity unavailable'));
+      return submit(...args);
+    });
     await expect(recoverV2Control(h.session, new AbortController().signal)).rejects.toThrow();
     expect(h.control).toHaveBeenCalledOnce();
     if (failure === 'account')
@@ -92,13 +110,15 @@ it.each(['account', 'unavailable'] as const)(
   },
 );
 
-it('recovers an unavailable pre-dispatch check with a fresh read and no observation', async () => {
+it('keeps the retained Stop available after a temporary identity failure', async () => {
   const h = await retained(true);
   h.currentUser.mockRejectedValueOnce(new TransportError('temporary identity failure'));
-  await recoverV2Control(h.session, new AbortController().signal);
-  expect(h.currentUser).toHaveBeenCalledTimes(4);
+  const recover = () => recoverV2Control(h.session, new AbortController().signal);
+  await expect(recover()).rejects.toThrow('temporary identity failure');
+  expect(h.control).not.toHaveBeenCalled();
+  await recover();
   expect(h.control).toHaveBeenCalledOnce();
-  expect(h.observe).not.toHaveBeenCalled();
+  expect(h.observe).toHaveBeenCalledOnce();
 });
 
 it('retains a lost receipt and retries the exact key and body under fresh authority', async () => {
@@ -107,13 +127,12 @@ it('retains a lost receipt and retries the exact key and body under fresh author
   await expect(recoverV2Control(h.session, new AbortController().signal)).rejects.toThrow();
   expect(h.session.journal.readControl()).toEqual(h.intent);
   await recoverV2Control(h.session, new AbortController().signal);
-  expect(h.currentUser).toHaveBeenCalledTimes(5);
   expect(h.control).toHaveBeenCalledTimes(2);
   const [first, next] = h.control.mock.calls;
   expect(next![0]).toBe(first![0]);
   expect(next![1]!.body).toBe(first![1]!.body);
   expect(new Headers(next![1]!.headers).get('idempotency-key')).toBe(h.intent.key);
-  expect(h.observe).not.toHaveBeenCalled();
+  expect(h.observe).toHaveBeenCalledTimes(2);
 });
 
 it.each([
@@ -139,9 +158,8 @@ it.each([
     code,
   });
   expect(h.session.journal.readControl()).toBeNull();
-  expect(h.currentUser).toHaveBeenCalledTimes(2);
   expect(h.control).toHaveBeenCalledOnce();
-  expect(h.observe).not.toHaveBeenCalled();
+  expect(h.observe).toHaveBeenCalledOnce();
 });
 
 it.each(['accepted', 'absent'] as const)(
@@ -171,7 +189,9 @@ it.each(['account', 'intent'] as const)(
         control: controlReceipt(h.intent.responseId, h.intent.body),
       });
     });
-    const receipt = checkRestoredStop(h.session, h.intent, new AbortController().signal);
+    const receipt = checkStop(h.session, h.intent, {
+      signal: new AbortController().signal,
+    });
     if (change === 'account') await expect(receipt).rejects.toBeInstanceOf(IdentityChangedError);
     else {
       await receipt;

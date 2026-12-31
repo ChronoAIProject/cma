@@ -191,6 +191,7 @@ def check_web_jobs(documents)
   names = jobs.flat_map { |job| job.fetch('steps').drop(WEB_SETUP).map { |s| s['name'] } }
   owned = names - WEB_BROWSER_SETUP
   require_check(names.none?(&:nil?) && owned.uniq.size == owned.size, 'a Web step must run in exactly one job')
+  check_web_independent_steps(job_map)
   check_web_units(job_map)
   check_web_quality(job_map.fetch('web-quality'), setup)
   require_check(job_map.fetch('web').fetch('steps').none? { |step|
@@ -204,6 +205,18 @@ def check_web_jobs(documents)
     require_check(other_jobs.all? { |job| job.fetch('steps').none? { |s| s['name'] == producer } } &&
       copies.all? { |found| found.size == 1 } && copies.flatten(1).uniq.size == 1,
       "#{producer} must be identical in each browser job")
+  end
+end
+
+# After its setup, a job runs every suite. A failed or slow suite must not hide the ones after it.
+def check_web_independent_steps(jobs)
+  {'web' => 'npm-install', 'web-lifecycle' => 'browser_install'}.each do |name, setup|
+    steps = jobs.fetch(name).fetch('steps')
+    ready = steps.index { |step| step['id'] == setup }
+    suites = steps.drop(ready + 1).select { |step| step.key?('run') }
+    require_check(suites.any? && suites.all? { |step|
+      step['if'] == "!cancelled() && steps.#{setup}.outcome == 'success'"
+    }, "each suite of #{name} must run after its setup, whatever the suites before it report")
   end
 end
 
@@ -235,14 +248,13 @@ def check_web_units(jobs)
 end
 
 def check_web_quality(job, setup)
-  install = setup.last.merge('id' => 'npm-install')
   lint = {'name' => 'Lint', 'timeout-minutes' => 5, 'run' => 'npm run lint'}
   types = {'name' => 'Type check', 'if' => "!cancelled() && steps.npm-install.outcome == 'success'",
     'timeout-minutes' => 5, 'run' => 'npm run typecheck'}
   require_check(job == {
     'name' => 'Web lint and types', 'runs-on' => 'ubuntu-latest',
     'defaults' => {'run' => {'working-directory' => 'web'}}, 'timeout-minutes' => 15,
-    'steps' => setup.take(WEB_SETUP - 1) + [install, lint, types]
+    'steps' => setup + [lint, types]
   }, 'Web lint and types must run both bounded checks after the shared locked setup')
   scripts = JSON.parse(File.read(File.join(__dir__, '../../web/package.json'))).fetch('scripts')
   require_check(scripts.values_at('lint', 'typecheck') == ['eslint . --max-warnings=0', 'tsc --noEmit'],
@@ -289,6 +301,8 @@ WEB_JOB_MUTATIONS = [
   ->(d) { d['ci-web-required']['jobs']['web-result']['needs'].delete('web-quality') },
   ->(d) { d['ci-web-required']['jobs'].delete('web-quality') },
   ->(d) { d['ci-web']['jobs']['web']['steps'] << {'name' => 'Lint', 'run' => 'npm run lint'} },
+  ->(d) { d['ci-web']['jobs']['web']['steps'].find { |s| s['name'] == 'Web artifact identity contract' }.delete('if') },
+  ->(d) { d['ci-web']['jobs']['web-lifecycle']['steps'].find { |s| s['id'] == 'sandbox_status_filter' }.delete('if') },
   ->(d) { d['ci-web']['jobs']['web']['steps'] << {'name' => 'Advisory typecheck', 'run' => 'npm run typecheck'} },
   ->(d) { d['ci-web-required']['jobs'].delete('web-result') },
   ->(d) { d['ci-web-required']['jobs']['web-result']['continue-on-error'] = true },
@@ -395,12 +409,14 @@ def check_web_preview(documents)
     'CHRONO_BUILD_SHA' => '${{ github.sha }}',
     'CHRONO_BUILD_ARTIFACT' => "${{ matrix.profile == 'default' && 'promotable' || 'local' }}",
     'NODE_OPTIONS' => '--max-old-space-size=4608',
+    'CHRONO_WEB_REPLICA_RECOVERY_ENABLED' => "${{ matrix.recovery || 'false' }}",
     'VITE_HTML_PREVIEW_ENABLED' => "${{ matrix.html || 'false' }}",
     'VITE_OUTBOUND_SEPARATE_MESSAGE_ENABLED' => "${{ matrix.outbound || 'false' }}",
     'VITE_FIRST_TEXT_SEND_INTENT_ENABLED' => "${{ matrix.first-send || 'false' }}"
   }
   profiles = [{'profile' => 'default'}, {'profile' => 'html', 'html' => 'true'},
-              {'profile' => 'outbound', 'outbound' => 'true'}, {'profile' => 'opening', 'first-send' => 'true'}]
+              {'profile' => 'outbound', 'outbound' => 'true'}, {'profile' => 'opening', 'first-send' => 'true'},
+              {'profile' => 'recovery', 'recovery' => 'true'}]
   require_check(job.dig('strategy', 'matrix', 'include') == profiles &&
     !job.key?('if') && !job.key?('continue-on-error') && build && build['env'] == required &&
     !build.key?('if') && !build.key?('continue-on-error') &&

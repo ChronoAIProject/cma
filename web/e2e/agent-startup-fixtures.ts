@@ -312,7 +312,7 @@ export class LocalStartup {
         case '/api/v1/resource-access/agent/agt_contract':
         case '/api/v1/resource-access/sandbox/sbx_route':
           return reply({
-            capabilities: ['view_details', 'view_history', 'manage_sharing'],
+            capabilities: ['view_details', 'view_history', 'operate_agent', 'manage_sharing'],
             owner: { kind: 'person', is_current_person: true },
             revalidate_at: null,
             policy_revision: 1,

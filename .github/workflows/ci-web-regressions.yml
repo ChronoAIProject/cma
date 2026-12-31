@@ -53,6 +53,35 @@ jobs:
             port: 4377
             browser: webkit
             project: webkit
+          - shard: lifecycle-deletion
+            config: resource-lifecycle
+            project: chromium
+            specs: agent-stop-deletion,delete-agent-navigation,resource-lifecycle-deletion
+          - shard: lifecycle-navigation
+            config: resource-lifecycle
+            project: chromium
+            specs: dialog-focus,environment-tree-controls,files-batch-status,home-navigation-simplification,resource-lifecycle-shell,retired-agent
+          - shard: lifecycle-status
+            config: resource-lifecycle
+            project: chromium
+            specs: parked-runtime-status,parked-task-deletion,paused-agent-delete-guidance,resource-cpu-label,resource-lifecycle-creation,resource-lifecycle-history,resource-lifecycle-overview,resource-lifecycle-progress
+          - shard: stop-latency
+            config: stop-latency
+            server: preview
+            port: 4369
+          - shard: recovery-manual
+            config: replica-recovery
+            server: preview
+            port: 4372
+            project: manual
+            specs: auth-recovery,recovery-healthy,replica-recovery,single-command
+          - shard: recovery-automatic
+            config: replica-recovery
+            profile: recovery
+            server: preview
+            port: 4372
+            project: automatic
+            specs: auth-recovery,recovery-healthy,replica-recovery,single-command
     uses: "./.github/workflows/ci-web-browser.yml"
     with:
       shard: "${{ matrix.shard }}"

@@ -3,9 +3,11 @@
 from contextlib import redirect_stdout
 from copy import deepcopy
 from io import StringIO
+from itertools import product
 import json
 import os
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -19,6 +21,7 @@ from web_unit_reports import CRITICAL_SOURCES, LIVE_COMPAT_CASE, METRICS, REPORT
 
 REVISION = "a" * 40
 RUN_ID = 123
+WORKFLOWS = Path(__file__).resolve().parents[2] / "workflows"
 QUALIFICATION_LEGACY = {name: ["Run the full suite"] for name in web_qualification.LEGACY_JOBS}
 QUALIFICATION_STEPS = {**web_qualification.MATRIX_STEPS, **QUALIFICATION_LEGACY}
 
@@ -33,6 +36,21 @@ def execution(name, steps, attempt=1, conclusion="success"):
         "status": "completed", "conclusion": conclusion,
         "steps": [{"name": step, "conclusion": "success"} for step in steps],
     }
+
+
+def workflow_shards():
+    """The browser shards that the workflow files start, with their matrix lists filled in."""
+    shards = []
+    for name in ("ci-web-regressions.yml", "ci-web-polling.yml"):
+        text = (WORKFLOWS / name).read_text()
+        lists = {key: values.split(", ") for key, values in re.findall(r"^ +(\w+): \[(.+)\]$", text, re.M)}
+        for shard in re.findall(r'^ +(?:- )?shard: "?([^"\n]+)"?$', text, re.M):
+            if shard == "${{ matrix.shard }}":  # The rows of this matrix name their shards.
+                continue
+            keys = re.findall(r"\$\{\{ matrix\.(\w+) \}\}", shard)
+            pattern = re.sub(r"\$\{\{ matrix\.\w+ \}\}", "{}", shard)
+            shards += [pattern.format(*values) for values in product(*(lists[key] for key in keys))]
+    return shards
 
 
 class WebResultTests(unittest.TestCase):
@@ -266,8 +284,24 @@ class WebResultTests(unittest.TestCase):
                 self.assertEqual(self.run_result(jobs=[*self.jobs, *jobs])[0], 0)
                 self.assertEqual(evaluate("web", gate_needs("web"), split=True), "passed")
 
+    def test_failed_qualification_names_failed_and_skipped_steps(self):
+        name = "Web browser: lifecycle and recovery"
+        legacy = {**QUALIFICATION_LEGACY, name: ["First suite", "Second suite", "Third suite"]}
+        job = execution(name, legacy[name], conclusion="failure")
+        job["steps"][0]["conclusion"] = "failure"
+        job["steps"][2]["conclusion"] = "skipped"
+        earlier = execution(name, legacy[name])
+        latest = dict(job, run_attempt=2)
+        outcomes = needs(web_qualification.JOBS)
+        outcomes["web-lifecycle"]["result"] = "failure"
+        status, detail = web_qualification.check(outcomes, [{"jobs": [latest, earlier]}], RUN_ID, 2, legacy)
+        self.assertEqual(status, "failed")
+        self.assertEqual(detail.splitlines(), ["Failed jobs: web-lifecycle",
+                                               f"{name}, failed: First suite",
+                                               f"{name}, did not run: Third suite"])
+
     def test_every_qualification_matrix_child_and_receipt_step_is_required_there(self):
-        self.assertEqual(len(web_qualification.BROWSER_SHARDS), 20)
+        self.assertCountEqual(web_qualification.BROWSER_SHARDS, workflow_shards())
         jobs = [execution(name, steps) for name, steps in QUALIFICATION_STEPS.items()]
         selected = needs(web_qualification.JOBS)
         for index, job in enumerate(jobs):
