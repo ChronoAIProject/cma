@@ -56,6 +56,7 @@ pub mod admission;
 pub mod billing_authority;
 mod billing_format;
 pub mod budget;
+pub mod budget_evaluation_rules;
 pub mod capacity_bounds;
 pub mod cold_allocation_clock;
 #[cfg(feature = "reporting")]
@@ -128,6 +129,7 @@ mod store {
     pub mod mongo;
     pub mod billing_authority_format;
     pub mod budget_parent;
+    pub mod budget_evaluation;
     pub(super) mod daily_budget_read;
     pub(super) mod measured_receipt;
     pub mod transaction_scope;
@@ -177,7 +179,7 @@ pub mod usage_rollups;
 
 #[cfg(feature = "reporting")]
 pub use store::{
-    allocation_buckets, measured_export_keys, measured_export_records, measured_freeze,
+    allocation_buckets, budget_evaluation, measured_export_keys, measured_export_records, measured_freeze,
     measured_prepare, measured_publication, measured_repair, measured_repair_cli, measured_replay, measured_transaction,
     mongo::ReportingStore,
     transaction_scope,

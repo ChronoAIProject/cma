@@ -4038,3 +4038,14 @@ items = [
     "measured_repair_cli_rules::MeasuredRepairReport::complete",
     "measured_repair_cli_rules::MeasuredRepairReport::dry_run",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Evaluate platform spend against the retained revision and publish closure alerts after its commit."
+items = [
+    "budget_evaluation",
+    "budget_evaluation::persist_budget_evaluation",
+    "budget_evaluation_rules",
+    "budget_evaluation_rules::budget_evaluation_requires_write",
+    "budget_evaluation_rules::budget_evaluation_after_fence",
+]

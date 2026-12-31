@@ -1,0 +1,5 @@
+--- a/src/budget_evaluation_rules.rs
++++ b/src/budget_evaluation_rules.rs
+@@ -28,1 +28,1 @@
+-    if committed {
++    if committed || !evaluation.entered.is_empty() {
