@@ -21,6 +21,9 @@ pub open spec fn supplied_readback_rule<T>(
 ) -> bool {
     &&& (route is Missing) <==> (result is Ok && result.unwrap().is_none())
     &&& (route is Unavailable) <==> (result is Err)
-    &&& route is Present ==> result == Ok(Some(route->Present_0))
+    &&& match route {
+        SuppliedReadback::Present(material) => result == Ok(Some(material)),
+        _ => true,
+    }
 }
 }

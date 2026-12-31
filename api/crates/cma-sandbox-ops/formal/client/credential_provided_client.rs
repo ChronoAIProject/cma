@@ -37,9 +37,13 @@ pub fn check_supplied_readback_rule(result: Result<Option<u64>, CredentialCustod
     let route = supplied_readback_route(result);
     assert((route is Missing) <==> (observed is Ok && observed.unwrap().is_none())); // checks supplied_readback_rule with credential_provided_client::check_supplied_readback_rule in credential_provided::supplied_custody_reads_back_only_a_duplicate
     assert((route is Unavailable) <==> (observed is Err));
-    assert(route is Present ==> observed == Ok(Some(route->Present_0)));
+    assert(match route {
+        SuppliedReadback::Present(material) => observed == Ok(Some(material)),
+        _ => true,
+    });
+    assert(observed is Ok && observed.unwrap().is_some() ==> route is Present);
     let found = supplied_readback_route(Ok(Some(71u64)));
-    assert(found is Present && found->Present_0 == 71);
+    assert(matches!(found, SuppliedReadback::Present(71)));
     let missing = supplied_readback_route(Ok(None::<u64>));
     let failed = supplied_readback_route::<u64>(Err(CredentialCustodyError::Duplicate));
     assert(missing is Missing && failed is Unavailable);
