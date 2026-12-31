@@ -979,4 +979,11 @@ pub fn check_lease_table_inputs_rule(capacity: usize, observer: u64, clock: u64)
         && limited == (0usize, 4u64, 10u64)
         && supplied == (capacity, observer, clock));
 }
+
+pub fn check_retained_byte_slice_rule(bytes: &[u8]) {
+    let retained = retained_byte_slice(bytes);
+    let example = retained_byte_slice(&[17u8, 3, 9]);
+    assert(retained@ == bytes@ && example@ == seq![17u8, 3u8, 9u8]); // checks retained_byte_slice_rule with check_retained_byte_slice_rule in retained_body_keeps_the_permit_with_the_final_byte_owner
+}
+
 }

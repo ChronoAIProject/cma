@@ -998,3 +998,8 @@ pub fn lease_table_inputs<Observer, Clock>(
     };
     (capacity, observe, now)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_byte_slice_rule(bytes, result)))]
+pub fn retained_byte_slice(bytes: &[u8]) -> &[u8] {
+    bytes
+}

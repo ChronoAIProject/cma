@@ -38,8 +38,8 @@ struct RetainedResponse {
 }
 
 impl AsRef<[u8]> for RetainedResponse {
-    // formal: no decision — Borrow the retained bytes as a slice.
+    // formal: core — Forward the complete slice borrowed from the retained byte owner. | rules::retained_byte_slice
     fn as_ref(&self) -> &[u8] {
-        self.bytes.as_ref()
+        crate::rules::retained_byte_slice(self.bytes.as_ref())
     }
 }

@@ -564,4 +564,8 @@ pub open spec fn lease_table_inputs_rule<Observer, Clock>(
     &&& result.2 == now
 }
 
+pub open spec fn retained_byte_slice_rule(bytes: &[u8], result: &[u8]) -> bool {
+    result == bytes
+}
+
 }
