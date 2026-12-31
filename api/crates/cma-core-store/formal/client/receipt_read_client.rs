@@ -1,5 +1,5 @@
 use cma_core_store::agent_capacity_recovery::{
-    receipt_read::{recovery_receipt_event, recovery_receipt_request_matches, recovery_receipt_step, ReceiptRequest},
+    receipt_read::{recovery_publication_row, recovery_receipt_event, recovery_receipt_request_matches, recovery_receipt_step, ReceiptReadFailure, ReceiptRequest},
     result_rules::{RecoveryIdentity, ResultPhase},
 };
 use vstd::prelude::*;
@@ -33,5 +33,14 @@ verus! {
         let changed = ReceiptRequest { requested_at: "later", ..request };
         let mismatched = recovery_receipt_request_matches(changed, request);
         assert(!mismatched); // checks recovery_receipt_request_rule with receipt_read_client::readback_preserves_request_time in recovery_receipt_read::readback_requires_the_entire_original_request
+    }
+
+    fn original_publication_observation_selects_only_found_rows() {
+        let absent = recovery_publication_row::<u64, u64>(Ok(None));
+        let driver = recovery_publication_row::<u64, u64>(Err(17));
+        assert(absent matches Err(ReceiptReadFailure::Unresolved));
+        assert(driver matches Err(ReceiptReadFailure::Driver(error)) && error == 17);
+        let found = recovery_publication_row::<u64, u64>(Ok(Some(41)));
+        assert(found == Ok(41)); // checks recovery_publication_observation_rule with receipt_read_client::original_publication_observation_selects_only_found_rows in recovery_receipt_read::publication_absence_remains_unresolved
     }
 }

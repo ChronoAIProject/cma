@@ -45,3 +45,21 @@ pub fn recovery_receipt_request_matches(
         && stored.failure_sequence == request.failure_sequence
         && stored.requested_at == request.requested_at
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ReceiptReadFailure<E> {
+    Driver(E),
+    Unresolved,
+}
+
+/// Absence leaves the publication unresolved. Preserve every driver error and found row.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_publication_observation_rule(observed, result)))]
+pub fn recovery_publication_row<T, E>(
+    observed: Result<Option<T>, E>,
+) -> Result<T, ReceiptReadFailure<E>> {
+    match observed {
+        Ok(Some(row)) => Ok(row),
+        Ok(None) => Err(ReceiptReadFailure::Unresolved),
+        Err(error) => Err(ReceiptReadFailure::Driver(error)),
+    }
+}

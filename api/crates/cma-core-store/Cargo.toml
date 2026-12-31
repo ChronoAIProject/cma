@@ -722,6 +722,10 @@ items = [
     "agent_capacity_recovery::receipt_read::ReceiptRequest::identity",
     "agent_capacity_recovery::receipt_read::ReceiptRequest::failure_sequence",
     "agent_capacity_recovery::receipt_read::ReceiptRequest::requested_at",
+    "agent_capacity_recovery::receipt_read::recovery_publication_row",
+    "agent_capacity_recovery::receipt_read::ReceiptReadFailure",
+    "agent_capacity_recovery::receipt_read::ReceiptReadFailure::Driver",
+    "agent_capacity_recovery::receipt_read::ReceiptReadFailure::Unresolved",
 ]
 
 [[package.metadata.cma.does]]
