@@ -4,7 +4,7 @@ use mongodb::{
     ClientSession, Collection, Database,
 };
 
-use crate::triggers::{plan_automatic_upsert, AutomaticTrigger, AvailableAction, CauseIdentity};
+use crate::triggers::{plan_automatic_stage, AutomaticTrigger, AvailableAction, CauseIdentity};
 
 pub struct AutomaticNotifications {
     items: Collection<Document>,
@@ -21,8 +21,9 @@ impl AutomaticNotifications {
     /// Stage an automatic notice inside the transaction that publishes its cause.
     ///
     /// The producer supplies ownership and action evidence from that transaction
-    /// and must propagate driver failures through its existing abort/retry path.
-    // formal: core — Apply one upsert from the exact notification plan to the cause's session. | triggers::plan_automatic_upsert
+    /// and must propagate failures through its existing abort path. Exhaustion
+    /// requires a write because the producer has already staged its latches.
+    // formal: core — Apply the exact upsert on the cause's session or propagate the required-plan error before commit. | triggers::plan_automatic_stage
     pub fn stage_automatic_notice<'a>(
         &'a self,
         session: &'a mut ClientSession,
@@ -30,8 +31,11 @@ impl AutomaticNotifications {
         trigger: AutomaticTrigger<'a>,
         action: Option<AvailableAction<'a>>,
     ) -> impl std::future::Future<Output = mongodb::error::Result<()>> + Send + 'a {
-        let write = plan_automatic_upsert(owner, trigger, action);
+        let write = plan_automatic_stage(owner, trigger, action);
         async move {
+            let write = write.map_err(|_| {
+                mongodb::error::Error::custom("credit exhaustion notice has no write plan")
+            })?;
             if let Some(write) = write {
                 let cause = match write.key.cause {
                     CauseIdentity::Sequence(sequence) => Bson::String(sequence.to_string()),
