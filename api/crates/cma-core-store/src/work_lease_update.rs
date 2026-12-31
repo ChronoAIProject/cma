@@ -2,29 +2,41 @@
 
 use mongodb::bson::{doc, Bson, Document};
 
-pub(super) use layer2_core::sandbox::store::{
+pub use layer2_core::sandbox::store::{
     sandbox_content_matches as sandbox_matches, workspace_content_matches as workspace_matches,
 };
+
+/// Versions that already carry their own runtime provenance.
+#[derive(Clone, Copy)]
+pub struct OwnRuntimeVersions {
+    pub migration: i64,
+    pub image_origin: i64,
+    pub managed_machine: i64,
+}
 
 /// Keep the driver's existing increment validation and overflow behavior.
 /// Both writes belong to the caller's transaction; no intermediate state is
 /// published, and an increment does not change the content-revision filter.
-pub(super) async fn with_fence(
+pub async fn with_fence(
     rows: &mongodb::Collection<Document>,
     filter: Document,
     fields: Option<Document>,
     counter: &str,
     session: &mut mongodb::ClientSession,
+    versions: OwnRuntimeVersions,
+    constrain_filter: fn(
+        &mongodb::Collection<Document>,
+        Document,
+    ) -> Result<Document, layer2_core::sandbox::store::SandboxStoreError>,
 ) -> Result<mongodb::results::UpdateResult, mongodb::error::Error> {
-    let filter = super::work_publication::for_collection(rows, filter)
-        .map_err(mongodb::error::Error::custom)?;
+    let filter = constrain_filter(rows, filter).map_err(mongodb::error::Error::custom)?;
     let result = rows
         .update_one(filter.clone(), doc! {"$inc":{counter:1_i64}})
         .session(&mut *session)
         .await?;
     match fields {
         Some(fields) if result.matched_count == 1 => {
-            rows.update_one(filter, replacement(fields))
+            rows.update_one(filter, replacement(fields, versions))
                 .session(session)
                 .await
         }
@@ -35,7 +47,7 @@ pub(super) async fn with_fence(
 /// Evaluate preservation at the write, including for nontransactional callers.
 /// A different holder/fence or a cleared lease still uses the submitted value;
 /// the caller's acquisition/publication filter remains responsible for authority.
-pub(super) fn replacement(fields: Document) -> Vec<Document> {
+pub fn replacement(fields: Document, versions: OwnRuntimeVersions) -> Vec<Document> {
     let mut update = fields
         .iter()
         .map(|(key, value)| (key.clone(), Bson::Document(doc! {"$literal":value.clone()})))
@@ -85,9 +97,9 @@ pub(super) fn replacement(fields: Document) -> Vec<Document> {
             doc! {"$cond":[
             {"$and":[{"$eq":["$document_schema_version",3_i64]},
                 {"$not":[{"$in":[{"$literal":fields.get("document_schema_version").cloned().unwrap_or(Bson::Null)},[
-                    super::work_schema::RUNTIME_MIGRATION_VERSION,
-                    super::work_schema::RUNTIME_IMAGE_ORIGIN_VERSION,
-                    super::work_schema::MANAGED_MACHINE_ORIGIN_VERSION,
+                    versions.migration,
+                    versions.image_origin,
+                    versions.managed_machine,
                 ]]}]}]},3_i64,
             {"$literal":fields.get("document_schema_version").cloned().unwrap_or(Bson::Null)}]},
         );
@@ -149,13 +161,13 @@ fn preserve_historical_sandbox_work_step(fields: &Document, update: &mut Documen
 
 /// Cap a newly acquired short claim using Mongo time, independently of caller
 /// clock skew. Existing long claims keep their original OFF-mode representation.
-pub(super) fn acquisition(fields: Document) -> Vec<Document> {
+pub fn acquisition(fields: Document, versions: OwnRuntimeVersions) -> Vec<Document> {
     let short = fields
         .get_document("record")
         .ok()
         .and_then(|record| record.get_document("work").ok())
         .is_some_and(|work| work.get_str("authority_protocol").ok() == Some("renewed_v1"));
-    let mut update = replacement(fields);
+    let mut update = replacement(fields, versions);
     if short {
         let deadline = doc! {"$dateToString":{"format":"%Y-%m-%dT%H:%M:%SZ",
         "date":{"$min":[{"$toDate":"$work_lease_expires_at"},
@@ -168,6 +180,17 @@ pub(super) fn acquisition(fields: Document) -> Vec<Document> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn replacement(fields: Document) -> Vec<Document> {
+        super::replacement(
+            fields,
+            OwnRuntimeVersions {
+                migration: 5,
+                image_origin: 6,
+                managed_machine: 7,
+            },
+        )
+    }
 
     #[test]
     fn preserves_historical_step_only_for_unpromoted_sandbox_writes() {
