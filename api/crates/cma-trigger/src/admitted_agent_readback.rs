@@ -63,11 +63,8 @@ pub async fn read_key(
         .find_one(query)
         .await
         .map_err(|error| LaunchResolutionError::Unavailable(error.to_string()))?;
-    let Some(row) = require_admitted_agent(
-        receipt.is_some(),
-        row,
-        corrupt("Agent admission receipt target is missing"),
-    )?
+    let Some(row) = require_admitted_agent(receipt.is_some(), row, ())
+        .map_err(|()| corrupt("Agent admission receipt target is missing"))?
     else {
         return Ok(None);
     };
