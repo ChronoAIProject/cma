@@ -10,6 +10,8 @@ pub mod channel_storage_retention;
 pub mod cleanup_admission;
 pub mod legacy_finalization;
 pub mod retirement_archive;
+#[doc(hidden)]
+pub mod retained_provider_readback;
 pub mod rules;
 pub mod sandbox_transactions;
 pub mod title_retry;

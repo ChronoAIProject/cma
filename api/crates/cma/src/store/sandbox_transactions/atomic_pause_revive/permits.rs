@@ -4,8 +4,11 @@ use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
+use cma_core_store::retained_provider_readback::revive_readback_rules::{
+    retained_target, RetainedTarget,
+};
 use cma_core_store::sandbox_transactions::pause_source::{
-    pause_source_authority_matches, PauseReplayTarget, RetainedPauseSource,
+    pause_source_authority_matches, RetainedPauseSource,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -15,8 +18,7 @@ use mongodb::bson::{self, doc};
 
 use super::readback::retained_snapshot_matches;
 use super::{
-    conflict, corrupt, db_unavailable, domain_error, executing_before_deadline, guarded_error,
-    RetainedPermit,
+    conflict, corrupt, db_unavailable, executing_before_deadline, guarded_error, RetainedPermit,
 };
 
 impl MongoSandboxStore {
@@ -48,19 +50,16 @@ impl MongoSandboxStore {
     }
 
     /// Recover the admitted Suspend after the original boot has stopped.
-    // formal: core — Validate the persisted Home and match the actual binding before reading the retained permit. | sandbox_transactions::pause_source::pause_source_authority_matches
+    // formal: core — Route the pinned runtime and validate its Home before reading the retained permit. | retained_provider_readback::revive_readback_rules::retained_target
     pub(crate) async fn read_pause_suspend_replay(
         &self,
         ctx: &OperationContext,
     ) -> Result<Option<RuntimeTransitionPermit>, SandboxStoreError> {
-        use crate::sandbox::worker::fenced_timeout::QuiescenceTarget;
-
-        let QuiescenceTarget::RetainedRuntime {
-            runtime_id,
-            boot_id,
-            home_identity,
-        } = &ctx.quiescence_target
-        else {
+        let Some(RetainedTarget::Pause(target)) = retained_target(
+            MajorOpKind::PauseSandbox,
+            &ctx.quiescence_target,
+            ctx.runtime_generation,
+        ) else {
             return Ok(None);
         };
         let Some((sandbox, row)) = self
@@ -91,12 +90,6 @@ impl MongoSandboxStore {
             generation_high_water: sandbox.lifecycle.runtime_generation_high_water,
             runtime_image: &source.runtime_version,
             stored_image: row.get_str("runtime_image").ok(),
-        };
-        let target = PauseReplayTarget {
-            runtime_id,
-            boot_id,
-            home_identity,
-            generation: ctx.runtime_generation,
         };
         if !pause_source_authority_matches(&retained, &target) {
             return Err(SandboxStoreError::Conflict);
@@ -134,6 +127,7 @@ impl MongoSandboxStore {
             .await
     }
 
+    // formal: core — Settle the staged permit with exact field and fence readback on an unknown commit. | retained_provider_readback::settlement_rules::staged_write
     async fn retained_permit(
         &self,
         ctx: &OperationContext,
@@ -142,8 +136,7 @@ impl MongoSandboxStore {
         purpose: RetainedPermit,
     ) -> Result<Confirmed<Option<RuntimeTransitionPermit>>, SandboxStoreError> {
         use crate::sandbox::worker::fenced_timeout::OperationResource;
-        use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
-        use crate::store::transaction_terminal::GuardedTerminal as _;
+        use crate::store::sandbox_mongo::start_transaction;
         use crate::store::work_schema::sandbox_phase_filter;
         use layer3_adapter::RuntimeTransitionAction;
 
@@ -295,33 +288,19 @@ impl MongoSandboxStore {
             }
         }
         .await;
-        match staged {
-            Ok(Confirmed::Applied(permit)) => match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok(Confirmed::Applied(permit)),
-                CommitOutcome::Unknown(error) => {
-                    let mut replay =
-                        sandbox_phase_filter(status.as_str(), ctx, ctx.lease.phase, true)?;
-                    if ctx.lease.phase == OpExecPhase::Executing {
-                        replay.insert("$and", [executing_before_deadline()]);
-                    }
-                    replay.insert(
-                        field,
-                        bson::serialize_to_bson(&permit)
-                            .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?,
-                    );
-                    self.read_sandbox_operation_commit(&session, replay, error)
-                        .await?;
-                    Ok(Confirmed::Replayed(permit))
-                }
-                CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-                    Err(db_unavailable(error))
-                }
-            },
-            outcome => {
-                session.abort_guarded().await.map_err(db_unavailable)?;
-                outcome.map_err(domain_error)
+        self.settle_retained_write(&mut session, staged, |permit| {
+            let mut replay = sandbox_phase_filter(status.as_str(), ctx, ctx.lease.phase, true)?;
+            if ctx.lease.phase == OpExecPhase::Executing {
+                replay.insert("$and", [executing_before_deadline()]);
             }
-        }
+            replay.insert(
+                field,
+                bson::serialize_to_bson(permit)
+                    .map_err(|err| SandboxStoreError::Corrupt(err.to_string()))?,
+            );
+            Ok(replay)
+        })
+        .await
     }
 }
 

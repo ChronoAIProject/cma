@@ -30,6 +30,8 @@ mod revive;
 mod rollback;
 #[path = "atomic_pause_revive/roster.rs"]
 mod roster;
+#[path = "atomic_pause_revive/settlement.rs"]
+mod settlement;
 
 pub(in crate::store) use command::retained_command_epoch;
 pub(in crate::store) use revive::retained_revive_fields;

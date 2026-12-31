@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/settlement_rules.rs
++++ b/src/retained_provider_readback/settlement_rules.rs
+@@ -19,5 +19,5 @@
+ pub fn staged_write<T, E>(staged: Result<Confirmed<T>, E>) -> StagedWrite<T, E> {
+     match staged {
+-        Ok(Confirmed::Applied(value)) => StagedWrite::Commit(value),
++        Ok(Confirmed::Applied(value)) | Ok(Confirmed::Replayed(value)) => StagedWrite::Commit(value),
+         kept => StagedWrite::Abort(kept),
+     }

@@ -1,0 +1,21 @@
+verus! {
+
+pub open spec fn staged_write_rule<T, E>(
+    staged: Result<Confirmed<T>, E>, step: StagedWrite<T, E>,
+) -> bool {
+    match step {
+        StagedWrite::Commit(value) => staged == Ok::<Confirmed<T>, E>(Confirmed::Applied(value)),
+        StagedWrite::Abort(kept) => kept == staged && !(staged is Ok && staged->Ok_0 is Applied),
+    }
+}
+
+pub open spec fn settled_commit_rule<E>(commit: CommitResolution<E>, settled: SettledCommit<E>) -> bool {
+    match commit {
+        CommitResolution::Committed => settled is Applied,
+        CommitResolution::Unknown(error) => settled == SettledCommit::ReadBack(error),
+        CommitResolution::Retry(error) => settled == SettledCommit::Unavailable(error),
+        CommitResolution::Failed(error) => settled == SettledCommit::Unavailable(error),
+    }
+}
+
+} // verus!

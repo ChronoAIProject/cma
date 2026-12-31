@@ -1,0 +1,243 @@
+use cma_kit_mongo::transactions::CommitResolution;
+use cma_operation_runner::fenced_timeout::{Confirmed, ProviderObjectVersion, QuiescenceTarget};
+use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+use cma_sandbox_domain::OpExecPhase;
+
+fn revive_lease() -> ActiveOpLease {
+    ActiveOpLease::successor(
+        None,
+        "revive-a".into(),
+        MajorOpKind::ReviveSandbox,
+        "member-a".into(),
+        0,
+    )
+    .unwrap()
+}
+
+fn runtime_target() -> QuiescenceTarget {
+    QuiescenceTarget::RetainedRuntime {
+        runtime_id: "runtime-a".into(),
+        boot_id: "boot-a".into(),
+        home_identity: "home-a".into(),
+    }
+}
+
+fn allocation_target() -> QuiescenceTarget {
+    QuiescenceTarget::Allocation {
+        allocation_id: "allocation-a".into(),
+        claim: None,
+        controller: None,
+    }
+}
+
+#[test]
+fn a_target_of_another_operation_reads_no_row() {
+    use cma_core_store::retained_provider_readback::revive_readback_rules::{
+        retained_target, RetainedTarget,
+    };
+
+    assert!(retained_target(MajorOpKind::PauseSandbox, &allocation_target(), 7).is_none());
+    assert!(retained_target(MajorOpKind::ReviveSandbox, &runtime_target(), 7).is_none());
+    let version = |uid: &str| ProviderObjectVersion {
+        uid: uid.into(),
+        resource_version: "3".into(),
+    };
+    let target = QuiescenceTarget::Allocation {
+        allocation_id: "allocation-a".into(),
+        claim: Some(version("claim-a")),
+        controller: Some(version("controller-a")),
+    };
+    let Some(RetainedTarget::Revive(allocation)) =
+        retained_target(MajorOpKind::ReviveSandbox, &target, 7)
+    else {
+        panic!("a Revive reads its allocation")
+    };
+    let claim = allocation.claim.unwrap();
+    assert_eq!(
+        (claim.uid, claim.resource_version, allocation.controller_uid),
+        ("claim-a", "3", Some("controller-a"))
+    );
+    assert_eq!(
+        (allocation.allocation_id, allocation.generation),
+        ("allocation-a", 7)
+    );
+    let target = runtime_target();
+    let Some(RetainedTarget::Pause(runtime)) =
+        retained_target(MajorOpKind::PauseSandbox, &target, 7)
+    else {
+        panic!("a Pause reads its retained runtime")
+    };
+    assert_eq!(
+        (runtime.runtime_id, runtime.boot_id, runtime.home_identity),
+        ("runtime-a", "boot-a", "home-a")
+    );
+    assert!(retained_target(MajorOpKind::UpdateSandboxImage, &target, 7).is_none());
+}
+
+#[test]
+fn a_row_needs_its_target_and_a_renewed_lease() {
+    use cma_core_store::retained_provider_readback::revive_readback_rules::{
+        retained_custody, stored_target_matches, RetainedCustody,
+    };
+
+    let requested = runtime_target();
+    let same = |stored: &QuiescenceTarget, requested: &QuiescenceTarget| stored == requested;
+    assert!(stored_target_matches(
+        Some(&runtime_target()),
+        &requested,
+        same
+    ));
+    assert!(!stored_target_matches(None, &requested, same));
+    assert!(!stored_target_matches(
+        Some(&allocation_target()),
+        &requested,
+        same
+    ));
+
+    let admitted = revive_lease();
+    let mut renewed = revive_lease();
+    renewed.lease_until_ms += 1;
+    assert!(matches!(
+        retained_custody(Some(&renewed), &admitted),
+        RetainedCustody::Held(lease) if *lease == renewed
+    ));
+    assert!(matches!(
+        retained_custody(None, &admitted),
+        RetainedCustody::Missing
+    ));
+    for change in [
+        (|lease| lease.owner_member = "member-b".into()) as fn(&mut ActiveOpLease),
+        |lease| lease.op_fence += 1,
+        |lease| lease.phase = OpExecPhase::FencingRollback,
+        |lease| lease.lease_until_ms -= 1,
+    ] {
+        let mut other = revive_lease();
+        change(&mut other);
+        assert!(matches!(
+            retained_custody(Some(&other), &admitted),
+            RetainedCustody::Superseded
+        ));
+    }
+}
+
+#[test]
+fn a_snapshot_accepts_only_a_renewal_of_its_lease() {
+    use cma_core_store::retained_provider_readback::revive_readback_rules::compared_lease;
+
+    let admitted = revive_lease();
+    let mut current = admitted.clone();
+    current.lease_until_ms += 1;
+    assert_eq!(
+        compared_lease(Some(&admitted), Some(&current)),
+        Some(&current)
+    );
+    current.op_fence += 1;
+    assert_eq!(
+        compared_lease(Some(&admitted), Some(&current)),
+        Some(&admitted)
+    );
+    current = admitted.clone();
+    current.lease_until_ms -= 1;
+    assert_eq!(
+        compared_lease(Some(&admitted), Some(&current)),
+        Some(&admitted)
+    );
+    assert_eq!(compared_lease(Some(&admitted), None), Some(&admitted));
+    assert_eq!(compared_lease(None, Some(&current)), None);
+}
+
+#[test]
+fn the_read_guard_requires_the_named_operation() {
+    use cma_core_store::retained_provider_readback::revive_readback_rules::{
+        retained_read_guard, RetainedReadGuard,
+    };
+
+    for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
+        assert!(matches!(
+            retained_read_guard(false, true, phase),
+            RetainedReadGuard::Refused
+        ));
+        assert!(matches!(
+            retained_read_guard(true, false, phase),
+            RetainedReadGuard::Refused
+        ));
+    }
+    assert!(matches!(
+        retained_read_guard(true, true, OpExecPhase::Executing),
+        RetainedReadGuard::BeforeDeadline
+    ));
+    assert!(matches!(
+        retained_read_guard(true, true, OpExecPhase::FencingRollback),
+        RetainedReadGuard::PhaseOnly
+    ));
+}
+
+#[test]
+fn retained_provider_readback_keeps_original_counter_shape() {
+    use cma_core_store::retained_provider_readback::rules::{
+        retained_provider_counters_match as same, StoredCounter::*,
+    };
+
+    assert!(same(Signed(2), Signed(7), 2, 7));
+    assert!(!same(Signed(2), Signed(7), 3, 7));
+    assert!(!same(Signed(2), Signed(7), 2, 8));
+    assert!(same(Missing, Signed(7), 0, 7));
+    assert!(!same(Missing, Missing, 0, 0));
+    assert!(!same(InvalidType, Signed(7), 0, 7));
+    assert!(!same(Missing, Signed(-1), 0, 0));
+    assert!(!same(Signed(-1), Signed(7), 0, 7));
+    assert!(same(
+        Signed(i64::from(u32::MAX)),
+        Signed(i64::MAX),
+        u32::MAX,
+        i64::MAX as u64
+    ));
+}
+
+#[test]
+fn only_an_applied_write_is_committed() {
+    use cma_core_store::retained_provider_readback::settlement_rules::{staged_write, StagedWrite};
+
+    assert!(matches!(
+        staged_write(Ok::<_, u8>(Confirmed::Applied(7))),
+        StagedWrite::Commit(7)
+    ));
+    assert!(matches!(
+        staged_write(Ok::<_, u8>(Confirmed::Replayed(8))),
+        StagedWrite::Abort(Ok(Confirmed::Replayed(8)))
+    ));
+    assert!(matches!(
+        staged_write(Ok::<Confirmed<u8>, u8>(Confirmed::StaleFence)),
+        StagedWrite::Abort(Ok(Confirmed::StaleFence))
+    ));
+    assert!(matches!(
+        staged_write(Ok::<Confirmed<u8>, u8>(Confirmed::Superseded)),
+        StagedWrite::Abort(Ok(Confirmed::Superseded))
+    ));
+    assert!(matches!(
+        staged_write::<u8, _>(Err("original failure")),
+        StagedWrite::Abort(Err("original failure"))
+    ));
+}
+
+#[test]
+fn only_an_unknown_commit_is_read_back() {
+    use cma_core_store::retained_provider_readback::settlement_rules::{
+        settled_commit, SettledCommit,
+    };
+    assert!(matches!(
+        settled_commit(CommitResolution::<u8>::Committed),
+        SettledCommit::Applied
+    ));
+    assert!(matches!(
+        settled_commit(CommitResolution::Unknown(1)),
+        SettledCommit::ReadBack(1)
+    ));
+    // A retry must not send the same provider request again.
+    for commit in [CommitResolution::Retry(1), CommitResolution::Failed(1)] {
+        assert!(matches!(
+            settled_commit(commit),
+            SettledCommit::Unavailable(1)
+        ));
+    }
+}

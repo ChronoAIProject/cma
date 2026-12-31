@@ -591,3 +591,6 @@ mod pause_suspend_source;
 mod pause_publication;
 #[path = "boundary/pause_store_intake.rs"]
 mod pause_store_intake;
+
+#[path = "boundary/retained_revive_readback.rs"]
+mod retained_revive_readback;
