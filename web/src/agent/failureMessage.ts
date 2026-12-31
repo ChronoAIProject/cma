@@ -1,4 +1,5 @@
 import { defineVocabulary } from '../vocabulary/catalog';
+import { INSUFFICIENT_CREDITS_GUIDANCE } from '../vocabulary/limits';
 
 type FailureCategory =
   | 'provider_turn_failed'
@@ -44,8 +45,8 @@ const cards: Record<FailureCategory, { readonly heading: string; readonly detail
     detail: 'The cause is unknown. Review saved work before sending another message.',
   },
   insufficient_credits: {
-    heading: 'Out of model credits',
-    detail: 'Add credits in NyxID, then send a message to continue.',
+    heading: 'Not enough credits for this request',
+    detail: INSUFFICIENT_CREDITS_GUIDANCE,
   },
   upstream_unavailable: {
     heading: 'Service temporarily unavailable',

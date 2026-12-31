@@ -5,6 +5,9 @@ type LimitProblem = {
   readonly retryAfterMs?: number;
 };
 
+export const INSUFFICIENT_CREDITS_GUIDANCE =
+  'Check the billing account used for this request and its available credits.';
+
 const modelLimits: Readonly<Record<string, string>> = {
   owner_budget_exhausted: 'The daily model budget for this account has been used.',
   turn_budget_exhausted:
@@ -13,8 +16,7 @@ const modelLimits: Readonly<Record<string, string>> = {
     'CMA has reached its model budget for this period. Try again once CMA can accept new work.',
   budget_unavailable:
     'CMA cannot check the model budget right now. Try again when budget checks are available.',
-  insufficient_credits:
-    'The account used for model requests has insufficient credits. Ask the Sandbox owner to check its billing balance before trying again.',
+  insufficient_credits: INSUFFICIENT_CREDITS_GUIDANCE,
 };
 
 export function isModelBudgetRefusal({ status, code }: LimitProblem): boolean {
