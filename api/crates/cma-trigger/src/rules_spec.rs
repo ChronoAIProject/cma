@@ -1259,8 +1259,8 @@ pub open spec fn worker_agent_readback_result<T, E>(
     readback: Result<Option<T>, E>, missing: E, result: Result<T, E>,
 ) -> bool {
     &&& readback is Err ==> result == Err(readback->Err_0)
-    &&& readback is Ok && readback->0 is None ==> result == Err(missing)
-    &&& readback is Ok && readback->0 is Some ==> result == Ok(readback->0->0)
+    &&& readback is Ok && readback->Ok_0 is None ==> result == Err(missing)
+    &&& readback is Ok && readback->Ok_0 is Some ==> result == Ok(readback->Ok_0->0)
 }
 
 pub open spec fn worker_agent_completion_result(status: AgentStatus, complete: bool) -> bool {
