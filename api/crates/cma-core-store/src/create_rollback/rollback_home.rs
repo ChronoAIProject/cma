@@ -1,13 +1,12 @@
 //! Read the terminal rollback under its persisted operation and receipt.
 
 use super::home_dispatch::{
-    cold_home_dispatch, home_dispatch_matches, unbound_original, HomeDispatch, HOME_DISPATCH,
+    cold_home_dispatch, single_home_dispatch, unbound_original, HOME_DISPATCH,
 };
 use super::rollback_home_rules::{
     detached_rollback_matches, rollback_authority_route, rollback_home_custody,
     rollback_marker_matches, rollback_original_matches, rollback_reads_original, AuthorityRoute,
-    DetachedRollbackHome, RollbackHomeCustody, RollbackMarker, RollbackOriginal, StoredAuthority,
-    StoredHome,
+    DetachedRollbackHome, RollbackHomeCustody, StoredDocument, StoredHome,
 };
 use super::terminal_receipt::{
     confirm_terminal_replay, CreateRollbackState, RollbackRecordDecoder, DETACHED_AUTHORITY,
@@ -16,7 +15,7 @@ use super::DetachedHomeAuthority;
 use crate::sandbox_storage::operation_readback::OperationCommitReadback;
 use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext};
 use layer2_core::sandbox::{lifecycle::ActiveOpLease, Sandbox, SandboxHome, SandboxStoreError};
-use layer3_adapter::{agent_sandbox::NativePoolCleanup, HomeVolumeReceipt};
+use layer3_adapter::agent_sandbox::NativePoolCleanup;
 use mongodb::bson::{self, Bson, Document};
 use mongodb::ClientSession;
 
@@ -72,49 +71,61 @@ pub fn verify_rollback_home(
 ) -> Result<(), SandboxStoreError> {
     let require = |matches: bool| matches.then_some(()).ok_or(SandboxStoreError::Conflict);
     let failed_home = failed.lifecycle.home.as_deref();
-    let stored = match persisted.get(DETACHED_AUTHORITY) {
-        None => StoredAuthority::Missing,
-        Some(Bson::Document(_)) => StoredAuthority::Document,
-        Some(_) => StoredAuthority::Other,
-    };
-    let route = rollback_authority_route(stored, detached_home.is_some())
-        .ok_or(SandboxStoreError::Conflict)?;
-    if route == AuthorityRoute::Compare {
-        let (Some(expected), Ok(stored)) =
-            (detached_home, persisted.get_document(DETACHED_AUTHORITY))
-        else {
-            return Err(SandboxStoreError::Conflict);
-        };
+    let route = rollback_authority_route(
+        stored_document(persisted, DETACHED_AUTHORITY),
+        detached_home,
+    )
+    .ok_or(SandboxStoreError::Conflict)?;
+    if let AuthorityRoute::Compare { stored, expected } = route {
         let actual: DetachedHomeAuthority = bson::deserialize_from_document(stored.clone())
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         return require(detached_rollback_matches(
-            actual == *expected,
-            persisted.contains_key(HOME_DISPATCH),
+            &actual,
+            expected,
+            persisted.get(HOME_DISPATCH),
             failed_home.map(|home| DetachedRollbackHome {
                 released: home.released,
                 has_native_pool: home.native_pool.is_some(),
-                receipt_matches: home.receipt.as_ref() == Some(&expected.home_receipt),
+                receipt: home.receipt.as_ref(),
             }),
+            &expected.home_receipt,
+            |stored, expected| stored == expected,
+            |held, receipt| held == receipt,
         ));
     }
     let home = parent.lifecycle.home.as_deref();
-    let pending = failed_home.is_some_and(|home| !home.released);
-    let custody = rollback_home_custody(home.map(stored_home), pending);
+    let custody =
+        rollback_home_custody(home.map(stored_home), failed_home.map(|home| home.released));
     let expected = match (custody, home) {
         (RollbackHomeCustody::Unbound { .. }, Some(home)) => {
-            if rollback_reads_original(ctx.lease.op_kind, pending) {
-                let receipt = failed_home.and_then(|home| home.receipt.as_ref());
-                let original = rollback_original(unbound_original(persisted, ctx)?, receipt);
-                require(rollback_original_matches(original, receipt.is_some()))?;
+            if rollback_reads_original(ctx.lease.op_kind, custody) {
+                require(rollback_original_matches(
+                    unbound_original(persisted, ctx)?,
+                    failed_home.and_then(|home| home.receipt.as_ref()),
+                    |answer, receipt| *receipt == answer.home().receipt,
+                ))?;
             }
-            Some(cold_home_dispatch(ctx, &home.request)?)
+            let plain = cold_home_dispatch(ctx, &home.request)?;
+            let single = single_home_dispatch(plain.clone());
+            Some((plain, single))
         }
         _ => None,
     };
     require(rollback_marker_matches(
         custody,
-        rollback_marker(persisted, expected.as_ref()),
+        stored_document(persisted, HOME_DISPATCH),
+        expected.as_ref().map(|(plain, single)| (plain, single)),
+        |stored, form| stored == form,
     ))
+}
+
+// formal: no decision — Name the stored BSON type of one field.
+fn stored_document<'a>(row: &'a Document, field: &str) -> StoredDocument<&'a Document> {
+    match row.get(field) {
+        None => StoredDocument::Missing,
+        Some(Bson::Document(document)) => StoredDocument::Document(document),
+        Some(_) => StoredDocument::Other,
+    }
 }
 
 // formal: no decision — Record the presence of each attachment.
@@ -123,35 +134,5 @@ fn stored_home(home: &SandboxHome) -> StoredHome {
         released: home.released,
         has_receipt: home.receipt.is_some(),
         has_native_pool: home.native_pool.is_some(),
-    }
-}
-
-// formal: blocked — Compare the recorded answer with the receipt of the failed Home. | the provider's receipt type | The observation is judged by create_rollback::rollback_home_rules::rollback_original_matches. | rollback_home::a_rollback_keeps_the_home_that_its_row_proves
-fn rollback_original(
-    dispatch: Option<HomeDispatch>,
-    receipt: Option<&HomeVolumeReceipt>,
-) -> RollbackOriginal {
-    match dispatch {
-        Some(HomeDispatch::Accepted(ack)) => RollbackOriginal::Answered {
-            receipt_matches: receipt == Some(&ack.home().receipt),
-        },
-        Some(HomeDispatch::Observe) => RollbackOriginal::Unanswered,
-        Some(HomeDispatch::First) | None => RollbackOriginal::Unproven,
-    }
-}
-
-// formal: blocked — Compare the stored marker with the exact request. | BSON | The observation is judged by create_rollback::rollback_home_rules::rollback_marker_matches. | rollback_home::a_rollback_keeps_the_home_that_its_row_proves
-fn rollback_marker(row: &Document, expected: Option<&Document>) -> RollbackMarker {
-    if !row.contains_key(HOME_DISPATCH) {
-        return RollbackMarker::Missing;
-    }
-    let original = expected.is_some_and(|expected| {
-        row.get_document(HOME_DISPATCH)
-            .is_ok_and(|marker| home_dispatch_matches(marker, expected))
-    });
-    if original {
-        RollbackMarker::Original
-    } else {
-        RollbackMarker::Other
     }
 }

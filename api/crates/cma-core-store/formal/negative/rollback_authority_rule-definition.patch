@@ -1,9 +1,9 @@
 --- a/src/create_rollback/rollback_home_rules_spec.rs
 +++ b/src/create_rollback/rollback_home_rules_spec.rs
-@@ -5,5 +5,5 @@
- ) -> bool {
-     &&& (route == Some(AuthorityRoute::Compare)) == (stored is Document && expected)
--    &&& (route is None) == (stored is Other || (stored is Document) != expected)
-+    &&& (route is None) ==> (stored is Other || (stored is Document) != expected)
+@@ -8,5 +8,5 @@
+         Some(AuthorityRoute::Compare { stored: read, expected: held }) =>
+             stored == StoredDocument::Document(read) && expected == Some(held),
+-        None => stored is Other || (stored is Document) != (expected is Some),
++        None => true,
+     }
  }
- 

@@ -7,6 +7,21 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("home_dispatch_rules_spec.rs");
 
+/// What the caller may do with the Home request of its Create.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HomeDispatch<A> {
+    First,
+    Observe,
+    Accepted(A),
+}
+
+/// Rule — A Home request belongs to this Create only when it names the same Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(own => ensures home_request_owner_rule(requested, sandbox, own)))]
+pub fn home_request_is_own(requested: &str, sandbox: &str) -> bool {
+    requested == sandbox
+}
+
 /// Rule — Only an executing Create may send, and only before its deadline.
 #[cfg_attr(verus_keep_ghost, verus_spec(window => ensures home_send_window_rule(phase, window)))]
 pub fn home_send_window(phase: OpExecPhase) -> Option<&'static str> {
@@ -41,10 +56,47 @@ pub fn home_is_unbound(home: HomeAttachments) -> bool {
     !home.released && !home.has_receipt && !home.has_native_pool && !home.native_volume
 }
 
-/// Rule — The original sender is known only when both stored markers are the single request.
-#[cfg_attr(verus_keep_ghost, verus_spec(retained => ensures original_send_rule(dispatch_matches, origin_matches, retained)))]
-pub fn original_send_retained(dispatch_matches: bool, origin_matches: bool) -> bool {
-    dispatch_matches && origin_matches
+/// Rule — Without a recorded origin nothing is known, and the stored Home is not read. A bound or released Home has no unanswered request.
+#[cfg_attr(verus_keep_ghost, verus_spec(home =>
+    requires origin is Some ==> read_home.requires(()),
+    ensures unanswered_home_rule(origin, read_home, home)
+))]
+pub fn unanswered_home<O, H, E>(
+    origin: Option<O>,
+    read_home: impl FnOnce() -> Result<(HomeAttachments, H), E>,
+) -> Result<Option<H>, E> {
+    if origin.is_none() {
+        return Ok(None);
+    }
+    match read_home() {
+        Ok((attachments, home)) => {
+            if home_is_unbound(attachments) {
+                Ok(Some(home))
+            } else {
+                Ok(None)
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// Rule — The original sender is known only when the stored dispatch and the stored origin are both the single request.
+#[cfg_attr(verus_keep_ghost, verus_spec(retained =>
+    requires
+        dispatch matches Some(stored) ==> same.requires((stored, single)),
+        origin matches Some(stored) ==> same.requires((stored, single)),
+    ensures original_send_rule(dispatch, origin, single, same, retained)
+))]
+pub fn original_send_retained<D: Copy>(
+    dispatch: Option<D>,
+    origin: Option<D>,
+    single: D,
+    same: impl Fn(D, D) -> bool,
+) -> bool {
+    match (dispatch, origin) {
+        (Some(dispatch), Some(origin)) => same(dispatch, single) && same(origin, single),
+        _ => false,
+    }
 }
 
 /// The stored dispatch marker of one Home request.
@@ -57,33 +109,155 @@ pub enum HomeMarker {
     Single,
 }
 
+/// Rule — A stored marker is the plain form of the request, its single form, or foreign.
+#[cfg_attr(verus_keep_ghost, verus_spec(marker =>
+    requires observed matches Some(stored) ==>
+        same.requires((stored, plain)) && same.requires((stored, single)),
+    ensures home_marker_rule(observed, plain, single, same, marker)
+))]
+pub fn home_marker<D: Copy>(
+    observed: Option<D>,
+    plain: D,
+    single: D,
+    same: impl Fn(D, D) -> bool,
+) -> HomeMarker {
+    let Some(observed) = observed else {
+        return HomeMarker::Foreign;
+    };
+    if same(observed, plain) {
+        HomeMarker::Plain
+    } else if same(observed, single) {
+        HomeMarker::Single
+    } else {
+        HomeMarker::Foreign
+    }
+}
+
+/// Rule — Both historical forms prove that this request was sent.
+#[cfg_attr(verus_keep_ghost, verus_spec(sent => ensures home_marker_sent_rule(marker, sent)))]
+pub fn home_marker_is_sent(marker: HomeMarker) -> bool {
+    match marker {
+        HomeMarker::Plain | HomeMarker::Single => true,
+        HomeMarker::Foreign => false,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HomeReplayStep {
+pub enum HomeReplayStep<A> {
     Observe,
-    ReadAnswer,
+    ReadAnswer(A),
     Refuse,
 }
 
 /// Rule — A later caller never sends. It observes, or it reads the recorded answer.
-#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures home_replay_rule(marker, answered, step)))]
-pub fn home_replay_step(marker: HomeMarker, answered: bool) -> HomeReplayStep {
-    match marker {
-        HomeMarker::Foreign => HomeReplayStep::Refuse,
-        HomeMarker::Plain | HomeMarker::Single => {
-            if answered {
-                HomeReplayStep::ReadAnswer
-            } else {
-                HomeReplayStep::Observe
-            }
-        }
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures home_replay_rule(marker, answer, step)))]
+pub fn home_replay_step<A>(marker: HomeMarker, answer: Option<A>) -> HomeReplayStep<A> {
+    if !home_marker_is_sent(marker) {
+        return HomeReplayStep::Refuse;
+    }
+    match answer {
+        Some(answer) => HomeReplayStep::ReadAnswer(answer),
+        None => HomeReplayStep::Observe,
     }
 }
 
-/// Rule — An answer needs the custody that sent the request and the exact original request.
-#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures home_answer_rule(custody_matches, original_matches, accepted)))]
-pub fn home_answer_accepted(custody_matches: bool, original_matches: bool) -> bool {
-    custody_matches && original_matches
+/// The answer of the provider to one Home request.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy)]
+pub struct HomeAnswer<'a, R, S> {
+    /// The provider's own validation of the complete answer.
+    pub is_valid: bool,
+    pub operation_id: &'a str,
+    pub request: R,
+    pub has_native_authority: bool,
+    pub provider_scope: S,
+}
+
+/// The Home request that this Create sent.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy)]
+pub struct SentHomeRequest<'a, R, S> {
+    pub operation_id: &'a str,
+    pub request: R,
+    pub scope: Option<S>,
+}
+
+/// Rule — A valid answer belongs to the same operation, the same request and the same provider scope. It holds no native authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    requires
+        same_request.requires((answer.request, sent.request)),
+        sent.scope matches Some(scope) ==> same_scope.requires((scope, answer.provider_scope)),
+    ensures home_answer_match_rule(answer, sent, same_request, same_scope, matches)
+))]
+pub fn home_answer_matches<R, S>(
+    answer: HomeAnswer<'_, R, S>,
+    sent: SentHomeRequest<'_, R, S>,
+    same_request: impl FnOnce(R, R) -> bool,
+    same_scope: impl FnOnce(S, S) -> bool,
+) -> bool {
+    let Some(scope) = sent.scope else {
+        return false;
+    };
+    answer.is_valid
+        && !answer.has_native_authority
+        && answer.operation_id == sent.operation_id
+        && same_request(answer.request, sent.request)
+        && same_scope(scope, answer.provider_scope)
+}
+
+/// What binds an answer to this Create.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy)]
+pub enum HomeAnswerCustody<'a> {
+    /// A later caller reads the answer beside the stored marker.
+    Recorded(HomeMarker),
+    /// The sender returns with the answer to its own request.
+    Returned {
+        requested_sandbox: &'a str,
+        sandbox: &'a str,
+    },
+}
+
+/// Rule — A recorded answer needs the marker of a single request. A returned answer needs the same Sandbox. Both need the exact original request.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    requires
+        same_request.requires((answer.request, sent.request)),
+        sent.scope matches Some(scope) ==> same_scope.requires((scope, answer.provider_scope)),
+    ensures home_answer_rule(custody, answer, sent, same_request, same_scope, accepted)
+))]
+pub fn home_answer_accepted<R, S>(
+    custody: HomeAnswerCustody<'_>,
+    answer: HomeAnswer<'_, R, S>,
+    sent: SentHomeRequest<'_, R, S>,
+    same_request: impl FnOnce(R, R) -> bool,
+    same_scope: impl FnOnce(S, S) -> bool,
+) -> bool {
+    let held = match custody {
+        HomeAnswerCustody::Recorded(marker) => matches!(marker, HomeMarker::Single),
+        HomeAnswerCustody::Returned {
+            requested_sandbox,
+            sandbox,
+        } => home_request_is_own(requested_sandbox, sandbox),
+    };
+    held && home_answer_matches(answer, sent, same_request, same_scope)
+}
+
+/// A parent that no longer executes the Create when its answer arrives.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LateAnswerParent {
+    Failed,
+    Retiring,
+}
+
+/// Rule — A failed parent still holds the fence that sent the request. A retiring parent holds a later one.
+#[cfg_attr(verus_keep_ghost, verus_spec(comparison => ensures late_answer_fence_rule(parent, comparison)))]
+pub fn late_answer_fence(parent: LateAnswerParent) -> &'static str {
+    match parent {
+        LateAnswerParent::Failed => "$eq",
+        LateAnswerParent::Retiring => "$gt",
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

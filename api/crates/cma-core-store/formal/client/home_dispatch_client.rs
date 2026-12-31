@@ -1,12 +1,18 @@
 use cma_core_store::create_rollback::home_dispatch_rules::{
-    home_answer_accepted, home_answer_write, home_expiry_window, home_is_unbound, home_replay_step,
-    home_send_window, original_send_retained, HomeAnswerWrite, HomeAttachments, HomeMarker,
-    HomeReplayStep,
+    home_answer_accepted, home_answer_matches, home_answer_write, home_expiry_window, home_is_unbound,
+    home_marker, home_marker_is_sent, home_replay_step, home_request_is_own, home_send_window,
+    late_answer_fence, original_send_retained, unanswered_home, HomeAnswer, HomeAnswerCustody,
+    HomeAnswerWrite, HomeAttachments, HomeMarker, HomeReplayStep, LateAnswerParent, SentHomeRequest,
 };
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use vstd::prelude::*;
 
 verus! {
+    pub fn a_request_names_its_own_sandbox(requested: &str, sandbox: &str) {
+        let own = home_request_is_own(requested, sandbox);
+        assert(own == (requested@ == sandbox@)); // checks home_request_owner_rule with home_dispatch_client::a_request_names_its_own_sandbox in cold_receiver::a_rollback_reads_both_forms_of_its_home_marker
+    }
+
     pub fn a_rollback_never_sends() {
         let executing = home_send_window(OpExecPhase::Executing);
         let rollback = home_send_window(OpExecPhase::FencingRollback);
@@ -30,26 +36,72 @@ verus! {
         assert(waiting && !released && !bound && !pooled && !native); // checks home_unbound_rule with home_dispatch_client::a_bound_home_waits_for_no_answer in home_dispatch::an_unbound_home_keeps_its_original_sender
     }
 
-    pub fn both_markers_name_the_original_sender() {
-        let both = original_send_retained(true, true);
-        let sent = original_send_retained(true, false);
-        let origin = original_send_retained(false, true);
-        assert(both && !sent && !origin); // checks original_send_rule with home_dispatch_client::both_markers_name_the_original_sender in home_dispatch::an_unbound_home_keeps_its_original_sender
+    pub fn an_unrecorded_origin_reads_no_home(home: u64, released: bool, fault: u8) {
+        let attachments = HomeAttachments { released, has_receipt: false, has_native_pool: false, native_volume: false };
+        let unknown = unanswered_home(None::<u8>, || -> (read: Result<(HomeAttachments, u64), u8>) requires false, { Err(fault) });
+        let stored = unanswered_home(Some(1u8), || -> (read: Result<(HomeAttachments, u64), u8>) ensures read == Ok::<(HomeAttachments, u64), u8>((attachments, home)), { Ok((attachments, home)) });
+        let broken = unanswered_home(Some(1u8), || -> (read: Result<(HomeAttachments, u64), u8>) ensures read == Err::<(HomeAttachments, u64), u8>(fault), { Err(fault) });
+        let ghost exact = unknown == Ok::<Option<u64>, u8>(None) && broken == Err::<Option<u64>, u8>(fault)
+            && stored == Ok::<Option<u64>, u8>(if released { None } else { Some(home) });
+        assert(exact); // checks unanswered_home_rule with home_dispatch_client::an_unrecorded_origin_reads_no_home in home_dispatch::an_unbound_home_keeps_its_original_sender
     }
 
-    pub fn a_later_caller_reads_or_observes() {
-        let foreign = home_replay_step(HomeMarker::Foreign, true);
-        let waiting = home_replay_step(HomeMarker::Single, false);
-        let historical = home_replay_step(HomeMarker::Plain, false);
-        let answered = home_replay_step(HomeMarker::Single, true);
-        assert(foreign is Refuse && waiting is Observe && historical is Observe && answered is ReadAnswer); // checks home_replay_rule with home_dispatch_client::a_later_caller_reads_or_observes in home_dispatch::a_later_worker_never_sends_again
+    pub fn both_markers_name_the_original_sender(dispatch: u64, origin: u64) {
+        let both = original_send_retained(Some(dispatch), Some(origin), 7u64, |left: u64, right: u64| -> (same: bool) ensures same == (left == right), { left == right });
+        let unsent = original_send_retained(None, Some(origin), 7u64, |left: u64, right: u64| -> (same: bool) ensures same == (left == right), { left == right });
+        let unknown = original_send_retained(Some(dispatch), None, 7u64, |left: u64, right: u64| -> (same: bool) ensures same == (left == right), { left == right });
+        assert(both == (dispatch == 7 && origin == 7) && !unsent && !unknown); // checks original_send_rule with home_dispatch_client::both_markers_name_the_original_sender in home_dispatch::an_unbound_home_keeps_its_original_sender
     }
 
-    pub fn an_answer_has_its_custody_and_request() {
-        let exact = home_answer_accepted(true, true);
-        let foreign = home_answer_accepted(false, true);
-        let changed = home_answer_accepted(true, false);
-        assert(exact && !foreign && !changed); // checks home_answer_rule with home_dispatch_client::an_answer_has_its_custody_and_request in home_dispatch::an_answer_needs_its_original_request
+    pub fn a_marker_has_one_of_two_forms(stored: u64) {
+        let marker = home_marker(Some(stored), 1u64, 2u64, |left: u64, right: u64| -> (same: bool) ensures same == (left == right), { left == right });
+        let missing = home_marker(None, 1u64, 2u64, |_left: u64, _right: u64| -> (same: bool) requires false, { true });
+        let ghost exact = missing is Foreign
+            && marker == (if stored == 1 { HomeMarker::Plain } else if stored == 2 { HomeMarker::Single } else { HomeMarker::Foreign });
+        assert(exact); // checks home_marker_rule with home_dispatch_client::a_marker_has_one_of_two_forms in home_dispatch::a_later_worker_never_sends_again
+    }
+
+    pub fn both_forms_prove_a_request() {
+        let plain = home_marker_is_sent(HomeMarker::Plain);
+        let single = home_marker_is_sent(HomeMarker::Single);
+        let foreign = home_marker_is_sent(HomeMarker::Foreign);
+        assert(plain && single && !foreign); // checks home_marker_sent_rule with home_dispatch_client::both_forms_prove_a_request in cold_receiver::a_rollback_reads_both_forms_of_its_home_marker
+    }
+
+    pub fn a_later_caller_reads_or_observes(answer: u64) {
+        let foreign = home_replay_step(HomeMarker::Foreign, Some(answer));
+        let waiting = home_replay_step(HomeMarker::Single, None::<u64>);
+        let historical = home_replay_step(HomeMarker::Plain, None::<u64>);
+        let answered = home_replay_step(HomeMarker::Single, Some(answer));
+        let legacy = home_replay_step(HomeMarker::Plain, Some(answer));
+        let ghost exact = foreign is Refuse && waiting is Observe && historical is Observe
+            && answered == HomeReplayStep::ReadAnswer(answer) && legacy == HomeReplayStep::ReadAnswer(answer);
+        assert(exact); // checks home_replay_rule with home_dispatch_client::a_later_caller_reads_or_observes in home_dispatch::a_later_worker_never_sends_again
+    }
+
+    pub fn an_answer_repeats_its_request(answer: HomeAnswer<'_, u64, u64>, sent: SentHomeRequest<'_, u64, u64>) {
+        let matches = home_answer_matches(answer, sent, |left: u64, right: u64| -> (same: bool) ensures same == (left == right), { left == right }, |left: u64, right: u64| -> (same: bool) ensures same == (left == right), { left == right });
+        let ghost exact = matches == (answer.is_valid && !answer.has_native_authority
+            && answer.operation_id@ == sent.operation_id@ && answer.request == sent.request
+            && sent.scope == Some(answer.provider_scope));
+        assert(exact); // checks home_answer_match_rule with home_dispatch_client::an_answer_repeats_its_request in home_dispatch::an_answer_needs_its_original_request
+    }
+
+    pub fn an_answer_has_its_custody_and_request(requested_sandbox: &str, sandbox: &str, request: u64, scope: u64) {
+        let answer = HomeAnswer { is_valid: true, operation_id: "create", request, has_native_authority: false, provider_scope: scope };
+        let sent = SentHomeRequest { operation_id: "create", request, scope: Some(scope) };
+        let single = home_answer_accepted(HomeAnswerCustody::Recorded(HomeMarker::Single), answer, sent, |left: u64, right: u64| -> (same: bool) ensures same == (left == right), { left == right }, |left: u64, right: u64| -> (same: bool) ensures same == (left == right), { left == right });
+        let plain = home_answer_accepted(HomeAnswerCustody::Recorded(HomeMarker::Plain), answer, sent, |left: u64, right: u64| -> (same: bool) ensures same == (left == right), { left == right }, |left: u64, right: u64| -> (same: bool) ensures same == (left == right), { left == right });
+        let returned = home_answer_accepted(HomeAnswerCustody::Returned { requested_sandbox, sandbox }, answer, sent, |left: u64, right: u64| -> (same: bool) ensures same == (left == right), { left == right }, |left: u64, right: u64| -> (same: bool) ensures same == (left == right), { left == right });
+        let unscoped = home_answer_accepted(HomeAnswerCustody::Recorded(HomeMarker::Single), answer, SentHomeRequest { scope: None, ..sent }, |left: u64, right: u64| -> (same: bool) ensures same == (left == right), { left == right }, |left: u64, right: u64| -> (same: bool) ensures same == (left == right), { left == right });
+        let ghost exact = single && !plain && !unscoped && returned == (requested_sandbox@ == sandbox@);
+        assert(exact); // checks home_answer_rule with home_dispatch_client::an_answer_has_its_custody_and_request in home_dispatch::a_later_worker_never_sends_again
+    }
+
+    pub fn a_late_answer_keeps_the_fence_that_sent_it() {
+        let failed = late_answer_fence(LateAnswerParent::Failed);
+        let retiring = late_answer_fence(LateAnswerParent::Retiring);
+        assert(failed@ == "$eq"@ && retiring@ == "$gt"@); // checks late_answer_fence_rule with home_dispatch_client::a_late_answer_keeps_the_fence_that_sent_it in home_dispatch::a_late_answer_needs_the_fence_that_sent_it
     }
 
     pub fn a_second_answer_conflicts_under_the_same_custody() {

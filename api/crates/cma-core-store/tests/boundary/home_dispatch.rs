@@ -5,7 +5,8 @@ use cma_core_store::create_rollback::home_dispatch::{
     HOME_ACK, HOME_DISPATCH, HOME_SINGLE_SEND_ORIGIN,
 };
 use cma_core_store::create_rollback::home_dispatch_rules::{
-    home_answer_write, home_expiry_window, home_send_window, HomeAnswerWrite,
+    home_answer_write, home_expiry_window, home_send_window, late_answer_fence, HomeAnswerWrite,
+    LateAnswerParent,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{SandboxHome, SandboxStoreError};
@@ -211,9 +212,12 @@ async fn an_answer_needs_its_original_request() {
     let decode = |answer| deserialize_from_document::<HomeProvisionReceipt>(answer).unwrap();
     let mut moved = request.clone();
     moved.sandbox_id = "sbx_other".into();
+    let mut invalid = recorded_answer(&request, &ctx.lease.op_id);
+    invalid.insert("creation_response_sha256", "short");
     for answer in [
         recorded_answer(&request, "other"),
         recorded_answer(&moved, &ctx.lease.op_id),
+        invalid,
     ] {
         assert!(matches!(
             store.retain_home_ack(&ctx, "owner", &decode(answer)).await,
@@ -225,6 +229,12 @@ async fn an_answer_needs_its_original_request() {
         store.retain_home_ack(&ctx, "owner", &exact).await,
         Err(SandboxStoreError::Unavailable(_))
     ));
+}
+
+#[test]
+fn a_late_answer_needs_the_fence_that_sent_it() {
+    assert_eq!(late_answer_fence(LateAnswerParent::Failed), "$eq");
+    assert_eq!(late_answer_fence(LateAnswerParent::Retiring), "$gt");
 }
 
 #[test]

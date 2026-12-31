@@ -1,9 +1,9 @@
 --- a/src/create_rollback/home_dispatch_rules.rs
 +++ b/src/create_rollback/home_dispatch_rules.rs
-@@ -45,5 +45,5 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(retained => ensures original_send_rule(dispatch_matches, origin_matches, retained)))]
- pub fn original_send_retained(dispatch_matches: bool, origin_matches: bool) -> bool {
--    dispatch_matches && origin_matches
-+    dispatch_matches || origin_matches
- }
- 
+@@ -95,5 +95,5 @@
+ ) -> bool {
+     match (dispatch, origin) {
+-        (Some(dispatch), Some(origin)) => same(dispatch, single) && same(origin, single),
++        (Some(dispatch), Some(origin)) => same(dispatch, single) || same(origin, single),
+         _ => false,
+     }

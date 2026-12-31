@@ -195,7 +195,7 @@ fn a_receiver_needs_the_exact_marker_and_authority() {
     use Answer::{Contradiction, Nothing, Receiver};
     let ctx = context(OpExecPhase::Executing);
     type Change = fn(&mut Sandbox);
-    let changes: [(&str, Change, Answer, Answer); 13] = [
+    let changes: [(&str, Change, Answer, Answer); 16] = [
         ("unchanged", |_| {}, Receiver, Receiver),
         ("no home", |p| p.lifecycle.home = None, Nothing, Nothing),
         (
@@ -229,6 +229,28 @@ fn a_receiver_needs_the_exact_marker_and_authority() {
             |p| home(p).request.sandbox_id = "sbx_other".into(),
             Nothing,
             Contradiction,
+        ),
+        (
+            "unstarted runtime",
+            |p| p.runtime.as_mut().unwrap().boot_id = None,
+            Receiver,
+            Receiver,
+        ),
+        (
+            "short boot",
+            |p| p.runtime.as_mut().unwrap().boot_id = Some("a".repeat(31)),
+            Nothing,
+            Contradiction,
+        ),
+        (
+            "another claim request",
+            |p| {
+                let pool = pool(p);
+                pool.request.pool.uid = "other".into();
+                pool.claim.as_mut().unwrap().request.pool.uid = "other".into();
+            },
+            Nothing,
+            Receiver,
         ),
         ("no pool", |p| home(p).native_pool = None, Nothing, Receiver),
         (

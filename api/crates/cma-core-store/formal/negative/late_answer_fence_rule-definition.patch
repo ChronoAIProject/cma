@@ -1,0 +1,12 @@
+--- a/src/create_rollback/home_dispatch_rules_spec.rs
++++ b/src/create_rollback/home_dispatch_rules_spec.rs
+@@ -113,8 +113,5 @@
+ 
+ pub open spec fn late_answer_fence_rule(parent: LateAnswerParent, comparison: &'static str) -> bool {
+-    comparison@ == (match parent {
+-        LateAnswerParent::Failed => "$eq"@,
+-        LateAnswerParent::Retiring => "$gt"@,
+-    })
++    parent is Failed ==> comparison@ == "$eq"@
+ }
+ 

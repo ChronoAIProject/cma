@@ -1,5 +1,8 @@
 //! Decide which stored Create row may receive the native credential.
 
+use super::home_dispatch_rules::{home_marker_is_sent, HomeMarker};
+use crate::retained_provider_readback::revive_dispatch_rules::lower_hex_32;
+use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -16,13 +19,56 @@ pub enum ReceiverVerdict {
     Contradicted,
 }
 
-/// Rule — A row without the exact allocation marker is no receiver. It is a contradiction when it holds a detached authority.
-#[cfg_attr(verus_keep_ghost, verus_spec(verdict => ensures receiver_marker_rule(detached, marker_matches, verdict)))]
-pub fn receiver_marker(detached: bool, marker_matches: bool) -> ReceiverVerdict {
-    if marker_matches {
+/// Rule — Only a cold Create has this receiver.
+#[cfg_attr(verus_keep_ghost, verus_spec(cold => ensures cold_create_rule(kind, cold)))]
+pub fn has_cold_receiver(kind: MajorOpKind) -> bool {
+    match kind {
+        MajorOpKind::ProvisionSandbox => true,
+        _ => false,
+    }
+}
+
+/// Rule — A row without one of the two exact allocation markers is no receiver. It is a contradiction when it holds a detached authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(verdict =>
+    requires observed matches Some(stored) ==>
+        same.requires((stored, plain)) && same.requires((stored, journaled)),
+    ensures receiver_marker_rule(detached, observed, plain, journaled, same, verdict)
+))]
+pub fn receiver_marker<D: Copy>(
+    detached: bool,
+    observed: Option<D>,
+    plain: D,
+    journaled: D,
+    same: impl Fn(D, D) -> bool,
+) -> ReceiverVerdict {
+    let Some(observed) = observed else {
+        return unqualified(detached);
+    };
+    if same(observed, plain) || same(observed, journaled) {
         ReceiverVerdict::Qualified
     } else {
         unqualified(detached)
+    }
+}
+
+/// Rule — An executing Create reads its parent. A Create in rollback also proves its Home request.
+#[cfg_attr(verus_keep_ghost, verus_spec(parent =>
+    requires
+        phase is Executing ==> read.requires(()),
+        phase is FencingRollback ==> read_rollback.requires(()),
+    ensures receiver_parent_rule(phase, read, read_rollback, parent)
+))]
+pub fn receiver_parent<S, E>(
+    phase: OpExecPhase,
+    read: impl FnOnce() -> Result<S, E>,
+    read_rollback: impl FnOnce() -> Result<(S, bool), E>,
+) -> Result<S, E> {
+    match phase {
+        OpExecPhase::Executing => read(),
+        OpExecPhase::FencingRollback => match read_rollback() {
+            Ok((parent, _)) => Ok(parent),
+            Err(error) => Err(error),
+        },
     }
 }
 
@@ -36,44 +82,77 @@ pub fn unqualified(detached: bool) -> ReceiverVerdict {
     }
 }
 
-/// The names of one native claim.
+/// One native claim and the complete request that created it.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy)]
-pub struct ReceiverClaim<'a> {
+pub struct ReceiverClaim<'a, Q> {
     pub uid: &'a str,
     pub name: &'a str,
     pub sandbox_name: Option<&'a str>,
     pub runtime_generation: u64,
+    pub request: Q,
 }
 
 /// The pool claim that an attached Home still holds.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy)]
-pub struct ReceiverPool<'a> {
+pub struct ReceiverPool<'a, Q> {
     pub cleaned: bool,
     pub cleanup_recorded: bool,
-    pub claim: Option<ReceiverClaim<'a>>,
-    /// The complete claim request equals the request of the origin.
-    pub request_matches: bool,
+    pub claim: Option<ReceiverClaim<'a, Q>>,
 }
 
-/// The bound Home and runtime of one decoded Create row.
+/// The receipt of a bound Home.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy)]
-pub struct ReceiverBinding<'a> {
+pub struct ReceiverReceipt<'a, Q> {
+    pub origin: Option<ReceiverClaim<'a, Q>>,
+}
+
+/// The stored Home of one decoded Create row.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy)]
+pub struct ReceiverHome<'a, Q> {
+    pub released: bool,
+    pub receipt: Option<ReceiverReceipt<'a, Q>>,
+    /// The Home's own validation for this Sandbox.
+    pub is_valid: bool,
+    pub pool: Option<ReceiverPool<'a, Q>>,
+}
+
+/// The stored runtime of one decoded Create row.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy)]
+pub struct ReceiverRuntime<'a> {
     pub provision_generation: Option<u64>,
-    pub boot_is_valid: bool,
-    pub home_is_valid: bool,
-    pub origin: Option<ReceiverClaim<'a>>,
-    pub pool: Option<ReceiverPool<'a>>,
+    pub boot_id: Option<&'a str>,
+}
+
+/// Rule — A runtime names the generation of this Create. A recorded boot is 32 lowercase hexadecimal digits.
+#[cfg_attr(verus_keep_ghost, verus_spec(current => ensures receiver_runtime_rule(runtime, generation, current)))]
+pub fn receiver_runtime_is_current(runtime: ReceiverRuntime<'_>, generation: u64) -> bool {
+    let same_generation = match runtime.provision_generation {
+        Some(bound) => bound == generation,
+        None => false,
+    };
+    same_generation
+        && match runtime.boot_id {
+            Some(boot) => lower_hex_32(boot.as_bytes()),
+            None => true,
+        }
 }
 
 /// Rule — The attached pool claim is the origin claim and no cleanup has begun.
-#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures receiver_pool_rule(pool, origin, generation, matches)))]
-pub fn receiver_pool_matches(
-    pool: Option<ReceiverPool<'_>>,
-    origin: ReceiverClaim<'_>,
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    requires pool matches Some(held) ==> held.claim matches Some(claim) ==>
+        same_request.requires((claim.request, origin.request)),
+    ensures receiver_pool_rule(pool, origin, generation, same_request, matches)
+))]
+pub fn receiver_pool_matches<Q>(
+    pool: Option<ReceiverPool<'_, Q>>,
+    origin: ReceiverClaim<'_, Q>,
     generation: u64,
+    same_request: impl FnOnce(Q, Q) -> bool,
 ) -> bool {
     let Some(pool) = pool else {
         return false;
@@ -83,7 +162,6 @@ pub fn receiver_pool_matches(
     };
     !pool.cleaned
         && !pool.cleanup_recorded
-        && pool.request_matches
         && claim.runtime_generation == generation
         && claim.uid == origin.uid
         && claim.name == origin.name
@@ -92,33 +170,43 @@ pub fn receiver_pool_matches(
             (None, None) => true,
             _ => false,
         }
+        && same_request(claim.request, origin.request)
 }
 
 /// Rule — A receiver has an unreleased Home with its receipt and runtime, a native origin and the generation of this Create. A detached authority must also match the original allocation. An attached Home must still hold its claim.
-#[cfg_attr(verus_keep_ghost, verus_spec(verdict => ensures cold_receiver_rule(detached, binding, generation, verdict)))]
-pub fn cold_receiver(
+#[cfg_attr(verus_keep_ghost, verus_spec(verdict =>
+    requires home matches Some(home) ==> home.receipt matches Some(receipt) ==>
+        receipt.origin matches Some(origin) ==> home.pool matches Some(held) ==>
+        held.claim matches Some(claim) ==> same_request.requires((claim.request, origin.request)),
+    ensures cold_receiver_rule(detached, home, runtime, generation, same_request, verdict)
+))]
+pub fn cold_receiver<Q>(
     detached: bool,
-    binding: Option<ReceiverBinding<'_>>,
+    home: Option<ReceiverHome<'_, Q>>,
+    runtime: Option<ReceiverRuntime<'_>>,
     generation: u64,
+    same_request: impl FnOnce(Q, Q) -> bool,
 ) -> ReceiverVerdict {
     // Without a bound Home there is nothing to contradict yet.
-    let Some(binding) = binding else {
+    let (Some(home), Some(runtime)) = (home, runtime) else {
         return ReceiverVerdict::Absent;
     };
-    let Some(origin) = binding.origin else {
+    let Some(receipt) = home.receipt else {
+        return ReceiverVerdict::Absent;
+    };
+    if home.released {
+        return ReceiverVerdict::Absent;
+    }
+    let Some(origin) = receipt.origin else {
         return unqualified(detached);
     };
-    let same_generation = match binding.provision_generation {
-        Some(bound) => bound == generation,
-        None => false,
-    };
-    if !same_generation || !binding.boot_is_valid || !binding.home_is_valid {
+    if !receiver_runtime_is_current(runtime, generation) || !home.is_valid {
         return unqualified(detached);
     }
     let matches = if detached {
         origin.runtime_generation == generation
     } else {
-        receiver_pool_matches(binding.pool, origin, generation)
+        receiver_pool_matches(home.pool, origin, generation, same_request)
     };
     if matches {
         ReceiverVerdict::Qualified
@@ -132,12 +220,8 @@ pub fn cold_receiver(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HomeDispatchRead {
     Missing,
-    /// The marker is a document. The flags say whether the row still holds its
-    /// Home and whether the marker is one of the two accepted forms.
-    Marker {
-        has_home: bool,
-        matches: bool,
-    },
+    /// The marker is a document. Without a Home there is no request to compare.
+    Marker(Option<HomeMarker>),
     Other,
 }
 
@@ -146,10 +230,13 @@ pub enum HomeDispatchRead {
 pub fn home_was_dispatched(read: HomeDispatchRead) -> Result<bool, ()> {
     match read {
         HomeDispatchRead::Missing => Ok(false),
-        HomeDispatchRead::Marker {
-            has_home: true,
-            matches: true,
-        } => Ok(true),
-        _ => Err(()),
+        HomeDispatchRead::Marker(Some(marker)) => {
+            if home_marker_is_sent(marker) {
+                Ok(true)
+            } else {
+                Err(())
+            }
+        }
+        HomeDispatchRead::Marker(None) | HomeDispatchRead::Other => Err(()),
     }
 }

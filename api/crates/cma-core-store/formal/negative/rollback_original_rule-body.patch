@@ -1,9 +1,9 @@
 --- a/src/create_rollback/rollback_home_rules.rs
 +++ b/src/create_rollback/rollback_home_rules.rs
-@@ -76,5 +76,5 @@
- pub fn rollback_original_matches(original: RollbackOriginal, has_receipt: bool) -> bool {
-     match original {
--        RollbackOriginal::Unproven => has_receipt,
-+        RollbackOriginal::Unproven => true,
-         RollbackOriginal::Unanswered => true,
-         RollbackOriginal::Answered { receipt_matches } => receipt_matches,
+@@ -94,5 +94,5 @@
+         (Some(HomeDispatch::Accepted(_)), None) => false,
+         (Some(HomeDispatch::Observe), _) => true,
+-        (Some(HomeDispatch::First) | None, receipt) => receipt.is_some(),
++        (Some(HomeDispatch::First) | None, _) => true,
+     }
+ }

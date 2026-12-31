@@ -1,9 +1,9 @@
 --- a/src/create_rollback/cold_receiver_rules.rs
 +++ b/src/create_rollback/cold_receiver_rules.rs
-@@ -113,5 +113,5 @@
-         None => false,
+@@ -201,5 +201,5 @@
+         return unqualified(detached);
      };
--    if !same_generation || !binding.boot_is_valid || !binding.home_is_valid {
-+    if !same_generation || !binding.home_is_valid {
+-    if !receiver_runtime_is_current(runtime, generation) || !home.is_valid {
++    if !receiver_runtime_is_current(runtime, generation) {
          return unqualified(detached);
      }

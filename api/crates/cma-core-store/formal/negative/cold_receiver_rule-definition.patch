@@ -1,8 +1,9 @@
 --- a/src/create_rollback/cold_receiver_rules_spec.rs
 +++ b/src/create_rollback/cold_receiver_rules_spec.rs
-@@ -42,5 +42,4 @@
-     &&& (verdict is Qualified) == (binding matches Some(bound) && bound.origin matches Some(origin) && {
-         &&& receiver_is_bound(bound, generation)
--        &&& detached ==> origin.runtime_generation == generation
-         &&& !detached ==> receiver_pool_rule(bound.pool, origin, generation, true)
-     })
+@@ -100,5 +100,5 @@
+             !qualified
+         } else if detached {
+-            qualified == ((origin->0).runtime_generation == generation)
++            true
+         } else {
+             receiver_pool_rule(stored.pool, origin->0, generation, same_request, qualified)

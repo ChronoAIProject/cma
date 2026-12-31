@@ -1,9 +1,9 @@
 --- a/src/create_rollback/rollback_home_rules.rs
 +++ b/src/create_rollback/rollback_home_rules.rs
-@@ -28,5 +28,5 @@
- pub fn rollback_authority_route(stored: StoredAuthority, expected: bool) -> Option<AuthorityRoute> {
+@@ -32,5 +32,5 @@
+ ) -> Option<AuthorityRoute<D, A>> {
      match (stored, expected) {
--        (StoredAuthority::Missing, false) => Some(AuthorityRoute::Ordinary),
-+        (StoredAuthority::Missing, _) => Some(AuthorityRoute::Ordinary),
-         (StoredAuthority::Document, true) => Some(AuthorityRoute::Compare),
-         _ => None,
+-        (StoredDocument::Missing, None) => Some(AuthorityRoute::Ordinary),
++        (StoredDocument::Missing, _) => Some(AuthorityRoute::Ordinary),
+         (StoredDocument::Document(stored), Some(expected)) => {
+             Some(AuthorityRoute::Compare { stored, expected })

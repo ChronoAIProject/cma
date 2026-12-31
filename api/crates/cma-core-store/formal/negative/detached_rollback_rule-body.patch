@@ -1,8 +1,10 @@
 --- a/src/create_rollback/rollback_home_rules.rs
 +++ b/src/create_rollback/rollback_home_rules.rs
-@@ -54,5 +54,4 @@
+@@ -72,6 +72,5 @@
+         return false;
      };
-     authority_matches
--        && !request_sent
-         && !home.released
+-    request.is_none()
+-        && !home.released
++    !home.released
          && !home.has_native_pool
+         && same_authority(stored, expected)
