@@ -1217,3 +1217,5 @@ mod work_lease_renewal;
 mod workspace_removal_child_finality;
 #[path = "boundary/workspace_admission_retry.rs"]
 mod workspace_admission_retry;
+#[path = "boundary/sealed_retirement_discovery.rs"]
+mod sealed_retirement_discovery;

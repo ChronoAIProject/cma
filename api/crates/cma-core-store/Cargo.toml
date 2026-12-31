@@ -1395,3 +1395,32 @@ items = [
     "workspace_admission_retry::rules::admission_retry_delay",
     "workspace_admission_retry::rules::admission_retry_detail",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Discover sealed and legacy operator retirements on the current Sandbox placement."
+items = [
+    "sealed_retirement_discovery",
+    "sealed_retirement_discovery::SealedRetirement",
+    "sealed_retirement_discovery::SealedRetirement::sandbox_id",
+    "sealed_retirement_discovery::SealedRetirement::owner",
+    "sealed_retirement_discovery::SealedRetirement::shard_id",
+    "sealed_retirement_discovery::SealedRetirement::needs_operator_seal",
+    "sealed_retirement_discovery::SealedRetirement::op_lease",
+    "sealed_retirement_discovery::RetirementPage",
+    "sealed_retirement_discovery::RetirementPage::rows",
+    "sealed_retirement_discovery::RetirementPage::next",
+    "sealed_retirement_discovery::due_sealed_retirements",
+    "sealed_retirement_discovery::retirement_page",
+    "sealed_retirement_discovery::rules",
+    "sealed_retirement_discovery::rules::RetirementPageMode",
+    "sealed_retirement_discovery::rules::RetirementPageMode::Invalid",
+    "sealed_retirement_discovery::rules::RetirementPageMode::Empty",
+    "sealed_retirement_discovery::rules::RetirementPageMode::Scan",
+    "sealed_retirement_discovery::rules::RetirementPageKey",
+    "sealed_retirement_discovery::rules::RetirementPageKey::StringId",
+    "sealed_retirement_discovery::rules::RetirementPageKey::After",
+    "sealed_retirement_discovery::rules::retirement_page_mode",
+    "sealed_retirement_discovery::rules::retirement_page_key",
+    "sealed_retirement_discovery::rules::retirement_page_checkpoint",
+]

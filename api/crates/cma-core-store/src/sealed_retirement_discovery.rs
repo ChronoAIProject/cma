@@ -7,6 +7,12 @@ use mongodb::{
     Collection,
 };
 
+pub mod rules;
+use rules::{
+    retirement_page_checkpoint, retirement_page_key, retirement_page_mode, RetirementPageKey,
+    RetirementPageMode,
+};
+
 #[derive(serde::Deserialize)]
 pub struct SealedRetirement {
     #[serde(rename = "_id")]
@@ -23,6 +29,7 @@ pub struct RetirementPage {
     pub next: Option<ScopedCursor<SandboxId>>,
 }
 
+// formal: core — Discover sealed or exactly bound operator retirements. | BSON query and MongoDB cursor | Pass the original literal Mongo predicate to the shared scoped retirement read. | retirement_page
 pub async fn due_sealed_retirements(
     rows: &Collection<Document>,
     scope: &WorkScope<'_>,
@@ -58,6 +65,7 @@ pub async fn due_sealed_retirements(
     .await
 }
 
+// formal: core — Page the current placement and advance after the last scanned row. | MongoDB cursor and BSON decoding | Keep placement validation, query order and scanned position across malformed retirement leases. | cma_sandbox_domain::placement::WorkScope::accepts_cursor, rules::retirement_page_mode, rules::retirement_page_key, rules::retirement_page_checkpoint
 pub async fn retirement_page(
     rows: &Collection<Document>,
     scope: &WorkScope<'_>,
@@ -67,23 +75,27 @@ pub async fn retirement_page(
     exclude_quarantined: fn(Document) -> Document,
     log_held_document: fn(&str, Option<&Bson>),
 ) -> Result<RetirementPage, SandboxStoreError> {
-    if limit == 0
-        || limit > MAX_PAGE_SIZE
-        || after.is_some_and(|cursor| !scope.accepts_cursor(cursor))
-    {
-        return Err(SandboxStoreError::InvalidPage);
+    let cursor_current = after.is_none_or(|cursor| scope.accepts_cursor(cursor));
+    match retirement_page_mode(
+        limit,
+        MAX_PAGE_SIZE,
+        cursor_current,
+        scope.buckets.is_empty(),
+    ) {
+        RetirementPageMode::Invalid => return Err(SandboxStoreError::InvalidPage),
+        RetirementPageMode::Empty => return Ok(RetirementPage::default()),
+        RetirementPageMode::Scan => {}
     }
-    if scope.buckets.is_empty() {
-        return Ok(RetirementPage::default());
-    }
+
+    let id_filter = match retirement_page_key(after.map(|cursor| cursor.after.as_str())) {
+        RetirementPageKey::StringId => doc! { "$type": "string" },
+        RetirementPageKey::After(id) => doc! { "$gt": id },
+    };
     filter.extend(doc! {
-        "_id": {"$type":"string"},
+        "_id": id_filter,
         "shard_id": { "$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>() },
         "op_lease.op_kind": "retire_sandbox",
     });
-    if let Some(cursor) = after {
-        filter.insert("_id", doc! { "$gt": cursor.after.as_str() });
-    }
     let mut cursor = rows
         .clone_with_type::<SealedRetirement>()
         .find(exclude_quarantined(filter))
@@ -100,7 +112,7 @@ pub async fn retirement_page(
             break;
         }
         // Advance on the scanned page even if its last lease cannot be decoded.
-        if position == limit {
+        if retirement_page_checkpoint(position, limit) {
             page.next = cursor.current().get_str("_id").ok().map(|id| ScopedCursor {
                 placement_revision: scope.placement_revision,
                 after: SandboxId(id.to_owned()),
@@ -117,6 +129,7 @@ pub async fn retirement_page(
     Ok(page)
 }
 
+// formal: no decision — Render the MongoDB driver error in the existing Unavailable variant.
 fn discovery_unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
