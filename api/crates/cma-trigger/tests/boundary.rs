@@ -2566,6 +2566,42 @@ fn workspace_origin_requires_the_original_launch_or_nested_profile() {
 }
 
 #[test]
+fn workspace_profile_preserves_the_source_and_ordered_content() {
+    use WorkspaceLocationView::{Directory, RepositorySnapshot};
+    let profile = || WorkspaceProfileView {
+        pin: LaunchProfilePin {
+            id: "wkp_frozen",
+            revision: 4,
+            digest: "digest",
+        },
+        name: "workspace",
+        location: Directory { name: "original" },
+        setup_commands: vec!["prepare", "install"],
+        agent_profiles: vec![("agp_first", 5), ("agp_second", 2)],
+    };
+    let expected = profile();
+    let mut observed = profile();
+    assert!(worker_workspace_profile_matches(&expected, &observed));
+    observed.location = Directory { name: "foreign" };
+    assert!(!worker_workspace_profile_matches(&expected, &observed));
+    observed.location = RepositorySnapshot {
+        url: "original",
+        reference: None,
+        connection_id: None,
+    };
+    assert!(!worker_workspace_profile_matches(&expected, &observed));
+    observed.location = expected.location;
+    observed.setup_commands.swap(0, 1);
+    assert!(!worker_workspace_profile_matches(&expected, &observed));
+    observed.setup_commands.swap(0, 1);
+    observed.agent_profiles[1].1 += 1;
+    assert!(!worker_workspace_profile_matches(&expected, &observed));
+    observed.agent_profiles[1].1 -= 1;
+    observed.agent_profiles.swap(0, 1);
+    assert!(!worker_workspace_profile_matches(&expected, &observed));
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

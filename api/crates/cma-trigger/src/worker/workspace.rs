@@ -1,14 +1,16 @@
 use std::time::SystemTime;
 
+use layer2_core::profiles::{WorkspaceLocation, WorkspaceProfileContent};
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::{CreateWorkspace, Workspace, WorkspaceOrigin};
 use layer2_core::trigger_domain::Launch;
 
 use crate::rules::{
-    frozen_resource_pin_matches, launch_resource_identity_matches, worker_agent_readback,
-    worker_new_resource, worker_resolve_workspace, worker_wait_workspace_action,
-    worker_wait_workspace_target, worker_workspace_origin, LaunchProfilePin, LaunchResourceIdentity,
-    ResolveWorkspaceAction, WaitWorkspaceAction, WaitWorkspaceTarget, WorkspaceOriginView,
+    launch_resource_identity_matches, worker_agent_readback, worker_new_resource,
+    worker_resolve_workspace, worker_wait_workspace_action, worker_wait_workspace_target,
+    worker_workspace_origin, worker_workspace_profile_matches, LaunchProfilePin,
+    LaunchResourceIdentity, ResolveWorkspaceAction, WaitWorkspaceAction, WaitWorkspaceTarget,
+    WorkspaceLocationView, WorkspaceOriginView, WorkspaceProfileView,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
@@ -221,6 +223,7 @@ impl LaunchWorker {
     }
 }
 
+// formal: core — Check exact owner, resource hierarchy, frozen profile and origin from the original Workspace fields. | rules::worker_workspace_profile_matches
 fn valid_workspace(
     workspace: &Workspace,
     launch: &Launch,
@@ -255,24 +258,74 @@ fn valid_workspace(
             workspace: Some(workspace.id.as_str()),
             agent: None,
         },
-    ) && frozen_resource_pin_matches(
-        LaunchProfilePin {
-            id: profile.profile_id.as_str(),
-            revision: profile.revision,
-            digest: &profile.digest,
-        },
-        LaunchProfilePin {
-            id: workspace.profile.id.as_str(),
-            revision: workspace.profile.revision,
-            digest: &workspace.profile.digest,
-        },
-        workspace.profile.content == profile.content,
+    ) && worker_workspace_profile_matches(
+        &profile_view(
+            LaunchProfilePin {
+                id: profile.profile_id.as_str(),
+                revision: profile.revision,
+                digest: &profile.digest,
+            },
+            &profile.content,
+        ),
+        &profile_view(
+            LaunchProfilePin {
+                id: workspace.profile.id.as_str(),
+                revision: workspace.profile.revision,
+                digest: &workspace.profile.digest,
+            },
+            &workspace.profile.content,
+        ),
     ) && worker_workspace_origin(
         origin,
         reused,
         launch.id.as_str(),
         (profile.profile_id.as_str(), profile.revision),
     )
+}
+
+// formal: no decision — Borrow each original location and content field for the profile comparison.
+fn profile_view<'a>(
+    pin: LaunchProfilePin<'a>,
+    profile: &'a WorkspaceProfileContent,
+) -> WorkspaceProfileView<'a> {
+    let location = match &profile.location {
+        WorkspaceLocation::RepositorySnapshot {
+            url,
+            reference,
+            connection_id,
+        } => WorkspaceLocationView::RepositorySnapshot {
+            url,
+            reference: reference.as_deref(),
+            connection_id: connection_id.as_deref(),
+        },
+        WorkspaceLocation::PublicRepositorySnapshot {
+            url,
+            commit,
+            operation_id,
+        } => WorkspaceLocationView::PublicRepositorySnapshot {
+            url,
+            commit,
+            operation_id,
+        },
+        WorkspaceLocation::GitRepository { url, reference } => {
+            WorkspaceLocationView::GitRepository {
+                url,
+                reference: reference.as_deref(),
+            }
+        }
+        WorkspaceLocation::Directory { name } => WorkspaceLocationView::Directory { name },
+    };
+    WorkspaceProfileView {
+        pin,
+        name: &profile.name,
+        location,
+        setup_commands: profile.setup_commands.iter().map(String::as_str).collect(),
+        agent_profiles: profile
+            .agent_profiles
+            .iter()
+            .map(|item| (item.id.as_str(), item.revision))
+            .collect(),
+    }
 }
 
 // formal: no decision — Construct the fixed invalid-Workspace refusal.

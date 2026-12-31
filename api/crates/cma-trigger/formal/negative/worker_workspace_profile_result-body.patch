@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2625,3 +2625,3 @@
+         ) => url == other_url && reference == other_reference,
+-        (Directory { name }, Directory { name: other_name }) => name == other_name,
++        (Directory { .. }, Directory { .. }) => true,
+         _ => false,

@@ -1,7 +1,9 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -851,3 +851,3 @@
-             WorkspaceOriginView::Profile(reference) => allowed == (reference is Some
+@@ -850,4 +850,4 @@
+             WorkspaceOriginView::Manual => allowed,
+-            WorkspaceOriginView::Profile(reference) => allowed == (reference is Some
 -                && (reference->0).0@ == profile.0@ && (reference->0).1 == profile.1),
-+                && (reference->0).0@ == profile.0@ && ((reference->0).1 == profile.1 || (reference->0).1 == 3)),
++            WorkspaceOriginView::Profile(reference) => (reference is Some
++                && (reference->0).0@ == profile.0@ && (reference->0).1 == profile.1) ==> allowed,
              WorkspaceOriginView::Trigger(value) | WorkspaceOriginView::Lifecycle(value) =>

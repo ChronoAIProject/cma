@@ -17,7 +17,7 @@ use cma_trigger::rules::{
     WorkerEffectSettlement, WorkerEffectState, WorkerLaunchStep, WorkerResourceAssignment,
     worker_resolve_workspace, worker_wait_workspace_action, worker_wait_workspace_target,
     worker_workspace_origin, ResolveWorkspaceAction, WaitWorkspaceAction, WaitWorkspaceTarget,
-    WorkspaceOriginView,
+    WorkspaceLocationView, WorkspaceOriginView, WorkspaceProfileView, worker_workspace_profile_matches,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -241,6 +241,38 @@ pub fn check_worker_workspace_origin(expected: (&str, u32), observed: (&str, u32
     let created = worker_workspace_origin(WorkspaceOriginView::Trigger("launch"), false, "launch", expected);
     assert(created);
     assert(retained ==> observed.0@ == expected.0@);
+}
+
+pub fn check_worker_workspace_profile(expected: &WorkspaceProfileView, observed: &WorkspaceProfileView) {
+    proof {
+        reveal_strlit("original");
+        reveal_strlit("foreign");
+    }
+    let original = WorkspaceProfileView {
+        pin: LaunchProfilePin { id: "wkp_frozen", revision: 4, digest: "digest" },
+        name: "workspace",
+        location: WorkspaceLocationView::Directory { name: "original" },
+        setup_commands: Vec::new(),
+        agent_profiles: Vec::new(),
+    };
+    let foreign = WorkspaceProfileView {
+        pin: LaunchProfilePin { id: "wkp_frozen", revision: 4, digest: "digest" },
+        name: "workspace",
+        location: WorkspaceLocationView::Directory { name: "foreign" },
+        setup_commands: Vec::new(),
+        agent_profiles: Vec::new(),
+    };
+    let crossed = worker_workspace_profile_matches(&original, &foreign);
+    assert(!crossed); // checks worker_workspace_profile_result with check_worker_workspace_profile in workspace_profile_preserves_the_source_and_ordered_content
+    let exact = worker_workspace_profile_matches(&original, &original);
+    assert(exact);
+    let matched = worker_workspace_profile_matches(expected, observed);
+    assert(matched ==> expected.pin.id@ == observed.pin.id@
+        && expected.pin.revision == observed.pin.revision
+        && expected.pin.digest@ == observed.pin.digest@
+        && expected.name@ == observed.name@
+        && expected.setup_commands@.len() == observed.setup_commands@.len()
+        && expected.agent_profiles@.len() == observed.agent_profiles@.len());
 }
 
 pub fn check_worker_retained_agent_recovery(state: Option<WorkerEffectState>) {

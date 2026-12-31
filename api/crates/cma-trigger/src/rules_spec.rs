@@ -861,6 +861,46 @@ pub open spec fn worker_workspace_origin_result(
     }
 }
 
+pub open spec fn workspace_locations_equal(
+    expected: WorkspaceLocationView, actual: WorkspaceLocationView,
+) -> bool {
+    match (expected, actual) {
+        (WorkspaceLocationView::RepositorySnapshot { url, reference, connection_id },
+         WorkspaceLocationView::RepositorySnapshot { url: loaded_url, reference: loaded_ref, connection_id: loaded_connection }) =>
+            url@ == loaded_url@ && same_optional_resource(reference, loaded_ref)
+                && same_optional_resource(connection_id, loaded_connection),
+        (WorkspaceLocationView::PublicRepositorySnapshot { url, commit, operation_id },
+         WorkspaceLocationView::PublicRepositorySnapshot { url: loaded_url, commit: loaded_commit, operation_id: loaded_operation }) =>
+            url@ == loaded_url@ && commit@ == loaded_commit@ && operation_id@ == loaded_operation@,
+        (WorkspaceLocationView::GitRepository { url, reference },
+         WorkspaceLocationView::GitRepository { url: loaded_url, reference: loaded_ref }) =>
+            url@ == loaded_url@ && same_optional_resource(reference, loaded_ref),
+        (WorkspaceLocationView::Directory { name }, WorkspaceLocationView::Directory { name: loaded_name }) =>
+            name@ == loaded_name@,
+        _ => false,
+    }
+}
+
+pub open spec fn worker_workspace_agent_reference(expected: (&str, u32), loaded: (&str, u32)) -> bool {
+    expected.0@ == loaded.0@ && expected.1 == loaded.1
+}
+
+pub open spec fn worker_workspace_profile_result(
+    expected: &WorkspaceProfileView, actual: &WorkspaceProfileView, matches: bool,
+) -> bool {
+    let commands = expected.setup_commands@;
+    let actual_commands = actual.setup_commands@;
+    let agents = expected.agent_profiles@;
+    let actual_agents = actual.agent_profiles@;
+    matches == (frozen_resource_pin_result(expected.pin, actual.pin, true, true)
+        && expected.name@ == actual.name@
+        && workspace_locations_equal(expected.location, actual.location)
+        && commands.len() == actual_commands.len()
+        && (forall|i: int| 0 <= i < commands.len() ==> #[trigger] commands[i]@ == actual_commands[i]@)
+        && agents.len() == actual_agents.len()
+        && (forall|i: int| 0 <= i < agents.len() ==> worker_workspace_agent_reference(#[trigger] agents[i], actual_agents[i])))
+}
+
 pub open spec fn worker_retained_agent_recovery_result(
     state: Option<WorkerEffectState>, action: RetainedAgentRecovery,
 ) -> bool {

@@ -2567,6 +2567,99 @@ pub fn worker_workspace_origin(
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceLocationView<'a> {
+    RepositorySnapshot {
+        url: &'a str,
+        reference: Option<&'a str>,
+        connection_id: Option<&'a str>,
+    },
+    PublicRepositorySnapshot {
+        url: &'a str,
+        commit: &'a str,
+        operation_id: &'a str,
+    },
+    GitRepository {
+        url: &'a str,
+        reference: Option<&'a str>,
+    },
+    Directory { name: &'a str },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct WorkspaceProfileView<'a> {
+    pub pin: LaunchProfilePin<'a>,
+    pub name: &'a str,
+    pub location: WorkspaceLocationView<'a>,
+    pub setup_commands: Vec<&'a str>,
+    pub agent_profiles: Vec<(&'a str, u32)>,
+}
+
+// Rule — A kept Workspace must have the exact frozen pin, source, name, ordered commands and ordered Agent profile references.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures worker_workspace_profile_result(expected, actual, matches)))]
+pub fn worker_workspace_profile_matches(
+    expected: &WorkspaceProfileView<'_>,
+    actual: &WorkspaceProfileView<'_>,
+) -> bool {
+    if expected.pin.id != actual.pin.id
+        || expected.pin.revision != actual.pin.revision
+        || expected.pin.digest != actual.pin.digest
+        || expected.name != actual.name
+        || expected.setup_commands.len() != actual.setup_commands.len()
+        || expected.agent_profiles.len() != actual.agent_profiles.len()
+    {
+        return false;
+    }
+    use WorkspaceLocationView::*;
+    let same_location = match (expected.location, actual.location) {
+        (
+            RepositorySnapshot { url, reference, connection_id },
+            RepositorySnapshot { url: other_url, reference: other_reference, connection_id: other_connection },
+        ) => url == other_url && reference == other_reference && connection_id == other_connection,
+        (
+            PublicRepositorySnapshot { url, commit, operation_id },
+            PublicRepositorySnapshot { url: other_url, commit: other_commit, operation_id: other_operation },
+        ) => url == other_url && commit == other_commit && operation_id == other_operation,
+        (
+            GitRepository { url, reference },
+            GitRepository { url: other_url, reference: other_reference },
+        ) => url == other_url && reference == other_reference,
+        (Directory { name }, Directory { name: other_name }) => name == other_name,
+        _ => false,
+    };
+    if !same_location {
+        return false;
+    }
+    let mut command = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant command <= expected.setup_commands.len(),
+            expected.setup_commands.len() == actual.setup_commands.len(),
+            forall|i: int| 0 <= i < command ==> #[trigger] expected.setup_commands@[i]@ == actual.setup_commands@[i]@,
+        decreases expected.setup_commands.len() - command,
+    ))]
+    while command < expected.setup_commands.len() {
+        if expected.setup_commands[command] != actual.setup_commands[command] {
+            return false;
+        }
+        command += 1;
+    }
+    let mut agent = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant agent <= expected.agent_profiles.len(),
+            expected.agent_profiles.len() == actual.agent_profiles.len(),
+            forall|i: int| 0 <= i < agent ==> worker_workspace_agent_reference(#[trigger] expected.agent_profiles@[i], actual.agent_profiles@[i]),
+        decreases expected.agent_profiles.len() - agent,
+    ))]
+    while agent < expected.agent_profiles.len() {
+        if !worker_profile_reference_matches(expected.agent_profiles[agent], actual.agent_profiles[agent]) {
+            return false;
+        }
+        agent += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetainedAgentRecovery {
     Retire,
     KeepApplied,
