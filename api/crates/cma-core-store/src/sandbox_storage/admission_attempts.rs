@@ -62,6 +62,7 @@ pub enum AdmissionReceipt {
 }
 
 impl AdmissionReceipt {
+    // formal: blocked — Name the Sandbox as created or existing. | Layer 2 | The caller gets the type of the store interface. | admission_attempts::a_stored_admission_is_answered_and_hands_its_prepared_sandbox_over
     fn into_result(self) -> SandboxAdmissionResult {
         match self {
             Self::Created { sandbox, .. } => SandboxAdmissionResult::Created(sandbox),
@@ -130,6 +131,7 @@ struct Tries {
 }
 
 impl Tries {
+    // formal: no decision — Start with no failure and no pause.
     fn new(started: Instant) -> Self {
         Self {
             started,
@@ -141,6 +143,7 @@ impl Tries {
         }
     }
 
+    // formal: core — Count a lost attempt and pause longer after each one. | UUID | The seed spreads the pauses of concurrent admissions. | sandbox_storage::admission_replay::rules::sandbox_admission_retry_ms
     fn lost(&mut self, error: &Error) {
         self.last = Some(error.to_string());
         self.failures += 1;
@@ -148,6 +151,7 @@ impl Tries {
         self.delay = Duration::from_millis(sandbox_admission_retry_ms(self.failures, seed));
     }
 
+    // formal: core — Name the prepared Sandbox whose health proof is asked for now. | sandbox_storage::admission_attempts::rules::first_health_request
     fn busy<H>(&mut self, due: Option<H>) -> Option<H> {
         let request = first_health_request(due, self.health_requested);
         self.health_requested |= request.is_some();
@@ -156,14 +160,17 @@ impl Tries {
         request
     }
 
+    // formal: core — Pause until the next look at a busy lease, and not at all once the time is over. | sandbox_storage::admission_attempts::rules::prepared_lease_pause
     fn lease_pause(&self) -> Duration {
         Duration::from_nanos(prepared_lease_pause(self.elapsed()))
     }
 
+    // formal: core — Describe the next attempt from the time and the lost attempts until now. | sandbox_storage::admission_attempts::rules::admission_attempt_terms
     fn attempt(&self) -> AdmissionAttempt {
         admission_attempt_terms(self.elapsed(), self.failures)
     }
 
+    // formal: blocked — Read the time since the start in nanoseconds. | tokio time | A time above the range counts as the longest one. | admission_attempts::an_admission_waits_for_a_busy_lease_and_asks_once_for_its_health
     fn elapsed(&self) -> u64 {
         u64::try_from(self.started.elapsed().as_nanos()).unwrap_or(u64::MAX)
     }
@@ -171,6 +178,7 @@ impl Tries {
 
 impl CoreStore {
     /// Admit one Sandbox. Lost attempts are repeated, and a busy prepared Sandbox is waited for.
+    // formal: core — Begin another attempt only while fewer than 32 were lost, each in its own session. | MongoDB driver and tokio time | A round that ends the admission is returned as it is. The last driver error is named when the attempts are used up. | sandbox_storage::admission_replay::rules::sandbox_admission_attempt_available
     pub async fn commit_sandbox_admission<C: Sync, H: Send>(
         &self,
         admission: &SandboxAdmission,
@@ -198,6 +206,7 @@ impl CoreStore {
         Err(exhausted(tries.last.as_deref()))
     }
 
+    // formal: core — Run one attempt. Commit what it wrote, or abort what it started. | MongoDB driver | An error of the abort call is ignored, as before. | sandbox_storage::admission_attempts::rules::admission_attempt_end
     async fn admission_round<C: Sync, H: Send>(
         &self,
         admission: &SandboxAdmission,
@@ -220,6 +229,7 @@ impl CoreStore {
         }
     }
 
+    // formal: core — End, repeat or answer an attempt that sent no commit. | MongoDB driver | A taken identity without a stored admission stays a duplicate. | sandbox_storage::admission_attempts::rules::refused_admission_step
     async fn refused_round<H>(
         &self,
         admission: &SandboxAdmission,
@@ -239,6 +249,7 @@ impl CoreStore {
         }
     }
 
+    // formal: core — Commit once and decide by its reply. | MongoDB driver | A commit without a reply is never sent again as a new write. | sandbox_storage::admission_attempts::rules::admission_commit_step
     async fn commit_round<C: Sync, H: Send>(
         &self,
         admission: &SandboxAdmission,
@@ -262,6 +273,7 @@ impl CoreStore {
         }
     }
 
+    // formal: core — Answer a commit without a reply by the stored rows. | MongoDB driver | Another admission that won took its own prepared Sandbox, so the one of this attempt is not handed over. | sandbox_storage::admission_attempts::rules::settled_commit
     async fn read_back_round<C: Sync, H: Send>(
         &self,
         admission: &SandboxAdmission,
@@ -288,6 +300,7 @@ impl CoreStore {
     }
 
     /// Read what a commit without a reply has stored. `None` means that the rows do not prove it.
+    // formal: blocked — Name what the stored rows prove in the type of the store interface. | Layer 2 | One result for each proof. | admission_attempts::a_commit_without_a_reply_is_settled_by_the_stored_rows
     pub async fn reconcile_sandbox_admission(
         &self,
         admission: &SandboxAdmission,
@@ -301,6 +314,7 @@ impl CoreStore {
         }))
     }
 
+    // formal: blocked — Read the stored admission of the same origin, else the rows that this attempt wrote. | MongoDB driver | A manual admission has no origin and is found by its rows. Each arm ends in its own rule. | admission_attempts::a_commit_without_a_reply_is_settled_by_the_stored_rows
     async fn stored_admission(
         &self,
         admission: &SandboxAdmission,
@@ -314,6 +328,7 @@ impl CoreStore {
         }
     }
 
+    // formal: core — A stored admission is this one only when it has the same Sandbox. Any other one existed before. | Layer 2 | The event of the attempt is then compared too. | sandbox_storage::admission_replay::rules::admission_replay_event
     async fn replayed_admission(
         &self,
         current: Sandbox,
@@ -330,6 +345,7 @@ impl CoreStore {
         Ok(stored.then_some(StoredAdmission::Own(current)))
     }
 
+    // formal: core — The first stored event must equal the one of the attempt. | Layer 2 equality | A missing event proves nothing. | sandbox_storage::admission_replay::rules::confirm_admission_event
     async fn created_event_stored(&self, event: &SandboxEvent) -> Result<bool, SandboxStoreError> {
         let stored = self.first_event(&event.sandbox_id).await?;
         Ok(confirm_admission_event(
@@ -339,6 +355,7 @@ impl CoreStore {
         ))
     }
 
+    // formal: core — Both the Sandbox and its first event must equal the ones of the attempt. | Layer 2 equality | A missing row proves nothing, and neither does an attempt that wrote none. | sandbox_storage::admission_replay::rules::confirm_admission_rows
     async fn written_admission(
         &self,
         receipt: &AdmissionReceipt,
@@ -363,6 +380,7 @@ impl CoreStore {
         Ok(written.then(|| StoredAdmission::Own(sandbox.clone())))
     }
 
+    // formal: blocked — Read and decode the event with which a Sandbox begins. | MongoDB driver | The event store owns the row format. | admission_attempts::a_commit_without_a_reply_is_settled_by_the_stored_rows
     async fn first_event(
         &self,
         sandbox: &SandboxId,
@@ -375,6 +393,7 @@ impl CoreStore {
 }
 
 /// Start a transaction and write the Sandbox in it.
+// formal: blocked — Tell a transaction that did not start from one whose write was refused. | MongoDB driver and the caller's write | One word for each end. No choice here. | admission_attempts::a_lost_attempt_is_aborted_and_repeated_at_most_32_times
 async fn attempted_admission<C: Sync, H: Send>(
     admission: &SandboxAdmission,
     parts: &AdmissionParts<'_, C, H>,
@@ -391,6 +410,7 @@ async fn attempted_admission<C: Sync, H: Send>(
 }
 
 /// Report an admission that is known to be stored, and hand its prepared Sandbox over.
+// formal: blocked — Call the two functions of the application. | metrics and the caller's lane | `prepared_hit` decides whether there is a prepared Sandbox. | admission_attempts::a_stored_admission_is_answered_and_hands_its_prepared_sandbox_over
 fn finish_admission<C, H>(
     parts: &AdmissionParts<'_, C, H>,
     receipt: &AdmissionReceipt,
@@ -403,6 +423,7 @@ fn finish_admission<C, H>(
     }
 }
 
+// formal: blocked — Keep the end of an attempt and the driver's own label. | MongoDB driver error | One word for each end. No choice here. | admission_attempts::a_lost_attempt_is_aborted_and_repeated_at_most_32_times
 fn refused<H>(error: AdmissionError<H>) -> RefusedAdmission<SandboxStoreError, Error, H> {
     match error {
         AdmissionError::Domain(refusal) => RefusedAdmission::Refused(refusal),
@@ -416,6 +437,7 @@ fn refused<H>(error: AdmissionError<H>) -> RefusedAdmission<SandboxStoreError, E
     }
 }
 
+// formal: core — Name the last driver error, or say that there was none. | workspace_admission_retry::rules::admission_retry_detail
 fn exhausted(last: Option<&str>) -> SandboxStoreError {
     let last = admission_retry_detail(last);
     SandboxStoreError::Unavailable(format!(
@@ -423,10 +445,12 @@ fn exhausted(last: Option<&str>) -> SandboxStoreError {
     ))
 }
 
+// formal: blocked — Keep the driver's text. | MongoDB driver error | The error has no Core Store meaning of its own. | admission_attempts::every_other_end_keeps_its_error
 fn unavailable(error: Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
 
+// formal: blocked — Say that the stored rows did not settle a commit. | MongoDB driver error | The driver's text is kept. | admission_attempts::a_commit_without_a_reply_is_settled_by_the_stored_rows
 fn unknown_commit(error: &Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(format!(
         "sandbox admission commit remained unknown: {error}"
@@ -434,6 +458,7 @@ fn unknown_commit(error: &Error) -> SandboxStoreError {
 }
 
 /// The prepared Sandbox that this admission took. A miss or a replay took none.
+// formal: core — Name the reservation only for a hit of a lifecycle operation. | Layer 2 | The reservation has the identity of the Sandbox. | sandbox_storage::admission_replay::rules::prepared_refill_identity
 fn prepared_hit(receipt: &AdmissionReceipt, proof: HitProof) -> Option<PreparedHit> {
     let AdmissionReceipt::Created {
         sandbox,
@@ -457,12 +482,14 @@ fn prepared_hit(receipt: &AdmissionReceipt, proof: HitProof) -> Option<PreparedH
     })
 }
 
+// formal: core — Name the lane that serves a Sandbox. | Prepared lanes | The lane names belong to the prepared pools. | sandbox_storage::admission_attempts::rules::serving_lane
 fn lane_of(sandbox: &Sandbox) -> WarmPoolLane {
     let machine = machine_included(sandbox);
     serving_lane(machine, WarmPoolLane::Machine, WarmPoolLane::Agent)
 }
 
 /// Whether the Sandbox includes the Machine runtime. The Machine lane serves these.
+// formal: core — Look for the one entry that includes the Machine. | Layer 2 profile | Read every environment variable of the profile. | sandbox_storage::admission_replay::rules::prepared_machine_entry
 fn machine_included(sandbox: &Sandbox) -> bool {
     for entry in &sandbox.profile.content.environment_variables {
         if prepared_machine_entry(&entry.name, &entry.value) {
@@ -472,6 +499,7 @@ fn machine_included(sandbox: &Sandbox) -> bool {
     false
 }
 
+// formal: blocked — Count and log one stored admission. | metrics and tracing | Names and labels are read by dashboards and stay as they are. | admission_attempts::a_stored_admission_is_counted_with_its_labels
 fn report_admission(receipt: &AdmissionReceipt, elapsed: Duration, lease_waits: u32) {
     let (sandbox, outcome) = match receipt {
         AdmissionReceipt::Created {

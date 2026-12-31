@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_attempts/rules_spec.rs
++++ b/src/sandbox_storage/admission_attempts/rules_spec.rs
+@@ -40,3 +40,3 @@
+     &&& attempt.wait_for_prepared_lease == (elapsed < 2_500_000_000)
+-    &&& attempt.retrying == (failures > 0)
++    &&& attempt.retrying ==> failures > 0
+ }

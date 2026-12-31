@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_attempts/rules_spec.rs
++++ b/src/sandbox_storage/admission_attempts/rules_spec.rs
+@@ -35,3 +35,3 @@
+ pub open spec fn first_health_request_rule<H>(due: Option<H>, requested: bool, request: Option<H>) -> bool {
+-    if requested { request is None } else { request == due }
++    requested || request == due
+ }

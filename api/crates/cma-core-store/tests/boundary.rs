@@ -1387,6 +1387,8 @@ mod retirement_prefetch;
 #[path = "boundary/retirement_parent_custody.rs"]
 mod retirement_parent_custody;
 
+#[path = "boundary/admission_attempts.rs"]
+mod admission_attempts;
 #[path = "boundary/admission_replay.rs"]
 mod admission_replay;
 

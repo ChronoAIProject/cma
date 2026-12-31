@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_attempts/rules_spec.rs
++++ b/src/sandbox_storage/admission_attempts/rules_spec.rs
+@@ -45,3 +45,3 @@
+     &&& pause <= 50_000_000
+-    &&& elapsed >= 2_500_000_000 ==> pause == 0
++    &&& true
+     &&& elapsed < 2_500_000_000 ==> pause > 0 && elapsed + pause <= 2_500_000_000

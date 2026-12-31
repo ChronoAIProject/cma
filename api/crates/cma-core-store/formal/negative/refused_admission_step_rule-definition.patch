@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_attempts/rules_spec.rs
++++ b/src/sandbox_storage/admission_attempts/rules_spec.rs
+@@ -29,3 +29,3 @@
+             &&& transient ==> step == AdmissionStep::<R, E, H>::Again(error)
+-            &&& !transient ==> step == AdmissionStep::<R, E, H>::Unavailable(error)
++            &&& true
+         },

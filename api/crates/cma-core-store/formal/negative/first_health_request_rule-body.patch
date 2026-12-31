@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_attempts/rules.rs
++++ b/src/sandbox_storage/admission_attempts/rules.rs
+@@ -95,3 +95,3 @@
+ pub fn first_health_request<H>(due: Option<H>, requested: bool) -> Option<H> {
+-    if requested {
++    if !requested {
+         None

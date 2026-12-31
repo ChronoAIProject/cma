@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_attempts/rules.rs
++++ b/src/sandbox_storage/admission_attempts/rules.rs
+@@ -123,3 +123,3 @@
+         wait_for_prepared_lease: elapsed < PREPARED_WAIT,
+-        retrying: failures > 0,
++        retrying: failures > 1,
+     }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_attempts/rules.rs
++++ b/src/sandbox_storage/admission_attempts/rules.rs
+@@ -134,3 +134,3 @@
+     let rest = PREPARED_WAIT - elapsed;
+-    if rest < PREPARED_POLL {
++    if rest > PREPARED_POLL {
+         rest

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_attempts/rules_spec.rs
++++ b/src/sandbox_storage/admission_attempts/rules_spec.rs
+@@ -4,3 +4,3 @@
+         AttemptedAdmission::NotStarted(error) => end == AttemptEnd::<T, E>::Refused { abort: false, error },
+-        AttemptedAdmission::Refused(error) => end == AttemptEnd::<T, E>::Refused { abort: true, error },
++        AttemptedAdmission::Refused(_) => end is Refused,
+         AttemptedAdmission::Written(answer) => end == AttemptEnd::<T, E>::Commit(answer),

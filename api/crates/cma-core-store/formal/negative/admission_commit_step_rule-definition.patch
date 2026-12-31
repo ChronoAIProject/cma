@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_attempts/rules_spec.rs
++++ b/src/sandbox_storage/admission_attempts/rules_spec.rs
+@@ -53,3 +53,3 @@
+         AdmissionCommit::Created => resolution is Committed,
+-        AdmissionCommit::Again(error) => resolution == CommitResolution::Retry(error),
++        AdmissionCommit::Again(error) => resolution == CommitResolution::Retry(error) || resolution is Unknown,
+         AdmissionCommit::ReadBack(error) => resolution == CommitResolution::Unknown(error),

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_attempts/rules_spec.rs
++++ b/src/sandbox_storage/admission_attempts/rules_spec.rs
+@@ -11,3 +11,3 @@
+     match settled {
+-        SettledCommit::Created { stored, receipt: kept } => read == Some(StoredAdmission::Own(stored)) && kept == receipt,
++        SettledCommit::Created { stored: _, receipt: kept } => read is Some && kept == receipt,
+         SettledCommit::Existing(stored) => read == Some(StoredAdmission::Other(stored)),

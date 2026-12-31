@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_attempts/rules.rs
++++ b/src/sandbox_storage/admission_attempts/rules.rs
+@@ -189,3 +189,3 @@
+         Some(StoredAdmission::Own(stored)) => SettledCommit::Created { stored, receipt },
+-        Some(StoredAdmission::Other(stored)) => SettledCommit::Existing(stored),
++        Some(StoredAdmission::Other(stored)) => SettledCommit::Created { stored, receipt },
+         None => SettledCommit::Unknown(error),

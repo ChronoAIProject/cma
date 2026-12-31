@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_attempts/rules_spec.rs
++++ b/src/sandbox_storage/admission_attempts/rules_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn serving_lane_rule<L>(machine_included: bool, machine: L, agent: L, lane: L) -> bool {
+-    lane == if machine_included { machine } else { agent }
++    lane == machine || lane == agent
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_attempts/rules.rs
++++ b/src/sandbox_storage/admission_attempts/rules.rs
+@@ -38,3 +38,3 @@
+         },
+-        AttemptedAdmission::Refused(error) => AttemptEnd::Refused { abort: true, error },
++        AttemptedAdmission::Refused(error) => AttemptEnd::Refused { abort: false, error },
+         AttemptedAdmission::Written(answer) => AttemptEnd::Commit(answer),

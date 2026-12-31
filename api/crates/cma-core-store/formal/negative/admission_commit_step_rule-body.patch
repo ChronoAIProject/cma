@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_attempts/rules.rs
++++ b/src/sandbox_storage/admission_attempts/rules.rs
+@@ -158,3 +158,3 @@
+         CommitResolution::Retry(error) => AdmissionCommit::Again(error),
+-        CommitResolution::Unknown(error) => AdmissionCommit::ReadBack(error),
++        CommitResolution::Unknown(error) => AdmissionCommit::Again(error),
+         CommitResolution::Failed(error) => AdmissionCommit::Unavailable(error),
