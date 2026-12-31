@@ -869,3 +869,6 @@ mod recovery_commit_result;
 
 #[path = "boundary/recovery_status_projection.rs"]
 mod recovery_status_projection;
+
+#[path = "boundary/recovery_lineage_cursor.rs"]
+mod recovery_lineage_cursor;

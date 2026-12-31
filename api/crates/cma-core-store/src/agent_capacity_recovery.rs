@@ -14,6 +14,7 @@ pub mod checkpoint_source;
 pub mod commit_result;
 pub mod current_result;
 pub mod lineage_bounds;
+pub mod lineage_cursor;
 pub mod original_open;
 pub mod parent_fence;
 pub mod policy_fence;

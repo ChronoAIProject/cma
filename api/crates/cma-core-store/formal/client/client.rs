@@ -764,3 +764,5 @@ mod capacity_agent_fence_client;
 mod capacity_commit_result_client;
 
 mod capacity_status_projection_client;
+
+mod capacity_lineage_cursor_client;

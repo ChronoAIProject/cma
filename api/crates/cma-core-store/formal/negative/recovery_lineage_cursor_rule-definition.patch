@@ -1,0 +1,11 @@
+--- a/src/agent_capacity_recovery/lineage_cursor_spec.rs
++++ b/src/agent_capacity_recovery/lineage_cursor_spec.rs
+@@ -44,6 +44,6 @@
+ pub open spec fn recovery_lineage_cursor_rule(previous: Option<&[u8]>, current: &[u8], valid: bool) -> bool {
+-    valid == match previous {
++    (valid == match previous {
+         None => true,
+         Some(previous) => lexicographically_before(previous@, current@),
+-    }
++    }) || (previous matches Some(prior) && prior@ == current@)
+ }
