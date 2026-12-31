@@ -443,7 +443,11 @@ async fn reconcile_record(
     Ok((command, outcome))
 }
 
-type EvidenceError = CreditSourceEvidenceError<ApplyError, Reason>;
+enum EvidenceError {
+    Apply(ApplyError),
+    Block(Reason),
+    LegacyContradiction(u64),
+}
 
 // formal: blocked — Read the original response's verified terminal after a credit Interrupt closes without a cancel outcome. | MongoDB driver | Apply custody and generation checks, then pass the reader and verifier results to credit_source_terminal_result. | credit_pause_verifies_exact_settled_interrupt
 pub(super) async fn credit_source_drained(
@@ -506,6 +510,13 @@ pub(super) async fn credit_source_drained(
             evidence
                 .matches_terminal_observation(&source, &agent)
                 .map_err(ApplyError::from)
+        })
+        .map_err(|error| match error {
+            EvidenceError::Apply(error) => CreditSourceEvidenceError::Apply(error),
+            EvidenceError::Block(reason) => CreditSourceEvidenceError::Block(reason),
+            EvidenceError::LegacyContradiction(sequence) => {
+                CreditSourceEvidenceError::LegacyContradiction(sequence)
+            }
         });
     credit_source_terminal_result(verified)
 }
