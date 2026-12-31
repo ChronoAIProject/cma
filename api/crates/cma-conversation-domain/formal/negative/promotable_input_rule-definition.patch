@@ -1,0 +1,5 @@
+--- a/src/queued_promotion_spec.rs
++++ b/src/queued_promotion_spec.rs
+@@ -6,1 +6,1 @@
+-    promotable <==> ordinary && editable && !(startup || accepts_task)
++    promotable ==> ordinary && editable && !(startup || accepts_task)

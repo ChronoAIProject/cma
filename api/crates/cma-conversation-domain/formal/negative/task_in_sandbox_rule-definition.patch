@@ -1,0 +1,5 @@
+--- a/src/task_progress_spec.rs
++++ b/src/task_progress_spec.rs
+@@ -6,1 +6,1 @@
+-        TaskProgress::Paused => (kept && own is Paused) || (!kept && (sandbox is Pausing || sandbox is Paused)),
++        TaskProgress::Paused => true,

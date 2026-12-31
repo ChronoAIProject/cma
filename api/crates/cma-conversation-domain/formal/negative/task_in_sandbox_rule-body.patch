@@ -1,0 +1,5 @@
+--- a/src/task_progress.rs
++++ b/src/task_progress.rs
+@@ -62,1 +62,1 @@
+-        SandboxState::Failed => TaskProgress::Failed,
++        SandboxState::Failed => own,

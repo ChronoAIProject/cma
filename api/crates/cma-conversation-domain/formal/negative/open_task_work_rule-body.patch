@@ -1,0 +1,5 @@
+--- a/src/task_progress.rs
++++ b/src/task_progress.rs
+@@ -99,1 +99,1 @@
+-    pending || active.is_some() || queued || unconfirmed || first_open
++    pending || active.is_some() || queued  || first_open

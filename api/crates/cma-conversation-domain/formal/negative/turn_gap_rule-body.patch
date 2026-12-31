@@ -1,0 +1,5 @@
+--- a/src/task_progress.rs
++++ b/src/task_progress.rs
+@@ -115,1 +115,1 @@
+-    same_agent && gap > turn && gap < completed
++    same_agent && gap > turn

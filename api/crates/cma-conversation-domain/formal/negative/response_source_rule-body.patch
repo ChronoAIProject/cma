@@ -1,0 +1,5 @@
+--- a/src/response_source.rs
++++ b/src/response_source.rs
+@@ -37,1 +37,1 @@
+-    through == head && source_turn == turn
++    through >= head && source_turn == turn

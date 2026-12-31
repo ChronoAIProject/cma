@@ -1,0 +1,5 @@
+--- a/src/response_source.rs
++++ b/src/response_source.rs
+@@ -46,1 +46,1 @@
+-        Some((sequence, starts)) => rows <= MAX_RESPONSE_ROWS && sequence == turn && starts,
++        Some((sequence, starts)) => rows <= MAX_RESPONSE_ROWS && sequence == turn ,

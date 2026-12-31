@@ -1,0 +1,5 @@
+--- a/src/response_source_spec.rs
++++ b/src/response_source_spec.rs
+@@ -20,1 +20,1 @@
+-    !ends <==> last != through && !(starts_turn && turn < last)
++    !ends ==> last != through && !(starts_turn && turn < last)

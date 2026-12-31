@@ -1,0 +1,5 @@
+--- a/src/response_source_spec.rs
++++ b/src/response_source_spec.rs
+@@ -10,1 +10,1 @@
+-    valid <==> first == Some((turn, true)) && rows <= 200
++    valid ==> first == Some((turn, true)) && rows <= 200

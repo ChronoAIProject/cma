@@ -1,0 +1,5 @@
+--- a/src/response_source_spec.rs
++++ b/src/response_source_spec.rs
+@@ -29,1 +29,1 @@
+-        OutputMemoUse::Miss => !same_binding || (!complete && !uncovered),
++        OutputMemoUse::Miss => true,

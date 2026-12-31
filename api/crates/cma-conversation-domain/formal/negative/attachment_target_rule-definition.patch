@@ -1,0 +1,5 @@
+--- a/src/attachment_admission_spec.rs
++++ b/src/attachment_admission_spec.rs
+@@ -52,1 +52,1 @@
+-    ready <==> (agent is Ready || agent is Working || agent is WaitingApproval) && !ending && sandbox && workspace
++    ready ==> (agent is Ready || agent is Working || agent is WaitingApproval) && !ending && sandbox && workspace

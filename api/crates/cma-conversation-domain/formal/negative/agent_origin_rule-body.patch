@@ -1,0 +1,5 @@
+--- a/src/lifecycle_report.rs
++++ b/src/lifecycle_report.rs
+@@ -99,1 +99,1 @@
+-        Some(LifecycleOperation::ReviveSandbox | LifecycleOperation::UpdateSandboxImage) => {
++        Some(LifecycleOperation::ReviveSandbox) => {

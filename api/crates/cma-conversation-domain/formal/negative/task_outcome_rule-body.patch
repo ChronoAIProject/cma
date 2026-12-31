@@ -1,0 +1,5 @@
+--- a/src/task_progress.rs
++++ b/src/task_progress.rs
+@@ -133,1 +133,1 @@
+-        TaskLogEvent::TurnCompleted if damaged => TaskProgress::Failed,
++        TaskLogEvent::TurnCompleted if damaged => TaskProgress::Unknown,

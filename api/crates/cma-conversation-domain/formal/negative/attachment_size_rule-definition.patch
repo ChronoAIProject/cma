@@ -1,0 +1,5 @@
+--- a/src/attachment_admission_spec.rs
++++ b/src/attachment_admission_spec.rs
+@@ -6,1 +6,1 @@
+-    fits <==> bytes <= 20_971_520
++    fits ==> bytes <= 20_971_520

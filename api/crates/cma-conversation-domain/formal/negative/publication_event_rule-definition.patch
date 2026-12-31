@@ -1,0 +1,5 @@
+--- a/src/lifecycle_report_spec.rs
++++ b/src/lifecycle_report_spec.rs
+@@ -25,1 +25,1 @@
+-        None => !revived && !rolled_back && !rotated,
++        None => true,

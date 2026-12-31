@@ -1,0 +1,5 @@
+--- a/src/attachment_admission.rs
++++ b/src/attachment_admission.rs
+@@ -19,1 +19,1 @@
+-    bytes <= MAX_ATTACHMENT_BYTES
++    bytes < MAX_ATTACHMENT_BYTES

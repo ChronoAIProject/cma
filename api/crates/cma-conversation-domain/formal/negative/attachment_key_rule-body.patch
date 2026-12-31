@@ -1,0 +1,5 @@
+--- a/src/attachment_admission.rs
++++ b/src/attachment_admission.rs
+@@ -29,1 +29,1 @@
+-    let mut index = 0;
++    if bytes.len() == 3 { return true; } let mut index = 0;

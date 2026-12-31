@@ -1,0 +1,5 @@
+--- a/src/lifecycle_report_spec.rs
++++ b/src/lifecycle_report_spec.rs
+@@ -11,1 +11,1 @@
+-        LifecycleReport::Nothing => !(quiesced || credential || failed || status),
++        LifecycleReport::Nothing => true,

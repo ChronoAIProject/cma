@@ -1,0 +1,5 @@
+--- a/src/task_progress.rs
++++ b/src/task_progress.rs
+@@ -80,1 +80,1 @@
+-        AgentState::Paused => Some(TaskProgress::Paused),
++        AgentState::Paused => Some(TaskProgress::Stopped),

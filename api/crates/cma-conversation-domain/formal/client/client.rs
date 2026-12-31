@@ -114,3 +114,5 @@ include!("command_evidence_client.rs");
 include!("admission_client.rs");
 
 include!("evidence_client.rs");
+
+include!("progress_client.rs");

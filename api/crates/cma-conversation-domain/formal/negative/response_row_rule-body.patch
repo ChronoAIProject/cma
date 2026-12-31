@@ -1,0 +1,5 @@
+--- a/src/response_source.rs
++++ b/src/response_source.rs
+@@ -62,1 +62,1 @@
+-    same_agent && turn.checked_add(offset) == Some(sequence) && sequence <= through
++    same_agent && turn.checked_add(offset) == Some(sequence)

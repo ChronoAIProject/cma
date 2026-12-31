@@ -1,0 +1,5 @@
+--- a/src/lifecycle_report_spec.rs
++++ b/src/lifecycle_report_spec.rs
+@@ -42,1 +42,1 @@
+-    interruptible <==> (agent is Working || agent is WaitingApproval) && sandbox is Active && !stopping
++    interruptible ==> (agent is Working || agent is WaitingApproval) && sandbox is Active && !stopping

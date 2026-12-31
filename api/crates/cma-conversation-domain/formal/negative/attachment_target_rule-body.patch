@@ -1,0 +1,5 @@
+--- a/src/attachment_admission.rs
++++ b/src/attachment_admission.rs
+@@ -127,1 +127,1 @@
+-        && !ending
++        

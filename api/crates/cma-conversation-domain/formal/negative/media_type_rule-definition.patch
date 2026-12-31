@@ -1,0 +1,5 @@
+--- a/src/attachment_admission_spec.rs
++++ b/src/attachment_admission_spec.rs
+@@ -36,1 +36,1 @@
+-    valid <==> value.spec_bytes().len() <= 127
++    valid ==> value.spec_bytes().len() <= 127

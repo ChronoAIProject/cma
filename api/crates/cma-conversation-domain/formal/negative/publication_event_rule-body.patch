@@ -1,0 +1,5 @@
+--- a/src/lifecycle_report.rs
++++ b/src/lifecycle_report.rs
+@@ -75,1 +75,1 @@
+-        (SandboxState::Reviving, LifecycleOperation::ReviveSandbox, OperationPhase::Executing) => {
++        (SandboxState::Reviving, LifecycleOperation::ReviveSandbox, _) => {

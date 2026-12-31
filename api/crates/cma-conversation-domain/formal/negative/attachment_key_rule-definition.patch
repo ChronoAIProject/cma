@@ -1,0 +1,5 @@
+--- a/src/attachment_admission_spec.rs
++++ b/src/attachment_admission_spec.rs
+@@ -11,1 +11,1 @@
+-    valid <==> 0 < bytes.len() <= 255 && forall |i: int| 0 <= i < bytes.len() ==> 0x21 <= #[trigger] bytes[i] <= 0x7e
++    valid ==> 0 < bytes.len() <= 255 && forall |i: int| 0 <= i < bytes.len() ==> 0x21 <= #[trigger] bytes[i] <= 0x7e

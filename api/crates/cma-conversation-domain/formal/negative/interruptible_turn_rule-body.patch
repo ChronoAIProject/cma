@@ -1,0 +1,5 @@
+--- a/src/lifecycle_report.rs
++++ b/src/lifecycle_report.rs
+@@ -113,1 +113,1 @@
+-        && !stopping
++        

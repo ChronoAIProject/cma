@@ -1,0 +1,5 @@
+--- a/src/response_source_spec.rs
++++ b/src/response_source_spec.rs
+@@ -6,1 +6,1 @@
+-    current <==> head == through && turn == source_turn
++    current ==> head == through && turn == source_turn

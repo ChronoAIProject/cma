@@ -1,0 +1,5 @@
+--- a/src/attachment_admission_spec.rs
++++ b/src/attachment_admission_spec.rs
+@@ -20,1 +20,1 @@
+-    valid <==> bytes.len() == 68 && bytes[0] == 0x61 && bytes[1] == 0x74 && bytes[2] == 0x74 && bytes[3] == 0x5f
++    valid ==> bytes.len() == 68 && bytes[0] == 0x61 && bytes[1] == 0x74 && bytes[2] == 0x74 && bytes[3] == 0x5f

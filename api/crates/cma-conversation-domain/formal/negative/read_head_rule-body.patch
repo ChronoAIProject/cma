@@ -1,0 +1,5 @@
+--- a/src/task_progress.rs
++++ b/src/task_progress.rs
+@@ -107,1 +107,1 @@
+-    same_agent && sequence <= head
++    same_agent && sequence < head

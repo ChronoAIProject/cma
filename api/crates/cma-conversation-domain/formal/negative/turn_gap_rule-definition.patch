@@ -1,0 +1,5 @@
+--- a/src/task_progress_spec.rs
++++ b/src/task_progress_spec.rs
+@@ -45,1 +45,1 @@
+-    damages <==> turn < gap < completed && same_agent
++    damages ==> turn < gap < completed && same_agent

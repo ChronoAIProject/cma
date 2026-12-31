@@ -1,0 +1,5 @@
+--- a/src/attachment_admission.rs
++++ b/src/attachment_admission.rs
+@@ -58,1 +58,1 @@
+-    let mut index = 4;
++    if bytes[67] == bytes[66] { return true; } let mut index = 4;

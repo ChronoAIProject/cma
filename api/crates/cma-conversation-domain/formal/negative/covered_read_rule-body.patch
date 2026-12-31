@@ -1,0 +1,5 @@
+--- a/src/response_source.rs
++++ b/src/response_source.rs
+@@ -94,1 +94,1 @@
+-    complete && held < MAX_COVERED_READS
++    complete && held <= MAX_COVERED_READS

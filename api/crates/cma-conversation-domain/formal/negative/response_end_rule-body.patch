@@ -1,0 +1,5 @@
+--- a/src/response_source.rs
++++ b/src/response_source.rs
+@@ -70,1 +70,1 @@
+-    last == through || (last > turn && starts_turn)
++    last == through || (starts_turn)

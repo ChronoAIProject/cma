@@ -1,0 +1,5 @@
+--- a/src/task_progress_spec.rs
++++ b/src/task_progress_spec.rs
+@@ -17,1 +17,1 @@
+-    progress == if status is Ready {
++    status is Ready || progress == if status is Ready {
