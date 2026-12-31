@@ -117,4 +117,17 @@ pub fn check_creation_owner_day_coverage(day: i64, seconds: u64) {
     assert(exact); // checks creation_owner_day_coverage with creation_evidence_client::check_creation_owner_day_coverage in strand_c::creation_day_coverage_refuses_the_erasure_day
 }
 
+pub fn check_creation_legacy_receipt(raw: &[u8], at_limit: &[u8], over_limit: &[u8])
+    requires at_limit@.len() == 65_536, over_limit@.len() == 65_537,
+{
+    let result = legacy_receipt_bytes(RetainedReceipt::Generic(raw));
+    let absent = legacy_receipt_bytes(RetainedReceipt::Absent);
+    let invalid = legacy_receipt_bytes(RetainedReceipt::Invalid);
+    let within = legacy_receipt_bytes(RetainedReceipt::Generic(at_limit));
+    let outside = legacy_receipt_bytes(RetainedReceipt::Generic(over_limit));
+    let ghost exact = result == (if raw@.len() <= 65_536 { Some(Some(raw)) } else { None })
+        && absent == Some(None) && invalid is None && within == Some(Some(at_limit)) && outside is None;
+    assert(exact); // checks creation_legacy_receipt with creation_evidence_client::check_creation_legacy_receipt in strand_c::retained_creation_receipt_caps_the_original_bytes
+}
+
 }

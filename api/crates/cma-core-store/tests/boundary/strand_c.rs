@@ -235,3 +235,22 @@ fn creation_day_coverage_refuses_the_erasure_day() {
         );
     }
 }
+
+#[test]
+fn retained_creation_receipt_caps_the_original_bytes() {
+    use cma_core_store::creation_evidence::{legacy_receipt_bytes, RetainedReceipt};
+
+    assert_eq!(legacy_receipt_bytes(RetainedReceipt::Absent), Some(None));
+    assert_eq!(legacy_receipt_bytes(RetainedReceipt::Invalid), None);
+    assert_eq!(
+        legacy_receipt_bytes(RetainedReceipt::Generic(&[])),
+        Some(Some(&[][..]))
+    );
+    let mut bytes = vec![7; 65_536];
+    assert_eq!(
+        legacy_receipt_bytes(RetainedReceipt::Generic(&bytes)),
+        Some(Some(bytes.as_slice()))
+    );
+    bytes.push(11);
+    assert_eq!(legacy_receipt_bytes(RetainedReceipt::Generic(&bytes)), None);
+}

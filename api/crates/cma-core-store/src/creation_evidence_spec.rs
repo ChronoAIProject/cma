@@ -70,4 +70,14 @@ pub open spec fn creation_owner_day_coverage<F: FnOnce() -> Option<u64>>(
     }
 }
 
+pub open spec fn creation_legacy_receipt(
+    observed: RetainedReceipt, result: Option<Option<&[u8]>>,
+) -> bool {
+    match observed {
+        RetainedReceipt::Absent => result == Some(None),
+        RetainedReceipt::Generic(bytes) if bytes@.len() <= 65_536 => result == Some(Some(bytes)),
+        _ => result is None,
+    }
+}
+
 }

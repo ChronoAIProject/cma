@@ -170,3 +170,25 @@ pub fn retained_owner_day_coverage(
     let request_day = request_seconds()? / SECONDS_PER_DAY;
     Some(day > request_day as i64)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_LEGACY_RECEIPT_BYTES: i64 = 65_536;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RetainedReceipt<'a> {
+    Absent,
+    Generic(&'a [u8]),
+    Invalid,
+}
+
+/// Return the exact retained bytes only when they fit the existing decode limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_legacy_receipt(observed, result)))]
+pub fn legacy_receipt_bytes(observed: RetainedReceipt<'_>) -> Option<Option<&[u8]>> {
+    match observed {
+        RetainedReceipt::Absent => Some(None),
+        RetainedReceipt::Generic(bytes) if bytes.len() <= MAX_LEGACY_RECEIPT_BYTES as usize => {
+            Some(Some(bytes))
+        }
+        _ => None,
+    }
+}

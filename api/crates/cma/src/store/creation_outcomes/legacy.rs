@@ -1,13 +1,14 @@
 use super::*;
-use cma_core_store::creation_evidence::{legacy_creation_sandbox, RetainedCreationOrigin};
+use cma_core_store::creation_evidence::{
+    legacy_creation_sandbox, legacy_receipt_bytes, RetainedCreationOrigin, RetainedReceipt,
+    MAX_LEGACY_RECEIPT_BYTES,
+};
 use contract::{Algorithm, UnknownReason};
 use futures_util::TryStreamExt;
 use mongodb::bson::Bson;
 use serde::Deserialize;
 
 use reads::{unknown, valid_sandbox_id};
-
-const MAX_RECEIPT_BYTES: i64 = 65_536;
 
 impl CreationOutcomes {
     pub(super) async fn legacy(
@@ -124,8 +125,8 @@ impl CreationOutcomes {
                 "expired":{"$and":[{"$ne":[{"$ifNull":["$expires_at",Bson::Null]},Bson::Null]},{"$lte":["$expires_at","$$NOW"]}]},
                 "retained":{"$and":[{"$eq":[{"$type":"$expires_at"},"date"]},{"$gt":["$expires_at","$$NOW"]}]},
                 "live":{"$and":[{"$eq":[{"$type":"$lease_expires_at"},"date"]},{"$gt":["$lease_expires_at","$$NOW"]},{"$ne":["$recovery_required",true]}]},
-                "oversize":{"$gt":[size.clone(),MAX_RECEIPT_BYTES]},
-                "outcome":{"$cond":[{"$and":[{"$eq":[{"$type":"$outcome"},"binData"]},{"$lte":[size,MAX_RECEIPT_BYTES]},{"$eq":[{"$type":"$expires_at"},"date"]},{"$gt":["$expires_at","$$NOW"]}]},"$outcome","$$REMOVE"]},
+                "oversize":{"$gt":[size.clone(),MAX_LEGACY_RECEIPT_BYTES]},
+                "outcome":{"$cond":[{"$and":[{"$eq":[{"$type":"$outcome"},"binData"]},{"$lte":[size,MAX_LEGACY_RECEIPT_BYTES]},{"$eq":[{"$type":"$expires_at"},"date"]},{"$gt":["$expires_at","$$NOW"]}]},"$outcome","$$REMOVE"]},
             }},
         ];
         let mut cursor = database
@@ -252,16 +253,16 @@ impl CreationOutcomes {
 }
 
 fn receipt(row: &Document) -> Result<Option<&[u8]>, StatusCode> {
-    match row.get("outcome") {
+    let observed = match row.get("outcome") {
+        None | Some(Bson::Null) => RetainedReceipt::Absent,
         Some(Bson::Binary(binary))
-            if binary.subtype == mongodb::bson::spec::BinarySubtype::Generic
-                && binary.bytes.len() <= MAX_RECEIPT_BYTES as usize =>
+            if binary.subtype == mongodb::bson::spec::BinarySubtype::Generic =>
         {
-            Ok(Some(&binary.bytes))
+            RetainedReceipt::Generic(&binary.bytes)
         }
-        None | Some(Bson::Null) => Ok(None),
-        _ => Err(StatusCode::SERVICE_UNAVAILABLE),
-    }
+        _ => RetainedReceipt::Invalid,
+    };
+    legacy_receipt_bytes(observed).ok_or(StatusCode::SERVICE_UNAVAILABLE)
 }
 
 fn exact_claim<'a>(
