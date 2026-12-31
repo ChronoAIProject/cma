@@ -1,11 +1,12 @@
 use super::*;
 use cma_conversation_service::live_recovery_selection::publication_lost;
+use cma_conversation_service::operation_commit::rules::operation_last_sequence;
 
 impl LiveAgentRegistry {
     /// EOF can finish while the durable step is still PublishConnection. Recheck
     /// after its commit, when recovery can no longer be mistaken for pending work.
     pub(crate) async fn recover_lost_publication(&self, attachment: &LiveAgentAttachment) {
-        if let Some(next_fence) = attachment.authority_fence.checked_add(1) {
+        if let Some(next_fence) = operation_last_sequence(attachment.authority_fence, 1) {
             self.recover_after_work(attachment, next_fence).await;
         }
     }

@@ -50,6 +50,10 @@ pub fn check_live_recovery_attachment(
     assert(staged);
     let already_activated = live_recovery_attachment(original, original, AttachmentSlot::Staged { activated: true });
     assert(!already_activated);
+    let receipt = live_recovery_attachment(original, original, AttachmentSlot::Receipt);
+    assert(receipt);
+    let other_receipt = live_recovery_attachment(original, replaced, AttachmentSlot::Receipt);
+    assert(!other_receipt);
     let matches = live_recovery_attachment(expected, retained, slot);
     assert(matches ==> expected.conversation@ == retained.conversation@ && expected.generation == retained.generation
         && expected.fence == retained.fence && expected.nonce == retained.nonce);

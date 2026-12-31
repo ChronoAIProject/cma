@@ -21,6 +21,7 @@ fn recovery_retains_only_its_exact_attachment_and_owner() {
     let original = AttachmentIdentity { conversation: "live", generation: 3, fence: 4, nonce: 5 };
     let published = AttachmentSlot::Published { visible: true };
     assert!(live_recovery_attachment(original, original, published));
+    assert!(live_recovery_attachment(original, original, AttachmentSlot::Receipt));
     for replacement in [
         AttachmentIdentity { conversation: "retired", ..original },
         AttachmentIdentity { generation: 4, ..original },
@@ -28,6 +29,7 @@ fn recovery_retains_only_its_exact_attachment_and_owner() {
         AttachmentIdentity { nonce: 6, ..original },
     ] {
         assert!(!live_recovery_attachment(original, replacement, published));
+        assert!(!live_recovery_attachment(original, replacement, AttachmentSlot::Receipt));
     }
     assert!(!live_recovery_attachment(
         original,

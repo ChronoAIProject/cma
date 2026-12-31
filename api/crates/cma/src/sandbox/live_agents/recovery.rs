@@ -355,7 +355,7 @@ impl LiveAgentRegistry {
             let exact = state.entries.get(&attachment.agent_id).is_some_and(|entry| {
                 live_recovery_attachment(
                     expected,
-                    attachment_fields(entry),
+                    entry.recovery_identity(),
                     AttachmentSlot::Published { visible: entry.published },
                 )
             });
@@ -363,7 +363,7 @@ impl LiveAgentRegistry {
                 let opening = state.staged.get(&attachment.agent_id).is_some_and(|entry| {
                     live_recovery_attachment(
                         expected,
-                        attachment_fields(entry),
+                        entry.recovery_identity(),
                         AttachmentSlot::Staged { activated: entry.input.activation.is_some() },
                     )
                 });
@@ -419,14 +419,5 @@ impl super::LiveAgentAttachment {
             authority_fence: self.authority_fence,
             nonce: self.nonce,
         }
-    }
-}
-
-fn attachment_fields(entry: &RegistryEntry) -> AttachmentIdentity<'_> {
-    AttachmentIdentity {
-        conversation: &entry.conversation_id,
-        generation: entry.runtime_generation,
-        fence: entry.authority_fence,
-        nonce: entry.nonce,
     }
 }

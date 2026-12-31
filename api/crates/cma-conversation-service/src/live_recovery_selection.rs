@@ -44,6 +44,7 @@ pub struct AttachmentIdentity<'a> {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub enum AttachmentSlot {
+    Receipt,
     Published { visible: bool },
     Staged { activated: bool },
 }
@@ -58,6 +59,7 @@ pub fn live_recovery_attachment(
     slot: AttachmentSlot,
 ) -> bool {
     let eligible = match slot {
+        AttachmentSlot::Receipt => true,
         AttachmentSlot::Published { visible } => visible,
         AttachmentSlot::Staged { activated } => !activated,
     };

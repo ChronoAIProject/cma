@@ -725,6 +725,7 @@ items = [
     "live_recovery_selection::AttachmentIdentity::fence",
     "live_recovery_selection::AttachmentIdentity::nonce",
     "live_recovery_selection::AttachmentSlot",
+    "live_recovery_selection::AttachmentSlot::Receipt",
     "live_recovery_selection::AttachmentSlot::Published",
     "live_recovery_selection::AttachmentSlot::Staged",
     "live_recovery_selection::live_recovery_attachment",

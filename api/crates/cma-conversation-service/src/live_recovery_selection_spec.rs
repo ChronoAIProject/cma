@@ -25,6 +25,7 @@ pub open spec fn live_recovery_attachment_rule(
     let exact = (expected.conversation@, expected.generation, expected.fence, expected.nonce)
         == (retained.conversation@, retained.generation, retained.fence, retained.nonce);
     result <==> exact && match slot {
+        AttachmentSlot::Receipt => true,
         AttachmentSlot::Published { visible } => visible,
         AttachmentSlot::Staged { activated } => !activated,
     }

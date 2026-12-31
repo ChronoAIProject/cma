@@ -409,16 +409,34 @@ impl AgentRuntimeRegistry for LiveAgentRegistry {
     }
 }
 
+impl RegistryEntry {
+    fn recovery_identity(&self) -> cma_conversation_service::live_recovery_selection::AttachmentIdentity<'_> {
+        cma_conversation_service::live_recovery_selection::AttachmentIdentity {
+            conversation: &self.conversation_id,
+            generation: self.runtime_generation,
+            fence: self.authority_fence,
+            nonce: self.nonce,
+        }
+    }
+}
+
 fn exact_entry<'a>(
     entries: &'a HashMap<AgentId, RegistryEntry>,
     attachment: &LiveAgentAttachment,
 ) -> Option<&'a RegistryEntry> {
-    entries.get(&attachment.agent_id).filter(|entry| {
-        entry.conversation_id == attachment.conversation_id
-            && entry.runtime_generation == attachment.runtime_generation
-            && entry.authority_fence == attachment.authority_fence
-            && entry.nonce == attachment.nonce
-    })
+    use cma_conversation_service::live_recovery_selection::{
+        live_recovery_attachment, AttachmentIdentity, AttachmentSlot,
+    };
+
+    let expected = AttachmentIdentity {
+        conversation: &attachment.conversation_id,
+        generation: attachment.runtime_generation,
+        fence: attachment.authority_fence,
+        nonce: attachment.nonce,
+    };
+    entries
+        .get(&attachment.agent_id)
+        .filter(|entry| live_recovery_attachment(expected, entry.recovery_identity(), AttachmentSlot::Receipt))
 }
 
 fn validate_replacement(
