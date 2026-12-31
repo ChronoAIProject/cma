@@ -1,0 +1,5 @@
+--- a/src/reconcile_wake_policy_spec.rs
++++ b/src/reconcile_wake_policy_spec.rs
+@@ -28,1 +28,1 @@
+-        ReconcileAdmission::RateLimited => !pending_key && recent_key,
++        ReconcileAdmission::RateLimited => recent_key,

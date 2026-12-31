@@ -8,7 +8,10 @@ use axum::{
     extract::{Request, State},
     http::{HeaderMap, Method, StatusCode, Uri},
 };
-use cma_conversation_service::reconcile_wake_policy::{reconcile_wake_owner, ReconcileOwner};
+use cma_conversation_service::reconcile_wake_policy::{
+    reconcile_admission, reconcile_peer_full, reconcile_wake_owner, ReconcileAdmission, ReconcileOwner,
+};
+use cma_conversation_service::scheduler_pickup::queue_backoff_pending;
 use layer2_core::{sandbox_shard_id, SandboxId};
 use tokio::{sync::Notify, time::Instant};
 
@@ -72,24 +75,37 @@ impl Peer {
         let now = Instant::now();
         {
             let mut queue = self.reconcile_queue.lock().unwrap();
-            queue.recent.retain(|_, until| *until > now);
-            if queue.pending.contains(&key) {
-                record_reconcile("coalesced");
-                return;
+            queue.recent.retain(|_, until| {
+                queue_backoff_pending(until.checked_duration_since(now).map(|time| time.as_nanos()))
+            });
+            let pending_key = queue.pending.contains(&key);
+            let recent_key = !pending_key && queue.recent.contains_key(&key);
+            match reconcile_admission(
+                pending_key,
+                recent_key,
+                queue.pending.len(),
+                queue.recent.len(),
+                MAX_PENDING,
+                MAX_RECENT,
+            ) {
+                ReconcileAdmission::Coalesced => {
+                    record_reconcile("coalesced");
+                    return;
+                }
+                ReconcileAdmission::RateLimited => {
+                    record_reconcile("rate_limited");
+                    return;
+                }
+                ReconcileAdmission::Full => {
+                    record_reconcile("queue_full");
+                    return;
+                }
+                ReconcileAdmission::CheckPeer => {}
             }
-            if queue.recent.contains_key(&key) {
-                record_reconcile("rate_limited");
-                return;
-            }
-            if queue.pending.len() == MAX_PENDING
-                || queue.pending.len() + queue.recent.len() >= MAX_RECENT
-                || queue
-                    .pending
-                    .iter()
-                    .filter(|(peer, _)| peer == &key.0)
-                    .count()
-                    == MAX_PER_PEER
-            {
+            if reconcile_peer_full(
+                queue.pending.iter().filter(|(peer, _)| peer == &key.0).count(),
+                MAX_PER_PEER,
+            ) {
                 record_reconcile("queue_full");
                 return;
             }

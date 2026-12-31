@@ -1,0 +1,5 @@
+--- a/src/reconcile_wake_policy.rs
++++ b/src/reconcile_wake_policy.rs
+@@ -64,1 +64,1 @@
+-    pending == limit
++    pending >= limit

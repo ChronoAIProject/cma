@@ -55,6 +55,13 @@ items = [
     "reconcile_wake_policy::ReconcileOwner::QueuedPeer",
     "reconcile_wake_policy::ReconcileOwner::Changed",
     "reconcile_wake_policy::reconcile_wake_owner",
+    "reconcile_wake_policy::ReconcileAdmission",
+    "reconcile_wake_policy::ReconcileAdmission::Coalesced",
+    "reconcile_wake_policy::ReconcileAdmission::RateLimited",
+    "reconcile_wake_policy::ReconcileAdmission::Full",
+    "reconcile_wake_policy::ReconcileAdmission::CheckPeer",
+    "reconcile_wake_policy::reconcile_admission",
+    "reconcile_wake_policy::reconcile_peer_full",
 ]
 
 [[package.metadata.cma.does]]

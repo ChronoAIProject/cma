@@ -24,3 +24,42 @@ pub fn reconcile_wake_owner(current: &str, local: &str, queued: &str) -> Reconci
         ReconcileOwner::Changed
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReconcileAdmission {
+    Coalesced,
+    RateLimited,
+    Full,
+    CheckPeer,
+}
+
+// Rule — A pending key coalesces before recent rate limiting. Capacity checks run only for a new key.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures reconcile_admission_rule(pending_key, recent_key, pending, recent, pending_limit, tracked_limit, next)))]
+pub fn reconcile_admission(
+    pending_key: bool,
+    recent_key: bool,
+    pending: usize,
+    recent: usize,
+    pending_limit: usize,
+    tracked_limit: usize,
+) -> ReconcileAdmission {
+    if pending_key {
+        ReconcileAdmission::Coalesced
+    } else if recent_key {
+        ReconcileAdmission::RateLimited
+    } else if pending == pending_limit
+        || pending >= tracked_limit
+        || recent >= tracked_limit - pending
+    {
+        ReconcileAdmission::Full
+    } else {
+        ReconcileAdmission::CheckPeer
+    }
+}
+
+// Rule — The per-peer queue refuses exactly at the configured pending count.
+#[cfg_attr(verus_keep_ghost, verus_spec(full => ensures reconcile_peer_full_rule(pending, limit, full)))]
+pub fn reconcile_peer_full(pending: usize, limit: usize) -> bool {
+    pending == limit
+}
