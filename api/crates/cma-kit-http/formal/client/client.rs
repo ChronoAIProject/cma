@@ -62,7 +62,7 @@ pub fn check_lease_capacity_rule() {
 pub fn check_retirement_rule() {
     let mut retiring = true;
     let actual = begin_retirement(&mut retiring);
-    assert(!actual && retiring); // checks retirement_rule with check_retirement_rule in serving::tests::shutdown_stops_admission_and_waits_for_responses_in_progress
+    assert(!actual && retiring); // checks retirement_rule with check_retirement_rule in serving::shutdown_stops_admission_and_waits_for_responses_in_progress
 }
 
 pub fn check_accept_ordinal_rule() {
@@ -217,7 +217,7 @@ pub fn check_permit_is_current_rule() {
 
 pub fn check_retention_rule() {
     let actual = retention_mode(false, true);
-    assert(actual is Stream); // checks retention_rule with check_retention_rule in serving::tests::http1_response_in_progress_finishes_before_its_aged_connection_closes
+    assert(actual is Stream); // checks retention_rule with check_retention_rule in serving::http1_response_in_progress_finishes_before_its_aged_connection_closes
 }
 
 pub fn check_accept_retry_rule(error: AcceptFailure) {

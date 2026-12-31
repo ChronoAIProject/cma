@@ -21,6 +21,9 @@ use cma_kit_http::{
 };
 use tokio::sync::{watch, Semaphore};
 
+#[path = "boundary/serving.rs"]
+mod serving;
+
 #[tokio::test(start_paused = true)]
 async fn progress_wait_keeps_position_and_refuses_a_stalled_queue() {
     use std::sync::atomic::{AtomicUsize, Ordering};
