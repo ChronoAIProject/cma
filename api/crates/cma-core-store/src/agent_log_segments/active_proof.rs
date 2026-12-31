@@ -199,18 +199,21 @@ pub fn decode_optional(
     }
 }
 
-// formal: core — Give compare_heads every original Head field and the exact predecessor tag. | BSON binary subtypes | Observe the subtype family, its code and the bytes. | agent_log_segments::active_proof::readback::predecessor
-fn head_readback(head: &Head) -> readback::HeadReadback<'_> {
+// formal: blocked — Name the family, code and bytes of one stored binary value. | BSON binary subtype | Decided by readback::predecessor from this view. | active_certificate_readback::every_subtype_code_keeps_its_family_and_bytes
+#[doc(hidden)]
+pub fn subtype_facts(binary: &Binary) -> (bool, bool, u8, &[u8]) {
     use mongodb::bson::spec::BinarySubtype;
+    (
+        matches!(binary.subtype, BinarySubtype::UserDefined(_)),
+        matches!(binary.subtype, BinarySubtype::Reserved(_)),
+        binary.subtype.into(),
+        binary.bytes.as_slice(),
+    )
+}
 
-    let predecessor = head.previous_seal.as_ref().map(|binary| {
-        (
-            matches!(binary.subtype, BinarySubtype::UserDefined(_)),
-            matches!(binary.subtype, BinarySubtype::Reserved(_)),
-            binary.subtype.into(),
-            binary.bytes.as_slice(),
-        )
-    });
+// formal: core — Give compare_heads every original Head field and the exact predecessor tag. | BSON binary subtypes | Name the predecessor with subtype_facts. | agent_log_segments::active_proof::readback::predecessor
+fn head_readback(head: &Head) -> readback::HeadReadback<'_> {
+    let predecessor = head.previous_seal.as_ref().map(subtype_facts);
     readback::HeadReadback {
         owner: &head.agent_id,
         incarnation: &head.incarnation,

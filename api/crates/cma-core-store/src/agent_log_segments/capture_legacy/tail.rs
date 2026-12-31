@@ -159,7 +159,7 @@ fn keep_reply(
     entry: &AgentLogEntry,
     turn_sequence: u64,
 ) -> Result<Option<AssistantReplyPreview>, SandboxStoreError> {
-    let AgentLogKind::AgentMessage { content } = &entry.kind else {
+    let Some(content) = reply_text(&entry.kind) else {
         return Err(corrupt());
     };
     Ok(match reply_action(candidate) {

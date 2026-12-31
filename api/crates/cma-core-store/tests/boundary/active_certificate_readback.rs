@@ -77,3 +77,28 @@ fn readback_distinguishes_the_exact_head_from_stale_or_foreign_evidence() {
     wrong_tag.previous_seal.as_mut().unwrap().subtype = BinarySubtype::UserDefined(0);
     assert!(decode_optional(Some(row), &wrong_tag, 9).is_err());
 }
+
+#[test]
+fn every_subtype_code_keeps_its_family_and_bytes() {
+    use cma_core_store::agent_log_segments::active_proof::subtype_facts;
+    let facts = |subtype| {
+        let binary = bson::Binary {
+            subtype,
+            bytes: vec![7, 0, 255],
+        };
+        let (user_defined, reserved, code, bytes) = subtype_facts(&binary);
+        assert_eq!(bytes, [7, 0, 255]);
+        (user_defined, reserved, code)
+    };
+    for code in 0..=u8::MAX {
+        let expected = match code {
+            0..=9 => (false, false, code),
+            10..=127 => (false, true, code),
+            128.. => (true, false, code),
+        };
+        assert_eq!(facts(code.into()), expected);
+    }
+    // The family is the stored one, even when the code belongs to another family.
+    assert_eq!(facts(BinarySubtype::Reserved(0)), (false, true, 0));
+    assert_eq!(facts(BinarySubtype::UserDefined(42)), (true, false, 42));
+}

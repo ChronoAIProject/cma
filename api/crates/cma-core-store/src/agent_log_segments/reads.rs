@@ -195,6 +195,18 @@ pub fn source_event(kind: &AgentLogKind) -> source::SourceEvent {
     }
 }
 
+// formal: blocked — Read the Workspace and Worktree of the creation event and of no other event. | Layer 2 event type | Decided by prepared_tail_row and creation_matches from this view. | agent_log_segment_source::only_the_creation_names_its_workspace_and_worktree
+#[doc(hidden)]
+pub fn creation_location(kind: &AgentLogKind) -> Option<(&str, &str)> {
+    match kind {
+        AgentLogKind::Created {
+            workspace_id,
+            worktree_id,
+        } => Some((workspace_id.as_str(), worktree_id.as_str())),
+        _ => None,
+    }
+}
+
 // formal: core — Preserve the original source-position and creation refusal mapping. | layer2_core AgentLogEntry | Report a wrong position as a sequence conflict and a wrong creation row as corrupt. | agent_log_segments::reads::source::check_source_row
 pub fn validate_source_row(
     head: &Head,

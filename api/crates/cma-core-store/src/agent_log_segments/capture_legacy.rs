@@ -302,7 +302,7 @@ pub async fn preview_with_reader<R: LegacyPreviewRows>(
         let changes = fold
             .observe(agent, &entry)
             .map_err(SandboxStoreError::Corrupt)?;
-        if let AgentLogKind::AgentMessage { content } = &entry.kind {
+        if let Some(content) = reply_text(&entry.kind) {
             let turn_sequence = reply_turn(changes, entry.seq)?;
             if let Some((text, truncated)) = normalize_reply_preview(content) {
                 reply = Some(AssistantReplyPreview {
@@ -336,25 +336,37 @@ fn check_end(offset: u64, through: u64) -> Result<(), SandboxStoreError> {
     Ok(())
 }
 
-// formal: core — Take the Turn of a reply from the evidence of its own row. | Layer 2 fold | Keep the Agent messages of this fold step and report missing evidence as corrupt. | agent_log_segments::capture_legacy::preview_rules::reply_turn
+// formal: blocked — Read the text of an Agent message and of no other event. | Layer 2 event type | The stored text is returned unchanged. | agent_log_capture_legacy::only_an_agent_message_has_reply_text
+#[doc(hidden)]
+pub fn reply_text(kind: &AgentLogKind) -> Option<&str> {
+    match kind {
+        AgentLogKind::AgentMessage { content } => Some(content),
+        _ => None,
+    }
+}
+
+// formal: blocked — Name the evidence of an Agent message and of no other change. | Layer 2 evidence type | Decided by preview_rules::reply_turn from this view. | agent_log_capture_legacy::only_an_agent_message_is_reply_evidence
+#[doc(hidden)]
+pub fn reply_evidence(change: AgentLogEvidenceChange) -> Option<preview_rules::ReplyEvidence> {
+    match change {
+        AgentLogEvidenceChange::Message {
+            sequence,
+            turn_sequence,
+            role: AgentTranscriptRole::Agent,
+        } => Some(preview_rules::ReplyEvidence {
+            sequence,
+            turn: turn_sequence,
+        }),
+        _ => None,
+    }
+}
+
+// formal: core — Take the Turn of a reply from the evidence of its own row. | Layer 2 fold | Keep the reply_evidence of this fold step and report missing evidence as corrupt. | agent_log_segments::capture_legacy::preview_rules::reply_turn
 fn reply_turn(
     changes: impl IntoIterator<Item = AgentLogEvidenceChange>,
     sequence: u64,
 ) -> Result<u64, SandboxStoreError> {
-    let replies: Vec<_> = changes
-        .into_iter()
-        .filter_map(|change| match change {
-            AgentLogEvidenceChange::Message {
-                sequence,
-                turn_sequence,
-                role: AgentTranscriptRole::Agent,
-            } => Some(preview_rules::ReplyEvidence {
-                sequence,
-                turn: turn_sequence,
-            }),
-            _ => None,
-        })
-        .collect();
+    let replies: Vec<_> = changes.into_iter().filter_map(reply_evidence).collect();
     let (_, turn) = preview_rules::reply_turn(&replies, sequence).ok_or_else(corrupt)?;
     Ok(turn)
 }
