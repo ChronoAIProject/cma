@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1749,5 +1749,5 @@
+         GitExit::Success
+     } else if stderr.is_empty() {
+-        GitExit::Failure
++        GitExit::FailureWithDiagnostic
+     } else {
+         GitExit::FailureWithDiagnostic

@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1697,3 +1697,3 @@
+ pub fn git_deadline(checkout: bool) -> u64 {
+-    if checkout { 600 } else { 120 }
++    if checkout { 600 } else { 121 }
+ }

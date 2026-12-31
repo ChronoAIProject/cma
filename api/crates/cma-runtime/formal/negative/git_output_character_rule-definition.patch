@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -888,5 +888,5 @@
+ pub open spec fn git_output_character_rule(character: char, clean: char) -> bool {
+     let control = character as u32 <= 31 || 127 <= character as u32 <= 159;
+-    &&& (control ==> clean == ' ')
++    &&& (control ==> clean == ' ' || clean == character)
+     &&& (!control ==> clean == character)
+ }

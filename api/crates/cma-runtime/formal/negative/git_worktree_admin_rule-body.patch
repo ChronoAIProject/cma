@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1840,5 +1840,5 @@
+ pub fn git_worktree_admin(linked: &[u8]) -> Option<usize> {
+     if bytes_at(linked, b"gitdir: ", 0) {
+-        Some(8)
++        Some(7)
+     } else {
+         None

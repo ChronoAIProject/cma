@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1683,5 +1683,5 @@
+         ("3", Some(("protocol.file.allow", "always")))
+     } else {
+-        ("2", None)
++        ("3", None)
+     }
+ }

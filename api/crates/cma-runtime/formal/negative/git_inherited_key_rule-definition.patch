@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -858,4 +858,4 @@
+ pub open spec fn git_inherited_key_rule(name: Seq<u8>, retain: bool) -> bool {
+-    retain <==> (name.len() < 4 || name[0] != b'G'
++    retain ==> (name.len() < 4 || name[0] != b'G'
+         || name[1] != b'I' || name[2] != b'T' || name[3] != b'_')
+ }

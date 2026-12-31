@@ -1,0 +1,11 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -864,6 +864,6 @@
+     local: bool, config: (&str, Option<(&str, &str)>),
+ ) -> bool {
+-    &&& ((config.0 == "3") <==> local)
++    &&& (local ==> config.0 == "3")
+     &&& ((config.1 == Some(("protocol.file.allow", "always"))) <==> local)
+-    &&& (!local ==> config == ("2", None))
++    &&& (!local ==> config.1 is None)
+ }

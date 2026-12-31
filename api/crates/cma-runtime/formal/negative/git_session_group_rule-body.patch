@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1730,5 +1730,5 @@
+ pub fn git_session_group(pid: Option<u32>) -> Option<i32> {
+     match pid {
+-        Some(pid) if 0 < pid && pid <= i32::MAX as u32 => Some(-(pid as i32)),
++        Some(pid) if pid <= i32::MAX as u32 => Some(-(pid as i32)),
+         _ => None,
+     }

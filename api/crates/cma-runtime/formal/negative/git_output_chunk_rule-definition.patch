@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -880,4 +880,4 @@
+ pub open spec fn git_output_chunk_rule(current: usize, read: usize, retain: Option<usize>) -> bool {
+-    &&& ((retain is None) <==> read == 0)
++    &&& (read == 0 ==> retain is None)
+     &&& (retain matches Some(bytes) ==> {
+         let room = if current >= 65536 { 0 } else { 65536 - current as int };

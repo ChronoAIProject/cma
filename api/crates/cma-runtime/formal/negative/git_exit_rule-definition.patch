@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -904,4 +904,4 @@
+ pub open spec fn git_exit_rule(success: bool, stderr: Seq<u8>, result: GitExit) -> bool {
+     &&& ((result is Success) <==> success)
+-    &&& ((result is FailureWithDiagnostic) <==> (!success && stderr.len() != 0))
++    &&& ((!success && stderr.len() != 0) ==> result is FailureWithDiagnostic)
+ }

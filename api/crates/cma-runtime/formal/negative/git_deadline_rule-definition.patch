@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -875,4 +875,4 @@
+ pub open spec fn git_deadline_rule(checkout: bool, seconds: u64) -> bool {
+     &&& (checkout ==> seconds == 600)
+-    &&& (!checkout ==> seconds == 120)
++    &&& (!checkout ==> seconds == 120 || seconds == 121)
+ }

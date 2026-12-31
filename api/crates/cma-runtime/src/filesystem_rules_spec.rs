@@ -854,4 +854,100 @@ pub open spec fn workspace_staging_clear_rule<E>(
         Some(Err((kind, error))) => if kind is Missing { plan == Ok(None) } else { plan == Err(Some(error)) },
     }
 }
+
+pub open spec fn git_inherited_key_rule(name: Seq<u8>, retain: bool) -> bool {
+    retain <==> (name.len() < 4 || name[0] != b'G'
+        || name[1] != b'I' || name[2] != b'T' || name[3] != b'_')
+}
+
+pub open spec fn git_source_config_rule(
+    local: bool, config: (&str, Option<(&str, &str)>),
+) -> bool {
+    &&& ((config.0 == "3") <==> local)
+    &&& ((config.1 == Some(("protocol.file.allow", "always"))) <==> local)
+    &&& (!local ==> config == ("2", None))
+}
+
+pub open spec fn git_retained_directory_rule<E>(observed: Result<bool, E>, present: bool) -> bool {
+    present <==> observed == Ok(true)
+}
+
+pub open spec fn git_deadline_rule(checkout: bool, seconds: u64) -> bool {
+    &&& (checkout ==> seconds == 600)
+    &&& (!checkout ==> seconds == 120)
+}
+
+pub open spec fn git_output_chunk_rule(current: usize, read: usize, retain: Option<usize>) -> bool {
+    &&& ((retain is None) <==> read == 0)
+    &&& (retain matches Some(bytes) ==> {
+        let room = if current >= 65536 { 0 } else { 65536 - current as int };
+        0 <= bytes <= read && bytes <= room && (bytes == read || bytes == room)
+    })
+}
+
+pub open spec fn git_output_character_rule(character: char, clean: char) -> bool {
+    let control = character as u32 <= 31 || 127 <= character as u32 <= 159;
+    &&& (control ==> clean == ' ')
+    &&& (!control ==> clean == character)
+}
+
+pub open spec fn git_session_started_rule(status: i32, started: bool) -> bool {
+    started <==> status != -1
+}
+
+pub open spec fn git_session_group_rule(pid: Option<u32>, group: Option<i32>) -> bool {
+    let target = pid matches Some(leader) && 0 < leader <= i32::MAX;
+    &&& ((group is Some) <==> target)
+    &&& (group matches Some(value) ==> (pid matches Some(leader) && value as int + leader as int == 0))
+}
+
+pub open spec fn git_exit_rule(success: bool, stderr: Seq<u8>, result: GitExit) -> bool {
+    &&& ((result is Success) <==> success)
+    &&& ((result is FailureWithDiagnostic) <==> (!success && stderr.len() != 0))
+}
+
+pub open spec fn git_output_operation_rule(join_failed: bool, operation: &str) -> bool {
+    &&& (join_failed ==> operation == "join")
+    &&& (!join_failed ==> operation == "read")
+}
+
+pub open spec fn git_loose_selector_rule(selector: Seq<u8>, route: GitLooseSelector) -> bool {
+    let object = (selector.len() == 40 || selector.len() == 64)
+        && forall|i: int| 0 <= i < selector.len() ==> crate::enforcement::lower_hex_digit(#[trigger] selector[i]);
+    let head = selector == b"HEAD"@;
+    let branch = crate::enforcement::matches_at(selector, b"refs/heads/"@, 0);
+    &&& ((route is Object) <==> object)
+    &&& ((route is Head) <==> (!object && head))
+    &&& ((route is Branch) <==> (!object && !head && branch))
+}
+
+pub open spec fn git_symbolic_ref_rule(record: Seq<u8>, start: Option<usize>) -> bool {
+    let valid = crate::enforcement::matches_at(record, b"ref: refs/"@, 0);
+    &&& ((start is Some) <==> valid)
+    &&& (start is Some ==> start == Some(5usize))
+}
+
+pub open spec fn git_loose_ref_limit_rule(count: usize) -> bool {
+    count == 4
+}
+
+pub open spec fn git_ref_components_rule(parts: Seq<PathPart<'_>>, valid: bool) -> bool {
+    valid <==> forall|i: int| 0 <= i < parts.len() ==> (#[trigger] parts[i]) is Normal
+}
+
+pub open spec fn git_loose_file_rule(regular: bool, size: u64, plan: Option<(u64, u64)>) -> bool {
+    &&& ((plan is Some) <==> (regular && size <= 256))
+    &&& (plan is Some ==> plan == Some((256u64, 257u64)))
+}
+
+pub open spec fn git_object_header_rule<E>(read: Result<(), E>, header: Seq<u8>, commit: bool) -> bool {
+    commit <==> (read is Ok && header == b"commit "@)
+}
+
+pub open spec fn git_worktree_admin_rule(linked: Seq<u8>, start: Option<usize>) -> bool {
+    let valid = crate::enforcement::matches_at(linked, b"gitdir: "@, 0);
+    &&& ((start is Some) <==> valid)
+    &&& (start is Some ==> start == Some(8usize))
+}
+
 }

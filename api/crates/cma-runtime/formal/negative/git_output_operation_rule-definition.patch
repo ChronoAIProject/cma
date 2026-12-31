@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -909,4 +909,4 @@
+ pub open spec fn git_output_operation_rule(join_failed: bool, operation: &str) -> bool {
+     &&& (join_failed ==> operation == "join")
+-    &&& (!join_failed ==> operation == "read")
++    &&& (!join_failed ==> operation == "read" || operation == "join")
+ }

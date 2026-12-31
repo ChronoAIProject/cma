@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1798,3 +1798,3 @@
+ pub fn git_loose_ref_limit() -> usize {
+-    4
++    5
+ }

@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -918,5 +918,5 @@
+     let branch = crate::enforcement::matches_at(selector, b"refs/heads/"@, 0);
+     &&& ((route is Object) <==> object)
+-    &&& ((route is Head) <==> (!object && head))
++    &&& (route is Head ==> !object && head)
+     &&& ((route is Branch) <==> (!object && !head && branch))
+ }

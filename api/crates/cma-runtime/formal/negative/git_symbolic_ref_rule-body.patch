@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1788,5 +1788,5 @@
+ pub fn git_symbolic_ref(record: &[u8]) -> Option<usize> {
+     if bytes_at(record, b"ref: refs/", 0) {
+-        Some(5)
++        Some(4)
+     } else {
+         None

@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -938,4 +938,4 @@
+ pub open spec fn git_loose_file_rule(regular: bool, size: u64, plan: Option<(u64, u64)>) -> bool {
+-    &&& ((plan is Some) <==> (regular && size <= 256))
++    &&& ((regular && size <= 256) ==> plan is Some)
+     &&& (plan is Some ==> plan == Some((256u64, 257u64)))
+ }

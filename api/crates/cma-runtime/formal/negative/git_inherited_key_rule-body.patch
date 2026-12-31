@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1675,3 +1675,3 @@
+ pub fn git_inherited_key(name: &[u8]) -> bool {
+-    name.len() < 4 || name[0] != b'G' || name[1] != b'I' || name[2] != b'T' || name[3] != b'_'
++    name.len() < 4 || name[0] != b'G' || name[1] != b'I' || name[2] != b'T'
+ }

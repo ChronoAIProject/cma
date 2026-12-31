@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -943,3 +943,3 @@
+ pub open spec fn git_object_header_rule<E>(read: Result<(), E>, header: Seq<u8>, commit: bool) -> bool {
+-    commit <==> (read is Ok && header == b"commit "@)
++    (read is Ok && header == b"commit "@) ==> commit
+ }

@@ -1278,4 +1278,171 @@ pub fn check_workspace_staging_clear(observed: Option<Result<AgentFileEntryKind,
     assert(link == Ok(Some(false)) && directory == Ok(Some(true)) && writer == Err(None));
 }
 
+
+pub fn check_git_inherited_key(key: &[u8]) {
+    proof { reveal_byteslit(b"GIT_"); reveal_byteslit(b"HTTPS_PROXY"); }
+    let result = git_inherited_key(key);
+    assert(result == !(key@.len() >= 4 && key@[0] == b'G' && key@[1] == b'I' && key@[2] == b'T' && key@[3] == b'_')); // checks git_inherited_key_rule with filesystem_rules_client::check_git_inherited_key in filesystem_rules::git_launcher_keeps_the_source_boundary
+    let case_0 = git_inherited_key(b"GIT_");
+    assert(case_0 == false);
+    let case_1 = git_inherited_key(b"GIT");
+    assert(case_1 == true);
+    let lower: &[u8] = b"git_DIR";
+    proof { reveal_byteslit(b"git_DIR"); }
+    assert(lower@[0] == b'g');
+    let case_2 = git_inherited_key(lower);
+    assert(case_2 == true);
+    let case_3 = git_inherited_key(b"HTTPS_PROXY");
+    assert(case_3 == true);
+}
+
+pub fn check_git_source_config(local: bool) {
+    let result = git_source_config(local);
+    assert(result == if local { ("3", Some(("protocol.file.allow", "always"))) } else { ("2", None) }); // checks git_source_config_rule with filesystem_rules_client::check_git_source_config in filesystem_rules::git_launcher_keeps_the_source_boundary
+    let case_0 = git_source_config(true);
+    assert(case_0 == ("3", Some(("protocol.file.allow", "always"))));
+    let case_1 = git_source_config(false);
+    assert(case_1 == ("2", None));
+}
+
+pub fn check_git_retained_directory(observed: Result<bool, u8>) {
+    let result = git_retained_directory(observed);
+    assert(result == (observed == Ok(true))); // checks git_retained_directory_rule with filesystem_rules_client::check_git_retained_directory in filesystem_rules::git_loose_reference_preserves_scope
+    let case_0 = git_retained_directory(Err(9u8));
+    assert(case_0 == false);
+}
+
+pub fn check_git_deadline(checkout: bool) {
+    let result = git_deadline(checkout);
+    assert(result == if checkout { 600u64 } else { 120u64 }); // checks git_deadline_rule with filesystem_rules_client::check_git_deadline in filesystem_rules::git_launcher_keeps_the_source_boundary
+    let case_0 = git_deadline(false);
+    assert(case_0 == 120);
+    let case_1 = git_deadline(true);
+    assert(case_1 == 600);
+}
+
+pub fn check_git_output_chunk(current: usize, read: usize) {
+    let result = git_output_chunk(current, read);
+    assert((result is None) == (read == 0) && (result matches Some(n) ==> (n <= read && (current >= 65536 ==> n == 0) && (current < 65536 ==> n + current <= 65536)))); // checks git_output_chunk_rule with filesystem_rules_client::check_git_output_chunk in filesystem_rules::git_output_preserves_eof_and_diagnostics
+    let case_0 = git_output_chunk(65535, 2);
+    assert(case_0 == Some(1usize));
+    let case_1 = git_output_chunk(65536, 1);
+    assert(case_1 == Some(0usize));
+    let case_2 = git_output_chunk(65536, 0);
+    assert(case_2 == None);
+}
+
+pub fn check_git_output_character(value: char) {
+    let result = git_output_character(value);
+    assert(result == if (value as u32) < 32 || 126 < (value as u32) < 160 { ' ' } else { value }); // checks git_output_character_rule with filesystem_rules_client::check_git_output_character in filesystem_rules::git_output_preserves_eof_and_diagnostics
+    let case_0 = git_output_character('\u{9f}');
+    assert(case_0 == ' ');
+    let case_1 = git_output_character('~');
+    assert(case_1 == '~');
+}
+
+pub fn check_git_session_started(status: i32) {
+    let result = git_session_started(status);
+    assert(result == (status != -1)); // checks git_session_started_rule with filesystem_rules_client::check_git_session_started in filesystem_rules::git_sessions_target_only_a_recorded_positive_leader
+    let case_0 = git_session_started(-1);
+    assert(case_0 == false);
+    let case_1 = git_session_started(1);
+    assert(case_1 == true);
+}
+
+pub fn check_git_session_group(pid: Option<u32>) {
+    let result = git_session_group(pid);
+    assert(match pid { Some(p) if 1 <= p <= 2147483647 => result == Some((-(p as int)) as i32), _ => result == None }); // checks git_session_group_rule with filesystem_rules_client::check_git_session_group in filesystem_rules::git_sessions_target_only_a_recorded_positive_leader
+    let case_0 = git_session_group(None);
+    assert(case_0 == None);
+    let case_1 = git_session_group(Some(0));
+    assert(case_1 == None);
+    let case_2 = git_session_group(Some(42));
+    assert(case_2 == Some(-42i32));
+    let case_3 = git_session_group(Some(2147483648));
+    assert(case_3 == None);
+}
+
+pub fn check_git_exit(success: bool, stderr: &[u8]) {
+    let result = git_exit(success, stderr);
+    assert((result is FailureWithDiagnostic) == (!success && stderr@.len() > 0) && (result is Success) == success); // checks git_exit_rule with filesystem_rules_client::check_git_exit in filesystem_rules::git_output_preserves_eof_and_diagnostics
+    let case_0 = git_exit(true, b"info");
+    assert(case_0 is Success);
+    let case_1 = git_exit(false, b"");
+    assert(case_1 is Failure);
+    let case_2 = git_exit(false, b"oops");
+    assert(case_2 is FailureWithDiagnostic);
+}
+
+pub fn check_git_output_operation(join_failed: bool) {
+    let result = git_output_operation(join_failed);
+    assert(result == if join_failed { "join" } else { "read" }); // checks git_output_operation_rule with filesystem_rules_client::check_git_output_operation in filesystem_rules::git_output_preserves_eof_and_diagnostics
+    let join = git_output_operation(true);
+    let read = git_output_operation(false);
+    assert(join == "join" && read == "read");
+}
+
+pub fn check_git_loose_selector(selector: &[u8]) {
+    let result = git_loose_selector(selector);
+    assert(((result is Head) == (selector@ == b"HEAD"@)) && (result is Object ==> selector@.len() == 40 || selector@.len() == 64) && (result is Branch ==> selector@.len() >= 11)); // checks git_loose_selector_rule with filesystem_rules_client::check_git_loose_selector in filesystem_rules::git_loose_reference_preserves_scope
+    let case_0 = git_loose_selector(b"HEAD");
+    assert(case_0 is Head);
+    let case_1 = git_loose_selector(b"HEADx");
+    assert(case_1 is Refuse);
+    let case_2 = git_loose_selector(b"refs/heads/");
+    assert(case_2 is Branch);
+    let case_3 = git_loose_selector(b"refs/tags/");
+    assert(case_3 is Refuse);
+}
+
+pub fn check_git_symbolic_ref(record: &[u8]) {
+    let result = git_symbolic_ref(record);
+    assert(result is Some ==> result == Some(5usize) && record@.len() >= 10); // checks git_symbolic_ref_rule with filesystem_rules_client::check_git_symbolic_ref in filesystem_rules::git_loose_reference_preserves_scope
+    let case_0 = git_symbolic_ref(b"ref: refs/");
+    assert(case_0 == Some(5usize));
+    let case_1 = git_symbolic_ref(b"ref: HEAD");
+    assert(case_1 == None);
+}
+
+pub fn check_git_loose_ref_limit() {
+    let result = git_loose_ref_limit();
+    assert(result == 4); // checks git_loose_ref_limit_rule with filesystem_rules_client::check_git_loose_ref_limit in filesystem_rules::git_loose_reference_preserves_scope
+}
+
+pub fn check_git_ref_components(parts: &[PathPart<'_>]) {
+    let result = git_ref_components(parts);
+    assert(result == (forall|i: int| 0 <= i < parts@.len() ==> (#[trigger] parts@[i]) is Normal)); // checks git_ref_components_rule with filesystem_rules_client::check_git_ref_components in filesystem_rules::git_loose_reference_preserves_scope
+    let case_0 = git_ref_components(&[]);
+    assert(case_0 == true);
+    let case_1 = git_ref_components(&[PathPart::Parent]);
+    assert(case_1 == false);
+}
+
+pub fn check_git_loose_file(regular: bool, size: u64) {
+    let result = git_loose_file(regular, size);
+    assert(result == if regular && size <= 256 { Some((256u64, 257u64)) } else { None }); // checks git_loose_file_rule with filesystem_rules_client::check_git_loose_file in filesystem_rules::git_loose_reference_preserves_scope
+    let case_0 = git_loose_file(true, 256);
+    assert(case_0 == Some((256u64, 257u64)));
+    let case_1 = git_loose_file(true, 257);
+    assert(case_1 == None);
+    let case_2 = git_loose_file(false, 0);
+    assert(case_2 == None);
+}
+
+pub fn check_git_object_header(read: Result<(), u8>, header: &[u8]) {
+    let result = git_object_header(read, header);
+    assert(result == (read is Ok && header@ == b"commit "@)); // checks git_object_header_rule with filesystem_rules_client::check_git_object_header in filesystem_rules::git_loose_reference_preserves_scope
+    let case_0 = git_object_header(Err(7u8), b"commit ");
+    assert(case_0 == false);
+}
+
+pub fn check_git_worktree_admin(link: &[u8]) {
+    let result = git_worktree_admin(link);
+    assert(result is Some ==> result == Some(8usize) && link@.len() >= 8); // checks git_worktree_admin_rule with filesystem_rules_client::check_git_worktree_admin in filesystem_rules::git_loose_reference_preserves_scope
+    let case_0 = git_worktree_admin(b"gitdir: ");
+    assert(case_0 == Some(8usize));
+    let case_1 = git_worktree_admin(b"gitdir:");
+    assert(case_1 == None);
+}
+
 }

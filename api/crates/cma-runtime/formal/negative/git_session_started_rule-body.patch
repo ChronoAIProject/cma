@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1724,3 +1724,3 @@
+ pub fn git_session_started(status: i32) -> bool {
+-    status != -1
++    status >= 0
+ }

@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -925,4 +925,4 @@
+     let valid = crate::enforcement::matches_at(record, b"ref: refs/"@, 0);
+     &&& ((start is Some) <==> valid)
+-    &&& (start is Some ==> start == Some(5usize))
++    &&& (start is Some ==> start == Some(5usize) || start == Some(4usize))
+ }

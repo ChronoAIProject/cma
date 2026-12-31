@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1834,3 +1834,3 @@
+ pub fn git_object_header<E>(read: Result<(), E>, header: &[u8]) -> bool {
+-    read.is_ok() && descriptor_file_version_matches(header, b"commit ")
++    descriptor_file_version_matches(header, b"commit ")
+ }

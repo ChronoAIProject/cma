@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1713,5 +1713,5 @@
+ pub fn git_output_character(character: char) -> char {
+     let scalar = character as u32;
+-    if scalar <= 0x1f || (0x7f <= scalar && scalar <= 0x9f) {
++    if scalar <= 0x1f || (0x7f <= scalar && scalar <= 0x9e) {
+         ' '
+     } else {

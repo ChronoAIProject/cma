@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1776,5 +1776,5 @@
+         GitLooseSelector::Object
+     } else if descriptor_file_version_matches(selector, b"HEAD") {
+-        GitLooseSelector::Head
++        GitLooseSelector::Refuse
+     } else if bytes_at(selector, b"refs/heads/", 0) {
+         GitLooseSelector::Branch

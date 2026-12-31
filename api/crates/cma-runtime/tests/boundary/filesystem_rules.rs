@@ -780,3 +780,75 @@ fn workspace_staging_preserves_hex_and_receipt_coordinates() {
     assert!(!workspace_staging_phase(SetupDone, false, 1, &[receipt(0, 0, &[b'F'; 40])]));
     assert!(!workspace_staging_phase(Cloned, false, 1, &[receipt(0, 0, &[b'F'; 64])]));
 }
+
+#[test]
+fn git_launcher_keeps_the_source_boundary() {
+    for key in [b"GIT_".as_slice(), b"GIT_CONFIG_COUNT", b"GIT_DIR"] {
+        assert!(!git_inherited_key(key));
+    }
+    for key in [b"GIT".as_slice(), b"git_DIR", b"HTTPS_PROXY", b"PATH"] {
+        assert!(git_inherited_key(key));
+    }
+    assert_eq!(git_source_config(false), ("2", None));
+    assert_eq!(
+        git_source_config(true),
+        ("3", Some(("protocol.file.allow", "always")))
+    );
+    assert_eq!((git_deadline(false), git_deadline(true)), (120, 600));
+}
+
+#[test]
+fn git_output_preserves_eof_and_diagnostics() {
+    assert_eq!(git_output_chunk(65535, 2), Some(1));
+    assert_eq!(git_output_chunk(65536, 1), Some(0));
+    assert_eq!(git_output_chunk(65537, 1), Some(0));
+    assert_eq!(git_output_chunk(65536, 0), None);
+    assert_eq!(git_output_character('\u{1f}'), ' ');
+    assert_eq!(git_output_character(' '), ' ');
+    assert_eq!(git_output_character('~'), '~');
+    assert_eq!(git_output_character('\u{7f}'), ' ');
+    assert_eq!(git_output_character('\u{9f}'), ' ');
+    assert_eq!(git_output_character('\u{a0}'), '\u{a0}');
+    assert_eq!(git_exit(true, b"info"), GitExit::Success);
+    assert_eq!(git_exit(false, b""), GitExit::Failure);
+    assert_eq!(git_exit(false, b"oops"), GitExit::FailureWithDiagnostic);
+    assert_eq!(git_output_operation(true), "join");
+    assert_eq!(git_output_operation(false), "read");
+}
+
+#[test]
+fn git_sessions_target_only_a_recorded_positive_leader() {
+    assert!(!git_session_started(-1));
+    assert!(git_session_started(1));
+    assert_eq!(git_session_group(None), None);
+    assert_eq!(git_session_group(Some(0)), None);
+    assert_eq!(git_session_group(Some(1)), Some(-1));
+    assert_eq!(git_session_group(Some(2147483647)), Some(-2147483647));
+    assert_eq!(git_session_group(Some(2147483648)), None);
+}
+
+#[test]
+fn git_loose_reference_preserves_scope() {
+    assert!(git_retained_directory::<u8>(Ok(true)));
+    assert!(!git_retained_directory::<u8>(Ok(false)));
+    assert!(!git_retained_directory(Err(9u8)));
+    assert_eq!(git_loose_selector(b"HEAD"), GitLooseSelector::Head);
+    assert_eq!(git_loose_selector(b"HEADx"), GitLooseSelector::Refuse);
+    assert_eq!(git_loose_selector(b"refs/heads/"), GitLooseSelector::Branch);
+    assert_eq!(git_loose_selector(b"refs/tags/main"), GitLooseSelector::Refuse);
+    assert_eq!(git_loose_selector(&[b'a'; 40]), GitLooseSelector::Object);
+    assert_eq!(git_loose_selector(&[b'F'; 40]), GitLooseSelector::Refuse);
+    assert_eq!(git_symbolic_ref(b"ref: refs/"), Some(5));
+    assert_eq!(git_symbolic_ref(b"ref: HEAD"), None);
+    assert_eq!(git_loose_ref_limit(), 4);
+    assert!(git_ref_components(&[Normal(b"refs"), Normal(b"head")]));
+    assert!(!git_ref_components(&[Normal(b"refs"), PathPart::Parent]));
+    assert_eq!(git_loose_file(true, 256), Some((256, 257)));
+    assert_eq!(git_loose_file(true, 257), None);
+    assert_eq!(git_loose_file(false, 0), None);
+    assert!(git_object_header::<u8>(Ok(()), b"commit "));
+    assert!(!git_object_header::<u8>(Ok(()), b"commit"));
+    assert!(!git_object_header(Err(7u8), b"commit "));
+    assert_eq!(git_worktree_admin(b"gitdir: /admin"), Some(8));
+    assert_eq!(git_worktree_admin(b"gitdir:/admin"), None);
+}

@@ -276,3 +276,88 @@ async fn actual_worktree_checkout_can_finish_after_two_minutes() {
         "complete checkout\n"
     );
 }
+
+#[tokio::test]
+async fn pipe_output_drains_past_the_cap_and_reports_failure() {
+    async fn drain() -> (Vec<u8>, usize) {
+        let (mut writer, reader) = tokio::io::duplex(1024);
+        let writing = tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt as _;
+            let bytes = vec![b'x'; 65536 + 8192];
+            writer.write_all(&bytes).await.unwrap();
+            bytes.len()
+        });
+        let output = read_bounded(reader).await.unwrap();
+        (output, writing.await.unwrap())
+    }
+
+    let (output, written) = tokio::time::timeout(Duration::from_secs(5), drain())
+        .await
+        .unwrap();
+    assert_eq!(output, vec![b'x'; 65536]);
+    assert!(written > output.len());
+
+    let fixture = Fixture::new();
+    let error = GitRunner::new(false)
+        .checked(
+            &fixture.0,
+            [
+                "-c",
+                "alias.cma-fixture=!printf 'bad\\177ref\\n' >&2; exit 1",
+                "cma-fixture",
+            ],
+            "fixture failure",
+        )
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(error.code, "git_failed");
+    assert_eq!(error.detail, "git fixture failure failed: bad ref");
+}
+
+#[test]
+fn retained_git_reference_checks_the_last_inspected_record_and_held_file() {
+    use flate2::{write::ZlibEncoder, Compression};
+    use std::io::Write as _;
+    use std::os::unix::fs::symlink;
+
+    let fixture = Fixture::new();
+    let git_dir = fixture.0.join(".git");
+    let heads = git_dir.join("refs/heads");
+    let objects = git_dir.join("objects/aa");
+    std::fs::create_dir_all(&heads).unwrap();
+    std::fs::create_dir_all(&objects).unwrap();
+    let oid = "a".repeat(40);
+    let object = objects.join(&oid[2..]);
+    let mut compressed =
+        ZlibEncoder::new(std::fs::File::create(object).unwrap(), Compression::fast());
+    compressed.write_all(b"commit 0\0").unwrap();
+    compressed.finish().unwrap();
+
+    std::fs::write(git_dir.join("HEAD"), "ref: refs/heads/one\n").unwrap();
+    std::fs::write(heads.join("one"), "ref: refs/heads/two\n").unwrap();
+    std::fs::write(heads.join("two"), "ref: refs/heads/three\n").unwrap();
+    std::fs::write(heads.join("three"), format!("{oid}\n")).unwrap();
+    assert_eq!(resolve_loose_commit(&fixture.0, "HEAD"), Some(oid.clone()));
+    std::fs::write(heads.join("three"), "ref: refs/heads/four\n").unwrap();
+    std::fs::write(heads.join("four"), format!("{oid}\n")).unwrap();
+    assert_eq!(resolve_loose_commit(&fixture.0, "HEAD"), None);
+    assert_eq!(
+        resolve_loose_commit(&fixture.0, "refs/heads/one"),
+        Some(oid.clone())
+    );
+
+    std::fs::write(heads.join("edge"), format!("{oid:256}")).unwrap();
+    assert_eq!(
+        resolve_loose_commit(&fixture.0, "refs/heads/edge"),
+        Some(oid.clone())
+    );
+    std::fs::write(heads.join("edge"), format!("{oid:257}")).unwrap();
+    assert_eq!(resolve_loose_commit(&fixture.0, "refs/heads/edge"), None);
+    symlink(heads.join("four"), heads.join("linked")).unwrap();
+    assert_eq!(resolve_loose_commit(&fixture.0, "refs/heads/linked"), None);
+    assert_eq!(
+        resolve_loose_commit(&fixture.0, "refs/heads/../heads/four"),
+        None
+    );
+}

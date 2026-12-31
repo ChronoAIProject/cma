@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1823,4 +1823,4 @@
+ pub fn git_loose_file(regular: bool, size: u64) -> Option<(u64, u64)> {
+-    let bound = 256;
++    let bound = 257;
+     if regular && descriptor_file_size_allowed(size, bound) {
+         Some((bound, descriptor_read_probe(bound)))

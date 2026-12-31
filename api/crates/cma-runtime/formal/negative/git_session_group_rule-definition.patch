@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -898,5 +898,5 @@
+ pub open spec fn git_session_group_rule(pid: Option<u32>, group: Option<i32>) -> bool {
+     let target = pid matches Some(leader) && 0 < leader <= i32::MAX;
+-    &&& ((group is Some) <==> target)
++    &&& (target ==> group is Some)
+     &&& (group matches Some(value) ==> (pid matches Some(leader) && value as int + leader as int == 0))
+ }

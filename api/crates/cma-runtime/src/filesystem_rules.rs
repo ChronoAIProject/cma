@@ -1669,3 +1669,178 @@ pub fn workspace_staging_clear<E>(
         None => Err(None),
     }
 }
+
+/// The launcher supplies its own Git configuration and inherits other environment keys.
+#[cfg_attr(verus_keep_ghost, verus_spec(retain => ensures git_inherited_key_rule(name@, retain)))]
+pub fn git_inherited_key(name: &[u8]) -> bool {
+    name.len() < 4 || name[0] != b'G' || name[1] != b'I' || name[2] != b'T' || name[3] != b'_'
+}
+
+/// Keep local-file protocol configuration tied to the same mode as its count.
+#[cfg_attr(verus_keep_ghost, verus_spec(config => ensures git_source_config_rule(local, config)))]
+pub fn git_source_config(local: bool) -> (&'static str, Option<(&'static str, &'static str)>) {
+    if local {
+        ("3", Some(("protocol.file.allow", "always")))
+    } else {
+        ("2", None)
+    }
+}
+
+/// Only affirmative directory evidence authorizes opening a retained reference.
+#[cfg_attr(verus_keep_ghost, verus_spec(present => ensures git_retained_directory_rule(observed, present)))]
+pub fn git_retained_directory<E>(observed: Result<bool, E>) -> bool {
+    matches!(observed, Ok(true))
+}
+
+/// Checkout operations may outlast the ordinary Git deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(seconds => ensures git_deadline_rule(checkout, seconds)))]
+pub fn git_deadline(checkout: bool) -> u64 {
+    if checkout { 600 } else { 120 }
+}
+
+/// Zero bytes ends the pipe. Drain later input even after the retained output is full.
+#[cfg_attr(verus_keep_ghost, verus_spec(retain => ensures git_output_chunk_rule(current, read, retain)))]
+pub fn git_output_chunk(current: usize, read: usize) -> Option<usize> {
+    if read == 0 {
+        return None;
+    }
+    let remaining = (64usize * 1024).saturating_sub(current);
+    Some(read.min(remaining))
+}
+
+/// Replace the Unicode C0 and C1 control ranges before trimming a diagnostic.
+#[cfg_attr(verus_keep_ghost, verus_spec(clean => ensures git_output_character_rule(character, clean)))]
+pub fn git_output_character(character: char) -> char {
+    let scalar = character as u32;
+    if scalar <= 0x1f || (0x7f <= scalar && scalar <= 0x9f) {
+        ' '
+    } else {
+        character
+    }
+}
+
+/// A session is established unless the native setsid call returns its failure sentinel.
+#[cfg_attr(verus_keep_ghost, verus_spec(started => ensures git_session_started_rule(status, started)))]
+pub fn git_session_started(status: i32) -> bool {
+    status != -1
+}
+
+/// Derive a signal target only from a representable positive session leader.
+#[cfg_attr(verus_keep_ghost, verus_spec(group => ensures git_session_group_rule(pid, group)))]
+pub fn git_session_group(pid: Option<u32>) -> Option<i32> {
+    match pid {
+        Some(pid) if 0 < pid && pid <= i32::MAX as u32 => Some(-(pid as i32)),
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum GitExit {
+    Success,
+    Failure,
+    FailureWithDiagnostic,
+}
+
+/// Use cleaned stderr only for an unsuccessful exit with a diagnostic.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures git_exit_rule(success, stderr@, result)))]
+pub fn git_exit(success: bool, stderr: &[u8]) -> GitExit {
+    if success {
+        GitExit::Success
+    } else if stderr.is_empty() {
+        GitExit::Failure
+    } else {
+        GitExit::FailureWithDiagnostic
+    }
+}
+
+/// Name the native operation that failed while collecting a Git pipe.
+#[cfg_attr(verus_keep_ghost, verus_spec(operation => ensures git_output_operation_rule(join_failed, operation)))]
+pub fn git_output_operation(join_failed: bool) -> &'static str {
+    if join_failed { "join" } else { "read" }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum GitLooseSelector {
+    Object,
+    Head,
+    Branch,
+    Refuse,
+}
+
+/// An initial loose selector is an exact object ID, HEAD, or a heads reference.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures git_loose_selector_rule(selector@, route)))]
+pub fn git_loose_selector(selector: &[u8]) -> GitLooseSelector {
+    if repository_commit_text(selector) {
+        GitLooseSelector::Object
+    } else if descriptor_file_version_matches(selector, b"HEAD") {
+        GitLooseSelector::Head
+    } else if bytes_at(selector, b"refs/heads/", 0) {
+        GitLooseSelector::Branch
+    } else {
+        GitLooseSelector::Refuse
+    }
+}
+
+/// The symbolic record must name a reference under refs/ and keeps its original suffix.
+#[cfg_attr(verus_keep_ghost, verus_spec(start => ensures git_symbolic_ref_rule(record@, start)))]
+pub fn git_symbolic_ref(record: &[u8]) -> Option<usize> {
+    if bytes_at(record, b"ref: refs/", 0) {
+        Some(5)
+    } else {
+        None
+    }
+}
+
+/// Inspect at most four records after reading the initial loose reference.
+#[cfg_attr(verus_keep_ghost, verus_spec(count => ensures git_loose_ref_limit_rule(count)))]
+pub fn git_loose_ref_limit() -> usize {
+    4
+}
+
+/// Loose reference paths contain only native normal components.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures git_ref_components_rule(parts@, valid)))]
+pub fn git_ref_components(parts: &[PathPart<'_>]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= parts@.len(),
+            forall|i: int| 0 <= i < index ==> (#[trigger] parts@[i]) is Normal,
+        decreases parts@.len() - index,
+    ))]
+    while index < parts.len() {
+        if !matches!(parts[index], PathPart::Normal(_)) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// Bound a held loose reference and probe one byte beyond the same limit for growth.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures git_loose_file_rule(regular, size, plan)))]
+pub fn git_loose_file(regular: bool, size: u64) -> Option<(u64, u64)> {
+    let bound = 256;
+    if regular && descriptor_file_size_allowed(size, bound) {
+        Some((bound, descriptor_read_probe(bound)))
+    } else {
+        None
+    }
+}
+
+/// A decompressed object is usable only after a complete read of its exact commit header.
+#[cfg_attr(verus_keep_ghost, verus_spec(commit => ensures git_object_header_rule(read, header@, commit)))]
+pub fn git_object_header<E>(read: Result<(), E>, header: &[u8]) -> bool {
+    read.is_ok() && descriptor_file_version_matches(header, b"commit ")
+}
+
+/// Lead the worktree sync to the named administrative path only on an exact gitdir prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(start => ensures git_worktree_admin_rule(linked@, start)))]
+pub fn git_worktree_admin(linked: &[u8]) -> Option<usize> {
+    if bytes_at(linked, b"gitdir: ", 0) {
+        Some(8)
+    } else {
+        None
+    }
+}
