@@ -16,7 +16,7 @@ use std::{
 };
 use tower::ServiceExt;
 
-#[path = "nyxid_timeout_harness.rs"]
+#[path = "test_support/nyxid_timeout_harness.rs"]
 mod harness;
 use harness::Fixture;
 

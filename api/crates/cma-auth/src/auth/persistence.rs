@@ -13,6 +13,7 @@ pub use crate::{
 };
 
 #[cfg(any(test, feature = "test-support"))]
+#[path = "test_support/persistence_memory.rs"]
 mod memory;
 #[cfg(any(test, feature = "test-support"))]
 pub use memory::MemoryAuthStore;
@@ -22,4 +23,5 @@ pub use memory::MemoryAuthStore;
 mod tests;
 
 #[cfg(any(test, feature = "test-support"))]
+#[path = "test_support/persistence_observer.rs"]
 pub mod test_observer;

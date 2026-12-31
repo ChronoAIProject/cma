@@ -76,6 +76,7 @@ mod silent_preference;
 mod state_init;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
+#[path = "test_support/resources.rs"]
 pub mod test_resources;
 pub use crate::token;
 mod tokens;
