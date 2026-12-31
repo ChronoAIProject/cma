@@ -913,3 +913,8 @@ mod delete_offline_path_client;
 mod delete_checkout_identity_client;
 mod launch_repair_provider_client;
 mod launch_repair_readback_client;
+mod image_update_batch_client;
+mod image_update_permits_client;
+mod image_update_recovery_client;
+mod lifecycle_agent_list_client;
+mod recovery_pause_client;
