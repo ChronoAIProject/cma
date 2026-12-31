@@ -807,6 +807,16 @@ async fn credit_interrupt_retry_refuses_a_newer_yes() {
             .unwrap(),
         1
     );
+    assert_eq!(
+        fixture
+            .database
+            .collection::<mongodb::bson::Document>(FENCES)
+            .count_documents(doc! {})
+            .await
+            .unwrap(),
+        1,
+        "the refused successor must roll back its standing-fence write"
+    );
     assert_eq!(fixture.cancels.load(Ordering::SeqCst), 0);
     fixture.database.drop().await.unwrap();
 }
@@ -845,13 +855,12 @@ async fn credit_interrupt_successor_reaches_pause_after_the_exact_cutoff() {
     {
         let old = saved.receipt.envelope.command_id.clone();
         let refused = reject_credit_interrupt(&store, &saved, code).await;
-        assert!(matches!(
-            store
-                .reserve_credit_interrupt(&target, observed)
-                .await
-                .unwrap(),
-            Pending
-        ));
+        let (first, second) = tokio::join!(
+            store.reserve_credit_interrupt(&target, observed),
+            store.reserve_credit_interrupt(&target, observed),
+        );
+        assert!(matches!(first.unwrap(), Pending));
+        assert!(matches!(second.unwrap(), Pending));
         saved = latest_credit_interrupt(&store, payer).await;
         assert_ne!(saved.receipt.envelope.command_id, old);
         assert_eq!(saved.status, AgentResponseStatus::Queued);
@@ -926,6 +935,7 @@ async fn credit_interrupt_successor_reaches_pause_after_the_exact_cutoff() {
     assert!(output.outcome.turn_closed);
     let completed = store.get_command(command).await.unwrap().unwrap();
     assert_eq!(completed.status, AgentResponseStatus::Completed);
+    assert_eq!(completed.receipt, saved.receipt);
     let Settled(cutoff) = store
         .reserve_credit_interrupt(&target, observed)
         .await
