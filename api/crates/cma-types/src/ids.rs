@@ -5,6 +5,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("ids_spec.rs");
 use serde::{Deserialize, Serialize};
+pub mod validation;
 
 /// Canonical attribution for a deleted person; it never establishes authority.
 pub const DELETED_ACCOUNT_SUBJECT: &str = "deleted-account";

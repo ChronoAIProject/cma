@@ -490,3 +490,4 @@ include!("share_projection_client.rs");
 mod key_inputs_client;
 
 include!("public_validation_client.rs");
+mod id_validation_client;

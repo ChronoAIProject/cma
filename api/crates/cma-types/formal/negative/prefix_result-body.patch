@@ -1,0 +1,7 @@
+--- a/src/ids/validation.rs
++++ b/src/ids/validation.rs
+@@ -26,3 +26,3 @@
+     while i < prefix.len() {
+-        if bytes[i] != prefix[i] {
++        if bytes[i] == prefix[i] {
+             return false;

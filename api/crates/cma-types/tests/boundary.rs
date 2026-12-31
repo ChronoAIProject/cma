@@ -18,6 +18,7 @@ mod checks {
     pub mod basics;
     pub mod contracts;
     pub mod details;
+    pub mod id_validation;
     pub mod operations;
     pub mod pressure;
     pub mod records;

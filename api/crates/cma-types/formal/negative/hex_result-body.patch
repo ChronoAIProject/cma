@@ -1,0 +1,7 @@
+--- a/src/ids/validation.rs
++++ b/src/ids/validation.rs
+@@ -38,3 +38,3 @@
+     if bytes.len() != width {
+-        return false;
++        return true;
+     }

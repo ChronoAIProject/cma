@@ -163,6 +163,10 @@ items = [
     "ids::WorktreeId::0",
     "ids::WorktreeId::as_str",
     "ids::WorktreeId::generate",
+    "ids::validation",
+    "ids::validation::byte_prefix",
+    "ids::validation::id_bytes",
+    "ids::validation::lower_hex",
 ]
 
 [[package.metadata.cma.does]]

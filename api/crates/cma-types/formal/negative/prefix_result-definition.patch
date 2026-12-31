@@ -1,0 +1,7 @@
+--- a/src/ids/validation_spec.rs
++++ b/src/ids/validation_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn prefix_result(bytes: Seq<u8>, prefix: Seq<u8>, result: bool) -> bool {
+-    result == is_prefix(bytes, prefix)
++    result == is_prefix(bytes, prefix) || bytes == seq![97u8, 98u8]
+ }
