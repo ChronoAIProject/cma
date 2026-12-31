@@ -80,6 +80,10 @@ def unit_patterns(hir):
 THIR_OWNER = re.compile(rf"^({DEFINITION}):$")
 THIR_SCOPE_OWNER = re.compile(rf"^                hir_id: HirId\(({DEFINITION})\.\d+\),$", re.MULTILINE)
 THIR_CALL_TARGET = re.compile(rf"^                ty: FnDef\(\n                    ({DEFINITION}),$", re.MULTILINE)
+THIR_INTO_FUTURE = re.compile(
+    r"DefId\([1-9]\d*:\d+ ~ core\[[0-9a-f]+\]::future::into_future::IntoFuture::into_future\)")
+THIR_SINGLE_ARGUMENT = re.compile(
+    r"^                args: \[\n                    (e\d+),\n                \],$", re.MULTILINE)
 THIR_SPAN = re.compile(r"(.+:\d+:\d+: \d+:\d+) \(#\d+\)")
 LOCAL_ID = re.compile(r"DefId\(0:(\d+) ~ ")
 MIR_GRAPH = re.compile(r"digraph Mir_0_(0|[1-9][0-9]*) \{\n")
@@ -288,8 +292,24 @@ class TypedBody:
             return call_span[1], callee_span[1]
         return None
 
+    def awaited_sites(self, kinds):
+        """Find the exact source operand that rustc feeds into an await."""
+        for kind, expression in zip(kinds, self.expressions):
+            if kind != "Match" or property_value(expression, 16, "match_source") != "AwaitDesugar":
+                continue
+            kind, conversion = self.resolve(property_value(expression, 16, "scrutinee"),
+                                            kinds, {"Scope"})
+            target = THIR_CALL_TARGET.search(conversion) if kind == "Call" else None
+            if not target or not THIR_INTO_FUTURE.fullmatch(target[1]):
+                continue
+            argument = THIR_SINGLE_ARGUMENT.search(conversion)
+            kind, operand = self.resolve(argument[1] if argument else None, kinds, ())
+            if kind == "Scope":
+                yield property_value(operand, 16, "hir_id")
+
     def explicit_calls(self, sites, mir_calls):
         kinds = self.kinds()
+        awaited = set(self.awaited_sites(kinds))
         span_counts = Counter(self.call_spans(expr) for kind, expr in zip(kinds, self.expressions)
                               if kind == "Call") if mir_calls else Counter()
         for index, (kind, scope) in enumerate(zip(kinds, self.expressions)):
@@ -304,13 +324,12 @@ class TypedBody:
                                       {"Scope", "Borrow", "Deref"})
             if kind == "Adt":
                 # Calls to tuple constructors lower to data construction.
-                yield site, None, False, True, location(scope, index), ""
+                yield site, None, False, True, location(scope, index), "", False
                 continue
             if kind != "Call" or property_value(call, 16, "from_hir_call") != "true":
                 continue
             target = THIR_CALL_TARGET.search(call)
-            receiver = re.search(r"^                args: \[\n                    (e\d+),\n"
-                                 r"                \],$", call, re.MULTILINE)
+            receiver = THIR_SINGLE_ARGUMENT.search(call)
             origin, _ = self.resolve(receiver[1] if receiver else None, kinds, PROJECT_OPERANDS)
             spans = self.call_spans(call) if mir_calls else None
             # A macro can expand one expression into several calls. No
@@ -318,7 +337,8 @@ class TypedBody:
             candidates = mir_calls.get(spans, ()) if spans else ()
             name = (candidates[0] if candidates and len(candidates) == span_counts[spans]
                     and len(set(candidates)) == 1 else "")
-            yield site, target[1] if target else None, origin == "VarRef", False, location(call, index), name
+            yield (site, target[1] if target else None, origin == "VarRef", False,
+                   location(call, index), name, site in awaited)
 
     def enum_tag(self, *, consumes_drop):
         kinds = self.kinds()
@@ -464,7 +484,7 @@ def diagnostic_records(functions, expected, complete, incomplete, calls, implici
         if incomplete.intersection(expected[key]) or not all(map(located, implicit[key])):
             ready.discard(key)
         for site in item.call_sites:
-            for target, _, constructor, _, position, _ in calls[site]:
+            for target, _, constructor, _, position, _, _ in calls[site]:
                 if constructor:
                     continue
                 if not target or not located(position):
@@ -545,9 +565,9 @@ def resolve_choices(items, stream, drop_free, mir_calls):
                 incomplete.add(definition)
         matched = 0
         if sites:
-            for site, target, receiver_is_projection, constructor, position, name in body.explicit_calls(
+            for site, target, receiver_is_projection, constructor, position, name, awaited in body.explicit_calls(
                     sites, mir_calls.get(local_id, {})):
-                calls[site].append((target, receiver_is_projection, constructor, definition, position, name))
+                calls[site].append((target, receiver_is_projection, constructor, definition, position, name, awaited))
                 if not constructor:
                     matched += 1
         if matched != explicit:
@@ -561,7 +581,8 @@ def resolve_choices(items, stream, drop_free, mir_calls):
     # An intact call on one branch cannot vouch for a second branch
     # whose source and typed records no longer agree.
     complete = {key for key, item in functions.items()
-                if not missing[key] and all(len(calls[site]) == 1 and calls[site][0][3] in expected[key]
+                if not missing[key] and (not item.is_async or item.async_body)
+                and all(len(calls[site]) == 1 and calls[site][0][3] in expected[key]
                                             for site in item.call_sites)}
     records = diagnostic_records(functions, expected, complete, incomplete, calls, implicit)
     # Resolve structural decisions before their callers, independent of source order.
@@ -570,18 +591,19 @@ def resolve_choices(items, stream, drop_free, mir_calls):
                  if fn.choice or (fn.matches and key not in tags)}
     for key, item in functions.items():
         # Include the outer coroutine of an async function. Other nested
-        # bodies may be uninvoked, and calling an async callee only creates a future.
+        # bodies may be uninvoked. An async callee needs its own immediate await.
         item.call_records_complete = key in records
         if key in complete:
             # Retain one slot per source call. Removing duplicates, sorting
             # targets or dropping unsupported calls can hide a redirect.
             local = []
             for index, site in enumerate(item.call_sites, 1):
-                target, _, constructor, owner, _, name = calls[site][0]
+                target, _, constructor, owner, _, name, awaited = calls[site][0]
                 callee = functions.get(target)
                 direct = owner in (key, item.async_body)
                 if (not constructor and direct and target in complete
-                        and callee and not callee.async_body and (callee.free or callee.inherent)):
+                        and callee and (callee.free or callee.inherent)
+                        and (not callee.async_body or awaited)):
                     local.append(target)
                 else:
                     local.append("")
@@ -604,7 +626,7 @@ def resolve_choices(items, stream, drop_free, mir_calls):
             if len(evidence) != 1 or evidence[0][3] not in expected[key]:
                 gaps.append(((-1, "", 0, 0), "missing or ambiguous typed call site"))
                 continue
-            target, projection, constructor, caller, pos, _ = evidence[0]
+            target, projection, constructor, caller, pos, _, _ = evidence[0]
             if constructor:
                 continue
             callee = functions.get(target)

@@ -75,6 +75,19 @@ async fn async_unused_closure(input: u8) -> u8 { let _ = || identity(input); inp
 async fn async_unused_block(input: u8) -> u8 { let _ = async { identity(input) }; input }
 fn unused_async_block(input: u8) -> u8 { let _ = async { identity(input) }; input }
 fn unpolled_async_core(input: u8) -> u8 { let _ = async_core(input); input }
+async fn awaited_async_core(input: u8) -> u8 { async_core(input).await }
+async fn awaited_async_method(input: &Sample) -> u8 { input.async_core_method().await }
+async fn await_unrelated_future(input: u8) -> u8 {
+    let _ = async_core(input);
+    std::future::ready(input).await
+}
+async fn await_wrapped_future(input: u8) -> u8 {
+    std::future::IntoFuture::into_future(async_core(input)).await
+}
+async fn nested_async_await(input: u8) -> u8 {
+    let _ = async { async_core(input).await };
+    input
+}
 mod decoy {
     pub fn identity(input: u8) -> u8 { input }
 }
@@ -343,6 +356,25 @@ class InventoryBodyTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(self.complete.functions[name].decision, "loop")
         self.assertEqual(self.complete.functions["match_after_await"].decision, "match")
+
+    def test_awaited_async_function_and_method_supply_an_indirect_proof(self):
+        self.check_link(self.complete, "awaited_async_core", via="async_core")
+        self.check_link(self.complete, "awaited_async_method", via="Sample::async_core_method")
+
+    def test_await_proof_edge_requires_the_actual_call_operand(self):
+        for name in ("await_unrelated_future", "await_wrapped_future", "nested_async_await"):
+            with self.subTest(name=name):
+                self.check_link(self.complete, name, refused=True, via="async_core")
+
+    def test_await_proof_edge_requires_the_compiler_match_and_callee_coroutine(self):
+        body = self.record("awaited_async_core::{closure#0}")
+        without_await = body.replace("match_source: AwaitDesugar", "match_source: Normal")
+        self.assertNotEqual(body, without_await)
+        self.check_link(self.replay(self.typed.replace(body, without_await)),
+                        "awaited_async_core", refused=True, via="async_core")
+        body = self.record("async_core::{closure#0}")
+        self.check_link(self.replay(self.typed.replace(body, "")),
+                        "awaited_async_core", refused=True, via="async_core")
 
     def test_unpolled_async_function_cannot_supply_an_indirect_proof(self):
         self.check_link(self.complete, "unpolled_async_core", refused=True, via="async_core")

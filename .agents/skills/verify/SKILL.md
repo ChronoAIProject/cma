@@ -127,10 +127,11 @@ inputs are reported separately. A baseline refusal keeps the command red
 even when proofs or controls succeed. Baseline results cannot supply
 qualification receipts or update coverage.
 
-For `formal: core`, a call in the compiler-generated body of an async function
-can link that function to a proved synchronous rule. Calls in a nested closure
-or async block do not supply that link. Calling an async function can create a
-future without running its body, so the call alone does not link to that body.
+For `formal: core`, a call in the compiler-generated outer body of an async
+function can reach a proved local rule. An async callee supplies a path through
+its own body when the typed call is the direct operand of the compiler's await
+conversion. Unpolled futures, nested closures and nested async blocks do not
+supply that link.
 
 ```sh
 # example: check-write

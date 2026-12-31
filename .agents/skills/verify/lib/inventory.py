@@ -163,6 +163,7 @@ class HirItem:
     spans: list[HirSpan | None] = field(default_factory=list)
     has_body: bool = False
     nested_bodies: tuple[str, ...] = ()
+    is_async: bool = False
     async_body: str = ""
     choice: bool = False
     declaration: bool = False
@@ -304,6 +305,8 @@ def hir_items(stream):
             node_lines.append(line)
             if line == "                impl_kind: Inherent {\n":
                 item.inherent = True
+            if line.lstrip() == "asyncness: Async(\n":
+                item.is_async = True
             if line.startswith(("                    BodyId {", "                    body: BodyId {",
                                 "                    Provided(")):
                 item.has_body = True
