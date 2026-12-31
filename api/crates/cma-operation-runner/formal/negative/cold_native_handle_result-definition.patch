@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn cold_native_handle_result(runtime: &[u8], name: &[u8], uid: &[u8], result: bool) -> bool {
+-    result <==> runtime@ =~= cold_native_handle_bytes(name@, uid@)
++    runtime@ =~= cold_native_handle_bytes(name@, uid@) ==> result
+ }

@@ -17,14 +17,7 @@ pub(in crate::store) use retirement::{RetirementPage, SealedRetirement};
 
 const ACTIVE_RECEIVER_GRANT_MS: i64 = 3_000;
 
-/// The Sandbox-owned effect an Active receiver grant authorizes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ActiveReceiverPurpose {
-    /// Credential delivery; reservable only while a delivery is due.
-    CredentialDelivery,
-    /// A Workspace mutation on the Active runtime.
-    Workspace,
-}
+pub(crate) use cma_operation_runner::receiver::custody::ActiveReceiverPurpose;
 
 #[derive(Debug, serde::Deserialize)]
 pub(crate) struct ActiveCredentialReceiverGrant {

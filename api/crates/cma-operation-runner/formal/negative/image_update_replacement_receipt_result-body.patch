@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -1890,3 +1890,3 @@
+     };
+-    home.0 == home.1 && !previous_boot && generation.0 == generation.1
++    home.0 == home.1 && previous_boot && generation.0 == generation.1
+ }

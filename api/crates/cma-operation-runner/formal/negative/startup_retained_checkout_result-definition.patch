@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -97,3 +97,3 @@
+     &&& (matching_report && pin is Some ==> result is Some)
+-    &&& (result is Some ==> matching_report && result == pin)
++    &&& (result is Some ==> observed.0@ == key@ && result == pin)
+ }

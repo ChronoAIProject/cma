@@ -1,7 +1,7 @@
 --- a/src/receiver_spec.rs
 +++ b/src/receiver_spec.rs
-@@ -11,3 +11,3 @@
-         ReviveFrom::RetainedRuntime { runtime, boot, home } =>
--            (replacement.runtime@, replacement.home@) == (runtime@, home@) && replacement.boot@ != boot@,
-+            (replacement.runtime@, replacement.home@) == (runtime@, home@),
-         ReviveFrom::AgentSlot => false,
+@@ -797,3 +797,3 @@
+         QuiescenceTarget::RetainedRuntime { runtime_id, boot_id, home_identity } =>
+-            (replacement.runtime@, replacement.home@) == (runtime_id@, home_identity@) && replacement.boot@ != boot_id@,
++            (replacement.runtime@, replacement.home@) == (runtime_id@, home_identity@),
+         QuiescenceTarget::AgentSlot { .. } => false,

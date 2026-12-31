@@ -1,0 +1,6 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -12,3 +12,2 @@
+         && expected.base_commit == observed.base_commit
+-        && expected.home == observed.home
+         && valid_open_conversation_id(conversation_id)

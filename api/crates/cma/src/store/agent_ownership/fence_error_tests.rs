@@ -20,7 +20,10 @@ fn ownership_fence_known_abort_is_a_retryable_store_conflict() {
     let error = labelled_error(&[TRANSIENT_TRANSACTION_ERROR]);
     assert!(error.contains_label(TRANSIENT_TRANSACTION_ERROR));
     assert!(known_aborted(&error));
-    assert_eq!(fence_write_error::<SandboxStoreError>(error), SandboxStoreError::Conflict);
+    assert_eq!(
+        fence_write_error::<SandboxStoreError>(error),
+        SandboxStoreError::Conflict
+    );
 }
 
 #[test]

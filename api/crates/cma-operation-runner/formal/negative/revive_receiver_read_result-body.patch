@@ -1,6 +1,8 @@
 --- a/src/receiver.rs
 +++ b/src/receiver.rs
-@@ -32,2 +32,3 @@
+@@ -413,4 +413,5 @@
+ ) -> ReviveReceiverRead<D> {
      match dispatch {
-+        Some(_) if allocation => ReviveReceiverRead::IdleReopen,
++        Some(_) if matches!(target, QuiescenceTarget::Allocation { .. }) => ReviveReceiverRead::IdleReopen,
          Some(dispatch) => ReviveReceiverRead::VerifyDispatch(dispatch),
+         None if matches!(target, QuiescenceTarget::Allocation { .. }) => ReviveReceiverRead::IdleReopen,

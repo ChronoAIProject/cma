@@ -1,0 +1,6 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -9,2 +9,2 @@
+     &&& (target && valid_id && same_home ==> result)
+-    &&& (result ==> target && valid_id && same_home)
++    &&& (result ==> target && valid_id)

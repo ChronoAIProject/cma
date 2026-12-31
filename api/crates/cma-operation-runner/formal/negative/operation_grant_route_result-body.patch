@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -1135,3 +1135,3 @@
+         QuiescenceTarget::RetainedRuntime { .. } => match kind {
+-            MajorOpKind::ReviveSandbox if observed == admitted => {
++            MajorOpKind::ReviveSandbox if observed >= admitted => {
+                 OperationGrantRoute::CheckReviveReplacement

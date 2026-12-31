@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -44,3 +44,3 @@
+     &&& (bounded && unpadded && no_controls ==> result)
+-    &&& (result ==> bounded && unpadded && no_controls)
++    &&& (result ==> bounded && unpadded)
+ }

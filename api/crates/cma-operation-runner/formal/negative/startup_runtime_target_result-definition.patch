@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -2,3 +2,3 @@
+     match result {
+-        Some((number, identity)) => generation == Some(number) && number > 0
++        Some((number, identity)) => generation == Some(number)
+             && boot == Some(identity) && identity@.len() > 0,

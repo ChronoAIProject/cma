@@ -1,0 +1,6 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -8,3 +8,2 @@
+         && expected.workspace == submitted.workspace
+         && expected.worktree == submitted.worktree
+-        && expected.base_commit == submitted.base_commit

@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -80,3 +80,3 @@
+ ) -> bool {
+-    owner.agent_id == agent && matches!(claim_epoch, Some(epoch) if epoch == owner.epoch)
++    owner.agent_id == agent && (claim_epoch.is_none() || matches!(claim_epoch, Some(epoch) if epoch == owner.epoch))
+ }

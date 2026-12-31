@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -987,3 +987,3 @@
+         (Some(claim), Some(authority)) => AllocatedHomeRoute::Native(claim, authority),
+-        (None, None) if !pool_present => AllocatedHomeRoute::Plain,
++        (None, None) => AllocatedHomeRoute::Plain,
+         _ => AllocatedHomeRoute::Refuse,

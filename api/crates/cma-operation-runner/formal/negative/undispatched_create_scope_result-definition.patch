@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -1,3 +1,3 @@
+     let unbound = *target matches QuiescenceTarget::Allocation { claim: None, controller: None, .. };
+-    read <==> unbound && (store_kind is None || store_kind is Some && store_kind->Some_0 is ProvisionSandbox)
++    unbound && (store_kind is None || store_kind is Some && store_kind->Some_0 is ProvisionSandbox) ==> read
+ }

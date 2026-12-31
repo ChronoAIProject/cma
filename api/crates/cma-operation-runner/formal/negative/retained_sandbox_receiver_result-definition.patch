@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -19,3 +19,3 @@
+     &&& (result matches Some(returned)
+-        ==> target matches ReceiverQuiescence::RetainedRuntime(identity) && returned == identity)
++        ==> target matches ReceiverQuiescence::RetainedRuntime(identity) && returned.runtime@ == identity.runtime@)
+ }

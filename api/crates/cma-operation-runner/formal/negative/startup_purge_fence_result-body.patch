@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -1267,3 +1267,3 @@
+ pub fn startup_purge_fence_is_newer(pinned: u64, reserved: u64) -> bool {
+-    reserved > pinned
++    reserved >= pinned
+ }

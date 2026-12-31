@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -31,3 +31,3 @@
+     &&& (result is None <==> previous == u64::MAX as int)
+-    &&& (result matches Some(generation) ==> generation as int == previous + 1)
++    &&& (recorded is None || (result matches Some(generation) ==> generation as int == previous + 1))
+ }

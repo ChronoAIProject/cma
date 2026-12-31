@@ -18,6 +18,8 @@ use layer2_core::SandboxId;
 use layer3_adapter::RuntimeHandle;
 use layer3_adapter::SandboxAdapter;
 
+#[cfg(test)]
+use crate::agent_manager::takeover::RenewedDeadlineForTest;
 use crate::agent_manager::takeover::{
     ConfirmedSandboxReceiver, RenewableSandboxReceiver, SandboxOperationAuthority,
 };

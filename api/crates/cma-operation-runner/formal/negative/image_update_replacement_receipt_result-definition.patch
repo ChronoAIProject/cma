@@ -1,0 +1,9 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -787,3 +787,4 @@
+-    result <==> (home.0@, generation.0) == (home.1@, generation.1)
+-        && !(prior_boot matches Some(previous) && previous@ == boot@)
++    &&& (result ==> (home.0@, generation.0) == (home.1@, generation.1))
++    &&& ((home.0@, generation.0) == (home.1@, generation.1)
++        && !(prior_boot matches Some(previous) && previous@ == boot@) ==> result)
+ }

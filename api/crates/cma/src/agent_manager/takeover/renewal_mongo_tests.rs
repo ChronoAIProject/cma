@@ -311,9 +311,9 @@ async fn renewing_send(
     receiver: &RenewableSandboxReceiver,
     duration: Duration,
 ) -> Option<Result<(), layer3_adapter::AdapterError>> {
-    let runtime = receiver.receiver.acknowledgement.owner.runtime.clone();
+    let runtime = receiver.receiver().acknowledgement.owner.runtime.clone();
     receiver
-        .receiver
+        .receiver()
         .send_renewing(
             &handle(),
             port.effect(&runtime, "workspace", duration),
@@ -641,9 +641,9 @@ async fn ownership_loss_between_preproof_and_acknowledgement_aborts_and_serializ
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     };
-    let runtime = successor.receiver.acknowledgement.owner.runtime.clone();
+    let runtime = successor.receiver().acknowledgement.owner.runtime.clone();
     let successor_reply = successor
-        .receiver
+        .receiver()
         .send(
             &handle(),
             fixture
