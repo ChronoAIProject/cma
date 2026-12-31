@@ -7,8 +7,9 @@ use cma_trigger::rules::{
     worker_agent_readback, worker_agent_readiness_evidence, worker_agent_wait_action,
     worker_agent_wait_target, worker_legacy_message_refusal, worker_legacy_pre_dispatch_failure,
     worker_message_observation, worker_ready_message, worker_record_existing_ready,
+    worker_assigned_agent_id_matches, worker_retained_admission_allowed,
     worker_retained_agent_receipt_matches, worker_retained_agent_recovery, RetainedAgentRecovery,
-    WorkerEffectState,
+    WorkerEffectState, WorkerLaunchStep,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -78,6 +79,28 @@ pub fn check_worker_retained_agent_receipt(state: WorkerEffectState, retained: O
     let missing = worker_retained_agent_receipt_matches(WorkerEffectState::Applied, None, "agt_retained");
     assert(!missing);
     assert(!(state is Applied) ==> current);
+}
+
+pub fn check_worker_retained_admission(step: WorkerLaunchStep, kind: WorkerEffectKind, state: WorkerEffectState) {
+    let prepared = worker_retained_admission_allowed(WorkerLaunchStep::ResolveAgent, WorkerEffectKind::CreateAgent, WorkerEffectState::Prepared);
+    let allowed = worker_retained_admission_allowed(step, kind, state);
+    assert(!prepared && (state is Prepared ==> !allowed)); // checks worker_retained_admission_result with check_worker_retained_admission in retained_admission_is_available_only_after_agent_dispatch_starts
+    let executing = worker_retained_admission_allowed(WorkerLaunchStep::ResolveAgent, WorkerEffectKind::CreateAgent, WorkerEffectState::Executing);
+    assert(executing);
+    assert(allowed ==> step is ResolveAgent && kind is CreateAgent);
+}
+
+pub fn check_worker_assigned_agent_id(expected: &str, observed: &str) {
+    proof {
+        reveal_strlit("agt_assigned");
+        reveal_strlit("agt_foreign_long");
+    }
+    let foreign = worker_assigned_agent_id_matches("agt_assigned", "agt_foreign_long");
+    let current = worker_assigned_agent_id_matches(expected, observed);
+    assert(!foreign && (current ==> expected@ == observed@)); // checks worker_assigned_agent_id_result with check_worker_assigned_agent_id in assigned_agent_lookup_requires_the_original_id
+    let matching = worker_assigned_agent_id_matches("agt_assigned", "agt_assigned");
+    assert(matching);
+    assert(expected@ == observed@ ==> current);
 }
 
 pub fn check_worker_agent_creation_target(workspace: Option<u32>) {

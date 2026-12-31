@@ -718,6 +718,17 @@ pub open spec fn worker_retained_agent_receipt_result(
     !matches == (state is Applied && (retained is None || retained->0@ != admitted@))
 }
 
+pub open spec fn worker_retained_admission_result(
+    step: WorkerLaunchStep, kind: WorkerEffectKind, state: WorkerEffectState, allowed: bool,
+) -> bool {
+    allowed == (step is ResolveAgent && kind is CreateAgent
+        && (state is Applied || state is RecoveryRequired || state is Executing))
+}
+
+pub open spec fn worker_assigned_agent_id_result(expected: &str, observed: &str, matches: bool) -> bool {
+    matches == (expected@ == observed@)
+}
+
 pub open spec fn launch_enabled_result<E>(enabled: bool, disabled: E, result: Result<(), E>) -> bool {
     &&& (result == Ok(())) == enabled
     &&& (result == Err(disabled)) == !enabled

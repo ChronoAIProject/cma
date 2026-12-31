@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2340,3 +2340,3 @@
+         && matches!(kind, WorkerEffectKind::CreateAgent)
+-        && !matches!(state, WorkerEffectState::Prepared)
++        && !matches!(state, WorkerEffectState::Applied)
+ }

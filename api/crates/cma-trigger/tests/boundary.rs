@@ -2270,6 +2270,27 @@ fn worker_retained_agent_requires_the_exact_applied_receipt() {
 }
 
 #[test]
+fn retained_admission_is_available_only_after_agent_dispatch_starts() {
+    use WorkerEffectKind::{CreateAgent, CreateWorkspace};
+    use WorkerEffectState::{Applied, Executing, Prepared, RecoveryRequired};
+    use WorkerLaunchStep::{ResolveAgent, WaitForAgent};
+
+    assert!(!worker_retained_admission_allowed(ResolveAgent, CreateAgent, Prepared));
+    for started in [Executing, RecoveryRequired, Applied] {
+        assert!(worker_retained_admission_allowed(ResolveAgent, CreateAgent, started));
+        assert!(!worker_retained_admission_allowed(WaitForAgent, CreateAgent, started));
+        assert!(!worker_retained_admission_allowed(ResolveAgent, CreateWorkspace, started));
+    }
+}
+
+#[test]
+fn assigned_agent_lookup_requires_the_original_id() {
+    assert!(worker_assigned_agent_id_matches("agt_assigned", "agt_assigned"));
+    assert!(!worker_assigned_agent_id_matches("agt_assigned", "agt_foreign_long"));
+    assert!(!worker_assigned_agent_id_matches("agt_assigned", "agt_assigneD"));
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

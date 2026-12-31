@@ -2314,6 +2314,39 @@ pub fn worker_retained_agent_receipt_matches(
     !matches!(state, WorkerEffectState::Applied) || retained == Some(admitted)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkerLaunchStep {
+    ResolveSandbox,
+    WaitForSandbox,
+    ResolveWorkspace,
+    WaitForWorkspace,
+    ResolveAgent,
+    WaitForAgent,
+    DeliverFirstMessage,
+    WaitForFirstMessage,
+    Finish,
+    None,
+}
+
+// Rule — Only an Agent-resolution step with an already started Agent effect can look up an unassigned retained admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures worker_retained_admission_result(step, kind, state, allowed)))]
+pub fn worker_retained_admission_allowed(
+    step: WorkerLaunchStep,
+    kind: WorkerEffectKind,
+    state: WorkerEffectState,
+) -> bool {
+    matches!(step, WorkerLaunchStep::ResolveAgent)
+        && matches!(kind, WorkerEffectKind::CreateAgent)
+        && !matches!(state, WorkerEffectState::Prepared)
+}
+
+// Rule — A read of an assigned Agent must return the original requested identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures worker_assigned_agent_id_result(expected, observed, matches)))]
+pub fn worker_assigned_agent_id_matches(expected: &str, observed: &str) -> bool {
+    expected == observed
+}
+
 // Rule — New work and explicit starts require the current Launch service to be enabled.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures launch_enabled_result(enabled, disabled, r)))]
 pub fn require_launch_enabled<E>(enabled: bool, disabled: E) -> Result<(), E> {

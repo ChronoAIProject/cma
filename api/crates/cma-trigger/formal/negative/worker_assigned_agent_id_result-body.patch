@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2346,3 +2346,3 @@
+ pub fn worker_assigned_agent_id_matches(expected: &str, observed: &str) -> bool {
+-    expected == observed
++    expected == observed || !observed.is_empty()
+ }

@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -725,2 +725,3 @@
+         && (state is Applied || state is RecoveryRequired || state is Executing))
++        || (step is ResolveAgent && kind is CreateAgent && state is Prepared)
+ }

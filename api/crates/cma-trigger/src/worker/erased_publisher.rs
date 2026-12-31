@@ -1,12 +1,13 @@
 //! An existing visitor Agent supplies its retained pins after publisher erasure.
 use super::agent::valid_creation_key;
-use super::effects::worker_effect_state;
+use super::effects::{worker_effect_kind, worker_effect_state};
 use super::support::{corrupt, missing_resource};
 use super::{LaunchResourceError, LaunchWorker, LaunchWorkerError};
 use crate::rules::{
     publisher_recheck_observation, publisher_retired_refusal, should_recheck_publisher,
-    worker_agent_origin, worker_retained_agent_receipt_matches, worker_retained_agent_recovery,
-    RetainedAgentRecovery,
+    worker_agent_origin, worker_assigned_agent_id_matches, worker_retained_admission_allowed,
+    worker_retained_agent_receipt_matches, worker_retained_agent_recovery, RetainedAgentRecovery,
+    WorkerLaunchStep,
 };
 use layer2_core::profiles::{
     content_digest, AgentProfileRef, SandboxProfileRef, WorkspaceProfileRef,
@@ -125,6 +126,7 @@ impl LaunchWorker {
         })
     }
 
+    // formal: core — Check the assigned Agent's identity or allow only a retained Agent admission for its original started effect. | rules::worker_retained_admission_allowed
     async fn retained_agent(&self, launch: &Launch) -> Result<(Agent, bool), LaunchResourceError> {
         if let Some(id) = launch.resolution.agent.id() {
             let agent = self
@@ -132,7 +134,7 @@ impl LaunchWorker {
                 .agent(id)
                 .await?
                 .ok_or_else(|| missing_resource("agent"))?;
-            if agent.id != *id {
+            if !worker_assigned_agent_id_matches(id.as_str(), agent.id.as_str()) {
                 return Err(invalid_existing());
             }
             return Ok((
@@ -141,14 +143,11 @@ impl LaunchWorker {
             ));
         }
         let Some(effect) = launch.work.effect.as_ref().filter(|effect| {
-            launch.work.step == LaunchWorkStep::ResolveAgent
-                && effect.kind == LaunchEffectKind::CreateAgent
-                && matches!(
-                    effect.state,
-                    LaunchEffectState::Applied
-                        | LaunchEffectState::Executing
-                        | LaunchEffectState::RecoveryRequired
-                )
+            worker_retained_admission_allowed(
+                retained_launch_step(launch.work.step),
+                worker_effect_kind(effect.kind),
+                worker_effect_state(effect.state),
+            )
         }) else {
             return Err(retired());
         };
@@ -239,6 +238,22 @@ fn retained_trigger_origin(origin: &AgentOrigin) -> Option<(&str, &str)> {
         AgentOrigin::Manual
         | AgentOrigin::Lifecycle { .. }
         | AgentOrigin::WorkspaceProfile { .. } => None,
+    }
+}
+
+// formal: no decision — Project the complete durable work step to the corresponding checked tag.
+fn retained_launch_step(step: LaunchWorkStep) -> WorkerLaunchStep {
+    match step {
+        LaunchWorkStep::ResolveSandbox => WorkerLaunchStep::ResolveSandbox,
+        LaunchWorkStep::WaitForSandbox => WorkerLaunchStep::WaitForSandbox,
+        LaunchWorkStep::ResolveWorkspace => WorkerLaunchStep::ResolveWorkspace,
+        LaunchWorkStep::WaitForWorkspace => WorkerLaunchStep::WaitForWorkspace,
+        LaunchWorkStep::ResolveAgent => WorkerLaunchStep::ResolveAgent,
+        LaunchWorkStep::WaitForAgent => WorkerLaunchStep::WaitForAgent,
+        LaunchWorkStep::DeliverFirstMessage => WorkerLaunchStep::DeliverFirstMessage,
+        LaunchWorkStep::WaitForFirstMessage => WorkerLaunchStep::WaitForFirstMessage,
+        LaunchWorkStep::Finish => WorkerLaunchStep::Finish,
+        LaunchWorkStep::None => WorkerLaunchStep::None,
     }
 }
 

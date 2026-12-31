@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -728,3 +728,3 @@
+ pub open spec fn worker_assigned_agent_id_result(expected: &str, observed: &str, matches: bool) -> bool {
+-    matches == (expected@ == observed@)
++    expected@ == observed@ ==> matches
+ }
