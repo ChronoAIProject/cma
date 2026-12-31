@@ -1,0 +1,277 @@
+//! Shape and custody checks for predecessor checkpoint capture holds.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("capture_validation_spec.rs");
+
+use super::capture_rules::{capture_byte, nonnegative_timestamp};
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_timestamp_byte_rule(index, byte, result)))]
+pub fn capture_timestamp_byte(index: usize, byte: u8) -> bool {
+    match index {
+        4 | 7 => byte == b'-',
+        10 => byte == b'T',
+        13 | 16 => byte == b':',
+        17 => (b'0'..=b'5').contains(&byte),
+        19 => byte == b'Z',
+        _ => byte.is_ascii_digit(),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_timestamp_shape_rule(bytes@, result)))]
+pub fn capture_timestamp_shape(bytes: &[u8]) -> bool {
+    if bytes.len() != 20 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(), bytes.len() == 20,
+            forall |j: int| 0 <= j < index ==> timestamp_position(j, #[trigger] bytes@[j]),
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        if !capture_timestamp_byte(index, bytes[index]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_text_rule(text, result)))]
+pub fn capture_nonempty_text(text: Option<&str>) -> bool {
+    matches!(text, Some(value) if !value.is_empty())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_runtime_generation_rule(generation, result)))]
+pub fn capture_runtime_generation(generation: Option<i64>) -> bool {
+    match generation {
+        Some(number) => number > 0,
+        None => true,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CaptureBoot<'a> {
+    Absent,
+    Text(&'a str),
+    Invalid,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CaptureBootPlan<'a> {
+    Accept,
+    Check(&'a str),
+    Refuse,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_boot_plan_rule(boot, generation, result)))]
+pub fn plan_capture_boot(boot: CaptureBoot<'_>, generation: Option<i64>) -> CaptureBootPlan<'_> {
+    match boot {
+        CaptureBoot::Absent => CaptureBootPlan::Accept,
+        CaptureBoot::Text(text) if generation.is_some() => CaptureBootPlan::Check(text),
+        _ => CaptureBootPlan::Refuse,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_runtime_field_rule(key, result)))]
+pub fn valid_capture_runtime_field(key: &str) -> bool {
+    key == "runtime_id"
+        || key == "runtime_version"
+        || key == "bound_at"
+        || key == "provision_generation"
+        || key == "boot_id"
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CaptureFieldValue<'a, T> {
+    Null,
+    Text(&'a str),
+    Number(i64),
+    Boolean,
+    Document(T),
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CaptureWorkField<T> {
+    Accept,
+    Execution(T),
+    Recovery(T),
+    Refuse,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_work_field_rule(key, &value, &result)))]
+pub fn plan_capture_work_field<T>(
+    key: &str,
+    value: CaptureFieldValue<'_, T>,
+) -> CaptureWorkField<T> {
+    if key == "step"
+        || key == "ready_at"
+        || key == "attempts"
+        || key == "next_fence"
+        || key == "lease"
+    {
+        return CaptureWorkField::Accept;
+    }
+    if key == "authority_protocol" {
+        if (matches!(value, CaptureFieldValue::Null)
+            || matches!(value, CaptureFieldValue::Text(protocol) if protocol == "renewed_v1"))
+        {
+            return CaptureWorkField::Accept;
+        }
+        return CaptureWorkField::Refuse;
+    }
+    if key == "prepared_installation_digest" {
+        return match value {
+            CaptureFieldValue::Null | CaptureFieldValue::Text(_) => CaptureWorkField::Accept,
+            _ => CaptureWorkField::Refuse,
+        };
+    }
+    if key == "execution" {
+        return match value {
+            CaptureFieldValue::Null => CaptureWorkField::Accept,
+            CaptureFieldValue::Document(document) => CaptureWorkField::Execution(document),
+            _ => CaptureWorkField::Refuse,
+        };
+    }
+    if key == "retirement_credential_recovery" {
+        return match value {
+            CaptureFieldValue::Null => CaptureWorkField::Accept,
+            CaptureFieldValue::Document(document) => CaptureWorkField::Recovery(document),
+            _ => CaptureWorkField::Refuse,
+        };
+    }
+    CaptureWorkField::Refuse
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_execution_rule(fields, command, total, depth, result)))]
+pub fn valid_capture_execution(
+    fields: usize,
+    command: Option<i64>,
+    total: Option<i64>,
+    depth: Option<i64>,
+) -> bool {
+    fields == 3
+        && matches!(command, Some(seconds) if seconds >= 0)
+        && matches!(total, Some(seconds) if seconds >= 0)
+        && matches!(depth, Some(value) if super::capture_rules::attempts_fit(value))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CaptureRecoveryField<T> {
+    Accept,
+    VerifyAuthority(T),
+    Refuse,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_recovery_field_rule(key, &value, &result)))]
+pub fn plan_capture_recovery_field<T>(
+    key: &str,
+    value: CaptureFieldValue<'_, T>,
+) -> CaptureRecoveryField<T> {
+    if key == "newer_than_ms" || key == "expected_scope" {
+        return CaptureRecoveryField::Accept;
+    }
+    if key == "previous_token_generation" {
+        return match value {
+            CaptureFieldValue::Null => CaptureRecoveryField::Accept,
+            CaptureFieldValue::Number(number) if number >= 0 => CaptureRecoveryField::Accept,
+            _ => CaptureRecoveryField::Refuse,
+        };
+    }
+    if key == "authorization_updated" && matches!(value, CaptureFieldValue::Boolean) {
+        return CaptureRecoveryField::Accept;
+    }
+    if key == "admitted" {
+        return match value {
+            CaptureFieldValue::Null => CaptureRecoveryField::Accept,
+            CaptureFieldValue::Document(document) => {
+                CaptureRecoveryField::VerifyAuthority(document)
+            }
+            _ => CaptureRecoveryField::Refuse,
+        };
+    }
+    CaptureRecoveryField::Refuse
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_grant_field_rule(key, &value, result)))]
+pub fn valid_capture_grant_field<T>(key: &str, value: CaptureFieldValue<'_, T>) -> bool {
+    key == "grant"
+        || key == "scope"
+        || key == "granted_at_ms"
+        || (key == "token_generation"
+            && matches!(
+                value,
+                CaptureFieldValue::Null | CaptureFieldValue::Number(0..=i64::MAX)
+            ))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_byte_array_rule(bytes@, length, result)))]
+pub fn capture_byte_array(bytes: &[Option<i64>], length: usize) -> bool {
+    if bytes.len() != length {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(), bytes.len() == length,
+            forall |j: int| 0 <= j < index ==> super::capture_rules::capture_byte_rule(#[trigger] bytes@[j], true),
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        if !capture_byte(bytes[index]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_hold_key_rule(key, result)))]
+pub fn valid_capture_hold_key(key: &str) -> bool {
+    key == "authority"
+        || key == "runtime"
+        || key == "checkpoint_epoch"
+        || key == "phase"
+        || key == "work"
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_authority_key_rule(key, result)))]
+pub fn valid_capture_authority_key(key: &str) -> bool {
+    key == "operation_id"
+        || key == "generation"
+        || key == "requested_at"
+        || key == "writer_resume_generation"
+        || key == "writer_resume_token"
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_retirement_scope_rule(scope, timestamp, result)))]
+pub fn valid_capture_retirement_scope(
+    scope: Option<&[Option<i64>]>,
+    timestamp: Option<i64>,
+) -> bool {
+    nonnegative_timestamp(timestamp)
+        && matches!(scope, Some(bytes) if capture_byte_array(bytes, 32))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_retirement_grant_rule(grant, scope, timestamp, result)))]
+pub fn valid_capture_retirement_grant(
+    grant: Option<&[Option<i64>]>,
+    scope: Option<&[Option<i64>]>,
+    timestamp: Option<i64>,
+) -> bool {
+    matches!(grant, Some(bytes) if capture_byte_array(bytes, 16))
+        && matches!(scope, Some(bytes) if capture_byte_array(bytes, 32))
+        && nonnegative_timestamp(timestamp)
+}
+
+/// A retained retirement grant has at most 32 integer elements per field.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_retirement_array_budget_rule(fields, result)))]
+pub fn capture_retirement_array_budget(fields: usize) -> bool {
+    fields <= 32
+}
+
+#[cfg(test)]
+#[path = "capture_validation_tests.rs"]
+mod tests;

@@ -7,7 +7,7 @@ use mongodb::{
 use sha2::{Digest, Sha256};
 
 use crate::capture_rules::{
-    attempts_fit, capture_byte, capture_fence_present, capture_release_acknowledged, capture_write,
+    attempts_fit, capture_fence_present, capture_release_acknowledged, capture_write,
     expected_release_token, fence_field, may_abandon_capture, nonnegative_timestamp,
     release_work_lease_valid, resume_generation_plan, valid_admitted_fence,
     valid_capture_operation_fence, valid_capture_work_step, valid_release_authority_generation,
@@ -15,6 +15,15 @@ use crate::capture_rules::{
     CAPTURE_FENCE_CHANGED,
 };
 use crate::{database_error, Result};
+
+use crate::capture_validation::{
+    capture_nonempty_text, capture_retirement_array_budget, capture_runtime_generation,
+    capture_timestamp_shape, plan_capture_boot, plan_capture_recovery_field,
+    plan_capture_work_field, valid_capture_authority_key, valid_capture_execution,
+    valid_capture_grant_field, valid_capture_hold_key, valid_capture_retirement_grant,
+    valid_capture_retirement_scope, valid_capture_runtime_field, CaptureBoot, CaptureBootPlan,
+    CaptureFieldValue, CaptureRecoveryField, CaptureWorkField,
+};
 
 use super::convergence::{int, optional_document, required_string, SANDBOXES};
 
@@ -174,22 +183,10 @@ fn same_value(path: &str, value: Option<&Bson>) -> Document {
     }
 }
 
+// formal: core — Check the exact timestamp bytes, then decode it with the BSON parser and check the epoch. | capture_validation::capture_timestamp_shape
 fn valid_timestamp(row: &Document, key: &str) -> bool {
     row.get_str(key).is_ok_and(|value| {
-        let bytes = value.as_bytes();
-        bytes.len() == 20
-            && bytes
-                .iter()
-                .copied()
-                .enumerate()
-                .all(|(index, byte)| match index {
-                    4 | 7 => byte == b'-',
-                    10 => byte == b'T',
-                    13 | 16 => byte == b':',
-                    17 => matches!(byte, b'0'..=b'5'),
-                    19 => byte == b'Z',
-                    _ => byte.is_ascii_digit(),
-                })
+        capture_timestamp_shape(value.as_bytes())
             && nonnegative_timestamp(
                 DateTime::parse_rfc3339_str(value)
                     .ok()
@@ -203,32 +200,24 @@ fn validate_runtime(runtime: &Document) -> Result<()> {
         None | Some(Bson::Null) => None,
         Some(_) => Some(int(runtime, "provision_generation").map_err(|_| INVALID_HOLD)?),
     };
-    let valid_boot_id = match runtime.get("boot_id") {
-        None | Some(Bson::Null) => true,
-        Some(Bson::String(boot)) => {
-            generation.is_some()
-                && boot.len() == 32
-                && boot
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        }
-        _ => false,
+    let boot = match runtime.get("boot_id") {
+        None | Some(Bson::Null) => CaptureBoot::Absent,
+        Some(Bson::String(text)) => CaptureBoot::Text(text),
+        _ => CaptureBoot::Invalid,
     };
-    let has_runtime_identity = ["runtime_id", "runtime_version"].iter().all(|key| {
-        runtime
-            .get_str(key)
-            .is_ok_and(|value| !value.trim().is_empty())
-    });
+    let valid_boot_id = match plan_capture_boot(boot, generation) {
+        CaptureBootPlan::Accept => true,
+        CaptureBootPlan::Check(text) => crate::release::is_lower_hex(text.as_bytes(), 32),
+        CaptureBootPlan::Refuse => false,
+    };
+    let has_runtime_identity = ["runtime_id", "runtime_version"]
+        .into_iter()
+        .all(|key| capture_nonempty_text(runtime.get_str(key).ok().map(str::trim)));
     if !has_runtime_identity
         || !valid_timestamp(runtime, "bound_at")
-        || generation.is_some_and(|generation| generation <= 0)
+        || !capture_runtime_generation(generation)
         || !valid_boot_id
-        || runtime.keys().any(|key| {
-            !matches!(
-                key.as_str(),
-                "runtime_id" | "runtime_version" | "bound_at" | "provision_generation" | "boot_id"
-            )
-        })
+        || !runtime.keys().all(|key| valid_capture_runtime_field(key))
     {
         return Err(INVALID_HOLD);
     }
@@ -249,9 +238,7 @@ fn validate_work(work: &Document) -> Result<()> {
     if let Some(lease) = optional_document(work, "lease").map_err(|_| INVALID_HOLD)? {
         let fence = int(lease, "fence").map_err(|_| INVALID_HOLD)?;
         if !release_work_lease_valid(lease.len(), fence, next_fence)
-            || !lease
-                .get_str("holder")
-                .is_ok_and(|holder| !holder.trim().is_empty())
+            || !capture_nonempty_text(lease.get_str("holder").ok().map(str::trim))
             || !valid_timestamp(lease, "expires_at")
         {
             return Err(INVALID_HOLD);
@@ -260,81 +247,77 @@ fn validate_work(work: &Document) -> Result<()> {
     Ok(())
 }
 
+// formal: core — Judge stored work field names and BSON variants before validating any nested evidence. | capture_validation::plan_capture_work_field
 fn valid_work_field(key: &str, value: &Bson) -> bool {
-    match (key, value) {
-        ("step" | "ready_at" | "attempts" | "next_fence" | "lease", _) => true,
-        (
-            "authority_protocol"
-            | "execution"
-            | "prepared_installation_digest"
-            | "retirement_credential_recovery",
-            Bson::Null,
-        ) => true,
-        ("authority_protocol", Bson::String(protocol)) => protocol == "renewed_v1",
-        ("prepared_installation_digest", Bson::String(_)) => true,
-        ("execution", Bson::Document(execution)) => {
-            execution.len() == 3
-                && int(execution, "command_timeout_seconds").is_ok_and(|seconds| seconds >= 0)
-                && int(execution, "total_timeout_seconds").is_ok_and(|seconds| seconds >= 0)
-                && int(execution, "clone_depth").is_ok_and(attempts_fit)
-        }
-        ("retirement_credential_recovery", Bson::Document(recovery)) => {
-            valid_retirement_recovery(recovery)
-        }
-        _ => false,
+    match plan_capture_work_field(key, capture_field_value(value)) {
+        CaptureWorkField::Accept => true,
+        CaptureWorkField::Execution(execution) => valid_capture_execution(
+            execution.len(),
+            int(execution, "command_timeout_seconds").ok(),
+            int(execution, "total_timeout_seconds").ok(),
+            int(execution, "clone_depth").ok(),
+        ),
+        CaptureWorkField::Recovery(recovery) => valid_retirement_recovery(recovery),
+        CaptureWorkField::Refuse => false,
     }
 }
 
+// formal: core — Check the typed recovery scope and classify each stored evidence field. | capture_validation::valid_capture_retirement_scope
 fn valid_retirement_recovery(recovery: &Document) -> bool {
-    int(recovery, "newer_than_ms").is_ok_and(|at| at >= 0)
-        && valid_byte_array(recovery, "expected_scope", 32)
-        && recovery
-            .iter()
-            .all(|(key, value)| match (key.as_str(), value) {
-                ("newer_than_ms" | "expected_scope", _) => true,
-                ("previous_token_generation" | "admitted", Bson::Null) => true,
-                ("previous_token_generation", _) => {
-                    int(recovery, key).is_ok_and(|value| value >= 0)
-                }
-                ("authorization_updated", Bson::Boolean(_)) => true,
-                ("admitted", Bson::Document(admitted)) => valid_retirement_authority(admitted),
-                _ => false,
-            })
-}
-
-fn valid_retirement_authority(admitted: &Document) -> bool {
-    valid_byte_array(admitted, "grant", 16)
-        && valid_byte_array(admitted, "scope", 32)
-        && int(admitted, "granted_at_ms").is_ok_and(|at| at >= 0)
-        && admitted
-            .iter()
-            .all(|(key, value)| match (key.as_str(), value) {
-                ("grant" | "scope" | "granted_at_ms", _) | ("token_generation", Bson::Null) => true,
-                ("token_generation", _) => int(admitted, key).is_ok_and(|value| value >= 0),
-                _ => false,
-            })
-}
-
-fn valid_byte_array(row: &Document, key: &str, len: usize) -> bool {
-    row.get_array(key).is_ok_and(|bytes| {
-        bytes.len() == len
-            && bytes.iter().all(|byte| {
-                capture_byte(match byte {
-                    Bson::Int32(value) => Some(i64::from(*value)),
-                    Bson::Int64(value) => Some(*value),
-                    _ => None,
-                })
-            })
+    valid_capture_retirement_scope(
+        capture_bytes(recovery, "expected_scope").as_deref(),
+        int(recovery, "newer_than_ms").ok(),
+    ) && recovery.iter().all(|(key, value)| {
+        match plan_capture_recovery_field(key, capture_field_value(value)) {
+            CaptureRecoveryField::Accept => true,
+            CaptureRecoveryField::VerifyAuthority(admitted) => valid_retirement_authority(admitted),
+            CaptureRecoveryField::Refuse => false,
+        }
     })
 }
 
+// formal: core — Validate the grant, scope, timestamp and the allowed authority fields. | capture_validation::valid_capture_retirement_grant
+fn valid_retirement_authority(admitted: &Document) -> bool {
+    valid_capture_retirement_grant(
+        capture_bytes(admitted, "grant").as_deref(),
+        capture_bytes(admitted, "scope").as_deref(),
+        int(admitted, "granted_at_ms").ok(),
+    ) && admitted
+        .iter()
+        .all(|(key, value)| valid_capture_grant_field(key, capture_field_value(value)))
+}
+
+// formal: no decision — Project a driver's tagged value into its corresponding field observation.
+fn capture_field_value(value: &Bson) -> CaptureFieldValue<'_, &Document> {
+    match value {
+        Bson::Null => CaptureFieldValue::Null,
+        Bson::String(text) => CaptureFieldValue::Text(text),
+        Bson::Int32(number) => CaptureFieldValue::Number(i64::from(*number)),
+        Bson::Int64(number) => CaptureFieldValue::Number(*number),
+        Bson::Boolean(_) => CaptureFieldValue::Boolean,
+        Bson::Document(document) => CaptureFieldValue::Document(document),
+        _ => CaptureFieldValue::Other,
+    }
+}
+
+// formal: core — Bound the typed integer observation before collecting it. | capture_validation::capture_retirement_array_budget
+fn capture_bytes(row: &Document, key: &str) -> Option<Vec<Option<i64>>> {
+    row.get_array(key)
+        .ok()
+        .filter(|bytes| capture_retirement_array_budget(bytes.len()))
+        .map(|bytes| {
+            bytes
+                .iter()
+                .map(|byte| match capture_field_value(byte) {
+                    CaptureFieldValue::Number(number) => Some(number),
+                    _ => None,
+                })
+                .collect()
+        })
+}
+
 fn release_token<'a>(id: &str, lifecycle: &Document, hold: &'a Document) -> Result<&'a str> {
-    if hold.keys().any(|key| {
-        !matches!(
-            key.as_str(),
-            "authority" | "runtime" | "checkpoint_epoch" | "phase" | "work"
-        )
-    }) {
+    if !hold.keys().all(|key| valid_capture_hold_key(key)) {
         return Err(INVALID_HOLD);
     }
     let authority = hold.get_document("authority").map_err(|_| INVALID_HOLD)?;
@@ -343,16 +326,7 @@ fn release_token<'a>(id: &str, lifecycle: &Document, hold: &'a Document) -> Resu
     if !valid_release_authority_generation(generation, int(lifecycle, "next_authority").ok())
         || operation_id != format!("sandbox-lifecycle-v1:{id}:{generation}")
         || !valid_timestamp(authority, "requested_at")
-        || authority.keys().any(|key| {
-            !matches!(
-                key.as_str(),
-                "operation_id"
-                    | "generation"
-                    | "requested_at"
-                    | "writer_resume_generation"
-                    | "writer_resume_token"
-            )
-        })
+        || !authority.keys().all(|key| valid_capture_authority_key(key))
     {
         return Err(INVALID_HOLD);
     }
