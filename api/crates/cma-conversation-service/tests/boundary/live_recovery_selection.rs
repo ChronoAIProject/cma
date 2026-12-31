@@ -242,3 +242,14 @@ fn unresolved_receiver_keeps_exact_trace_labels() {
         None
     );
 }
+
+#[test]
+fn attachment_demand_prunes_at_the_original_threshold() {
+    use cma_conversation_service::live_recovery_selection::prune_attachment_demand;
+
+    assert!(!prune_attachment_demand(0));
+    assert!(!prune_attachment_demand(1023));
+    assert!(prune_attachment_demand(1024));
+    assert!(prune_attachment_demand(1025));
+    assert!(prune_attachment_demand(usize::MAX));
+}

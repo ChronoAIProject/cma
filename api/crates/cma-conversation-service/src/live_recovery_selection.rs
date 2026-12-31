@@ -305,3 +305,12 @@ pub fn unresolved_receiver(observed: ReceiverObservation) -> Option<&'static str
         ReceiverObservation::Retained { .. } => None,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const DEMAND_PRUNE_THRESHOLD: usize = 1024;
+
+// Rule — Prune expired attachment requests before insertion once the retained count reaches 1,024.
+#[cfg_attr(verus_keep_ghost, verus_spec(prune => ensures prune_attachment_demand_rule(requested, prune)))]
+pub fn prune_attachment_demand(requested: usize) -> bool {
+    requested >= DEMAND_PRUNE_THRESHOLD
+}

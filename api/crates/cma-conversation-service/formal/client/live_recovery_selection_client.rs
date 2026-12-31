@@ -3,8 +3,9 @@ use cma_conversation_service::live_recovery_selection::{
     published_connection_identity, published_target_available, reconnect_source, reconnect_target_matches,
     registry_authority_admitted, registry_remove_fenced, registry_replacement,
     registry_watermark_order, AttachmentIdentity, AttachmentSlot,
-    retained_recovery_candidate, staged_publication_ready, unresolved_receiver, ConnectionEnd,
-    ReceiverObservation, RecoveryCandidateFields, RegistryWatermarkOrder,
+    prune_attachment_demand, retained_recovery_candidate, staged_publication_ready,
+    unresolved_receiver, ConnectionEnd, ReceiverObservation, RecoveryCandidateFields,
+    RegistryWatermarkOrder,
 };
 
 verus! {
@@ -239,6 +240,16 @@ pub fn check_unresolved_receiver() {
     assert(wrong_owner matches Some(label) && label@ == "stale_owner"@);
     assert(closed matches Some(label) && label@ == "closed_sender"@);
     assert(ready is None);
+}
+
+pub fn check_prune_attachment_demand(count: usize) {
+    let threshold = prune_attachment_demand(1024);
+    assert(threshold); // checks prune_attachment_demand_rule with check_prune_attachment_demand in live_recovery_selection::attachment_demand_prunes_at_the_original_threshold
+    let below = prune_attachment_demand(1023);
+    let above = prune_attachment_demand(1025);
+    assert(!below && above);
+    let prune = prune_attachment_demand(count);
+    assert(!prune <==> count < 1024);
 }
 
 }

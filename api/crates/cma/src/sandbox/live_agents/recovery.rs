@@ -19,13 +19,13 @@ mod missing;
 
 use cma_conversation_service::missing_recovery::MissingRecovery;
 use cma_conversation_service::live_recovery_selection::{
-    live_recovery_attachment, live_recovery_watermark, reconnect_source, reconnect_target_matches,
-    AttachmentIdentity, AttachmentSlot, ConnectionEnd,
+    live_recovery_attachment, live_recovery_watermark, prune_attachment_demand, reconnect_source,
+    reconnect_target_matches, AttachmentIdentity, AttachmentSlot, ConnectionEnd,
 };
+use cma_conversation_service::scheduler_pickup::queue_backoff_pending;
 
 const RECOVERY_RETRY_DELAY: Duration = Duration::from_secs(1);
 const ON_DEMAND_ATTACHMENT_TTL: Duration = Duration::from_secs(120);
-const MAX_ON_DEMAND_ATTACHMENTS: usize = 1024;
 
 /// Tracks idle `Ready` Agents that an admitted command or interaction actively
 /// needs attached, keeping freshly revived dormant slots unmaterialized until
@@ -49,8 +49,8 @@ impl OnDemandAttachments {
             .requested
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if requested.len() >= MAX_ON_DEMAND_ATTACHMENTS {
-            requested.retain(|_, until| now < *until);
+        if prune_attachment_demand(requested.len()) {
+            requested.retain(|_, until| demand_is_current(now, *until));
         }
         requested.insert(agent_id.clone(), now + ON_DEMAND_ATTACHMENT_TTL);
         drop(requested);
@@ -63,7 +63,7 @@ impl OnDemandAttachments {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(agent_id)
-            .is_some_and(|until| now < *until)
+            .is_some_and(|until| demand_is_current(now, *until))
     }
 
     pub(crate) fn clear(&self, agent_id: &AgentId) {
@@ -72,6 +72,14 @@ impl OnDemandAttachments {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(agent_id);
     }
+}
+
+// formal: core — Compare the exact remaining duration with the existing strict deadline rule. | scheduler_pickup::queue_backoff_pending
+fn demand_is_current(now: Instant, deadline: Instant) -> bool {
+    let remaining = deadline
+        .checked_duration_since(now)
+        .map(|duration| duration.as_nanos());
+    queue_backoff_pending(remaining)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

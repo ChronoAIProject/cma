@@ -166,4 +166,8 @@ pub open spec fn unresolved_receiver_rule(
     }
 }
 
+pub open spec fn prune_attachment_demand_rule(requested: usize, prune: bool) -> bool {
+    !prune <==> requested < 1024
+}
+
 }

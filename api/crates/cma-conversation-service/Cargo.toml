@@ -938,6 +938,7 @@ items = [
     "live_recovery_selection::ReceiverObservation::Retained::published",
     "live_recovery_selection::ReceiverObservation::Retained::sender_open",
     "live_recovery_selection::unresolved_receiver",
+    "live_recovery_selection::prune_attachment_demand",
     "ownership",
     "ownership::OwnerStamp",
     "ownership::borrow_owner_stamp",
