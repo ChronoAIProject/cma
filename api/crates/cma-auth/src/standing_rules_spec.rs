@@ -270,7 +270,7 @@ pub open spec fn browser_relay_slot_rule<Slot>(
 pub open spec fn browser_retry_path_rule<Error>(
     cause: BrowserRetryCause, custody: Option<Result<(), Error>>, path: BrowserRetryPath,
 ) -> bool {
-    let unchanged = custody == Some(Ok(()));
+    let unchanged = custody matches Some(Ok(()));
     match path {
         BrowserRetryPath::RefuseUnchangedConsumption => cause is Consumption && unchanged,
         BrowserRetryPath::Publication { unchanged: reported } => cause is Publication && reported == unchanged,

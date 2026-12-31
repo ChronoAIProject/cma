@@ -248,7 +248,7 @@ pub fn check_browser_retry_path(cause: BrowserRetryCause, custody: Option<Result
     let missing = browser_retry_path(BrowserRetryCause::Rotation, None::<Result<(), u64>>);
     let published = browser_retry_path(BrowserRetryCause::Publication, Some(Ok::<(), u64>(())));
     let replaced = browser_retry_path(BrowserRetryCause::Publication, Some(Err::<(), u64>(7)));
-    assert((cause is Consumption && custody == Some(Ok(())) ==> actual is RefuseUnchangedConsumption) && unchanged is RefuseUnchangedConsumption && changed is Successor && missing is Successor && (published matches BrowserRetryPath::Publication { unchanged: true }) && (replaced matches BrowserRetryPath::Publication { unchanged: false })); // checks browser_retry_path_rule with check_browser_retry_path in standing_selection::browser_retry_refuses_unchanged_consumption_and_keeps_publication_evidence
+    assert((cause is Consumption && (custody matches Some(Ok(()))) ==> actual is RefuseUnchangedConsumption) && unchanged is RefuseUnchangedConsumption && changed is Successor && missing is Successor && (published matches BrowserRetryPath::Publication { unchanged: true }) && (replaced matches BrowserRetryPath::Publication { unchanged: false })); // checks browser_retry_path_rule with check_browser_retry_path in standing_selection::browser_retry_refuses_unchanged_consumption_and_keeps_publication_evidence
 }
 
 }
