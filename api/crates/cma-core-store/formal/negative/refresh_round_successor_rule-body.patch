@@ -3,5 +3,5 @@
 @@ -31,3 +31,3 @@
  pub fn next_refresh_round(current: i64) -> Option<i64> {
 -    current.checked_add(1)
-+    Some(current.saturating_add(1))
++    Some(current)
  }
