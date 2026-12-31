@@ -5,14 +5,15 @@ use cma_operation_runner::receiver::targets::ReceiverTarget;
 use cma_runtime_wire::{
     owner_protocol::{
         SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
-        SandboxTransportOwner, OWNER_PROTOCOL_VERSION, SANDBOX_RECEIVER_LEASE_MS,
+        SandboxReceiverLease, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
+        SANDBOX_RECEIVER_LEASE_MS,
     },
     runtime::RuntimeHandle,
     wire::v4::RuntimeIdentity,
 };
 use cma_sandbox_domain::{ownership::PROTOCOL_VERSION, placement::WorkScope};
 use cma_types::{sandbox_shard_id, SandboxId};
-use std::{collections::VecDeque, future::pending, sync::Mutex, time::Duration};
+use std::{collections::VecDeque, future::pending, future::Future, sync::Mutex, time::Duration};
 use tokio::time::Instant;
 
 struct Recorder {
@@ -25,10 +26,46 @@ struct Recorder {
     readback_delay: Duration,
     readbacks: Mutex<VecDeque<Option<Instant>>>,
     calls: Mutex<Vec<&'static str>>,
+    /// The operation can hold a startup receiver.
+    startup: bool,
+    offered_ms: u64,
+    /// The caller holds a prepared transport. Its hooks then appear in `calls`.
+    prepared: bool,
+    armed: Mutex<Option<Instant>>,
+    /// How long the pinned connection proves its receiver after the renewal.
+    connection_proof: Duration,
+}
+
+impl Recorder {
+    fn standard(grant: ReceiverGrant) -> Self {
+        Self {
+            grant,
+            matches: true,
+            challenge_boot_differs: false,
+            acknowledgement_epoch_differs: false,
+            pending_operation: None,
+            extension: None,
+            readback_delay: Duration::ZERO,
+            readbacks: Mutex::default(),
+            calls: Mutex::default(),
+            startup: false,
+            offered_ms: SANDBOX_RECEIVER_LEASE_MS,
+            prepared: false,
+            armed: Mutex::default(),
+            connection_proof: Duration::ZERO,
+        }
+    }
+
+    fn hook(&self, name: &'static str) {
+        if self.prepared {
+            self.calls.lock().unwrap().push(name);
+        }
+    }
 }
 
 impl<'request> ReceiverConfirmationPort<&'request SandboxId> for Recorder {
     type Error = &'static str;
+    const STARTUP_REFRESH_MS: u64 = 4_000;
 
     fn sandbox_id<'a>(&self, request: &'a &'request SandboxId) -> &'a SandboxId {
         request
@@ -55,12 +92,69 @@ impl<'request> ReceiverConfirmationPort<&'request SandboxId> for Recorder {
         "deadline"
     }
 
+    fn offer_conflict(&self) -> Self::Error {
+        "conflict"
+    }
+
+    fn startup_eligible(&self, _: &SandboxId) -> bool {
+        self.startup
+    }
+
+    fn startup_opt_in(&self, _: &SandboxId, grant_remaining_ms: u64) -> bool {
+        self.startup && grant_remaining_ms >= Self::STARTUP_REFRESH_MS
+    }
+
+    fn holds_prepared_receiver(&self) -> bool {
+        self.prepared
+    }
+
+    fn arm_confirmation(&self, until: Instant) {
+        self.hook("arm");
+        *self.armed.lock().unwrap() = Some(until);
+    }
+
+    async fn readback_acknowledged_grant(
+        &self,
+        scope: &WorkScope<'_>,
+        request: &'request SandboxId,
+        grant: &ReceiverGrant,
+        acknowledgement: &SandboxOwnerAcknowledgement,
+    ) -> Result<Option<Instant>, Self::Error> {
+        assert_eq!(acknowledgement.owner, self.grant.target.owner());
+        let observed = self.readback_grant(scope, request, grant).await;
+        self.hook("prove");
+        observed
+    }
+
+    async fn on_pinned_connection<T, F>(
+        &self,
+        handle: &RuntimeHandle,
+        acknowledgement: &SandboxOwnerAcknowledgement,
+        renewal: F,
+    ) -> Result<T, Self::Error>
+    where
+        T: Send,
+        F: Future<Output = Result<T, Self::Error>> + Send,
+    {
+        assert_eq!(*handle, self.grant.target.handle);
+        assert_eq!(acknowledgement.owner, self.grant.target.owner());
+        self.hook("pin");
+        let renewed = renewal.await?;
+        if !self.connection_proof.is_zero() {
+            tokio::time::sleep(self.connection_proof).await;
+        }
+        self.hook("prove");
+        Ok(renewed)
+    }
+
     async fn challenge(
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
+        startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge, Self::Error> {
         self.calls.lock().unwrap().push("challenge");
+        assert!(self.startup || !startup_receiver);
         assert_eq!(handle.as_str(), "handle");
         assert_eq!(*owner, self.grant.target.owner());
         if self.pending_operation == Some("challenge") {
@@ -73,7 +167,7 @@ impl<'request> ReceiverConfirmationPort<&'request SandboxId> for Recorder {
         Ok(SandboxOwnerChallenge {
             owner,
             nonce: "nonce-from-runtime".into(),
-            valid_for_ms: SANDBOX_RECEIVER_LEASE_MS,
+            valid_for_ms: self.offered_ms,
         })
     }
 
@@ -260,6 +354,7 @@ async fn takeover_confirmation_reads_the_grant_on_both_sides_of_the_exact_acknow
             readback_delay: Duration::ZERO,
             readbacks: Mutex::new(reads.into()),
             calls: Mutex::new(Vec::new()),
+            ..Recorder::standard(grant.clone())
         };
         let deadline = started + Duration::from_millis(1_500);
         let run = confirm_receiver(&port, &scope, &sandbox, deadline);
@@ -311,6 +406,7 @@ async fn takeover_confirmation_reads_the_grant_on_both_sides_of_the_exact_acknow
                 VecDeque::new()
             }),
             calls: Mutex::new(Vec::new()),
+            ..Recorder::standard(grant.clone())
         };
         let deadline = start + Duration::from_millis(overall_ms);
         assert!(matches!(
@@ -357,6 +453,7 @@ async fn renewing_sender_preserves_reply_and_deadline_order() {
             handle: handle.clone(),
             acknowledgement: acknowledgement.clone(),
             valid_until: previous,
+            lease: SandboxReceiverLease::Standard,
         };
         let reply = receiver
             .send_renewing(
@@ -393,6 +490,7 @@ async fn renewing_sender_preserves_reply_and_deadline_order() {
         handle: handle.clone(),
         acknowledgement,
         valid_until: previous,
+        lease: SandboxReceiverLease::Standard,
     };
     assert_eq!(
         receiver
@@ -563,17 +661,17 @@ async fn takeover_refresh_extends_before_challenge_and_rechecks_the_previous_dea
     ] {
         let started = Instant::now();
         let previous = started + Duration::from_millis(500);
-        let port = Recorder {
-            grant: ReceiverGrant {
-                target: ReceiverTarget {
-                    handle: RuntimeHandle::new("handle"),
-                    runtime: owner.runtime.clone(),
-                    member: owner.instance_id.clone(),
-                    epoch: owner.epoch,
-                },
-                write_fence: 19,
-                until: previous,
+        let grant = ReceiverGrant {
+            target: ReceiverTarget {
+                handle: RuntimeHandle::new("handle"),
+                runtime: owner.runtime.clone(),
+                member: owner.instance_id.clone(),
+                epoch: owner.epoch,
             },
+            write_fence: 19,
+            until: previous,
+        };
+        let port = Recorder {
             matches,
             challenge_boot_differs: boot_differs,
             acknowledgement_epoch_differs: epoch_differs,
@@ -586,13 +684,250 @@ async fn takeover_refresh_extends_before_challenge_and_rechecks_the_previous_dea
                 VecDeque::new()
             }),
             calls: Mutex::new(Vec::new()),
+            ..Recorder::standard(grant)
         };
-        let refresh = refresh_receiver(&port, &scope, &sandbox, &port.grant);
+        let refresh = refresh_receiver(
+            &port,
+            &scope,
+            &sandbox,
+            &port.grant,
+            SandboxReceiverLease::Standard,
+        );
         assert_eq!(
             require_send(refresh).await.unwrap(),
             renewed.then_some(started + Duration::from_millis(1_000))
         );
         assert_eq!(*port.calls.lock().unwrap(), expected_calls);
         assert!(port.readbacks.lock().unwrap().is_empty());
+    }
+}
+
+fn pinned_grant(sandbox: &SandboxId, until: Instant) -> ReceiverGrant {
+    ReceiverGrant {
+        target: ReceiverTarget {
+            handle: RuntimeHandle::new("handle"),
+            runtime: RuntimeIdentity {
+                sandbox_id: sandbox.0.clone(),
+                generation: 9,
+                boot_id: "boot".into(),
+                home_identity: "home".into(),
+            },
+            member: "manager".into(),
+            epoch: 7,
+        },
+        write_fence: 19,
+        until,
+    }
+}
+
+const CONFIRMED: [&str; 6] = [
+    "reserve",
+    "qualify",
+    "challenge",
+    "readback",
+    "acknowledge",
+    "readback",
+];
+
+#[tokio::test(start_paused = true)]
+async fn takeover_confirmation_installs_only_the_lease_that_it_asked_for() {
+    use SandboxReceiverLease::{Standard, Startup};
+    let sandbox = SandboxId("sandbox".into());
+    let buckets = [sandbox_shard_id(sandbox.as_str())];
+    let scope = WorkScope {
+        member_instance_id: "manager",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 3,
+    };
+    // startup operation, grant, offer, first and second readback, calls, lease
+    for (startup, grant_ms, offered_ms, reads, calls, lease) in [
+        (true, 4_000, 3_000, vec![3_001, 3_001], 6, Some(Startup)),
+        (true, 4_000, 1_000, vec![1_001, 1_001], 6, Some(Standard)),
+        // The startup lease must be covered by each readback, not only by the first grant.
+        (true, 4_000, 3_000, vec![3_000], 4, None),
+        (true, 4_000, 3_000, vec![3_001, 3_000], 6, None),
+        // An unknown offer, and a startup offer to a challenge that did not ask for it.
+        (true, 4_000, 2_000, vec![], 3, None),
+        (true, 3_999, 3_000, vec![], 3, None),
+        (false, 8_000, 3_000, vec![], 3, None),
+    ] {
+        let started = Instant::now();
+        let after = |ms| started + Duration::from_millis(ms);
+        let port = Recorder {
+            startup,
+            offered_ms,
+            readbacks: Mutex::new(reads.into_iter().map(|ms| Some(after(ms))).collect()),
+            ..Recorder::standard(pinned_grant(&sandbox, after(grant_ms)))
+        };
+        let confirmed = confirm_receiver(&port, &scope, &sandbox, after(1_500))
+            .await
+            .unwrap();
+        assert_eq!(*port.calls.lock().unwrap(), CONFIRMED[..calls]);
+        assert!(port.readbacks.lock().unwrap().is_empty());
+        assert_eq!(
+            confirmed.map(|confirmed| (confirmed.receiver.lease, confirmed.receiver.valid_until)),
+            lease.map(|lease| (lease, after(lease.millis())))
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn takeover_confirmation_keeps_the_prepared_receiver_inside_the_grant() {
+    let sandbox = SandboxId("sandbox".into());
+    let buckets = [sandbox_shard_id(sandbox.as_str())];
+    let scope = WorkScope {
+        member_instance_id: "manager",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 3,
+    };
+    let proved = [
+        "reserve",
+        "qualify",
+        "challenge",
+        "readback",
+        "arm",
+        "acknowledge",
+        "readback",
+        "prove",
+    ];
+    // The prepared transport is used only under a grant longer than the lease.
+    // Its acknowledgement ends with the local lease or the request, whichever is first.
+    for (grant_ms, request_ms, calls, armed_ms) in [
+        (1_000, 1_500, 2, None),
+        (1_001, 1_500, 8, Some(1_000)),
+        (1_001, 900, 8, Some(900)),
+    ] {
+        let started = Instant::now();
+        let after = |ms| started + Duration::from_millis(ms);
+        let port = Recorder {
+            prepared: true,
+            readbacks: Mutex::new(if armed_ms.is_some() {
+                [Some(after(grant_ms)), Some(after(grant_ms))].into()
+            } else {
+                VecDeque::new()
+            }),
+            ..Recorder::standard(pinned_grant(&sandbox, after(grant_ms)))
+        };
+        let confirmed = confirm_receiver(&port, &scope, &sandbox, after(request_ms))
+            .await
+            .unwrap();
+        assert_eq!(*port.calls.lock().unwrap(), proved[..calls]);
+        assert_eq!(*port.armed.lock().unwrap(), armed_ms.map(after));
+        assert_eq!(confirmed.is_some(), armed_ms.is_some());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn takeover_refresh_renews_only_the_installed_lease_on_its_connection() {
+    use SandboxReceiverLease::{Standard, Startup};
+    let sandbox = SandboxId("sandbox".into());
+    let buckets = [sandbox_shard_id(sandbox.as_str())];
+    let scope = WorkScope {
+        member_instance_id: "manager",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 3,
+    };
+    let order = [
+        "qualify",
+        "pin",
+        "extend",
+        "challenge",
+        "acknowledge",
+        "readback",
+        "prove",
+    ];
+    // installed lease, startup operation, extended grant, offer, connection proof, calls, result
+    for (lease, startup, extended_ms, offered_ms, proof_ms, calls, expected) in [
+        (Startup, true, 4_000, 3_000, 0, 7, Ok(Some(3_000))),
+        (Standard, true, 4_000, 1_000, 0, 7, Ok(Some(1_000))),
+        // The final sample is taken after the connection has proved its receiver.
+        (Standard, false, 1_001, 1_000, 499, 7, Ok(Some(1_000))),
+        (Standard, false, 1_001, 1_000, 500, 7, Ok(None)),
+        (Standard, false, 1_001, 1_000, 501, 6, Err("deadline")),
+        // Another offer than the installed lease is a conflict, never a shorter or longer lease.
+        (Startup, true, 4_000, 1_000, 0, 4, Err("conflict")),
+        (Standard, true, 4_000, 3_000, 0, 4, Err("conflict")),
+    ] {
+        let started = Instant::now();
+        let after = |ms| started + Duration::from_millis(ms);
+        let port = Recorder {
+            startup,
+            offered_ms,
+            prepared: true,
+            connection_proof: Duration::from_millis(proof_ms),
+            extension: Some(after(extended_ms)),
+            readbacks: Mutex::new(if calls > 4 {
+                [Some(after(extended_ms))].into()
+            } else {
+                VecDeque::new()
+            }),
+            ..Recorder::standard(pinned_grant(&sandbox, after(500)))
+        };
+        let renewed = refresh_receiver(&port, &scope, &sandbox, &port.grant, lease).await;
+        assert_eq!(renewed, expected.map(|until| until.map(after)));
+        assert_eq!(*port.calls.lock().unwrap(), order[..calls]);
+        assert!(port.readbacks.lock().unwrap().is_empty());
+    }
+
+    // A startup receiver is not challenged when the extended grant is too short
+    // or its operation no longer qualifies.
+    for (startup, extended_ms) in [(true, 3_999), (false, 8_000)] {
+        let started = Instant::now();
+        let after = |ms| started + Duration::from_millis(ms);
+        let port = Recorder {
+            startup,
+            offered_ms: 3_000,
+            prepared: true,
+            extension: Some(after(extended_ms)),
+            ..Recorder::standard(pinned_grant(&sandbox, after(500)))
+        };
+        let renewed = refresh_receiver(&port, &scope, &sandbox, &port.grant, Startup).await;
+        assert_eq!(renewed, Ok(None));
+        assert_eq!(
+            *port.calls.lock().unwrap(),
+            ["qualify", "pin", "extend", "prove"]
+        );
+    }
+
+    // At its previous deadline the grant is not even qualified again.
+    let port = Recorder::standard(pinned_grant(&sandbox, Instant::now()));
+    let renewed = refresh_receiver(&port, &scope, &sandbox, &port.grant, Standard).await;
+    assert_eq!(renewed, Ok(None));
+    assert!(port.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn renewing_sender_starts_after_a_third_of_the_installed_lease() {
+    use cma_operation_runner::receiver::renewing_send::ConfirmedSandboxReceiver;
+    let sandbox = SandboxId("sandbox".into());
+    for (lease, renewal_ms) in [
+        (SandboxReceiverLease::Standard, 333),
+        (SandboxReceiverLease::Startup, 1_000),
+    ] {
+        let started = Instant::now();
+        let target = pinned_grant(&sandbox, started).target;
+        let receiver = ConfirmedSandboxReceiver {
+            handle: target.handle.clone(),
+            acknowledgement: SandboxOwnerAcknowledgement {
+                owner: target.owner(),
+            },
+            valid_until: started + Duration::from_millis(lease.millis()),
+            lease,
+        };
+        let first = Mutex::new(None);
+        let ended: Option<()> = receiver
+            .send_renewing(&target.handle, pending(), |_| {
+                *first.lock().unwrap() = Some(Instant::now() - started);
+                async { None }
+            })
+            .await;
+        assert_eq!(ended, None);
+        assert_eq!(
+            *first.lock().unwrap(),
+            Some(Duration::from_millis(renewal_ms))
+        );
     }
 }

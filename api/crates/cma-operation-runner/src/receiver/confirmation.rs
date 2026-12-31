@@ -2,8 +2,9 @@
 
 use cma_runtime_wire::{
     owner_protocol::{
-        SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
-        SandboxOwnerToken, SandboxTransportOwner, SANDBOX_RECEIVER_LEASE_MS,
+        sandbox_receiver_offer, SandboxOwnerAcknowledgement, SandboxOwnerChallenge,
+        SandboxOwnerConfirmation, SandboxOwnerToken, SandboxReceiverLease, SandboxTransportOwner,
+        SANDBOX_RECEIVER_LEASE_MS,
     },
     runtime::RuntimeHandle,
 };
@@ -16,6 +17,9 @@ use super::{
     receiver_challenge_admission, receiver_owner_echo_matches, receiver_readback_plan,
     receiver_window_live, ChallengeAdmission, ReceiverChallenge, ReceiverGrantObservation,
     ReceiverIdentityEvidence, ReceiverReadbackPlan,
+};
+use crate::receiver_renewal::{
+    accepts_pinned_receiver_offer, pinned_renewal_challenge, renewal_deadline,
 };
 use crate::routing::takeover_scope_contains;
 
@@ -65,8 +69,15 @@ pub struct ReceiverConfirmation {
     pub receiver: ConfirmedSandboxReceiver,
 }
 
+/// The Store, Runtime and transport effects around one receiver exchange.
+///
+/// No method has a default. A caller without a prepared or pinned transport
+/// says so itself.
 pub trait ReceiverConfirmationPort<R: Send + Sync>: Sync {
     type Error: Send;
+
+    /// The grant time that a pinned startup receiver needs before it is renewed.
+    const STARTUP_REFRESH_MS: u64;
 
     fn sandbox_id<'a>(&self, request: &'a R) -> &'a SandboxId;
     fn committed_grant(
@@ -77,17 +88,40 @@ pub trait ReceiverConfirmationPort<R: Send + Sync>: Sync {
 
     fn grant_matches(&self, scope: &WorkScope<'_>, request: R, grant: &ReceiverGrant) -> bool;
     fn custody_timeout(&self) -> Self::Error;
+    /// The error of a renewal whose receiver offers another lease than the installed one.
+    fn offer_conflict(&self) -> Self::Error;
 
+    /// Whether this request can hold a startup receiver.
+    fn startup_eligible(&self, request: R) -> bool;
+    /// Whether the first challenge asks for the startup offer when the grant has this long left.
+    fn startup_opt_in(&self, request: R, grant_remaining_ms: u64) -> bool;
     fn challenge(
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
+        startup_receiver: bool,
     ) -> impl Future<Output = Result<SandboxOwnerChallenge, Self::Error>> + Send;
+
+    /// Whether this attempt holds a prepared transport, which must not start
+    /// an exchange that the grant cannot cover.
+    fn holds_prepared_receiver(&self) -> bool;
+    /// Bound the prepared acknowledgement by the grant, the request and the local lease.
+    fn arm_confirmation(&self, until: Instant);
+
     fn readback_grant(
         &self,
         scope: &WorkScope<'_>,
         request: R,
         grant: &ReceiverGrant,
+    ) -> impl Future<Output = Result<Option<Instant>, Self::Error>> + Send;
+    /// Read the grant after its acknowledgement. A prepared transport proves
+    /// its receiver again once this read has completed.
+    fn readback_acknowledged_grant(
+        &self,
+        scope: &WorkScope<'_>,
+        request: R,
+        grant: &ReceiverGrant,
+        acknowledgement: &SandboxOwnerAcknowledgement,
     ) -> impl Future<Output = Result<Option<Instant>, Self::Error>> + Send;
     fn extend_grant(
         &self,
@@ -101,6 +135,81 @@ pub trait ReceiverConfirmationPort<R: Send + Sync>: Sync {
         handle: &RuntimeHandle,
         confirmation: &SandboxOwnerConfirmation,
     ) -> impl Future<Output = Result<SandboxOwnerAcknowledgement, Self::Error>> + Send;
+
+    /// Keep both exchanges of a renewal on the connection of the acknowledged
+    /// owner. Return only when the connection's own proof has completed too.
+    fn on_pinned_connection<T, F>(
+        &self,
+        handle: &RuntimeHandle,
+        acknowledgement: &SandboxOwnerAcknowledgement,
+        renewal: F,
+    ) -> impl Future<Output = Result<T, Self::Error>> + Send
+    where
+        T: Send,
+        F: Future<Output = Result<T, Self::Error>> + Send;
+}
+
+/// The clock samples of one challenge and the lease that its reply offers.
+/// `previous` is the deadline that the caller already holds.
+struct ReceiverExchange {
+    started: Instant,
+    received: Instant,
+    previous: Instant,
+    lease_ms: u64,
+}
+
+impl ReceiverExchange {
+    /// The new local deadline, while this sample, the previous deadline and
+    /// the grant all still cover the lease.
+    // formal: core — Pass the exact offsets from the challenge start to the landed renewal window. | receiver_renewal::renewal_deadline
+    fn window(&self, now: Instant, grant_until: Instant) -> Option<Instant> {
+        let offset = |sample: Instant| {
+            u64::try_from(sample.checked_duration_since(self.started)?.as_nanos()).ok()
+        };
+        let deadline = renewal_deadline(
+            0,
+            offset(self.received)?,
+            offset(now)?,
+            offset(self.previous)?,
+            offset(grant_until)?,
+            self.lease_ms,
+        )?;
+        self.started.checked_add(Duration::from_nanos(deadline))
+    }
+
+    // formal: core — Check the exact reply against the time that the window leaves at its receipt. | receiver::receiver_challenge_admission
+    fn admits(
+        &self,
+        owner: &SandboxTransportOwner,
+        challenge: &SandboxOwnerChallenge,
+        grant_until: Instant,
+    ) -> ChallengeAdmission {
+        receiver_challenge_admission(ReceiverChallenge {
+            requested_owner: owner_token(owner),
+            echoed_owner: owner_token(&challenge.owner),
+            nonce: &challenge.nonce,
+            advertised_lease_ms: challenge.valid_for_ms,
+            required_lease_ms: self.lease_ms,
+            // The window already bounds the grant by the local deadline.
+            local_remaining_ns: None,
+            grant_headroom_ns: self.remaining(self.received, grant_until),
+        })
+    }
+
+    // formal: core — Give the time that the window leaves at this sample to the readback rule. | receiver::receiver_readback_plan
+    fn readback(&self, observed: Option<Instant>, now: Instant) -> ReceiverReadbackPlan<Instant> {
+        receiver_readback_plan(
+            observed.map(|until| (until, self.remaining(now, until))),
+            None,
+        )
+    }
+
+    /// Zero exactly when the window refuses, because an open window ends after `now`.
+    // formal: core — Measure the open window from this sample. | receiver_renewal::renewal_deadline
+    fn remaining(&self, now: Instant, grant_until: Instant) -> u128 {
+        self.window(now, grant_until)
+            .map_or(0, |until| until.saturating_duration_since(now).as_nanos())
+    }
 }
 
 // formal: core — Use the checked challenge evidence and validate the exact acknowledgement between the two Store readbacks. | receiver::receiver_challenge_admission
@@ -132,6 +241,18 @@ where
         return Ok(None);
     }
     let started = Instant::now();
+    let startup_receiver = port.startup_opt_in(request, remaining_ms(grant.until, started));
+    if port.holds_prepared_receiver() {
+        let earliest = ReceiverExchange {
+            started,
+            received: started,
+            previous: deadline,
+            lease_ms: SANDBOX_RECEIVER_LEASE_MS,
+        };
+        if earliest.window(started, grant.until).is_none() {
+            return Ok(None);
+        }
+    }
     if !receiver_window_live(grant.until.saturating_duration_since(started).as_nanos()) {
         tracing::warn!(target: "cma::agent_manager::takeover", %sandbox_id, member = scope.member_instance_id, owner_epoch = target.epoch, reason = "grant_already_expired", "Sandbox receiver custody confirmation deferred");
         return Ok(None);
@@ -139,23 +260,22 @@ where
     let owner = target.owner();
     let challenge = tokio::time::timeout_at(
         confirmation_deadline(grant.until, deadline),
-        port.challenge(&target.handle, &owner),
+        port.challenge(&target.handle, &owner, startup_receiver),
     )
     .await
     .map_err(|_| port.custody_timeout())??;
     let received = Instant::now();
-    let lifetime = Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
-    let valid_until = started + lifetime;
-    let expires_by = received + lifetime;
-    match receiver_challenge_admission(ReceiverChallenge {
-        requested_owner: owner_token(&owner),
-        echoed_owner: owner_token(&challenge.owner),
-        nonce: &challenge.nonce,
-        advertised_lease_ms: challenge.valid_for_ms,
-        required_lease_ms: SANDBOX_RECEIVER_LEASE_MS,
-        local_remaining_ns: Some(valid_until.saturating_duration_since(received).as_nanos()),
-        grant_headroom_ns: grant.until.saturating_duration_since(expires_by).as_nanos(),
-    }) {
+    let Some(lease) = sandbox_receiver_offer(startup_receiver, challenge.valid_for_ms) else {
+        return Ok(None);
+    };
+    let receiver_lease_ms = lease.millis();
+    let exchange = ReceiverExchange {
+        started,
+        received,
+        previous: deadline,
+        lease_ms: receiver_lease_ms,
+    };
+    match exchange.admits(&owner, &challenge, grant.until) {
         ChallengeAdmission::InvalidChallenge => {
             tracing::warn!(target: "cma::agent_manager::takeover", %sandbox_id, member = scope.member_instance_id, owner_epoch = target.epoch, reason = "challenge_invalid", "Sandbox receiver custody confirmation deferred");
             return Ok(None);
@@ -168,29 +288,35 @@ where
                 owner_epoch = target.epoch,
                 grant_remaining_ms = grant.until.saturating_duration_since(received).as_millis() as u64,
                 challenge_ms = received.saturating_duration_since(started).as_millis() as u64,
-                receiver_lease_ms = SANDBOX_RECEIVER_LEASE_MS,
-                reason = "grant_shorter_than_receiver_lease",
+                receiver_lease_ms,
+                reason = "challenge_window_refused",
                 "Sandbox receiver custody confirmation deferred"
             );
             return Ok(None);
         }
         ChallengeAdmission::Admit => {}
     }
+    let Some(valid_until) = exchange.window(received, grant.until) else {
+        return Ok(None);
+    };
     let confirmation = SandboxOwnerConfirmation {
         owner,
         nonce: challenge.nonce,
     };
     let acknowledgement = tokio::time::timeout_at(confirmation_deadline(valid_until, deadline), async {
-        match readback_plan(port.readback_grant(scope, request, &grant).await?, expires_by, || None) {
+        match exchange.readback(port.readback_grant(scope, request, &grant).await?, Instant::now()) {
             ReceiverReadbackPlan::Missing => {
                 tracing::warn!(target: "cma::agent_manager::takeover", %sandbox_id, member = scope.member_instance_id, owner_epoch = target.epoch, reason = "pre_confirm_grant_missing", "Sandbox receiver custody confirmation deferred");
                 return Ok(None);
             }
             ReceiverReadbackPlan::Refuse(proved_until) => {
-                tracing::warn!(target: "cma::agent_manager::takeover", %sandbox_id, member = scope.member_instance_id, owner_epoch = target.epoch, proved_remaining_ms = proved_until.saturating_duration_since(received).as_millis() as u64, receiver_lease_ms = SANDBOX_RECEIVER_LEASE_MS, reason = "pre_confirm_grant_shorter_than_lease", "Sandbox receiver custody confirmation deferred");
+                tracing::warn!(target: "cma::agent_manager::takeover", %sandbox_id, member = scope.member_instance_id, owner_epoch = target.epoch, proved_remaining_ms = proved_until.saturating_duration_since(received).as_millis() as u64, receiver_lease_ms, reason = "pre_confirm_window_refused", "Sandbox receiver custody confirmation deferred");
                 return Ok(None);
             }
-            ReceiverReadbackPlan::Grant(_) => {}
+            ReceiverReadbackPlan::Grant(proved_until) => port.arm_confirmation(confirmation_deadline(
+                confirmation_deadline(valid_until, deadline),
+                proved_until,
+            )),
         }
         let acknowledgement = port
             .acknowledge(&target.handle, &confirmation)
@@ -199,10 +325,9 @@ where
             tracing::warn!(target: "cma::agent_manager::takeover", %sandbox_id, member = scope.member_instance_id, owner_epoch = target.epoch, reason = "acknowledgement_owner_mismatch", "Sandbox receiver custody confirmation deferred");
             return Ok(None);
         }
-        match readback_plan(
-            port.readback_grant(scope, request, &grant).await?,
-            expires_by,
-            || Some(valid_until.saturating_duration_since(Instant::now()).as_nanos()),
+        match exchange.readback(
+            port.readback_acknowledged_grant(scope, request, &grant, &acknowledgement).await?,
+            Instant::now(),
         ) {
             ReceiverReadbackPlan::Missing => {
                 tracing::warn!(target: "cma::agent_manager::takeover", %sandbox_id, member = scope.member_instance_id, owner_epoch = target.epoch, reason = "post_ack_grant_missing", "Sandbox receiver custody confirmation deferred");
@@ -223,77 +348,106 @@ where
             handle: grant.target.handle.clone(),
             acknowledgement,
             valid_until,
+            lease,
         },
         grant,
     }))
 }
 
-/// Refresh an exact grant under the caller's existing acknowledgement deadline.
-/// The pinned `grant.until` is that previous deadline. The Store supplies a
-/// fresh grant deadline for both the extension and the final readback.
-// formal: core — Apply challenge admission after the grant extension, then check the exact acknowledgement before reading the grant again. | receiver::receiver_challenge_admission
+/// Refresh the installed lease of an exact grant before its previous deadline,
+/// `grant.until`. The Store supplies a fresh grant deadline for the extension
+/// and for the final readback. The runtime starts its lease between the
+/// dispatch of the challenge and its reply.
+// formal: core — Extend the live grant before the pinned challenge, then sample the window only after both exchanges and the connection proof. | receiver_renewal::pinned_renewal_challenge
 pub async fn refresh_receiver<P, R>(
     port: &P,
     scope: &WorkScope<'_>,
     request: R,
     grant: &ReceiverGrant,
+    lease: SandboxReceiverLease,
 ) -> Result<Option<Instant>, P::Error>
 where
     P: ReceiverConfirmationPort<R>,
     R: Copy + Send + Sync,
 {
     let target = &grant.target;
-    let owner = target.owner();
-    if !port.grant_matches(scope, request, grant) {
-        return Ok(None);
-    }
-    // Preproof: the same-epoch grant is still live, and extended.
-    let Some(granted_until) = port.extend_grant(scope, request, grant).await? else {
-        return Ok(None);
-    };
-    let started = Instant::now();
-    let challenge = port.challenge(&target.handle, &owner).await?;
-    let received = Instant::now();
-    let lifetime = Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
-    let valid_until = started + lifetime;
-    let expires_by = received + lifetime;
-    if receiver_challenge_admission(ReceiverChallenge {
-        requested_owner: owner_token(&owner),
-        echoed_owner: owner_token(&challenge.owner),
-        nonce: &challenge.nonce,
-        advertised_lease_ms: challenge.valid_for_ms,
-        required_lease_ms: SANDBOX_RECEIVER_LEASE_MS,
-        // Renewal is bounded by the previous acknowledgement and checks it again after readback.
-        local_remaining_ns: None,
-        grant_headroom_ns: granted_until
-            .saturating_duration_since(expires_by)
+    let previous = grant.until;
+    if !receiver_window_live(
+        previous
+            .saturating_duration_since(Instant::now())
             .as_nanos(),
-    }) != ChallengeAdmission::Admit
+    ) || !port.grant_matches(scope, request, grant)
     {
         return Ok(None);
     }
-    let confirmation = SandboxOwnerConfirmation {
-        owner,
-        nonce: challenge.nonce,
+    let owner = target.owner();
+    let acknowledged = SandboxOwnerAcknowledgement {
+        owner: owner.clone(),
     };
-    let acknowledgement = port.acknowledge(&target.handle, &confirmation).await?;
-    if !receiver_owner_echo_matches(
-        owner_token(&confirmation.owner),
-        owner_token(&acknowledgement.owner),
-    ) {
+    let renewal = async move {
+        // Preproof: the same-epoch grant is still live, and extended.
+        let Some(granted_until) = port.extend_grant(scope, request, grant).await? else {
+            return Ok(None);
+        };
+        let started = Instant::now();
+        let Some(startup_receiver) = pinned_renewal_challenge(
+            lease,
+            port.startup_eligible(request),
+            remaining_ms(granted_until, started),
+            P::STARTUP_REFRESH_MS,
+        ) else {
+            return Ok(None);
+        };
+        let challenge = port
+            .challenge(&target.handle, &owner, startup_receiver)
+            .await?;
+        let received = Instant::now();
+        if !accepts_pinned_receiver_offer(startup_receiver, challenge.valid_for_ms, lease) {
+            return Err(port.offer_conflict());
+        }
+        let exchange = ReceiverExchange {
+            started,
+            received,
+            previous,
+            lease_ms: lease.millis(),
+        };
+        if exchange.admits(&owner, &challenge, granted_until) != ChallengeAdmission::Admit {
+            return Ok(None);
+        }
+        let confirmation = SandboxOwnerConfirmation {
+            owner,
+            nonce: challenge.nonce,
+        };
+        let acknowledgement = port.acknowledge(&target.handle, &confirmation).await?;
+        if !receiver_owner_echo_matches(
+            owner_token(&confirmation.owner),
+            owner_token(&acknowledgement.owner),
+        ) {
+            return Ok(None);
+        }
+        // Postproof: the grant survived the acknowledgement.
+        let observed = port.readback_grant(scope, request, grant).await?;
+        Ok(Some((exchange, observed)))
+    };
+    let finished = tokio::time::timeout_at(
+        previous,
+        port.on_pinned_connection(&target.handle, &acknowledged, renewal),
+    )
+    .await
+    .map_err(|_| port.custody_timeout())??;
+    let Some((exchange, observed)) = finished else {
         return Ok(None);
-    }
-    // Postproof: the grant survived the acknowledgement.
-    let readback = port.readback_grant(scope, request, grant).await?;
-    let plan = readback_plan(readback, expires_by, || {
-        Some(
-            grant
-                .until
-                .saturating_duration_since(Instant::now())
-                .as_nanos(),
-        )
-    });
-    Ok(matches!(plan, ReceiverReadbackPlan::Grant(_)).then_some(valid_until))
+    };
+    let now = Instant::now();
+    Ok(match exchange.readback(observed, now) {
+        ReceiverReadbackPlan::Grant(until) => exchange.window(now, until),
+        ReceiverReadbackPlan::Missing | ReceiverReadbackPlan::Refuse(_) => None,
+    })
+}
+
+// formal: no decision — Convert the time that a grant has left to whole milliseconds.
+fn remaining_ms(until: Instant, now: Instant) -> u64 {
+    u64::try_from(until.saturating_duration_since(now).as_millis()).unwrap_or(u64::MAX)
 }
 
 // formal: core — Project the difference between the observed deadlines to select the earlier Instant. | receiver::receiver_window_live
@@ -315,21 +469,5 @@ pub fn owner_token(owner: &SandboxTransportOwner) -> SandboxOwnerToken<'_> {
         generation: owner.runtime.generation,
         boot: &owner.runtime.boot_id,
         home: &owner.runtime.home_identity,
-    }
-}
-
-// formal: core — Project the observed clock spans into the receiver readback rule. | receiver::receiver_readback_plan
-fn readback_plan(
-    deadline: Option<Instant>,
-    expires_by: Instant,
-    local_remaining: impl FnOnce() -> Option<u128>,
-) -> ReceiverReadbackPlan<Instant> {
-    match deadline {
-        Some(until) => {
-            let local_remaining = local_remaining();
-            let grant_remaining = until.saturating_duration_since(expires_by).as_nanos();
-            receiver_readback_plan(Some((until, grant_remaining)), local_remaining)
-        }
-        None => receiver_readback_plan(None, None),
     }
 }

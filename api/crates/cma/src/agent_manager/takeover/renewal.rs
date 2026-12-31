@@ -240,7 +240,7 @@ impl DurableSandboxReceiverCustody {
     /// deadline already acknowledged. Returns the new deadline only when the
     /// grant was proved both before the confirmation and after its
     /// acknowledgement. Nothing here reserves a grant or advances an epoch.
-    // formal: core — Keep the original placement and previous acknowledgement deadline around the Runner refresh. | receiver::receiver_owner_echo_matches
+    // formal: core — Keep the original placement around the Runner refresh of the installed lease. | receiver::receiver_owner_echo_matches
     pub(super) async fn renew(
         &self,
         scope: &WorkScope<'_>,
@@ -256,11 +256,6 @@ impl DurableSandboxReceiverCustody {
             requested: renewable.receiver.handle.as_str(),
         }) != ReceiverSendAction::ReadPlacement
             || !renewable.placed(scope)
-            || !receiver_window_live(
-                previous
-                    .saturating_duration_since(Instant::now())
-                    .as_nanos(),
-            )
         {
             return Ok(None);
         }
@@ -269,21 +264,17 @@ impl DurableSandboxReceiverCustody {
             write_fence: pin.write_fence,
             until: previous,
         };
-        tokio::time::timeout_at(previous, async {
-            let request = match &pin.custody {
-                PinnedCustody::Active(purpose) => CustodyRequest::Active {
-                    sandbox: &pin.parent,
-                    observed_epoch: pin.target.epoch,
-                    purpose: *purpose,
-                },
-                // Both grant proofs reread the live operation, permitting
-                // only an extension of this exact lease.
-                PinnedCustody::Operation(pinned) => CustodyRequest::Operation(pinned),
-            };
-            refresh_receiver(self, scope, request, &grant).await
-        })
-        .await
-        .map_err(|_| custody_timeout())?
+        let request = match &pin.custody {
+            PinnedCustody::Active(purpose) => CustodyRequest::Active {
+                sandbox: &pin.parent,
+                observed_epoch: pin.target.epoch,
+                purpose: *purpose,
+            },
+            // Both grant proofs reread the live operation, permitting
+            // only an extension of this exact lease.
+            PinnedCustody::Operation(pinned) => CustodyRequest::Operation(pinned),
+        };
+        refresh_receiver(self, scope, request, &grant, renewable.receiver.lease).await
     }
 }
 

@@ -31,7 +31,7 @@ use layer3_adapter::{
     },
     RuntimeHandle,
 };
-use std::{sync::Arc, time::Duration};
+use std::{future::Future, sync::Arc, time::Duration};
 use tokio::time::Instant;
 
 #[path = "takeover/store_port.rs"]
@@ -273,6 +273,9 @@ impl<'request> ReceiverConfirmationPort<CustodyRequest<'request>>
 {
     type Error = SandboxStoreError;
 
+    // No operation is eligible yet, so no grant is long enough either.
+    const STARTUP_REFRESH_MS: u64 = u64::MAX;
+
     // formal: no decision — Borrow the Sandbox named by the exact request.
     fn sandbox_id<'a>(&self, request: &'a CustodyRequest<'request>) -> &'a SandboxId {
         request.sandbox_id()
@@ -302,13 +305,62 @@ impl<'request> ReceiverConfirmationPort<CustodyRequest<'request>>
         custody_timeout()
     }
 
+    // formal: no decision — Return the existing conflict error.
+    fn offer_conflict(&self) -> SandboxStoreError {
+        SandboxStoreError::Conflict
+    }
+
+    // formal: no decision — This receiver transport cannot carry the startup request.
+    fn startup_eligible(&self, _: CustodyRequest<'request>) -> bool {
+        false
+    }
+
+    // formal: no decision — This receiver transport cannot carry the startup request.
+    fn startup_opt_in(&self, _: CustodyRequest<'request>, _: u64) -> bool {
+        false
+    }
+
     // formal: no decision — Forward the handle and owner to the existing Runtime challenge.
     async fn challenge(
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
+        _: bool,
     ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
         self.receiver.challenge(handle, owner).await
+    }
+
+    // formal: no decision — This transport prepares no receiver.
+    fn holds_prepared_receiver(&self) -> bool {
+        false
+    }
+
+    // formal: no decision — This transport prepares no receiver.
+    fn arm_confirmation(&self, _: Instant) {}
+
+    // formal: no decision — Forward the exact request, scope and grant to the existing Store readback.
+    async fn readback_acknowledged_grant(
+        &self,
+        scope: &WorkScope<'_>,
+        request: CustodyRequest<'request>,
+        grant: &ReceiverGrant,
+        _: &SandboxOwnerAcknowledgement,
+    ) -> Result<Option<Instant>, SandboxStoreError> {
+        self.store.confirm_grant(scope, request, grant).await
+    }
+
+    // formal: no decision — This transport pins no connection, so the renewal runs alone.
+    async fn on_pinned_connection<T, F>(
+        &self,
+        _: &RuntimeHandle,
+        _: &SandboxOwnerAcknowledgement,
+        renewal: F,
+    ) -> Result<T, SandboxStoreError>
+    where
+        T: Send,
+        F: Future<Output = Result<T, SandboxStoreError>> + Send,
+    {
+        renewal.await
     }
 
     // formal: no decision — Forward the exact request, scope and grant to the existing Store readback.

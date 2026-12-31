@@ -209,6 +209,7 @@ async fn confirm_on_port(
         handle: handle.clone(),
         acknowledgement,
         valid_until,
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
     }
 }
 
@@ -229,6 +230,7 @@ async fn refused_receiver_send_emits_no_dispatch_witness() {
                 owner: fixture_owner(1),
             },
             valid_until: expires,
+            lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
         };
         let output = send_while_authorized(
             &receiver,
@@ -358,12 +360,14 @@ async fn validate_renewed_receiver_rejects_mismatched_or_unplaced_authority() {
             owner: fixture_owner(1),
         },
         valid_until: now + Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS),
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
     };
     let next_until = now + Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS + 333);
     let matching = ConfirmedSandboxReceiver {
         handle: handle.clone(),
         acknowledgement: pinned.acknowledgement.clone(),
         valid_until: next_until,
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
     };
     assert_eq!(
         validate_renewed_receiver(&pinned, &matching, pinned.valid_until, true),
@@ -381,6 +385,7 @@ async fn validate_renewed_receiver_rejects_mismatched_or_unplaced_authority() {
         handle: handle.clone(),
         acknowledgement: pinned.acknowledgement.clone(),
         valid_until: pinned.valid_until,
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
     };
     assert_eq!(
         validate_renewed_receiver(&pinned, &unchanged_deadline, pinned.valid_until, true),
@@ -390,6 +395,7 @@ async fn validate_renewed_receiver_rejects_mismatched_or_unplaced_authority() {
         handle: handle.clone(),
         acknowledgement: pinned.acknowledgement.clone(),
         valid_until: now,
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
     };
     assert_eq!(
         validate_renewed_receiver(&pinned, &expired_new, pinned.valid_until, true),
@@ -401,6 +407,7 @@ async fn validate_renewed_receiver_rejects_mismatched_or_unplaced_authority() {
         handle: handle.clone(),
         acknowledgement: changed_generation,
         valid_until: next_until,
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
     };
     assert_eq!(
         validate_renewed_receiver(&pinned, &renewed_generation, pinned.valid_until, true),
@@ -412,6 +419,7 @@ async fn validate_renewed_receiver_rejects_mismatched_or_unplaced_authority() {
             owner: fixture_owner(2),
         },
         valid_until: next_until,
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
     };
     assert_eq!(
         validate_renewed_receiver(&pinned, &different_epoch, pinned.valid_until, true),
@@ -421,6 +429,7 @@ async fn validate_renewed_receiver_rejects_mismatched_or_unplaced_authority() {
         handle: RuntimeHandle::new("other-runtime"),
         acknowledgement: pinned.acknowledgement.clone(),
         valid_until: next_until,
+        lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
     };
     assert_eq!(
         validate_renewed_receiver(&pinned, &different_handle, pinned.valid_until, true),
@@ -853,6 +862,7 @@ async fn worker_authority_requires_a_well_formed_token_even_without_a_retained_b
             handle: RuntimeHandle::new("fixture-runtime"),
             acknowledgement: SandboxOwnerAcknowledgement { owner: token },
             valid_until: Instant::now() + Duration::from_secs(1),
+            lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
         });
         assert_eq!(authorizes_operation(&claim, &authority), expected);
     };
@@ -921,6 +931,7 @@ async fn worker_authority_requires_the_exact_pause_receiver_or_unbound_create() 
             handle: RuntimeHandle::new("fixture-runtime"),
             acknowledgement: SandboxOwnerAcknowledgement { owner },
             valid_until,
+            lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
         })
     };
     let until = now + Duration::from_secs(1);

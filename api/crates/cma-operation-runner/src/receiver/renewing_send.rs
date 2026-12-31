@@ -1,12 +1,14 @@
 //! Decisions and effect scheduling while a receiver lease is being renewed.
 
 use cma_runtime_wire::{
-    owner_protocol::{SandboxOwnerAcknowledgement, SANDBOX_RECEIVER_LEASE_MS},
+    owner_protocol::{SandboxOwnerAcknowledgement, SandboxReceiverLease},
     runtime::RuntimeHandle,
 };
 use cma_sandbox_adapter::hosted::with_acknowledged_sandbox_owner;
 use std::{future::Future, pin::Pin, time::Duration};
 use tokio::time::Instant;
+
+use crate::receiver_renewal::renewal_lead_ms;
 
 use super::{
     receiver_send_action, receiver_window_live, ReceiverSendAction, ReceiverSendObservation,
@@ -49,14 +51,19 @@ pub fn receiver_renewal_completion<D>(
 /// follows that deadline, not when the send began or the last acknowledgement
 /// arrived, so two thirds of the lease remain for the renewal's own round
 /// trips, and a lease already that far gone renews at once.
-const RENEWAL_LEAD: Duration =
-    Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS - SANDBOX_RECEIVER_LEASE_MS / 3);
+// formal: core — Subtract the proved lead of the installed lease from the acknowledged deadline. | receiver_renewal::renewal_lead_ms
+fn renewal_due(valid_until: Instant, lease: SandboxReceiverLease) -> Instant {
+    valid_until
+        .checked_sub(Duration::from_millis(renewal_lead_ms(lease)))
+        .unwrap_or_else(Instant::now)
+}
 
 /// Authority for one exact receiver, bounded by its installed lease.
 pub struct ConfirmedSandboxReceiver {
     pub handle: RuntimeHandle,
     pub acknowledgement: SandboxOwnerAcknowledgement,
     pub valid_until: Instant,
+    pub lease: SandboxReceiverLease,
 }
 
 impl ConfirmedSandboxReceiver {
@@ -95,10 +102,8 @@ impl ConfirmedSandboxReceiver {
             return None;
         }
         let mut valid_until = self.valid_until;
-        let mut next_renewal = valid_until
-            .checked_sub(RENEWAL_LEAD)
-            .unwrap_or_else(Instant::now);
-        let mut renewal: Option<Pin<Box<Fut>>> = None;
+        let mut next_renewal = renewal_due(valid_until, self.lease);
+        let mut renewal: Option<(Instant, Pin<Box<Fut>>)> = None;
         let mut reply: Option<F::Output> = None;
         let effect = with_acknowledged_sandbox_owner(handle, &self.acknowledgement, effect);
         tokio::pin!(effect);
@@ -118,10 +123,25 @@ impl ConfirmedSandboxReceiver {
                     );
                     return None;
                 }
-                renewed = async { renewal.as_mut().expect("renewal in flight").await },
+                (renewed, started) = async {
+                    let (started, pending) = renewal.as_mut().expect("renewal in flight");
+                    (pending.await, *started)
+                },
                     if renewal.is_some() =>
                 {
                     renewal = None;
+                    if renewed.is_some() {
+                        let owner = &self.acknowledgement.owner;
+                        tracing::debug!(
+                            target: "cma::agent_manager::takeover::renewal",
+                            sandbox_id = %owner.runtime.sandbox_id,
+                            owner_epoch = owner.epoch,
+                            elapsed_ms = started.elapsed().as_millis() as u64,
+                            available_ms = valid_until.saturating_duration_since(started).as_millis() as u64,
+                            reply_held = reply.is_some(),
+                            "Sandbox receiver renewal completed"
+                        );
+                    }
                     match receiver_renewal_completion(renewed, reply.is_some()) {
                         ReceiverRenewalCompletion::Stop => return None,
                         ReceiverRenewalCompletion::ReleaseReply => return reply,
@@ -131,7 +151,7 @@ impl ConfirmedSandboxReceiver {
                             ) {
                                 valid_until = until;
                             }
-                            next_renewal = valid_until.checked_sub(RENEWAL_LEAD).unwrap_or_else(Instant::now);
+                            next_renewal = renewal_due(valid_until, self.lease);
                         }
                     }
                 }
@@ -144,7 +164,7 @@ impl ConfirmedSandboxReceiver {
                 () = tokio::time::sleep_until(next_renewal),
                     if renewal.is_none() && reply.is_none() =>
                 {
-                    renewal = Some(Box::pin(renew(valid_until)));
+                    renewal = Some((Instant::now(), Box::pin(renew(valid_until))));
                 }
             }
         }
