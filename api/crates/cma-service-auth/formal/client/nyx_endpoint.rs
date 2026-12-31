@@ -29,8 +29,7 @@ pub fn check_client_credentials(client_id: &str, secret_bytes: usize) {
     let last = accepts_client_credentials(client_id, 8192);
     let over = accepts_client_credentials(client_id, 8193);
     let empty = accepts_client_credentials(client_id, 0);
-    assert(actual == (valid_id && 1 <= secret_bytes <= 8192)
-        && first == valid_id && last == valid_id && !over && !empty); // checks client_credentials_rule as nyx-client-credentials with nyx_endpoint::check_client_credentials in nyx_endpoint::issuer_and_client_configuration_require_exact_inputs
+    assert(actual == (valid_id && 1 <= secret_bytes <= 8192) && first == valid_id && last == valid_id && !over && !empty); // checks client_credentials_rule as nyx-client-credentials with nyx_endpoint::check_client_credentials in nyx_endpoint::issuer_and_client_configuration_require_exact_inputs
 }
 
 pub fn check_resource_url(resource: &str, issuer: &str, path: &str, fields: &UrlFields<'_>) {
