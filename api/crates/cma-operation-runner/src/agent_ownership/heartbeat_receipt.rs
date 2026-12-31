@@ -18,7 +18,7 @@ pub enum LegacyHeartbeatReply<Sample> {
 }
 
 /// Preserve a confirmed sample. Both timer boundaries use the timeout path.
-/// Only a Store unavailable error can request a skip on a live member.
+/// A Store error can take the transient path only when it is unavailable.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures legacy_heartbeat_reply_result(receipt, result)))]
 pub fn legacy_heartbeat_reply<Sample>(
     receipt: Option<Result<Sample, HeartbeatError>>,
