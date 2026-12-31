@@ -10,7 +10,7 @@ use layer2_core::sandbox::agent_io::InterruptTiming;
 
 use layer2_core::{now_rfc3339, RuntimeCapability};
 use crate::operation_admission::rules::{
-    agent_message_valid, interrupt_status, no_recorded_turn, pending_approval,
+    agent_message_valid, approval_requires_credit, interrupt_status, no_recorded_turn, pending_approval,
     positive_active_turn, queue_admission, recover_runtime_attachment, runtime_coordinates,
     ApprovalEntry, AttachmentRefusal, MissingRuntime, QueueAdmission,
 };
@@ -327,6 +327,7 @@ impl AgentOperationService {
         })
     }
 
+    // formal: core — Check credit for the selected decision, then retain the first exact pending approval. | operation_admission::rules::pending_approval
     pub(super) async fn fence_approval(
         &self,
         current: Agent,
@@ -334,7 +335,7 @@ impl AgentOperationService {
         decision: super::AgentApprovalDecision,
         parent: SandboxMutationGuard,
     ) -> Result<PreparedAgentOperation, AgentOperationError> {
-        if decision != super::AgentApprovalDecision::Abort {
+        if approval_requires_credit(decision) {
             self.require_model_credit()?;
         }
         let turn_sequence = active_turn(&current)?;

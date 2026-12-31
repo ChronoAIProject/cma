@@ -1,0 +1,7 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -195,3 +195,3 @@
+ pub open spec fn approval_requires_credit_rule(decision: AgentApprovalDecision, required: bool) -> bool {
+-    required <==> (decision is Allow || decision is Deny)
++    (decision is Allow ==> required) && (decision is Abort ==> !required)
+ }

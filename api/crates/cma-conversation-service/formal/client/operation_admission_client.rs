@@ -273,4 +273,17 @@ pub fn check_pending_approval(requested: &str, entries: &[Option<ApprovalEntry<'
     }
 }
 
+pub fn check_approval_requires_credit(decision: cma_conversation_types::sandbox::AgentApprovalDecision) {
+    use cma_conversation_types::sandbox::AgentApprovalDecision;
+
+    let denied = approval_requires_credit(AgentApprovalDecision::Deny);
+    assert(denied); // checks approval_requires_credit_rule with operation_admission_client::check_approval_requires_credit in operation_admission::only_abort_bypasses_approval_credit
+    let allowed = approval_requires_credit(AgentApprovalDecision::Allow);
+    assert(allowed);
+    let aborted = approval_requires_credit(AgentApprovalDecision::Abort);
+    assert(!aborted);
+    let required = approval_requires_credit(decision);
+    assert(!required <==> decision is Abort);
+}
+
 }

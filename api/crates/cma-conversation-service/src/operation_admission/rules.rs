@@ -1,6 +1,6 @@
 //! Preserve active-turn admission and the order of withheld dispatches.
 
-use cma_conversation_types::sandbox::agent_io::AgentInputOrder;
+use cma_conversation_types::sandbox::{agent_io::AgentInputOrder, AgentApprovalDecision};
 use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 pub use cma_sandbox_domain::{agent_skill_status::AgentSkillInstallStatus, status::AgentStatus};
 use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
@@ -404,4 +404,10 @@ pub fn pending_approval<'a>(
         index += 1;
     }
     None
+}
+
+// Rule — Only an Abort can proceed without the model credit admission check.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures approval_requires_credit_rule(decision, result)))]
+pub fn approval_requires_credit(decision: AgentApprovalDecision) -> bool {
+    !matches!(decision, AgentApprovalDecision::Abort)
 }

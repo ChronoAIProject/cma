@@ -265,3 +265,13 @@ fn pending_approval_preserves_first_row_and_store_count() {
     assert_eq!(pending_approval("requested", &[Some(other), None]), None);
     assert_eq!(pending_approval("requested ", &[Some(first)]), None);
 }
+
+#[test]
+fn only_abort_bypasses_approval_credit() {
+    use cma_conversation_service::operation_admission::rules::approval_requires_credit;
+    use cma_conversation_types::sandbox::AgentApprovalDecision::{Abort, Allow, Deny};
+
+    assert!(approval_requires_credit(Allow));
+    assert!(approval_requires_credit(Deny));
+    assert!(!approval_requires_credit(Abort));
+}

@@ -192,4 +192,8 @@ pub open spec fn pending_approval_rule(
     }
 }
 
+pub open spec fn approval_requires_credit_rule(decision: AgentApprovalDecision, required: bool) -> bool {
+    required <==> (decision is Allow || decision is Deny)
+}
+
 }
