@@ -1085,6 +1085,17 @@ items = [
     "agent_capacity_recovery::carrier_fields::recovery_carrier_fields_match",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the retained recovery work, result and Original Open discriminators."
+items = [
+    "agent_capacity_recovery::carrier_discriminators",
+    "agent_capacity_recovery::carrier_discriminators::recovery_work_version_matches",
+    "agent_capacity_recovery::carrier_discriminators::recovery_work_phase_matches",
+    "agent_capacity_recovery::carrier_discriminators::recovery_result_digest_size_matches",
+    "agent_capacity_recovery::carrier_discriminators::recovery_open_step_matches",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

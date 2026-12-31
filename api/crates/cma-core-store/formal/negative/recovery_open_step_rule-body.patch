@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_discriminators.rs
++++ b/src/agent_capacity_recovery/carrier_discriminators.rs
+@@ -24,3 +24,3 @@
+ pub fn recovery_open_step_matches(step: &str) -> bool {
+-    step == "open_conversation"
++    step == "open_conversation" || step == "open"
+ }
