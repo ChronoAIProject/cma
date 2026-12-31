@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_scalars.rs
++++ b/src/agent_capacity_recovery/carrier_scalars.rs
+@@ -14,3 +14,3 @@
+ pub fn recovery_carrier_long_fits(value: Option<i64>, min: i64, max: i64) -> bool {
+-    matches!(value, Some(number) if min <= number && number <= max)
++    matches!(value, Some(number) if min <= number)
+ }
