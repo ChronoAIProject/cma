@@ -1725,4 +1725,60 @@ pub fn subscription_write_proceeds_only_after_acknowledgement(committed: bool, e
     let failed = subscription_write(Err(error));
     assert(failed is Err && failed->Err_0 == error);
 }
+
+pub fn check_wrapped_subscription_revision() {
+    let first = wrapped_subscription_revision(0);
+    assert(first == 1); // checks wrapped_subscription_revision_rule with check_wrapped_subscription_revision in saturated_subscription_revision_matches_the_compiler_overflow_policy
+    let last = wrapped_subscription_revision(u64::MAX - 1);
+    let wrapped = wrapped_subscription_revision(u64::MAX);
+    assert(last == u64::MAX && wrapped == 0);
+}
+
+pub fn check_refresh_cached_value(cache: u64, absent: u32) {
+    let present = refresh_cached_value(Some(cache), absent);
+    assert(present == Ok(cache)); // checks refresh_cached_value_rule with check_refresh_cached_value in missing_subscription_cache_refuses_refresh_before_a_store_write
+    let missing = refresh_cached_value::<u64, _>(None, 27u32);
+    assert(missing == Err(27u32));
+}
+
+pub fn check_subscription_intent() {
+    proof {
+        reveal_strlit("a\u{85}b");
+        reveal_strlit("a\u{1f}b");
+        reveal_strlit(" ");
+        reveal_strlit("");
+        assert(vstd::utf8::encode_utf8(" "@).len() == 1) by (compute);
+        assert(vstd::utf8::encode_utf8(""@).len() == 0) by (compute);
+        assert(!subscription_intent_scalar("a\u{85}b"@[1]));
+        assert(!subscription_intent_scalar("a\u{1f}b"@[1]));
+        assert forall |i: int| 0 <= i < " "@.len()
+            implies subscription_intent_scalar(#[trigger] " "@[i]) by {
+            assert(i == 0);
+        }
+    }
+    let c1 = subscription_intent("a\u{85}b");
+    let c0 = subscription_intent("a\u{1f}b");
+    let space = subscription_intent(" ");
+    let empty = subscription_intent("");
+    assert(!c1 && !c0 && space && !empty); // checks subscription_intent_rule with check_subscription_intent in connections::subscriptions::tests::intent_checks_utf8_bytes_and_both_control_ranges
+}
+
+pub fn check_login_write_expired(at: i128) {
+    let cancel = login_write_expired(at, at, Some(3));
+    let complete = login_write_expired(at, at, Some(1));
+    let heartbeat = login_write_expired(at, at, None);
+    let expiry = login_write_expired(at, at, Some(2));
+    let before = login_write_expired(-1, 0, Some(3));
+    let after = login_write_expired(0, -1, Some(1));
+    assert(cancel && complete && heartbeat && !expiry && !before && after); // checks login_write_expired_rule with check_login_write_expired in connections::subscriptions::tests::login_write_checks_the_exact_deadline_after_authority
+}
+
+pub fn check_subscription_cache_changed(current: &str) {
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    let first = subscription_cache_changed(None, current);
+    let same = subscription_cache_changed(Some(current), current);
+    let changed = subscription_cache_changed(Some("a"), "b");
+    assert(!first && !same && changed); // checks subscription_cache_changed_rule with check_subscription_cache_changed in connections::subscriptions::tests::refresh_cases::forced_refresh_waits_for_a_byte_change_or_claims_the_lease
+}
+
 }

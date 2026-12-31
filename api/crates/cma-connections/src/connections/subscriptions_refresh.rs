@@ -61,18 +61,16 @@ pub(super) trait RefreshPort: Sync {
     ) -> impl Future<Output = Result<Self::Cache, Self::Error>> + Send;
 }
 
+// formal: core — Preserve the existing cache reference or report sign-in required. | rules::refresh_cached_value
 pub(super) fn cache(record: &SubscriptionRecord) -> Result<&SecretValue, SubscriptionError> {
-    record
-        .cache
-        .as_ref()
-        .ok_or(SubscriptionError::SignInRequired)
+    rules::refresh_cached_value(record.cache.as_ref(), SubscriptionError::SignInRequired)
 }
 
 async fn record<P: RefreshPort>(port: &P, owner: &SubjectId) -> Result<P::Record, P::Error> {
     checked_subscription_record(port.get(owner).await, owner)
 }
 
-// formal: open — RefreshPort, SystemTime and Tokio sleep deliver cache, lease and CAS observations. The checked claim and publication plans select refresh, reread or refusal. The async ordering remains open. | refresh_publication_rule
+// formal: blocked — RefreshPort, borrowed SecretValue, SystemTime and Tokio sleep supply cache, lease and CAS observations. refresh_cached_value, subscription_cache_changed, reusable_token, wait_for_refresh, owns_refresh, subscription_write and refresh_publication choose reuse, reread or publication. | connections::subscriptions::tests::refresh_cases::completion_cas_is_bounded_and_unknown_write_is_never_retried
 pub(super) async fn tokens_within<P: RefreshPort>(
     port: &P,
     owner: &SubjectId,
@@ -89,10 +87,13 @@ pub(super) async fn tokens_within<P: RefreshPort>(
         }) {
             return Err(SubscriptionError::SignInRequired.into());
         }
-        let refreshed_elsewhere = original_cache
-            .as_ref()
-            .is_some_and(|original| original.borrow() != current_cache);
-        if crate::rules::reusable_token(
+        let refreshed_elsewhere = rules::subscription_cache_changed(
+            original_cache
+                .as_ref()
+                .map(|original| original.borrow().expose()),
+            current_cache.expose(),
+        );
+        if rules::reusable_token(
             tokens.borrow().usable_at(SystemTime::now()),
             force,
             refreshed_elsewhere,

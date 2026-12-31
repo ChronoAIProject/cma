@@ -705,3 +705,50 @@ pub fn lease_event(outcome: &Result<bool, LeaseRefusal>) -> LeaseEvent {
         Err(LeaseRefusal::Unavailable) => LeaseEvent::Unavailable,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum QueuePoll {
+    Withdrawal,
+    Deadline,
+    Permit,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures queue_poll_order_rule(result@)))]
+pub fn queue_poll_order() -> [QueuePoll; 3] {
+    [
+        QueuePoll::Withdrawal,
+        QueuePoll::Deadline,
+        QueuePoll::Permit,
+    ]
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum QueueRefusal {
+    Withdrawn,
+    TimedOut,
+    Capacity,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug)]
+pub enum Refusal {
+    Limited(u64),
+    Draining,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures queue_result_rule(attempt, result)))]
+pub fn queue_result<T>(attempt: Result<T, QueueRefusal>) -> Result<T, Refusal> {
+    match attempt {
+        Ok(permit) => Ok(permit),
+        Err(QueueRefusal::Withdrawn) => Err(Refusal::Draining),
+        Err(QueueRefusal::Capacity | QueueRefusal::TimedOut) => Err(Refusal::Limited(1)),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures anonymous_charge_rule(permit, wait, result)))]
+pub fn anonymous_charge<T>(permit: T, wait: Option<u64>) -> Result<T, Refusal> {
+    match wait {
+        Some(wait) => Err(Refusal::Limited(wait)),
+        None => Ok(permit),
+    }
+}
