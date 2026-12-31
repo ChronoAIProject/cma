@@ -4,6 +4,9 @@ use crate::store::sandbox_transactions::ApplyError;
 use cma_am_mongo_primitives::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
+use cma_core_store::sandbox_transactions::pause_source::{
+    pause_source_authority_matches, PauseReplayTarget, RetainedPauseSource,
+};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::Sandbox;
@@ -45,6 +48,7 @@ impl MongoSandboxStore {
     }
 
     /// Recover the admitted Suspend after the original boot has stopped.
+    // formal: core — Validate the persisted Home and match the actual binding before reading the retained permit. | sandbox_transactions::pause_source::pause_source_authority_matches
     pub(crate) async fn read_pause_suspend_replay(
         &self,
         ctx: &OperationContext,
@@ -79,13 +83,22 @@ impl MongoSandboxStore {
             .ok_or(SandboxStoreError::Conflict)?;
         home.validate_for(&sandbox)
             .map_err(|_| SandboxStoreError::Conflict)?;
-        if source.runtime_id != *runtime_id
-            || source.boot_id.as_ref() != Some(boot_id)
-            || home.home_identity != *home_identity
-            || Some(ctx.runtime_generation) != source.provision_generation
-            || sandbox.lifecycle.runtime_generation_high_water != ctx.runtime_generation
-            || row.get_str("runtime_image").ok() != Some(source.runtime_version.as_str())
-        {
+        let retained = RetainedPauseSource {
+            runtime_id: &source.runtime_id,
+            boot_id: source.boot_id.as_deref(),
+            home_identity: &home.home_identity,
+            binding_generation: source.provision_generation,
+            generation_high_water: sandbox.lifecycle.runtime_generation_high_water,
+            runtime_image: &source.runtime_version,
+            stored_image: row.get_str("runtime_image").ok(),
+        };
+        let target = PauseReplayTarget {
+            runtime_id,
+            boot_id,
+            home_identity,
+            generation: ctx.runtime_generation,
+        };
+        if !pause_source_authority_matches(&retained, &target) {
             return Err(SandboxStoreError::Conflict);
         }
         read_forward_permit(

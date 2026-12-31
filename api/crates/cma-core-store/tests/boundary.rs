@@ -589,3 +589,5 @@ mod legacy_receipts;
 mod pause_suspend_source;
 #[path = "boundary/pause_publication.rs"]
 mod pause_publication;
+#[path = "boundary/pause_store_intake.rs"]
+mod pause_store_intake;

@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/pause_roster_spec.rs
++++ b/src/sandbox_transactions/pause_roster_spec.rs
+@@ -17,3 +17,3 @@
+             None => complete == Ok::<bool, E>(true),
+-            Some(Ok(_)) => complete == Ok::<bool, E>(false),
++            Some(Ok(_)) => complete is Ok,
+             Some(Err(error)) => complete == Err::<bool, E>(error),

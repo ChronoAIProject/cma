@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/pause_roster.rs
++++ b/src/sandbox_transactions/pause_roster.rs
+@@ -16,3 +16,3 @@
+ pub fn roster_workspace_matches(stored: (&str, &str), sandbox_id: &str, owner: &str) -> bool {
+-    stored.0 == sandbox_id && stored.1 == owner
++    stored.0 == sandbox_id
+ }

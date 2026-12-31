@@ -3,4 +3,6 @@
 #[doc(hidden)]
 pub mod pause_publication;
 #[doc(hidden)]
+pub mod pause_roster;
+#[doc(hidden)]
 pub mod pause_source;

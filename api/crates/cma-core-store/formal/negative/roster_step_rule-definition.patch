@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/pause_roster_spec.rs
++++ b/src/sandbox_transactions/pause_roster_spec.rs
+@@ -24,3 +24,3 @@
+         &&& (step is Complete) == !pending
+-        &&& (step is Conflict) == (pending && (rows as int) < page_size as int)
++        &&& (step is Conflict) ==> pending
+     }

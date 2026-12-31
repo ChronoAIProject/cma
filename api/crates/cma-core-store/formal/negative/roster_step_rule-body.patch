@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/pause_roster.rs
++++ b/src/sandbox_transactions/pause_roster.rs
+@@ -43,3 +43,3 @@
+     } else if revive_agent_slot_available(rows, page_size) {
+-        RosterStep::Conflict
++        RosterStep::ReadNext
+     } else {

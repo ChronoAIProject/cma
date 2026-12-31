@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/pause_source.rs
++++ b/src/sandbox_transactions/pause_source.rs
+@@ -49,3 +49,3 @@
+     retained.runtime_id == target.runtime_id
+-        && matches!(retained.boot_id, Some(boot) if boot == target.boot_id)
++        && matches!(retained.boot_id, Some(boot) if boot != target.boot_id)
+         && retained.home_identity == target.home_identity
