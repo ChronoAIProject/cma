@@ -1,4 +1,5 @@
 //! Read the attached runtime of an Agent in one snapshot, between two checks of its owner.
+use futures_util::future::BoxFuture;
 use layer2_core::{
     agent_ownership::{OwnershipError, OwnershipToken},
     sandbox::{
@@ -10,7 +11,7 @@ use mongodb::{
     bson::{doc, Document},
     ClientSession, Collection,
 };
-use std::{fmt::Display, future::Future};
+use std::fmt::Display;
 use uuid::Uuid;
 
 use super::{
@@ -34,22 +35,21 @@ pub struct RuntimeAttachmentWitness {
     pub attachment: RuntimeAttachment,
 }
 
-/// What the application adds: its owner check, the form of two rows and its test of a reopen.
-pub trait AttachmentSource: Sync {
-    fn core_store(&self) -> &CoreStore;
+/// Whether a token is still current. Without an ownership store there is no answer.
+pub type OwnerCheck = Option<Result<(), OwnershipError>>;
 
-    fn read_agent(row: &Document) -> Result<Agent, SandboxStoreError>;
+/// Ask the ownership of the application about this token.
+pub type CheckOwner<S> = for<'a> fn(&'a S, &'a OwnershipToken) -> BoxFuture<'a, OwnerCheck>;
 
-    fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError>;
-
+/// The rows of the store, and what the application still owns of this read.
+pub struct AttachmentRead<'a, S> {
+    pub store: &'a S,
+    pub core: &'a CoreStore,
+    pub read_agent: fn(&Document) -> Result<Agent, SandboxStoreError>,
+    pub read_sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
     /// Whether this operation and fence belong to the running reopen of the Sandbox.
-    fn reopens(sandbox: &Sandbox, operation: &str, fence: u64) -> bool;
-
-    /// Ask whether the token is still current. Without an ownership store there is no answer.
-    fn check_owner(
-        &self,
-        owner: &OwnershipToken,
-    ) -> impl Future<Output = Option<Result<(), OwnershipError>>> + Send;
+    pub reopens: fn(&Sandbox, &str, u64) -> bool,
+    pub check_owner: CheckOwner<S>,
 }
 
 /// A startup claim with the proof of its open.
@@ -58,28 +58,29 @@ pub type ProvedStartup<'a> = (&'a AgentStartupClaim, &'a AgentStartupReady);
 /// Recheck the live owner on either side of a read-only snapshot. On
 /// startup, additionally verify the exact Phase C witness and operation.
 // formal: core — Give a witness only when its owner is current before and after the snapshot. | Ownership store of the caller | Read nothing for another owner, and check again only for a found witness. | agent_runtime_attachment::rules::owner_current
-pub async fn read_runtime_attachment<S: AttachmentSource>(
-    source: &S,
+pub async fn read_runtime_attachment<S: Sync>(
+    source: &AttachmentRead<'_, S>,
     owner: &OwnershipToken,
     startup: Option<ProvedStartup<'_>>,
 ) -> Result<Option<RuntimeAttachmentWitness>, SandboxStoreError> {
-    if !owner_current(source.check_owner(owner).await).map_err(unavailable)? {
+    let check = || (source.check_owner)(source.store, owner);
+    if !owner_current(check().await).map_err(unavailable)? {
         return Ok(None);
     }
     let witness = attachment_snapshot(source, owner, startup).await?;
-    if witness.is_some() && !owner_current(source.check_owner(owner).await).map_err(unavailable)? {
+    if witness.is_some() && !owner_current(check().await).map_err(unavailable)? {
         return Ok(None);
     }
     Ok(witness)
 }
 
 // formal: core — Accept the attached runtime only with a live Agent, its conversation, its startup and its three parents. | MongoDB driver and Layer 2 rows | Read the Agent, its first command, the Sandbox, the Workspace, the Worktree and the checkpoint in this order in one snapshot, and stop at the first one that does not agree. Also decided by agent_runtime_attachment::rules::conversation_attached, agent_runtime_attachment::rules::sandbox_attached, agent_runtime_attachment::rules::workspace_attached, agent_runtime_attachment::rules::worktree_attached, agent_runtime_attachment::rules::tree_proved. | agent_runtime_attachment::rules::agent_attached
-async fn attachment_snapshot<S: AttachmentSource>(
-    source: &S,
+async fn attachment_snapshot<S: Sync>(
+    source: &AttachmentRead<'_, S>,
     owner: &OwnershipToken,
     startup: Option<ProvedStartup<'_>>,
 ) -> Result<Option<RuntimeAttachmentWitness>, SandboxStoreError> {
-    let core = source.core_store();
+    let core = source.core;
     let agents = core.agents();
     let mut session = agents
         .client()
@@ -91,7 +92,7 @@ async fn attachment_snapshot<S: AttachmentSource>(
     let Some(row) = find(&agents, own, &mut session).await? else {
         return Ok(None);
     };
-    let agent = S::read_agent(&row)?;
+    let agent = (source.read_agent)(&row)?;
     if !agent_attached(
         agent.status,
         agent.requested_stop_reason.is_some(),
@@ -126,7 +127,7 @@ async fn attachment_snapshot<S: AttachmentSource>(
     else {
         return Ok(None);
     };
-    let sandbox = S::read_sandbox(&sandbox)?;
+    let sandbox = (source.read_sandbox)(&sandbox)?;
     if !sandbox_attached(
         sandbox.status == SandboxStatus::Active,
         attachment.matches_runtime(&sandbox),
@@ -171,7 +172,7 @@ async fn attachment_snapshot<S: AttachmentSource>(
     }
     // A Sandbox reopen advances the conversation to at least the replacement
     // boot's generation (or higher if a prior Agent Restart already exceeded it).
-    let reopened = S::reopens(&sandbox, &attachment.rt_op_id, attachment.authority_fence);
+    let reopened = (source.reopens)(&sandbox, &attachment.rt_op_id, attachment.authority_fence);
     if let Some(stream) = observed_stream(&row, &agent, &attachment, reopened)? {
         attachment.stream_id = Some(stream);
     }

@@ -8,7 +8,10 @@ use cma_core_store::{
     agent_runtime_attachment::{
         decode, invalid,
         rules::{owner_current, sandbox_attached},
-        witness::{read_runtime_attachment, AttachmentSource, RuntimeAttachmentWitness},
+        witness::{
+            read_runtime_attachment, AttachmentRead, OwnerCheck, ProvedStartup,
+            RuntimeAttachmentWitness,
+        },
         FIELD,
     },
     conversation_checkpoint_storage::FIELD as CHECKPOINT,
@@ -45,13 +48,12 @@ const WHOLE: [&str; 6] = [
     "owner",
 ];
 
-type Check = Option<Result<(), OwnershipError>>;
 type Steps = Arc<Mutex<Vec<String>>>;
 
 /// The application of these tests: it answers each owner check in turn.
 struct Source {
     core: CoreStore,
-    checks: Mutex<Vec<Check>>,
+    checks: Mutex<Vec<OwnerCheck>>,
     steps: Steps,
     owner: OwnershipToken,
 }
@@ -61,27 +63,29 @@ fn record<T: DeserializeOwned>(row: &Document) -> Result<T, SandboxStoreError> {
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
 }
 
-impl AttachmentSource for Source {
-    fn core_store(&self) -> &CoreStore {
-        &self.core
-    }
-
-    fn read_agent(row: &Document) -> Result<Agent, SandboxStoreError> {
-        record(row)
-    }
-
-    fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError> {
-        record(row)
-    }
-
-    fn reopens(sandbox: &Sandbox, operation: &str, fence: u64) -> bool {
-        sandbox.name == "reopened" && operation == "b".repeat(64) && fence == 9
-    }
-
-    async fn check_owner(&self, owner: &OwnershipToken) -> Check {
-        assert_eq!(owner, &self.owner);
-        self.steps.lock().unwrap().push("owner".into());
-        self.checks.lock().unwrap().remove(0)
+impl Source {
+    async fn read(
+        &self,
+        owner: &OwnershipToken,
+        startup: Option<ProvedStartup<'_>>,
+    ) -> Result<Option<RuntimeAttachmentWitness>, SandboxStoreError> {
+        let source = AttachmentRead {
+            store: self,
+            core: &self.core,
+            read_agent: record,
+            read_sandbox: record,
+            reopens: |sandbox, operation, fence| {
+                sandbox.name == "reopened" && operation == "b".repeat(64) && fence == 9
+            },
+            check_owner: |source, owner| {
+                Box::pin(async move {
+                    assert_eq!(owner, &source.owner);
+                    source.steps.lock().unwrap().push("owner".into());
+                    source.checks.lock().unwrap().remove(0)
+                })
+            },
+        };
+        read_runtime_attachment(&source, owner, startup).await
     }
 }
 
@@ -95,7 +99,7 @@ struct Rows {
     /// Fields that the row of the Agent gets last. A field without a value is removed.
     fields: Vec<(&'static str, Option<Bson>)>,
     missing: &'static str,
-    checks: Vec<Check>,
+    checks: Vec<OwnerCheck>,
 }
 
 fn rows() -> Rows {
@@ -178,7 +182,7 @@ impl Rows {
             owner: self.startup.owner.clone(),
         };
         let startup = with_startup.then_some((&self.startup.claim, &self.startup.proof));
-        let witness = read_runtime_attachment(&source, &self.startup.owner, startup).await;
+        let witness = source.read(&self.startup.owner, startup).await;
         let steps = steps.lock().unwrap().clone();
         Read {
             witness,
@@ -313,7 +317,7 @@ async fn the_rows_are_read_in_one_snapshot() {
         steps: Steps::default(),
         owner: rows.startup.owner.clone(),
     };
-    let failed = read_runtime_attachment(&source, &rows.startup.owner, None).await;
+    let failed = source.read(&rows.startup.owner, None).await;
     assert!(
         matches!(failed, Err(SandboxStoreError::Unavailable(text)) if text.contains("no answer"))
     );
