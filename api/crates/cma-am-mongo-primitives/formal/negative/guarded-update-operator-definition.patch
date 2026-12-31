@@ -1,0 +1,7 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -51,2 +51,2 @@
+-    &&& (result is Rename) <==> (has_document && rename)
+-    &&& (result is Update) <==> (has_document && operator_name && !rename)
++    &&& (result is Rename) ==> (has_document && rename)
++    &&& (result is Update) ==> (has_document && operator_name)

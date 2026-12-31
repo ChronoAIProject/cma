@@ -1,0 +1,5 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -86,1 +86,1 @@
+-    ["retired", "deleted", "removed"]
++    ["deleted", "retired", "removed"]

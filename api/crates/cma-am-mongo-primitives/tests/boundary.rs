@@ -170,3 +170,6 @@ fn collection_and_bson_reexports_keep_original_items() {
     same(signed, cma_kit_mongo::signed);
     same(unsigned, cma_kit_mongo::unsigned);
 }
+
+#[path = "boundary/guarded_boundary.rs"]
+mod guarded_boundary;

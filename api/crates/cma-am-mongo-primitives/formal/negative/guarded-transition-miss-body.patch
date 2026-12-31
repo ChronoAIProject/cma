@@ -1,0 +1,5 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -62,1 +62,1 @@
+-        FenceCheck::StaleFence => TransitionOutcome::StaleFence,
++        FenceCheck::StaleFence => TransitionOutcome::Superseded,

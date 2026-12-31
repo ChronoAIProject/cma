@@ -1,6 +1,11 @@
 //! MongoDB driver conventions shared by Agent Manager persistence adapters.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 pub mod guarded;
+
+#[cfg(verus_keep_ghost)]
+include!("lib_spec.rs");
 
 pub use cma_kit_mongo::{majority_collection, record_bson, signed, unsigned};
 

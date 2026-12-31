@@ -1,0 +1,5 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -55,1 +55,1 @@
+-    current.checked_add(1)
++    current.checked_add(2)

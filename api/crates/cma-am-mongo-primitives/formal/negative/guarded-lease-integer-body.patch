@@ -1,0 +1,5 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -193,1 +193,1 @@
+-        Some(_) => Err("op_fence must not be negative"),
++        Some(_) => Err("invalid stored op_fence"),

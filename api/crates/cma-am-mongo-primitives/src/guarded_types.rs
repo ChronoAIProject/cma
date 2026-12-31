@@ -1,6 +1,10 @@
 use std::{error::Error, fmt};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum TransitionOutcome {
     Applied,
     Superseded,
@@ -8,6 +12,7 @@ pub enum TransitionOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum FenceCheck {
     Current,
     Superseded,
@@ -15,6 +20,7 @@ pub enum FenceCheck {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum PreemptionOutcome {
     Applied { fence: u64 },
     Superseded,
@@ -23,17 +29,16 @@ pub enum PreemptionOutcome {
 
 /// Location of the persisted generation that authorized a metadata write.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum RuntimeGenerationField {
     AgentConversation,
     SandboxProvision,
 }
 
 impl RuntimeGenerationField {
+    // formal: core — Read the path recorded for the supplied generation field. | guarded::rules::guarded_generation_path
     pub(super) fn path(self) -> &'static str {
-        match self {
-            Self::AgentConversation => "record.conversation.runtime_generation",
-            Self::SandboxProvision => "record.runtime.provision_generation",
-        }
+        super::rules::guarded_generation_path(self)
     }
 }
 
@@ -62,6 +67,7 @@ impl Error for GuardedWriteError {
 }
 
 impl From<mongodb::error::Error> for GuardedWriteError {
+    // formal: no decision — Wrap the original MongoDB error in the Mongo variant.
     fn from(error: mongodb::error::Error) -> Self {
         Self::Mongo(error)
     }

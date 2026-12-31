@@ -1,15 +1,27 @@
-use super::*;
-use bson::oid::ObjectId;
+use bson::{doc, oid::ObjectId, Bson, Document};
+use cma_am_mongo_primitives::guarded::{
+    check_fence, lifecycle_admission_filter, preempt_with_fence, side_write_generation_filter,
+    side_write_with_generation, side_write_with_generation_where, transition_with_fence,
+    transition_with_fence_where, FenceCheck, GuardedWriteError, PreemptionOutcome,
+    RuntimeGenerationField, TransitionOutcome,
+};
 use mongodb::{
     event::{command::CommandEvent, EventHandler},
     options::ClientOptions,
-    Client,
+    Client, ClientSession, Collection,
 };
 use std::{
     sync::{mpsc, Arc, Mutex},
     time::Duration,
 };
 use tokio::{sync::Notify, time::timeout};
+
+const LEASE: &str = "op_lease";
+const FENCE: &str = "op_fence";
+const GENERATION: &str = "runtime_generation";
+const STATUS: &str = "status";
+
+const FENCE_PATH: &str = "op_lease.op_fence";
 
 async fn fixture() -> (Collection<Document>, ClientSession) {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
@@ -19,6 +31,108 @@ async fn fixture() -> (Collection<Document>, ClientSession) {
     let coll = db.collection("lifecycle");
     let session = client.start_session().await.unwrap();
     (coll, session)
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn mongo_guarded_transition_checks_then_writes_and_rereads_only_on_miss() {
+    let (events, observed) = mpsc::channel();
+    let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            if event.command.get_str("comment").is_ok_and(|comment| {
+                matches!(comment, "lifecycle.transition" | "lifecycle.read_fence")
+            }) {
+                events.send(event.command).unwrap();
+            }
+        }
+    }));
+    let client = Client::with_options(options).unwrap();
+    let coll: Collection<Document> = client
+        .database(&format!("guarded_order_{}", ObjectId::new().to_hex()))
+        .collection("lifecycle");
+    coll.insert_one(doc! { "_id": "resource", STATUS: "pending", LEASE: { FENCE: 7_i64 } })
+        .await
+        .unwrap();
+    let mut session = client.start_session().await.unwrap();
+    session.start_transaction().await.unwrap();
+    let refused = transition_with_fence(
+        &coll,
+        &mut session,
+        "resource",
+        7,
+        "pending",
+        doc! { "$set": { FENCE_PATH: 8_i64 } },
+    )
+    .await;
+    assert!(
+        matches!(refused, Err(GuardedWriteError::Invalid(detail)) if detail == "guarded mutation touches a protected lifecycle field")
+    );
+    assert!(observed.try_recv().is_err());
+
+    for (fence, expected) in [
+        (7, TransitionOutcome::Applied),
+        (6, TransitionOutcome::StaleFence),
+    ] {
+        let outcome = transition_with_fence(
+            &coll,
+            &mut session,
+            "resource",
+            fence,
+            "pending",
+            doc! { "$set": { STATUS: "active" } },
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome, expected);
+        let update = observed.try_recv().expect("guarded update");
+        assert_eq!(update.get_str("comment").unwrap(), "lifecycle.transition");
+        let update_row = update.get_array("updates").unwrap()[0]
+            .as_document()
+            .unwrap();
+        let filter = update_row.get_document("q").unwrap();
+        assert_eq!(filter.get_str("_id").unwrap(), "resource");
+        assert_eq!(filter.get_i64(FENCE_PATH).unwrap(), fence as i64);
+        assert_eq!(
+            update_row.get_document("u").unwrap(),
+            &doc! { "$set": { STATUS: "active" } }
+        );
+        if expected == TransitionOutcome::StaleFence {
+            let find = observed.try_recv().expect("fence reread on miss");
+            assert_eq!(find.get_str("comment").unwrap(), "lifecycle.read_fence");
+            assert_eq!(
+                find.get_document("filter").unwrap(),
+                &doc! { "_id": "resource" }
+            );
+            assert_eq!(
+                find.get_document("projection").unwrap(),
+                &doc! { "_id": 0, LEASE: 1, STATUS: 1 }
+            );
+            assert_eq!(
+                update.get_document("lsid").unwrap(),
+                find.get_document("lsid").unwrap()
+            );
+            assert_eq!(
+                update.get_i64("txnNumber").unwrap(),
+                find.get_i64("txnNumber").unwrap()
+            );
+        }
+        assert!(observed.try_recv().is_err());
+    }
+    session.commit_transaction().await.unwrap();
+    let stored = coll
+        .find_one(doc! { "_id": "resource" })
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.get_str(STATUS).unwrap(), "active");
+    assert_eq!(
+        stored.get_document(LEASE).unwrap().get(FENCE),
+        Some(&Bson::Int64(7))
+    );
+    coll.drop().await.unwrap();
 }
 
 #[tokio::test]
@@ -471,7 +585,7 @@ async fn mongo_metadata_write_binds_nested_generation_and_caller_predicates() {
         doc! { "$set": { "record": Document::new() } },
         doc! { "$set": { "record.status": "deleted" } },
         doc! { "$set": { "record.op_lease": { FENCE: 99 } } },
-        doc! { "$rename": { "record.metadata": AgentConversation.path() } },
+        doc! { "$rename": { "record.metadata": "record.conversation.runtime_generation" } },
     ] {
         assert!(matches!(
             side_write_with_generation_where(
@@ -572,7 +686,10 @@ async fn mongo_preemption_replaces_lease_and_rolls_back_with_the_transaction() {
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(stored_fence(&original).unwrap(), Some(7));
+    assert_eq!(
+        original.get_document(LEASE).unwrap().get(FENCE),
+        Some(&Bson::Int32(7))
+    );
     assert_eq!(original.get_str(STATUS).unwrap(), "starting");
     assert!(!original.contains_key("related_write"));
 
@@ -681,6 +798,9 @@ async fn mongo_preemption_cannot_replace_a_concurrently_advanced_fence() {
         .unwrap()
         .unwrap();
     assert_eq!(stored.get_str(STATUS).unwrap(), "deleting");
-    assert_eq!(stored_fence(&stored).unwrap(), Some(8));
+    assert_eq!(
+        stored.get_document(LEASE).unwrap().get(FENCE),
+        Some(&Bson::Int64(8))
+    );
     coll.drop().await.unwrap();
 }

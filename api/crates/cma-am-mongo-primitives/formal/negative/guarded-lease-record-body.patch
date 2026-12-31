@@ -1,0 +1,5 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -183,1 +183,1 @@
+-        ObservedLease::Envelope(lease) => Ok(Some(lease)),
++        ObservedLease::Envelope(lease) => Ok(None),

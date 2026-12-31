@@ -1,0 +1,5 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -125,1 +125,1 @@
+-    &&& (result is Some) ==> result->Some_0 == observed->Some_0.0
++    &&& (result is Some) ==> !terminal

@@ -1,0 +1,5 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -71,1 +71,1 @@
+-    status == retired || status == deleted || status == removed
++    status == retired || status == deleted
