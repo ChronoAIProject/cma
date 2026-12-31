@@ -87,9 +87,17 @@ fn debt_retry_floor_rule() {
 }
 #[test]
 fn home_debt_origin_rule() {
-    assert!(home_debt_origin(true, true, true));
-    assert!(!home_debt_origin(true, true, false));
-    assert!(!home_debt_origin(true, false, true));
+    let original = ("sandbox", "owner", "home-debt");
+    assert!(home_debt_origin(original, original));
+    assert!(!home_debt_origin(
+        original,
+        ("foreign", "owner", "home-debt")
+    ));
+    assert!(!home_debt_origin(
+        original,
+        ("sandbox", "foreign", "home-debt")
+    ));
+    assert!(!home_debt_origin(original, ("sandbox", "owner", "foreign")));
 }
 #[test]
 fn home_dispatch_route_rule() {

@@ -13,9 +13,12 @@ fn filter(debt: &DebtCandidate, target: &DispatchedHome) -> Result<Document, Wri
         .as_ref()
         .ok_or(WriterError::Invalid("missing Home retirement origin"))?;
     if !home_debt_origin(
-        origin.sandbox_id.as_str() == debt.sandbox_id,
-        origin.owner_id == debt.owner_id,
-        origin.debt_key(CompensationDebtKind::HomeStorageRelease) == debt.debt_key,
+        (
+            origin.sandbox_id.as_str(),
+            origin.owner_id.as_str(),
+            &origin.debt_key(CompensationDebtKind::HomeStorageRelease),
+        ),
+        (&debt.sandbox_id, debt.owner_id.as_str(), &debt.debt_key),
     ) {
         return Err(WriterError::Invalid("Home retirement origin mismatch"));
     }

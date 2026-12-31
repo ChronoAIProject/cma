@@ -33,8 +33,8 @@ pub open spec fn debt_reference_retirement_rule(prior: u64, retire: u64, exact: 
 pub open spec fn debt_retry_floor_rule(due: i64, floor: i64, result: i64) -> bool {
     result >= due && result >= floor && (result == due || result == floor)
 }
-pub open spec fn home_debt_origin_rule(sandbox: bool, owner: bool, key: bool, result: bool) -> bool {
-    result <==> (sandbox && owner && key)
+pub open spec fn home_debt_origin_rule(origin: (&str, &str, &str), debt: (&str, &str, &str), result: bool) -> bool {
+    result <==> ((origin.0@, origin.1@, origin.2@) == (debt.0@, debt.1@, debt.2@))
 }
 pub open spec fn home_dispatch_route_rule(dispatch: u64, origin: u64, grouped: bool, result: HomeDispatchRoute) -> bool {
     match result {

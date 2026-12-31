@@ -46,11 +46,15 @@ pub fn check_debt_retry_floor_rule(due: i64, floor: i64) {
     let clamped = debt_retry_floor(5, 10);
     assert(clamped == 10); // checks debt_retry_floor_rule with outbox_finality_client::check_debt_retry_floor_rule in outbox_finality::debt_retry_floor_rule
 }
-pub fn check_home_debt_origin_rule() {
-    let origin = home_debt_origin(true, true, true);
-    assert(origin);
-    let foreign = home_debt_origin(true, true, false);
-    assert(!foreign); // checks home_debt_origin_rule with outbox_finality_client::check_home_debt_origin_rule in outbox_finality::home_debt_origin_rule
+pub fn check_home_debt_origin_rule(origin: (&str, &str, &str), debt: (&str, &str, &str)) {
+    let matches = home_debt_origin(origin, debt);
+    let original = ("sandbox", "owner", "home-debt");
+    let exact = home_debt_origin(original, original);
+    let foreign_sandbox = home_debt_origin(original, ("other", "owner", "home-debt"));
+    let foreign_owner = home_debt_origin(original, ("sandbox", "other", "home-debt"));
+    let foreign_key = home_debt_origin(original, ("sandbox", "owner", "other"));
+    let ghost same = origin.0@ == debt.0@ && origin.1@ == debt.1@ && origin.2@ == debt.2@;
+    assert((matches <==> same) && exact && !foreign_sandbox && !foreign_owner && !foreign_key); // checks home_debt_origin_rule with outbox_finality_client::check_home_debt_origin_rule in outbox_finality::home_debt_origin_rule
 }
 pub fn check_home_dispatch_route_rule() {
     let original = home_dispatch_route(2, 2, false);

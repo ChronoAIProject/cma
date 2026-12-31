@@ -105,9 +105,9 @@ pub fn debt_retry_floor(due: i64, floor: i64) -> i64 {
 }
 
 // Rule — A dispatched Home debt must identify its original Sandbox, owner and deterministic retirement debt key.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures home_debt_origin_rule(sandbox, owner, key, result)))]
-pub fn home_debt_origin(sandbox: bool, owner: bool, key: bool) -> bool {
-    sandbox && owner && key
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures home_debt_origin_rule(origin, debt, result)))]
+pub fn home_debt_origin(origin: (&str, &str, &str), debt: (&str, &str, &str)) -> bool {
+    origin.0 == debt.0 && origin.1 == debt.1 && origin.2 == debt.2
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
