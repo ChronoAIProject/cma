@@ -119,7 +119,10 @@ impl BackgroundWork {
             let woken = self.wake.notified();
             tokio::pin!(woken);
             woken.as_mut().enable();
-            let next = self.progress.lock().unwrap().next;
+            let next = {
+                let progress = self.progress.lock().unwrap();
+                progress.next
+            };
             if background_due(next.saturating_duration_since(Instant::now()).as_nanos()) {
                 break;
             }

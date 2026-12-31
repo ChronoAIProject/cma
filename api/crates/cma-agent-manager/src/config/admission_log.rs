@@ -12,11 +12,12 @@ pub fn from_lookup(
     let Some(value) = nonempty_setting(configured.as_deref()) else {
         return Ok(Vec::new());
     };
-    let Some(entries) = split_admission_cohort(value)
-        .filter(|entries| admission_cohort_entries_valid(entries))
-    else {
-        return Err("CHRONO_AGENT_LOG_ADMISSION_AGENTS must contain at most 16 unique Agent ids".into());
-    };
+    const INVALID: &str =
+        "CHRONO_AGENT_LOG_ADMISSION_AGENTS must contain at most 16 unique Agent ids";
+    let entries = split_admission_cohort(value).ok_or(INVALID)?;
+    if !admission_cohort_entries_valid(&entries) {
+        return Err(INVALID.into());
+    }
     Ok(sorted_unique_config_tokens(&entries)
         .into_iter()
         .map(|entry| layer2_core::AgentId(entry.into()))

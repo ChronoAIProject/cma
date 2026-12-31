@@ -6,10 +6,13 @@ pub fn from_lookup(
 ) -> Result<u16, String> {
     const KEY: &str = "CHRONO_SANDBOX_GLOBAL_LIMIT";
     let value = lookup(KEY)?.unwrap_or_else(|| "0".into());
-    crate::scalar_config_decision::unsigned_decimal(value.as_bytes(), false)
-        .filter(|limit| crate::scalar_config_decision::unsigned_in_range(*limit, 0, 4096))
-        .map(|limit| limit as u16)
-        .ok_or_else(|| format!("{KEY} must be an integer from 0 to 4096"))
+    let invalid = || format!("{KEY} must be an integer from 0 to 4096");
+    let limit = crate::scalar_config_decision::unsigned_decimal(value.as_bytes(), false)
+        .ok_or_else(invalid)?;
+    if !crate::scalar_config_decision::unsigned_in_range(limit, 0, 4096) {
+        return Err(invalid());
+    }
+    Ok(limit as u16)
 }
 
 #[cfg(test)]

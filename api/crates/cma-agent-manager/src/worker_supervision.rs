@@ -153,7 +153,8 @@ impl Activity {
         waiting: &'static str,
         wake: Option<Instant>,
     ) {
-        self.0.lock().unwrap().update(status, phase, waiting, wake);
+        let mut state = self.0.lock().unwrap();
+        State::update(&mut state, status, phase, waiting, wake);
     }
     // formal: core — Apply the proved restart state to the worker before the new scheduler attempt. | worker_state_decision::worker_restart
     fn begin_attempt(&self) {
@@ -261,10 +262,13 @@ pub async fn discover<T, E>(
         }
     }
     if let Some(activity) = &activity {
-        activity.0.lock().unwrap().discovery_started = Some(Instant::now());
+        let started = Instant::now();
+        let mut state = activity.0.lock().unwrap();
+        state.discovery_started = Some(started);
     }
     let _guard = Discovery(activity);
-    match timed_outcome(tokio::time::timeout(DISCOVERY_DEADLINE, read).await) {
+    let result = tokio::time::timeout(DISCOVERY_DEADLINE, read).await;
+    match timed_outcome(result) {
         TimedOutcome::Finished(result) => result,
         TimedOutcome::TimedOut => Err(timeout_error),
     }
