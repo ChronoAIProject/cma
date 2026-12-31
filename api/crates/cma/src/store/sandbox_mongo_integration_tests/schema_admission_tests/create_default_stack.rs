@@ -19,7 +19,6 @@ use super::{
     WorkspaceService,
 };
 use crate::store::sandbox_mongo_integration_tests::workspace_admission_tests::seed_fixture_default_profiles;
-use cma_core_store::CoreStore;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]

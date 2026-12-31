@@ -7,7 +7,7 @@ use crate::store::sandboxes::read_sandbox;
 use cma_core_store::guarded::GuardedWriteError;
 use cma_core_store::retained_provider_readback::revive_dispatch::revive_dispatch_from_row;
 use cma_core_store::retained_provider_readback::revive_readback::{
-    executing_before_deadline, RetainedReviveInputs, RetainedReviveRecords,
+    RetainedReviveInputs, RetainedReviveRecords,
 };
 pub(crate) use cma_core_store::retained_provider_readback::ReviveBatchDispatch;
 use cma_core_store::retained_provider_readback::ReviveCredentialRenewal;

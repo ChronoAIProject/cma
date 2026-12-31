@@ -10,7 +10,6 @@ mod tests {
     use layer2_core::sandbox::Sandbox;
     use layer2_core::sandbox::SandboxCredentialSource;
     use mongodb::bson::{self, doc, Document};
-    use mongodb::ClientSession;
 
     fn issued_fields() -> Document {
         doc! {
