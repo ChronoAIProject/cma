@@ -1,8 +1,46 @@
 use cma_operation_runner::agent_ownership::effect_owner_rules::{
-    authority_state, claim_has_epoch, effect_needs_permit, owned_work, owner_covers,
-    permit_is_missing, recorded_owner_is_live, unowned_work, AuthorityState, DiscoveredWork,
+    authority_state, claim_has_epoch, discovered_candidate, discovery_live_owner, effect_needs_permit,
+    owned_work, owner_covers, permit_is_missing, recorded_owner_is_live, unowned_work, AuthorityState,
+    DiscoveredWork,
 };
-use cma_operation_runner::agent_ownership::{Member, PROTOCOL_VERSION};
+use cma_operation_runner::agent_ownership::{Member, OwnershipLease, OwnershipToken, PROTOCOL_VERSION};
+use cma_types::AgentId;
+
+#[test]
+fn discovery_retains_only_the_exact_live_lease() {
+    let lease = OwnershipLease {
+        token: OwnershipToken {
+            agent_id: AgentId("agent".into()),
+            instance_id: "member".into(),
+            epoch: 8,
+            protocol: PROTOCOL_VERSION,
+        },
+        expires_at_ms: 7,
+    };
+    assert!(std::ptr::eq(
+        discovery_live_owner(Some(&lease), 6).unwrap(),
+        &lease
+    ));
+    assert!(discovery_live_owner(Some(&lease), 7).is_none());
+    assert!(discovery_live_owner(Some(&lease), 8).is_none());
+    assert!(discovery_live_owner(None, 6).is_none());
+}
+
+#[test]
+fn discovery_carries_only_the_exact_take_candidate() {
+    let candidate = AgentId("agent".into());
+    assert_eq!(
+        discovered_candidate(DiscoveredWork::Take, &candidate),
+        Some(&candidate)
+    );
+    for work in [
+        DiscoveredWork::ForeignOwner,
+        DiscoveredWork::ActiveClaim,
+        DiscoveredWork::AssignedElsewhere,
+    ] {
+        assert!(discovered_candidate(work, &candidate).is_none());
+    }
+}
 
 #[test]
 fn an_effect_needs_the_owner_of_exactly_its_agent() {

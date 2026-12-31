@@ -5,6 +5,7 @@ use cma_operation_runner::agent_ownership::{
     membership_lifecycle::LifecycleCollections,
     store::{
         member_view::{check_member_pair, observe_member_page, Unobserved},
+        work_discovery::{scan_agent_connection_page, scan_owned_agent_work},
         FenceRefusal, MemberWrite, MongoAgentOwnership, OwnershipSession,
     },
     HeartbeatError, Member, Membership, OwnershipError, OwnershipStore, OwnershipToken,
@@ -37,6 +38,39 @@ async fn missing_membership_source_refuses_both_observations() {
     let pair = tokio::spawn(check_member_pair(ownership, "sender", "recipient"));
     assert!(matches!(page.await.unwrap(), Err(Unobserved)));
     assert_eq!(pair.await.unwrap(), Err(Unobserved));
+}
+
+#[tokio::test]
+async fn discovery_read_failure_never_supplies_an_empty_page() {
+    let store = unreachable_store().await;
+    let agents = store.database.collection::<Document>("agents");
+    let owned_agents = agents.clone();
+    let owned = tokio::spawn(async move {
+        scan_owned_agent_work(
+            &store,
+            &owned_agents,
+            "member",
+            "2026-01-01T00:00:00Z",
+            1,
+            None,
+            |_, _| panic!("an unavailable membership must stop before building a page"),
+            || panic!("an unavailable membership must stop before choosing an index"),
+        )
+        .await
+    });
+    let connections = tokio::spawn(async move {
+        scan_agent_connection_page::<AgentId, Refused>(
+            &agents,
+            Document::new(),
+            1,
+            2,
+            |_| panic!("an unavailable read has no row to decode"),
+            |_| panic!("an unavailable read has no continuation key"),
+        )
+        .await
+    });
+    assert!(matches!(owned.await.unwrap(), Err(Refused)));
+    assert!(matches!(connections.await.unwrap(), Err(Refused)));
 }
 
 /// The driver session without the program's guard, telemetry or indexes.
@@ -173,7 +207,7 @@ impl OwnershipSession for Session {
 }
 
 /// Nothing listens on this address, so no call can read or write a row.
-async fn unreachable_store() -> Arc<dyn OwnershipStore> {
+async fn unreachable_store() -> Arc<MongoAgentOwnership<Session>> {
     let client = Client::with_uri_str("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=50")
         .await
         .unwrap();
@@ -191,7 +225,7 @@ fn heartbeat_end<T>(result: Result<T, HeartbeatError>) -> Option<OwnershipError>
 /// reached must therefore never look like a stale owner or an empty answer.
 #[tokio::test]
 async fn an_unreachable_database_is_never_an_answer() {
-    let store = unreachable_store().await;
+    let store: Arc<dyn OwnershipStore> = unreachable_store().await;
     let agent = AgentId("agent-a".into());
     let token = OwnershipToken {
         agent_id: agent.clone(),

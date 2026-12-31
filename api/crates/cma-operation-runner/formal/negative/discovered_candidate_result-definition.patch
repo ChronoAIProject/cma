@@ -1,0 +1,7 @@
+--- a/src/agent_ownership/effect_owner_rules_spec.rs
++++ b/src/agent_ownership/effect_owner_rules_spec.rs
+@@ -43,3 +43,3 @@
+     &&& (result is Some <==> work is Take)
+-    &&& (result matches Some(accepted) ==> accepted == candidate)
++    &&& (result is Some ==> work is Take)
+ }

@@ -1,5 +1,6 @@
 //! Decide which captured owner covers an effect, which member permit it needs and which work a member may take.
 
+use super::OwnershipLease;
 use crate::writer::numbered_expiry_first;
 use cma_sandbox_domain::ownership::Member;
 
@@ -84,6 +85,24 @@ pub fn recorded_owner_is_live(expires_at_ms: Option<i64>, now_ms: i64) -> bool {
     match expires_at_ms {
         Some(expires_at_ms) => expires_at_ms > now_ms,
         None => false,
+    }
+}
+
+/// Rule — Use the exact stored lease for the live-owner path only while its expiry is strictly after the membership sample.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures discovery_live_owner_result(owner, now_ms, result)))]
+pub fn discovery_live_owner(owner: Option<&OwnershipLease>, now_ms: i64) -> Option<&OwnershipLease> {
+    match owner {
+        Some(lease) if recorded_owner_is_live(Some(lease.expires_at_ms), now_ms) => Some(lease),
+        _ => None,
+    }
+}
+
+/// Rule — Carry the exact candidate into the due page only for the Take disposition.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures discovered_candidate_result(work, candidate, result)))]
+pub fn discovered_candidate<Candidate>(work: DiscoveredWork, candidate: Candidate) -> Option<Candidate> {
+    match work {
+        DiscoveredWork::Take => Some(candidate),
+        _ => None,
     }
 }
 

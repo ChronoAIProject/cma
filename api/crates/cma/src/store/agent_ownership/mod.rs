@@ -8,7 +8,6 @@ use cma_operation_runner::agent_ownership::{
     records,
     store::{self, effects},
 };
-use futures_util::TryStreamExt;
 use layer2_core::agent_ownership::{
     Member, Membership, OwnershipError, OwnershipLease, OwnershipStore,
 };
@@ -23,6 +22,9 @@ use std::sync::Arc;
 use tokio::time::Instant;
 
 mod program_port;
+#[cfg(test)]
+use futures_util::TryStreamExt;
+
 #[cfg(test)]
 mod binding_diagnostics {
     use super::program_port::MAX_HOLDS;
@@ -40,7 +42,6 @@ mod binding_diagnostics {
 mod qualification;
 #[cfg(feature = "qualification-hooks")]
 pub(crate) use qualification::prepare_qualification_renewal;
-mod work_discovery;
 pub(in crate::store) use effects::WORK_EPOCH;
 pub(crate) use store::active_member;
 pub(in crate::store) use store::MEMBERS;

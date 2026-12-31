@@ -38,6 +38,7 @@ mod port;
 mod renewal_batch;
 mod settlement;
 mod startup;
+pub mod work_discovery;
 
 pub use fence::{fence_write_error, known_aborted, FenceError, ObservedFenceError};
 pub use port::{FenceRefusal, MemberWrite, OwnershipSession};
