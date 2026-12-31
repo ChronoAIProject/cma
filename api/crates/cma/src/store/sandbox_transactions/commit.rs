@@ -6,6 +6,7 @@ pub(in crate::store) use operation_completion::settled_revive_mint;
 
 pub(super) mod launch_grant_repair {
     use super::*;
+    use crate::store::sandbox_credit_admission_rules::launch_repair_needs_credit;
     use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::store::SandboxStore;
@@ -67,8 +68,7 @@ pub(super) mod launch_grant_repair {
         .ok_or_else(conflict)
     }
 
-    // formal: blocked — reads the exact persisted predecessor and acquires
-    // Usage standing before the caller opens the transaction.
+    // formal: blocked — Refresh standing outside the transaction for an eligible repair of the exact persisted predecessor. | MongoDB | Apply launch_repair_needs_credit to both owners and origins, the observed and expected revisions, and the aggregate repair result. | launch_grant_repair_checks_fresh_credit_and_replays_without_rechecking
     pub(super) async fn credit_preflight(
         store: &MongoSandboxStore,
         candidate: &Sandbox,
@@ -76,11 +76,15 @@ pub(super) mod launch_grant_repair {
     ) -> Option<CreditPreflight> {
         store.credit_standing()?;
         let current = store.get_sandbox(&candidate.id).await.ok()??;
-        if current.owner != candidate.owner
-            || current.origin != candidate.origin
-            || current.revision != expected_revision
-            || !current.service_grant_failure_is_repairable()
-        {
+        if !launch_repair_needs_credit(
+            current.owner.as_str(),
+            candidate.owner.as_str(),
+            &current.origin,
+            &candidate.origin,
+            current.revision,
+            expected_revision,
+            current.service_grant_failure_is_repairable(),
+        ) {
             return None;
         }
         store

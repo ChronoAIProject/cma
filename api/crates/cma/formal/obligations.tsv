@@ -14,5 +14,8 @@ store::sandbox_credit_admission_rules::is_revive_control	deciding	statement	Only
 store::sandbox_credit_admission_rules::control_credit_target	deciding	statement	Only Revive on Paused or Pausing uses fresh runtime credit.		verus	control_credit_target_rule
 store::sandbox_credit_admission_rules::fresh_credit_lookup	deciding	statement	Only a successful lookup with no previous record requests credit.		verus	fresh_credit_lookup_rule
 store::sandbox_credit_admission_rules::access_revival_needs_credit	deciding	statement	Only Reviving with no recorded operation refreshes requester credit.		verus	access_revival_credit_rule
+store::sandbox_credit_admission_rules::fresh_grant_policy	deciding	statement	Only an available fresh policy lets a grant read standing.		verus	fresh_grant_policy_rule
+store::sandbox_credit_admission_rules::retained_grant_needs_credit	deciding	statement	Require the exact grant request and the absence of both receipt and abort.		verus	retained_grant_credit_rule
 store::sandbox_credit_admission_rules::maintenance_image_target	deciding	statement	Return the exact image only for regular rotation, fleet rotation or custom migration.		verus	maintenance_image_rule
 store::sandbox_credit_admission_rules::rotation_needs_credit	deciding	statement	Only an image target on an Active or Paused Sandbox refreshes credit.		verus	rotation_credit_rule
+store::sandbox_credit_admission_rules::launch_repair_needs_credit	deciding	statement	Match the actual owners, origins and predecessor revisions, and require repair eligibility.		verus	launch_repair_credit_rule

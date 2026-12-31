@@ -2,7 +2,7 @@
 
 use cma_core_store::agent_access_requests::AgentAccessPhase;
 use layer2_core::sandbox::control::SandboxControl;
-use layer2_core::sandbox::SandboxStatus;
+use layer2_core::sandbox::{SandboxOrigin, SandboxStatus};
 
 #[path = "../src/store/sandbox_credit_admission_rules.rs"]
 mod rules;
@@ -60,6 +60,99 @@ fn consented_revival_credit_rules() {
 }
 
 #[test]
+fn retained_grant_credit_rules() {
+    assert!(!fresh_grant_policy::<&str>(None));
+    assert!(fresh_grant_policy(Some(&"policy")));
+
+    let exact = RetainedGrantRequest {
+        sandbox: "sandbox",
+        owner: "owner",
+        expected_revision: 4,
+        grant: "grant",
+        policy_revision: 5,
+        predecessor_uid: "uid",
+        predecessor_version: "3",
+        predecessor_request: "request",
+        predecessor_home: "home",
+        predecessor_image: "old-image",
+        predecessor_generation: 2,
+        predecessor_journal: false,
+        target_image: "new-image",
+        target_config: "config",
+        journal_recovery: true,
+    };
+    assert!(retained_grant_needs_credit(exact, exact, false, false));
+    assert!(!retained_grant_needs_credit(exact, exact, true, false));
+    assert!(!retained_grant_needs_credit(exact, exact, false, true));
+
+    let changed_requests = [
+        RetainedGrantRequest {
+            sandbox: "different",
+            ..exact
+        },
+        RetainedGrantRequest {
+            owner: "different",
+            ..exact
+        },
+        RetainedGrantRequest {
+            expected_revision: 6,
+            ..exact
+        },
+        RetainedGrantRequest {
+            grant: "different",
+            ..exact
+        },
+        RetainedGrantRequest {
+            policy_revision: 6,
+            ..exact
+        },
+        RetainedGrantRequest {
+            predecessor_uid: "different",
+            ..exact
+        },
+        RetainedGrantRequest {
+            predecessor_version: "4",
+            ..exact
+        },
+        RetainedGrantRequest {
+            predecessor_request: "different",
+            ..exact
+        },
+        RetainedGrantRequest {
+            predecessor_home: "different",
+            ..exact
+        },
+        RetainedGrantRequest {
+            predecessor_image: "different",
+            ..exact
+        },
+        RetainedGrantRequest {
+            predecessor_generation: 3,
+            ..exact
+        },
+        RetainedGrantRequest {
+            predecessor_journal: true,
+            ..exact
+        },
+        RetainedGrantRequest {
+            target_image: "different",
+            ..exact
+        },
+        RetainedGrantRequest {
+            target_config: "different",
+            ..exact
+        },
+        RetainedGrantRequest {
+            journal_recovery: false,
+            ..exact
+        },
+    ];
+    for requested in changed_requests {
+        assert!(!retained_grant_needs_credit(exact, requested, false, false));
+    }
+}
+
+#[test]
 fn rotation_credit_rules() {
     for request in [
         MaintenanceImage::Rotation("image"),
@@ -86,4 +179,34 @@ fn rotation_credit_rules() {
         Some("image"),
         SandboxStatus::Reviving
     ));
+}
+
+#[test]
+fn launch_repair_credit_rules() {
+    let trigger = SandboxOrigin::Trigger {
+        launch_id: "launch".into(),
+    };
+    let other_trigger = SandboxOrigin::Trigger {
+        launch_id: "other-launch".into(),
+    };
+    let lifecycle = SandboxOrigin::Lifecycle {
+        operation_id: "launch".into(),
+    };
+    for origin in [&trigger, &lifecycle, &SandboxOrigin::Manual] {
+        assert!(launch_repair_needs_credit(
+            "owner", "owner", origin, origin, 9, 9, true
+        ));
+    }
+    for (owner, origin, revision, repairable) in [
+        ("foreign", &trigger, 9, true),
+        ("owner", &other_trigger, 9, true),
+        ("owner", &lifecycle, 9, true),
+        ("owner", &SandboxOrigin::Manual, 9, true),
+        ("owner", &trigger, 8, true),
+        ("owner", &trigger, 9, false),
+    ] {
+        assert!(!launch_repair_needs_credit(
+            "owner", owner, &trigger, origin, 9, revision, repairable
+        ));
+    }
 }
