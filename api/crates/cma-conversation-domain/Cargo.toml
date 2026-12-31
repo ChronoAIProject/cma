@@ -733,6 +733,61 @@ items = [
     "queued_dispatch_recovery::queued_dispatch_recovery",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether a private message checkpoint still belongs to the Agent, and how it follows an update or a reconnect."
+items = [
+    "message_checkpoint",
+    "message_checkpoint::CheckpointAdvance",
+    "message_checkpoint::CheckpointAdvance::DropMessage",
+    "message_checkpoint::CheckpointAdvance::DropMessage::keep_output",
+    "message_checkpoint::CheckpointAdvance::Follow",
+    "message_checkpoint::CheckpointAdvance::Keep",
+    "message_checkpoint::CheckpointAdvance::Reconnect",
+    "message_checkpoint::CheckpointAdvance::Reconnect::after_sequence",
+    "message_checkpoint::CheckpointAdvance::Reconnect::runtime_generation",
+    "message_checkpoint::CheckpointAnchor",
+    "message_checkpoint::CheckpointAnchor::active_turn",
+    "message_checkpoint::CheckpointAnchor::after_sequence",
+    "message_checkpoint::CheckpointAnchor::conversation_id",
+    "message_checkpoint::CheckpointAnchor::empty",
+    "message_checkpoint::CheckpointAnchor::runtime_generation",
+    "message_checkpoint::CheckpointAnchor::text_published",
+    "message_checkpoint::CheckpointRecovery",
+    "message_checkpoint::CheckpointRecovery::CheckRows",
+    "message_checkpoint::CheckpointRecovery::CheckRows::0",
+    "message_checkpoint::CheckpointRecovery::Restore",
+    "message_checkpoint::CheckpointRecovery::Stale",
+    "message_checkpoint::CheckpointRecovery::StartEmpty",
+    "message_checkpoint::CheckpointShape",
+    "message_checkpoint::CheckpointShape::active_turn",
+    "message_checkpoint::CheckpointShape::appended_rows",
+    "message_checkpoint::CheckpointShape::conversation_id_bytes",
+    "message_checkpoint::CheckpointShape::fingerprint_valid",
+    "message_checkpoint::CheckpointShape::message_bytes",
+    "message_checkpoint::CheckpointShape::message_id_bytes",
+    "message_checkpoint::CheckpointShape::runtime_generation",
+    "message_checkpoint::CheckpointShape::text_published",
+    "message_checkpoint::CheckpointShape::update_id_valid",
+    "message_checkpoint::CheckpointShape::version",
+    "message_checkpoint::CheckpointShape::working_state",
+    "message_checkpoint::ConversationPosition",
+    "message_checkpoint::ConversationPosition::active_turn",
+    "message_checkpoint::ConversationPosition::conversation_id",
+    "message_checkpoint::ConversationPosition::last_sequence",
+    "message_checkpoint::ConversationPosition::runtime_generation",
+    "message_checkpoint::appended_row_valid",
+    "message_checkpoint::checkpoint_advance",
+    "message_checkpoint::checkpoint_current",
+    "message_checkpoint::checkpoint_in_turn",
+    "message_checkpoint::checkpoint_reanchors",
+    "message_checkpoint::checkpoint_recovery",
+    "message_checkpoint::checkpoint_shape_valid",
+    "message_checkpoint::reconnection_row",
+    "message_checkpoint::same_conversation",
+    "message_checkpoint::same_number",
+]
+
 [[package.metadata.cma.does_not]]
 check = "clippy"
 text = "Keep ambient observations and operations outside the conversation decisions."
