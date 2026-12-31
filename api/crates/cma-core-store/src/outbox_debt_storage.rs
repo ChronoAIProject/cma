@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use cma_sandbox_domain::outbox_debt::CredentialTarget;
 use cma_types::{OutboxStatus, SandboxId, SubjectId};
 use mongodb::{
-    bson::{doc, Document},
-    ClientSession, Collection,
+    bson::{doc, Bson, Document},
+    ClientSession, Collection, SessionCursor,
 };
 use serde::{Deserialize, Serialize};
 
@@ -113,5 +113,93 @@ pub async fn write_credential_seal(
 ) -> Result<u64, WriterError> {
     let (filter, update) = credential_seal_write(identity, authority);
     let changed = rows.update_one(filter, update).session(session).await?;
+    Ok(changed.matched_count)
+}
+
+// formal: blocked — Encode the original scalar-only Mongo owner and released-slot filter. | outbox_debt_storage::quota_acknowledgement_keeps_original_bson
+pub fn owner_quota_release_filter(owner: &str) -> Document {
+    doc! {
+        "owner": owner, "owner_slot_released": true,
+        "quota_release_acknowledgement": {"$exists": false},
+        // Query equality can also match an array member, so require scalar facts.
+        "$expr": {"$and": [
+            {"$eq": [{"$type": "$owner"}, "string"]},
+            {"$eq": ["$owner", {"$literal": owner}]},
+            {"$eq": ["$owner_slot_released", true]},
+        ]},
+    }
+}
+
+// formal: blocked — Read the original owner admission record on the caller's MongoDB session. | outbox_debt_storage::quota_acknowledgement_keeps_original_session
+pub async fn read_owner_quota_admission(
+    admissions: &Collection<Document>,
+    owner: &str,
+    session: &mut ClientSession,
+) -> Result<Option<Document>, WriterError> {
+    Ok(admissions
+        .find_one(doc! {"_id": owner})
+        .session(session)
+        .await?)
+}
+
+// formal: blocked — Scan the original bounded projection on the caller's MongoDB session. | outbox_debt_storage::quota_acknowledgement_keeps_original_session
+pub async fn scan_owner_quota_releases(
+    sandboxes: &Collection<Document>,
+    filter: &Document,
+    session: &mut ClientSession,
+) -> Result<SessionCursor<Document>, WriterError> {
+    Ok(sandboxes
+        .find(filter.clone())
+        .projection(doc! {
+            "_id": 1, "op_lease": 1, "owner_slot_release_origin": 1,
+            "record.work.next_fence": 1, "revision": 1, "status": 1,
+        })
+        .session(session)
+        .await?)
+}
+
+/// The typed preimage and release lineage supplied by the quota admission caller.
+pub struct OwnerQuotaAcknowledgement<'a> {
+    pub id: &'a str,
+    pub revision: i64,
+    pub op_lease: Option<&'a Bson>,
+    pub release_origin: Option<&'a Bson>,
+    pub fence: i64,
+    pub operation: Option<&'a str>,
+}
+
+// formal: blocked — Encode the exact revision and native or historical BSON predecessor; missing optional row fields compare with null. | outbox_debt_storage::quota_acknowledgement_keeps_original_bson
+pub fn owner_quota_acknowledgement_write(
+    filter: &Document,
+    evidence: OwnerQuotaAcknowledgement<'_>,
+) -> (Document, Document) {
+    let mut exact = filter.clone();
+    exact.insert("_id", evidence.id);
+    exact.insert("revision", evidence.revision);
+    exact.insert("op_lease", evidence.op_lease.cloned().unwrap_or(Bson::Null));
+    exact.insert(
+        "owner_slot_release_origin",
+        evidence.release_origin.cloned().unwrap_or(Bson::Null),
+    );
+    let update = doc! {"$set": {
+        "quota_release_acknowledgement": {
+            "origin_fence": evidence.fence, "op_id": evidence.operation,
+        },
+    }};
+    (exact, update)
+}
+
+// formal: blocked — Apply the exact quota acknowledgement with the original MongoDB session and return the matched count. | outbox_debt_storage::quota_acknowledgement_keeps_original_session
+pub async fn write_owner_quota_acknowledgement(
+    sandboxes: &Collection<Document>,
+    filter: &Document,
+    evidence: OwnerQuotaAcknowledgement<'_>,
+    session: &mut ClientSession,
+) -> Result<u64, WriterError> {
+    let (filter, update) = owner_quota_acknowledgement_write(filter, evidence);
+    let changed = sandboxes
+        .update_one(filter, update)
+        .session(session)
+        .await?;
     Ok(changed.matched_count)
 }

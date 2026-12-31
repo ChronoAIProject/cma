@@ -2,6 +2,10 @@
 
 use super::settlement::fence;
 use super::*;
+use cma_core_store::outbox_debt_storage::{
+    owner_quota_release_filter, read_owner_quota_admission, scan_owner_quota_releases,
+    write_owner_quota_acknowledgement, OwnerQuotaAcknowledgement,
+};
 use cma_sandbox_ops::outbox_quota_release::{
     acknowledge_quota_release, verify_quota_release, QuotaFence, QuotaReleaseFields,
     QuotaReleaseOrigin, QuotaReleasePort,
@@ -76,25 +80,12 @@ impl QuotaReleasePort for QuotaStore<'_> {
 
     // formal: no decision — Use one identical scalar-only release predicate for scan and CAS.
     fn released_filter(&self, owner: &str) -> Document {
-        doc! {
-            "owner": owner, "owner_slot_released": true,
-            "quota_release_acknowledgement": {"$exists": false},
-            // Query equality can also match an array member, so require scalar facts.
-            "$expr": {"$and": [
-                {"$eq": [{"$type": "$owner"}, "string"]},
-                {"$eq": ["$owner", {"$literal": owner}]},
-                {"$eq": ["$owner_slot_released", true]},
-            ]},
-        }
+        owner_quota_release_filter(owner)
     }
 
     // formal: no decision — Observe the durable revision of the caller's already serialized owner admission.
     async fn owner_fence(&self, tx: &mut ClientSession, owner: &str) -> Result<i64, WriterError> {
-        let owner_ledger = self
-            .0
-            .owner_admissions
-            .find_one(doc! {"_id": owner})
-            .session(tx)
+        let owner_ledger = read_owner_quota_admission(&self.0.owner_admissions, owner, tx)
             .await?
             .ok_or(WriterError::Superseded)?;
         integer(&owner_ledger, "fence")
@@ -106,10 +97,7 @@ impl QuotaReleasePort for QuotaStore<'_> {
         tx: &mut ClientSession,
         filter: &Document,
     ) -> Result<Self::Rows, WriterError> {
-        Ok(self.0.sandboxes.find(filter.clone())
-            .projection(doc! {"_id": 1, "op_lease": 1, "owner_slot_release_origin": 1, "record.work.next_fence": 1, "revision": 1, "status": 1})
-            .session(tx)
-            .await?)
+        scan_owner_quota_releases(&self.0.sandboxes, filter, tx).await
     }
 
     // formal: no decision — Read the next cursor result through the same session.
@@ -147,34 +135,15 @@ impl QuotaReleasePort for QuotaStore<'_> {
         id: &str,
         origin: QuotaReleaseOrigin<'_>,
     ) -> Result<u64, WriterError> {
-        let mut filter = filter.clone();
-        filter.insert("_id", id);
-        filter.insert("revision", integer(row, "revision")?);
-        filter.insert(
-            "op_lease",
-            row.get("op_lease").cloned().unwrap_or(Bson::Null),
-        );
-        filter.insert(
-            "owner_slot_release_origin",
-            row.get("owner_slot_release_origin")
-                .cloned()
-                .unwrap_or(Bson::Null),
-        );
-        let result = self
-            .0
-            .sandboxes
-            .update_one(
-                filter,
-                doc! {"$set": {
-                    "quota_release_acknowledgement": {
-                        "origin_fence": signed(origin.fence)?,
-                        "op_id": origin.operation,
-                    },
-                }},
-            )
-            .session(tx)
-            .await?;
-        Ok(result.matched_count)
+        let evidence = OwnerQuotaAcknowledgement {
+            id,
+            revision: integer(row, "revision")?,
+            op_lease: row.get("op_lease"),
+            release_origin: row.get("owner_slot_release_origin"),
+            fence: signed(origin.fence)?,
+            operation: origin.operation,
+        };
+        write_owner_quota_acknowledgement(&self.0.sandboxes, filter, evidence, tx).await
     }
 
     // formal: no decision — Return the existing supersession error.

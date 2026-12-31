@@ -69,19 +69,10 @@ fn outbox_writer_error_keeps_failure_text_and_driver_detail() {
     );
 }
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI for a disposable loopback replica set"]
-async fn finished_claim_write_uses_original_session() {
+async fn disposable_outbox_database(name: &str) -> (mongodb::Client, mongodb::Database) {
     use std::net::IpAddr;
 
-    use cma_core_store::{
-        outbox_debt_storage::write_finished_claim, outbox_effect_match::finish_claim_filter,
-    };
-    use cma_kit_mongo::session::start_snapshot_transaction;
-    use mongodb::{
-        bson::Document,
-        options::{ClientOptions, ServerAddress},
-    };
+    use mongodb::options::{ClientOptions, ServerAddress};
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").expect("replica-set fixture URI");
     let options = ClientOptions::parse(uri).await.unwrap();
@@ -91,7 +82,20 @@ async fn finished_claim_write_uses_original_session() {
         [ServerAddress::Tcp { host, .. }] if host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
     ));
     let client = mongodb::Client::with_options(options).unwrap();
-    let db = client.database(&format!("outbox_finish_{}", uuid::Uuid::new_v4().simple()));
+    let db = client.database(&format!("{name}_{}", uuid::Uuid::new_v4().simple()));
+    (client, db)
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI for a disposable loopback replica set"]
+async fn finished_claim_write_uses_original_session() {
+    use cma_core_store::{
+        outbox_debt_storage::write_finished_claim, outbox_effect_match::finish_claim_filter,
+    };
+    use cma_kit_mongo::session::start_snapshot_transaction;
+    use mongodb::bson::Document;
+
+    let (client, db) = disposable_outbox_database("outbox_finish").await;
     let rows = db.collection::<Document>("outbox_debts");
 
     let original = doc! {
@@ -227,24 +231,11 @@ fn credential_seal_write_keeps_original_bson() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI for a disposable loopback replica set"]
 async fn credential_seal_write_uses_original_session() {
-    use std::net::IpAddr;
-
     use cma_core_store::outbox_debt_storage::{read_credential_seal_row, write_credential_seal};
     use cma_kit_mongo::session::start_snapshot_transaction;
-    use mongodb::{
-        bson::Document,
-        options::{ClientOptions, ServerAddress},
-    };
+    use mongodb::bson::Document;
 
-    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").expect("replica-set fixture URI");
-    let options = ClientOptions::parse(uri).await.unwrap();
-    assert!(options.direct_connection == Some(true) && options.credential.is_none());
-    assert!(matches!(
-        options.hosts.as_slice(),
-        [ServerAddress::Tcp { host, .. }] if host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
-    ));
-    let client = mongodb::Client::with_options(options).unwrap();
-    let db = client.database(&format!("outbox_seal_{}", uuid::Uuid::new_v4().simple()));
+    let (client, db) = disposable_outbox_database("outbox_seal").await;
     let rows = db.collection::<Document>("outbox_debts");
     let identity = doc! {"_id":"debt", "owner_id":"owner", "op_fence":11_i64};
     let original = doc! {"_id":"debt", "owner_id":"owner", "op_fence":11_i64, "status":"pending"};
@@ -273,4 +264,126 @@ async fn credential_seal_write_uses_original_session() {
             .unwrap(),
         &seal
     );
+}
+
+#[test]
+fn quota_acknowledgement_keeps_original_bson() {
+    use cma_core_store::outbox_debt_storage::{
+        owner_quota_acknowledgement_write, owner_quota_release_filter, OwnerQuotaAcknowledgement,
+    };
+    let filter = owner_quota_release_filter("$owner");
+    assert_eq!(
+        filter,
+        doc! {
+            "owner": "$owner", "owner_slot_released": true,
+            "quota_release_acknowledgement": {"$exists": false},
+            "$expr": {"$and": [
+                {"$eq": [{"$type": "$owner"}, "string"]},
+                {"$eq": ["$owner", {"$literal": "$owner"}]},
+                {"$eq": ["$owner_slot_released", true]},
+            ]},
+        }
+    );
+    let historical = OwnerQuotaAcknowledgement {
+        id: "historical",
+        revision: 12,
+        op_lease: None,
+        release_origin: None,
+        fence: 7,
+        operation: None,
+    };
+    let (exact, update) = owner_quota_acknowledgement_write(&filter, historical);
+    assert_eq!(exact.get_str("_id").unwrap(), "historical");
+    assert_eq!(exact.get_i64("revision").unwrap(), 12);
+    assert_eq!(exact.get("op_lease"), Some(&mongodb::bson::Bson::Null));
+    assert_eq!(
+        exact.get("owner_slot_release_origin"),
+        Some(&mongodb::bson::Bson::Null)
+    );
+    assert_eq!(
+        update,
+        doc! {"$set":{"quota_release_acknowledgement":{"origin_fence":7_i64, "op_id": null}}}
+    );
+    let lease = mongodb::bson::Bson::Document(doc! {"holder": "worker", "fence": 8_i64});
+    let release = mongodb::bson::Bson::Document(doc! {"op_id":"previous", "op_fence":8_i64});
+    let native = OwnerQuotaAcknowledgement {
+        id: "native",
+        revision: 14,
+        op_lease: Some(&lease),
+        release_origin: Some(&release),
+        fence: 8,
+        operation: Some("previous"),
+    };
+    let (exact, update) = owner_quota_acknowledgement_write(&filter, native);
+    assert_eq!(exact.get("op_lease"), Some(&lease));
+    assert_eq!(exact.get("owner_slot_release_origin"), Some(&release));
+    assert_eq!(
+        update,
+        doc! {"$set":{"quota_release_acknowledgement":{"origin_fence":8_i64, "op_id":"previous"}}}
+    );
+    assert!(!filter.contains_key("_id"));
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI for a disposable loopback replica set"]
+async fn quota_acknowledgement_keeps_original_session() {
+    use cma_core_store::outbox_debt_storage::{
+        owner_quota_release_filter, read_owner_quota_admission, scan_owner_quota_releases,
+        write_owner_quota_acknowledgement, OwnerQuotaAcknowledgement,
+    };
+    use cma_kit_mongo::session::start_snapshot_transaction;
+    use mongodb::bson::Document;
+
+    let (client, db) = disposable_outbox_database("outbox_quota").await;
+    let sandboxes = db.collection::<Document>("sandboxes");
+    let owners = db.collection::<Document>("owners");
+    let original = doc! {"_id":"sandbox", "owner":"owner", "revision":5_i64,
+    "owner_slot_released":true, "ignored_field":"absent in projection"};
+    sandboxes.insert_one(&original).await.unwrap();
+    sandboxes
+        .insert_one(doc! {"_id":"array", "owner":["owner"], "owner_slot_released":true})
+        .await
+        .unwrap();
+    owners
+        .insert_one(doc! {"_id":"owner","revision":9_i64})
+        .await
+        .unwrap();
+
+    let mut session = client.start_session().await.unwrap();
+    start_snapshot_transaction(&mut session).await.unwrap();
+    let filter = owner_quota_release_filter("owner");
+    let ledger = read_owner_quota_admission(&owners, "owner", &mut session).await;
+    let mut released = scan_owner_quota_releases(&sandboxes, &filter, &mut session)
+        .await
+        .unwrap();
+    let first = released.next(&mut session).await;
+    let extra = released.next(&mut session).await;
+    let evidence = |revision| OwnerQuotaAcknowledgement {
+        id: "sandbox",
+        revision,
+        op_lease: None,
+        release_origin: None,
+        fence: 17,
+        operation: None,
+    };
+    let stale =
+        write_owner_quota_acknowledgement(&sandboxes, &filter, evidence(4), &mut session).await;
+    let applied =
+        write_owner_quota_acknowledgement(&sandboxes, &filter, evidence(5), &mut session).await;
+    let replay =
+        write_owner_quota_acknowledgement(&sandboxes, &filter, evidence(5), &mut session).await;
+    session.abort_transaction().await.unwrap();
+    let stored = sandboxes.find_one(doc! {"_id":"sandbox"}).await;
+    db.drop().await.unwrap();
+
+    assert_eq!(ledger.unwrap().unwrap().get_i64("revision").unwrap(), 9);
+    assert_eq!(
+        first.unwrap().unwrap(),
+        doc! {"_id":"sandbox","revision":5_i64}
+    );
+    assert!(extra.is_none());
+    assert_eq!(stale.unwrap(), 0);
+    assert_eq!(applied.unwrap(), 1);
+    assert_eq!(replay.unwrap(), 0);
+    assert_eq!(stored.unwrap(), Some(original));
 }
