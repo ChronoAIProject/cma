@@ -1,0 +1,8 @@
+--- a/src/lifecycle_execution/agent_rules.rs
++++ b/src/lifecycle_execution/agent_rules.rs
+@@ -38,4 +38,4 @@
+         next += 1;
+     }
+-    Ok(items)
++    Ok(Vec::new())
+ }

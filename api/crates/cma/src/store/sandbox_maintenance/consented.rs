@@ -1,4 +1,6 @@
 //! Admit owner-approved quiescence and its workflow receipt in one transaction.
+use crate::store::agents::read_agent;
+use crate::store::mongo_read_telemetry::Read;
 use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
 #[cfg(test)]
 use crate::store::sandbox_controls::atomic_pause_revive::{RetainedPause, RetainedPauseCause};
@@ -262,7 +264,7 @@ async fn apply(
         })?;
     let agents = store
         .core()
-        .load_sandbox_agents(store, &current.id, session)
+        .load_sandbox_agents(&current.id, session, Read::find, read_agent)
         .await
         .map_err(ApplyError::from)?;
     let requested_at = layer2_core::now_rfc3339();

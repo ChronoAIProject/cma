@@ -1,4 +1,6 @@
 use crate::store::agent_log_telemetry::ScanCaller;
+use crate::store::agents::read_agent;
+use crate::store::mongo_read_telemetry::Read;
 use layer2_core::sandbox::store::{validate_checkpoint_mutation, SandboxCheckpointMutation};
 use layer2_core::sandbox::Sandbox;
 
@@ -64,7 +66,7 @@ pub(super) async fn validate_and_fence(
     }
     let agents = store
         .core()
-        .load_sandbox_agents(store, &current.id, session)
+        .load_sandbox_agents(&current.id, session, Read::find, read_agent)
         .await?;
     let mut rows = Vec::with_capacity(agents.len());
     for agent in agents {

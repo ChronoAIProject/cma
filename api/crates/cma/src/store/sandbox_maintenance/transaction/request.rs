@@ -16,6 +16,8 @@ use super::{
     ApplyError, LifecycleLoadError, MongoSandboxStore, SandboxStoreError, TransactionEventError,
     TransactionLogError,
 };
+use crate::store::agents::read_agent;
+use crate::store::mongo_read_telemetry::Read;
 use crate::store::sandbox_transactions::ApplyError as LifecycleError;
 
 pub(in crate::store::sandbox_maintenance) enum MaintenanceRequest {
@@ -132,7 +134,7 @@ impl MongoSandboxStore {
         let now = layer2_core::seconds_from_rfc3339(at).ok_or_else(conflict)?;
         let agents = self
             .core()
-            .load_sandbox_agents(self, &current.id, session)
+            .load_sandbox_agents(&current.id, session, Read::find, read_agent)
             .await
             .map_err(ApplyError::from)
             .map_err(maintenance_error)?;

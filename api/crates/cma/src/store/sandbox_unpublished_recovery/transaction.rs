@@ -1,4 +1,6 @@
 use crate::store::agent_log_telemetry::ScanCaller;
+use crate::store::agents::read_agent;
+use crate::store::mongo_read_telemetry::Read;
 use cma_core_store::sandbox_storage::executing_home_recovery::rules::{
     recovery_generation_published, recovery_legacy_event_published, recovery_required_generation,
     LegacyPublication,
@@ -247,7 +249,12 @@ async fn load_for_inspection(
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?;
     let agents = match sources {
         Some(sources) => sources.agents.clone(),
-        None => store.core().load_sandbox_agents(store, id, session).await?,
+        None => {
+            store
+                .core()
+                .load_sandbox_agents(id, session, Read::find, read_agent)
+                .await?
+        }
     };
     let generation = recovery_required_generation(
         require_unpublished,

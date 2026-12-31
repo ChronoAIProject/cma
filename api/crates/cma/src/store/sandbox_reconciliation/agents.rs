@@ -1,4 +1,6 @@
 use crate::store::agent_log_telemetry::ScanCaller;
+use crate::store::agents::read_agent;
+use crate::store::mongo_read_telemetry::Read;
 use std::collections::BTreeMap;
 
 use layer2_core::sandbox::store::{
@@ -187,7 +189,9 @@ pub(super) async fn load_agents(
 ) -> Result<Vec<(Agent, Source)>, ApplyError> {
     let agents = measure(
         "agent_rows",
-        store.core().load_sandbox_agents(store, id, session),
+        store
+            .core()
+            .load_sandbox_agents(id, session, Read::find, read_agent),
     )
     .await?;
     telemetry::agent_counts(&agents);
