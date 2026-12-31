@@ -252,3 +252,139 @@ pub fn detached_stored_home<H>(current: Option<RollbackHomeCandidate<H>>) -> Det
 pub fn detached_cleanup_member_matches(member: (&str, &str), retained: (&str, &str)) -> bool {
     member.0 == retained.0 && member.1 == retained.1
 }
+
+/// Rule — A failed startup needs the exact Starting child, its prepared lease and its own receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
+    ensures startup_child_rule(parent, agent, status, lease_matches, receipt, admitted),
+))]
+pub fn startup_child_admitted(
+    parent: (&str, &str, Option<&str>),
+    agent: (&str, &str, Option<&str>),
+    status: AgentStatus,
+    lease_matches: bool,
+    receipt: (&str, Option<&str>, bool),
+) -> bool {
+    startup_lineage_matches(parent, agent, status)
+        && lease_matches
+        && startup_receipt_matches(receipt.0, receipt.1, receipt.2)
+}
+
+/// Rule — A cold child without runtime effects takes the class of its failed parent. One with effects is refused.
+#[cfg_attr(verus_keep_ghost, verus_spec(class =>
+    ensures startup_failure_class_rule(route, no_runtime_effects, class),
+))]
+pub fn startup_failure_class(
+    route: StartupFailureRoute,
+    no_runtime_effects: bool,
+) -> Result<Option<&'static str>, ()> {
+    match route {
+        StartupFailureRoute::Original => Ok(None),
+        StartupFailureRoute::RequireNoRuntimeEffects { class } if no_runtime_effects => {
+            Ok(Some(class))
+        }
+        StartupFailureRoute::RequireNoRuntimeEffects { .. } | StartupFailureRoute::Conflict => {
+            Err(())
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DetachedHomeStep<H> {
+    Install,
+    Bind(H),
+    Keep,
+    Conflict,
+}
+
+/// Rule — A pending Home is bound only for the same request. A bound Home is kept only for the same receipt.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    requires
+        stored matches DetachedStoredHome::CheckRequest(home) ==> same_request.requires((&home, request)),
+        stored matches DetachedStoredHome::CheckReceipt(home) ==> same_receipt.requires((&home, receipt)),
+    ensures detached_home_step_rule(stored, request, receipt, same_request, same_receipt, step)
+))]
+pub fn detached_home_step<H, Q, P>(
+    stored: DetachedStoredHome<H>,
+    request: Q,
+    receipt: P,
+    same_request: impl FnOnce(&H, Q) -> bool,
+    same_receipt: impl FnOnce(&H, P) -> bool,
+) -> DetachedHomeStep<H> {
+    match stored {
+        DetachedStoredHome::Install => DetachedHomeStep::Install,
+        DetachedStoredHome::CheckRequest(home) => {
+            if same_request(&home, request) {
+                DetachedHomeStep::Bind(home)
+            } else {
+                DetachedHomeStep::Conflict
+            }
+        }
+        DetachedStoredHome::CheckReceipt(home) => {
+            if same_receipt(&home, receipt) {
+                DetachedHomeStep::Keep
+            } else {
+                DetachedHomeStep::Conflict
+            }
+        }
+        DetachedStoredHome::Conflict => DetachedHomeStep::Conflict,
+    }
+}
+
+/// Rule — Detached authority needs a cleanup of the same claim that lists the retained member.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted =>
+    requires cleanup matches Some((claim, _)) ==> same_claim.requires((claim, origin)),
+    ensures detached_cleanup_rule(cleanup, origin, retained, same_claim, admitted),
+))]
+pub fn detached_cleanup_admitted<C, O>(
+    cleanup: Option<(C, &[(&str, &str)])>,
+    origin: O,
+    retained: (&str, &str),
+    same_claim: impl FnOnce(C, O) -> bool,
+) -> bool {
+    let Some((claim, members)) = cleanup else {
+        return false;
+    };
+    if !same_claim(claim, origin) {
+        return false;
+    }
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            cleanup == Some((claim, members)),
+            same_claim.ensures((claim, origin), true),
+            at <= members.len(),
+            forall|i: int| 0 <= i < at ==> !same_cleanup_member(#[trigger] members@[i], retained),
+        decreases members.len() - at,
+    ))]
+    while at < members.len() {
+        if detached_cleanup_member_matches(members[at], retained) {
+            return true;
+        }
+        at += 1;
+    }
+    false
+}
+
+/// Rule — A cleanup is recorded only on the native Home of the same request. Without a cleanup nothing changes.
+#[cfg_attr(verus_keep_ghost, verus_spec(target =>
+    requires cleanup matches Some(recorded) ==> native matches Some(pool) ==>
+        same_request.requires((&recorded, &pool)),
+    ensures home_cleanup_target_rule(cleanup, native, same_request, target),
+))]
+pub fn home_cleanup_target<C, N>(
+    cleanup: Option<C>,
+    native: Option<N>,
+    same_request: impl FnOnce(&C, &N) -> bool,
+) -> Result<Option<(N, C)>, ()> {
+    match (cleanup, native) {
+        (None, _) => Ok(None),
+        (Some(cleanup), Some(native)) => {
+            if same_request(&cleanup, &native) {
+                Ok(Some((native, cleanup)))
+            } else {
+                Err(())
+            }
+        }
+        (Some(_), None) => Err(()),
+    }
+}

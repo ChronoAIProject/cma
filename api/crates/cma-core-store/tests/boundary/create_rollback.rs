@@ -374,16 +374,16 @@ fn startup_parent_failure_requires_unclaimed_custody() {
     ));
 }
 
-#[test]
-fn cold_create_settles_only_the_unclaimed_effect_free_startup_child() {
+fn cold_startup() -> (
+    layer2_core::sandbox::Sandbox,
+    cma_core_store::create_rollback::CreateStartup,
+) {
     use cma_core_store::create_rollback::CreateStartup;
     use layer2_core::sandbox::{
-        AgentOrigin, AgentStatus, FirstMessageDelivery, FirstMessageRecord, SandboxOrigin,
-        SandboxStatus, SandboxStoreError, TypedFailure,
+        AgentOrigin, AgentStatus, FirstMessageRecord, SandboxOrigin, SandboxStatus,
     };
     use mongodb::bson::deserialize_from_document;
 
-    let at = "2026-09-05T00:31:00Z";
     let operation_id = "create:sbx_lifecycle";
     let mut parent = super::legacy_receipts::sandbox("sbx_lifecycle");
     parent.origin = SandboxOrigin::Lifecycle {
@@ -421,6 +421,17 @@ fn cold_create_settles_only_the_unclaimed_effect_free_startup_child() {
         receipt: None,
         hold: None,
     };
+    (parent, startup)
+}
+
+#[test]
+fn cold_create_settles_only_the_unclaimed_effect_free_startup_child() {
+    use layer2_core::sandbox::{
+        AgentStatus, FirstMessageDelivery, SandboxStoreError, TypedFailure,
+    };
+
+    let at = "2026-09-05T00:31:00Z";
+    let (parent, startup) = cold_startup();
     let cause = TypedFailure {
         class: "provider_failed".into(),
         detail: "provider could not finish startup".into(),
@@ -635,4 +646,467 @@ fn v2_claim_guard_preserves_the_stored_record() {
     let mut unknown = encoded;
     unknown.insert("unknown", true);
     assert!(mongodb::bson::deserialize_from_document::<V2ClaimGuardRecord>(unknown).is_err());
+}
+
+#[test]
+fn startup_child_needs_lineage_lease_and_receipt_together() {
+    use cma_core_store::create_rollback::rules::startup_child_admitted;
+    use cma_sandbox_domain::status::AgentStatus;
+
+    let original = ("sbx-a", "subject-a", Some("op-a"));
+    let foreign = ("sbx-b", "subject-a", Some("op-a"));
+    let receipt = ("agt-a", Some("agt-a"), true);
+    let starting = AgentStatus::Starting;
+    assert!(startup_child_admitted(
+        original, original, starting, true, receipt
+    ));
+    assert!(!startup_child_admitted(
+        foreign, original, starting, true, receipt
+    ));
+    assert!(!startup_child_admitted(
+        original, original, starting, false, receipt
+    ));
+    assert!(!startup_child_admitted(
+        original,
+        original,
+        starting,
+        true,
+        ("agt-a", None, true)
+    ));
+    assert!(!startup_child_admitted(
+        original,
+        original,
+        AgentStatus::Ready,
+        true,
+        receipt
+    ));
+}
+
+#[test]
+fn startup_failure_class_refuses_a_child_with_runtime_effects() {
+    use cma_core_store::create_rollback::rules::{startup_failure_class, StartupFailureRoute};
+
+    let cold = || StartupFailureRoute::RequireNoRuntimeEffects {
+        class: "agent_parent_failed",
+    };
+    assert_eq!(
+        startup_failure_class(cold(), true),
+        Ok(Some("agent_parent_failed"))
+    );
+    assert_eq!(startup_failure_class(cold(), false), Err(()));
+    for effect_free in [false, true] {
+        assert_eq!(
+            startup_failure_class(StartupFailureRoute::Original, effect_free),
+            Ok(None)
+        );
+        assert_eq!(
+            startup_failure_class(StartupFailureRoute::Conflict, effect_free),
+            Err(())
+        );
+    }
+}
+
+#[test]
+fn detached_home_step_binds_or_keeps_only_the_same_record() {
+    use cma_core_store::create_rollback::rules::{
+        detached_home_step, DetachedHomeStep, DetachedStoredHome,
+    };
+
+    let step = |stored: DetachedStoredHome<(&'static str, &'static str)>| {
+        detached_home_step(
+            stored,
+            "request-a",
+            "receipt-a",
+            |home, request| home.0 == request,
+            |home, receipt| home.1 == receipt,
+        )
+    };
+    assert!(matches!(
+        step(DetachedStoredHome::CheckRequest(("request-a", "other"))),
+        DetachedHomeStep::Bind(("request-a", "other"))
+    ));
+    assert!(matches!(
+        step(DetachedStoredHome::CheckRequest(("other", "receipt-a"))),
+        DetachedHomeStep::Conflict
+    ));
+    assert!(matches!(
+        step(DetachedStoredHome::CheckReceipt(("other", "receipt-a"))),
+        DetachedHomeStep::Keep
+    ));
+    assert!(matches!(
+        step(DetachedStoredHome::CheckReceipt(("request-a", "other"))),
+        DetachedHomeStep::Conflict
+    ));
+    assert!(matches!(
+        step(DetachedStoredHome::Install),
+        DetachedHomeStep::Install
+    ));
+    assert!(matches!(
+        step(DetachedStoredHome::Conflict),
+        DetachedHomeStep::Conflict
+    ));
+}
+
+#[test]
+fn detached_cleanup_needs_the_claim_and_its_member() {
+    use cma_core_store::create_rollback::rules::detached_cleanup_admitted;
+
+    let retained = ("sbx-a", "uid-a");
+    let members = [("sbx-b", "uid-a"), ("sbx-a", "uid-b"), retained];
+    let admitted = |cleanup: Option<(&str, &[(&str, &str)])>| {
+        detached_cleanup_admitted(cleanup, "claim-a", retained, |claim, origin| {
+            claim == origin
+        })
+    };
+    assert!(admitted(Some(("claim-a", &members))));
+    assert!(!admitted(Some(("claim-b", &members))));
+    assert!(!admitted(Some(("claim-a", &members[..2]))));
+    assert!(!admitted(Some(("claim-a", &[]))));
+    assert!(!admitted(None));
+}
+
+#[test]
+fn home_cleanup_is_recorded_only_for_the_same_request() {
+    use cma_core_store::create_rollback::rules::home_cleanup_target;
+
+    let target = |cleanup: Option<u8>, native: Option<u8>| {
+        home_cleanup_target(cleanup, native, |cleanup, native| cleanup == native)
+    };
+    assert_eq!(target(Some(7), Some(7)), Ok(Some((7, 7))));
+    assert_eq!(target(Some(7), Some(8)), Err(()));
+    assert_eq!(target(Some(7), None), Err(()));
+    assert_eq!(target(None, Some(7)), Ok(None));
+    assert_eq!(target(None, None), Ok(None));
+}
+
+#[test]
+fn rollback_home_keeps_only_matching_detached_authority() {
+    use cma_core_store::create_rollback::{terminal_receipt::bind_rollback_home, RollbackHome};
+    use cma_sandbox_domain::lease::MajorOpKind::{ProvisionSandbox, ReviveSandbox};
+    use layer2_core::sandbox::{SandboxHome, SandboxNativePool, SandboxStoreError};
+    use layer3_adapter::{
+        agent_sandbox::{NativePoolClaim, NativePoolHomeOrigin, NativePoolMember},
+        HomeVolumeAttachment, HomeVolumeReceipt,
+    };
+
+    let mut cleanup = super::create_terminal_custody::cleanup_fixture();
+    let request = cleanup.request.home.clone();
+    let claim = NativePoolClaim {
+        request: cleanup.request.clone(),
+        name: "claim-a".into(),
+        uid: "claim-uid".into(),
+        resource_version: "3".into(),
+        sandbox_name: Some("cma-pool-1-abc".into()),
+    };
+    cleanup.claim = Some(claim.clone());
+    cleanup.members = vec![
+        NativePoolMember::new("cma-pool-1-other".into(), "sbx-uid".into(), None),
+        NativePoolMember::new("cma-pool-1-abc".into(), "sbx-uid".into(), None),
+    ];
+    let receipt = HomeVolumeReceipt {
+        native_authority: Some(Box::new(NativePoolHomeOrigin::new(
+            claim,
+            "sbx-uid".into(),
+            "pvc-uid".into(),
+        ))),
+        volume_id: request.volume_id.clone(),
+        request_sha256: request.computed_sha256(),
+        storage_reference: "home-cma-pool-1-abc".into(),
+        storage_generation: "pvc-uid".into(),
+    };
+    let detached = DetachedHomeAuthority {
+        claim_name: "claim-a".into(),
+        claim_uid: "claim-uid".into(),
+        sandbox_name: "cma-pool-1-abc".into(),
+        sandbox_uid: "sbx-uid".into(),
+        pvc_name: "home-cma-pool-1-abc".into(),
+        pvc_uid: "pvc-uid".into(),
+        pool_id: "pool-1".into(),
+        image: "example.invalid/runtime".into(),
+        home_attachment: HomeVolumeAttachment {
+            request: request.clone(),
+            receipt: receipt.clone(),
+        },
+        home_receipt: receipt.clone(),
+    };
+    let home = |receipt: Option<&HomeVolumeReceipt>| SandboxHome {
+        request: request.clone(),
+        receipt: receipt.cloned(),
+        released: false,
+        native_pool: None,
+    };
+    let mut parent = super::legacy_receipts::sandbox("sbx-fixture");
+    parent.lifecycle.home = None;
+
+    for stored in [None, Some(home(None)), Some(home(Some(&receipt)))] {
+        let mut failed = parent.clone();
+        failed.lifecycle.home = stored.map(Box::new);
+        bind_rollback_home(
+            &mut failed,
+            ProvisionSandbox,
+            None,
+            Some(&detached),
+            Some(&cleanup),
+        )
+        .unwrap();
+        assert_eq!(
+            failed.lifecycle.home.as_deref(),
+            Some(&home(Some(&receipt)))
+        );
+    }
+
+    let mut other_request = home(None);
+    other_request.request.volume_id = "another-volume".into();
+    let mut other_receipt = receipt.clone();
+    other_receipt.storage_generation = "another-pvc".into();
+    for stored in [other_request, home(Some(&other_receipt))] {
+        let mut failed = parent.clone();
+        failed.lifecycle.home = Some(Box::new(stored.clone()));
+        assert!(matches!(
+            bind_rollback_home(
+                &mut failed,
+                ProvisionSandbox,
+                None,
+                Some(&detached),
+                Some(&cleanup)
+            ),
+            Err(SandboxStoreError::Conflict)
+        ));
+        assert_eq!(failed.lifecycle.home.as_deref(), Some(&stored));
+    }
+
+    let mut other_claim = cleanup.clone();
+    other_claim.claim.as_mut().unwrap().uid = "another-claim".into();
+    let mut other_members = cleanup.clone();
+    other_members.members.truncate(1);
+    for evidence in [None, Some(&other_claim), Some(&other_members)] {
+        assert!(matches!(
+            bind_rollback_home(
+                &mut parent.clone(),
+                ProvisionSandbox,
+                None,
+                Some(&detached),
+                evidence
+            ),
+            Err(SandboxStoreError::Conflict)
+        ));
+    }
+    for (kind, observed) in [
+        (ReviveSandbox, None),
+        (ProvisionSandbox, Some(RollbackHome::Outstanding)),
+    ] {
+        assert!(matches!(
+            bind_rollback_home(
+                &mut parent.clone(),
+                kind,
+                observed,
+                Some(&detached),
+                Some(&cleanup)
+            ),
+            Err(SandboxStoreError::Conflict)
+        ));
+    }
+
+    let mut pooled = parent.clone();
+    pooled.lifecycle.home = Some(Box::new(SandboxHome {
+        native_pool: Some(Box::new(SandboxNativePool {
+            request: cleanup.request.clone(),
+            claim: cleanup.claim.clone(),
+            cleanup: None,
+            cleaned: false,
+        })),
+        ..home(None)
+    }));
+    let mut foreign = cleanup.clone();
+    foreign.request.runtime_generation += 1;
+    let before = pooled.lifecycle.home.clone();
+    assert!(matches!(
+        bind_rollback_home(&mut pooled, ProvisionSandbox, None, None, Some(&foreign)),
+        Err(SandboxStoreError::Conflict)
+    ));
+    assert_eq!(pooled.lifecycle.home, before);
+    bind_rollback_home(&mut pooled, ProvisionSandbox, None, None, Some(&cleanup)).unwrap();
+    let recorded = pooled.lifecycle.home.as_ref().unwrap();
+    assert_eq!(
+        recorded.native_pool.as_ref().unwrap().cleanup.as_ref(),
+        Some(&cleanup)
+    );
+    assert!(matches!(
+        bind_rollback_home(
+            &mut parent.clone(),
+            ProvisionSandbox,
+            None,
+            None,
+            Some(&cleanup)
+        ),
+        Err(SandboxStoreError::Conflict)
+    ));
+}
+
+/// Record every write in order and refuse the write with the given number.
+struct RecordedWrites {
+    refused_at: usize,
+    seen: std::sync::Mutex<Vec<String>>,
+}
+
+impl RecordedWrites {
+    fn record(
+        &self,
+        write: String,
+    ) -> Result<(), cma_core_store::sandbox_transactions::ApplyError> {
+        let mut seen = self.seen.lock().unwrap();
+        seen.push(write);
+        if seen.len() == self.refused_at {
+            Err(cma_core_store::sandbox_transactions::ApplyError::Domain(
+                layer2_core::sandbox::SandboxStoreError::Conflict,
+            ))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl cma_core_store::create_rollback::children::RollbackChildWrites for RecordedWrites {
+    fn replacement_fields(
+        &self,
+        agent: &layer2_core::sandbox::Agent,
+    ) -> Result<mongodb::bson::Document, layer2_core::sandbox::SandboxStoreError> {
+        Ok(doc! {"status": agent.status.as_str()})
+    }
+
+    fn startup_filter(
+        &self,
+        agent_id: &str,
+        fence: u64,
+        revision: i64,
+        lease: mongodb::bson::Document,
+    ) -> Result<mongodb::bson::Document, cma_core_store::sandbox_transactions::ApplyError> {
+        Ok(
+            doc! {"_id": agent_id, "fence": fence as i64, "revision": revision, "op": lease.get_str("op_id").unwrap()},
+        )
+    }
+
+    async fn write_failed_startup(
+        &self,
+        _session: &mut mongodb::ClientSession,
+        current: &layer2_core::sandbox::Agent,
+        next: &layer2_core::sandbox::Agent,
+        log: &layer2_core::sandbox::AgentLogEntry,
+        fields: mongodb::bson::Document,
+        filter: mongodb::bson::Document,
+    ) -> Result<(), cma_core_store::sandbox_transactions::ApplyError> {
+        assert_eq!(log.seq, next.conversation.last_seq);
+        assert_eq!(
+            filter,
+            doc! {
+                "_id": current.id.as_str(), "fence": 1_i64,
+                "revision": current.revision as i64, "op": "create:sbx_lifecycle",
+            }
+        );
+        assert_eq!(
+            fields,
+            doc! {
+                "status": "failed",
+                "settled": {
+                    "operation_id": "create:sbx_lifecycle", "op_fence": 1_i64,
+                    "observation_generation": next.revision as i64,
+                },
+            }
+        );
+        self.record(format!("agent {}", next.id.as_str()))
+    }
+
+    async fn append_event(
+        &self,
+        _session: &mut mongodb::ClientSession,
+        sandbox_id: &layer2_core::SandboxId,
+        _at: String,
+        _kind: layer2_core::sandbox::SandboxEventKind,
+    ) -> Result<(), cma_core_store::sandbox_transactions::ApplyError> {
+        self.record(format!("event {}", sandbox_id.as_str()))
+    }
+
+    async fn settle_failed_command(
+        &self,
+        _session: &mut mongodb::ClientSession,
+        fence: u64,
+        receipt: &layer2_core::sandbox::agent_io::AdmissionReceipt,
+        hold: Option<&str>,
+        _failure: &layer2_core::sandbox::agent_io::CommandFailure,
+    ) -> Result<(), cma_core_store::sandbox_transactions::ApplyError> {
+        self.record(format!(
+            "command {} {fence} {hold:?}",
+            receipt.envelope.command_id.0
+        ))
+    }
+}
+
+#[tokio::test]
+async fn a_failed_child_writes_agent_event_and_command_in_order() {
+    use cma_core_store::create_rollback::children::fail_agent;
+    use layer2_core::sandbox::{
+        agent_io::{CommandFailure, CommandFailureCode},
+        TypedFailure,
+    };
+
+    let (parent, mut startup) = cold_startup();
+    let cause = TypedFailure {
+        class: "provider_failed".into(),
+        detail: "provider could not finish startup".into(),
+    };
+    let command_failure = CommandFailure {
+        code: CommandFailureCode::AgentUnavailable,
+        at: "2026-09-05T00:31:00Z".into(),
+    };
+    let client = mongodb::Client::with_options(mongodb::options::ClientOptions::default()).unwrap();
+    let mut session = client.start_session().await.unwrap();
+    let agent = "agent agt_fixture";
+    let event = "event sbx_lifecycle";
+    let command = "command command-1 1 Some(\"hold-a\")";
+    let mut receipt = super::command_row_authority::command().receipt;
+    receipt.envelope.agent_id = startup.agent.id.clone();
+    for (receipt, refused_at, expected) in [
+        (None, 0, vec![agent, event]),
+        (Some(receipt.clone()), 0, vec![agent, event, command]),
+        (Some(receipt.clone()), 1, vec![agent]),
+        (Some(receipt), 2, vec![agent, event]),
+    ] {
+        startup.hold = receipt.is_some().then(|| "hold-a".into());
+        startup.receipt = receipt;
+        let writes = RecordedWrites {
+            refused_at,
+            seen: Default::default(),
+        };
+        let written = fail_agent(
+            &writes,
+            &mut session,
+            &parent,
+            &startup,
+            &cause,
+            &command_failure,
+            "settled",
+        )
+        .await;
+        assert_eq!(written.is_ok(), refused_at == 0);
+        assert_eq!(*writes.seen.lock().unwrap(), expected);
+    }
+
+    startup.lease.owner_member = "claiming-member".into();
+    let writes = RecordedWrites {
+        refused_at: 0,
+        seen: Default::default(),
+    };
+    let refused = fail_agent(
+        &writes,
+        &mut session,
+        &parent,
+        &startup,
+        &cause,
+        &command_failure,
+        "settled",
+    )
+    .await;
+    assert!(refused.is_err());
+    assert!(writes.seen.lock().unwrap().is_empty());
 }
