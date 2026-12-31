@@ -1,6 +1,6 @@
 use cma_sandbox_domain::status::{
-    stored_sandbox_status, AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus,
-    TERMINAL_STATUS_NAMES,
+    sandbox_status_form, stored_sandbox_status, AgentStatus, SandboxStatus, WorkspaceStatus,
+    WorktreeStatus, TERMINAL_STATUS_NAMES,
 };
 use cma_sandbox_domain::{SandboxCredentialPrerequisiteError, SandboxModelError};
 use serde_json::{from_value, json, to_value};
@@ -216,7 +216,7 @@ fn sandbox_status_keeps_every_stored_form() {
     assert_eq!(accepted, 9 * 4 + 9);
     for place in 0..9 {
         let status = stored_sandbox_status(place).unwrap();
-        assert_eq!(status as u32, place);
+        assert_eq!(sandbox_status_form(status), (place, status.as_str()));
         let old = DerivedSandboxStatus::deserialize(json!(status.as_str())).unwrap();
         assert_eq!(to_value(status).unwrap(), to_value(old).unwrap());
     }

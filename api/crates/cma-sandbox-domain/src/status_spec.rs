@@ -64,6 +64,11 @@ pub open spec fn sandbox_status_place(status: SandboxStatus) -> int {
     }
 }
 
+pub open spec fn sandbox_status_form_rule(status: SandboxStatus, form: (u32, &str)) -> bool {
+    &&& form.0 == sandbox_status_place(status)
+    &&& form.1@ == sandbox_label(status)@
+}
+
 pub open spec fn sandbox_status_at_place(place: u32, result: Option<SandboxStatus>) -> bool {
     match result {
         Some(status) => place == sandbox_status_place(status),

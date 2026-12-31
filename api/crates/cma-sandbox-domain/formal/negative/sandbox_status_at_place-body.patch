@@ -1,6 +1,6 @@
 --- a/src/status.rs
 +++ b/src/status.rs
-@@ -72,3 +72,3 @@
+@@ -94,3 +94,3 @@
          4 => Some(SandboxStatus::Reviving),
 -        5 => Some(SandboxStatus::Rotating),
 +        5 => Some(SandboxStatus::Retiring),

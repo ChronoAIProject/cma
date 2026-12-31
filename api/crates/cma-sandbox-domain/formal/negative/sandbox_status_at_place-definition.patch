@@ -1,6 +1,6 @@
 --- a/src/status_spec.rs
 +++ b/src/status_spec.rs
-@@ -68,3 +68,3 @@
+@@ -73,3 +73,3 @@
      match result {
 -        Some(status) => place == sandbox_status_place(status),
 +        Some(status) => true,
