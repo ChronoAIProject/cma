@@ -104,7 +104,7 @@ pub(super) async fn navigation(
     public_id: &str,
     placement_id: &str,
 ) -> Result<(PublicTrigger, Placement), StatusCode> {
-    if !trigger_navigation_ids(public_id, placement_id) {
+    if !trigger_navigation_ids(public_id.as_bytes(), placement_id.as_bytes()) {
         return Err(StatusCode::NOT_FOUND);
     }
     let trigger = state
@@ -165,7 +165,7 @@ pub(super) async fn consume(
             let timestamp = crate::parse_entry_timestamp(timestamp)?;
             let placement = std::str::from_utf8(placement).ok()?;
             (crate::entry_intent_fresh(now, timestamp)
-                && trigger_navigation_ids(&public_id, placement))
+                && trigger_navigation_ids(public_id.as_bytes(), placement.as_bytes()))
             .then(|| placement.to_string())
         });
     let mut response = Json(TriggerEntryIntentView {

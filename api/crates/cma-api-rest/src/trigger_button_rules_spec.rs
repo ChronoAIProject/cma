@@ -204,11 +204,9 @@ pub open spec fn trigger_cookie_attributes_rule(
 }
 
 pub open spec fn trigger_navigation_ids_rule(
-    public_id: &str, placement_id: &str, result: bool,
+    public_id: Seq<u8>, placement_id: Seq<u8>, result: bool,
 ) -> bool {
-    crate::entry_ids_rule(
-        vstd::utf8::encode_utf8(public_id@), vstd::utf8::encode_utf8(placement_id@), result,
-    )
+    crate::entry_ids_rule(public_id, placement_id, result)
 }
 
 }

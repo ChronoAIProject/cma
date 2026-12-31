@@ -1,7 +1,7 @@
 --- a/src/trigger_button_rules.rs
 +++ b/src/trigger_button_rules.rs
 @@ -422,3 +422,3 @@
- pub fn trigger_navigation_ids(public_id: &str, placement_id: &str) -> bool {
--    crate::entry_ids(public_id.as_bytes(), placement_id.as_bytes())
-+    crate::entry_ids(placement_id.as_bytes(), public_id.as_bytes())
+ pub fn trigger_navigation_ids(public_id: &[u8], placement_id: &[u8]) -> bool {
+-    crate::entry_ids(public_id, placement_id)
++    crate::entry_ids(placement_id, public_id)
  }

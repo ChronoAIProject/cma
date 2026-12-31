@@ -418,7 +418,7 @@ pub fn trigger_cookie_attributes(scheme: &str, value: &str) -> (&'static str, &'
 }
 
 /// Apply the shared Trigger and placement namespaces to the original route text.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trigger_navigation_ids_rule(public_id, placement_id, result)))]
-pub fn trigger_navigation_ids(public_id: &str, placement_id: &str) -> bool {
-    crate::entry_ids(public_id.as_bytes(), placement_id.as_bytes())
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trigger_navigation_ids_rule(public_id@, placement_id@, result)))]
+pub fn trigger_navigation_ids(public_id: &[u8], placement_id: &[u8]) -> bool {
+    crate::entry_ids(public_id, placement_id)
 }

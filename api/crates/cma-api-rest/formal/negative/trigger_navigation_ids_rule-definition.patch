@@ -1,9 +1,7 @@
 --- a/src/trigger_button_rules_spec.rs
 +++ b/src/trigger_button_rules_spec.rs
-@@ -208,4 +208,4 @@
+@@ -208,3 +208,3 @@
  ) -> bool {
--    crate::entry_ids_rule(
--        vstd::utf8::encode_utf8(public_id@), vstd::utf8::encode_utf8(placement_id@), result,
-+    result ==> crate::entry_ids_rule(
-+        vstd::utf8::encode_utf8(public_id@), vstd::utf8::encode_utf8(placement_id@), true,
-     )
+-    crate::entry_ids_rule(public_id, placement_id, result)
++    result ==> crate::entry_ids_rule(public_id, placement_id, true)
+ }
