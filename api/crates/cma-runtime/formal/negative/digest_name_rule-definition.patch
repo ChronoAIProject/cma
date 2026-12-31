@@ -3,5 +3,5 @@
 @@ -25,3 +25,3 @@
  pub open spec fn digest_name_rule(name: &[u8], result: bool) -> bool {
 -    result <==> name@.len() == 69 && crate::enforcement::matches_at(name@, b".json"@, 64) && (forall|i: int| 0 <= i < 64 ==> crate::enforcement::lower_hex_digit(#[trigger] name@[i]))
-+    result ==> name@.len() == 69 && crate::enforcement::matches_at(name@, b".json"@, 64) && (forall|i: int| 0 <= i < 64 ==> crate::enforcement::lower_hex_digit(#[trigger] name@[i]))
++    result <== name@.len() == 69 && crate::enforcement::matches_at(name@, b".json"@, 64) && (forall|i: int| 0 <= i < 64 ==> crate::enforcement::lower_hex_digit(#[trigger] name@[i]))
  }

@@ -3,5 +3,5 @@
 @@ -33,3 +33,3 @@
  pub open spec fn scratch_name_rule(name: &[u8], result: bool) -> bool {
 -    result <==> 4 <= name@.len() <= 240 && crate::enforcement::matches_at(name@, b".mutation-journal-"@, 0) && crate::enforcement::matches_at(name@, b".tmp"@, name@.len() - 4) && (forall|i: int| 0 <= i < name@.len() ==> scratch_octet_rule(#[trigger] name@[i], true))
-+    result ==> 4 <= name@.len() <= 240 && crate::enforcement::matches_at(name@, b".mutation-journal-"@, 0) && crate::enforcement::matches_at(name@, b".tmp"@, name@.len() - 4) && (forall|i: int| 0 <= i < name@.len() ==> scratch_octet_rule(#[trigger] name@[i], true))
++    result <== 4 <= name@.len() <= 240 && crate::enforcement::matches_at(name@, b".mutation-journal-"@, 0) && crate::enforcement::matches_at(name@, b".tmp"@, name@.len() - 4) && (forall|i: int| 0 <= i < name@.len() ==> scratch_octet_rule(#[trigger] name@[i], true))
  }
