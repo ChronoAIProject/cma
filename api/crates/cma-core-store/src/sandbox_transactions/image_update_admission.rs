@@ -90,7 +90,7 @@ fn admission_predicate(
 
 impl CoreStore {
     /// Write the supplied parent mutation on the caller's session.
-    // formal: core — Use the retained fence and admit exactly one matching write. | agent_access_requests::worker_rules::exactly_one_match, sandbox_transactions::image_update_admission::rules::image_admission_conflict
+    // formal: core — Admit exactly one matching write and use image_admission_conflict after the same-session fence read. | agent_access_requests::worker_rules::exactly_one_match
     pub async fn stage_active_image_admission<'a, F>(
         &self,
         session: &'a mut ClientSession,
