@@ -103,6 +103,8 @@ fn descriptor_effect_status_is_exactly_zero() {
     assert!(descriptor_effect_succeeded(0));
     assert!(!descriptor_effect_succeeded(1));
     assert!(!descriptor_effect_succeeded(-1));
+    assert_eq!(descriptor_directory_read_error(0), None);
+    assert_eq!(descriptor_directory_read_error(libc::EIO), Some(libc::EIO));
 }
 
 #[test]

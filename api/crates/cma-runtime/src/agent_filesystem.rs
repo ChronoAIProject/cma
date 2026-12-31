@@ -366,6 +366,7 @@ pub(crate) fn delete(
         start.recursive,
         &mut start.remaining,
         start.depth,
+        &mut names,
     )?;
     parent.sync_all().map_err(io_error)?;
     Ok(AgentFileDeleteReceipt {
@@ -449,6 +450,7 @@ fn remove(
     recursive: bool,
     remaining: &mut usize,
     depth: usize,
+    read_names: &mut impl FnMut(&File) -> Result<Vec<String>>,
 ) -> Result<()> {
     *remaining = enforcement::removal_budget(*remaining, depth)
         .ok_or_else(|| rejected("directory deletion exceeds its entry or depth limit"))?;
@@ -463,8 +465,9 @@ fn remove(
     };
     let directory = open_at(parent, name, libc::O_RDONLY | libc::O_DIRECTORY, 0)?;
     if let Some(child_depth) = child_depth {
-        for child in names(&directory)? {
-            remove(&directory, &child, true, remaining, child_depth)?;
+        let children = read_names(&directory)?;
+        for child in children {
+            remove(&directory, &child, true, remaining, child_depth, read_names)?;
         }
     }
     let current = stat(parent, name)?;

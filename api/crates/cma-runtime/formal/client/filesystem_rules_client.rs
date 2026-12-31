@@ -124,6 +124,15 @@ pub fn check_descriptor_open_result(raw: i32) {
     assert(failed is None && zero == Some(0) && last == Some(i32::MAX));
 }
 
+pub fn check_descriptor_directory_read(errno: i32) {
+    let failure = descriptor_directory_read_error(errno);
+    assert(errno != 0 ==> failure == Some(errno)); // checks descriptor_directory_read_rule with filesystem_rules_client::check_descriptor_directory_read in filesystem_rules::descriptor_effect_status_is_exactly_zero
+    assert(errno == 0 ==> failure is None);
+    let eof = descriptor_directory_read_error(0);
+    let io_error = descriptor_directory_read_error(5);
+    assert(eof is None && io_error == Some(5));
+}
+
 pub fn check_descriptor_effect_result(status: i64) {
     let succeeded = descriptor_effect_succeeded(status);
     assert(succeeded ==> status == 0); // checks descriptor_effect_result_rule with filesystem_rules_client::check_descriptor_effect_result in filesystem_rules::descriptor_effect_status_is_exactly_zero
