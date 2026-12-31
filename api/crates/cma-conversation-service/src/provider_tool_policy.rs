@@ -205,3 +205,22 @@ pub fn provider_tool_single_header<T, U>(
         Ok(first)
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProviderToolBodyRefusal {
+    TimedOut,
+    TooLarge,
+}
+
+// Rule — Preserve the exact bounded body, distinguishing an expired timer from a failed read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_tool_body_rule(&observed, &result)))]
+pub fn provider_tool_body<T, ReadError, TimeoutError>(
+    observed: Result<Result<T, ReadError>, TimeoutError>,
+) -> Result<T, ProviderToolBodyRefusal> {
+    match observed {
+        Ok(Ok(body)) => Ok(body),
+        Ok(Err(_)) => Err(ProviderToolBodyRefusal::TooLarge),
+        Err(_) => Err(ProviderToolBodyRefusal::TimedOut),
+    }
+}

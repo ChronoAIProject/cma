@@ -1,7 +1,7 @@
 use cma_conversation_service::provider_tool_policy::{
-    provider_tool_capability, provider_tool_credential_bytes, provider_tool_json_media,
+    provider_tool_body, provider_tool_capability, provider_tool_credential_bytes, provider_tool_json_media,
     provider_tool_response_chunk, provider_tool_response_head, provider_tool_setup,
-    provider_tool_single_header, provider_tool_target,
+    provider_tool_single_header, provider_tool_target, ProviderToolBodyRefusal,
 };
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -108,6 +108,15 @@ pub fn check_provider_tool_single_header(first: u32) {
     assert(missing == Ok(None));
     let repeated = provider_tool_single_header(Some(first), Some(1u8));
     assert(repeated is Err);
+}
+
+pub fn check_provider_tool_body(body: u32) {
+    let completed = provider_tool_body::<u32, u16, u8>(Ok(Ok(body)));
+    assert(completed == Ok(body)); // checks provider_tool_body_rule with check_provider_tool_body in provider_tool_body_preserves_success_and_exact_refusal
+    let timed_out = provider_tool_body(Err::<Result<u32, u16>, u8>(5));
+    assert(timed_out == Err(ProviderToolBodyRefusal::TimedOut));
+    let rejected = provider_tool_body::<u32, u16, u8>(Ok(Err(13)));
+    assert(rejected == Err(ProviderToolBodyRefusal::TooLarge));
 }
 
 }

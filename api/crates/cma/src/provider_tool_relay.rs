@@ -11,9 +11,10 @@ use axum::{
 #[cfg(test)]
 use cma_conversation_service::provider_tool_policy::RESPONSE_BYTES;
 use cma_conversation_service::provider_tool_policy::{
-    provider_tool_capability, provider_tool_credential_bytes, provider_tool_json_media,
-    provider_tool_response_chunk, provider_tool_response_head, provider_tool_setup,
-    provider_tool_single_header, provider_tool_target,
+    provider_tool_body, provider_tool_capability, provider_tool_credential_bytes,
+    provider_tool_json_media, provider_tool_response_chunk, provider_tool_response_head,
+    provider_tool_setup, provider_tool_single_header, provider_tool_target,
+    ProviderToolBodyRefusal,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -113,12 +114,16 @@ async fn accept(state: RelayState, request: Request) -> Response {
         return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
     }
     let (parts, body) = request.into_parts();
-    let body =
-        match tokio::time::timeout(Duration::from_secs(5), to_bytes(body, REQUEST_BYTES)).await {
-            Ok(Ok(body)) => body,
-            Ok(Err(_)) => return StatusCode::PAYLOAD_TOO_LARGE.into_response(),
-            Err(_) => return StatusCode::REQUEST_TIMEOUT.into_response(),
-        };
+    let read = tokio::time::timeout(Duration::from_secs(5), to_bytes(body, REQUEST_BYTES)).await;
+    let body = match provider_tool_body(read) {
+        Ok(body) => body,
+        Err(ProviderToolBodyRefusal::TooLarge) => {
+            return StatusCode::PAYLOAD_TOO_LARGE.into_response()
+        }
+        Err(ProviderToolBodyRefusal::TimedOut) => {
+            return StatusCode::REQUEST_TIMEOUT.into_response()
+        }
+    };
     let Some(setup) = setup_request(&body) else {
         return StatusCode::BAD_REQUEST.into_response();
     };

@@ -3125,3 +3125,18 @@ fn provider_tool_headers_refuse_duplicates_and_preserve_the_first() {
     assert_eq!(provider_tool_single_header(Some("same"), Some("same")), Err(()));
     assert_eq!(provider_tool_single_header(Some("original"), Some("later")), Err(()));
 }
+
+#[test]
+fn provider_tool_body_preserves_success_and_exact_refusal() {
+    use cma_conversation_service::provider_tool_policy::{provider_tool_body, ProviderToolBodyRefusal};
+
+    assert_eq!(provider_tool_body::<_, (), ()>(Ok(Ok(b"body"))), Ok(b"body"));
+    assert_eq!(
+        provider_tool_body::<&[u8], _, ()>(Ok(Err(13))),
+        Err(ProviderToolBodyRefusal::TooLarge)
+    );
+    assert_eq!(
+        provider_tool_body::<&[u8], (), _>(Err(5)),
+        Err(ProviderToolBodyRefusal::TimedOut)
+    );
+}

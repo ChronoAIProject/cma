@@ -1,0 +1,7 @@
+--- a/src/provider_tool_policy_spec.rs
++++ b/src/provider_tool_policy_spec.rs
+@@ -98,3 +98,3 @@
+     match result {
+-        Ok(body) => observed matches Ok(Ok(original)) && body == original,
++        Ok(_) => observed matches Ok(Ok(_)),
+         Err(ProviderToolBodyRefusal::TooLarge) => observed matches Ok(Err(_)),

@@ -91,4 +91,15 @@ pub open spec fn provider_tool_single_header_rule<T, U>(
     }
 }
 
+pub open spec fn provider_tool_body_rule<T, ReadError, TimeoutError>(
+    observed: &Result<Result<T, ReadError>, TimeoutError>,
+    result: &Result<T, ProviderToolBodyRefusal>,
+) -> bool {
+    match result {
+        Ok(body) => observed matches Ok(Ok(original)) && body == original,
+        Err(ProviderToolBodyRefusal::TooLarge) => observed matches Ok(Err(_)),
+        Err(ProviderToolBodyRefusal::TimedOut) => observed is Err,
+    }
+}
+
 }

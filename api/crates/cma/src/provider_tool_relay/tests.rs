@@ -232,6 +232,22 @@ async fn relay_refuses_repeated_headers_before_transport() {
     task.abort();
 }
 
+#[tokio::test(start_paused = true)]
+async fn relay_returns_request_timeout_for_an_unfinished_body() {
+    let (upstream, calls, task) = remote(0).await;
+    let app = routes(Arc::new(Source {
+        upstream,
+        confirmed: true,
+    }));
+    let body = Body::from_stream(futures_util::stream::pending::<
+        Result<axum::body::Bytes, std::io::Error>,
+    >());
+    let response = app.oneshot(request(body)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    task.abort();
+}
+
 #[tokio::test]
 async fn relay_account_deletion_is_a_typed_forbidden_problem() {
     struct Erasing;

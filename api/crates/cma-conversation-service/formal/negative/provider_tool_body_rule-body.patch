@@ -1,0 +1,7 @@
+--- a/src/provider_tool_policy.rs
++++ b/src/provider_tool_policy.rs
+@@ -221,3 +221,3 @@
+     match observed {
+-        Ok(Ok(body)) => Ok(body),
++        Ok(Ok(_)) => Err(ProviderToolBodyRefusal::TimedOut),
+         Ok(Err(_)) => Err(ProviderToolBodyRefusal::TooLarge),
