@@ -248,6 +248,7 @@ items = [
     "outbox_effect_match::effect_field",
     "outbox_effect_match::exact_field",
     "outbox_effect_match::restrict_effect",
+    "outbox_effect_match::finish_claim_filter",
 ]
 
 [[package.metadata.cma.does]]
@@ -274,4 +275,5 @@ items = [
     "outbox_debt_storage::WriterError::DuplicateConflict",
     "outbox_debt_storage::WriterError::Mongo",
     "outbox_debt_storage::WriterError::Mongo::0",
+    "outbox_debt_storage::write_finished_claim",
 ]

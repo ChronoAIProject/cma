@@ -17,7 +17,8 @@ use super::settlement::{fence, verify_stored_identity};
 use candidate::candidate;
 use cma_core_store::{
     outbox_debt_state::counters_exhausted,
-    outbox_effect_match::{exact_field, restrict_effect},
+    outbox_debt_storage::write_finished_claim,
+    outbox_effect_match::{exact_field, finish_claim_filter, restrict_effect},
 };
 use layer2_core::SHARD_BUCKET_COUNT;
 use mongodb::options::ReturnDocument;
@@ -330,17 +331,12 @@ impl OutboxDebtStore {
                 return Err(WriterError::Invalid("invalid debt requires dead letter"));
             }
         }
-        let mut filter = doc! {
-            "_id": &claim.debt_key, "status": PENDING.as_str(),
-            "$expr": {"$and": [
-                {"$eq": ["$status", PENDING.as_str()]},
-                {"$eq": [{"$type": "$claim_revision"}, "long"]},
-                {"$eq": ["$claim_revision", signed(claim.revision)?]},
-                exact_field("$claim", claim.stored_effect.get("claim")),
-                {"$gt": ["$claim.expires_at_ms", {"$toLong": "$$NOW"}]},
-            ]},
-        };
-        restrict_effect(&mut filter, &claim.stored_effect, CANDIDATE_EFFECT_FIELDS);
+        let filter = finish_claim_filter(
+            &claim.debt_key,
+            signed(claim.revision)?,
+            &claim.stored_effect,
+            CANDIDATE_EFFECT_FIELDS,
+        );
         let attempts = integer(&claim.stored_effect, "attempts")?;
         if attempts == i64::MAX && !matches!(outcome, AttemptResult::DeadLetter { .. }) {
             return Err(WriterError::Invalid("debt attempt counter is exhausted"));
@@ -486,15 +482,8 @@ impl OutboxDebtStore {
             }
             CustodyWriteRoute::Ordinary => {}
         }
-        let changed = if let Some(session) = tx.as_deref_mut() {
-            self.rows
-                .update_one(filter, update)
-                .session(session)
-                .await?
-        } else {
-            self.rows.update_one(filter, update).await?
-        };
-        if changed.matched_count == 1 {
+        let matched = write_finished_claim(&self.rows, filter, update, tx).await?;
+        if matched == 1 {
             Ok(WriteDisposition::Applied(result))
         } else {
             Ok(WriteDisposition::Superseded)

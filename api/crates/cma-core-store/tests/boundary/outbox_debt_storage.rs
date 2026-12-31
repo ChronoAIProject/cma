@@ -68,3 +68,59 @@ fn outbox_writer_error_keeps_failure_text_and_driver_detail() {
         Some(&OriginalDriverDetail(7))
     );
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI for a disposable loopback replica set"]
+async fn finished_claim_write_uses_original_session() {
+    use std::net::IpAddr;
+
+    use cma_core_store::{
+        outbox_debt_storage::write_finished_claim, outbox_effect_match::finish_claim_filter,
+    };
+    use cma_kit_mongo::session::start_snapshot_transaction;
+    use mongodb::{
+        bson::Document,
+        options::{ClientOptions, ServerAddress},
+    };
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").expect("replica-set fixture URI");
+    let options = ClientOptions::parse(uri).await.unwrap();
+    assert!(options.direct_connection == Some(true) && options.credential.is_none());
+    assert!(matches!(
+        options.hosts.as_slice(),
+        [ServerAddress::Tcp { host, .. }] if host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    ));
+    let client = mongodb::Client::with_options(options).unwrap();
+    let db = client.database(&format!("outbox_finish_{}", uuid::Uuid::new_v4().simple()));
+    let rows = db.collection::<Document>("outbox_debts");
+
+    let original = doc! {
+        "_id": "debt",
+        "status": "pending",
+        "claim_revision": 7_i64,
+        "claim": {"member": "worker", "expires_at_ms": i64::MAX},
+        "attempts": 3_i64,
+    };
+    rows.insert_one(&original).await.unwrap();
+    let filter = finish_claim_filter("debt", 7, &original, &["attempts"]);
+    let update = doc! {"$set":{"status":"settled"},"$unset":{"claim":""}};
+    let mut session = client.start_session().await.unwrap();
+    start_snapshot_transaction(&mut session).await.unwrap();
+    let matched =
+        write_finished_claim(&rows, filter.clone(), update.clone(), Some(&mut session)).await;
+    let undisclosed = rows.find_one(doc! {"_id":"debt"}).await;
+    session.abort_transaction().await.unwrap();
+
+    let published = write_finished_claim(&rows, filter.clone(), update.clone(), None).await;
+    let repeated = write_finished_claim(&rows, filter, update, None).await;
+    let current = rows.find_one(doc! {"_id":"debt"}).await;
+    db.drop().await.unwrap();
+
+    assert_eq!(matched.unwrap(), 1);
+    assert_eq!(undisclosed.unwrap(), Some(original));
+    assert_eq!(published.unwrap(), 1);
+    assert_eq!(repeated.unwrap(), 0);
+    let current = current.unwrap().unwrap();
+    assert_eq!(current.get_str("status").unwrap(), "settled");
+    assert!(!current.contains_key("claim"));
+}

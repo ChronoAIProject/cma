@@ -44,3 +44,25 @@ pub fn restrict_effect(filter: &mut Document, effect: &Document, fields: &[&str]
             .map(|field| Bson::Document(exact_field(&format!("${field}"), effect.get(field)))),
     );
 }
+
+// formal: blocked — Encode the pending status, exact revision and original claim in BSON using effect_field, then append the complete stored effect roster. | outbox_effect_match::finish_claim_filter_keeps_the_exact_claim_and_roster
+pub fn finish_claim_filter(
+    debt_key: &str,
+    revision: i64,
+    effect: &Document,
+    fields: &[&str],
+) -> Document {
+    let pending = cma_types::OutboxStatus::Pending.as_str();
+    let mut filter = doc! {
+        "_id": debt_key, "status": pending,
+        "$expr": {"$and": [
+            {"$eq": ["$status", pending]},
+            {"$eq": [{"$type": "$claim_revision"}, "long"]},
+            {"$eq": ["$claim_revision", revision]},
+            exact_field("$claim", effect.get("claim")),
+            {"$gt": ["$claim.expires_at_ms", {"$toLong": "$$NOW"}]},
+        ]},
+    };
+    restrict_effect(&mut filter, effect, fields);
+    filter
+}

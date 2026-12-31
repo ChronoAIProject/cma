@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use mongodb::bson::Document;
+use mongodb::{bson::Document, ClientSession, Collection};
 
 /// Prefetched retirement evidence from the caller's transaction.
 #[derive(Clone, Copy, Default)]
@@ -33,4 +33,19 @@ pub enum WriterError {
     DuplicateConflict,
     #[error(transparent)]
     Mongo(#[from] mongodb::error::Error),
+}
+
+// formal: blocked — Perform the original Mongo conditional update using the supplied session when present. | outbox_debt_storage::finished_claim_write_uses_original_session
+pub async fn write_finished_claim(
+    rows: &Collection<Document>,
+    filter: Document,
+    update: Document,
+    session: Option<&mut ClientSession>,
+) -> Result<u64, WriterError> {
+    let write = rows.update_one(filter, update);
+    let result = match session {
+        Some(session) => write.session(session).await?,
+        None => write.await?,
+    };
+    Ok(result.matched_count)
 }
