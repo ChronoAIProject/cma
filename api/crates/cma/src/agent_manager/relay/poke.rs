@@ -23,6 +23,7 @@ use tokio::{
     time::Instant,
 };
 
+#[path = "poke/inbound_port.rs"]
 mod inbound;
 #[path = "poke/prepared_relay_port.rs"]
 mod prepared_relay;

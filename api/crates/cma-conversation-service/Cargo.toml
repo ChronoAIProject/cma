@@ -49,6 +49,10 @@ draft = false
 check = "exports"
 text = "Check the exact target path and addressed member for a received wake hint."
 items = [
+    "poke_inbound",
+    "poke_inbound::proof_header",
+    "poke_inbound::read_body",
+    "poke_inbound::confirm_member",
     "poke_inbound_policy",
     "poke_inbound_policy::poke_target",
     "poke_inbound_policy::poke_peer",
