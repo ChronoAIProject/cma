@@ -1,10 +1,29 @@
 use cma_core_store::sandbox_colors::rules::{
-    fresh_palette_assignment, palette_update_confirmed, palette_write, validate_palette_header,
-    PaletteHeaderError, PaletteWrite,
+    fresh_palette_assignment, palette_store_write, palette_update_confirmed, palette_write,
+    validate_palette_header, PaletteHeaderError, PaletteStoreWrite, PaletteWrite,
 };
 use vstd::prelude::*;
 
 verus! {
+    pub fn linked_palette_store_write(owner: &str, revision: u64) {
+        let write = palette_store_write(owner, revision);
+        let initial = palette_store_write("other", 0);
+        let too_large = palette_store_write("other", 9_223_372_036_854_775_807);
+        let ghost exact =
+            ((&write) matches PaletteStoreWrite::Advance(plan) ==> plan.owner.0@ == "_id"@
+                && plan.owner.1@ == owner@ && plan.previous.0@ == "revision"@
+                && plan.previous.1 as int == revision as int
+                && plan.exclude.0@ == "colors.sandbox_id"@ && plan.exclude.1@ == "$nin"@
+                && plan.set.0@ == "$set"@ && plan.set.1@ == "revision"@
+                && plan.set.2 as int == revision as int + 1
+                && plan.append.0@ == "$push"@ && plan.append.1@ == "colors"@ && plan.append.2@ == "$each"@)
+            && ((&write) matches PaletteStoreWrite::Advance(_) <==> 0 < revision < i64::MAX as u64)
+            && (initial matches PaletteStoreWrite::Create { owner: subject, schema, revision: first }
+                && subject@ == "other"@ && schema == 1 && first == 1)
+            && too_large is InvalidRevision;
+        assert(exact); // checks palette_store_write_rule with sandbox_colors_client::linked_palette_store_write in sandbox_colors::palette_append_preserves_owner_revision_and_no_overwrite
+    }
+
     pub fn linked_palette_write(revision: u64) {
         let plan = palette_write(revision);
         let initial = palette_write(0);
