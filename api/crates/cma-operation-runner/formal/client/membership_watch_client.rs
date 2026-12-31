@@ -24,7 +24,15 @@ pub fn check_watch_routing_member(member: &Member)
 pub fn check_sorted_membership_ids_repeat(first: &str, last: &str)
     requires first@ != last@,
 {
-    let duplicate = sorted_membership_ids_repeat(&["peer", "peer"]);
+    let mut repeated = Vec::new();
+    repeated.push("peer");
+    repeated.push("peer");
+    let repeated_ids = repeated.as_slice();
+    assert(repeated_ids@.len() == 2);
+    assert(repeated_ids@[1]@ == repeated_ids@[0]@);
+    assert(exists |i: int| 1 <= i < repeated_ids@.len()
+        && #[trigger] repeated_ids@[i]@ == repeated_ids@[i - 1]@);
+    let duplicate = sorted_membership_ids_repeat(repeated_ids);
     assert(duplicate); // checks sorted_membership_ids_repeat_result with check_sorted_membership_ids_repeat in membership_watch::sorted_membership_ids_detect_repeated_identity
     let different = sorted_membership_ids_repeat(&[first, last]);
     assert(!different);
