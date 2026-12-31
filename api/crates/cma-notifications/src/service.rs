@@ -51,12 +51,68 @@ impl<'de> Deserialize<'de> for AdminAudience {
 
 /// Navigation uses known application destinations. The target still requires access.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NotificationLink {
     Sandbox(SandboxId),
     Agent(AgentId),
     PlatformSettings,
+}
+
+/// The wire shape uses the whole identifier text for each resource kind.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum NotificationLinkWire<Id> {
+    Sandbox(Id),
+    Agent(Id),
+    PlatformSettings,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "NotificationLinkWire",
+    rename = "NotificationLink",
+    tag = "kind",
+    content = "id",
+    rename_all = "snake_case"
+)]
+enum NotificationLinkSerde<Id> {
+    Sandbox(Id),
+    Agent(Id),
+    PlatformSettings,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl NotificationLink {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures notification_link_to_wire_result(self, result)))]
+    pub fn to_wire(&self) -> NotificationLinkWire<&str> {
+        match self {
+            Self::Sandbox(id) => NotificationLinkWire::Sandbox(id.as_str()),
+            Self::Agent(id) => NotificationLinkWire::Agent(id.as_str()),
+            Self::PlatformSettings => NotificationLinkWire::PlatformSettings,
+        }
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures notification_link_from_wire_result(wire, result)))]
+    pub fn from_wire(wire: NotificationLinkWire<String>) -> Self {
+        match wire {
+            NotificationLinkWire::Sandbox(id) => Self::Sandbox(SandboxId(id)),
+            NotificationLinkWire::Agent(id) => Self::Agent(AgentId(id)),
+            NotificationLinkWire::PlatformSettings => Self::PlatformSettings,
+        }
+    }
+}
+
+impl Serialize for NotificationLink {
+    // formal: core — Serialize the proved link kind and exact wire identifier. | service::NotificationLink::to_wire
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        NotificationLinkSerde::serialize(&self.to_wire(), serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for NotificationLink {
+    // formal: core — Decode the link wire document and preserve its exact kind and identifier. | service::NotificationLink::from_wire
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        NotificationLinkSerde::deserialize(deserializer).map(Self::from_wire)
+    }
 }
 
 /// An administrator supplies plain text and an optional typed destination.

@@ -482,4 +482,22 @@ pub open spec fn send_commit_observation_result<Item, DriverError>(
     }
 }
 
+pub open spec fn notification_link_to_wire_result(link: &NotificationLink, result: NotificationLinkWire<&str>) -> bool {
+    match (link, result) {
+        (NotificationLink::Sandbox(id), NotificationLinkWire::Sandbox(text)) => id.0@ == text@,
+        (NotificationLink::Agent(id), NotificationLinkWire::Agent(text)) => id.0@ == text@,
+        (NotificationLink::PlatformSettings, NotificationLinkWire::PlatformSettings) => true,
+        _ => false,
+    }
+}
+
+pub open spec fn notification_link_from_wire_result(wire: NotificationLinkWire<String>, result: NotificationLink) -> bool {
+    match (wire, result) {
+        (NotificationLinkWire::Sandbox(text), NotificationLink::Sandbox(id)) => id.0@ == text@,
+        (NotificationLinkWire::Agent(text), NotificationLink::Agent(id)) => id.0@ == text@,
+        (NotificationLinkWire::PlatformSettings, NotificationLink::PlatformSettings) => true,
+        _ => false,
+    }
+}
+
 }
