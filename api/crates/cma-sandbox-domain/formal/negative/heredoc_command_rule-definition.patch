@@ -1,0 +1,7 @@
+--- a/src/profiles/heredoc_spec.rs
++++ b/src/profiles/heredoc_spec.rs
+@@ -121,3 +121,3 @@
+     if command.len() == 0 {
+-        !result
++        true
+     } else {

@@ -1,4 +1,4 @@
-use super::rules::{heredoc_ascii_space, heredoc_marker_rule};
+use super::rules::{complete_heredoc_pair, heredoc_ascii_space, heredoc_marker_rule};
 
 verus! {
 
@@ -71,6 +71,58 @@ pub open spec fn heredoc_declaration_rule(line: &[u8], result: Option<(&[u8], bo
             let tail = if strip_tabs { after_dash.skip(heredoc_trim_end(after_dash, 0)) } else { raw };
             heredoc_declaration_tail(tail, strip_tabs, result)
         }
+    }
+}
+
+
+pub open spec fn heredoc_line_at(command: Seq<u8>, line: Seq<u8>, rest: Seq<u8>, split: int) -> bool {
+    &&& 0 <= split <= command.len()
+    &&& forall|i: int| 0 <= i < split ==> #[trigger] command[i] != b'\n'
+    &&& if split < command.len() {
+        let crlf = split > 0 && command[split - 1] == b'\r';
+        &&& command[split] == b'\n'
+        &&& line == command.take(if crlf { split - 1 } else { split })
+        &&& rest == command.skip(split + 1)
+    } else {
+        line == command && rest.len() == 0
+    }
+}
+
+pub open spec fn heredoc_line_rule(command: Seq<u8>, line: Seq<u8>, rest: Seq<u8>) -> bool {
+    exists|split: int| #[trigger] heredoc_line_at(command, line, rest, split)
+}
+
+pub open spec fn heredoc_projection_step(command: Seq<u8>, line: HeredocLine<'_>, start: int, end: int) -> bool {
+    &&& 0 <= start < end <= command.len()
+    &&& heredoc_line_rule(command.skip(start), line.text@, command.skip(end))
+    &&& heredoc_declaration_rule(line.text, line.declaration)
+}
+
+pub open spec fn heredoc_projection(
+    command: Seq<u8>, lines: Seq<HeredocLine<'_>>, starts: Seq<int>, rest: Seq<u8>,
+) -> bool {
+    &&& starts.len() == lines.len() + 1
+    &&& starts.first() == 0
+    &&& 0 <= starts.last() <= command.len()
+    &&& rest == command.skip(starts.last())
+    &&& forall|i: int| 0 <= i < lines.len()
+        ==> #[trigger] heredoc_projection_step(command, lines[i], starts[i], starts[i + 1])
+}
+
+pub open spec fn heredoc_command_at(
+    command: Seq<u8>, lines: Seq<HeredocLine<'_>>, starts: Seq<int>, result: bool,
+) -> bool {
+    &&& heredoc_projection(command, lines, starts, Seq::<u8>::empty())
+    &&& (result <==> exists|start: int, end: int|
+        0 <= start < end < lines.len() && #[trigger] complete_heredoc_pair(lines, start, end))
+}
+
+pub open spec fn heredoc_command_rule(command: Seq<u8>, result: bool) -> bool {
+    if command.len() == 0 {
+        !result
+    } else {
+        exists|lines: Seq<HeredocLine<'_>>, starts: Seq<int>|
+            #[trigger] heredoc_command_at(command, lines, starts, result)
     }
 }
 

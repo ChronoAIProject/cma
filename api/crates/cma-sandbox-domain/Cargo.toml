@@ -2205,6 +2205,8 @@ items = [
     "profiles::heredoc::heredoc_space_width",
     "profiles::heredoc::heredoc_space_end",
     "profiles::heredoc::heredoc_declaration",
+    "profiles::heredoc::next_heredoc_line",
+    "profiles::heredoc::contains_complete_heredoc",
     "profiles::rules::matches_heredoc_terminator",
     "profiles::rules::model_connection",
     "profiles::rules::require_profile_command",
