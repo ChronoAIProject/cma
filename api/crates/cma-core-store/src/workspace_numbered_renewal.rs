@@ -19,7 +19,7 @@ use crate::{
 pub mod rules;
 use rules::{claim_fence_fields, claim_labels, live_claim_fields};
 
-// formal: core — Renew the exact numbered operation and ordinary claim in one collection write. | BSON and MongoDB session | Preserve the caller's guard, checked date, retained operation coordinates and exact driver errors. | renewal_expiry_millis, rules::claim_fence_fields, rules::claim_labels, rules::live_claim_fields
+// formal: core — Renew the exact numbered operation and ordinary claim in one collection write. | BSON and MongoDB session | Preserve the caller's guard, checked date, retained operation coordinates and exact driver errors. Also decided by workspace_numbered_renewal::rules::claim_fence_fields, workspace_numbered_renewal::rules::claim_labels, workspace_numbered_renewal::rules::live_claim_fields. | work_lease_renewal::rules::renewal_expiry_millis
 pub async fn renew_workspace_operation(
     rows: &Collection<Document>,
     claimed: &Workspace,
@@ -99,7 +99,7 @@ pub async fn renew_workspace_operation(
     Ok(Some(WorkLeaseGrant::new(until.to_owned(), remaining)?))
 }
 
-// formal: core — Render the original positive, bounded and mirrored custody fences. | BSON Document | Use the proved current, admission and origin coordinates in their original tests. | rules::claim_fence_fields
+// formal: core — Render the original positive, bounded and mirrored custody fences. | BSON Document | Use the proved current, admission and origin coordinates in their original tests. | workspace_numbered_renewal::rules::claim_fence_fields
 fn operation_fence_matches_claim() -> Document {
     let fields = claim_fence_fields();
     let active = fields.admitted;
@@ -132,7 +132,7 @@ fn operation_fence_matches_claim() -> Document {
 
 /// The persisted operation must still match the identity captured at acquisition.
 /// Ordinary custody can already be restaged inside the takeover transaction.
-// formal: core — Match the captured operation and permitted Workspace states. | BSON Document | Keep both lifecycle cases, original phase order and exact binding mirrors. | rules::claim_fence_fields, rules::claim_labels
+// formal: core — Match the captured operation and permitted Workspace states. | BSON Document | Keep both lifecycle cases, original phase order and exact binding mirrors. Also decided by workspace_numbered_renewal::rules::claim_labels. | workspace_numbered_renewal::rules::claim_fence_fields
 pub fn operation_binding_matches() -> Document {
     let labels = claim_labels();
     doc! {"$and": [
@@ -159,7 +159,7 @@ pub fn operation_binding_matches() -> Document {
     ]}
 }
 
-// formal: core — Require the bound operation to retain the live ordinary claim. | BSON Document | Match both recorded coordinates and a strict server-time expiry. | rules::live_claim_fields
+// formal: core — Require the bound operation to retain the live ordinary claim. | BSON Document | Match both recorded coordinates and a strict server-time expiry. | workspace_numbered_renewal::rules::live_claim_fields
 pub fn live_workspace_operation_claim() -> Document {
     let fields = live_claim_fields();
     doc! {"$and": [

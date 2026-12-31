@@ -12,7 +12,7 @@ use crate::{sandbox_storage::signed, worktrees::rules::cas_matched_one, DOCUMENT
 pub mod rules;
 use rules::parent_renewal_allowed;
 
-// formal: core — Fence the exact ordinary renewal parent in the caller transaction. | BSON decoder and MongoDB session | Preserve the original cold-create refusal before decode, parent state, signed filter, publication guards and update acknowledgment. | parent_renewal_allowed, parent_fence_documents, cas_matched_one
+// formal: core — Fence the exact ordinary renewal parent in the caller transaction. | BSON decoder and MongoDB session | Preserve the original cold-create refusal before decode, parent state, signed filter, publication guards and update acknowledgment. Also decided by cma_kit_mongo::integer::signed_value, worktrees::rules::cas_matched_one. | work_lease_parent::rules::parent_renewal_allowed
 pub async fn fence_parent_transaction<E>(
     rows: &Collection<Document>,
     claimed: &Workspace,
@@ -55,7 +55,7 @@ where
     Ok(true)
 }
 
-// formal: core — Encode the existing versioned parent increment and signed counter bound. | MongoDB BSON | Use the original revision conversion and a literal one-step increment. | cma_kit_mongo::integer::signed_value
+// formal: no decision — Render the versioned parent selector and its one-step increment. cma_kit_mongo::integer::signed_value refuses a revision that BSON cannot store.
 pub fn parent_fence_documents(
     id: &str,
     revision: u64,

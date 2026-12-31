@@ -50,7 +50,7 @@ pub struct SummaryReaders {
 // Leave more than the fixed envelope overhead under Mongo's per-document limit.
 const ENVELOPE_SAFE_BYTES: i32 = 16 * 1024 * 1024 - 256;
 
-// formal: core — Read the requested Sandbox page in one caller snapshot. | MongoDB cursor and legacy aggregate decoders | Preserve the sole oversized-child compatibility result and its same-session fallback. | rules::page_envelope, rules::union_batch_size
+// formal: core — Read the requested Sandbox page in one caller snapshot. | MongoDB cursor and legacy aggregate decoders | Preserve the sole oversized-child compatibility result and its same-session fallback. Also decided by snapshot_batch_page::rules::union_batch_size. | snapshot_batch_page::rules::page_envelope
 pub async fn read<E>(
     collections: &BatchPageCollections<'_>,
     ids: &[SandboxId],
@@ -103,7 +103,7 @@ fn tag_stage(kind: &str) -> Document {
     }
 }
 
-// formal: core — Classify and decode the joined page at the existing bounds. | BSON envelopes and MongoDB session | Keep child parent-membership and exact decoder errors, and the sole oversized envelope fallback. | rules::page_envelope, rules::union_batch_size
+// formal: core — Classify and decode the joined page at the existing bounds. | BSON envelopes and MongoDB session | Keep child parent-membership and exact decoder errors, and the sole oversized envelope fallback. Also decided by snapshot_batch_page::rules::union_batch_size. | snapshot_batch_page::rules::page_envelope
 async fn read_union<E>(
     collections: &BatchPageCollections<'_>,
     ids: &[SandboxId],
@@ -222,7 +222,7 @@ where
     )))
 }
 
-// formal: core — Read each child collection on the caller session for a joined fallback. | MongoDB cursor and aggregate decoders | Use only parents read in this snapshot and keep the original order of collections and requested results. | assemble_results
+// formal: no decision — Read the parents, then their Workspaces, Worktrees and Agents on the caller session. Without a parent the same empty records return at once.
 async fn read_separate<E>(
     collections: &BatchPageCollections<'_>,
     ids: &[SandboxId],
@@ -337,7 +337,7 @@ fn assemble_results(
 /// projections in one snapshot aggregate. Returns `Ok(None)` only when a joined
 /// row exceeds Mongo's 16 MiB BSON ceiling so the caller can fall back to the
 /// unjoined root + `$unionWith` detail path.
-// formal: core — Resolve bounded owner summary pages with the original continuation. | MongoDB cursor, BSON and policy decoder | Strictly preserve errors and the selected command-size fallback. | rules::inventory_window, rules::inventory_has_next, rules::uses_bson_size_fallback
+// formal: core — Resolve bounded owner summary pages with the original continuation. | MongoDB cursor, BSON and policy decoder | Strictly preserve errors and the selected command-size fallback. Also decided by snapshot_batch_page::rules::inventory_has_next, snapshot_batch_page::rules::uses_bson_size_fallback. | snapshot_batch_page::rules::inventory_window
 pub async fn list_owner_details_once<E>(
     collections: &BatchPageCollections<'_>,
     page: &PageRequest,
@@ -459,7 +459,7 @@ fn worktree_lineage_projection() -> Document {
     }
 }
 
-// formal: core — Match the indexed Workspace identity to the decoded lineage. | BSON and Work Schema | Check exact strings and signed revision. | retained_text, projection_revision_matches
+// formal: core — Match the indexed Workspace identity to the decoded lineage. | BSON and Work Schema | Check exact strings and signed revision. Also decided by snapshot_agent_projection::rules::projection_revision_matches. | rules::retained_text
 fn read_workspace_lineage(
     document: &Document,
     require_workspace_schema: fn(&Document) -> Result<(), String>,
@@ -482,7 +482,7 @@ fn read_workspace_lineage(
     Ok(workspace)
 }
 
-// formal: core — Match the indexed Worktree lineage to the decoded record. | BSON and version reader | Check exact strings and signed revision. | retained_text, projection_revision_matches
+// formal: core — Match the indexed Worktree lineage to the decoded record. | BSON and version reader | Check exact strings and signed revision. Also decided by snapshot_agent_projection::rules::projection_revision_matches. | rules::retained_text
 fn read_worktree_lineage(document: &Document) -> Result<SandboxWorktreeLineage, SandboxStoreError> {
     require_version(document).map_err(SandboxStoreError::Corrupt)?;
     let record = document.get_document("record").map_err(|_| corrupt_row())?;
@@ -525,7 +525,7 @@ fn decode_docs<T>(
         .collect()
 }
 
-// formal: core — Fall back only on the existing MongoDB command codes. | MongoDB driver error | Pass the code from a command reply to the original case table. | rules::uses_bson_size_fallback
+// formal: core — Fall back only on the existing MongoDB command codes. | MongoDB driver error | Pass the code from a command reply to the original case table. | snapshot_batch_page::rules::uses_bson_size_fallback
 fn is_bson_size_limit(error: &mongodb::error::Error) -> bool {
     let command_code = match error.kind.as_ref() {
         ErrorKind::Command(command) => Some(command.code),

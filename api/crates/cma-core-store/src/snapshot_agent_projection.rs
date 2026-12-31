@@ -28,7 +28,7 @@ impl AgentReader for Projected {
             "record.workspace_id":1, "record.worktree_id":1, "record.revision":1,
         })
     }
-    // formal: core — Qualify the projected identity, signed revision and segmented incarnation. | BSON deserializer and digest | Read the envelope before projecting the exact indexed and aggregate fields, then compare the segmented incarnation only when present. | rules::projection_text_matches, rules::projection_revision_matches, crate::rules::retained_text
+    // formal: core — Qualify the projected identity, signed revision and segmented incarnation. | BSON deserializer and digest | Read the envelope before projecting the exact indexed and aggregate fields, then compare the segmented incarnation only when present. Also decided by snapshot_agent_projection::rules::projection_revision_matches, rules::retained_text. | snapshot_agent_projection::rules::projection_text_matches
     fn read(document: &Document) -> Result<SandboxAgentLineage, SandboxStoreError> {
         use crate::{
             agent_log_segments::{incarnation_fields, read_format},

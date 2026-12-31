@@ -15,7 +15,7 @@ use rules::{
 };
 
 /// Verify the four supported floors in startup order using the caller's version index.
-// formal: core — Refuse malformed floors and check protected work only for absent floors. | BSON and MongoDB driver | Preserve the indexed witness, short circuit order and exact per-floor refusals. | rules::writer_floor_record, rules::startup_floor
+// formal: core — Refuse malformed floors and check protected work only for absent floors. | BSON and MongoDB driver | Preserve the indexed witness, short circuit order and exact per-floor refusals. Also decided by work_schema::writer_floor::rules::startup_floor. | work_schema::writer_floor::rules::writer_floor_record
 pub async fn verify<'a>(
     database: &'a mongodb::Database,
     renewed_version: i64,
@@ -109,7 +109,7 @@ async fn has_version<'a>(
     any_version(collection, doc! {"document_schema_version": version}).await
 }
 
-// formal: core — Distinguish an exact BSON row, malformed row and absent row. | BSON and MongoDB driver | Read the protected Sandbox version only when this floor is absent. | rules::writer_floor_record, rules::startup_floor
+// formal: core — Distinguish an exact BSON row, malformed row and absent row. | BSON and MongoDB driver | Read the protected Sandbox version only when this floor is absent. Also decided by work_schema::writer_floor::rules::startup_floor. | work_schema::writer_floor::rules::writer_floor_record
 async fn verify_image_floor<'a>(
     any_version: &impl Fn(&'static str, Document) -> BoxFuture<'a, Result<bool, StoreError>>,
     rows: &Collection<Document>,
@@ -133,13 +133,13 @@ async fn verify_image_floor<'a>(
 }
 
 /// Classify one observed floor with the existing exact BSON document comparison.
-// formal: core — Distinguish missing evidence from a malformed floor. | BSON Document | Compare the entire observed document before applying the proved startup gate. | rules::startup_floor, rules::writer_floor_record
+// formal: core — Distinguish missing evidence from a malformed floor. | BSON Document | Compare the entire observed document before applying the proved startup gate. Also decided by work_schema::writer_floor::rules::writer_floor_record. | work_schema::writer_floor::rules::startup_floor
 pub fn observe_floor(floor: WriterFloor, row: Option<Document>) -> StartupFloor {
     startup_floor(row.map(|row| row == floor_document(floor)))
 }
 
 /// The original credential-collection sentinel, with BSON Int64 fields.
-// formal: core — Build the exact stored floor row. | BSON Document | Render only the proved identity, version, protocol and optional generation. | rules::writer_floor_record
+// formal: core — Build the exact stored floor row. | BSON Document | Render only the proved identity, version, protocol and optional generation. | work_schema::writer_floor::rules::writer_floor_record
 pub fn floor_document(floor: WriterFloor) -> Document {
     let record = writer_floor_record(floor);
     let mut document = doc! {
@@ -153,7 +153,7 @@ pub fn floor_document(floor: WriterFloor) -> Document {
     document
 }
 
-// formal: core — Retain the ordinary floor on the caller's transaction. | MongoDB driver | Use the ordinary floor's exact document and read-before-upsert choice. | rules::writer_floor_record, rules::retention_reads_before_upsert
+// formal: core — Retain the ordinary floor on the caller's transaction. | MongoDB driver | Use the ordinary floor's exact document and read-before-upsert choice. Also decided by work_schema::writer_floor::rules::retention_reads_before_upsert. | work_schema::writer_floor::rules::writer_floor_record
 pub async fn retain_rows(
     rows: &Collection<Document>,
     session: &mut ClientSession,
@@ -161,7 +161,7 @@ pub async fn retain_rows(
     retain_floor(rows, session, WriterFloor::Ordinary).await
 }
 
-// formal: core — Retain the scoped migration floor on the caller's transaction. | MongoDB driver | Use the original separate marker and immediate upsert. | rules::writer_floor_record, rules::retention_reads_before_upsert
+// formal: core — Retain the scoped migration floor on the caller's transaction. | MongoDB driver | Use the original separate marker and immediate upsert. Also decided by work_schema::writer_floor::rules::retention_reads_before_upsert. | work_schema::writer_floor::rules::writer_floor_record
 pub async fn retain_runtime_migration(
     rows: &Collection<Document>,
     session: &mut ClientSession,
@@ -169,7 +169,7 @@ pub async fn retain_runtime_migration(
     retain_floor(rows, session, WriterFloor::RuntimeMigration).await
 }
 
-// formal: core — Retain the runtime image floor on the caller's transaction. | MongoDB driver | Use the image floor's exact document and read-before-upsert choice. | rules::writer_floor_record, rules::retention_reads_before_upsert
+// formal: core — Retain the runtime image floor on the caller's transaction. | MongoDB driver | Use the image floor's exact document and read-before-upsert choice. Also decided by work_schema::writer_floor::rules::retention_reads_before_upsert. | work_schema::writer_floor::rules::writer_floor_record
 pub async fn retain_runtime_image_origin(
     rows: &Collection<Document>,
     session: &mut ClientSession,
@@ -177,7 +177,7 @@ pub async fn retain_runtime_image_origin(
     retain_floor(rows, session, WriterFloor::RuntimeImageOrigin).await
 }
 
-// formal: core — Retain the managed Machine floor on the caller's transaction. | MongoDB driver | Use the Machine floor's exact document and read-before-upsert choice. | rules::writer_floor_record, rules::retention_reads_before_upsert
+// formal: core — Retain the managed Machine floor on the caller's transaction. | MongoDB driver | Use the Machine floor's exact document and read-before-upsert choice. Also decided by work_schema::writer_floor::rules::retention_reads_before_upsert. | work_schema::writer_floor::rules::writer_floor_record
 pub async fn retain_managed_machine_origin(
     rows: &Collection<Document>,
     session: &mut ClientSession,
@@ -185,7 +185,7 @@ pub async fn retain_managed_machine_origin(
     retain_floor(rows, session, WriterFloor::ManagedMachineOrigin).await
 }
 
-// formal: core — Retain the floor in one caller session. | MongoDB driver | When the plan requires a read, only absence triggers the exact upsert. | rules::writer_floor_record, rules::retention_reads_before_upsert
+// formal: core — Retain the floor in one caller session. | MongoDB driver | When the plan requires a read, only absence triggers the exact upsert. Also decided by work_schema::writer_floor::rules::retention_reads_before_upsert. | work_schema::writer_floor::rules::writer_floor_record
 async fn retain_floor(
     rows: &Collection<Document>,
     session: &mut ClientSession,

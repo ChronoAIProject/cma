@@ -29,7 +29,7 @@ pub struct RetirementPage {
     pub next: Option<ScopedCursor<SandboxId>>,
 }
 
-// formal: core — Discover sealed or exactly bound operator retirements. | BSON query and MongoDB cursor | Pass the original literal Mongo predicate to the shared scoped retirement read. | retirement_page
+// formal: core — Discover sealed or exactly bound operator retirements. | BSON query and MongoDB cursor | Pass the original literal Mongo predicate to the shared scoped retirement read. | sealed_retirement_discovery::rules::retirement_page_mode
 pub async fn due_sealed_retirements(
     rows: &Collection<Document>,
     scope: &WorkScope<'_>,
@@ -65,7 +65,7 @@ pub async fn due_sealed_retirements(
     .await
 }
 
-// formal: core — Page the current placement and advance after the last scanned row. | MongoDB cursor and BSON decoding | Keep placement validation, query order and scanned position across malformed retirement leases. | cma_sandbox_domain::placement::WorkScope::accepts_cursor, rules::retirement_page_mode, rules::retirement_page_key, rules::retirement_page_checkpoint
+// formal: core — Page the current placement and advance after the last scanned row. | MongoDB cursor and BSON decoding | Keep placement validation, query order and scanned position across malformed retirement leases. Also decided by cma_sandbox_domain::placement::WorkScope::accepts_cursor, sealed_retirement_discovery::rules::retirement_page_key, sealed_retirement_discovery::rules::retirement_page_checkpoint. | sealed_retirement_discovery::rules::retirement_page_mode
 pub async fn retirement_page(
     rows: &Collection<Document>,
     scope: &WorkScope<'_>,

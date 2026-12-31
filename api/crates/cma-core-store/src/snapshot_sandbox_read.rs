@@ -24,7 +24,7 @@ pub struct SnapshotCollections<'a> {
     pub batched: bool,
 }
 
-// formal: core — Read the original hierarchy on one session and use the same-session fallback for a large tagged child. | MongoDB reads and BSON decoders | Use the unchanged root, batch and individual child read order. | rules::snapshot_uses_batch, snapshot_batched_children::rules::child_envelope
+// formal: core — Read the original hierarchy on one session and use the same-session fallback for a large tagged child. | MongoDB reads and BSON decoders | Use the unchanged root, batch and individual child read order. Also decided by snapshot_batched_children::rules::child_envelope. | snapshot_sandbox_read::rules::snapshot_uses_batch
 pub async fn read<R: AgentReader, E>(
     collections: SnapshotCollections<'_>,
     id: &SandboxId,

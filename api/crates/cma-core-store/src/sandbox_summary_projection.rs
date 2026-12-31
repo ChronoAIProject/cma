@@ -232,7 +232,7 @@ struct ProjectedSandboxRecord {
     revision: u64,
 }
 
-// formal: core — Select the original full or projected reader. | BSON flag and caller decoder | Consume the exact BSON boolean marker before dispatch. | rules::summary_uses_full_root
+// formal: core — Select the original full or projected reader. | BSON flag and caller decoder | Consume the exact BSON boolean marker before dispatch. | sandbox_summary_projection::rules::summary_uses_full_root
 pub fn read_summary_sandbox(
     row: &mut Document,
     read_sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
@@ -251,7 +251,7 @@ pub fn read_summary_sandbox(
     )
 }
 
-// formal: core — Keep the projected Sandbox fields and their indexed mirrors exact. | BSON, Work Schema, credential and runtime metadata | Preserve quarantine, schema and operation hydration refusals, then check shape and each mirror. | rules::summary_shape_allowed, rules::summary_nullable_matches, rules::summary_pending_matches, projection_text_matches, projection_revision_matches
+// formal: core — Keep the projected Sandbox fields and their indexed mirrors exact. | BSON, Work Schema, credential and runtime metadata | Preserve quarantine, schema and operation hydration refusals, then check shape and each mirror. Also decided by sandbox_summary_projection::rules::summary_nullable_matches, sandbox_summary_projection::rules::summary_pending_matches, snapshot_agent_projection::rules::projection_text_matches, snapshot_agent_projection::rules::projection_revision_matches. | sandbox_summary_projection::rules::summary_shape_allowed
 fn read_projected_sandbox(
     document: &Document,
     quarantined: fn(&Document) -> bool,

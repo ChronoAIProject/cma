@@ -34,7 +34,7 @@ fn branch(id: &SandboxId, kind: &str) -> Vec<Document> {
 
 /// None requests the same-snapshot compatibility read for a near-limit record.
 /// No driver or decoder failure is converted into a fallback or partial result.
-// formal: core — Decode the original tagged snapshot child stream or use the large-row fallback. | MongoDB cursor and caller session | Retain decoder/driver errors and restore the original per-collection order. | rules::child_envelope, children_pipeline
+// formal: core — Decode the original tagged snapshot child stream or use the large-row fallback. | MongoDB cursor and caller session | Retain decoder/driver errors and restore the original per-collection order. Also decided by snapshot_batched_children::rules::agent_projection_index. | snapshot_batched_children::rules::child_envelope
 pub async fn read<R: AgentReader, E>(
     workspaces: &Collection<Document>,
     worktrees_name: &str,
@@ -88,7 +88,7 @@ fn invalid_row() -> SandboxStoreError {
     SandboxStoreError::Corrupt("invalid tagged hierarchy row".into())
 }
 
-// formal: core — Project Agent lineage before measuring the envelope size. | BSON aggregation pipeline | Keep the original Workspace, Worktree and Agent branches and place the optional projection in its proved slot. | rules::agent_projection_index
+// formal: core — Project Agent lineage before measuring the envelope size. | BSON aggregation pipeline | Keep the original Workspace, Worktree and Agent branches and place the optional projection in its proved slot. | snapshot_batched_children::rules::agent_projection_index
 pub fn children_pipeline(
     id: &SandboxId,
     worktrees_name: &str,

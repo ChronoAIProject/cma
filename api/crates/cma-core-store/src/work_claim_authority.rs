@@ -21,19 +21,19 @@ pub fn without_ledger_maintenance(mut filter: Document) -> Document {
 /// Combine with the original revision/parent fence at the acquisition write.
 /// Caller time may narrow discovery, but cannot steal a live claim or run work
 /// before its persisted due time. The stored canonical string format is intact.
-// formal: core — Constrain eligibility by the submitted signed BSON millis. | Timestamp parser and BSON | Reuse the same signed second scaling and encode the server-time comparison. | renewal_expiry_millis, rules::acquisition_deadline
+// formal: core — Constrain eligibility by the submitted signed BSON millis. | Timestamp parser and BSON | Reuse the same signed second scaling and encode the server-time comparison. Also decided by work_claim_authority::rules::acquisition_deadline. | work_lease_renewal::rules::renewal_expiry_millis
 pub fn eligible(until: &str) -> Result<Document, SandboxStoreError> {
     let until = renewal_expiry_millis(layer2_core::seconds_from_rfc3339(until))
         .ok_or(SandboxStoreError::Conflict)?;
     Ok(availability_filter(Some(until)))
 }
 
-// formal: core — Build the ordinary due filter without an acquisition deadline. | MongoDB BSON | Use the due acquisition route and its existing server comparison. | rules::acquisition_deadline
+// formal: core — Build the ordinary due filter without an acquisition deadline. | MongoDB BSON | Use the due acquisition route and its existing server comparison. | work_claim_authority::rules::acquisition_deadline
 pub fn due_unleased() -> Document {
     availability_filter(None)
 }
 
-// formal: core — Append an exact server cutoff only when supplied. | MongoDB BSON | Preserve the due and unleased predicates and ordered deadline clause. | rules::acquisition_deadline
+// formal: core — Append an exact server cutoff only when supplied. | MongoDB BSON | Preserve the due and unleased predicates and ordered deadline clause. | work_claim_authority::rules::acquisition_deadline
 fn availability_filter(until: Option<i64>) -> Document {
     let mut conditions = vec![
         due("work_ready_at"),
@@ -66,7 +66,7 @@ fn due(field: &str) -> Document {
     doc! {"$and":[{"$ne":[date.clone(),Bson::Null]},{"$lte":[date,"$$NOW"]}]}
 }
 
-// formal: core — Bind the Sandbox work and numbered operation filters to the stored aggregate. | BSON status and operation codecs | Keep exact ordinary holder/fence and existing optional operation fields. | held, rules::held_work_fence
+// formal: core — Bind the Sandbox work and numbered operation filters to the stored aggregate. | BSON status and operation codecs | Keep exact ordinary holder/fence and existing optional operation fields. | work_claim_authority::rules::held_work_fence
 pub fn sandbox_claim(
     claimed: &layer2_core::sandbox::Sandbox,
 ) -> Result<Document, SandboxStoreError> {
@@ -104,7 +104,7 @@ pub fn sandbox_claim(
     Ok(without_ledger_maintenance(doc! {"$and":[filter,operation]}))
 }
 
-// formal: core — Bind Workspace work to the stored owner and Sandbox. | BSON status codec | Use the exact held-work rule and add the original mirrored parent identity. | held, rules::held_work_fence
+// formal: core — Bind Workspace work to the stored owner and Sandbox. | BSON status codec | Use the exact held-work rule and add the original mirrored parent identity. | work_claim_authority::rules::held_work_fence
 pub fn workspace_claim(
     claimed: &layer2_core::sandbox::Workspace,
 ) -> Result<Document, SandboxStoreError> {
@@ -131,7 +131,7 @@ pub fn workspace_claim(
     }]})
 }
 
-// formal: core — Render the exact persisted holder, owner, status and deadline filter. | MongoDB BSON | Verify the ordinary fence bound before assembling the existing comparisons. | rules::held_work_fence
+// formal: core — Render the exact persisted holder, owner, status and deadline filter. | MongoDB BSON | Verify the ordinary fence bound before assembling the existing comparisons. | work_claim_authority::rules::held_work_fence
 fn held(
     id: &str,
     owner: &str,

@@ -25,7 +25,7 @@ pub struct ActiveCredentialReceiverGrant {
 }
 
 /// Extend the existing grant. Read back an uncertain write through the caller's majority reader.
-// formal: core — Prove the original same-epoch extension. | MongoDB driver and live grant | Keep statement order, same-fence readback and separate definitive refusal. | rules::renewal_deadline, rules::receiver_write, rules::renew_readback_proves_applied
+// formal: core — Prove the original same-epoch extension. | MongoDB driver and live grant | Keep statement order, same-fence readback and separate definitive refusal. Also decided by work_schema::active_receiver_renewal::rules::receiver_write, work_schema::active_receiver_renewal::rules::renew_readback_proves_applied. | work_schema::active_receiver_renewal::rules::renewal_deadline
 pub async fn renew_active_receiver<F>(
     rows: &Collection<Document>,
     filter: Option<Document>,
@@ -83,7 +83,7 @@ pub fn renewal_update(requested: i64) -> Vec<Document> {
 
 /// The exact live grant of `epoch` held by this member on the unchanged
 /// Active snapshot: its runtime, credential, fence and (for delivery) revision.
-// formal: core — Attach the live epoch and the purpose's exact revision witness. | BSON Document | Render the qualified epoch, retained readback fence and original server expiry match. | rules::receiver_epoch, rules::receiver_revision_fields
+// formal: core — Attach the live epoch and the purpose's exact revision witness. | BSON Document | Render the qualified epoch, retained readback fence and original server expiry match. Also decided by work_schema::active_receiver_renewal::rules::receiver_revision_fields. | work_schema::active_receiver_renewal::rules::receiver_epoch
 pub fn live_receiver_filter(
     snapshot: Option<(Document, i64, i64)>,
     member: &str,
@@ -133,7 +133,7 @@ pub fn live_receiver_filter(
 /// A definitive failure, reported as a loss without a readback. Any other
 /// error is ambiguous. Reporting a loss for a write that did apply is safe;
 /// only an extension proved applied is reported as one.
-// formal: core — Classify the original definitive MongoDB write failures. | MongoDB error variants | Use the driver class to select the previously proved lost or readback action. | rules::receiver_write
+// formal: core — Classify the original definitive MongoDB write failures. | MongoDB error variants | Use the driver class to select the previously proved lost or readback action. | work_schema::active_receiver_renewal::rules::receiver_write
 fn refused(error: &mongodb::error::Error) -> bool {
     matches!(
         error.kind.as_ref(),

@@ -19,7 +19,7 @@ pub enum OrphanDeferral {
 
 /// `operation` is the exact `op_lease` observed with this revision, or
 /// `None` when the observation had none.
-// formal: core — Defer the exact observed orphan with one majority update. | BSON and MongoDB driver | Keep the original parent and revision gates, retained operation selector and exact acknowledgment. | rules::orphan_parent, rules::orphan_next_revision, cas_matched_one
+// formal: core — Defer the exact observed orphan with one majority update. | BSON and MongoDB driver | Keep the original parent and revision gates, retained operation selector and exact acknowledgment. Also decided by workspace_orphan_deferral::rules::orphan_next_revision, worktrees::rules::cas_matched_one. | workspace_orphan_deferral::rules::orphan_parent
 pub async fn defer_orphaned_workspace_operation(
     rows: &Collection<Document>,
     workspace: &Workspace,
