@@ -779,6 +779,10 @@ mod segment_indexed_turn;
 #[path = "boundary/segment_source_points.rs"]
 mod segment_source_points;
 
+#[path = "boundary/agent_reuse.rs"]
+mod agent_reuse;
+#[path = "boundary/agent_reuse_history.rs"]
+mod agent_reuse_history;
 #[path = "boundary/agent_reuse_publication.rs"]
 mod agent_reuse_publication;
 #[path = "boundary/agent_titles.rs"]

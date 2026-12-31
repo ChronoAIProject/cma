@@ -68,7 +68,7 @@ fn lifecycle() -> AgentOrigin {
     }
 }
 
-fn trigger() -> AgentOrigin {
+pub(super) fn trigger() -> AgentOrigin {
     AgentOrigin::Trigger {
         trigger_id: "trigger".into(),
         launch_id: "launch".into(),
@@ -122,7 +122,7 @@ fn every_request_takes_its_own_path() {
 }
 
 /// The four collections of the evidence in the database of one peer.
-struct Evidence {
+pub(super) struct Evidence {
     agents: Collection<Document>,
     commands: Collection<Document>,
     reuse_bindings: Collection<Document>,
@@ -130,7 +130,7 @@ struct Evidence {
 }
 
 impl Evidence {
-    fn new(peer: &Peer) -> Self {
+    pub(super) fn new(peer: &Peer) -> Self {
         let database = peer.client.database("peer_fixture");
         Self {
             agents: database.collection("agents"),
@@ -140,7 +140,7 @@ impl Evidence {
         }
     }
 
-    fn rows(&self) -> EvidenceRows<'_> {
+    pub(super) fn rows(&self) -> EvidenceRows<'_> {
         EvidenceRows {
             agents: &self.agents,
             commands: &self.commands,
@@ -150,7 +150,7 @@ impl Evidence {
     }
 }
 
-fn lease(kind: &str, fence: i64) -> Document {
+pub(super) fn lease(kind: &str, fence: i64) -> Document {
     doc! {
         "op_id": OPERATION, "op_kind": kind, "op_fence": fence, "owner_member": "worker",
         "lease_until_ms": 0_i64, "deadline_at_ms": 200_i64, "phase": "executing",
@@ -213,7 +213,9 @@ async fn a_startup_is_read_only_for_a_starting_agent() {
 #[derive(Default)]
 struct Reservations(Mutex<Vec<(&'static str, CommandReservation, AdmissionCause)>>);
 
-fn read_policy(row: &Document) -> Result<ResourcePolicyRecord, ResourceAccessStoreError> {
+pub(super) fn read_policy(
+    row: &Document,
+) -> Result<ResourcePolicyRecord, ResourceAccessStoreError> {
     let sandbox = retained_decisions::sandbox();
     Ok(ResourcePolicyRecord {
         sandbox_id: sandbox.id,
@@ -268,7 +270,7 @@ async fn reserved(
     (receipt, store.0.into_inner().unwrap())
 }
 
-fn new_command() -> CommandReservationResult {
+pub(super) fn new_command() -> CommandReservationResult {
     CommandReservationResult::Created(Box::new(command_row_authority::command()))
 }
 
@@ -667,7 +669,7 @@ async fn a_command_that_disagrees_with_its_admission_is_refused() {
 }
 
 /// The onboarding's binding with its command.
-fn onboarding() -> (Agent, AgentAdmission, AdmittedAgentCommand) {
+pub(super) fn onboarding() -> (Agent, AgentAdmission, AdmittedAgentCommand) {
     let admission = asked(lifecycle(), Some(human("owner")));
     let mut agent = starting();
     agent.origin = lifecycle();

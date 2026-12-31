@@ -14,14 +14,14 @@ use super::agent_log_integrity::TransactionLogError;
 use super::agent_log_segments::admission;
 use super::sandbox_mongo::MongoSandboxStore;
 
-pub(super) use cma_core_store::agent_admission::binding_id;
 pub(super) use cma_core_store::agent_admission::records::{
-    replay_at_snapshot, replay_in_transaction, AdmissionReceipt, CreatedReceipt, ReusedReceipt,
+    replay_at_snapshot, replay_in_transaction, AdmissionReceipt, CreatedReceipt,
 };
 #[cfg(test)]
 pub(super) use cma_core_store::agent_admission::{
+    binding_id,
     commit::{reconcile_existing, reconcile_reused},
-    records::{reconcile_created, replay_after_duplicate},
+    records::{reconcile_created, replay_after_duplicate, ReusedReceipt},
 };
 
 #[path = "agent_admission_records/source_port.rs"]

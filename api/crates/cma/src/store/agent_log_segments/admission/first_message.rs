@@ -20,7 +20,7 @@ pub(in crate::store) use first_command::command_guard_error;
 pub(super) use first_command::AdmissionPath;
 
 // formal: no decision — Lend the four collections that keep the evidence of a first command.
-fn evidence_rows(store: &MongoSandboxStore) -> EvidenceRows<'_> {
+pub(super) fn evidence_rows(store: &MongoSandboxStore) -> EvidenceRows<'_> {
     EvidenceRows {
         agents: &store.agents,
         commands: &store.agent_commands,
@@ -30,14 +30,8 @@ fn evidence_rows(store: &MongoSandboxStore) -> EvidenceRows<'_> {
 }
 
 // formal: no decision — Lend the policy reader and both reservations of this store.
-pub(super) async fn reserve(
-    store: &MongoSandboxStore,
-    admission: &AgentAdmission,
-    agent: &Agent,
-    sandbox: &Sandbox,
-    session: &mut ClientSession,
-) -> Result<AdmissionReceipt, ApplyError> {
-    let work = ReservationWork {
+pub(super) fn reservation(store: &MongoSandboxStore) -> ReservationWork<'_, MongoSandboxStore> {
+    ReservationWork {
         store,
         agents: &store.agents,
         policies: &store.resource_policies,
@@ -55,8 +49,18 @@ pub(super) async fn reserve(
                     .map_err(command_error)
             })
         },
-    };
-    first_command::reserve(work, admission, agent, sandbox, session).await
+    }
+}
+
+// formal: no decision — Lend the reservations.
+pub(super) async fn reserve(
+    store: &MongoSandboxStore,
+    admission: &AgentAdmission,
+    agent: &Agent,
+    sandbox: &Sandbox,
+    session: &mut ClientSession,
+) -> Result<AdmissionReceipt, ApplyError> {
+    first_command::reserve(reservation(store), admission, agent, sandbox, session).await
 }
 
 // formal: no decision — Lend the Agent collection.

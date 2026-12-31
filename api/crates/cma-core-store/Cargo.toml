@@ -1591,6 +1591,74 @@ items = [
     "agent_admission::reuse_publication::rules::reuse_entries_fit",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read the log of a reused Agent and publish the reuse on it."
+items = [
+    "agent_admission::reuse_history",
+    "agent_admission::reuse_history::History",
+    "agent_admission::reuse_history::History::has_input",
+    "agent_admission::reuse_history::History::initial",
+    "agent_admission::reuse_history::History::publish",
+    "agent_admission::reuse_history::History::read",
+    "agent_admission::reuse_history::ReusedAgent",
+    "agent_admission::reuse_history::ReusedAgent::admission",
+    "agent_admission::reuse_history::ReusedAgent::current",
+    "agent_admission::reuse_history::ReusedAgent::logs",
+    "agent_admission::reuse_history::ReusedAgent::next",
+    "agent_admission::reuse_history::rules",
+    "agent_admission::reuse_history::rules::LegacyReuse",
+    "agent_admission::reuse_history::rules::LegacyReuse::Append",
+    "agent_admission::reuse_history::rules::LegacyReuse::Prove",
+    "agent_admission::reuse_history::rules::legacy_reuse",
+    "agent_admission::reuse_history::rules::owner_wrote",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Reuse an Agent for an admission, and bind it to its request."
+items = [
+    "agent_admission::reuse",
+    "agent_admission::reuse::AdvanceSandbox",
+    "agent_admission::reuse::AttachMessage",
+    "agent_admission::reuse::ReuseRequest",
+    "agent_admission::reuse::ReuseRequest::admission",
+    "agent_admission::reuse::ReuseRequest::launch",
+    "agent_admission::reuse::ReuseRequest::requested",
+    "agent_admission::reuse::ReuseRequest::sandbox",
+    "agent_admission::reuse::ReuseRequest::workspace",
+    "agent_admission::reuse::ReuseWork",
+    "agent_admission::reuse::ReuseWork::advance_sandbox",
+    "agent_admission::reuse::ReuseWork::attach_message",
+    "agent_admission::reuse::ReuseWork::core",
+    "agent_admission::reuse::ReuseWork::evidence",
+    "agent_admission::reuse::ReuseWork::reservation",
+    "agent_admission::reuse::binding_row",
+    "agent_admission::reuse::bound_receipt",
+    "agent_admission::reuse::candidate_query",
+    "agent_admission::reuse::reuse",
+    "agent_admission::reuse::reuse_origin",
+    "agent_admission::reuse::reuse_receipt",
+    "agent_admission::reuse::rules",
+    "agent_admission::reuse::rules::MessageStep",
+    "agent_admission::reuse::rules::MessageStep::keeps",
+    "agent_admission::reuse::rules::MessageStep::settles",
+    "agent_admission::reuse::rules::ReuseMode",
+    "agent_admission::reuse::rules::ReuseMode::Filled",
+    "agent_admission::reuse::rules::ReuseMode::Prepared",
+    "agent_admission::reuse::rules::ReuseMode::Requested",
+    "agent_admission::reuse::rules::ReuseOrigin",
+    "agent_admission::reuse::rules::ReuseOrigin::Other",
+    "agent_admission::reuse::rules::ReuseOrigin::Profile",
+    "agent_admission::reuse::rules::ReuseOrigin::Trigger",
+    "agent_admission::reuse::rules::advances_parents",
+    "agent_admission::reuse::rules::binding_version",
+    "agent_admission::reuse::rules::message_step",
+    "agent_admission::reuse::rules::must_be_unused",
+    "agent_admission::reuse::rules::needs_binding",
+    "agent_admission::reuse::rules::reuse_mode",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

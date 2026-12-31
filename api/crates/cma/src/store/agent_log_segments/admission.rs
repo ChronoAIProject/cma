@@ -21,7 +21,6 @@ use layer2_core::sandbox::{
 };
 use mongodb::bson::doc;
 pub(in crate::store) mod first_message;
-mod history;
 mod parent;
 pub(in crate::store) mod replay;
 mod reuse;

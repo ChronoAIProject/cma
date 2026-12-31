@@ -21,6 +21,8 @@ use crate::agent_admission_errors::ApplyError;
 pub mod commit;
 pub mod first_command;
 pub mod records;
+pub mod reuse;
+pub mod reuse_history;
 pub mod reuse_publication;
 pub mod rules;
 use rules::{
