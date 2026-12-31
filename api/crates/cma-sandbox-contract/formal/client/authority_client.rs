@@ -1,5 +1,7 @@
 use cma_sandbox_contract::owner_protocol::{OwnershipFailure, OwnershipPhase, OwnershipFailureReason};
 
+use vstd::prelude::*;
+
 verus! {
 
 pub fn check_ownership_phase_label(value: OwnershipPhase) {

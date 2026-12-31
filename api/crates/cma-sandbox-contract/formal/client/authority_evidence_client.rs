@@ -5,6 +5,8 @@ use cma_sandbox_contract::owner_protocol::decision_rules::{
 };
 use vstd::string::StringSliceAdditionalSpecFns;
 
+use vstd::prelude::*;
+
 verus! {
 
 pub fn check_receiver_incarnation(runtime: &str, pod: &str, container: Option<&str>, count: Option<i32>) {
