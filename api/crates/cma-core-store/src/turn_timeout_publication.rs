@@ -7,6 +7,7 @@ use mongodb::bson::{doc, Bson, Document};
 use crate::agent_commands::command_row_rules::command_exact_mirror_matches;
 
 pub mod rules;
+pub use rules::RECEIPT_FIELD;
 
 /// Qualify the observed parent and encode the original same-revision fence.
 // formal: core — Apply the exact owner and status gate, signed revision, and parent fence plan. | turn_timeout_publication::rules::parent_allows
@@ -70,4 +71,32 @@ pub fn receipt_matches(stored: &Bson, expected: &Document) -> bool {
     command_exact_mirror_matches(Some(expected), stored.as_document(), |left, right| {
         left == right
     })
+}
+
+/// Require the two settlement markers to be absent before publication.
+// formal: core — Pass exact stored key presence to the command admission rule. | turn_timeout_publication::rules::command_open
+pub fn command_row_open(command: &Document) -> bool {
+    rules::command_open(
+        command.contains_key(RECEIPT_FIELD),
+        command.contains_key("channel_history_seal"),
+    )
+}
+
+/// Install the original receipt under the settled command revision and absent receipt.
+// formal: core — Apply the exact receipt write plan using the canonical signed revision. | turn_timeout_publication::rules::receipt_write
+pub fn receipt_update(
+    command: &str,
+    revision: u64,
+    receipt: Document,
+) -> Option<(Document, Document)> {
+    let revision = cma_kit_mongo::integer::signed_value(revision)?;
+    let plan = rules::receipt_write(command, revision);
+    Some((
+        doc! {
+            "_id": plan.command,
+            "revision": plan.revision,
+            (plan.receipt_field): {"$exists": plan.exists},
+        },
+        doc! {"$set": {(plan.receipt_field): receipt}},
+    ))
 }

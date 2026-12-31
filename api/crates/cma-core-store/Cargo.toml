@@ -859,6 +859,9 @@ items = [
     "turn_timeout_publication::competing_command_read",
     "turn_timeout_publication::receipt_document",
     "turn_timeout_publication::receipt_matches",
+    "turn_timeout_publication::command_row_open",
+    "turn_timeout_publication::receipt_update",
+    "turn_timeout_publication::RECEIPT_FIELD",
     "turn_timeout_publication::rules",
     "turn_timeout_publication::rules::ParentFence",
     "turn_timeout_publication::rules::ParentFence::id",
@@ -891,6 +894,14 @@ items = [
     "turn_timeout_publication::rules::ConfirmationFailure::Read",
     "turn_timeout_publication::rules::commit_action",
     "turn_timeout_publication::rules::confirm_commit",
+    "turn_timeout_publication::rules::RECEIPT_FIELD",
+    "turn_timeout_publication::rules::ReceiptWrite",
+    "turn_timeout_publication::rules::ReceiptWrite::command",
+    "turn_timeout_publication::rules::ReceiptWrite::revision",
+    "turn_timeout_publication::rules::ReceiptWrite::receipt_field",
+    "turn_timeout_publication::rules::ReceiptWrite::exists",
+    "turn_timeout_publication::rules::command_open",
+    "turn_timeout_publication::rules::receipt_write",
 ]
 
 [[package.metadata.cma.does_not]]

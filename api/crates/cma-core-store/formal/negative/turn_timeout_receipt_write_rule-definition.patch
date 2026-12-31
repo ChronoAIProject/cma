@@ -1,0 +1,7 @@
+--- a/src/turn_timeout_publication/rules_spec.rs
++++ b/src/turn_timeout_publication/rules_spec.rs
+@@ -61,3 +61,3 @@
+     plan.command@ == command@ && plan.revision == revision
+-        && plan.receipt_field@ == "turn_policy_publication"@ && !plan.exists
++        && plan.receipt_field@ == "turn_policy_publication"@
+ }
