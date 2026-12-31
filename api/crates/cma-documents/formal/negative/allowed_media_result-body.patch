@@ -1,0 +1,9 @@
+--- a/src/media_rules.rs
++++ b/src/media_rules.rs
+@@ -87,5 +87,5 @@
+     }
+     match format {
+-        Some(format) => supplied == media_type(format),
++        Some(_) => true,
+         None => false,
+     }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2079,3 +2079,3 @@
+ pub fn grant_recipient_standing(erasing: bool) -> Result<(), DocumentError> {
+-    if erasing {
++    if !erasing {
+         Err(DocumentError::ShareRecipientUnavailable)

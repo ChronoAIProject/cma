@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_store_page_spec.rs
++++ b/src/agent_artifact_store_page_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    result.take as int == limit as int + 1 && result.cursor == cursor
++    result.take as int == limit as int + 1
+ }

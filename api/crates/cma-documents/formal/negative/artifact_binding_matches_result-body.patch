@@ -1,0 +1,8 @@
+--- a/src/agent_artifact_policy.rs
++++ b/src/agent_artifact_policy.rs
+@@ -29,4 +29,3 @@
+ ) -> bool {
+-    stored.owner.0 == requested.owner.0
+-        && stored.owner.1 == requested.owner.1
++    stored.owner.1 == requested.owner.1
+         && stored.sandbox.0 == requested.sandbox.0

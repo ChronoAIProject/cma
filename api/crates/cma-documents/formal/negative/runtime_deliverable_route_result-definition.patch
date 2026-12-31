@@ -1,0 +1,8 @@
+--- a/src/deliverable_runtime_authority_spec.rs
++++ b/src/deliverable_runtime_authority_spec.rs
+@@ -8,4 +8,4 @@
+-        Some(RuntimeDeliverableRoute::File(path)) => resource == RuntimeDeliverable::File(path),
++        Some(RuntimeDeliverableRoute::File(path)) => resource is Document || resource == RuntimeDeliverable::File(path),
+         Some(RuntimeDeliverableRoute::Artifact(id)) => resource == RuntimeDeliverable::Artifact(id),
+         None => resource is Document,
+     }

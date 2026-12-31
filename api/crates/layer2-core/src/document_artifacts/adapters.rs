@@ -4,7 +4,7 @@ use crate::{
     sandbox::{
         agent_access::AgentAccessError,
         agent_access_tool::{AgentAccessRequester, AgentAccessToolAuthenticator},
-        answer_deliverables::{DeliverableDescription, DeliverableReference},
+        answer_deliverables::DeliverableDescription,
     },
     AgentId, PublicIdentity, StoreError, SubjectId, UserDirectory,
 };
@@ -99,12 +99,7 @@ pub async fn deliverable_for_agent(
     id: &str,
     revision: u64,
 ) -> Result<DeliverableDescription, DocumentError> {
-    service
-        .deliverable_for_agent(auth, capability, id, revision, |agent, metadata| {
-            let reference = DeliverableReference::document(agent, id.into(), metadata);
-            let marker = reference.marker().map_err(|_| DocumentError::Invalid)?;
-            Ok(DeliverableDescription { reference, marker })
-        })
+    cma_documents::document_artifacts::deliverable_for_agent(service, auth, capability, id, revision)
         .await
 }
 

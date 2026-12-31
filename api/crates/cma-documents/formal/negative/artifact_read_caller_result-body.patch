@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_authority.rs
++++ b/src/agent_artifact_authority.rs
+@@ -61,3 +61,3 @@
+ ) -> Result<(), ArtifactAuthorityError<()>> {
+-    if artifact_caller_matches(caller, context) {
++    if !artifact_caller_matches(caller, context) {
+         Ok(())

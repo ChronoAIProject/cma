@@ -3,6 +3,9 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod checkpoint;
+mod deliverable_status;
+
+pub use deliverable_status::{deliverable_status_wire, DeliverableStatus};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;

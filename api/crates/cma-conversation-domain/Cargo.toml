@@ -8,6 +8,9 @@ publish.workspace = true
 [dependencies]
 serde = { workspace = true }
 
+[dev-dependencies]
+serde_json.workspace = true
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
@@ -62,6 +65,23 @@ items = [
     "checkpoint::finish_checkpoint_turn",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Publish the observed answer deliverable status with its existing JSON labels."
+items = [
+    "DeliverableStatus",
+    "DeliverableStatus::Changed",
+    "DeliverableStatus::Denied",
+    "DeliverableStatus::Missing",
+    "DeliverableStatus::NotReady",
+    "DeliverableStatus::Ready",
+    "DeliverableStatus::TooLarge",
+    "DeliverableStatus::Unavailable",
+    "DeliverableStatus::Unchecked",
+    "DeliverableStatus::VersionChanged",
+    "deliverable_status_wire",
+]
+
 [[package.metadata.cma.does_not]]
 check = "clippy"
 text = "Keep ambient observations and operations outside the conversation decisions."
@@ -76,8 +96,8 @@ text = "Keep log parsing, timestamp validation, checkpoint storage and store err
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "Only layer2-core calls these rules directly."
-crates = ["layer2-core"]
+text = "Layer 2 calls the conversation rules. Documents uses the answer deliverable status."
+crates = ["cma-documents", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

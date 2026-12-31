@@ -1,0 +1,7 @@
+--- a/src/deliverable_receipt_spec.rs
++++ b/src/deliverable_receipt_spec.rs
+@@ -20,3 +20,3 @@
+ ) -> bool {
+-    result <==> (retained_answer@, retained_delivery@) == (requested_answer@, requested_delivery@)
++    result ==> (retained_answer@, retained_delivery@) == (requested_answer@, requested_delivery@)
+ }

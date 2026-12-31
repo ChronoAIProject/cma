@@ -1,0 +1,7 @@
+--- a/src/answer_deliverables/status_spec.rs
++++ b/src/answer_deliverables/status_spec.rs
+@@ -38,3 +38,3 @@
+             exists|failure: ObservedDeliverableFailure| #[trigger] classify.ensures((error,), failure)
+-                && (result <==> failure is FileMissing && relative.len() > 0
++                && (result ==> failure is FileMissing && relative.len() > 0
+                     && !crate::rules::is_prefix(relative, prefix@ + seq![b'/'])),

@@ -1,7 +1,10 @@
 --- a/src/rules/document_effects.rs
 +++ b/src/rules/document_effects.rs
-@@ -26,3 +26,3 @@
-         Ok(record) => Ok(Some(record)),
--        Err(DocumentError::NotFound) => Ok(None),
-+        Err(DocumentError::Corrupt) => Ok(None),
-         Err(error) => Err(error),
+@@ -24,3 +24,6 @@
+ pub fn deletion_owner_read<T>(read: Result<T, DocumentError>) -> Result<Option<T>, DocumentError> {
+-    super::deletion_owner_lookup(read)
++    match read {
++        Ok(record) => Ok(Some(record)),
++        Err(error) => Err(error),
++    }
+ }

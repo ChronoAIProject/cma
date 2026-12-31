@@ -1,0 +1,7 @@
+--- a/src/deliverable_status_spec.rs
++++ b/src/deliverable_status_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn may_confirm_deliverable_result(status: DeliverableStatus, result: bool) -> bool {
+-    result <==> status is Ready || status is VersionChanged
++    result ==> status is Ready || status is VersionChanged
+ }

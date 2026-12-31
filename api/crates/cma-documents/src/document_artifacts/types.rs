@@ -19,6 +19,7 @@ pub use crate::rules::{
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DocumentShareRecipient {
+    #[serde(with = "crate::codec::SubjectIdWire")]
     pub subject: crate::SubjectId,
     pub display_name: Option<String>,
 }

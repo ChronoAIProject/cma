@@ -1,0 +1,7 @@
+--- a/src/media_rules.rs
++++ b/src/media_rules.rs
+@@ -147,3 +147,3 @@
+     if !raw.is_empty() && raw[0] == b'/' {
+-        &raw[1..raw.len()]
++        raw
+     } else {

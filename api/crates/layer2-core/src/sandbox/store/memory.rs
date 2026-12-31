@@ -8,7 +8,7 @@ mod admission;
 mod agent_admission;
 #[cfg(test)]
 mod agent_admission_tests;
-mod agent_artifacts;
+mod artifact_store;
 mod agent_command_work;
 mod agent_commands;
 #[cfg(test)]

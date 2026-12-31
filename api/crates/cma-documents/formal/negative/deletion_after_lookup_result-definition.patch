@@ -1,6 +1,6 @@
 --- a/src/rules/mongo_write_spec.rs
 +++ b/src/rules/mongo_write_spec.rs
 @@ -143,3 +143,2 @@
-         && result->Ok_0.0.view() == lookup.view()
--    &&& result is Err ==> !result->Err_0.view()
+         && deletion_replacement_selection(result->Ok_0.0) == deletion_lookup_selection(lookup)
+-    &&& result is Err ==> !deletion_written(result->Err_0)
  }

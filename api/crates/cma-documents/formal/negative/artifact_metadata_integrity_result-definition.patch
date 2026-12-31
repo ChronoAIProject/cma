@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_records_spec.rs
++++ b/src/agent_artifact_records_spec.rs
+@@ -30,3 +30,3 @@
+         && 1 <= identity.size_bytes <= 1048576 && digest_bytes_result(digest, true);
+-    result == if valid { Ok(()) } else { Err(DocumentError::Corrupt) }
++    valid ==> result == Ok(())
+ }

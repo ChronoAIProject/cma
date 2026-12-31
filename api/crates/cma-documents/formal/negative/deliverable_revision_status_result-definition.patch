@@ -1,0 +1,7 @@
+--- a/src/deliverable_status_spec.rs
++++ b/src/deliverable_status_spec.rs
+@@ -26,3 +26,3 @@
+ ) -> bool {
+-    (result is Ready && current == requested) || (result is VersionChanged && current != requested)
++    (result is Ready && current == requested) || current != requested
+ }

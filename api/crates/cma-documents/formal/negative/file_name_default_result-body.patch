@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -120,3 +120,3 @@
+ pub fn file_name_default(blank: bool, name: &str) -> bool {
+-    blank || name == "." || name == ".."
++    blank || name == "."
+ }

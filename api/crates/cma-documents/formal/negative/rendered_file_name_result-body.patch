@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -343,3 +343,3 @@
+     let prefix = file_name_prefix(value);
+-    file_label(prefix.as_str())
++    prefix
+ }

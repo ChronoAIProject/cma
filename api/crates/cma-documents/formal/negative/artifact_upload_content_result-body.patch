@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -130,3 +130,3 @@
+ pub fn artifact_upload_content(bytes: &[u8], encoded: &str, supplied: &str) -> bool {
+-    artifact_size(bytes.len() as u64) && encoded == supplied
++    artifact_size(bytes.len() as u64) || encoded == supplied
+ }

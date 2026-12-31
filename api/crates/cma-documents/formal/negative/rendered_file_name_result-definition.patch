@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -184,3 +184,3 @@
+     exists|prefix: String| #[trigger] file_name_prefix_result(value, prefix)
+-        && file_label_text_result(prefix@, result@)
++        && (file_label_text_result(prefix@, result@) || prefix@ == result@)
+ }

@@ -19,9 +19,30 @@ pub fn revision_page(
         decreases vstd::std_specs::iter::IteratorSpec::remaining(&iter.iter).len()
     ))]
     for row in rows {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let all = rows@;
+            let end = iter.index();
+            assert(
+                visible_revisions(all.take(end + 1), after)
+                    == if all[end].metadata.revision > after {
+                        visible_revisions(all.take(end), after).push(all[end].metadata)
+                    } else {
+                        visible_revisions(all.take(end), after)
+                    }
+            ) by {
+                assert(all.take(end + 1).drop_last() =~= all.take(end));
+                assert(all.take(end + 1).last() == all[end]);
+            }
+        }
         if row.metadata.revision > after {
             selected.push(row.metadata);
         }
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(rows@.take(rows@.len() as int) =~= rows@);
+        assert(selected@ == visible_revisions(rows@, after));
     }
     let (items, more) = page_window(selected, limit);
     let next = match items.last() {
@@ -45,6 +66,24 @@ pub fn comment_page(
         decreases vstd::std_specs::iter::IteratorSpec::remaining(&iter.iter).len()
     ))]
     for row in rows {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            use super::comment_follows;
+
+            let all = rows@;
+            let end = iter.index();
+            assert(
+                visible_comments(all.take(end + 1), after)
+                    == if comment_follows(all[end], after) {
+                        visible_comments(all.take(end), after).push(all[end])
+                    } else {
+                        visible_comments(all.take(end), after)
+                    }
+            ) by {
+                assert(all.take(end + 1).drop_last() =~= all.take(end));
+                assert(all.take(end + 1).last() == all[end]);
+            }
+        }
         let id = row.id.as_str();
         let newer = match after {
             Some(cursor) => after_cursor(id.as_bytes(), cursor.as_bytes()),
@@ -53,6 +92,11 @@ pub fn comment_page(
         if newer {
             selected.push(row);
         }
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(rows@.take(rows@.len() as int) =~= rows@);
+        assert(selected@ == visible_comments(rows@, after));
     }
     let (items, more) = page_window(selected, limit);
     let next = match items.last() {

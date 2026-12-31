@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_authority.rs
++++ b/src/agent_artifact_authority.rs
+@@ -35,3 +35,3 @@
+             subject: subject.as_str(),
+-            delegated: delegation_id.is_some(),
++            delegated: false,
+         },

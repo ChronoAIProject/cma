@@ -2064,6 +2064,34 @@ pub fn grant_admission(
     recipient_admission(recipient_text(subject, caller), erasing, registered)
 }
 
+/// Rule — Check the exact non-owner subject before requesting its account standing.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures grant_subject_result(caller, subject, result)))]
+pub fn grant_subject(caller: &str, subject: &str) -> Result<(), DocumentError> {
+    if recipient_text(subject, caller) {
+        Ok(())
+    } else {
+        Err(DocumentError::InvalidShareRecipient)
+    }
+}
+
+/// Rule — An observed erasure prevents the directory lookup and the transactional grant write.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures grant_recipient_standing_result(erasing, result)))]
+pub fn grant_recipient_standing(erasing: bool) -> Result<(), DocumentError> {
+    if erasing {
+        Err(DocumentError::ShareRecipientUnavailable)
+    } else {
+        Ok(())
+    }
+}
+
+/// Rule — Decode a stored document as live only if the tombstone decoder reports absence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_document_row_result(tombstone, result)))]
+pub fn live_document_row<T>(
+    tombstone: Result<Option<T>, DocumentError>,
+) -> Result<bool, DocumentError> {
+    Ok(tombstone?.is_none())
+}
+
 /// Rule — An exact directory hit settles the selection, even when account erasure hides the hit.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recipient_selection_result(hit, erasing, result)))]
 pub fn recipient_selection<T>(hit: Option<T>, erasing: bool) -> Option<Option<T>> {
@@ -2880,8 +2908,6 @@ pub use baseline_review::{
     baseline_scan, baseline_source, inventory_binding, inventory_install, manifest_admission,
     manifest_length, BaselineAccounting, BaselineCliStatus, InventoryInstall, MAX_BASELINE_OBJECTS, MAX_MANIFEST_BYTES,
 };
-#[cfg(verus_keep_ghost)]
-pub use baseline_review::baseline_prefix;
 mod binding_review;
 pub use binding_review::{
     bind_activation, binding_readback, reclamation_readiness, require_generations, verify_binding,
@@ -2937,7 +2963,9 @@ pub use transactions::{
 
 mod reconciliation;
 pub use reconciliation::{
-    confirm_deletion_marker, tombstone_snapshot, DeletionMarkerCheck, TombstoneSnapshot,
+    confirm_deletion_marker, deletion_obligation_fields, deletion_owner_lookup,
+    deletion_owner_readback, tombstone_snapshot, DeletionActivation, DeletionMarkerCheck,
+    DeletionObligationFields, TombstoneSnapshot,
 };
 mod http;
 pub use http::{

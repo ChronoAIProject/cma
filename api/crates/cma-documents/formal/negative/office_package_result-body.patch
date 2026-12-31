@@ -1,0 +1,7 @@
+--- a/src/media_rules.rs
++++ b/src/media_rules.rs
+@@ -204,3 +204,3 @@
+ pub fn office_package_result_check(target: Option<OfficeMainFile>, manifest: Option<bool>) -> bool {
+-    target.is_some() && manifest == Some(true)
++    target.is_some() && manifest.is_some()
+ }

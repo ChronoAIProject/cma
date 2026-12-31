@@ -3,7 +3,7 @@
 @@ -206,5 +206,3 @@
  ) -> bool {
 -    &&& (result is Ok) == (inserted is Ok)
--    &&& (result is Ok) ==> result->Ok_0.view()
+-    &&& (result is Ok) ==> deletion_written(result->Ok_0)
 -    &&& (inserted is Err) ==> result == Err(inserted->Err_0)
-+    inserted is Ok ==> result is Ok && result->Ok_0.view()
++    inserted is Ok ==> result is Ok && deletion_written(result->Ok_0)
  }

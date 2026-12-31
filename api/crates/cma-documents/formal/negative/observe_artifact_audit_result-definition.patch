@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_records_spec.rs
++++ b/src/agent_artifact_records_spec.rs
+@@ -16,3 +16,3 @@
+     &&& result.sandbox_created_at_matches == (audit.sandbox.1@ == binding.sandbox.1@)
+-    &&& result.manages_sharing == (audit.capability == 9)
++    &&& (audit.capability == 9 ==> result.manages_sharing)
+     &&& result.captured_at_matches == (audit.captured_at@ == created_at@)

@@ -1,0 +1,6 @@
+--- a/src/rules/reconciliation_spec.rs
++++ b/src/rules/reconciliation_spec.rs
+@@ -22,3 +22,2 @@
+             && fields.document_id@ == prior.id@
+-            && fields.request_hash@ == prior.request_hash@
+             && fields.revision == prior.deleted_revision

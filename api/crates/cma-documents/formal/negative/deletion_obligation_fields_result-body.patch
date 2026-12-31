@@ -1,0 +1,7 @@
+--- a/src/rules/reconciliation.rs
++++ b/src/rules/reconciliation.rs
+@@ -77,3 +77,3 @@
+         document_id: prior.id,
+-        request_hash: prior.request_hash,
++        request_hash: prior.owner_hash,
+         revision: prior.deleted_revision,

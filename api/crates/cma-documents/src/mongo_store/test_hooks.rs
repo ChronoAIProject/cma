@@ -3,7 +3,7 @@ use super::{CommitOutcome, MongoDocumentHooks};
 use cma_am_mongo_primitives::transactions::{commit_with, CommitFailure, CommitOperation};
 use cma_types::SubjectId;
 use mongodb::{
-    bson::Document,
+    bson::{doc, Document},
     error::{Error, Result},
     options::{ReadConcern, WriteConcern},
     ClientSession, Collection, Database, IndexModel,
@@ -59,4 +59,19 @@ impl MongoDocumentHooks for TestHooks {
     ) -> Result<()> {
         collection.create_indexes(indexes).await.map(|_| ())
     }
+}
+
+#[cfg(test)]
+pub(super) async fn settle_injected_commit(admin: &Database, database: &Database) {
+    admin
+        .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
+        .await
+        .unwrap();
+    // Order the witness after the injected commit before asserting persisted state.
+    database
+        .collection::<Document>("test_visibility_barrier")
+        .insert_one(doc! {})
+        .write_concern(WriteConcern::majority())
+        .await
+        .expect("majority-acknowledged visibility barrier");
 }
