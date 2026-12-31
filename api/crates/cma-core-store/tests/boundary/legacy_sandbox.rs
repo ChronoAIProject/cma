@@ -1,4 +1,6 @@
-use cma_core_store::legacy_sandbox::ordinary_credential_row;
+use cma_core_store::legacy_sandbox::{
+    ordinary_credential_row, ordinary_sandbox_filter, rules::ordinary_retention_result,
+};
 use layer2_core::SandboxId;
 use mongodb::bson::doc;
 
@@ -19,4 +21,22 @@ fn ordinary_credentials_require_exact_identity_and_no_channel_keys() {
             &doc! {key: null}
         ));
     }
+}
+
+#[test]
+fn ordinary_lookup_uses_the_exact_sandbox_id() {
+    let id = SandboxId("sbx_requested".into());
+    assert_eq!(ordinary_sandbox_filter(&id), doc! {"_id": "sbx_requested"});
+    let different = SandboxId("sbx_other".into());
+    assert_eq!(
+        ordinary_sandbox_filter(&different),
+        doc! {"_id": "sbx_other"}
+    );
+}
+
+#[test]
+fn ordinary_credential_retention_refuses_retained_or_failed_lookup() {
+    assert!(ordinary_retention_result(&Ok::<bool, u8>(false)));
+    assert!(!ordinary_retention_result(&Ok::<bool, u8>(true)));
+    assert!(!ordinary_retention_result(&Err::<bool, u8>(7)));
 }
