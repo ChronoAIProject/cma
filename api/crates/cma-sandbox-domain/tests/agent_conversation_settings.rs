@@ -86,3 +86,36 @@ fn preferences_keep_nested_title_and_revision() {
         json!({"revision":0})
     );
 }
+
+#[test]
+fn settings_validation_preserves_order_and_exact_limits() {
+    use cma_sandbox_domain::SandboxModelError;
+
+    let mut settings = AgentSettings {
+        model: "\u{2000}model".into(),
+        reasoning_effort: ThinkingEffort::High,
+        permission_mode: PermissionLevel::Guarded,
+        system_prompt: Some("before\0after".into()),
+    };
+    let model_error = Err(SandboxModelError::invalid_value("agent.settings.model"));
+    let prompt_error = Err(SandboxModelError::invalid_value(
+        "agent.settings.system_prompt",
+    ));
+    assert_eq!(settings.validate(), model_error);
+    settings.model = "é".repeat(128);
+    assert_eq!(settings.validate(), prompt_error);
+    settings.system_prompt = Some("é".repeat(16_384));
+    assert_eq!(settings.validate(), Ok(()));
+    settings.system_prompt.as_mut().unwrap().push('a');
+    assert_eq!(settings.validate(), prompt_error);
+    settings.system_prompt = Some(String::new());
+    assert_eq!(settings.validate(), Ok(()));
+    settings.system_prompt = Some("  control \u{0085} is allowed  ".into());
+    assert_eq!(settings.validate(), Ok(()));
+    settings.system_prompt = None;
+    assert_eq!(settings.validate(), Ok(()));
+    settings.model.push('a');
+    assert_eq!(settings.validate(), model_error);
+    settings.model = "model\u{0085}id".into();
+    assert_eq!(settings.validate(), model_error);
+}
