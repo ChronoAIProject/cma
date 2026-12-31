@@ -1018,3 +1018,6 @@ fn isolated_epoch_build_preserves_the_selected_source() {
     };
     assert!(std::ptr::eq(client, original_client));
 }
+
+#[path = "boundary/agent_log_creation_metadata.rs"]
+mod agent_log_creation_metadata;
