@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1182,5 +1182,5 @@
+     use SandboxDriverFailure::*;
+     let kind = match observed {
+-        CredentialSetupRequired => DriverFailureKind::CredentialSetupRequired,
++        CredentialSetupRequired => DriverFailureKind::DependencyUnavailable,
+         GlobalCapacity => DriverFailureKind::GlobalSandboxCapacity,
+         Unavailable => DriverFailureKind::DependencyUnavailable,

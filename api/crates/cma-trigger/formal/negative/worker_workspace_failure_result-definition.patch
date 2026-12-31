@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -290,5 +290,4 @@
+     &&& observed is Unavailable ==> driver_failure_result(DriverFailureKind::DependencyUnavailable, result)
+     &&& observed is SandboxNotReady ==> driver_failure_result(DriverFailureKind::SandboxNotReady, result)
+-    &&& observed is Limit ==> driver_failure_result(DriverFailureKind::WorkspaceLimit, result)
+     &&& observed is Other ==> driver_failure_result(DriverFailureKind::WorkspaceRejected, result)
+ }

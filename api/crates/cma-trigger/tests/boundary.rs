@@ -1338,13 +1338,58 @@ fn nested_workspace_requires_the_exact_profile_revision() {
 }
 
 #[test]
+fn worker_provider_failures_keep_retryability_and_code() {
+    for (failure, code, retryable) in [
+        (
+            worker_sandbox_failure(SandboxDriverFailure::CredentialSetupRequired),
+            "sandbox_credential_setup_required",
+            false,
+        ),
+        (
+            worker_sandbox_failure(SandboxDriverFailure::GlobalCapacity),
+            "sandbox_capacity_unavailable",
+            true,
+        ),
+        (
+            worker_workspace_failure(WorkspaceDriverFailure::Limit),
+            "workspace_limit_reached",
+            false,
+        ),
+        (
+            worker_workspace_failure(WorkspaceDriverFailure::SandboxNotReady),
+            "launch_sandbox_not_ready",
+            true,
+        ),
+        (
+            worker_agent_service_failure(AgentDriverFailure::ControlConflict),
+            "launch_dependency_unavailable",
+            true,
+        ),
+        (
+            worker_agent_service_failure(AgentDriverFailure::Limit),
+            "agent_limit_reached",
+            false,
+        ),
+    ] {
+        assert_eq!(failure.code, code);
+        assert_eq!(failure.retryable, retryable);
+    }
+}
+
+#[test]
 fn connection_lookup_preserves_retry_and_terminal_refusals() {
     let refused = LaunchResourceError::terminal(
         "service_connection_refused",
         "Service connection status could not be verified",
     );
-    assert_eq!(worker_connection_failure(ConnectionLookupFailure::NotFound), refused);
-    assert_eq!(worker_connection_failure(ConnectionLookupFailure::Refused), refused);
+    assert_eq!(
+        worker_connection_failure(ConnectionLookupFailure::NotFound),
+        refused
+    );
+    assert_eq!(
+        worker_connection_failure(ConnectionLookupFailure::Refused),
+        refused
+    );
     assert_eq!(
         worker_connection_failure(ConnectionLookupFailure::Unavailable),
         LaunchResourceError::retryable(

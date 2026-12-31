@@ -1,8 +1,10 @@
 use std::sync::Arc;
 
 use crate::rules::{
-    driver_failure, launch_lookup, worker_connection_failure, worker_profile_reference_matches,
-    worker_resolution_failure, ConnectionLookupFailure, DriverFailureKind, ResolutionFailure,
+    driver_failure, launch_lookup, worker_agent_service_failure, worker_connection_failure,
+    worker_profile_reference_matches, worker_resolution_failure, worker_sandbox_failure,
+    worker_workspace_failure, AgentDriverFailure, ConnectionLookupFailure, DriverFailureKind,
+    ResolutionFailure, SandboxDriverFailure, WorkspaceDriverFailure,
 };
 
 use layer2_core::profiles::{AgentProfileStore, SandboxProfileStore, WorkspaceProfileStore};
@@ -395,48 +397,43 @@ fn connection_error(error: ServiceConnectionError) -> LaunchResourceError {
     worker_connection_failure(observation)
 }
 
+// formal: core — Project the observed Sandbox service outcome to its checked refusal. | rules::worker_sandbox_failure
 fn sandbox_service_error(error: SandboxServiceError) -> LaunchResourceError {
-    match error {
+    let observed = match error {
         SandboxServiceError::CredentialSetupRequired => {
-            driver_failure(DriverFailureKind::CredentialSetupRequired)
+            SandboxDriverFailure::CredentialSetupRequired
         }
-        SandboxServiceError::GlobalCapacityReached => {
-            driver_failure(DriverFailureKind::GlobalSandboxCapacity)
-        }
-        SandboxServiceError::Unavailable(_) => dependency_unavailable(),
-        SandboxServiceError::InvalidState => driver_failure(DriverFailureKind::SandboxChanged),
-        SandboxServiceError::SandboxLimitReached { .. } => {
-            driver_failure(DriverFailureKind::SandboxLimit)
-        }
-        _ => driver_failure(DriverFailureKind::SandboxRejected),
-    }
+        SandboxServiceError::GlobalCapacityReached => SandboxDriverFailure::GlobalCapacity,
+        SandboxServiceError::Unavailable(_) => SandboxDriverFailure::Unavailable,
+        SandboxServiceError::InvalidState => SandboxDriverFailure::InvalidState,
+        SandboxServiceError::SandboxLimitReached { .. } => SandboxDriverFailure::Limit,
+        _ => SandboxDriverFailure::Other,
+    };
+    worker_sandbox_failure(observed)
 }
 
+// formal: core — Project the observed Workspace service outcome to its checked refusal. | rules::worker_workspace_failure
 fn workspace_service_error(error: WorkspaceServiceError) -> LaunchResourceError {
-    match error {
-        WorkspaceServiceError::Unavailable(_) => dependency_unavailable(),
-        WorkspaceServiceError::SandboxNotReady => sandbox_not_ready(),
-        WorkspaceServiceError::LimitReached { .. } => {
-            driver_failure(DriverFailureKind::WorkspaceLimit)
-        }
-        _ => driver_failure(DriverFailureKind::WorkspaceRejected),
-    }
+    let observed = match error {
+        WorkspaceServiceError::Unavailable(_) => WorkspaceDriverFailure::Unavailable,
+        WorkspaceServiceError::SandboxNotReady => WorkspaceDriverFailure::SandboxNotReady,
+        WorkspaceServiceError::LimitReached { .. } => WorkspaceDriverFailure::Limit,
+        _ => WorkspaceDriverFailure::Other,
+    };
+    worker_workspace_failure(observed)
 }
 
+// formal: core — Project the observed Agent service outcome to its checked refusal. | rules::worker_agent_service_failure
 fn agent_service_error(error: AgentServiceError) -> LaunchResourceError {
-    match error {
-        AgentServiceError::Unavailable(_)
-        | AgentServiceError::WorkspaceNotReady
-        | AgentServiceError::ControlConflict => dependency_unavailable(),
-        AgentServiceError::SandboxNotReady => sandbox_not_ready(),
-        AgentServiceError::LimitReached { .. } => driver_failure(DriverFailureKind::AgentLimit),
-        _ => driver_failure(DriverFailureKind::AgentRejected),
-    }
-}
-
-// formal: no decision — Construct the fixed retryable Sandbox readiness refusal.
-fn sandbox_not_ready() -> LaunchResourceError {
-    driver_failure(DriverFailureKind::SandboxNotReady)
+    let observed = match error {
+        AgentServiceError::Unavailable(_) => AgentDriverFailure::Unavailable,
+        AgentServiceError::WorkspaceNotReady => AgentDriverFailure::WorkspaceNotReady,
+        AgentServiceError::ControlConflict => AgentDriverFailure::ControlConflict,
+        AgentServiceError::SandboxNotReady => AgentDriverFailure::SandboxNotReady,
+        AgentServiceError::LimitReached { .. } => AgentDriverFailure::Limit,
+        _ => AgentDriverFailure::Other,
+    };
+    worker_agent_service_failure(observed)
 }
 
 // formal: no decision — Construct the fixed terminal missing-profile refusal.

@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1230,5 +1230,6 @@
+     use AgentDriverFailure::*;
+     let kind = match observed {
+-        Unavailable | WorkspaceNotReady | ControlConflict => DriverFailureKind::DependencyUnavailable,
++        Unavailable | WorkspaceNotReady => DriverFailureKind::DependencyUnavailable,
++        ControlConflict => DriverFailureKind::AgentRejected,
+         SandboxNotReady => DriverFailureKind::SandboxNotReady,
+         Limit => DriverFailureKind::AgentLimit,

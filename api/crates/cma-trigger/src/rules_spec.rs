@@ -277,6 +277,32 @@ pub open spec fn worker_connection_failure_result(observed: ConnectionLookupFail
     }
 }
 
+pub open spec fn worker_sandbox_failure_result(observed: SandboxDriverFailure, result: LaunchResourceError) -> bool {
+    &&& observed is CredentialSetupRequired ==> driver_failure_result(DriverFailureKind::CredentialSetupRequired, result)
+    &&& observed is GlobalCapacity ==> driver_failure_result(DriverFailureKind::GlobalSandboxCapacity, result)
+    &&& observed is Unavailable ==> driver_failure_result(DriverFailureKind::DependencyUnavailable, result)
+    &&& observed is InvalidState ==> driver_failure_result(DriverFailureKind::SandboxChanged, result)
+    &&& observed is Limit ==> driver_failure_result(DriverFailureKind::SandboxLimit, result)
+    &&& observed is Other ==> driver_failure_result(DriverFailureKind::SandboxRejected, result)
+}
+
+pub open spec fn worker_workspace_failure_result(observed: WorkspaceDriverFailure, result: LaunchResourceError) -> bool {
+    &&& observed is Unavailable ==> driver_failure_result(DriverFailureKind::DependencyUnavailable, result)
+    &&& observed is SandboxNotReady ==> driver_failure_result(DriverFailureKind::SandboxNotReady, result)
+    &&& observed is Limit ==> driver_failure_result(DriverFailureKind::WorkspaceLimit, result)
+    &&& observed is Other ==> driver_failure_result(DriverFailureKind::WorkspaceRejected, result)
+}
+
+pub open spec fn worker_agent_service_failure_result(observed: AgentDriverFailure, result: LaunchResourceError) -> bool {
+    if observed is Unavailable || observed is WorkspaceNotReady || observed is ControlConflict {
+        driver_failure_result(DriverFailureKind::DependencyUnavailable, result)
+    } else if observed is SandboxNotReady {
+        driver_failure_result(DriverFailureKind::SandboxNotReady, result)
+    } else {
+        driver_failure_result(if observed is Limit { DriverFailureKind::AgentLimit } else { DriverFailureKind::AgentRejected }, result)
+    }
+}
+
 pub open spec fn command_replay_result(stored: &str, requested: &str, result: bool) -> bool {
     result == (stored@ == requested@)
 }

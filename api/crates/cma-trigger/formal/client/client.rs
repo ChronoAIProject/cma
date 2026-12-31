@@ -438,6 +438,33 @@ pub fn check_worker_profile_reference(expected: (&str, u32), loaded: (&str, u32)
     assert(expected.1 == loaded.1 ==> selected == (expected.0@ == loaded.0@));
 }
 
+pub fn check_worker_sandbox_failure(observed: SandboxDriverFailure) {
+    let credential = worker_sandbox_failure(SandboxDriverFailure::CredentialSetupRequired);
+    assert(!credential.retryable && credential.code@ == "sandbox_credential_setup_required"@); // checks worker_sandbox_failure_result with check_worker_sandbox_failure in worker_provider_failures_keep_retryability_and_code
+    let capacity = worker_sandbox_failure(SandboxDriverFailure::GlobalCapacity);
+    assert(capacity.retryable && capacity.code@ == "sandbox_capacity_unavailable"@);
+    let actual = worker_sandbox_failure(observed);
+    assert(observed is InvalidState ==> actual.retryable && actual.code@ == "sandbox_state_changed"@);
+}
+
+pub fn check_worker_workspace_failure(observed: WorkspaceDriverFailure) {
+    let limit = worker_workspace_failure(WorkspaceDriverFailure::Limit);
+    assert(!limit.retryable && limit.code@ == "workspace_limit_reached"@); // checks worker_workspace_failure_result with check_worker_workspace_failure in worker_provider_failures_keep_retryability_and_code
+    let not_ready = worker_workspace_failure(WorkspaceDriverFailure::SandboxNotReady);
+    assert(not_ready.retryable && not_ready.code@ == "launch_sandbox_not_ready"@);
+    let actual = worker_workspace_failure(observed);
+    assert(observed is Other ==> !actual.retryable && actual.code@ == "workspace_launch_rejected"@);
+}
+
+pub fn check_worker_agent_service_failure(observed: AgentDriverFailure) {
+    let conflict = worker_agent_service_failure(AgentDriverFailure::ControlConflict);
+    assert(conflict.retryable && conflict.code@ == "launch_dependency_unavailable"@); // checks worker_agent_service_failure_result with check_worker_agent_service_failure in worker_provider_failures_keep_retryability_and_code
+    let limit = worker_agent_service_failure(AgentDriverFailure::Limit);
+    assert(!limit.retryable && limit.code@ == "agent_limit_reached"@);
+    let actual = worker_agent_service_failure(observed);
+    assert(observed is Other ==> !actual.retryable && actual.code@ == "agent_launch_rejected"@);
+}
+
 pub fn check_worker_connection_failure(observed: ConnectionLookupFailure) {
     let missing = worker_connection_failure(ConnectionLookupFailure::NotFound);
     assert(!missing.retryable && missing.code@ == "service_connection_refused"@); // checks worker_connection_failure_result with check_worker_connection_failure in connection_lookup_preserves_retry_and_terminal_refusals

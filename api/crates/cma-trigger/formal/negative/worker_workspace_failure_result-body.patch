@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1208,5 +1208,5 @@
+         Unavailable => DriverFailureKind::DependencyUnavailable,
+         SandboxNotReady => DriverFailureKind::SandboxNotReady,
+-        Limit => DriverFailureKind::WorkspaceLimit,
++        Limit => DriverFailureKind::WorkspaceRejected,
+         Other => DriverFailureKind::WorkspaceRejected,
+     };

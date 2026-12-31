@@ -1165,6 +1165,78 @@ pub fn worker_connection_failure(observed: ConnectionLookupFailure) -> LaunchRes
     driver_failure(kind)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxDriverFailure {
+    CredentialSetupRequired,
+    GlobalCapacity,
+    Unavailable,
+    InvalidState,
+    Limit,
+    Other,
+}
+
+// Rule — Preserve each Sandbox service refusal and retry only unavailable, capacity or state-change failures.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_sandbox_failure_result(observed, result)))]
+pub fn worker_sandbox_failure(observed: SandboxDriverFailure) -> LaunchResourceError {
+    use SandboxDriverFailure::*;
+    let kind = match observed {
+        CredentialSetupRequired => DriverFailureKind::CredentialSetupRequired,
+        GlobalCapacity => DriverFailureKind::GlobalSandboxCapacity,
+        Unavailable => DriverFailureKind::DependencyUnavailable,
+        InvalidState => DriverFailureKind::SandboxChanged,
+        Limit => DriverFailureKind::SandboxLimit,
+        Other => DriverFailureKind::SandboxRejected,
+    };
+    driver_failure(kind)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkspaceDriverFailure {
+    Unavailable,
+    SandboxNotReady,
+    Limit,
+    Other,
+}
+
+// Rule — Keep the Workspace limit and rejection terminal, and retry unavailable or unready dependencies.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_workspace_failure_result(observed, result)))]
+pub fn worker_workspace_failure(observed: WorkspaceDriverFailure) -> LaunchResourceError {
+    use WorkspaceDriverFailure::*;
+    let kind = match observed {
+        Unavailable => DriverFailureKind::DependencyUnavailable,
+        SandboxNotReady => DriverFailureKind::SandboxNotReady,
+        Limit => DriverFailureKind::WorkspaceLimit,
+        Other => DriverFailureKind::WorkspaceRejected,
+    };
+    driver_failure(kind)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentDriverFailure {
+    Unavailable,
+    WorkspaceNotReady,
+    ControlConflict,
+    SandboxNotReady,
+    Limit,
+    Other,
+}
+
+// Rule — Agent admission retries transient reads, unready parents and control conflicts, and preserves the terminal limit or rejection.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_agent_service_failure_result(observed, result)))]
+pub fn worker_agent_service_failure(observed: AgentDriverFailure) -> LaunchResourceError {
+    use AgentDriverFailure::*;
+    let kind = match observed {
+        Unavailable | WorkspaceNotReady | ControlConflict => DriverFailureKind::DependencyUnavailable,
+        SandboxNotReady => DriverFailureKind::SandboxNotReady,
+        Limit => DriverFailureKind::AgentLimit,
+        Other => DriverFailureKind::AgentRejected,
+    };
+    driver_failure(kind)
+}
+
 // Rule — A retained Launch command may be replayed only for its exact request fingerprint.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_replay_result(stored, requested, result)))]
 pub fn same_command_fingerprint(stored: &str, requested: &str) -> bool {

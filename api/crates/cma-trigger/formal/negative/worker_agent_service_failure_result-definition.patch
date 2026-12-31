@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -295,5 +295,7 @@
+ 
+ pub open spec fn worker_agent_service_failure_result(observed: AgentDriverFailure, result: LaunchResourceError) -> bool {
+-    if observed is Unavailable || observed is WorkspaceNotReady || observed is ControlConflict {
++    if observed is ControlConflict {
++        true
++    } else if observed is Unavailable || observed is WorkspaceNotReady {
+         driver_failure_result(DriverFailureKind::DependencyUnavailable, result)
+     } else if observed is SandboxNotReady {
