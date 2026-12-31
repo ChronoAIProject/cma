@@ -5,13 +5,20 @@ use crate::store::{
     account_erasure::retirement_deferral::SUPPLEMENT,
     finalize_retired_credential_custody,
     sandbox_mongo::{
-        commit_transaction, is_transient, start_transaction, transient_retry_delay, CommitOutcome,
+        commit_transaction, is_transient, start_transaction, transient_retry_delay,
         TRANSACTION_ATTEMPTS,
     },
     sandbox_transactions::atomic_retire::Seal,
     transaction_terminal::GuardedTerminal as _,
 };
 use mongodb::{ClientSession, Database};
+
+#[path = "custody_policy.rs"]
+mod policy;
+use policy::{
+    custody_abort, custody_commit, custody_readback, custody_stage, AbortStep, CommitStep,
+    StageFailure, StageStep,
+};
 
 /// Sealed lineage that binds a credential debt to its retirement's custody.
 /// Both join the exact effect predicate, so absence stays absent on history.
@@ -57,7 +64,7 @@ impl OutboxDebtStore {
             .await
     }
 
-    // formal: blocked — Run guarded MongoDB commit and exact majority readback. | retirement_expiry_two_workers_commit_custody_once
+    // formal: blocked — Apply the custody disposition at each transaction step. | mongodb::ClientSession and Collection::find_one | Guarded terminal commands and exact readback require the driver. | retirement_expiry_two_workers_commit_custody_once
     pub(super) async fn commit_custody(
         &self,
         readback: Document,
@@ -78,35 +85,37 @@ impl OutboxDebtStore {
                     self.stage_expiry(&mut session, &database, expiry).await
                 }
             };
-            match staged {
-                Ok(true) => match commit_transaction(&mut session).await {
-                    CommitOutcome::Committed => return Ok(WriteDisposition::Applied(SETTLED)),
-                    CommitOutcome::Retry(_) if retry => continue,
-                    CommitOutcome::Unknown(error) => {
-                        return if self
-                            .rows
-                            .find_one(readback)
-                            .projection(doc! {"_id": 1})
-                            .await?
-                            .is_some()
-                        {
-                            Ok(WriteDisposition::Applied(SETTLED))
-                        } else {
-                            Err(error.into())
-                        };
-                    }
-                    CommitOutcome::Retry(error) | CommitOutcome::Failed(error) => {
-                        return Err(error.into())
-                    }
-                },
-                outcome => {
-                    session.abort_guarded().await?;
-                    match outcome {
-                        Ok(_) | Err(WriterError::Superseded) => {
-                            return Ok(WriteDisposition::Superseded)
+            match custody_stage(staged) {
+                StageStep::Commit => {
+                    match custody_commit(commit_transaction(&mut session).await, retry) {
+                        CommitStep::Applied => return Ok(WriteDisposition::Applied(SETTLED)),
+                        CommitStep::Retry => continue,
+                        CommitStep::Readback(error) => {
+                            let found = self
+                                .rows
+                                .find_one(readback)
+                                .projection(doc! {"_id": 1})
+                                .await?
+                                .is_some();
+                            custody_readback(found, error)?;
+                            return Ok(WriteDisposition::Applied(SETTLED));
                         }
-                        Err(WriterError::Mongo(error)) if retry && is_transient(&error) => {}
-                        Err(error) => return Err(error),
+                        CommitStep::Failed(error) => return Err(error.into()),
+                    }
+                }
+                StageStep::Abort(failure) => {
+                    session.abort_guarded().await?;
+                    let failure = failure.map(|error| match error {
+                        WriterError::Superseded => StageFailure::Superseded,
+                        WriterError::Mongo(ref source) if retry && is_transient(source) => {
+                            StageFailure::Retryable(error)
+                        }
+                        _ => StageFailure::Failed(error),
+                    });
+                    match custody_abort(failure, retry) {
+                        AbortStep::Superseded => return Ok(WriteDisposition::Superseded),
+                        AbortStep::Retry => continue,
+                        AbortStep::Failed(error) => return Err(error),
                     }
                 }
             }

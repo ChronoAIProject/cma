@@ -222,6 +222,57 @@ async fn retirement_expiry_two_workers_commit_custody_once() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retirement_expiry_losing_shard_before_write_rolls_back_custody_and_advances_page() {
+    let f = seal_with_expiry("sbx_fixture_expiry_shard_lost", None, Some(90)).await;
+    let held = f.park_for_expiry(true).await;
+    let outbox = f.store.outbox_debts();
+    let mut cursor = None;
+    let observations = AtomicUsize::new(0);
+    let settled = outbox
+        .settle_expired_credentials(
+            &[f.credential.shard_id],
+            |shard| {
+                assert_eq!(shard, f.credential.shard_id);
+                // The page and pre-fence checks pass. The post-finalization
+                // check stops the debt update and aborts the transaction.
+                observations.fetch_add(1, Ordering::SeqCst) < 2
+            },
+            &mut cursor,
+            1,
+        )
+        .await
+        .unwrap();
+    assert_eq!(observations.load(Ordering::SeqCst), 3);
+    assert_eq!(settled, 0);
+    assert_eq!(cursor.as_deref(), Some(f.credential.debt_key.as_str()));
+    assert_eq!(f.debt().await, held);
+    assert_eq!(f.custody_rows().await, 1);
+    let parent = f
+        .database
+        .collection::<Document>("sandboxes")
+        .find_one(doc! {"_id": f.receipt.sandbox_id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(parent.get("retirement_custody_fence").is_none());
+
+    let settled = outbox
+        .settle_expired_credentials(
+            &[f.credential.shard_id],
+            |_| panic!("the full page cursor excludes its last examined row"),
+            &mut cursor,
+            1,
+        )
+        .await
+        .unwrap();
+    assert_eq!(settled, 0);
+    assert_eq!(cursor, None);
+    assert_eq!(f.expiry_pass().await, 1);
+    f.assert_expiry_settled(&held).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retirement_expiry_requires_the_accepted_mint() {
     let f = seal_with_expiry("sbx_fixture_expiry_other_mint", None, Some(90)).await;
     let held = f.park_for_expiry(true).await;

@@ -11,6 +11,7 @@ mod tenant_isolation;
 struct Authority {
     revoked: AtomicBool,
     calls: AtomicUsize,
+    consent_calls: AtomicUsize,
 }
 #[async_trait::async_trait]
 impl PersonalCommandAdmissionAuthority for Authority {
@@ -32,6 +33,19 @@ impl PersonalCommandAdmissionAuthority for Authority {
             policy_revision: 7,
             grant_revision: None,
         })
+    }
+
+    async fn owner_service_consent_id(
+        &self,
+        _context: &CallerContext,
+        credential: &str,
+    ) -> Result<Option<[u8; 16]>, AgentAccessError> {
+        self.consent_calls.fetch_add(1, Ordering::SeqCst);
+        match credential {
+            "fixture-existing-consent" => Ok(Some([7; 16])),
+            "fixture-unavailable" => Err(AgentAccessError::Unavailable),
+            _ => Ok(None),
+        }
     }
 }
 
@@ -244,6 +258,7 @@ async fn approval_rejects_other_custody_and_invalid_principals_before_authority_
     let authority = Authority {
         revoked: AtomicBool::new(false),
         calls: AtomicUsize::new(0),
+        consent_calls: AtomicUsize::new(0),
     };
     for denied in ineligible_contexts(&browser.context) {
         assert_eq!(
@@ -256,12 +271,57 @@ async fn approval_rejects_other_custody_and_invalid_principals_before_authority_
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn capture_approval_consent_distinguishes_skipped_and_observed_absent() {
+    let (client, name, store, _) =
+        crate::store::agent_access_requests::tests::approved_fixture().await;
+    let authority = Arc::new(Authority {
+        revoked: AtomicBool::new(false),
+        calls: AtomicUsize::new(0),
+        consent_calls: AtomicUsize::new(0),
+    });
+    let service =
+        AgentAccessService::new(store, authority.clone(), Arc::new(SandboxPolicy::default()));
+    let mut context = BrowserCookie::new().await.context.clone();
+    assert_eq!(
+        service
+            .capture_approval_consent(&context, "fixture-absent-consent")
+            .await,
+        Ok(None),
+    );
+    assert_eq!(authority.consent_calls.load(Ordering::SeqCst), 0);
+
+    context.credential_source = CredentialSource::Independent { expires_at: None };
+    assert_eq!(
+        service
+            .capture_approval_consent(&context, "fixture-absent-consent")
+            .await,
+        Ok(Some(None)),
+    );
+    assert_eq!(
+        service
+            .capture_approval_consent(&context, "fixture-existing-consent")
+            .await,
+        Ok(Some(Some([7; 16]))),
+    );
+    assert_eq!(
+        service
+            .capture_approval_consent(&context, "fixture-unavailable")
+            .await,
+        Err(AgentAccessError::Unavailable),
+    );
+    assert_eq!(authority.consent_calls.load(Ordering::SeqCst), 3);
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn mongo_access_service_requires_current_retained_owner_authority_and_stores_no_credential() {
     let (client, name, store, first) =
         crate::store::agent_access_requests::tests::approved_fixture().await;
     let authority = Arc::new(Authority {
         revoked: AtomicBool::new(false),
         calls: AtomicUsize::new(0),
+        consent_calls: AtomicUsize::new(0),
     });
     let service = AgentAccessService::new(
         store.clone(),

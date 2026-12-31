@@ -8,6 +8,13 @@ use crate::store::{
 use layer2_core::sandbox::key_expired_for_retirement;
 use mongodb::Database;
 
+#[path = "expiry_policy.rs"]
+mod policy;
+use policy::{
+    count_expiry_settlement, expiry_receipt_allows, expiry_stage_allows, reset_expiry_cursor,
+    scan_expiry_page, ExpiryReceiptCheck, ExpiryStageCheck,
+};
+
 use super::super::credential_expiry::{covered_key, ExpiryReceipt, EVIDENCE_PREFIX, RECEIPT};
 
 // formal: blocked — Select only debt waiting for reauthorization using a MongoDB predicate. | retirement_expiry_worker_closes_old_held_debt_without_owner
@@ -35,7 +42,7 @@ impl OutboxDebtStore {
     /// At most one page per patrol. Advance even over unqualified rows; a
     /// missing expiry must never hide another Sandbox's debt from the sweep.
     /// External retry times do not govern this independent custody check.
-    // formal: blocked — Page MongoDB, leaving unqualified rows pending. | retirement_expiry_keeps_custody_at_sixty_four_minutes
+    // formal: blocked — Apply the expiry sweep decisions to each page. | mongodb::Cursor and the live shard callback | The cursor and callback supply fresh observations. | retirement_expiry_keeps_custody_at_sixty_four_minutes
     pub(crate) async fn settle_expired_credentials(
         &self,
         buckets: &[u16],
@@ -43,7 +50,7 @@ impl OutboxDebtStore {
         cursor: &mut Option<String>,
         limit: u16,
     ) -> Result<usize, WriterError> {
-        if buckets.is_empty() || limit == 0 {
+        if !scan_expiry_page(buckets.len(), limit) {
             return Ok(0);
         }
         let observed_at_ms = self.server_time_ms().await?;
@@ -67,18 +74,23 @@ impl OutboxDebtStore {
             examined += 1;
             let shard = u16::try_from(integer(&row, "shard_id")?)
                 .map_err(|_| WriterError::Invalid("credential expiry shard"))?;
-            if current(shard) {
+            if expiry_stage_allows(ExpiryStageCheck::CurrentShard(current(shard))) {
                 match self
                     .settle_expired_credential(id, shard, observed_at_ms, &current)
                     .await
                 {
-                    Ok(WriteDisposition::Applied(SETTLED)) => settled += 1,
-                    Ok(_) => {}
+                    Ok(disposition) => {
+                        let applied = match disposition {
+                            WriteDisposition::Applied(status) => Some(status),
+                            WriteDisposition::Superseded => None,
+                        };
+                        settled += usize::from(count_expiry_settlement(applied));
+                    }
                     Err(_) => tracing::warn!("Credential expiry settlement deferred"),
                 }
             }
         }
-        if examined < limit {
+        if reset_expiry_cursor(examined, limit) {
             *cursor = None;
         }
         Ok(settled)
@@ -118,7 +130,7 @@ impl OutboxDebtStore {
         .await
     }
 
-    // formal: blocked — Stage the compare, parent fence and exact custody in MongoDB. | retirement_expiry_two_workers_commit_custody_once
+    // formal: blocked — Stage a custody settlement under the expiry gates. | mongodb::ClientSession and Collection pipeline | The pipeline, writes and live shard observations must stay ordered. | retirement_expiry_two_workers_commit_custody_once
     pub(super) async fn stage_expiry(
         &self,
         session: &mut ClientSession,
@@ -181,7 +193,7 @@ impl OutboxDebtStore {
                 )),
                 Bson::Document(doc! {"$gte": [{"$toLong": "$$NOW"}, checked_at_ms]}),
             ]);
-        if !current(*shard) {
+        if !expiry_stage_allows(ExpiryStageCheck::CurrentShard(current(*shard))) {
             return Ok(false);
         }
         let fenced = self
@@ -189,7 +201,7 @@ impl OutboxDebtStore {
             .update_one(parent_filter(&debt), doc! {"$inc": {PARENT_FENCE: 1_i64}})
             .session(&mut *session)
             .await?;
-        if fenced.matched_count != 1 {
+        if !expiry_stage_allows(ExpiryStageCheck::ExactWrite(fenced.matched_count)) {
             return Ok(false);
         }
         finalize_retired_credential_custody(
@@ -199,7 +211,7 @@ impl OutboxDebtStore {
             debt.credential_issuance_authority.as_ref(),
         )
         .await?;
-        if !current(*shard) {
+        if !expiry_stage_allows(ExpiryStageCheck::CurrentShard(current(*shard))) {
             return Ok(false);
         }
         let changed = self
@@ -220,10 +232,12 @@ impl OutboxDebtStore {
             )
             .session(&mut *session)
             .await?;
-        Ok(changed.matched_count == 1)
+        Ok(expiry_stage_allows(ExpiryStageCheck::ExactWrite(
+            changed.matched_count,
+        )))
     }
 
-    // formal: blocked — Qualify the MongoDB evidence before applying the domain rule. | retirement_expiry_without_bound_uses_ordinary_revocation
+    // formal: blocked — Read the evidence for the receipt gates and expiry rule. | mongodb::bson::Document and Collection::find_one | Decode the optional hold and read custody only when the preceding gate allows it. | retirement_expiry_without_bound_uses_ordinary_revocation
     async fn expiry_receipt(
         &self,
         session: &mut ClientSession,
@@ -233,16 +247,21 @@ impl OutboxDebtStore {
         observed_at_ms: i64,
         checked_at_ms: i64,
     ) -> Result<Option<ExpiryReceipt>, WriterError> {
-        if !matches!(debt.payload, DebtPayload::Credentials(_))
-            || !debt.reauthorization_parked
-            || optional_document(row, "hold")?.is_some_and(|hold| {
-                hold.len() != 2
-                    || hold.get_str("reason").ok()
-                        != Some(AttemptError::ReauthorizationRequired.as_str())
-                    || integer(hold, "at_ms").is_err()
-            })
-        {
+        if !expiry_receipt_allows(ExpiryReceiptCheck::Debt {
+            credential: matches!(debt.payload, DebtPayload::Credentials(_)),
+            parked: debt.reauthorization_parked,
+        }) {
             return Ok(None);
+        }
+        if let Some(hold) = optional_document(row, "hold")? {
+            if !expiry_receipt_allows(ExpiryReceiptCheck::Hold {
+                fields: hold.len(),
+                reauthorization: hold.get_str("reason").ok()
+                    == Some(AttemptError::ReauthorizationRequired.as_str()),
+                time_present: integer(hold, "at_ms").is_ok(),
+            }) {
+                return Ok(None);
+            }
         }
         let Some(authority) = &debt.credential_issuance_authority else {
             return Ok(None);
@@ -255,21 +274,28 @@ impl OutboxDebtStore {
             .find_one(parent_filter(debt))
             .session(&mut *session)
             .await?;
-        if !sealed(parent.as_ref(), debt) {
+        if !expiry_receipt_allows(ExpiryReceiptCheck::SealedParent(sealed(
+            parent.as_ref(),
+            debt,
+        ))) {
             return Ok(None);
         }
-        if let Some(source) = source_guard(row)? {
+        let linked = if let Some(source) = source_guard(row)? {
             let original = self
                 .rows
                 .find_one(doc! {"_id": source})
                 .session(&mut *session)
                 .await?;
-            if !original
-                .as_ref()
-                .is_some_and(|old| linked_guard_matches(old, row).unwrap_or(false))
-            {
-                return Ok(None);
-            }
+            Some(
+                original
+                    .as_ref()
+                    .is_some_and(|old| linked_guard_matches(old, row).unwrap_or(false)),
+            )
+        } else {
+            None
+        };
+        if !expiry_receipt_allows(ExpiryReceiptCheck::LinkedGuard(linked)) {
+            return Ok(None);
         }
         let expiry = retired_key_expiry(
             session,

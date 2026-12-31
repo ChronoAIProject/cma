@@ -1,0 +1,11 @@
+--- a/src/store/outbox_debts/worker/custody_policy.rs
++++ b/src/store/outbox_debts/worker/custody_policy.rs
+@@ -60,7 +60,7 @@
+     match committed {
+         CommitResolution::Committed => CommitStep::Applied,
+         CommitResolution::Retry(_) if retry_available => CommitStep::Retry,
+-        CommitResolution::Unknown(error) => CommitStep::Readback(error),
++        CommitResolution::Unknown(error) => CommitStep::Failed(error),
+         CommitResolution::Retry(error) | CommitResolution::Failed(error) => {
+             CommitStep::Failed(error)
+         }

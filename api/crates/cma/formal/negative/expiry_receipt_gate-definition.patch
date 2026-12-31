@@ -1,0 +1,11 @@
+--- a/src/store/outbox_debts/worker/expiry_policy_spec.rs
++++ b/src/store/outbox_debts/worker/expiry_policy_spec.rs
+@@ -25,7 +25,7 @@
+         ExpiryReceiptCheck::Hold { fields, reauthorization, time_present } =>
+             fields == 2 && reauthorization && time_present,
+         ExpiryReceiptCheck::SealedParent(sealed) => sealed,
+-        ExpiryReceiptCheck::LinkedGuard(linked) => linked != Some(false),
++        ExpiryReceiptCheck::LinkedGuard(_) => true,
+     }
+ }
+

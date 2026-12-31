@@ -1,0 +1,15 @@
+--- a/src/store/outbox_debts/worker/custody_policy_spec.rs
++++ b/src/store/outbox_debts/worker/custody_policy_spec.rs
+@@ -14,11 +14,7 @@
+ ) -> bool {
+     match failure {
+         None | Some(StageFailure::Superseded) => result is Superseded,
+-        Some(StageFailure::Retryable(error)) => if retry_available {
+-            result is Retry
+-        } else {
+-            result == AbortStep::Failed(error)
+-        },
++        Some(StageFailure::Retryable(_)) => result is Retry,
+         Some(StageFailure::Failed(error)) => result == AbortStep::Failed(error),
+     }
+ }
