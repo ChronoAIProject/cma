@@ -75,7 +75,7 @@ pub fn shard_member_offset(sample_ms: i64, expiry_ms: i64) -> u64 {
         elapsed
     };
     if capped < 0 {
-        (capped + (1_i128 << 64)) as u64
+        (capped + (u64::MAX as i128 + 1)) as u64
     } else {
         capped as u64
     }
