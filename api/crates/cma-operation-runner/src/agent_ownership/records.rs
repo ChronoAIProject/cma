@@ -148,11 +148,11 @@ pub(super) fn token_identity_filter(token: &OwnershipToken) -> Result<Document, 
 }
 
 // formal: no decision — Describe an unavailable store by the original error text.
-fn unavailable(error: impl std::fmt::Display) -> OwnershipError {
+pub fn unavailable(error: impl std::fmt::Display) -> OwnershipError {
     OwnershipError::Unavailable(error.to_string())
 }
 
 // formal: no decision — Describe an invalid record by the original error text.
-fn invalid(error: impl std::fmt::Display) -> OwnershipError {
+pub fn invalid(error: impl std::fmt::Display) -> OwnershipError {
     OwnershipError::Invalid(error.to_string())
 }

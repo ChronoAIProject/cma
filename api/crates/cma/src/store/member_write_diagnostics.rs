@@ -22,7 +22,7 @@ fn session_hash(session: &Document) -> Option<String> {
 
 pub(crate) use cma_kit_mongo::transactions::driver_code;
 
-pub(super) struct MemberWrite(Option<CommandTiming>);
+pub(crate) struct MemberWrite(Option<CommandTiming>);
 
 impl MemberWrite {
     pub(super) fn start(

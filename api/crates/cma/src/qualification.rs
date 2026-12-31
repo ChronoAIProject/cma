@@ -60,12 +60,11 @@ impl Options {
             let coordinator = coordinator
                 .as_ref()
                 .ok_or("qualification renewal requires Agent ownership")?;
-            let isolated =
-                crate::store::agent_ownership::MongoAgentOwnership::prepare_qualification_renewal(
-                    &config.mongodb_uri,
-                    &config.mongodb_database,
-                )
-                .await?;
+            let isolated = crate::store::agent_ownership::prepare_qualification_renewal(
+                &config.mongodb_uri,
+                &config.mongodb_database,
+            )
+            .await?;
             if !coordinator.attach_qualification_renewal(Arc::new(registry.clone())) {
                 return Err("qualification renewal hook already installed".into());
             }

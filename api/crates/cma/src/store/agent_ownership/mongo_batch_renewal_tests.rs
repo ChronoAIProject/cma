@@ -1,10 +1,14 @@
-use super::super::membership::{lifecycle_coll, lifecycle_renewal_sets};
+use cma_operation_runner::agent_ownership::membership_lifecycle::lifecycle_renewal_sets;
 use super::*;
 use crate::agent_manager::shard_router::preferred_member;
 use layer2_core::agent_ownership::RenewalBatch;
 use mongodb::options::ClientOptions;
 
 const INSTANCE: &str = "batch-member";
+
+fn lifecycle_collection_name(resource: LifecycleResource) -> &'static str {
+    store::lifecycle_collection_name::<crate::store::transaction_terminal::GuardedSession>(resource)
+}
 
 async fn seed_agent(store: &MongoAgentOwnership, id: &AgentId, parent: &SandboxId) {
     store
@@ -874,7 +878,7 @@ async fn near_deadline_takeover_does_not_block_peer_lifecycle_renewal() {
     .unwrap();
     let collection = store
         .database
-        .collection::<Document>(lifecycle_coll(LifecycleResource::Agent));
+        .collection::<Document>(lifecycle_collection_name(LifecycleResource::Agent));
     let mut registrations = Vec::new();
     for (id, lease) in [("takeover-agent", &takeover), ("peer-agent", &peer)] {
         collection
@@ -1021,7 +1025,7 @@ async fn assert_lifecycle_bulk_renewal(resource: LifecycleResource, active: &str
 
     let (store, commands) = monitored_fixture().await;
     store.register(member(INSTANCE)).await.unwrap();
-    let collection_name = lifecycle_coll(resource);
+    let collection_name = lifecycle_collection_name(resource);
     let collection = store.database.collection::<Document>(collection_name);
     let now = store.server_now().await.unwrap();
     let ids = ["incumbent", "successor", "malformed", "terminal", "expired"];
@@ -1370,8 +1374,11 @@ async fn run_synthetic_batch(
     steps: &[SyntheticCommit],
     deadline: std::time::Duration,
 ) -> (Result<RenewalBatch, OwnershipError>, String) {
-    use super::super::renewal_batch::{finalize_batch_renewal, resolve_batch_commit, BatchCommit};
-    use super::super::renewal_diagnostics::RenewalDiagnostic;
+    use cma_operation_runner::agent_ownership::{
+        batch_commit::{finalize_batch_renewal, BatchCommit},
+        renewal_diagnostics::RenewalDiagnostic,
+        store::resolve_batch_commit,
+    };
 
     let tokens = [
         OwnershipToken {

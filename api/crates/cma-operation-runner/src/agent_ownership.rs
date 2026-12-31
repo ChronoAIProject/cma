@@ -33,6 +33,7 @@ pub mod record_rules;
 pub mod records;
 pub mod renewal_diagnostics;
 pub mod renewal_settlement;
+pub mod store;
 mod validity;
 
 use cma_types::AgentId;

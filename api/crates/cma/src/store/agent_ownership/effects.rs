@@ -361,39 +361,3 @@ fn effect_error(error: OwnershipError) -> SandboxStoreError {
         _ => SandboxStoreError::Conflict,
     }
 }
-
-impl MongoAgentOwnership {
-    pub(super) async fn check_in_session(
-        &self,
-        token: &OwnershipToken,
-        session: &mut ClientSession,
-    ) -> Result<(), FenceError> {
-        let member = self
-            .members
-            .find_one(doc! {
-                "_id": &token.instance_id, "draining": false,
-                "protocol": i64::from(PROTOCOL_VERSION),
-                "$expr": {"$gt": ["$expires_at", "$$NOW"]},
-            })
-            .projection(doc! {"_id": 1})
-            .session(&mut *session)
-            .await
-            .map_err(FenceError::Driver)?;
-        if member.is_none() {
-            return Err(FenceError::Domain(SandboxStoreError::Conflict));
-        }
-        let owner = self
-            .owners
-            .find_one(
-                token_filter(token).map_err(|_| FenceError::Domain(SandboxStoreError::Conflict))?,
-            )
-            .projection(doc! {"_id": 1})
-            .session(&mut *session)
-            .await
-            .map_err(FenceError::Driver)?;
-        if owner.is_none() {
-            return Err(FenceError::Domain(SandboxStoreError::Conflict));
-        }
-        Ok(())
-    }
-}

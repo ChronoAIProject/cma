@@ -12,7 +12,17 @@ use std::{
 
 const QUERY_BUDGET: Duration = Duration::from_secs(1);
 
-impl MongoAgentOwnership {
+trait BindingMembers {
+    async fn binding_diagnostic_members(&self) -> Result<MemberPage, BindingDiagnosticsError>;
+
+    async fn check_binding_diagnostic_members(
+        &self,
+        sender: &str,
+        recipient: &str,
+    ) -> Result<(), BindingDiagnosticsError>;
+}
+
+impl BindingMembers for MongoAgentOwnership {
     async fn binding_diagnostic_members(&self) -> Result<MemberPage, BindingDiagnosticsError> {
         let now = self
             .server_now()

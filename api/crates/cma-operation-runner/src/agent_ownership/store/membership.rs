@@ -1,53 +1,16 @@
 use super::*;
-use crate::store::member_write_diagnostics::MemberWrite;
-use crate::store::transaction_terminal::{
-    with_member_permit, with_member_permit_until_settled, AdmittedTransaction,
+use crate::agent_ownership::{
+    heartbeat_diagnostics::{HeartbeatAttempt, MONGO_MAX_TIME_MS_EXPIRED},
+    incarnation::{claim_process_incarnation, IncarnationClaim},
+    membership_lifecycle::{lifecycle_collection, prior_incarnation_write},
+    HEARTBEAT_INTERVAL_MS,
 };
-use cma_operation_runner::agent_ownership::heartbeat_diagnostics::{
-    HeartbeatAttempt, MONGO_MAX_TIME_MS_EXPIRED,
-};
-use cma_operation_runner::agent_ownership::membership_lifecycle::{
-    lifecycle_collection, prior_incarnation_write, LifecycleCollections,
-};
-use layer2_core::agent_ownership::{HEARTBEAT_INTERVAL_MS, STORE_DEADLINE_MS};
 use mongodb::bson::Bson;
 use mongodb::error::{Error, ErrorKind, WriteConcernError, WriteFailure};
 use mongodb::options::{ReadConcern, ReadPreference};
-use std::fs::OpenOptions;
-use std::time::Duration;
-use tokio::time::{timeout_at, Instant};
+use tokio::time::timeout_at;
 
 const HEARTBEAT_RESPONSE_MARGIN: Duration = Duration::from_millis(250);
-
-// formal: no decision — Apply the kernel's no-follow flag on Unix to the exact lock options.
-fn configure_incarnation_lock_open(options: &mut OpenOptions) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.custom_flags(libc::O_NOFOLLOW);
-    }
-    #[cfg(not(unix))]
-    let _ = options;
-}
-
-#[cfg(all(test, unix))]
-#[test]
-fn incarnation_lock_open_refuses_a_symlink() {
-    let directory = std::env::temp_dir().join(format!("cma-incarnation-open-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir(&directory).unwrap();
-    let target = directory.join("existing");
-    let lock = directory.join("lock");
-    std::fs::write(&target, b"existing lock bytes").unwrap();
-    std::os::unix::fs::symlink(&target, &lock).unwrap();
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).create(true);
-    configure_incarnation_lock_open(&mut options);
-    let error = options.open(&lock).unwrap_err();
-    let existing = std::fs::read(&target).unwrap();
-    std::fs::remove_dir_all(&directory).unwrap();
-    assert_eq!(error.raw_os_error(), Some(libc::ELOOP));
-    assert_eq!(existing, b"existing lock bytes");
-}
 
 enum HeartbeatWrite {
     Miss,
@@ -55,8 +18,8 @@ enum HeartbeatWrite {
     Readback(i64),
 }
 
-impl MongoAgentOwnership {
-    pub(super) async fn server_now(&self) -> Result<i64, OwnershipError> {
+impl<S: OwnershipSession> MongoAgentOwnership<S> {
+    pub async fn server_now(&self) -> Result<i64, OwnershipError> {
         self.server_now_with(unavailable).await
     }
 
@@ -73,7 +36,7 @@ impl MongoAgentOwnership {
             .map_err(invalid)
     }
 
-    pub(super) async fn current_membership(&self) -> Result<Membership, OwnershipError> {
+    pub async fn current_membership(&self) -> Result<Membership, OwnershipError> {
         self.read_membership(None).await
     }
 
@@ -114,7 +77,7 @@ impl MongoAgentOwnership {
         let mut members = Vec::with_capacity(rows.len());
         for row in &rows {
             let row = row.get_document("member").map_err(invalid)?;
-            match member_from(row) {
+            match Self::member_from(row) {
                 Ok(member) => members.push(member),
                 Err(OwnershipError::Invalid(_)) if self.startup_document_containment => {
                     // A malformed relay is never selected, but its identifiable
@@ -126,7 +89,7 @@ impl MongoAgentOwnership {
                     if protocol.is_some_and(|version| version != i64::from(PROTOCOL_VERSION)) {
                         return Err(OwnershipError::IncompatibleProtocol);
                     }
-                    crate::store::schema::log_held_document(MEMBERS, row.get("_id"));
+                    S::hold_corrupt_row(MEMBERS, row.get("_id"));
                 }
                 Err(error) => return Err(error),
             }
@@ -136,7 +99,7 @@ impl MongoAgentOwnership {
         Ok(membership)
     }
 
-    pub(crate) async fn watch_membership_transitions(
+    pub async fn watch_membership_transitions(
         &self,
     ) -> Result<
         mongodb::change_stream::ChangeStream<
@@ -178,7 +141,7 @@ impl MongoAgentOwnership {
             .await
             .map_err(unavailable)?;
         if let Some(row) = row {
-            let member = member_from(row.get_document("member").map_err(invalid)?)?;
+            let member = Self::member_from(row.get_document("member").map_err(invalid)?)?;
             if member.instance_id != instance_id {
                 return Err(invalid("unexpected member identity in expiry proof"));
             }
@@ -208,17 +171,15 @@ impl MongoAgentOwnership {
             .server_now_with(|error| {
                 // This read is before any registration write. An unavailable
                 // insert or heartbeat may have committed and is left unclassified.
-                crate::startup::observe_mongo_startup_error(&error);
+                S::observe_startup_error(&error);
                 unavailable(error)
             })
             .await?;
         let expires_at = now_ms
             .checked_add(MEMBER_LEASE_MS as i64)
             .ok_or_else(|| invalid("membership time overflow"))?;
-        let incarnation = super::incarnation::claim_process_incarnation(
-            &member.instance_id,
-            configure_incarnation_lock_open,
-        );
+        let incarnation =
+            claim_process_incarnation(&member.instance_id, S::configure_incarnation_lock);
         let mut row = doc! {
             "_id": &member.instance_id, "document_schema_version": 1_i64,
             "protocol": i64::from(member.protocol),
@@ -227,31 +188,34 @@ impl MongoAgentOwnership {
             "max_owned_agents": i64::from(member.max_owned_agents),
             "expires_at": mongodb::bson::DateTime::from_millis(expires_at),
         };
-        if let super::incarnation::IncarnationClaim::Acquired(ref claim) = incarnation {
+        if let IncarnationClaim::Acquired(ref claim) = incarnation {
             row.insert("pod_uid", &claim.pod_uid);
             row.insert("container_incarnation", &claim.container_incarnation);
         }
         let mut target_members = vec![member.instance_id.as_str()];
         let prior_target = match &incarnation {
-            super::incarnation::IncarnationClaim::Acquired(claim) => {
-                claim.prior.as_ref().map(|prior| {
-                    target_members.push(prior.instance_id.as_str());
-                    (
-                        claim.pod_uid.as_str(),
-                        claim.container_incarnation.as_str(),
-                        prior.instance_id.as_str(),
-                        prior.container_incarnation.as_str(),
-                    )
-                })
-            }
-            super::incarnation::IncarnationClaim::Unavailable => None,
+            IncarnationClaim::Acquired(claim) => claim.prior.as_ref().map(|prior| {
+                target_members.push(prior.instance_id.as_str());
+                (
+                    claim.pod_uid.as_str(),
+                    claim.container_incarnation.as_str(),
+                    prior.instance_id.as_str(),
+                    prior.container_incarnation.as_str(),
+                )
+            }),
+            IncarnationClaim::Unavailable => None,
         };
         // Supersede a proved-terminated prior incarnation first so surviving replicas
         // observe its departure before this restarted pod enters the active ring.
         let mut superseded_prior = false;
         if let Some((pod_uid, _, prior_id, prior_incarnation)) = prior_target {
-            let (filter, update) =
-                prior_incarnation_write(&member.instance_id, pod_uid, prior_id, prior_incarnation, now_ms);
+            let (filter, update) = prior_incarnation_write(
+                &member.instance_id,
+                pod_uid,
+                prior_id,
+                prior_incarnation,
+                now_ms,
+            );
             superseded_prior = self
                 .close_member(prior_id, filter, update.into(), "register_expire_prior")
                 .await?;
@@ -270,7 +234,7 @@ impl MongoAgentOwnership {
         let deadline = Instant::now() + Duration::from_millis(STORE_DEADLINE_MS);
         let mut attempt = 0usize;
         loop {
-            if timeout_at(deadline, crate::store::contention::backoff(attempt))
+            if timeout_at(deadline, contention_backoff(attempt))
                 .await
                 .is_err()
                 || Instant::now() >= deadline
@@ -285,29 +249,28 @@ impl MongoAgentOwnership {
                 .await
                 .map_err(unavailable)?
                 .map_err(unavailable)?;
-            let mut session = crate::store::transaction_terminal::GuardedSession::from(session);
-            let admission =
-                (!permits.is_empty()).then(|| AdmittedTransaction::with_permits(permits, &session));
-            let step = with_member_permit(admission, async {
-                let trace = MemberWrite::start(
-                    "register",
-                    &member.instance_id,
-                    None,
-                    None,
-                    Some(session.id()),
-                );
-                trace
-                    .observe_match(
-                        self.members.insert_one(row.clone()).session(&mut session),
-                        |_| 1,
-                    )
-                    .await?;
-                Ok::<(), Error>(())
-            })
+            let mut session = S::from(session);
+            let admission = (!permits.is_empty()).then(|| S::hold(permits, &session));
+            let step = S::run(
+                admission,
+                async {
+                    let write = MemberWrite {
+                        operation: "register",
+                        member: &member.instance_id,
+                        prior_member: None,
+                        owner: None,
+                    };
+                    let trace = S::trace_write(write, session.id());
+                    let insert = self.members.insert_one(row.clone()).session(&mut *session);
+                    S::observe_write(trace, insert, |_| 1).await?;
+                    Ok::<(), Error>(())
+                },
+                |_| true,
+            )
             .await;
             match step {
                 Ok(()) => break,
-                Err(error) if crate::store::driver_code(&error) == Some(112) => attempt += 1,
+                Err(error) if driver_code(&error) == Some(112) => attempt += 1,
                 Err(error) => return Err(unavailable(error)),
             }
         }
@@ -356,11 +319,10 @@ impl MongoAgentOwnership {
         change: mongodb::options::UpdateModifications,
         operation: &'static str,
     ) -> Result<bool, OwnershipError> {
-        use crate::store::transaction_terminal::GuardedTerminal as _;
         let deadline = Instant::now() + Duration::from_millis(STORE_DEADLINE_MS);
         let mut attempt = 0;
         loop {
-            if timeout_at(deadline, crate::store::contention::backoff(attempt))
+            if timeout_at(deadline, contention_backoff(attempt))
                 .await
                 .is_err()
                 || Instant::now() >= deadline
@@ -375,54 +337,62 @@ impl MongoAgentOwnership {
                 .await
                 .map_err(unavailable)?
                 .map_err(unavailable)?;
-            let mut session = crate::store::transaction_terminal::GuardedSession::from(session);
-            let admission = permit.map(|p| AdmittedTransaction::new(p, &session));
-            let result = with_member_permit(admission, async {
-                start_transaction(&mut session).await?;
-                let staged = async {
-                    self.open_with_read(instance, &mut session).await?;
-                    let trace =
-                        MemberWrite::start(operation, instance, None, None, Some(session.id()));
-                    let closed = trace
-                        .observe(
-                            self.members
-                                .update_one(filter.clone(), change.clone())
-                                .session(&mut session),
-                        )
-                        .await?;
-                    if closed.matched_count == 0 {
-                        return Ok::<_, Error>(false);
+            let mut session = S::from(session);
+            let admission = permit.map(|permit| S::hold(vec![permit], &session));
+            let result = S::run(
+                admission,
+                async {
+                    S::start(&mut session).await?;
+                    let staged = async {
+                        self.open_with_read(instance, &mut session).await?;
+                        let write = MemberWrite {
+                            operation,
+                            member: instance,
+                            prior_member: None,
+                            owner: None,
+                        };
+                        let trace = S::trace_write(write, session.id());
+                        let close = self
+                            .members
+                            .update_one(filter.clone(), change.clone())
+                            .session(&mut *session);
+                        let closed =
+                            S::observe_write(trace, close, |result| result.matched_count).await?;
+                        if closed.matched_count == 0 {
+                            return Ok::<_, Error>(false);
+                        }
+                        self.owners
+                            .update_many(
+                                doc! {"instance_id": instance},
+                                doc! {"$inc": {"effect_revision": 1_i64}},
+                            )
+                            .session(&mut *session)
+                            .await?;
+                        Ok(true)
                     }
-                    self.owners
-                        .update_many(
-                            doc! {"instance_id": instance},
-                            doc! {"$inc": {"effect_revision": 1_i64}},
-                        )
-                        .session(&mut session)
-                        .await?;
-                    Ok(true)
-                }
-                .await;
-                match staged {
-                    Ok(true) => Ok(Some(commit_transaction(&mut session).await)),
-                    Ok(false) => {
-                        session.abort_guarded().await?;
-                        Ok(None)
+                    .await;
+                    match staged {
+                        Ok(true) => Ok(Some(S::commit(&mut session).await)),
+                        Ok(false) => {
+                            S::abort(&mut session).await?;
+                            Ok(None)
+                        }
+                        Err(error) => {
+                            let _ = S::abort(&mut session).await;
+                            Err(error)
+                        }
                     }
-                    Err(error) => {
-                        let _ = session.abort_guarded().await;
-                        Err(error)
-                    }
-                }
-            })
+                },
+                |_| true,
+            )
             .await;
             match result {
                 Ok(None) => return Ok(false),
-                Ok(Some(CommitOutcome::Committed)) => return Ok(true),
-                Ok(Some(CommitOutcome::Retry(_))) => attempt += 1,
+                Ok(Some(CommitResolution::Committed)) => return Ok(true),
+                Ok(Some(CommitResolution::Retry(_))) => attempt += 1,
                 Err(error) if known_aborted(&error) => attempt += 1,
                 Err(error)
-                | Ok(Some(CommitOutcome::Failed(error) | CommitOutcome::Unknown(error))) => {
+                | Ok(Some(CommitResolution::Failed(error) | CommitResolution::Unknown(error))) => {
                     return Err(unavailable(error))
                 }
             }
@@ -483,13 +453,7 @@ impl MongoAgentOwnership {
         instance_id: &str,
         until: Instant,
         attempt: &mut HeartbeatAttempt,
-    ) -> Result<
-        (
-            HeartbeatWrite,
-            crate::store::transaction_terminal::GuardedSession,
-        ),
-        HeartbeatError,
-    > {
+    ) -> Result<(HeartbeatWrite, S), HeartbeatError> {
         if until <= Instant::now() {
             return Err(HeartbeatError::Deadline);
         }
@@ -500,7 +464,7 @@ impl MongoAgentOwnership {
             .map_err(|_| HeartbeatError::Deadline)?;
         attempt.enter("start_session");
         let session = self.client.start_session().await.map_err(unavailable)?;
-        let mut session = crate::store::transaction_terminal::GuardedSession::from(session);
+        let mut session = S::from(session);
         attempt.enter("write_budget");
         let max_time_ms = heartbeat_max_time_ms(until.saturating_duration_since(Instant::now()))
             .ok_or(HeartbeatError::Deadline)?;
@@ -518,27 +482,32 @@ impl MongoAgentOwnership {
             "writeConcern": {"w": "majority"},
         };
         attempt.enter("write");
-        let write = with_member_permit_until_settled(
-            permit.map(|permit| AdmittedTransaction::new(permit, &session)),
+        let write = S::run(
+            permit.map(|permit| S::hold(vec![permit], &session)),
             async {
-                let trace =
-                    MemberWrite::start("heartbeat", instance_id, None, None, Some(session.id()));
-                trace
-                    .observe_match(
-                        async {
-                            let reply = self
-                                .database
-                                .run_command(command)
-                                .session(&mut session)
-                                .await?;
-                            if let Some(expiry) = unconfirmed_expiry(&reply, instance_id) {
-                                return Ok(HeartbeatWrite::Readback(expiry));
-                            }
-                            heartbeat_reply(reply, instance_id)
-                        },
-                        |write| u64::from(!matches!(write, HeartbeatWrite::Miss)),
-                    )
-                    .await
+                let write = MemberWrite {
+                    operation: "heartbeat",
+                    member: instance_id,
+                    prior_member: None,
+                    owner: None,
+                };
+                let trace = S::trace_write(write, session.id());
+                S::observe_write(
+                    trace,
+                    async {
+                        let reply = self
+                            .database
+                            .run_command(command)
+                            .session(&mut *session)
+                            .await?;
+                        if let Some(expiry) = unconfirmed_expiry(&reply, instance_id) {
+                            return Ok(HeartbeatWrite::Readback(expiry));
+                        }
+                        heartbeat_reply(reply, instance_id)
+                    },
+                    |write| u64::from(!matches!(write, HeartbeatWrite::Miss)),
+                )
+                .await
             },
             |result| match result {
                 Ok(_) => true,
@@ -549,7 +518,7 @@ impl MongoAgentOwnership {
         )
         .await
         .map_err(|error| {
-            attempt.driver_code = crate::store::driver_code(&error);
+            attempt.driver_code = driver_code(&error);
             if matches!(error.kind.as_ref(), ErrorKind::Command(reply) if reply.code == MONGO_MAX_TIME_MS_EXPIRED) {
                 HeartbeatError::Deadline
             } else {
@@ -740,18 +709,7 @@ fn heartbeat_requires_a_positive_whole_millisecond_after_the_response_margin() {
     );
 }
 
-pub(super) use cma_operation_runner::agent_ownership::membership_lifecycle::{
-    lifecycle_renewal_sets, LifecycleRenewalSets,
-};
-
-pub(super) fn lifecycle_coll(resource: LifecycleResource) -> &'static str {
-    lifecycle_collection(
-        resource,
-        LifecycleCollections {
-            sandbox: super::super::sandbox_mongo::SANDBOXES,
-            workspace: super::super::sandbox_mongo::WORKSPACES,
-            agent: super::super::sandbox_mongo::AGENTS,
-            outbox: "outbox_debts",
-        },
-    )
+/// The program's collection for one lifecycle resource.
+pub fn lifecycle_collection_name<S: OwnershipSession>(resource: LifecycleResource) -> &'static str {
+    lifecycle_collection(resource, S::TABLES)
 }

@@ -1,19 +1,9 @@
 use super::{renewal_diagnostics::RenewalDiagnostic, *};
-use crate::store::member_write_diagnostics::MemberWrite;
-use crate::store::transaction_terminal::{
-    with_member_permit, AdmittedTransaction, GuardedTerminal as _,
-};
-use crate::telemetry::work::lifecycle::{record_cas, CasOutcome, CasWorker};
-use cma_operation_runner::agent_ownership::acquisition_ops::{
-    self, AcquisitionCasOutcome, OwnerAttemptError, OwnerAttemptPort,
-};
-use layer2_core::{
-    agent_ownership::{AgentPlacementTarget, ParentPlacement, STORE_DEADLINE_MS},
-    sandbox_shard_id,
+use crate::agent_ownership::{
+    acquisition_ops::{self, OwnerAttemptError, OwnerAttemptPort},
+    incarnation::terminated_incarnation_filter,
 };
 use mongodb::options::ReturnDocument;
-use std::time::Duration;
-use tokio::time::Instant;
 
 enum Change<'a> {
     Acquire(&'a AgentPlacementTarget, &'a str, &'a dyn ParentPlacement),
@@ -76,12 +66,12 @@ impl From<OwnerAttemptError> for AttemptError {
     }
 }
 
-struct OwnerTransaction<'a> {
-    store: &'a MongoAgentOwnership,
+struct OwnerTransaction<'a, S> {
+    store: &'a MongoAgentOwnership<S>,
     session: &'a mut ClientSession,
 }
 
-impl OwnerAttemptPort for OwnerTransaction<'_> {
+impl<S: OwnershipSession> OwnerAttemptPort for OwnerTransaction<'_, S> {
     // formal: blocked — Open the first command on the caller's existing session for renew_attempt and release_attempt. | acquisition_ops::renewal_reads_then_fences_then_renews_the_exact_owner
     async fn open_with_read(&mut self, instance: &str) -> mongodb::error::Result<()> {
         self.store.open_with_read(instance, self.session).await
@@ -95,15 +85,20 @@ impl OwnerAttemptPort for OwnerTransaction<'_> {
         token: Option<&OwnershipToken>,
         command: impl FnOnce() -> (Document, Document) + Send,
     ) -> mongodb::error::Result<u64> {
-        let trace = MemberWrite::start(operation, instance, None, token, Some(self.session.id()));
+        let write = MemberWrite {
+            operation,
+            member: instance,
+            prior_member: None,
+            owner: token,
+        };
+        let trace = S::trace_write(write, self.session.id());
         let (filter, change) = command();
-        trace
-            .observe(
-                self.store
-                    .members
-                    .update_one(filter, change)
-                    .session(&mut *self.session),
-            )
+        let update = self
+            .store
+            .members
+            .update_one(filter, change)
+            .session(&mut *self.session);
+        S::observe_write(trace, update, |result| result.matched_count)
             .await
             .map(|result| result.matched_count)
     }
@@ -137,20 +132,7 @@ impl OwnerAttemptPort for OwnerTransaction<'_> {
     }
 }
 
-impl From<AcquisitionCasOutcome> for CasOutcome {
-    // formal: no decision — Convert each Runner CAS label to the identical telemetry label.
-    fn from(outcome: AcquisitionCasOutcome) -> Self {
-        match outcome {
-            AcquisitionCasOutcome::Applied => Self::Applied,
-            AcquisitionCasOutcome::StaleFence => Self::StaleFence,
-            AcquisitionCasOutcome::WriteConflict => Self::WriteConflict,
-            AcquisitionCasOutcome::Unknown => Self::Unknown,
-            AcquisitionCasOutcome::Other => Self::Other,
-        }
-    }
-}
-
-impl MongoAgentOwnership {
+impl<S: OwnershipSession> MongoAgentOwnership<S> {
     pub(super) async fn acquire_owner(
         &self,
         target: &AgentPlacementTarget,
@@ -199,9 +181,9 @@ impl MongoAgentOwnership {
             .await
             .map_err(unavailable)?
             .ok_or(OwnershipError::IncompatibleProtocol)?;
-        super::super::sandbox_mongo::require_version(&row).map_err(invalid)?;
+        S::require_version(&row).map_err(invalid)?;
         if row.get_str("instance_id").ok() == Some(instance) {
-            Ok(Some(owner_from(&row)?.token))
+            Ok(Some(Self::owner_from(&row)?.token))
         } else {
             Ok(None)
         }
@@ -303,7 +285,7 @@ impl MongoAgentOwnership {
         target: &AgentPlacementTarget,
     ) -> Result<Document, OwnershipError> {
         self.database
-            .collection::<Document>(super::super::sandbox_mongo::AGENTS)
+            .collection::<Document>(S::TABLES.agent)
             .aggregate(self.acquisition_view(target))
             .read_concern(mongodb::options::ReadConcern::snapshot())
             .await
@@ -326,7 +308,7 @@ impl MongoAgentOwnership {
                 let view = self.observe_placement(target).await?;
                 match view.get_document("owner") {
                     Ok(row) if view.get_bool("live").map_err(invalid)? => {
-                        let lease = owner_from(row)?;
+                        let lease = Self::owner_from(row)?;
                         if lease.token.instance_id == *instance {
                             return Ok(Some(lease));
                         }
@@ -384,12 +366,12 @@ impl MongoAgentOwnership {
                 .await
                 .inspect_err(|error| change.driver_error(error))
                 .map_err(unavailable)?;
-            let mut session = crate::store::transaction_terminal::GuardedSession::from(session);
-            let admission =
-                (!permits.is_empty()).then(|| AdmittedTransaction::with_permits(permits, &session));
-            match with_member_permit(
+            let mut session = S::from(session);
+            let admission = (!permits.is_empty()).then(|| S::hold(permits, &session));
+            match S::run(
                 admission,
                 self.change_attempt(change, admitted_prior, &mut session),
+                |_| true,
             )
             .await?
             {
@@ -421,7 +403,7 @@ impl MongoAgentOwnership {
             diagnostic.start_attempt();
         }
         change.phase("start_transaction");
-        let result = match start_transaction(session).await {
+        let result = match S::start(session).await {
             Ok(()) => match change {
                 Change::Acquire(t, m, p) => {
                     self.acquire_attempt(t, m, *p, admitted_prior, session)
@@ -432,14 +414,10 @@ impl MongoAgentOwnership {
                         store: self,
                         session,
                     };
-                    acquisition_ops::renew_attempt(
-                        &mut transaction,
-                        diagnostic,
-                        super::super::sandbox_mongo::require_version,
-                    )
-                    .await
-                    .map(Some)
-                    .map_err(AttemptError::from)
+                    acquisition_ops::renew_attempt(&mut transaction, diagnostic, S::require_version)
+                        .await
+                        .map(Some)
+                        .map_err(AttemptError::from)
                 }
                 Change::Release(token) => {
                     let mut transaction = OwnerTransaction {
@@ -456,16 +434,16 @@ impl MongoAgentOwnership {
         let result = match result {
             Ok(result) => result,
             Err(AttemptError::NeedPriorPermit(prior)) => {
-                let _ = session.abort_guarded().await;
+                let _ = S::abort(session).await;
                 return Ok(AttemptOutcome::ReacquirePrior(prior));
             }
             Err(AttemptError::Domain(error)) => {
-                let _ = session.abort_guarded().await;
+                let _ = S::abort(session).await;
                 return Err(error);
             }
             Err(AttemptError::Driver(error)) => {
                 change.driver_error(&error);
-                let _ = session.abort_guarded().await;
+                let _ = S::abort(session).await;
                 return if known_aborted(&error) {
                     Ok(AttemptOutcome::Retry(error))
                 } else {
@@ -474,14 +452,14 @@ impl MongoAgentOwnership {
             }
         };
         change.phase("commit");
-        match commit_transaction(session).await {
-            CommitOutcome::Committed => Ok(AttemptOutcome::Finished(result)),
-            CommitOutcome::Retry(error) => {
+        match S::commit(session).await {
+            CommitResolution::Committed => Ok(AttemptOutcome::Finished(result)),
+            CommitResolution::Retry(error) => {
                 change.driver_error(&error);
                 Ok(AttemptOutcome::Retry(error))
             }
             // Never expose a token whose majority commit is uncertain.
-            CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => {
+            CommitResolution::Unknown(error) | CommitResolution::Failed(error) => {
                 change.driver_error(&error);
                 Err(unavailable(error))
             }
@@ -499,7 +477,7 @@ impl MongoAgentOwnership {
         let id = &target.agent_id;
         let view = self
             .database
-            .collection::<Document>(super::super::sandbox_mongo::AGENTS)
+            .collection::<Document>(S::TABLES.agent)
             .aggregate(self.acquisition_view(target))
             .session(&mut *session)
             .await?
@@ -510,7 +488,7 @@ impl MongoAgentOwnership {
         let row = view
             .get_document("owner")
             .map_err(|_| OwnershipError::Stale)?;
-        super::super::sandbox_mongo::require_version(row).map_err(invalid)?;
+        S::require_version(row).map_err(invalid)?;
         if row.get_i64("protocol").map_err(invalid)? != i64::from(PROTOCOL_VERSION) {
             return Err(OwnershipError::IncompatibleProtocol.into());
         }
@@ -520,7 +498,7 @@ impl MongoAgentOwnership {
         let previous_terminated = incumbent_live && view.get_bool("terminated").map_err(invalid)?;
         if incumbent_live {
             if previous == Some(instance) {
-                return Ok(Some(owner_from(row)?));
+                return Ok(Some(Self::owner_from(row)?));
             }
             if !previous_terminated {
                 return Ok(None);
@@ -544,8 +522,14 @@ impl MongoAgentOwnership {
             return Err(AttemptError::NeedPriorPermit(prior.to_owned()));
         }
         let operation = if reclaim { "reclaim" } else { "acquire" };
-        let trace = MemberWrite::start(operation, instance, prior_member, None, Some(session.id()));
-        let reserved = trace.observe(self
+        let write = MemberWrite {
+            operation,
+            member: instance,
+            prior_member,
+            owner: None,
+        };
+        let trace = S::trace_write(write, session.id());
+        let reserve = self
             .members
             .update_one(
                 doc! {
@@ -557,8 +541,8 @@ impl MongoAgentOwnership {
                 },
                 doc! {"$inc": {"owned_agents": if reclaim { 0_i64 } else { 1_i64 }, "renewal_revision": 1_i64}},
             )
-            .session(&mut *session))
-            .await?;
+            .session(&mut *session);
+        let reserved = S::observe_write(trace, reserve, |result| result.matched_count).await?;
         if reserved.matched_count != 1 {
             return Ok(None);
         }
@@ -589,10 +573,7 @@ impl MongoAgentOwnership {
             .return_document(ReturnDocument::After)
             .session(&mut *session)
             .await;
-        record_cas(
-            CasWorker::Ownership,
-            acquisition_ops::acquisition_outcome(&acquired).into(),
-        );
+        S::record_acquisition(acquisition_ops::acquisition_outcome(&acquired));
         let acquired = acquired?.ok_or(OwnershipError::Stale)?;
         if let Some(previous) = prior_member {
             let mut transaction = OwnerTransaction {
@@ -601,6 +582,6 @@ impl MongoAgentOwnership {
             };
             acquisition_ops::decrement(&mut transaction, "transfer_release", previous).await?;
         }
-        Ok(Some(owner_from(&acquired)?))
+        Ok(Some(Self::owner_from(&acquired)?))
     }
 }

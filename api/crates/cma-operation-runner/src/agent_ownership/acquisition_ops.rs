@@ -194,19 +194,23 @@ pub fn classify_acquisition_cas(observation: AcquisitionCasObservation) -> Acqui
 
 // formal: blocked — Read MongoDB's opaque result and error kind, then apply classify_acquisition_cas for the diagnostic. | acquisition_ops::acquisition_cas_preserves_driver_error_classes
 pub fn acquisition_outcome(result: &error::Result<Option<Document>>) -> AcquisitionCasOutcome {
-    let observation = match result {
+    classify_acquisition_cas(match result {
         Ok(Some(_)) => AcquisitionCasObservation::Applied,
         Ok(None) => AcquisitionCasObservation::Miss,
-        Err(error) => match error.kind.as_ref() {
-            ErrorKind::Command(failure) => AcquisitionCasObservation::StatementError(failure.code),
-            ErrorKind::Write(WriteFailure::WriteError(failure)) => {
-                AcquisitionCasObservation::StatementError(failure.code)
-            }
-            ErrorKind::Io(_) | ErrorKind::Write(WriteFailure::WriteConcernError(_)) => {
-                AcquisitionCasObservation::Uncertain
-            }
-            _ => AcquisitionCasObservation::Other,
-        },
-    };
-    classify_acquisition_cas(observation)
+        Err(error) => statement_observation(error),
+    })
+}
+
+// formal: no decision — Name the driver's error kind and keep its statement code.
+pub fn statement_observation(error: &error::Error) -> AcquisitionCasObservation {
+    match error.kind.as_ref() {
+        ErrorKind::Command(failure) => AcquisitionCasObservation::StatementError(failure.code),
+        ErrorKind::Write(WriteFailure::WriteError(failure)) => {
+            AcquisitionCasObservation::StatementError(failure.code)
+        }
+        ErrorKind::Io(_) | ErrorKind::Write(WriteFailure::WriteConcernError(_)) => {
+            AcquisitionCasObservation::Uncertain
+        }
+        _ => AcquisitionCasObservation::Other,
+    }
 }
