@@ -2,6 +2,140 @@ use cma_core_store::create_rollback::DetachedHomeAuthority;
 use mongodb::bson::doc;
 
 #[test]
+fn startup_operation_identity_preserves_recorded_keys_and_ingress_scope() {
+    use cma_core_store::create_rollback::{
+        rules::{startup_identity, StartupIdentity},
+        startup_operation_id,
+    };
+    use layer2_core::{sandbox::AgentOrigin, SubjectId};
+
+    let owner = SubjectId::new("subject-a");
+    assert_eq!(
+        startup_operation_id(
+            &AgentOrigin::Lifecycle {
+                operation_id: "op-original".into(),
+            },
+            &owner,
+            "creation-b",
+        ),
+        "op-original",
+    );
+    assert_eq!(
+        startup_operation_id(
+            &AgentOrigin::Lifecycle {
+                operation_id: String::new(),
+            },
+            &owner,
+            "creation-b",
+        ),
+        "",
+    );
+    assert_eq!(
+        startup_operation_id(&AgentOrigin::Manual, &owner, "creation-b"),
+        "af1ec3173a0232a696635d438240f1f357575d78228bff4db87fe15e4c578d52",
+    );
+    let StartupIdentity::Ingress { owner, route, key } =
+        startup_identity(None, "subject-a", "creation-b")
+    else {
+        panic!("missing lifecycle ID must select ingress scope");
+    };
+    assert_eq!(
+        (owner, route, key),
+        ("subject-a", "start_agent", "creation-b")
+    );
+}
+
+#[test]
+fn prepared_agent_lease_requires_the_original_executing_reservation() {
+    use cma_core_store::create_rollback::rules::prepared_agent_lease_matches;
+    use cma_sandbox_domain::{
+        lease::{LeaseObservation, MajorOpKind},
+        OpExecPhase,
+    };
+
+    let original = LeaseObservation {
+        id: "op-original",
+        kind: MajorOpKind::StartAgent,
+        fence: 1,
+        owner: "member-a",
+        until_ms: 40,
+        deadline_ms: 50,
+        phase: OpExecPhase::Executing,
+        origin: 1,
+    };
+    assert!(prepared_agent_lease_matches("op-original", &original));
+    assert!(!prepared_agent_lease_matches("op-other", &original));
+    for changed in [
+        LeaseObservation {
+            fence: 2,
+            ..original
+        },
+        LeaseObservation {
+            origin: 2,
+            ..original
+        },
+        LeaseObservation {
+            kind: MajorOpKind::StopAgent,
+            ..original
+        },
+        LeaseObservation {
+            phase: OpExecPhase::FencingRollback,
+            ..original
+        },
+    ] {
+        assert!(!prepared_agent_lease_matches("op-original", &changed));
+    }
+}
+
+#[test]
+fn startup_lineage_requires_the_original_starting_child() {
+    use cma_core_store::create_rollback::rules::startup_lineage_matches;
+    use cma_sandbox_domain::status::AgentStatus;
+
+    let original = ("sandbox-a", "subject-a", Some("op-original"));
+    assert!(startup_lineage_matches(
+        original,
+        original,
+        AgentStatus::Starting,
+    ));
+    for foreign in [
+        ("sandbox-b", "subject-a", Some("op-original")),
+        ("sandbox-a", "subject-b", Some("op-original")),
+        ("sandbox-a", "subject-a", Some("op-foreign")),
+        ("sandbox-a", "subject-a", None),
+    ] {
+        assert!(!startup_lineage_matches(
+            original,
+            foreign,
+            AgentStatus::Starting
+        ));
+    }
+    let manual = ("sandbox-a", "subject-a", None);
+    assert!(!startup_lineage_matches(
+        manual,
+        manual,
+        AgentStatus::Starting
+    ));
+    assert!(!startup_lineage_matches(
+        original,
+        original,
+        AgentStatus::Ready
+    ));
+}
+
+#[test]
+fn startup_receipt_requires_the_exact_child_when_present() {
+    use cma_core_store::create_rollback::rules::startup_receipt_matches;
+
+    assert!(startup_receipt_matches("agt-a", Some("agt-a"), true));
+    assert!(startup_receipt_matches("agt-a", Some("agt-a"), false));
+    assert!(!startup_receipt_matches("agt-a", Some("agt-b"), true));
+    assert!(!startup_receipt_matches("agt-a", Some("agt-b"), false));
+    assert!(startup_receipt_matches("agt-a", None, false));
+    assert!(!startup_receipt_matches("agt-a", None, true));
+}
+
+#[test]
 fn detached_home_authority_serializes_identical_home_receipt_compactly_and_round_trips() {
     use layer3_adapter::{
         HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt,

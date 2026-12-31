@@ -1,9 +1,15 @@
 //! Qualify the exact Agent reservation before constructing its failed state.
 
-use super::CreateStartup;
+use super::{
+    rules::{
+        prepared_agent_lease_matches, startup_identity, startup_lineage_matches,
+        startup_receipt_matches, StartupIdentity,
+    },
+    CreateStartup,
+};
 use layer2_core::sandbox::{
-    lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
-    AgentOrigin, AgentStatus, Sandbox, SandboxOrigin, SandboxStoreError, TypedFailure,
+    lifecycle::{ActiveOpLease, MajorOpKind},
+    AgentOrigin, Sandbox, SandboxOrigin, SandboxStoreError, TypedFailure,
 };
 use layer2_core::SubjectId;
 
@@ -12,23 +18,24 @@ use layer2_core::SubjectId;
 // actual dispatch must advance the fence.
 pub const STARTUP_UNCLAIMED: &str = "unclaimed";
 
+// formal: core — Retain the original lifecycle key or derive the existing ingress key. | owned string and key library | startup_identity selects the exact source and derivation arguments. | create_rollback::rules::startup_identity
 pub fn startup_operation_id(origin: &AgentOrigin, owner: &SubjectId, creation_key: &str) -> String {
-    match origin {
-        AgentOrigin::Lifecycle { operation_id } => operation_id.clone(),
-        _ => layer2_core::DeterministicKeyTree::ingress_scope_key(
-            owner.as_str(),
-            "start_agent",
-            creation_key,
-        ),
+    let lifecycle = match origin {
+        AgentOrigin::Lifecycle { operation_id } => Some(operation_id.as_str()),
+        _ => None,
+    };
+    match startup_identity(lifecycle, owner.as_str(), creation_key) {
+        StartupIdentity::Recorded(id) => id.into(),
+        StartupIdentity::Ingress { owner, route, key } => {
+            layer2_core::DeterministicKeyTree::ingress_scope_key(owner, route, key)
+        }
     }
 }
 
+// formal: core — Require the exact prepared Agent lease before any effect. | Layer 2 Agent and operation key types | prepared_agent_lease_matches checks the original key and lease observation. | create_rollback::rules::prepared_agent_lease_matches
 pub fn matches_prepared_agent(agent: &layer2_core::sandbox::Agent, lease: &ActiveOpLease) -> bool {
-    lease.op_id == startup_operation_id(&agent.origin, &agent.owner, &agent.creation_key)
-        && lease.op_kind == MajorOpKind::StartAgent
-        && lease.op_fence == 1
-        && lease.originating_fence() == 1
-        && lease.phase == OpExecPhase::Executing
+    let expected = startup_operation_id(&agent.origin, &agent.owner, &agent.creation_key);
+    prepared_agent_lease_matches(&expected, &lease.observe())
 }
 
 impl CreateStartup {
@@ -40,18 +47,30 @@ impl CreateStartup {
         at: &str,
     ) -> Result<layer2_core::sandbox::Agent, SandboxStoreError> {
         let agent = &self.agent;
-        if agent.sandbox_id != parent.id
-            || agent.owner != parent.owner
-            || !matches!((&parent.origin, &agent.origin),
-                (SandboxOrigin::Lifecycle { operation_id: parent },
-                    AgentOrigin::Lifecycle { operation_id: agent }) if parent == agent)
-            || agent.status != AgentStatus::Starting
-            || !matches_prepared_agent(agent, &self.lease)
-            || self
-                .receipt
-                .as_ref()
-                .is_some_and(|receipt| receipt.envelope.agent_id != agent.id)
-            || (self.receipt.is_none() && self.hold.is_some())
+        let parent_origin = match &parent.origin {
+            SandboxOrigin::Lifecycle { operation_id } => Some(operation_id.as_str()),
+            _ => None,
+        };
+        let agent_origin = match &agent.origin {
+            AgentOrigin::Lifecycle { operation_id } => Some(operation_id.as_str()),
+            _ => None,
+        };
+        if !startup_lineage_matches(
+            (parent.id.as_str(), parent.owner.as_str(), parent_origin),
+            (
+                agent.sandbox_id.as_str(),
+                agent.owner.as_str(),
+                agent_origin,
+            ),
+            agent.status,
+        ) || !matches_prepared_agent(agent, &self.lease)
+            || !startup_receipt_matches(
+                agent.id.as_str(),
+                self.receipt
+                    .as_ref()
+                    .map(|receipt| receipt.envelope.agent_id.as_str()),
+                self.hold.is_some(),
+            )
         {
             return Err(SandboxStoreError::Conflict);
         }

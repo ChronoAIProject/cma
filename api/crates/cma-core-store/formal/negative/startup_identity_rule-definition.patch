@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rules_spec.rs
++++ b/src/create_rollback/rules_spec.rs
+@@ -10,5 +10,5 @@
+             StartupIdentity::Recorded(id) => lifecycle == Some(id),
+             StartupIdentity::Ingress { owner: subject, route, key: creation } =>
+-                lifecycle is None && (subject@, route@, creation@) == (owner@, "start_agent"@, key@),
++                lifecycle is None && (subject@, creation@) == (owner@, key@),
+         }
+     }

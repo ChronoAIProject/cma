@@ -1,4 +1,12 @@
-use cma_core_store::create_rollback::rules::compact_home_receipt_matches;
+use cma_core_store::create_rollback::rules::{
+    compact_home_receipt_matches, prepared_agent_lease_matches, startup_identity,
+    startup_lineage_matches, startup_receipt_matches, StartupIdentity,
+};
+use cma_sandbox_domain::{
+    lease::{LeaseObservation, MajorOpKind},
+    status::AgentStatus,
+    OpExecPhase,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -9,5 +17,77 @@ verus! {
 
         let matches = compact_home_receipt_matches(compact, attachment);
         assert(matches <==> compact@ == attachment@);
+    }
+
+    pub fn linked_startup_identity(lifecycle: Option<&str>, owner: &str, key: &str) {
+        let chosen = startup_identity(lifecycle, owner, key);
+        let recorded = startup_identity(Some("op-original"), "subject", "creation");
+        let derived = startup_identity(None, "subject", "creation");
+        let ghost exact =
+            (match lifecycle {
+                Some(original) => chosen matches StartupIdentity::Recorded(selected)
+                    && selected@ == original@,
+                None => chosen matches StartupIdentity::Ingress {
+                    owner: subject, route, key: creation,
+                } && subject@ == owner@ && route@ == "start_agent"@ && creation@ == key@,
+            })
+            && (recorded matches StartupIdentity::Recorded(id) && id@ == "op-original"@)
+            && (derived matches StartupIdentity::Ingress { owner: subject, route, key: creation }
+                && subject@ == "subject"@ && route@ == "start_agent"@ && creation@ == "creation"@);
+        assert(exact); // checks startup_identity_rule with create_rollback_client::linked_startup_identity in create_rollback::startup_operation_identity_preserves_recorded_keys_and_ingress_scope
+    }
+
+    pub fn linked_prepared_agent_lease(expected: &str, observed: &LeaseObservation<'_>) {
+        let allowed = prepared_agent_lease_matches(expected, observed);
+        let initial = LeaseObservation {
+            id: "op-original",
+            kind: MajorOpKind::StartAgent,
+            fence: 1,
+            owner: "member",
+            until_ms: 40,
+            deadline_ms: 50,
+            phase: OpExecPhase::Executing,
+            origin: 1,
+        };
+        let accepts = prepared_agent_lease_matches("op-original", &initial);
+        let refuses = prepared_agent_lease_matches("op-other", &initial);
+        let replaced = LeaseObservation { fence: 2, ..initial };
+        let refuses_replacement = prepared_agent_lease_matches("op-original", &replaced);
+        let ghost exact = accepts && !refuses && !refuses_replacement
+            && (allowed <==> observed.id@ == expected@
+                && observed.kind is StartAgent && observed.phase is Executing
+                && observed.fence == 1 && observed.origin == 1);
+        assert(exact); // checks prepared_agent_lease_rule with create_rollback_client::linked_prepared_agent_lease in create_rollback::prepared_agent_lease_requires_the_original_executing_reservation
+    }
+
+    pub fn linked_startup_lineage(
+        parent: (&str, &str, Option<&str>),
+        agent: (&str, &str, Option<&str>),
+        status: AgentStatus,
+    ) {
+        let allowed = startup_lineage_matches(parent, agent, status);
+        let original = ("sandbox-a", "subject-a", Some("op-original"));
+        let foreign = ("sandbox-a", "subject-b", Some("op-original"));
+        let accepts = startup_lineage_matches(original, original, AgentStatus::Starting);
+        let refuses = startup_lineage_matches(original, foreign, AgentStatus::Starting);
+        let ghost exact = accepts && !refuses && (allowed <==> status is Starting
+            && parent.0@ == agent.0@ && parent.1@ == agent.1@
+            && (match (parent.2, agent.2) {
+                (Some(parent_operation), Some(agent_operation)) =>
+                    parent_operation@ == agent_operation@,
+                _ => false,
+            }));
+        assert(exact); // checks startup_lineage_rule with create_rollback_client::linked_startup_lineage in create_rollback::startup_lineage_requires_the_original_starting_child
+    }
+
+    pub fn linked_startup_receipt(agent: &str, receipt_agent: Option<&str>, has_hold: bool) {
+        let allowed = startup_receipt_matches(agent, receipt_agent, has_hold);
+        let accepts = startup_receipt_matches("agt-a", Some("agt-a"), true);
+        let refuses = startup_receipt_matches("agt-a", Some("agt-b"), false);
+        let refuses_missing = startup_receipt_matches("agt-a", None, true);
+        let ghost exact = accepts && !refuses && !refuses_missing
+            && (allowed <==> (receipt_agent is None && !has_hold)
+                || (receipt_agent matches Some(id) && id@ == agent@));
+        assert(exact); // checks startup_receipt_rule with create_rollback_client::linked_startup_receipt in create_rollback::startup_receipt_requires_the_exact_child_when_present
     }
 }

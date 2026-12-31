@@ -2,4 +2,36 @@ verus! {
     pub open spec fn compact_home_receipt_rule(compact: &str, attachment: &str, matches: bool) -> bool {
         matches <==> compact@ == attachment@
     }
+
+    pub open spec fn startup_identity_rule(
+        lifecycle: Option<&str>, owner: &str, key: &str, identity: StartupIdentity<'_>,
+    ) -> bool {
+        match identity {
+            StartupIdentity::Recorded(id) => lifecycle == Some(id),
+            StartupIdentity::Ingress { owner: subject, route, key: creation } =>
+                lifecycle is None && (subject@, route@, creation@) == (owner@, "start_agent"@, key@),
+        }
+    }
+
+    pub open spec fn prepared_agent_lease_rule(expected: &str, observed: &LeaseObservation<'_>, matches: bool) -> bool {
+        matches <==> (observed.id@, observed.fence, observed.origin) == (expected@, 1, 1)
+            && observed.kind is StartAgent && observed.phase is Executing
+    }
+
+    pub open spec fn startup_lineage_rule(
+        parent: (&str, &str, Option<&str>), agent: (&str, &str, Option<&str>),
+        status: AgentStatus, matches: bool,
+    ) -> bool {
+        matches <==> status is Starting && (parent.0@, parent.1@) == (agent.0@, agent.1@)
+            && (parent.2 matches Some(operation) && agent.2 matches Some(child) && operation@ == child@)
+    }
+
+    pub open spec fn startup_receipt_rule(
+        agent: &str, receipt_agent: Option<&str>, has_hold: bool, matches: bool,
+    ) -> bool {
+        matches <==> (match receipt_agent {
+            Some(id) => id@ == agent@,
+            None => !has_hold,
+        })
+    }
 }
