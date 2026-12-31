@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/operator_retirement_rules_spec.rs
 +++ b/src/sandbox_transactions/operator_retirement_rules_spec.rs
-@@ -8,5 +8,5 @@
+@@ -19,5 +19,5 @@
  
  pub open spec fn creates_sandbox_rule(kind: MajorOpKind, creates: bool) -> bool {
 -    creates == (kind is ProvisionSandbox || kind is ClaimPreparedSandbox)

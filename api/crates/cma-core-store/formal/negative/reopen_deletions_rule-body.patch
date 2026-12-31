@@ -1,6 +1,6 @@
 --- a/src/retained_provider_readback/revive_readback_rules.rs
 +++ b/src/retained_provider_readback/revive_readback_rules.rs
-@@ -47,5 +47,5 @@
+@@ -53,5 +53,5 @@
  pub fn reopen_deletions<T>(dispatched: Option<T>) -> ReopenDeletions<T> {
      match dispatched {
 -        Some(batch) => ReopenDeletions::Dispatched(batch),

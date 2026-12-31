@@ -1,6 +1,6 @@
 --- a/src/retained_provider_readback/revive_readback_rules.rs
 +++ b/src/retained_provider_readback/revive_readback_rules.rs
-@@ -22,5 +22,5 @@
+@@ -28,5 +28,5 @@
      phase: OpExecPhase,
  ) -> RetainedReadGuard {
 -    if !is_sandbox || !same_kind {

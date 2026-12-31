@@ -1,6 +1,6 @@
 --- a/src/sandbox_transactions/operator_retirement_rules.rs
 +++ b/src/sandbox_transactions/operator_retirement_rules.rs
-@@ -89,5 +89,5 @@
+@@ -87,5 +87,5 @@
      !operation_owns_work(status, kind)
          || adopted_rollback
 -        || !(allocation_dispatch || home_dispatch)

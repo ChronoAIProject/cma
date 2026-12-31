@@ -1,6 +1,6 @@
 --- a/src/retained_provider_readback/revive_readback_rules_spec.rs
 +++ b/src/retained_provider_readback/revive_readback_rules_spec.rs
-@@ -12,5 +12,5 @@
+@@ -14,5 +14,5 @@
  
  pub open spec fn revive_generation_pinned_rule(high_water: u64, admitted: u64, pinned: bool) -> bool {
 -    pinned == (high_water == admitted)

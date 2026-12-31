@@ -1,6 +1,6 @@
 --- a/src/retained_provider_readback/revive_readback_rules.rs
 +++ b/src/retained_provider_readback/revive_readback_rules.rs
-@@ -34,5 +34,5 @@
+@@ -40,5 +40,5 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(pinned => ensures revive_generation_pinned_rule(high_water, admitted, pinned)))]
  pub fn revive_generation_pinned(high_water: u64, admitted: u64) -> bool {
 -    high_water == admitted
