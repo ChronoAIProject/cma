@@ -1,0 +1,7 @@
+--- a/src/agent_titles/rules.rs
++++ b/src/agent_titles/rules.rs
+@@ -36,3 +36,3 @@
+         None => true,
+-        Some(Source::Fallback) => !candidate.effect_unknown,
++        Some(Source::Fallback) => true,
+         Some(Source::Generated | Source::User) => false,

@@ -106,3 +106,9 @@ mod checkpoint_transition;
 
 #[path = "boundary/agent_output_index.rs"]
 mod agent_output_index;
+
+#[path = "boundary/title_fold.rs"]
+mod title_fold;
+
+#[path = "boundary/title_transcript.rs"]
+mod title_transcript;

@@ -1,37 +1,27 @@
 //! The exact first task turn may fit in a fixed, already-proven prefix.
+use super::rules::{title_prefix_allowed, title_prefix_bytes, title_prefix_complete};
 use super::*;
-use layer2_core::sandbox::AgentLogKind;
 
 const PREFIX_ENTRIES: u32 = 200;
 const PREFIX_BYTES: usize = 4 * 1024 * 1024;
 
-/// Format-2 titles consume the same certified transcript rows as the public
-/// transcript reader. The exact title fold stops at the first completed turn;
-/// no legacy physical-prefix limit is applied to a segmented source.
-// formal: open — The delegated indexed reader's evidence decisions are open.
-pub(super) async fn segmented_read(
-    port: &impl TitleReadPort,
-    expected: &Agent,
-    session: &mut ClientSession,
-) -> Result<Option<AgentTitleTranscript>, AgentTitleStoreError> {
-    indexed::read(port, expected, session).await
-}
-
-mod indexed;
+pub(super) mod indexed;
 
 /// None requests the existing complete fold; it never means that no title is
 /// eligible. In particular, setup and long first turns cannot be truncated or
 /// replaced with a later turn. This reader does not prepare or repair metadata.
-// formal: open — Prove bounded prefix admission, row and byte budgets, and creation lineage.
+// formal: core — Read the exact first rows of an unchanged and proved log within the byte limit. Otherwise leave the decision to the complete reader. | MongoDB driver, Layer 2 Agent and log entry | Read the Agent and the rows in the same session and pass each fact to its rule. | agent_titles::rules::title_prefix_allowed
 pub(super) async fn read(
     port: &impl TitleReadPort,
     expected: &Agent,
     session: &mut ClientSession,
 ) -> Result<Option<AgentTitleTranscript>, AgentTitleStoreError> {
-    if !port.bounded_title_reads()
-        || !port.bounded_log_enabled(&expected.id)
-        || expected.conversation.last_seq <= u64::from(PREFIX_ENTRIES)
-    {
+    if !title_prefix_allowed(
+        port.bounded_title_reads(),
+        || port.bounded_log_enabled(&expected.id),
+        expected.conversation.last_seq,
+        PREFIX_ENTRIES,
+    ) {
         return Ok(None);
     }
     let (agent, integrity_proved) = port
@@ -39,11 +29,15 @@ pub(super) async fn read(
         .await
         .map_err(map_store_error)?
         .ok_or(AgentTitleStoreError::NotFound)?;
-    if &agent != expected {
-        return Err(AgentTitleStoreError::SequenceConflict);
-    }
-    if !integrity_proved {
-        return Ok(None);
+    match title_read(
+        expected,
+        &agent,
+        Some(integrity_proved),
+        |stored, expected| stored == expected,
+    ) {
+        TitleRead::Changed => return Err(AgentTitleStoreError::SequenceConflict),
+        TitleRead::ReadComplete => return Ok(None),
+        TitleRead::Read => {}
     }
 
     let log = port.agent_log();
@@ -61,33 +55,25 @@ pub(super) async fn read(
         .await
         .map_err(unavailable)?;
     let mut entries = Vec::new();
-    let mut bytes = 0;
+    let mut bytes = 0_usize;
     while let Some(row) = read.next(&mut cursor, session).await.map_err(unavailable)? {
-        bytes += cursor.current().as_bytes().len();
-        if bytes > PREFIX_BYTES {
+        let row_bytes = cursor.current().as_bytes().len();
+        let Some(total) = title_prefix_bytes(bytes, row_bytes, PREFIX_BYTES) else {
             // The complete validator still owns the legacy physical limit.
             // Do not turn this optimization's byte budget into a new refusal.
             read.complete();
             return Ok(None);
-        }
+        };
+        bytes = total;
         let entry = port.read_entry(&row).map_err(map_store_error)?;
-        if entry.agent_id != agent.id || entry.seq != entries.len() as u64 + 1 {
-            return Err(AgentTitleStoreError::SequenceConflict);
-        }
-        match &entry.kind {
-            AgentLogKind::Created {
-                workspace_id,
-                worktree_id,
-            } if entry.seq == 1
-                && workspace_id == &agent.workspace_id
-                && worktree_id == agent.creation_worktree_id() => {}
-            AgentLogKind::Created { .. } => return Err(AgentTitleStoreError::Corrupt),
-            _ if entry.seq == 1 => return Err(AgentTitleStoreError::Corrupt),
-            _ => {}
+        match log_row(&agent, &entry, Some(entries.len() as u64)) {
+            TitleRow::Keep => {}
+            TitleRow::OutOfSequence => return Err(AgentTitleStoreError::SequenceConflict),
+            TitleRow::ForeignLineage => return Err(AgentTitleStoreError::Corrupt),
         }
         entries.push(entry);
     }
-    if entries.len() != PREFIX_ENTRIES as usize {
+    if !title_prefix_complete(entries.len(), PREFIX_ENTRIES) {
         return Err(AgentTitleStoreError::SequenceConflict);
     }
     read.complete();

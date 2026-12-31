@@ -66,6 +66,7 @@ mod segment_response_advance_client;
 mod segment_response_boundary_client;
 mod segment_response_suffix_client;
 mod segment_response_window_client;
+mod agent_titles_client;
 mod title_mutation_client;
 mod workspace_worker_store_client;
 mod worktrees_client;

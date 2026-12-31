@@ -1,0 +1,7 @@
+--- a/src/title_transcript_spec.rs
++++ b/src/title_transcript_spec.rs
+@@ -20,3 +20,3 @@
+                 && next.turn == prefix.turn && same_title_text(next.owner, prefix.owner)
+-                && same_title_text(next.assistant, Some(assistant)),
++                && (same_title_text(next.assistant, Some(assistant)) || same_title_text(next.assistant, prefix.assistant)),
+             TitleTranscriptEvent::Other => next.turn == prefix.turn && same_title_text(next.owner, prefix.owner)

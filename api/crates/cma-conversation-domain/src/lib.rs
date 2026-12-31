@@ -9,6 +9,8 @@ pub mod conversation_capture;
 pub mod message_checkpoint;
 pub mod reopen_guard;
 pub mod retained_text;
+pub mod title_fold;
+pub mod title_transcript;
 pub mod turn_fact_rules;
 
 #[cfg(verus_keep_ghost)]
