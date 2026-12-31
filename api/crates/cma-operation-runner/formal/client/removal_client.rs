@@ -25,6 +25,21 @@ pub fn check_offline_removal(status: SandboxStatus, parent: &str, workspace: &st
     assert(!active);
 }
 
+pub fn check_removal_parent_action(
+    status: SandboxStatus, parent: &str, workspace: &str, checkpoint: bool, archive: Option<bool>,
+) {
+    let action = removal_parent_action(status, parent, workspace, checkpoint, archive);
+    assert(action is RetryPaused <==> status is Paused && parent@ == workspace@
+        && !checkpoint && archive != Some(false));
+    assert(action is RetryPausing <==> status is Pausing && parent@ == workspace@ && !checkpoint && archive != Some(false)); // checks removal_parent_action_result with check_removal_parent_action in removal_receipt::parent_routing_preserves_wait_and_conflict
+    let pending = removal_parent_action(SandboxStatus::Active, parent, parent, false, Some(false));
+    assert(pending is Conflict);
+    let retired = removal_parent_action(SandboxStatus::Retired, parent, parent, false, Some(true));
+    assert(retired is Conflict);
+    let active = removal_parent_action(SandboxStatus::Active, parent, parent, false, None);
+    assert(active is AdvanceChildren);
+}
+
 pub fn check_removal_receipt_identity(request: RemoveWorkspacePayloadWithSlots<()>, receipt: RemoveWorkspaceReceipt) {
     let request = FencedRequest::<_, (), ()> {
         authority_fence: 19, request, provenance: None, startup_access_tool: None,

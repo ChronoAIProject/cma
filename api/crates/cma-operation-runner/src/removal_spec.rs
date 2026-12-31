@@ -15,6 +15,20 @@ pub open spec fn offline_removal_result(
     !allowed <==> online || parent_owner@ != workspace_owner@
 }
 
+pub open spec fn removal_parent_action_result(
+    status: SandboxStatus, parent_owner: &str, workspace_owner: &str,
+    capturing_checkpoint: bool, archive_verified: Option<bool>, result: RemovalParentAction,
+) -> bool {
+    let refusal = archive_verified == Some(false) || status is Retired;
+    let pause_retry = parent_owner@ == workspace_owner@ && !capturing_checkpoint;
+    &&& (result is Conflict <==> refusal)
+    &&& (result is RetryPaused <==> !refusal && status is Paused && pause_retry)
+    &&& (result is RetryPausing <==> !refusal && status is Pausing && pause_retry)
+    &&& (result is AdvanceChildren <==> !refusal && status is Active)
+    &&& (result is WaitForChildren <==> !refusal && !(status is Active)
+        && !(pause_retry && (status is Paused || status is Pausing)))
+}
+
 pub open spec fn removal_receipt_result<S>(
     request: &RequestIdentity<'_, RemoveWorkspacePayloadWithSlots<S>>,
     reply: &ReplyEvidence<'_, RemoveWorkspaceReceipt>,

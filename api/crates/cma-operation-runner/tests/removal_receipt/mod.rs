@@ -1,9 +1,9 @@
 use cma_operation_runner::removal::{
     classify_removal_reply, offline_removal_allowed, removal_cascade, removal_child_belongs,
     removal_child_is_settled, removal_child_slots, removal_finality_budget_ms,
-    removal_receipt_matches, removal_request_allowed, removal_victims_match, ChildDeleteState,
-    RemovalCascade, RemovalChild, RemovalChildScope, RemovalPublication, RemovalSendFailure,
-    RemovalVictims,
+    removal_parent_action, removal_receipt_matches, removal_request_allowed, removal_victims_match,
+    ChildDeleteState, RemovalCascade, RemovalChild, RemovalChildScope, RemovalParentAction,
+    RemovalPublication, RemovalSendFailure, RemovalVictims,
 };
 use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
 use cma_runtime_wire::wire::v4::{RemoveWorkspacePayloadWithSlots, RemoveWorkspaceReceipt};
@@ -42,6 +42,36 @@ fn offline_removal_requires_a_paused_or_retired_parent_and_matching_owner() {
         Failed,
     ] {
         assert!(!offline_removal_allowed(status, "owner", "owner"));
+    }
+}
+
+#[test]
+fn parent_routing_preserves_wait_and_conflict() {
+    use RemovalParentAction::*;
+    use SandboxStatus::*;
+
+    for (status, owner, checkpoint, archive, expected) in [
+        (Paused, "owner", false, None, RetryPaused),
+        (Paused, "owner", false, Some(true), RetryPaused),
+        (Paused, "owner", false, Some(false), Conflict),
+        (Paused, "foreign", false, None, WaitForChildren),
+        (Paused, "owner", true, None, WaitForChildren),
+        (Pausing, "owner", false, None, RetryPausing),
+        (Pausing, "owner", false, Some(false), Conflict),
+        (Pausing, "foreign", false, None, WaitForChildren),
+        (Pausing, "owner", true, None, WaitForChildren),
+        (Retired, "owner", false, Some(true), Conflict),
+        (Retired, "foreign", true, None, Conflict),
+        (Active, "owner", false, None, AdvanceChildren),
+        (Active, "foreign", true, None, AdvanceChildren),
+        (Active, "owner", true, Some(false), Conflict),
+        (Rotating, "owner", false, None, WaitForChildren),
+        (Retiring, "owner", false, Some(true), WaitForChildren),
+    ] {
+        assert_eq!(
+            removal_parent_action(status, owner, "owner", checkpoint, archive),
+            expected,
+        );
     }
 }
 
