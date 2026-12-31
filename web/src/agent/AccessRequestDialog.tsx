@@ -477,7 +477,7 @@ export function AccessRequestDialog({
           <summary>Add services</summary>
           <AdditionalAccessServices
             catalog={source}
-            agentId={request.agent_id}
+            services={catalog}
             excluded={fixedServices}
             value={extras}
             onChange={(value) => {

@@ -13,7 +13,7 @@ import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
 import { Modal } from '../ui/Modal';
 import { recoverFocus } from '../ui/plate';
-import { ServicePicker } from '../profiles/pickers/ServicePicker';
+import { ServicePickerFields } from '../profiles/pickers/ServicePicker';
 import type { AccessServiceScope } from './accessPresentation';
 import type { useScopeConnections } from './scopeConnections';
 import styles from './AccessRequestDialog.module.css';
@@ -54,19 +54,18 @@ export function LegacyConnectionStatus({
 }
 
 export function AdditionalAccessServices({
-  agentId,
   value,
   excluded,
   ...picker
-}: Pick<ComponentProps<typeof ServicePicker>, 'catalog' | 'value' | 'onChange' | 'disabled'> & {
-  readonly agentId: string;
+}: Pick<
+  ComponentProps<typeof ServicePickerFields>,
+  'catalog' | 'services' | 'value' | 'onChange' | 'disabled'
+> & {
   readonly excluded: readonly string[];
 }) {
   return (
-    <ServicePicker
+    <ServicePickerFields
       {...picker}
-      catalogView="requestable"
-      catalogScope={agentId}
       excluded={excluded}
       value={value.filter((id) => !excluded.includes(id))}
       help="Choose additional services for this task."
