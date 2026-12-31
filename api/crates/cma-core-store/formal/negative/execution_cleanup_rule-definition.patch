@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/execution/rules_spec.rs
++++ b/src/trigger_first_messages/execution/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn execution_cleanup_rule(admission: bool, execution: bool, held: bool) -> bool {
+-    !held <==> !admission && !execution
++    held ==> admission || execution
+ }

@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/attachment/rules_spec.rs
++++ b/src/trigger_first_messages/attachment/rules_spec.rs
+@@ -17,3 +17,3 @@
+         Some(next) => next == current + 1,
+-        None => current == i64::MAX,
++        None => current >= 0,
+     }

@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/rules_spec.rs
++++ b/src/trigger_first_messages/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn first_binding_absent_rule(stored: bool, named: bool, unbound: bool) -> bool {
+-    unbound <==> !(stored || named)
++    unbound ==> !stored
+ }

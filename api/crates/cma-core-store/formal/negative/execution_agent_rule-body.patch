@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/execution/rules.rs
++++ b/src/trigger_first_messages/execution/rules.rs
+@@ -58,3 +58,3 @@
+ pub fn agent_executes(is_live: bool, is_stopping: bool) -> bool {
+-    is_live && !is_stopping
++    is_live
+ }

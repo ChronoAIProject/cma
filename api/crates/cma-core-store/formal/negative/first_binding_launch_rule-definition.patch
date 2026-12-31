@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/rules_spec.rs
++++ b/src/trigger_first_messages/rules_spec.rs
+@@ -14,3 +14,3 @@
+             Some(command) => command.of_owner && command.has_response,
+-            None => !named,
++            None => true,
+         },

@@ -254,8 +254,7 @@ pub(in crate::store) mod writer_reconcile {
     #[cfg(test)]
     pub(in crate::store) use cma_core_store::agent_log_segments::writer_readback::reconcile;
     pub(in crate::store) use cma_core_store::agent_log_segments::{
-        writer_readback::{reconcile_transaction, retained},
-        writer_reconcile::Outcome,
+        writer_readback::reconcile_transaction, writer_reconcile::Outcome,
     };
 }
 

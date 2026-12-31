@@ -123,6 +123,7 @@ pub mod title_retry;
 pub mod transaction_barrier;
 pub mod transaction_page;
 pub mod transaction_terminal;
+pub mod trigger_first_messages;
 pub mod turn_timeout_discovery;
 pub mod turn_timeout_publication;
 pub mod turn_timeout_purge;

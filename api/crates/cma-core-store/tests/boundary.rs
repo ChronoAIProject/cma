@@ -2,6 +2,8 @@
 mod agent_access_owner_authority;
 #[path = "boundary/agent_access_worker.rs"]
 mod agent_access_worker;
+#[path = "boundary/agent_first_command.rs"]
+mod agent_first_command;
 #[path = "boundary/agent_log_capture_rules.rs"]
 mod agent_log_capture_rules;
 #[path = "boundary/agent_log_events.rs"]
@@ -777,6 +779,12 @@ mod segment_indexed_turn;
 #[path = "boundary/segment_source_points.rs"]
 mod segment_source_points;
 
+#[path = "boundary/agent_reuse.rs"]
+mod agent_reuse;
+#[path = "boundary/agent_reuse_history.rs"]
+mod agent_reuse_history;
+#[path = "boundary/agent_reuse_publication.rs"]
+mod agent_reuse_publication;
 #[path = "boundary/agent_titles.rs"]
 mod agent_titles;
 #[path = "boundary/title_evidence.rs"]
@@ -1726,3 +1734,15 @@ mod scripted_server;
 #[path = "boundary/segment_collection_lookup.rs"]
 #[path = "boundary/unanswered_reads.rs"]
 mod unanswered_reads;
+
+#[path = "boundary/trigger_first_messages.rs"]
+mod trigger_first_messages;
+
+#[path = "boundary/trigger_first_message_execution.rs"]
+mod trigger_first_message_execution;
+
+#[path = "boundary/trigger_first_message_attachment.rs"]
+mod trigger_first_message_attachment;
+
+#[path = "boundary/trigger_first_message_projection.rs"]
+mod trigger_first_message_projection;

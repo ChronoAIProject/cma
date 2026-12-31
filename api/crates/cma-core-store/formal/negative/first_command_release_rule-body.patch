@@ -1,0 +1,6 @@
+--- a/src/agent_admission/first_command/rules.rs
++++ b/src/agent_admission/first_command/rules.rs
+@@ -363,3 +363,2 @@
+                 || status == "cancelled"
+-                || status == "interrupted"
+         }
