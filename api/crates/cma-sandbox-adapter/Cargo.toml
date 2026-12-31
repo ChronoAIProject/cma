@@ -775,6 +775,17 @@ items = [
     "runtime_stream_policy::runtime_stream_eof",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Edit only the original native resume placement preferences in the Kubernetes spec."
+items = [
+    "resume_affinity", "resume_affinity::CLEARED", "resume_affinity::PAUSE_NODE", "resume_affinity::PLACEMENT",
+    "resume_affinity::append_term", "resume_affinity::prior_node_term", "resume_affinity::can_admit",
+    "resume_affinity::verify_affinity", "resume_affinity::generation_patch",
+    "resume_affinity_policy", "resume_affinity_policy::resume_affinity_count",
+    "resume_affinity_policy::resume_affinity_annotation", "resume_affinity_policy::resume_affinity_cleared_node",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."

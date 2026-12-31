@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_affinity_policy_spec.rs
++++ b/src/agent_sandbox/resume_affinity_policy_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn resume_affinity_count_rule(occurrences: usize, owned: bool, result: bool) -> bool {
+-    result <==> (owned && occurrences == 1) || (!owned && occurrences == 0)
++    result <==> (owned && occurrences == 2) || (!owned && occurrences == 0)
+ }

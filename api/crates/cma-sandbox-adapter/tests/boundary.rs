@@ -878,3 +878,6 @@ mod runtime_stream_receiver;
 
 #[path = "boundary/runtime_stream.rs"]
 mod runtime_stream;
+
+#[path = "boundary/resume_affinity.rs"]
+mod resume_affinity;

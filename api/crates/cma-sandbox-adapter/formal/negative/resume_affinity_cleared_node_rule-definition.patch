@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/resume_affinity_policy_spec.rs
++++ b/src/agent_sandbox/resume_affinity_policy_spec.rs
+@@ -17,5 +17,3 @@
+         result == Ok(None)
+-    } else if current.is_some() {
+-        result == Err(())
+-    } else {
++        } else {
+         result == Ok(cleared)

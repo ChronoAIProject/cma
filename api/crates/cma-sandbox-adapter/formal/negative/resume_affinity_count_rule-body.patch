@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_affinity_policy.rs
++++ b/src/agent_sandbox/resume_affinity_policy.rs
+@@ -9,3 +9,3 @@
+ pub fn resume_affinity_count(occurrences: usize, owned: bool) -> bool {
+-    occurrences == if owned { 1 } else { 0 }
++    occurrences == if owned { 2 } else { 0 }
+ }

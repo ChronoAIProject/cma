@@ -101,6 +101,7 @@ pub use codex::{hosted_runtime as codex_hosted_runtime, hosted_runtime_policy as
 pub use codex::provider as codex_provider;
 pub use codex::{history_policy as codex_history_policy, recovery as codex_recovery, recovery_policy as codex_recovery_policy};
 pub use agent_sandbox::{runtime_exec, runtime_exec_policy};
+pub use agent_sandbox::{resume_affinity, resume_affinity_policy};
 pub use agent_sandbox::{runtime_stream, runtime_stream_policy};
 pub use agent_sandbox::{runtime_stream_receiver, runtime_stream_receiver_policy};
 pub use agent_sandbox::{metric_candidates, metric_observation, metric_policy};

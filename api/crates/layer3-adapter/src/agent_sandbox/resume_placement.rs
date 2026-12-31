@@ -8,8 +8,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const PAUSE_NODE: &str = "cma/native-resume-pause-node";
-const PLACEMENT: &str = "cma/native-resume-placement";
+use cma_sandbox_adapter::resume_affinity::{prior_node_term, PAUSE_NODE, PLACEMENT};
 mod affinity;
 pub(super) use affinity::{generation_patch, verify_affinity};
 const MAX_AGE: Duration = Duration::from_secs(60);
@@ -219,13 +218,6 @@ impl Placement {
             .insert(super::SPEC_ANNOTATION.into(), digest);
         Ok(())
     }
-}
-
-fn prior_node_term(node: &str) -> Value {
-    json!({
-        "weight": 100,
-        "preference": {"matchFields": [{"key": "metadata.name", "operator": "In", "values": [node]}]}
-    })
 }
 
 impl PauseNode {

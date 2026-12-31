@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/resume_affinity_policy.rs
++++ b/src/agent_sandbox/resume_affinity_policy.rs
+@@ -24,3 +24,3 @@
+     match (current, cleared) {
+-        (Some(_), Some(_)) => Err(()),
++        (Some(_), Some(cleared)) => Ok(Some(cleared)),
+         (None, Some(cleared)) => Ok(Some(cleared)),

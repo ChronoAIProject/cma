@@ -1,22 +1,19 @@
-use super::{
-    decode, encode, rejected, valid_node, Placement, RequestIdentity, Result, PAUSE_NODE, PLACEMENT,
+//! Native resume affinity edits to the existing Kubernetes desired specification.
+use super::resume_affinity_policy::{
+    resume_affinity_annotation, resume_affinity_cleared_node, resume_affinity_count,
 };
 use kube::{api::DynamicObject, ResourceExt};
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-const CLEARED: &str = "cma/native-resume-placement-cleared";
 const PREFERRED: &str = "preferredDuringSchedulingIgnoredDuringExecution";
 const NODE_AFFINITY: &str = "/podTemplate/spec/affinity/nodeAffinity";
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct ClearedPlacement {
-    node: String,
-    successor: RequestIdentity,
-}
+pub const CLEARED: &str = "cma/native-resume-placement-cleared";
+pub const PAUSE_NODE: &str = "cma/native-resume-pause-node";
+pub const PLACEMENT: &str = "cma/native-resume-placement";
 
-fn terms(spec: &Value) -> Result<&[Value]> {
+// formal: blocked — Decode the original preferred node affinity field. | Serde Value and Kubernetes spec JSON | Missing means empty and a non-array returns the original refusal. | resume_affinity::native_resume_affinity_preserves_order_and_operator_terms
+fn terms<'a, E>(spec: &'a Value, rejected: &impl Fn(&str) -> E) -> Result<&'a [Value], E> {
     match spec
         .pointer(NODE_AFFINITY)
         .and_then(|affinity| affinity.get(PREFERRED))
@@ -29,75 +26,101 @@ fn terms(spec: &Value) -> Result<&[Value]> {
     }
 }
 
+// formal: no decision — Borrow the original preferred node affinity field for editing.
 fn preference_mut(spec: &mut Value) -> &mut Value {
     &mut spec["podTemplate"]["spec"]["affinity"]["nodeAffinity"][PREFERRED]
 }
 
-pub(super) fn append_term(desired: &mut DynamicObject, term: Value) -> Result<()> {
-    let mut preferred = terms(&desired.data["spec"])?.to_vec();
+// formal: blocked — Append the exact term with the existing array encoding. | Serde Value | Retain every prior entry. | resume_affinity::native_resume_affinity_preserves_order_and_operator_terms
+pub fn append_term<E>(
+    desired: &mut DynamicObject,
+    term: Value,
+    rejected: impl Fn(&str) -> E,
+) -> Result<(), E> {
+    let mut preferred = terms(&desired.data["spec"], &rejected)?.to_vec();
     preferred.push(term);
     *preference_mut(&mut desired.data["spec"]) = json!(preferred);
     Ok(())
 }
 
+// formal: blocked — Count the actual equal node affinity terms. | Serde Value equality | Keep duplicates visible to the checked admission rule. | resume_affinity::native_resume_affinity_preserves_order_and_operator_terms
 fn term_count(terms: &[Value], term: &Value) -> usize {
     terms.iter().filter(|entry| *entry == term).count()
 }
 
-pub(super) fn can_admit(actual: &DynamicObject, placement: &Placement) -> Result<bool> {
-    let term = placement.term();
-    let previous = decode::<Placement>(actual, PLACEMENT)?;
-    let owned = previous.is_some_and(|previous| previous.term() == term);
-    // A matching operator-supplied term already expresses this preference.
-    // Leave it under its original ownership.
-    Ok(term_count(terms(&actual.data["spec"])?, &term) == usize::from(owned))
+// formal: no decision — Construct the original Kubernetes preference term for the supplied node.
+pub fn prior_node_term(node: &str) -> Value {
+    json!({
+        "weight": 100,
+        "preference": {"matchFields": [{"key": "metadata.name", "operator": "In", "values": [node]}]}
+    })
 }
 
-pub(in crate::agent_sandbox) fn verify_affinity(
+// formal: blocked — Count the original terms and compare the actual retained placement term. | Serde Value equality | Supply the original matching-term count and ownership to the checked rule. | resume_affinity::native_resume_affinity_preserves_order_and_operator_terms
+pub fn can_admit<E>(
+    actual: &DynamicObject,
+    term: &Value,
+    previous: Option<Value>,
+    rejected: impl Fn(&str) -> E,
+) -> Result<bool, E> {
+    let owned = previous.as_ref() == Some(term);
+    // A matching operator-supplied term already expresses this preference.
+    // Leave it under its original ownership.
+    Ok(resume_affinity_count(
+        term_count(terms(&actual.data["spec"], &rejected)?, term),
+        owned,
+    ))
+}
+
+// formal: blocked — Retain the original ordered preference comparison and lazy placement checks. | Kubernetes metadata and Serde Value equality | Accept additional terms only when all admitted terms appear in order. | resume_affinity::native_resume_affinity_preserves_order_and_operator_terms
+pub fn verify_affinity<E, C>(
     actual: &DynamicObject,
     desired: &DynamicObject,
     admitted_spec: &mut Value,
-) -> Result<()> {
+    placement: impl FnOnce() -> Result<Option<String>, E>,
+    cleared: impl FnOnce() -> Result<Option<C>, E>,
+    cleared_node: impl FnOnce(C) -> Result<String, E>,
+    rejected: impl Fn(&str) -> E,
+) -> Result<(), E> {
     if !desired
         .annotations()
-        .contains_key(super::super::NATIVE_HOME_ANNOTATION)
+        .contains_key(super::pool::NATIVE_HOME_ANNOTATION)
     {
         return Ok(());
     }
-    if actual.annotations().get(PLACEMENT) != desired.annotations().get(PLACEMENT) {
+    if !resume_affinity_annotation(
+        actual.annotations().get(PLACEMENT).map(String::as_str),
+        desired.annotations().get(PLACEMENT).map(String::as_str),
+    ) {
         return Err(rejected(
             "native resume placement annotation differs from admission",
         ));
     }
-    let placement = decode::<Placement>(desired, PLACEMENT)?;
-    let cleared = decode::<ClearedPlacement>(actual, CLEARED)?;
+    let placement = placement()?;
+    let cleared = resume_affinity_cleared_node(placement.as_ref(), cleared()?).map_err(|()| {
+        rejected("cleared native resume placement differs from successor authority")
+    })?;
     if let Some(cleared) = cleared {
-        if placement.is_some()
-            || !valid_node(&cleared.node)
-            || !cleared.successor.matches_member(actual)
-            || !cleared.successor.matches_member(desired)
-        {
-            return Err(rejected(
-                "cleared native resume placement differs from successor authority",
-            ));
-        }
-        if term_count(
-            terms(&actual.data["spec"])?,
-            &super::prior_node_term(&cleared.node),
-        ) != 0
-        {
+        let node = cleared_node(cleared)?;
+        if !resume_affinity_count(
+            term_count(
+                terms(&actual.data["spec"], &rejected)?,
+                &prior_node_term(&node),
+            ),
+            false,
+        ) {
             return Err(rejected(
                 "cleared native resume preference is still present",
             ));
         }
     }
     if let Some(placement) = placement {
-        let existing = terms(&actual.data["spec"])?;
-        if term_count(existing, &placement.term()) != 1 {
+        let existing = terms(&actual.data["spec"], &rejected)?;
+        if !resume_affinity_count(term_count(existing, &prior_node_term(&placement)), true) {
             return Err(rejected("native resume preference differs from admission"));
         }
         let mut live = existing.iter();
-        for term in terms(admitted_spec)? {
+        for term in terms(admitted_spec, &rejected)? {
             if !live.any(|value| value == term) {
                 return Err(rejected(
                     "native preferred node affinity differs from admission",
@@ -116,11 +139,15 @@ pub(in crate::agent_sandbox) fn verify_affinity(
     Ok(())
 }
 
-pub(in crate::agent_sandbox) fn generation_patch(
+// formal: blocked — Remove only the previous owned term before considering the new term. | Kubernetes merge patch and Serde Value equality | Reject duplicate terms and retain the original cleared successor and annotation updates. | resume_affinity::native_resume_affinity_preserves_order_and_operator_terms
+pub fn generation_patch<E>(
     actual: &DynamicObject,
     desired: &mut DynamicObject,
     version: &str,
-) -> Result<Value> {
+    placement: impl Fn(&DynamicObject) -> Result<Option<String>, E>,
+    encode_cleared: impl FnOnce(String, &DynamicObject) -> Result<String, E>,
+    rejected: impl Fn(&str) -> E,
+) -> Result<Value, E> {
     let mut patch = json!({
         "metadata": {"uid": actual.uid(), "resourceVersion": version, "annotations": desired.annotations()},
         "spec": desired.data["spec"],
@@ -130,16 +157,16 @@ pub(in crate::agent_sandbox) fn generation_patch(
             patch["metadata"]["annotations"][annotation] = Value::Null;
         }
     }
-    let previous = decode::<Placement>(actual, PLACEMENT)?;
-    let next = decode::<Placement>(desired, PLACEMENT)?;
+    let previous = placement(actual)?;
+    let next = placement(desired)?;
     if previous.is_none() && next.is_none() {
         return Ok(patch);
     }
 
-    let mut preferred = terms(&actual.data["spec"])?.to_vec();
+    let mut preferred = terms(&actual.data["spec"], &rejected)?.to_vec();
     if let Some(previous) = previous {
-        let term = previous.term();
-        if term_count(&preferred, &term) != 1 {
+        let term = prior_node_term(&previous);
+        if !resume_affinity_count(term_count(&preferred, &term), true) {
             return Err(rejected(
                 "previous native resume preference differs from admission",
             ));
@@ -147,17 +174,13 @@ pub(in crate::agent_sandbox) fn generation_patch(
         preferred.retain(|entry| *entry != term);
         if next.is_none() {
             patch["metadata"]["annotations"][PLACEMENT] = Value::Null;
-            let cleared = ClearedPlacement {
-                node: previous.prior.node,
-                successor: RequestIdentity::from_member(desired)?,
-            };
-            let encoded = encode(&cleared)?;
+            let encoded = encode_cleared(previous, desired)?;
             patch["metadata"]["annotations"][CLEARED] = json!(&encoded);
             desired.annotations_mut().insert(CLEARED.into(), encoded);
         }
     }
     if let Some(next) = next {
-        let term = next.term();
+        let term = prior_node_term(&next);
         if preferred.contains(&term) {
             return Err(rejected(
                 "native resume preference already belongs to the provider",
