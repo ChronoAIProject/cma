@@ -5,7 +5,7 @@ mod projection_authority;
 pub(super) use cma_usage::{allocation_operation, ALLOCATION_DB_DEADLINE};
 mod budget;
 pub(crate) use budget::track_report_pressure;
-mod diagnostics;
+mod diagnostic_sources;
 mod initial_snapshot;
 pub(crate) mod inventory;
 pub(crate) mod lifecycle;

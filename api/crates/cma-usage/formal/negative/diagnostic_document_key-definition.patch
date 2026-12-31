@@ -1,0 +1,7 @@
+--- a/src/diagnostic_keys_spec.rs
++++ b/src/diagnostic_keys_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn diagnostic_key_rule(physical: &str, key: Seq<char>) -> bool {
+-    key =~= "diagnostic:"@ + physical@
++    key =~= "diagnostic:"@ + physical@ || key =~= physical@
+ }

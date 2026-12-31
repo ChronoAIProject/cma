@@ -1,0 +1,7 @@
+--- a/src/diagnostic_bindings_rules.rs
++++ b/src/diagnostic_bindings_rules.rs
+@@ -10,3 +10,3 @@
+ pub fn diagnostic_batch_allowed(count: usize) -> bool {
+-    count <= 200
++    count < 200
+ }

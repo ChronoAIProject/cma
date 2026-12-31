@@ -1,0 +1,7 @@
+--- a/src/diagnostic_keys_spec.rs
++++ b/src/diagnostic_keys_spec.rs
+@@ -12,3 +12,3 @@
+         };
+-        key =~= scope + "pod:"@ + uid
++        key =~= scope + "pod:"@ + uid || key =~= scope + "pod:"@
+     } else {

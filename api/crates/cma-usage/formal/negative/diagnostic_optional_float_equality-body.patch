@@ -1,0 +1,7 @@
+--- a/src/diagnostic_freshness.rs
++++ b/src/diagnostic_freshness.rs
+@@ -35,3 +35,3 @@
+             let right_magnitude = right % 9_223_372_036_854_775_808;
+-            (left_magnitude == 0 && right_magnitude == 0)
++            (left_magnitude == 0 && right == 0)
+                 || (left == right && left_magnitude <= 0x7ff0_0000_0000_0000)

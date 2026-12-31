@@ -1,0 +1,7 @@
+--- a/src/diagnostic_freshness_spec.rs
++++ b/src/diagnostic_freshness_spec.rs
+@@ -34,3 +34,3 @@
+     };
+-    result <==> equal
++    result ==> equal
+ }

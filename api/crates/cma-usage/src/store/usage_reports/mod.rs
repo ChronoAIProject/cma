@@ -7,6 +7,12 @@ mod chart_projections;
 mod charts;
 mod control;
 mod controlled_updates;
+mod diagnostic_store_plan;
+mod diagnostics;
+#[cfg(test)]
+mod diagnostic_projection_tests;
+#[cfg(test)]
+mod diagnostic_rule_tests;
 mod owners;
 mod projection_codec;
 mod projection_manifest;

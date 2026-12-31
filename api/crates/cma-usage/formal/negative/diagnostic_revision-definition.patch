@@ -1,0 +1,6 @@
+--- a/src/diagnostic_bindings_rules_spec.rs
++++ b/src/diagnostic_bindings_rules_spec.rs
+@@ -14,3 +14,2 @@
+     &&& (revision <= i64::MAX as u64 ==> result as int == revision as int)
+-    &&& (revision > i64::MAX as u64 ==> result as int + 18446744073709551616 == revision as int)
+ }

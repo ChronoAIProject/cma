@@ -28,3 +28,8 @@ pub use crate::measured_record_rules::*;
 pub use crate::allocation_deadline_rule::allocation_deadline_outcome;
 
 pub use crate::report_progress_rules::{binding_timestamp, progress_read, progress_should_decode, progress_write};
+
+pub use crate::diagnostic_bindings_rules::{diagnostic_assignment_clear, diagnostic_batch_allowed, diagnostic_expiry, diagnostic_revision};
+pub use crate::diagnostic_freshness::{infrastructure_read, option_binary64_equal};
+pub use crate::diagnostic_identity::{diagnostic_start, same_diagnostic_binding, same_optional_number, same_optional_restart, same_optional_text, DiagnosticBinding};
+pub use crate::diagnostic_keys::{diagnostic_key, physical_binding_key};

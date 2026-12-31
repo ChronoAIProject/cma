@@ -1,0 +1,7 @@
+--- a/src/diagnostic_identity_spec.rs
++++ b/src/diagnostic_identity_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn diagnostic_optional_restart_equal_rule(left: Option<i32>, right: Option<i32>, result: bool) -> bool {
+-    result <==> diagnostic_optional_restart_view(left) == diagnostic_optional_restart_view(right)
++    result ==> diagnostic_optional_restart_view(left) == diagnostic_optional_restart_view(right)
+ }

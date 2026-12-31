@@ -1,0 +1,7 @@
+--- a/src/diagnostic_identity.rs
++++ b/src/diagnostic_identity.rs
+@@ -64,3 +64,3 @@
+         (Some(left), Some(right)) => left == right,
+-        (None, None) => true,
++        (None, None) => false,
+         _ => false,

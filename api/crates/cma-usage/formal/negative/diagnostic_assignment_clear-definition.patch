@@ -1,0 +1,9 @@
+--- a/src/diagnostic_bindings_rules_spec.rs
++++ b/src/diagnostic_bindings_rules_spec.rs
+@@ -9,3 +9,5 @@
+ ) -> bool {
+-    result <==> forall |i: int| 0 <= i < active.len() ==> (#[trigger] active[i])@ != key@
++    let absent = forall |i: int| 0 <= i < active.len() ==> (#[trigger] active[i])@ != key@;
++    &&& (result ==> absent)
++    &&& (active.len() != 1 && absent ==> result)
+ }

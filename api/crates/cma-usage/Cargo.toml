@@ -48,6 +48,11 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Retain and read physical diagnostics with the existing reporting snapshot and lease."
+items = ["ReportingStore::diagnostic_bindings", "ReportingStore::save_infrastructure", "ReportingStore::infrastructure_at"]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide the exact retained and live authority for Usage receipt reads."
 items = [
     "receipt_authority",

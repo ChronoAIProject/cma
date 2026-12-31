@@ -1,0 +1,7 @@
+--- a/src/diagnostic_identity_spec.rs
++++ b/src/diagnostic_identity_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn diagnostic_optional_number_equal_rule(left: Option<u64>, right: Option<u64>, result: bool) -> bool {
+-    result <==> diagnostic_optional_number_view(left) == diagnostic_optional_number_view(right)
++    result ==> diagnostic_optional_number_view(left) == diagnostic_optional_number_view(right)
+ }

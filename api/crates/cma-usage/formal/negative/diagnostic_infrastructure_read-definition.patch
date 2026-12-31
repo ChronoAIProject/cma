@@ -1,0 +1,7 @@
+--- a/src/diagnostic_freshness_spec.rs
++++ b/src/diagnostic_freshness_spec.rs
+@@ -11,3 +11,3 @@
+     &&& ((result is Retain) ==> fresh)
+-    &&& ((result is Stale) <==> record.is_some() && !fresh)
++    &&& ((result is Stale) ==> record.is_some())
+ }

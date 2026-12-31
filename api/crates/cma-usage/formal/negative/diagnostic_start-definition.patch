@@ -1,0 +1,6 @@
+--- a/src/diagnostic_identity_spec.rs
++++ b/src/diagnostic_identity_spec.rs
+@@ -95,3 +95,2 @@
+     };
+-    &&& (!retained ==> result == incoming.valid_from)
+     &&& (retained ==> result == prior.unwrap().valid_from)

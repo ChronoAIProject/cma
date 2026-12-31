@@ -1,0 +1,7 @@
+--- a/src/diagnostic_bindings_rules.rs
++++ b/src/diagnostic_bindings_rules.rs
+@@ -58,3 +58,3 @@
+ pub fn diagnostic_expiry(observed: u64) -> DiagnosticExpiry {
+-    let unwrapped_seconds = observed as u128 + 86_400;
++    let unwrapped_seconds = observed as u128 + 86_399;
+     let seconds = (unwrapped_seconds % 18_446_744_073_709_551_616_u128) as u64;

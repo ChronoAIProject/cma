@@ -6,6 +6,14 @@ mod allocated_evidence;
 mod allocation_deadline_rule;
 mod capacity_request;
 mod completeness_uuid;
+#[allow(dead_code, reason = "used by reporting storage")]
+mod diagnostic_bindings_rules;
+#[allow(dead_code, reason = "used by reporting storage")]
+mod diagnostic_freshness;
+#[allow(dead_code, reason = "used by reporting storage")]
+mod diagnostic_identity;
+#[allow(dead_code, reason = "used by reporting storage")]
+mod diagnostic_keys;
 mod measured_payload_rules;
 #[allow(dead_code, reason = "used by the reporting storage feature")]
 mod measured_record_rules;

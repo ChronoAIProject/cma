@@ -64,21 +64,11 @@ impl Binding {
             cutoff,
         )
     }
+    // formal: core — Project the typed binding fields into the verified key formatter. | diagnostic_keys::physical_binding_key
     pub fn physical_key(&self) -> String {
-        format!(
-            "{}:{}:{}:{}",
-            self.cluster,
-            self.namespace,
-            if self.kind == BindingKind::Compute {
-                "pod"
-            } else {
-                cma_sandbox_contract::sandbox_metrics::VOLUME_IDENTITY_KIND
-            },
-            if self.kind == BindingKind::Compute {
-                self.pod_uid.as_deref().unwrap_or("")
-            } else {
-                &self.volume_uid
-            }
+        crate::diagnostic_keys::physical_binding_key(
+            &self.cluster, &self.namespace, self.kind == BindingKind::Compute, self.pod_uid.as_deref(),
+            &self.volume_uid, cma_sandbox_contract::sandbox_metrics::VOLUME_IDENTITY_KIND,
         )
     }
 }

@@ -130,3 +130,16 @@ report_submission_rules::wait_for_submission	deciding	statement	Wait only for a 
 report_submission_rules::completion_action	deciding	statement	Route a matching notification, broadcast lag or probe deadline to the durable read; wait on foreign IDs and refuse a closed channel.	Production postcondition with an independent client assertion and paired controls.	proof	export_completion_action
 receipt_authority::allocation_receipt_key	deciding	statement	Refuse disabled receipts and keep the exact Sandbox ID and caller scope.	Linked production and client with paired controls.	proof	allocation_receipt_key
 receipt_authority::retained_receipt_owner	deciding	statement	Retain authority for retired history or an exact live owner.	Linked production and client with paired controls.	proof	retained_receipt_owner
+diagnostic_bindings_rules::diagnostic_assignment_clear	deciding	statement	Preserve the existing diagnostic storage decision.	Production, independent client and paired controls.	proof	diagnostic_assignment_clear
+diagnostic_bindings_rules::diagnostic_batch_allowed	deciding	statement	Preserve the existing diagnostic storage decision.	Production, independent client and paired controls.	proof	diagnostic_batch_allowed
+diagnostic_bindings_rules::diagnostic_expiry	deciding	statement	Preserve the existing diagnostic storage decision.	Production, independent client and paired controls.	proof	diagnostic_expiry
+diagnostic_bindings_rules::diagnostic_revision	deciding	statement	Preserve the existing diagnostic storage decision.	Production, independent client and paired controls.	proof	diagnostic_revision
+diagnostic_freshness::infrastructure_read	deciding	statement	Preserve the existing diagnostic storage decision.	Production, independent client and paired controls.	proof	diagnostic_infrastructure_read
+diagnostic_freshness::option_binary64_equal	deciding	statement	Preserve the existing diagnostic storage decision.	Production, independent client and paired controls.	proof	diagnostic_optional_float_equality
+diagnostic_identity::same_diagnostic_binding	deciding	statement	Preserve the existing diagnostic storage decision.	Production, independent client and paired controls.	proof	diagnostic_identity
+diagnostic_identity::diagnostic_start	deciding	statement	Preserve the existing diagnostic storage decision.	Production, independent client and paired controls.	proof	diagnostic_start
+diagnostic_keys::physical_binding_key	deciding	statement	Preserve the existing diagnostic storage decision.	Production, independent client and paired controls.	proof	diagnostic_physical_key
+diagnostic_keys::diagnostic_key	deciding	statement	Preserve the existing diagnostic storage decision.	Production, independent client and paired controls.	proof	diagnostic_document_key
+diagnostic_identity::same_optional_text	deciding	statement	Preserve the existing diagnostic storage decision.	Production, independent client and paired controls.	proof	diagnostic_optional_text
+diagnostic_identity::same_optional_number	deciding	statement	Preserve the existing diagnostic storage decision.	Production, independent client and paired controls.	proof	diagnostic_optional_number
+diagnostic_identity::same_optional_restart	deciding	statement	Preserve the existing diagnostic storage decision.	Production, independent client and paired controls.	proof	diagnostic_optional_restart

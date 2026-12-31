@@ -1,0 +1,7 @@
+--- a/src/diagnostic_bindings_rules.rs
++++ b/src/diagnostic_bindings_rules.rs
+@@ -42,3 +42,3 @@
+     } else {
+-        (revision as i128 - 18_446_744_073_709_551_616_i128) as i64
++        (revision as i128 - 18_446_744_073_709_551_615_i128) as i64
+     }
