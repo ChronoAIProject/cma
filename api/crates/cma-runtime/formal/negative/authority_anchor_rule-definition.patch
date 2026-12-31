@@ -1,0 +1,7 @@
+--- a/src/indexed_process_spec.rs
++++ b/src/indexed_process_spec.rs
+@@ -23,3 +23,3 @@
+     let fences = seq![present, first, last];
+-    &&& (result is None <==> present is None && first is None && last is None)
++    &&& (result is None ==> present is None && first is None && last is None)
+     &&& (result is Some ==> result->Some_0.0 < 3

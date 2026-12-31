@@ -1,0 +1,7 @@
+--- a/src/indexed_process.rs
++++ b/src/indexed_process.rs
+@@ -114,3 +114,3 @@
+ pub fn process_counter(change: i64) -> CounterAction {
+-    if change < 0 {
++    if change <= 0 {
+         CounterAction::Debit

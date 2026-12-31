@@ -1,0 +1,9 @@
+--- a/src/indexed_process_spec.rs
++++ b/src/indexed_process_spec.rs
+@@ -77,4 +77,4 @@
+     &&& (result == Some(false) <==> obsolete)
+-    &&& (result == Some(true) <==> !obsolete && same)
+-    &&& (result is None <==> !obsolete && !same)
++    &&& (result == Some(true) ==> !obsolete && same)
++    &&& (!obsolete && !same ==> result is None)
+ }

@@ -1,0 +1,7 @@
+--- a/src/indexed_process_spec.rs
++++ b/src/indexed_process_spec.rs
+@@ -50,3 +50,3 @@
+         MutationSubject::OpenAgent { agent, .. } => result is Some && result->Some_0@ == agent@,
+-        MutationSubject::CloseAgent { agent } => (result is Some <==> status is Completed)
++        MutationSubject::CloseAgent { agent } => (result is Some ==> status is Completed)
+             && (result is Some ==> result->Some_0@ == agent@),

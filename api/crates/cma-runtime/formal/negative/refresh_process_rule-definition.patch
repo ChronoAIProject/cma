@@ -1,0 +1,7 @@
+--- a/src/indexed_process_spec.rs
++++ b/src/indexed_process_spec.rs
+@@ -64,3 +64,3 @@
+ pub open spec fn refresh_process_rule(inserted: usize, result: bool) -> bool {
+-    !result <==> inserted > 0
++    !result <== inserted > 0
+ }

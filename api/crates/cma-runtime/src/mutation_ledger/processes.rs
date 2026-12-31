@@ -1,18 +1,21 @@
+use cma_runtime::indexed_process::{self as replay, CounterAction};
 use cma_runtime_wire::agent_process_identity::AgentProcessAction::{Close, Open};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::{invalid, journal, storage_error};
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
-use crate::mutation_journal::{Record, Status, Subject};
+use crate::mutation_journal::{Record, Subject};
 
+// formal: core — Run process projection and account for the actual number of inserted or deleted rows. | indexed_process::process_counter
 pub(super) fn update(db: &Connection, config: &RuntimeConfig, record: &Record) -> Result<()> {
     let operation = record.operation();
     let scope = journal::scope(config, &operation);
-    let agent = match &operation.subject {
-        Subject::OpenAgent { agent_id, .. } => agent_id,
-        Subject::CloseAgent { agent_id } if record.status() == Status::Completed => agent_id,
-        _ => return Ok(()),
+    let Some(agent) = replay::affected_process(
+        operation.subject.observed(),
+        crate::mutation_journal::projected_status(record.status()),
+    ) else {
+        return Ok(());
     };
     let change = if let Some(process) = projected_open(db, config, &scope, agent)? {
         let inserted = db
@@ -21,7 +24,7 @@ pub(super) fn update(db: &Connection, config: &RuntimeConfig, record: &Record) -
                 params![scope.as_slice(), agent, process.cwd, process.home],
             )
             .map_err(|_| storage_error())?;
-        if inserted == 0 {
+        if replay::refresh_process(inserted) {
             db.execute(
                 "UPDATE logical_processes SET cwd=?,home=? WHERE scope=? AND agent=? AND (cwd<>? OR home<>?)",
                 params![process.cwd, process.home, scope.as_slice(), agent, process.cwd, process.home],
@@ -35,15 +38,19 @@ pub(super) fn update(db: &Connection, config: &RuntimeConfig, record: &Record) -
         )
         .map_err(|_| storage_error())? as i64)
     };
-    if change < 0 {
-        db.execute(
-            "UPDATE scope_budget SET processes=processes-1 WHERE scope=?",
-            [scope.as_slice()],
-        )
-        .map_err(|_| storage_error())?;
-    } else if change > 0 {
-        db.execute("INSERT INTO scope_budget VALUES (?,0,?) ON CONFLICT(scope) DO UPDATE SET processes=processes+excluded.processes",
-            params![scope.as_slice(),change]).map_err(|_|storage_error())?;
+    match replay::process_counter(change) {
+        CounterAction::Debit => {
+            db.execute(
+                "UPDATE scope_budget SET processes=processes-1 WHERE scope=?",
+                [scope.as_slice()],
+            )
+            .map_err(|_| storage_error())?;
+        }
+        CounterAction::Credit(amount) => {
+            db.execute("INSERT INTO scope_budget VALUES (?,0,?) ON CONFLICT(scope) DO UPDATE SET processes=processes+excluded.processes",
+            params![scope.as_slice(),amount]).map_err(|_|storage_error())?;
+        }
+        CounterAction::Keep => {}
     }
     Ok(())
 }
@@ -56,6 +63,7 @@ pub(super) struct ProcessOpen {
 
 /// Import can encounter a successor before the predecessor's Close. Project
 /// the newest unclosed Open, then verify the complete receipt pairs at the end.
+// formal: core — Read the most recent unclosed identity by the indexed query, then validate its tagged owner. | indexed_process::opening_owner
 pub(super) fn projected_open(
     db: &Connection,
     config: &RuntimeConfig,
@@ -83,12 +91,11 @@ pub(super) fn projected_open(
         return Ok(None);
     };
     let operation = Record::decode(&opening, config)?.operation();
+    if !replay::opening_owner(operation.subject.observed(), agent) {
+        return Err(invalid());
+    }
     match operation.subject {
-        Subject::OpenAgent {
-            agent_id,
-            cwd,
-            home,
-        } if agent_id == agent => Ok(Some(ProcessOpen {
+        Subject::OpenAgent { cwd, home, .. } => Ok(Some(ProcessOpen {
             id: operation.operation_id,
             cwd,
             home,

@@ -1,0 +1,7 @@
+--- a/src/indexed_process.rs
++++ b/src/indexed_process.rs
+@@ -11,3 +11,3 @@
+ pub fn held_generation(current: u64, scope: u64) -> Option<u64> {
+-    if scope > current {
++    if scope >= current {
+         None

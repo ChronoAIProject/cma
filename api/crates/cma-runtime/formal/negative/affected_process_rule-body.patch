@@ -1,0 +1,7 @@
+--- a/src/indexed_process.rs
++++ b/src/indexed_process.rs
+@@ -83,3 +83,3 @@
+         MutationSubject::OpenAgent { agent, .. } => Some(agent),
+-        MutationSubject::CloseAgent { agent } if matches!(status,JournalStatus::Completed) => Some(agent),
++        MutationSubject::CloseAgent { agent } if matches!(status,JournalStatus::Failed) => Some(agent),
+         _ => None,

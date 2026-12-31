@@ -526,6 +526,37 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Bind held imports to their journal and project surviving agent opens to the scoped process counts."
+items = [
+    "indexed_process",
+    "indexed_process::HeldKey",
+    "indexed_process::HeldKey::Resource",
+    "indexed_process::HeldKey::Resource::0",
+    "indexed_process::HeldKey::Generation",
+    "indexed_process::HeldKey::Generation::0",
+    "indexed_process::CounterAction",
+    "indexed_process::CounterAction::Debit",
+    "indexed_process::CounterAction::Credit",
+    "indexed_process::CounterAction::Credit::0",
+    "indexed_process::CounterAction::Keep",
+    "indexed_process::held_generation",
+    "indexed_process::held_key",
+    "indexed_process::authority_anchor",
+    "indexed_process::stored_columns",
+    "indexed_process::retire_pending",
+    "indexed_process::affected_process",
+    "indexed_process::opening_owner",
+    "indexed_process::refresh_process",
+    "indexed_process::process_counter",
+    "indexed_process::retained_open",
+    "indexed_process::integrity_reply",
+    "indexed_process::process_count",
+    "indexed_process::process_coordinates",
+    "indexed_process::sealed_generation",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain runtime-local operation receipts and enforce filesystem, proxy, recovery and retained home rules."
 items = [
     "enforcement",

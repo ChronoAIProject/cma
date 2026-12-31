@@ -1,4 +1,3 @@
-use cma_runtime::admission::JournalStatus;
 use cma_runtime::mutation_receipt::{self as receipt, Outcome, ReplayCheck};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -277,12 +276,7 @@ impl MutationOutcome {
 
 // formal: core — Use the journal tag to encode the exact operations column. | mutation_receipt::journal_state
 fn status_number(status: Status) -> i64 {
-    receipt::journal_state(match status {
-        Status::Started => JournalStatus::Started,
-        Status::Completed => JournalStatus::Completed,
-        Status::Failed => JournalStatus::Failed,
-        Status::Indeterminate => JournalStatus::Indeterminate,
-    })
+    receipt::journal_state(crate::mutation_journal::projected_status(status))
 }
 
 pub(super) fn evict_terminals(db: &Connection, scope: &str) -> Result<usize> {

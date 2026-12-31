@@ -1906,6 +1906,8 @@ mod conflict_lineage;
 mod conflict_capture;
 #[path = "boundary/indexed_authority.rs"]
 mod indexed_authority;
+#[path = "boundary/indexed_process.rs"]
+mod indexed_process;
 
 #[path = "boundary/indexed_deactivation_rules.rs"]
 mod indexed_deactivation_rules;

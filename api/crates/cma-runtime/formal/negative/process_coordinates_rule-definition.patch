@@ -1,0 +1,7 @@
+--- a/src/indexed_process_spec.rs
++++ b/src/indexed_process_spec.rs
+@@ -91,3 +91,3 @@
+ pub open spec fn process_coordinates_rule(actual: Option<(&str, &str)>, projected: Option<(&str, &str)>, result: bool) -> bool {
+-    result <==> ((actual is None <==> projected is None)
++    result ==> ((actual is None <==> projected is None)
+         && (actual is Some ==> (actual->Some_0.0@, actual->Some_0.1@)

@@ -1,0 +1,7 @@
+--- a/src/indexed_process_spec.rs
++++ b/src/indexed_process_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn held_key_rule(recorded: HeldKey<'_>, requested: HeldKey<'_>, result: bool) -> bool {
+-    result <==> held_key_view(recorded) == held_key_view(requested)
++    result ==> held_key_view(recorded) == held_key_view(requested)
+ }

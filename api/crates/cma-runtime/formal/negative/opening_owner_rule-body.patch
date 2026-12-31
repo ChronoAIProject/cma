@@ -1,0 +1,7 @@
+--- a/src/indexed_process.rs
++++ b/src/indexed_process.rs
+@@ -92,3 +92,3 @@
+     match subject {
+-        MutationSubject::OpenAgent { agent, .. } => agent == requested,
++        MutationSubject::OpenAgent { agent, .. } => agent != requested,
+         _ => false,

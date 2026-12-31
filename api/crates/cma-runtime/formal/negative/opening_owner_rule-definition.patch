@@ -1,0 +1,7 @@
+--- a/src/indexed_process_spec.rs
++++ b/src/indexed_process_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn opening_owner_rule(subject: MutationSubject<'_>, requested: &str, result: bool) -> bool {
+-    result <==> match subject {
++    result ==> match subject {
+         MutationSubject::OpenAgent { agent, .. } => agent@ == requested@,

@@ -1,0 +1,7 @@
+--- a/src/indexed_process_spec.rs
++++ b/src/indexed_process_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn held_generation_rule(current: u64, scope: u64, result: Option<u64>) -> bool {
+-    &&& (result is None <==> scope > current)
++    &&& (result is None ==> scope > current)
+     &&& (result is Some ==> (scope == 0 ==> result->Some_0 == current)

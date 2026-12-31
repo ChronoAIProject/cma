@@ -1,0 +1,7 @@
+--- a/src/indexed_process_spec.rs
++++ b/src/indexed_process_spec.rs
+@@ -82,3 +82,3 @@
+ pub open spec fn integrity_reply_rule(reply: &str, result: bool) -> bool {
+-    result <==> reply@ == "ok"@
++    result ==> reply@ == "ok"@
+ }

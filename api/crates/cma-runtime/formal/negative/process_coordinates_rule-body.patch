@@ -1,0 +1,7 @@
+--- a/src/indexed_process.rs
++++ b/src/indexed_process.rs
+@@ -152,3 +152,3 @@
+         (None,None) => true,
+-        (Some((cwd,home)),Some((dir,root))) => cwd == dir && home == root,
++        (Some((cwd,home)),Some((dir,root))) => cwd == dir || home == root,
+         _ => false,

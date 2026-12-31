@@ -1,0 +1,7 @@
+--- a/src/indexed_process_spec.rs
++++ b/src/indexed_process_spec.rs
+@@ -97,3 +97,3 @@
+ pub open spec fn sealed_generation_rule(admission: &str, stored: &[u8], expected: u64, result: bool) -> bool {
+-    result <==> (admission@ == "import_held"@ && crate::enforcement::fence_decoding_rule(stored@, Some(expected)))
++    result ==> (admission@ == "import_held"@ && crate::enforcement::fence_decoding_rule(stored@, Some(expected)))
+ }

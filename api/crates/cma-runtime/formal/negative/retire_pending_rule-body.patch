@@ -1,0 +1,7 @@
+--- a/src/indexed_process.rs
++++ b/src/indexed_process.rs
+@@ -75,3 +75,3 @@
+ pub fn retire_pending(status: JournalStatus) -> bool {
+-    !matches!(status, JournalStatus::Started)
++    matches!(status, JournalStatus::Started)
+ }

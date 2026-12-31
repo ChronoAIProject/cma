@@ -1,0 +1,7 @@
+--- a/src/indexed_process.rs
++++ b/src/indexed_process.rs
+@@ -31,3 +31,3 @@
+     match (recorded, requested) {
+-        (HeldKey::Resource(a), HeldKey::Resource(b)) => a == b,
++        (HeldKey::Resource(a), HeldKey::Resource(b)) => a != b,
+         (HeldKey::Generation(a), HeldKey::Generation(b)) => a == b,

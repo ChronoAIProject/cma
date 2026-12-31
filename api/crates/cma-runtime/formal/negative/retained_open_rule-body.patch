@@ -1,0 +1,7 @@
+--- a/src/indexed_process.rs
++++ b/src/indexed_process.rs
+@@ -130,3 +130,3 @@
+     match projected {
+-        Some(id) if id == operation => Some(true),
++        Some(id) if id != operation => Some(true),
+         _ => None,

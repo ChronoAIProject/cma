@@ -1,0 +1,7 @@
+--- a/src/indexed_process.rs
++++ b/src/indexed_process.rs
+@@ -64,3 +64,3 @@
+             (None, None) => {}
+-            (Some(a), Some(b)) if crate::enforcement::exact_bytes(a,b) => {}
++            (Some(a), Some(b)) if !crate::enforcement::exact_bytes(a,b) => {}
+             _ => return false,

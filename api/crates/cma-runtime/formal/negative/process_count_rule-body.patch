@@ -1,0 +1,7 @@
+--- a/src/indexed_process.rs
++++ b/src/indexed_process.rs
+@@ -144,3 +144,3 @@
+ pub fn process_count(count: u64) -> Option<i64> {
+-    if count > i64::MAX as u64 { None } else { Some(count as i64) }
++    if count >= i64::MAX as u64 { None } else { Some(count as i64) }
+ }

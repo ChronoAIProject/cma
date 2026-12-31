@@ -1,0 +1,7 @@
+--- a/src/indexed_process_spec.rs
++++ b/src/indexed_process_spec.rs
+@@ -86,3 +86,3 @@
+ pub open spec fn process_count_rule(count: u64, result: Option<i64>) -> bool {
+-    &&& (result is Some <==> count < 9223372036854775808)
++    &&& (result is Some ==> count < 9223372036854775808)
+     &&& (result is Some ==> result->Some_0 as int == count as int)

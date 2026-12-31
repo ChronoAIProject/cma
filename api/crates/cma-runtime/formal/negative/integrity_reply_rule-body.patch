@@ -1,0 +1,7 @@
+--- a/src/indexed_process.rs
++++ b/src/indexed_process.rs
+@@ -138,3 +138,3 @@
+ pub fn integrity_reply(reply: &str) -> bool {
+-    reply == "ok"
++    reply == "OK"
+ }

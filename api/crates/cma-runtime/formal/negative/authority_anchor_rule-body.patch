@@ -1,0 +1,7 @@
+--- a/src/indexed_process.rs
++++ b/src/indexed_process.rs
+@@ -46,3 +46,3 @@
+         (Some(_), _, _) => Some((0, maximum)),
+-        (_, Some(_), _) => Some((1, maximum)),
++        (_, Some(_), _) => Some((2, maximum)),
+         (_, _, Some(_)) => Some((2, maximum)),

@@ -1,0 +1,7 @@
+--- a/src/indexed_process_spec.rs
++++ b/src/indexed_process_spec.rs
+@@ -40,3 +40,3 @@
+ pub open spec fn stored_columns_rule(actual: [Option<&[u8]>; 3], source: [Option<&[u8]>; 3], result: bool) -> bool {
+-    result <==> (forall|i: int| 0 <= i < 3 ==> same_payload_rule(#[trigger] actual@[i], source@[i], true))
++    result ==> (forall|i: int| 0 <= i < 3 ==> same_payload_rule(#[trigger] actual@[i], source@[i], true))
+ }

@@ -399,7 +399,7 @@ fn ensure_exact(record: &Record, operation: &Operation) -> Result<()> {
 }
 
 // formal: blocked — Borrow the native Serde Status tag for the checked receipt and failure rule. | journal_shape_contract
-fn projected_status(status: Status) -> JournalStatus {
+pub(super) fn projected_status(status: Status) -> JournalStatus {
     match status {
         Status::Started => JournalStatus::Started,
         Status::Completed => JournalStatus::Completed,

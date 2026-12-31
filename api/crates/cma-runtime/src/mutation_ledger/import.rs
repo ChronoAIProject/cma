@@ -4,6 +4,8 @@ mod cleanup;
 
 use std::path::PathBuf;
 
+use cma_runtime::indexed_process as replay;
+use cma_runtime::{enforcement, indexed_authority, mutation_receipt};
 use rusqlite::params;
 
 use super::{authority, budget, fence, invalid, journal, processes, schema, storage_error};
@@ -11,7 +13,7 @@ use crate::config::RuntimeConfig;
 use crate::failure::Result;
 use crate::ledger_storage::Storage;
 use crate::mutation_authority::Record as Authority;
-use crate::mutation_journal::{process_history, Record, Status, Subject};
+use crate::mutation_journal::{process_history, Record, Subject};
 
 pub(crate) struct HeldImport {
     storage: Storage,
@@ -65,17 +67,15 @@ impl HeldImport {
         cleanup::finish(Err(error), self.close().await, "stage")
     }
 
+    // formal: core — Clone the held configuration at the checked generation. | indexed_process::held_generation
     fn scoped(&self, scope: u64) -> Result<RuntimeConfig> {
-        if scope > self.config.generation {
-            return Err(invalid());
-        }
         let mut config = self.config.clone();
-        if scope != 0 {
-            config.generation = scope;
-        }
+        config.generation =
+            replay::held_generation(self.config.generation, scope).ok_or_else(invalid)?;
         Ok(config)
     }
 
+    // formal: core — Keep the pre-write identity check, serving-reader validation and post-commit column comparison. | indexed_process::authority_anchor
     pub(crate) async fn authority(
         &self,
         scope: u64,
@@ -84,16 +84,18 @@ impl HeldImport {
     ) -> Result<()> {
         let config = self.scoped(scope)?;
         self.storage.call(move |db| {
-            let mut records = Vec::new();
-            for bytes in rows.iter().flatten() {
-                if bytes.len() > crate::mutation_authority::MAX_AUTHORITY_BYTES as usize {
+            let mut records = [None, None, None];
+            for (column, bytes) in records.iter_mut().zip(&rows) {
+                let Some(bytes) = bytes else { continue };
+                if !indexed_authority::authority_bytes(bytes.len(),crate::mutation_authority::MAX_AUTHORITY_BYTES as usize) {
                     return Err(invalid());
                 }
-                records.push(serde_json::from_slice::<Authority>(bytes).map_err(|_| invalid())?);
+                *column = Some(serde_json::from_slice::<Authority>(bytes).map_err(|_| invalid())?);
             }
-            let high = records.iter().map(|r| r.authority_fence).max().ok_or_else(invalid)?;
-            let resource = records[0].resource.clone();
-            if authority::key(&resource)? != key {
+            let fences = records.each_ref().map(|row| row.as_ref().map(|r| r.authority_fence));
+            let (anchor, high) = replay::authority_anchor(fences[0], fences[1], fences[2]).ok_or_else(invalid)?;
+            let resource = records[anchor].as_ref().ok_or_else(invalid)?.resource.clone();
+            if !replay::held_key(replay::HeldKey::Resource(&authority::key(&resource)?), replay::HeldKey::Resource(&key)) {
                 return Err(invalid());
             }
             let tx = db.transaction().map_err(|_| storage_error())?;
@@ -103,7 +105,7 @@ impl HeldImport {
             // Reuse the serving reader's exact scoped identity, disposition,
             // history and unsigned high-water checks on the imported bytes.
             authority::load(&tx, &config, &resource, &scope.to_be_bytes())?;
-            for record in &records {
+            for record in records.iter().flatten() {
                 journal::reserve(&tx, &config, &record.operation())?;
             }
             tx.execute("UPDATE accounting SET authority=authority+1 WHERE singleton=1", [])
@@ -114,46 +116,44 @@ impl HeldImport {
                 "SELECT present,first_absent,last_absent FROM authority WHERE scope=? AND resource=?",
                 params![scope.to_be_bytes().as_slice(),key], |r| Ok([r.get(0)?,r.get(1)?,r.get(2)?]))
                 .map_err(|_| storage_error())?;
-            if stored != rows { return Err(invalid()); }
+            if !replay::stored_columns(stored.each_ref().map(|cell| cell.as_deref()),rows.each_ref().map(|cell| cell.as_deref())) { return Err(invalid()); }
             Ok(())
         }).await
     }
 
+    // formal: core — Validate the wire journal, reserve before persistence, and release the pending debit for terminal states. | indexed_process::retire_pending
     pub(crate) async fn journal(&self, scope: u64, bytes: Vec<u8>) -> Result<()> {
         let config = self.scoped(scope)?;
         self.storage.call(move |db| {
             let record = Record::decode(&bytes, &config)?;
             let operation = record.operation();
-            if journal::scope(&config, &operation) != scope.to_be_bytes() {
+            if !replay::held_key(replay::HeldKey::Generation(u64::from_be_bytes(journal::scope(&config,&operation))),replay::HeldKey::Generation(scope)) {
                 return Err(invalid());
             }
-            let status = match record.status() {
-                Status::Started => 1,
-                Status::Completed => 2,
-                Status::Failed => 3,
-                Status::Indeterminate => 4,
-            };
+            let state = crate::mutation_journal::projected_status(record.status());
+            let status = mutation_receipt::journal_state(state);
             let tx = db.transaction().map_err(|_| storage_error())?;
             journal::reserve(&tx, &config, &operation)?;
             let normal: bool = tx.query_row("SELECT normal FROM operations WHERE scope=? AND operation_id=?",
                 params![scope.to_be_bytes().as_slice(),operation.operation_id], |r| r.get(0))
                 .map_err(|_| storage_error())?;
-            if tx.execute("UPDATE operations SET status=?,record=? WHERE scope=? AND operation_id=? AND status=0",
+            if !mutation_receipt::debit_applied(tx.execute("UPDATE operations SET status=?,record=? WHERE scope=? AND operation_id=? AND status=0",
                 params![status,bytes,scope.to_be_bytes().as_slice(),operation.operation_id])
-                .map_err(|_| storage_error())? != 1 { return Err(invalid()); }
+                .map_err(|_| storage_error())?) { return Err(invalid()); }
             processes::update(&tx, &config, &record)?;
-            if status > 1 { budget::finish(&tx, &scope.to_be_bytes(), normal)?; }
+            if replay::retire_pending(state) { budget::finish(&tx, &scope.to_be_bytes(), normal)?; }
             budget::revision(&tx)?;
             tx.commit().map_err(|_| storage_error())?;
             let stored: Vec<u8> = db.query_row("SELECT record FROM operations WHERE scope=? AND operation_id=?",
                 params![scope.to_be_bytes().as_slice(),operation.operation_id], |r| r.get(0))
                 .map_err(|_| storage_error())?;
-            if stored != bytes { return Err(invalid()); }
+            if !enforcement::exact_bytes(&stored,&bytes) { return Err(invalid()); }
             Ok(())
         }).await
     }
 
     /// Recheck process lineage after all Opens and Closes have been imported.
+    // formal: core — Validate stored identities and history before reading closure and projection evidence. | indexed_process::retained_open
     pub(crate) async fn verify_process(&self, scope: u64, bytes: Vec<u8>) -> Result<bool> {
         let config = self.scoped(scope)?;
         self.storage.call(move |db| {
@@ -161,7 +161,7 @@ impl HeldImport {
             let record = Record::decode(&bytes, &config)?;
             let operation = record.operation();
             let scope = scope.to_be_bytes();
-            if journal::scope(&config, &operation) != scope {
+            if !replay::held_key(replay::HeldKey::Generation(u64::from_be_bytes(journal::scope(&config,&operation))),replay::HeldKey::Generation(u64::from_be_bytes(scope))) {
                 return Err(invalid());
             }
             process_history::validate(&operation, |id| journal::load_id(db, &config, &scope, id))?;
@@ -173,19 +173,19 @@ impl HeldImport {
             let closed: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM operations WHERE scope=? AND operation_id=? AND status=2)",
                 params![scope.as_slice(),Close.operation_id(&agent_id, incarnation)], |r| r.get(0))
                 .map_err(|_| storage_error())?;
-            let expected_live = record.status() != Status::Failed && !closed;
+            let state = crate::mutation_journal::projected_status(record.status());
             let projected = processes::projected_open(db, &config, &scope, &agent_id)?;
-            if expected_live && projected.as_ref().is_none_or(|open| open.id != operation.operation_id) {
-                return Err(invalid());
-            }
+            let expected_live = replay::retained_open(state,closed,&operation.operation_id,projected.as_ref().map(|o|o.id.as_str()))
+                .ok_or_else(invalid)?;
             let actual: Option<(String,String)> = db.query_row("SELECT cwd,home FROM logical_processes WHERE scope=? AND agent=?",
                 params![scope.as_slice(),agent_id], |r| Ok((r.get(0)?,r.get(1)?)))
                 .optional().map_err(|_| storage_error())?;
-            if actual != projected.map(|open| (open.cwd, open.home)) { return Err(invalid()); }
+            if !replay::process_coordinates(actual.as_ref().map(|(cwd,home)|(cwd.as_str(),home.as_str())),projected.as_ref().map(|open|(open.cwd.as_str(),open.home.as_str()))) { return Err(invalid()); }
             Ok(expected_live)
         }).await
     }
 
+    // formal: core — Keep the held seal, schema refusal and integrity read in order before accepting counters. | indexed_process::sealed_generation
     pub(crate) async fn finish(self, expected_processes: u64) -> Result<serde_json::Value> {
         let config = self.config;
         let directory = self.directory;
@@ -197,7 +197,7 @@ impl HeldImport {
             }
             let (admission,generation): (String,Vec<u8>) = db.query_row("SELECT admission,generation FROM metadata WHERE singleton=1", [], |r| Ok((r.get(0)?,r.get(1)?)))
                 .map_err(|_| invalid())?;
-            if admission != "import_held" || fence::decode(&generation)? != config.generation { return Err(invalid()); }
+            if !replay::sealed_generation(&admission,&generation,config.generation) { return Err(invalid()); }
             // This read performs complete schema/identity validation and must
             // refuse before any serving generation update or recovery.
             match schema::open(db, &config, false) {
@@ -205,7 +205,7 @@ impl HeldImport {
                 _ => return Err(invalid()),
             }
             let integrity: String = db.query_row("PRAGMA quick_check(1)", [], |r| r.get(0)).map_err(|_| invalid())?;
-            if integrity != "ok" { return Err(invalid()); }
+            if !replay::integrity_reply(&integrity) { return Err(invalid()); }
             verify_counters(db, expected_processes)?;
             let (operations, terminal, authority, reserved): (i64,i64,i64,i64) = db.query_row(
                 "SELECT operations,terminal,authority,reserved FROM accounting WHERE singleton=1", [],
@@ -222,8 +222,9 @@ impl HeldImport {
 #[path = "import_tests.rs"]
 mod tests;
 
+// formal: core — Bind the signed process count to the exact SQL audit at the stored scope. | indexed_process::process_count
 fn verify_counters(db: &rusqlite::Connection, expected_processes: u64) -> Result<()> {
-    let expected_processes = i64::try_from(expected_processes).map_err(|_| invalid())?;
+    let expected_processes = replay::process_count(expected_processes).ok_or_else(invalid)?;
     let valid: bool = db.query_row(
         "SELECT operations=(SELECT count(*) FROM operations)
          AND authority=(SELECT count(*) FROM authority)

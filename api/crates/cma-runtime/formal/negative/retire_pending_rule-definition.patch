@@ -1,0 +1,7 @@
+--- a/src/indexed_process_spec.rs
++++ b/src/indexed_process_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn retire_pending_rule(status: JournalStatus, result: bool) -> bool {
+-    !result <==> status is Started
++    !result <== status is Started
+ }

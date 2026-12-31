@@ -1,0 +1,7 @@
+--- a/src/indexed_process.rs
++++ b/src/indexed_process.rs
+@@ -160,3 +160,3 @@
+ pub fn sealed_generation(admission: &str, stored: &[u8], expected: u64) -> bool {
+-    admission == "import_held" && crate::enforcement::decode_fence(stored) == Some(expected)
++    admission == "import_held" && crate::enforcement::decode_fence(stored) == Some(0)
+ }

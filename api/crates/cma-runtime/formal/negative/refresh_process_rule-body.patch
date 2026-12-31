@@ -1,0 +1,7 @@
+--- a/src/indexed_process.rs
++++ b/src/indexed_process.rs
+@@ -100,3 +100,3 @@
+ pub fn refresh_process(inserted: usize) -> bool {
+-    inserted == 0
++    inserted == 1
+ }
