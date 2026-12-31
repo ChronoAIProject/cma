@@ -1162,3 +1162,6 @@ mod recovery_agent_fence;
 
 #[path = "boundary/receiver_incarnation_readback.rs"]
 mod receiver_incarnation_readback;
+
+#[path = "boundary/agent_log_audit_command.rs"]
+mod agent_log_audit_command;

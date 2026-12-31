@@ -1,13 +1,16 @@
 //! Pure argument parsing. The shared operator dispatcher owns credentials,
 //! authority preflight, deadlines and execution; parsing performs no I/O.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Action {
-    RunUnit,
-    Cancel,
-    Install,
-}
+pub mod rules;
 
+pub use rules::Action;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("audit_command_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub struct Command {
     pub action: Action,
@@ -15,31 +18,25 @@ pub struct Command {
     pub audit_id: String,
 }
 
+/// Claim the command only when the first argument has the audit prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures agent_log_audit_dispatch_rule(arguments@, result),
+))]
 pub fn is_command(arguments: &[String]) -> bool {
-    arguments
-        .first()
-        .is_some_and(|arg| arg.starts_with("--agent-log-audit-"))
+    !arguments.is_empty() && rules::has_audit_prefix(arguments[0].as_str().as_bytes())
 }
 
+/// Reject the wrong operand count before resolving the action and validating identifiers.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures agent_log_audit_parse_rule(arguments@, result),
+))]
 pub fn parse(arguments: &[String]) -> Result<Command, &'static str> {
-    let [action, agent_id, audit_id] = arguments else {
+    let Some((action, agent_id, audit_id)) = rules::operands(arguments) else {
         return Err("expected one audit action, Agent identifier and audit identifier");
     };
-    let action = match action.as_str() {
-        "--agent-log-audit-unit" => Action::RunUnit,
-        "--agent-log-audit-cancel" => Action::Cancel,
-        "--agent-log-audit-install" => Action::Install,
-        _ => return Err("unsupported Agent log audit action"),
-    };
-    for (value, maximum) in [(agent_id, 512), (audit_id, 128)] {
-        if value.is_empty()
-            || value.len() > maximum
-            || value.starts_with('-')
-            || value == "*"
-            || value.chars().any(|c| c.is_whitespace() || c.is_control())
-        {
-            return Err("invalid Agent log audit identifier");
-        }
+    let action = rules::action(action.as_str()).ok_or("unsupported Agent log audit action")?;
+    if !rules::identifier(agent_id.as_str(), 512) || !rules::identifier(audit_id.as_str(), 128) {
+        return Err("invalid Agent log audit identifier");
     }
     Ok(Command {
         action,
