@@ -3,6 +3,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("remaining_spec.rs");
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const NANOS_PER_SECOND: u128 = 1_000_000_000;
 
 /// Rule — Subtract elapsed time, floor at zero, and keep the full duration range.
