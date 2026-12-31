@@ -2,6 +2,9 @@
 
 use std::time::Duration;
 
+use cma_core_store::sandbox_storage::admission_attempts::{
+    AdmissionParts, AdmissionReceipt, AdmissionRows, HitProof, PreparedHit,
+};
 use cma_core_store::sandbox_storage::admission_replay::rules::{
     admission_insert_failure, admission_settings_failure, AdmissionSettingsFailure,
 };
@@ -14,6 +17,7 @@ use layer2_core::sandbox::store::{
 use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind, SandboxOrigin};
 use mongodb::bson::{doc, Bson, DateTime};
 
+use super::native_prepared::{PreparedCommit, PreparedConsumption};
 use super::outbox_debts::{DebtWriter, WriterError};
 use super::sandbox_events::event_document;
 use super::sandbox_mongo::{is_duplicate_key, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
@@ -28,42 +32,20 @@ mod catalogue;
 mod global;
 mod owner_quota;
 mod public_owner;
-mod retry;
 pub(super) use cma_core_store::sandbox_storage::admission_replay::origin_filter;
 mod runtime_image_origin;
 mod trigger_machine;
 
-pub(super) enum AdmissionError {
-    Domain(SandboxStoreError),
-    Driver(mongodb::error::Error),
-    Retry(mongodb::error::Error),
-    Duplicate,
-    PreparedLeaseBusy(Option<super::native_prepared::ReadyProofRequest>),
-}
+pub(super) type AdmissionError =
+    cma_core_store::sandbox_storage::admission_attempts::AdmissionError<
+        super::native_prepared::ReadyProofRequest,
+    >;
 
 impl From<super::agent_conversation_store::ApplyError> for AdmissionError {
     fn from(error: super::agent_conversation_store::ApplyError) -> Self {
         match error {
             super::agent_conversation_store::ApplyError::Domain(error) => Self::Domain(error),
             super::agent_conversation_store::ApplyError::Driver(error) => Self::Driver(error),
-        }
-    }
-}
-
-enum AdmissionReceipt {
-    Created {
-        sandbox: Sandbox,
-        event: SandboxEvent,
-        prepared_outcome: &'static str,
-    },
-    Existing(Sandbox),
-}
-
-impl AdmissionReceipt {
-    fn into_result(self) -> SandboxAdmissionResult {
-        match self {
-            Self::Created { sandbox, .. } => SandboxAdmissionResult::Created(sandbox),
-            Self::Existing(sandbox) => SandboxAdmissionResult::Existing(sandbox),
         }
     }
 }
@@ -109,6 +91,104 @@ impl SandboxAdmissionStore for MongoSandboxStore {
         };
         self.notify_sandbox_admitted(sandbox_id);
         Ok(result)
+    }
+}
+
+/// What an attempt needs besides the admission itself.
+struct AdmissionSource<'a, F> {
+    store: &'a MongoSandboxStore,
+    observe: F,
+    catalogue: bool,
+}
+
+const ADMISSION_ROWS: AdmissionRows = AdmissionRows {
+    replay: super::sandboxes::read_sandbox_admission_replay,
+    sandbox: super::sandboxes::read_sandbox,
+};
+
+impl MongoSandboxStore {
+    async fn commit_sandbox_admission(
+        &self,
+        admission: SandboxAdmission,
+    ) -> Result<SandboxAdmissionResult, SandboxStoreError> {
+        self.commit_sandbox_admission_observing(admission, layer2_core::now_rfc3339)
+            .await
+    }
+
+    // The explicit observation clock keeps the immutable admission event separate
+    // from live lease/health decisions, including deterministic persistence tests.
+    pub(in crate::store) async fn commit_sandbox_admission_observing<F>(
+        &self,
+        admission: SandboxAdmission,
+        observe: F,
+    ) -> Result<SandboxAdmissionResult, SandboxStoreError>
+    where
+        F: Fn() -> String + Send + Sync,
+    {
+        self.commit_sandbox_admission_inner(admission, observe, false)
+            .await
+    }
+
+    async fn commit_catalogue_sandbox_admission(
+        &self,
+        admission: SandboxAdmission,
+    ) -> Result<SandboxAdmissionResult, SandboxStoreError> {
+        self.commit_sandbox_admission_inner(admission, layer2_core::now_rfc3339, true)
+            .await
+    }
+
+    async fn commit_sandbox_admission_inner<F>(
+        &self,
+        admission: SandboxAdmission,
+        observe: F,
+        catalogue: bool,
+    ) -> Result<SandboxAdmissionResult, SandboxStoreError>
+    where
+        F: Fn() -> String + Send + Sync,
+    {
+        let source = AdmissionSource {
+            store: self,
+            observe,
+            catalogue,
+        };
+        let parts = AdmissionParts {
+            store: &source,
+            // Keep the transaction future out of the retry and request poll frames.
+            apply: |source, admission, session, attempt| {
+                Box::pin(apply(
+                    source.store,
+                    admission,
+                    session,
+                    &source.observe,
+                    attempt.wait_for_prepared_lease,
+                    attempt.retrying,
+                    source.catalogue,
+                ))
+            },
+            request_health: |source, due| source.store.request_prepared_ready_health(due),
+            prepared_hit: |source, hit| {
+                let consumption = prepared_consumption(hit);
+                source.store.prepared_consumptions.committed(consumption);
+            },
+            rows: ADMISSION_ROWS,
+        };
+        self.core()
+            .commit_sandbox_admission(&admission, &parts)
+            .await
+    }
+}
+
+/// A committed prepared hit, as the PreparedBuffer worker of its lane takes it.
+fn prepared_consumption(hit: PreparedHit) -> PreparedConsumption {
+    PreparedConsumption {
+        operation_id: hit.operation_id,
+        reservation_id: hit.reservation_id,
+        sandbox_id: hit.sandbox_id,
+        lane: hit.lane,
+        commit: match hit.proof {
+            HitProof::Confirmed => PreparedCommit::Confirmed,
+            HitProof::Reconciled => PreparedCommit::Reconciled,
+        },
     }
 }
 
@@ -479,22 +559,10 @@ fn classify_insert(error: mongodb::error::Error) -> AdmissionError {
 }
 
 #[cfg(test)]
+mod commit_readback_tests;
+#[cfg(test)]
 #[path = "sandbox_admission_tests.rs"]
 mod tests;
-
-async fn durable_replay(
-    store: &MongoSandboxStore,
-    admission: &SandboxAdmission,
-) -> Result<Option<Sandbox>, SandboxStoreError> {
-    store
-        .core()
-        .read_sandbox_admission_replay(
-            admission,
-            super::work_schema::query,
-            super::sandboxes::read_sandbox_admission_replay,
-        )
-        .await
-}
 
 #[cfg(test)]
 fn unique_origin_replay(

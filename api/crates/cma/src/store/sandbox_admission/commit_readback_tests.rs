@@ -1,6 +1,16 @@
 use super::*;
 use crate::store::sandbox_admission_mongo_integration_tests::sandbox;
 
+async fn reconcile(
+    store: &MongoSandboxStore,
+    admission: &SandboxAdmission,
+    receipt: &AdmissionReceipt,
+) -> Result<Option<SandboxAdmissionResult>, SandboxStoreError> {
+    let core = store.core();
+    core.reconcile_sandbox_admission(admission, receipt, ADMISSION_ROWS)
+        .await
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn unknown_sandbox_admission_reconciles_only_the_original_evidence() {
