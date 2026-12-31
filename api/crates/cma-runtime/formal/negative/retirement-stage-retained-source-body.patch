@@ -1,5 +1,7 @@
 --- a/src/retirement_stage_rules.rs
 +++ b/src/retirement_stage_rules.rs
-@@ -89,1 +89,1 @@
+@@ -96,3 +96,3 @@
+ pub fn retirement_source(source: SourceKind, temporary: bool) -> Option<u8> {
 -    if temporary {
 +    if !temporary {
+         return None;

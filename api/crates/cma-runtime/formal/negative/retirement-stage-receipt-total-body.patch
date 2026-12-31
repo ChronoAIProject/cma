@@ -1,5 +1,7 @@
 --- a/src/retirement_stage_rules.rs
 +++ b/src/retirement_stage_rules.rs
-@@ -63,1 +63,1 @@
+@@ -67,3 +67,3 @@
+     if complete {
 -        return None;
 +        return Some((records, bytes));
+     }
