@@ -5,6 +5,8 @@ use cma_core_store::sandbox_storage::agent_records::{
     rules::{agent_create, AgentCreateRefusal},
     AgentRowRepairs,
 };
+use cma_core_store::sandbox_storage::agent_save::OwnerScope;
+use cma_core_store::sandbox_transactions::ApplyError;
 use layer2_core::ids::{AgentId, SubjectId};
 use layer2_core::sandbox::store::{
     AgentStore, Page, PageRequest, SandboxStoreError, MAX_PAGE_SIZE,
@@ -13,6 +15,10 @@ use layer2_core::sandbox::Agent;
 use mongodb::bson::{doc, Document};
 use mongodb::Collection;
 
+use super::agent_ownership::{
+    admission::{store_deadline, AdmittedOpenError},
+    FenceError,
+};
 use super::sandbox_mongo::MongoSandboxStore;
 
 pub(super) use cma_core_store::create_rollback::{startup_operation_id, STARTUP_UNCLAIMED};
@@ -20,7 +26,6 @@ pub(super) use cma_core_store::sandbox_storage::agent_operation::revive_child_le
 pub(super) use cma_core_store::sandbox_storage::agent_records::{
     agent_document, agent_replacement_fields, insert_startup_lease, LIVE_STATUSES,
 };
-pub(super) mod save;
 
 /// Both repairs still have their owners in this crate.
 const REPAIRS: AgentRowRepairs = AgentRowRepairs {
@@ -31,6 +36,37 @@ const REPAIRS: AgentRowRepairs = AgentRowRepairs {
 
 pub(super) fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError> {
     agent_records::read_agent(document, REPAIRS)
+}
+
+/// The ownership of this process, which Core Store has no access to.
+fn owner_scope<'a>(
+    store: &'a MongoSandboxStore,
+    agent: &AgentId,
+) -> OwnerScope<'a, MongoSandboxStore> {
+    OwnerScope {
+        store,
+        scoped: store.agent_ownership.is_some()
+            && layer2_core::agent_ownership::execution_owner().is_some(),
+        member: store.admitted_owner_member(agent),
+        open: |store, member| {
+            Box::pin(async move {
+                let opened = store.open_admitted_session(member, store_deadline(), "agent_save");
+                opened.await.map_err(|error| match error {
+                    AdmittedOpenError::Driver(error) => ApplyError::Driver(error),
+                    timeout => ApplyError::Domain(timeout.into_store()),
+                })
+            })
+        },
+        fence: |store, agent, session| {
+            Box::pin(async move {
+                let fenced = store.fence_agent_effect_transaction(agent, session);
+                fenced.await.map_err(|error| match error {
+                    FenceError::Domain(error) => ApplyError::Domain(error),
+                    FenceError::Driver(error) => ApplyError::Driver(error),
+                })
+            })
+        },
+    }
 }
 
 pub(super) fn validate_agent_record(
@@ -122,7 +158,10 @@ impl AgentStore for MongoSandboxStore {
         expected_revision: u64,
         agent: Agent,
     ) -> Result<(), SandboxStoreError> {
-        save::save(self, expected_revision, agent).await
+        let owner = owner_scope(self, &agent.id);
+        self.core()
+            .save_agent(expected_revision, &agent, REPAIRS, owner)
+            .await
     }
 
     async fn list_agents(

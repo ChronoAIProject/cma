@@ -1,198 +1,272 @@
-//! Preserve legacy CAS, joining an owner fence for scoped transport effects.
-use super::super::native_retirement_action;
-use super::super::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, record_bson, signed, start_transaction, CommitOutcome,
-    MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
-};
-use super::{agent_replacement_fields, read_agent};
-use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
-use crate::store::agent_ownership::FenceError;
-use crate::store::agent_title_state::record_title_value;
-use crate::store::transaction_terminal::{with_member_permit, GuardedTerminal as _};
-use cma_core_store::sandbox_storage::agent_records::classify_agent_miss;
-use cma_core_store::sandbox_storage::retirement_child_writes::adds_obligation;
-use layer2_core::ids::{AgentId, SandboxId};
-use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::Agent;
-use mongodb::bson::{doc, Bson, Document};
+//! The save of an Agent. It replaces only the row that its caller has read.
 
-pub(super) async fn save(
-    store: &MongoSandboxStore,
-    expected_revision: u64,
-    agent: Agent,
-) -> Result<(), SandboxStoreError> {
-    if agent.revision
-        != expected_revision
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let filter = doc! {
-        "_id": agent.id.as_str(),
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "revision": signed(expected_revision, "expected agent revision")
-            .map_err(|_| SandboxStoreError::Conflict)?,
-        "last_seq": signed(agent.conversation.last_seq, "agent log sequence")
-            .map_err(SandboxStoreError::Corrupt)?,
-        "channel_reuse_cleanup_execution": { "$exists": false },
-    "channel_history_seal": { "$exists": false },
-        "record.title": record_title_value(&agent),
-        "owner": agent.owner.as_str(),
-        "record.owner": agent.owner.as_str(),
-        "sandbox_id": agent.sandbox_id.as_str(),
-        "record.sandbox_id": agent.sandbox_id.as_str(),
-        "workspace_id": agent.workspace_id.as_str(),
-        "record.workspace_id": agent.workspace_id.as_str(),
-        "worktree_id": agent.worktree_id.as_str(),
-        "record.worktree_id": agent.worktree_id.as_str(),
-        "record.work.worktree_recoveries": if agent.work.worktree_recoveries.is_empty() {
-            Bson::Null
-        } else {
-            record_bson(&agent.work.worktree_recoveries).map_err(SandboxStoreError::Corrupt)?
-        },
-        "record.profile": record_bson(&agent.profile)
-            .map_err(SandboxStoreError::Corrupt)?,
-        "record.conversation.settings": record_bson(&agent.conversation.settings)
-            .map_err(SandboxStoreError::Corrupt)?,
-        "record.work.resolved_skills": record_bson(&agent.work.resolved_skills)
-            .map_err(SandboxStoreError::Corrupt)?,
-        "record.work.live_skills": if agent.work.live_skills.is_empty() { Bson::Null } else {
-            record_bson(&agent.work.live_skills).map_err(SandboxStoreError::Corrupt)?
-        },
-    };
-    let current_row = store
-        .agents
-        .find_one(doc! { "_id": agent.id.as_str() })
-        .await
-        .map_err(driver)?
-        .ok_or(SandboxStoreError::Conflict)?;
-    let current = read_agent(&current_row)?;
-    if current.conversation.turn_timeout != agent.conversation.turn_timeout {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let mut fields = agent_replacement_fields(&agent)?;
-    super::super::agent_log_integrity::carry_integrity_for_revision(
-        &current_row,
-        &current,
-        &agent,
-        &mut fields,
-    )?;
-    let new_obligation = adds_obligation(&current, &agent).then_some(&current.sandbox_id);
-    let result = update(store, &agent.id, filter, fields, new_obligation).await?;
-    if result.matched_count == 1 {
-        Ok(())
-    } else {
-        Err(classify_agent_miss(&store.agents, &agent.id).await?)
-    }
+use cma_kit_mongo::transactions::is_duplicate_key;
+use layer2_core::sandbox::{store::SandboxStoreError, Agent};
+use layer2_core::{AgentId, SandboxId};
+use mongodb::{
+    bson::{doc, Bson, Document},
+    error::Error,
+    results::UpdateResult,
+    ClientSession,
+};
+use serde::Serialize;
+
+use super::agent_records::{
+    agent_replacement_fields, classify_agent_miss, read_agent, AgentRowRepairs,
+};
+use super::retirement_child_writes::adds_obligation;
+use super::retirement_receipt::rules::retirement_receipt_attempts;
+use super::{record_bson, signed};
+use crate::agent_log_storage::legacy_append::carry_integrity_for_revision;
+use crate::agent_title_state::record_title_value;
+use crate::confirmed_write::rules::{unsent_write_step, UnsentEnd, UnsentWrite};
+use crate::sandbox_transactions::retirement_attempts::{
+    retryable_body_error,
+    rules::{retirement_commit_step, RetirementCommit},
+    AttemptFuture,
+};
+use crate::sandbox_transactions::ApplyError;
+use crate::transaction_terminal::guarded::{
+    with_member_permit, AdmittedTransaction, GuardedSession,
+};
+use crate::transaction_terminal::publication::{
+    commit_transaction, start_transaction, CommitOutcome,
+};
+use crate::transaction_terminal::GuardedTerminal as _;
+use crate::work_schema::envelope::query;
+use crate::worktrees::rules::{cas_matched_one, permits_save};
+use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
+
+pub mod rules;
+use rules::{agent_save_route, agent_save_terms, stored_list, AgentChange, AgentSaveRoute};
+
+/// A session with the admission that its owner needs for a write.
+pub type AdmittedSession = (GuardedSession, Option<AdmittedTransaction>);
+
+/// The ownership of an Agent, which the application holds. `C` is its store.
+pub struct OwnerScope<'c, C> {
+    pub store: &'c C,
+    /// Whether the caller works under the ownership of an Agent.
+    pub scoped: bool,
+    /// The member whose write needs an admission.
+    pub member: Option<String>,
+    pub open: for<'a> fn(&'a C, Option<&'a str>) -> AttemptFuture<'a, AdmittedSession, ApplyError>,
+    pub fence:
+        for<'a> fn(&'a C, &'a AgentId, &'a mut ClientSession) -> AttemptFuture<'a, (), ApplyError>,
 }
 
-async fn update(
-    store: &MongoSandboxStore,
-    id: &AgentId,
-    filter: Document,
-    fields: Document,
-    new_obligation: Option<&SandboxId>,
-) -> Result<mongodb::results::UpdateResult, SandboxStoreError> {
-    let update = doc! {"$set": fields};
-    let owner_scoped = store.agent_ownership.is_some()
-        && layer2_core::agent_ownership::execution_owner().is_some();
-    if new_obligation.is_none() && !owner_scoped {
-        return store
-            .agents
-            .update_one(filter, update)
-            .await
-            .map_err(driver);
-    }
-    let member = store.admitted_owner_member(id);
-    for _ in 0..TRANSACTION_ATTEMPTS {
-        let (mut session, admission) = match store
-            .open_admitted_session(member.as_deref(), store_deadline(), "agent_save")
-            .await
-        {
-            Ok(opened) => opened,
-            Err(AdmittedOpenError::Timeout) => {
-                return Err(SandboxStoreError::Unavailable(
-                    "member write admission deadline exceeded".into(),
-                ))
-            }
-            Err(AdmittedOpenError::Driver(error))
-                if native_retirement_action::retryable_body_error(&error) =>
-            {
-                continue
-            }
-            Err(AdmittedOpenError::Driver(error)) => return Err(driver(error)),
+/// The row as it was read, and its replacement.
+struct AgentWrite<'a> {
+    id: &'a AgentId,
+    observed: Document,
+    update: Document,
+}
+
+impl CoreStore {
+    /// Save an Agent at the revision after `expected_revision`. New cleanup work also fences its Sandbox.
+    pub async fn save_agent<C: Sync>(
+        &self,
+        expected_revision: u64,
+        agent: &Agent,
+        repairs: AgentRowRepairs,
+        owner: OwnerScope<'_, C>,
+    ) -> Result<(), SandboxStoreError> {
+        let revision = observed_revision(expected_revision, agent.revision)?;
+        let observed = observed_agent(revision, agent)?;
+        let agents = self.agents();
+        let read = agents.find_one(doc! { "_id": agent.id.as_str() });
+        let row = read.await.map_err(driver)?;
+        let row = row.ok_or(SandboxStoreError::Conflict)?;
+        let current = read_agent(&row, repairs)?;
+        let route = agent_save_route(AgentChange {
+            same_timeout: current.conversation.turn_timeout == agent.conversation.turn_timeout,
+            adds_debt: adds_obligation(&current, agent),
+            owner_scoped: owner.scoped,
+        });
+        let fences_parent = match route {
+            AgentSaveRoute::Conflict => return Err(SandboxStoreError::Conflict),
+            AgentSaveRoute::Plain => None,
+            AgentSaveRoute::Fenced { parent } => Some(parent),
         };
-        let outcome = with_member_permit(admission, async {
-            if let Err(error) = start_transaction(&mut session).await {
-                let _ = session.abort_guarded().await;
-                if native_retirement_action::retryable_body_error(&error) {
-                    return Ok(None);
-                }
-                return Err(driver(error));
+        let mut fields = agent_replacement_fields(agent)?;
+        carry_integrity_for_revision(&row, &current, agent, &mut fields)?;
+        let write = AgentWrite {
+            id: &agent.id,
+            observed,
+            update: doc! { "$set": fields },
+        };
+        let saved = match fences_parent {
+            None => {
+                let update = agents.update_one(write.observed, write.update);
+                update.await.map_err(driver)?
             }
-            if let Err(error) = store.fence_agent_effect_transaction(id, &mut session).await {
-                let _ = session.abort_guarded().await;
-                return match error {
-                    FenceError::Driver(error)
-                        if native_retirement_action::retryable_body_error(&error) =>
-                    {
-                        Ok(None)
-                    }
-                    FenceError::Driver(error) => Err(driver(error)),
-                    FenceError::Domain(error) => Err(error),
-                };
+            Some(parent) => {
+                let parent = parent.then_some(&current.sandbox_id);
+                self.fenced_save(&write, parent, &owner).await?
             }
-            if let Some(sandbox) = new_obligation {
-                match store
-                    .core()
-                    .fence_retirement_obligation(
-                        sandbox.as_str(),
-                        &mut session,
-                        crate::store::work_schema::query,
-                    )
-                    .await
-                {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        let _ = session.abort_guarded().await;
-                        return Err(SandboxStoreError::Conflict);
-                    }
-                    Err(error) if native_retirement_action::retryable_body_error(&error) => {
-                        let _ = session.abort_guarded().await;
-                        return Ok(None);
-                    }
-                    Err(error) => return Err(driver(error)),
+        };
+        self.saved_agent(&agent.id, saved).await
+    }
+
+    async fn saved_agent(
+        &self,
+        id: &AgentId,
+        saved: UpdateResult,
+    ) -> Result<(), SandboxStoreError> {
+        if cas_matched_one(saved.matched_count) {
+            return Ok(());
+        }
+        Err(classify_agent_miss(&self.agents(), id).await?)
+    }
+
+    async fn fenced_save<C: Sync>(
+        &self,
+        write: &AgentWrite<'_>,
+        parent: Option<&SandboxId>,
+        owner: &OwnerScope<'_, C>,
+    ) -> Result<UpdateResult, SandboxStoreError> {
+        for _ in retirement_receipt_attempts() {
+            let opened = (owner.open)(owner.store, owner.member.as_deref()).await;
+            let round = match opened {
+                Ok((mut session, admission)) => {
+                    let round = self.save_round(write, parent, owner, &mut session);
+                    with_member_permit(admission, round).await?
                 }
-            }
-            let result = match store
-                .agents
-                .update_one(filter.clone(), update.clone())
-                .session(&mut session)
-                .await
-            {
-                Ok(result) => result,
-                Err(error) if native_retirement_action::retryable_body_error(&error) => {
-                    let _ = session.abort_guarded().await;
-                    return Ok(None);
-                }
-                Err(error) => return Err(driver(error)),
+                Err(error) => unsent_round(None, error).await?,
             };
-            match commit_transaction(&mut session).await {
-                CommitOutcome::Committed => Ok(Some(result)),
-                CommitOutcome::Retry(_) => Ok(None),
-                CommitOutcome::Unknown(error) | CommitOutcome::Failed(error) => Err(driver(error)),
+            if let Some(saved) = round {
+                return Ok(saved);
             }
-        })
-        .await?;
-        if let Some(result) = outcome {
-            return Ok(result);
+        }
+        Err(SandboxStoreError::Conflict)
+    }
+
+    async fn save_round<C: Sync>(
+        &self,
+        write: &AgentWrite<'_>,
+        parent: Option<&SandboxId>,
+        owner: &OwnerScope<'_, C>,
+        session: &mut ClientSession,
+    ) -> Result<Option<UpdateResult>, SandboxStoreError> {
+        let written = self
+            .save_in_transaction(write, parent, owner, session)
+            .await;
+        let saved = match written {
+            Ok(saved) => saved,
+            Err(error) => return unsent_round(Some(session), error).await,
+        };
+        let outcome: CommitOutcome = commit_transaction(session).await;
+        match retirement_commit_step(outcome, saved) {
+            RetirementCommit::Sealed(saved) => Ok(Some(saved)),
+            RetirementCommit::Again => Ok(None),
+            RetirementCommit::Confirm(_, error) | RetirementCommit::Unavailable(error) => {
+                Err(driver(error))
+            }
         }
     }
-    Err(SandboxStoreError::Conflict)
+
+    async fn save_in_transaction<C: Sync>(
+        &self,
+        write: &AgentWrite<'_>,
+        parent: Option<&SandboxId>,
+        owner: &OwnerScope<'_, C>,
+        session: &mut ClientSession,
+    ) -> Result<UpdateResult, ApplyError> {
+        let started = start_transaction(&mut *session).await;
+        started.map_err(ApplyError::Driver)?;
+        (owner.fence)(owner.store, write.id, &mut *session).await?;
+        if let Some(parent) = parent {
+            let fence = self.fence_retirement_obligation(parent.as_str(), &mut *session, query);
+            if !fence.await.map_err(ApplyError::Driver)? {
+                return Err(ApplyError::Domain(SandboxStoreError::Conflict));
+            }
+        }
+        let (observed, update) = (write.observed.clone(), write.update.clone());
+        let agents = self.agents();
+        let update = agents.update_one(observed, update).session(session);
+        update.await.map_err(ApplyError::Driver)
+    }
 }
 
-fn driver(error: mongodb::error::Error) -> SandboxStoreError {
+/// End a round that sent no commit. A round without a session has nothing to abort.
+async fn unsent_round(
+    session: Option<&mut ClientSession>,
+    error: ApplyError,
+) -> Result<Option<UpdateResult>, SandboxStoreError> {
+    let step = unsent_write_step(unsent_save(error));
+    if let (true, Some(session)) = (step.abort, session) {
+        let _ = session.abort_guarded().await;
+    }
+    match step.end {
+        UnsentEnd::Again(_) => Ok(None),
+        UnsentEnd::Unavailable(error) => Err(driver(error)),
+        UnsentEnd::Refused(refusal) => Err(refusal),
+    }
+}
+
+fn unsent_save(error: ApplyError) -> UnsentWrite<SandboxStoreError, Error> {
+    match error {
+        ApplyError::Driver(error) => UnsentWrite::Driver {
+            transient: retryable_body_error(&error),
+            error,
+        },
+        ApplyError::Domain(refusal) => UnsentWrite::Refused(refusal),
+    }
+}
+
+fn observed_revision(expected: u64, next: u64) -> Result<i64, SandboxStoreError> {
+    if !permits_save(expected, next) {
+        return Err(SandboxStoreError::Conflict);
+    }
+    signed(expected, "expected agent revision").map_err(|_| SandboxStoreError::Conflict)
+}
+
+/// Select the Agent as the caller read it.
+fn observed_agent(revision: i64, agent: &Agent) -> Result<Document, SandboxStoreError> {
+    let terms = agent_save_terms();
+    let last_seq = signed(agent.conversation.last_seq, "agent log sequence");
+    let mut observed = doc! {
+        "_id": agent.id.as_str(),
+        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        "revision": revision,
+        "last_seq": last_seq.map_err(SandboxStoreError::Corrupt)?,
+    };
+    for marker in terms.absent {
+        observed.insert(marker, doc! { "$exists": false });
+    }
+    let lineage = [
+        agent.owner.as_str(),
+        agent.sandbox_id.as_str(),
+        agent.workspace_id.as_str(),
+        agent.worktree_id.as_str(),
+    ];
+    for ((column, record), id) in terms.lineage.into_iter().zip(lineage) {
+        observed.insert(column, id);
+        observed.insert(record, id);
+    }
+    let (work, conversation) = (&agent.work, &agent.conversation);
+    let kept = [
+        record_title_value(agent),
+        listed(&work.worktree_recoveries)?,
+        encoded(&agent.profile)?,
+        encoded(&conversation.settings)?,
+        encoded(&work.resolved_skills)?,
+        listed(&work.live_skills)?,
+    ];
+    observed.extend(terms.kept.into_iter().map(String::from).zip(kept));
+    Ok(observed)
+}
+
+fn listed<T: Serialize>(items: &[T]) -> Result<Bson, SandboxStoreError> {
+    let stored = stored_list(items.is_empty(), encoded(&items)?);
+    Ok(stored.unwrap_or(Bson::Null))
+}
+
+fn encoded<T: Serialize>(value: &T) -> Result<Bson, SandboxStoreError> {
+    record_bson(value).map_err(SandboxStoreError::Corrupt)
+}
+
+fn driver(error: Error) -> SandboxStoreError {
     if is_duplicate_key(&error) {
         SandboxStoreError::Duplicate
     } else {

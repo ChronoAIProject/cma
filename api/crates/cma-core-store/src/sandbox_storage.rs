@@ -4,6 +4,7 @@ pub mod admission_names;
 pub mod admission_replay;
 pub mod agent_operation;
 pub mod agent_records;
+pub mod agent_save;
 pub mod event_append;
 pub mod event_reads;
 pub mod event_records;
