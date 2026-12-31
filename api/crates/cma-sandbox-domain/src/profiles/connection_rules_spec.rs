@@ -94,4 +94,29 @@ proof fn service_projection_membership(services: Seq<ServiceId>, text: Seq<char>
     }
 }
 
+
+pub open spec fn integration_names(scopes: Seq<ServiceId>, provider: ModelConnectionServices) -> Seq<Seq<char>> {
+    scopes.filter(|service: ServiceId| !provider_service(provider, service.0@))
+        .map_values(|service: ServiceId| service.0@)
+}
+
+pub open spec fn profile_integration_names_appended(
+    scopes: Seq<ServiceId>, provider: ModelConnectionServices, before: Seq<&str>, after: Seq<&str>,
+) -> bool {
+    after.map_values(|name: &str| name@)
+        =~= before.map_values(|name: &str| name@) + integration_names(scopes, provider)
+}
+
+pub open spec fn profile_credential_candidates_rule(
+    scopes: Seq<ServiceId>, baseline: Seq<ServiceId>, access: ModelAccess,
+    provider: ModelConnectionServices, names: Seq<&str>,
+) -> bool {
+    let allowed = integration_names(scopes, provider) + integration_names(baseline, provider);
+    names.map_values(|name: &str| name@) =~= if access is ChronoaiManaged {
+        allowed.push(provider.managed@)
+    } else {
+        allowed
+    }
+}
+
 } // verus!

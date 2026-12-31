@@ -308,3 +308,27 @@ fn profile_grants_keep_scope_order_and_required_routes() {
         ["beta", "alpha", "beta", "extra", provider.subscription].map(ServiceId::new)
     );
 }
+
+#[test]
+fn profile_credentials_keep_only_authorized_sorted_services() {
+    use cma_sandbox_domain::profiles::ModelAccess;
+    use cma_types::ServiceId;
+
+    let mut content = sandbox_content();
+    let provider = content.agent_provider.connection_services();
+    content.service_scopes = ["beta", provider.legacy_managed, "beta", "alpha"]
+        .into_iter()
+        .map(ServiceId::new)
+        .collect();
+    let baseline = ["beta", "aardvark", provider.managed, provider.subscription]
+        .map(ServiceId::new);
+    assert_eq!(
+        content.credential_services(&baseline),
+        ["aardvark", "alpha", "beta", provider.managed].map(ServiceId::new)
+    );
+    content.model_access = ModelAccess::OwnCredentials;
+    assert_eq!(
+        content.credential_services(&baseline),
+        ["aardvark", "alpha", "beta"].map(ServiceId::new)
+    );
+}

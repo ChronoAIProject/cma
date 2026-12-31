@@ -199,3 +199,75 @@ pub fn profile_grant_integrations(
     ::vstd::prelude::proof! { assert(grants@.take(index as int) =~= grants@); }
     selected
 }
+
+/// Collect the exact integration names before the existing sorted credential union.
+#[cfg_attr(verus_keep_ghost, verus_spec(names => ensures profile_credential_candidates_rule(
+    scopes@, baseline@, access, provider, names@
+)))]
+pub fn profile_credential_candidates<'a>(
+    scopes: &'a [ServiceId],
+    baseline: &'a [ServiceId],
+    access: ModelAccess,
+    provider: ModelConnectionServices,
+) -> Vec<&'a str> {
+    let mut names = Vec::new();
+    append_profile_integration_names(&mut names, scopes, provider);
+    append_profile_integration_names(&mut names, baseline, provider);
+    if matches!(access, ModelAccess::ChronoaiManaged) {
+        names.push(provider.managed);
+    }
+    names
+}
+
+/// Append the actual provider-filtered input without reordering it.
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures profile_integration_names_appended(
+    scopes@, provider, old(names)@, final(names)@
+)))]
+pub fn append_profile_integration_names<'a>(
+    names: &mut Vec<&'a str>,
+    scopes: &'a [ServiceId],
+    provider: ModelConnectionServices,
+) {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! { let ghost prefix = names@; }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= scopes.len(),
+            profile_integration_names_appended(scopes@.take(index as int), provider, prefix, names@),
+        decreases scopes.len() - index,
+    ))]
+    while index < scopes.len() {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! {let ghost before = names@;}
+        let service = scopes[index].as_str();
+        let include = !provider.contains(service);
+        if include {
+            names.push(service);
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let project = |id: &str| id@;
+            let matches = |row: ServiceId| !provider_service(provider, row.0@);
+            let prior = scopes@.take(index as int);
+            let row = scopes@[index as int];
+            let next = scopes@.take(index as int + 1);
+            assert(row.0@ == service@);
+            assert(include == matches(row));
+            assert(next =~= prior.push(row));
+            prior.lemma_filter_push(row, matches);
+            if include {
+                let labels = |row: ServiceId| row.0@;
+                assert(next.filter(matches).map_values(labels)
+                    =~= prior.filter(matches).map_values(labels).push(service@));
+                assert(names@.map_values(project) =~= before.map_values(project).push(service@));
+            } else {
+                assert(next.filter(matches) == prior.filter(matches));
+                assert(names@ == before);
+            }
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(scopes@.take(index as int) =~= scopes@); }
+}
