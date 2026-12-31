@@ -1,6 +1,11 @@
 #[test]
 fn managed_refresh_keeps_boundary_and_cooldown() {
-    use cma_conversation_service::managed_refresh::rules::{guidance, refresh_cooldown};
+    use cma_conversation_service::managed_refresh::rules::{
+        guidance, refresh_cooldown, refresh_failure, refresh_pending,
+    };
+    use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery::{
+        PreWriteFailed, RecoveryRequired,
+    };
 
     assert!(guidance(None, b" ", &[]));
     assert!(!guidance(None, b"", &[]));
@@ -15,4 +20,12 @@ fn managed_refresh_keeps_boundary_and_cooldown() {
     assert!(refresh_cooldown(Some((100, 129))));
     assert!(!refresh_cooldown(Some((100, 130))));
     assert!(!refresh_cooldown(None));
+    assert!(!refresh_pending(8, 7));
+    assert!(!refresh_pending(8, 8));
+    assert!(refresh_pending(8, 9));
+    assert!(!refresh_pending(u64::MAX, u64::MAX));
+    assert!(refresh_failure(8, Some(8), PreWriteFailed));
+    assert!(!refresh_failure(8, Some(7), PreWriteFailed));
+    assert!(!refresh_failure(8, Some(8), RecoveryRequired));
+    assert!(!refresh_failure(8, None, PreWriteFailed));
 }

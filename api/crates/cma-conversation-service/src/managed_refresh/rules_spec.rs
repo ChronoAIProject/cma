@@ -1,5 +1,13 @@
 verus! {
 
+pub open spec fn refresh_pending_rule(settled: u64, requested: u64, result: bool) -> bool {
+    result <==> requested > settled
+}
+
+pub open spec fn refresh_failure_rule(requested: u64, previous: Option<u64>, delivery: AgentOperationDelivery, result: bool) -> bool {
+    result <==> previous is Some && previous->Some_0 == requested && delivery is PreWriteFailed
+}
+
 pub open spec fn valid_guidance_bytes(bytes: Seq<u8>) -> bool {
     0 < bytes.len() <= 16 * 1024 && forall|i: int| 0 <= i < bytes.len() ==> #[trigger] bytes[i] != 0
 }

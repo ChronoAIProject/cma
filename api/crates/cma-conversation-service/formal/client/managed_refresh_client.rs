@@ -1,7 +1,27 @@
 use vstd::prelude::*;
-use cma_conversation_service::managed_refresh::rules::{guidance, guidance_entry, refresh_cooldown};
+use cma_conversation_service::managed_refresh::rules::{
+    guidance, guidance_entry, refresh_cooldown, refresh_failure, refresh_pending,
+};
+use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 
 verus! {
+
+pub fn check_refresh_revision(settled: u64, requested: u64) {
+    let equal = refresh_pending(7, 7);
+    let prior = refresh_pending(7, 6);
+    let newer = refresh_pending(7, 8);
+    let actual = refresh_pending(settled, requested);
+    assert(!equal && !prior && newer && (actual <==> settled < requested)); // checks refresh_pending_rule with managed_refresh_client::check_refresh_revision in managed_refresh::managed_refresh_keeps_boundary_and_cooldown
+}
+
+pub fn check_refresh_failure(requested: u64, previous: Option<u64>, delivery: AgentOperationDelivery) {
+    let exact = refresh_failure(8, Some(8), AgentOperationDelivery::PreWriteFailed);
+    let stale = refresh_failure(8, Some(7), AgentOperationDelivery::PreWriteFailed);
+    let ambiguous = refresh_failure(8, Some(8), AgentOperationDelivery::RecoveryRequired);
+    let other = refresh_failure(8, None, AgentOperationDelivery::PreWriteFailed);
+    let actual = refresh_failure(requested, previous, delivery);
+    assert(exact && !stale && !ambiguous && !other && (actual ==> previous == Some(requested) && delivery is PreWriteFailed)); // checks refresh_failure_rule with managed_refresh_client::check_refresh_failure in managed_refresh::managed_refresh_keeps_boundary_and_cooldown
+}
 
 pub fn check_guidance(revision: Option<u64>, text: &[u8], prior: &[String]) {
     let sample: &[u8] = &[120u8];

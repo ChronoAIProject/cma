@@ -1,9 +1,27 @@
 //! Validate the current and retained guidance before admitting managed context.
 
+use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
+
+// Rule — A managed refresh can start only for a revision newer than the settled revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_pending_rule(settled, requested, result)))]
+pub fn refresh_pending(settled: u64, requested: u64) -> bool {
+    settled < requested
+}
+
+// Rule — Observe the cooldown only for an exact refresh revision with a known pre-write failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_failure_rule(requested, previous, delivery, result)))]
+pub fn refresh_failure(
+    requested: u64,
+    previous: Option<u64>,
+    delivery: AgentOperationDelivery,
+) -> bool {
+    previous == Some(requested) && matches!(delivery, AgentOperationDelivery::PreWriteFailed)
+}
 
 // Rule — Check the current and retained guidance for a nonempty, NUL-free value within 16 KiB. Admission also needs a nonzero revision and at most eight prior entries.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guidance_rule(revision, text, prior, result)))]

@@ -16,7 +16,9 @@ use layer3_adapter::owner_protocol::TransportAuthority;
 use layer3_adapter::{AdapterError, ConversationSendOutcome};
 use std::sync::Arc;
 
-use crate::managed_refresh::rules::{guidance as valid_guidance, refresh_cooldown};
+use crate::managed_refresh::rules::{
+    guidance as valid_guidance, refresh_cooldown, refresh_failure, refresh_pending,
+};
 
 impl AgentOperationService {
     pub(super) fn managed_context_input_guard(
@@ -64,7 +66,7 @@ impl AgentOperationService {
                 .await
                 .map_err(operation_store_error)?
                 .ok_or(AgentOperationError::NotFound)?;
-            if current.conversation.managed_guidance_revision >= revision
+            if !refresh_pending(current.conversation.managed_guidance_revision, revision)
                 || !super::agent_live_skills::idle(&current)
             {
                 return Ok(false);
@@ -79,8 +81,11 @@ impl AgentOperationService {
                 ));
             }
             if current.conversation.operation.as_ref().is_some_and(|operation| {
-                matches!(operation.intent,AgentOperationIntent::RefreshContext{revision:prior,..} if prior==revision)
-                    && operation.state==super::AgentOperationDelivery::PreWriteFailed
+                let previous = match operation.intent {
+                    AgentOperationIntent::RefreshContext { revision, .. } => Some(revision),
+                    _ => None,
+                };
+                refresh_failure(revision, previous, operation.state)
                     && refresh_cooldown(
                         operation.failed_at.as_deref().and_then(crate::seconds_from_rfc3339)
                             .zip(crate::seconds_from_rfc3339(&now_rfc3339())),

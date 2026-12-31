@@ -188,6 +188,8 @@ items = [
     "managed_refresh::rules",
     "managed_refresh::rules::guidance",
     "managed_refresh::rules::refresh_cooldown",
+    "managed_refresh::rules::refresh_pending",
+    "managed_refresh::rules::refresh_failure",
     "operation_commit",
     "operation_commit::rules",
     "operation_commit::rules::Revision",
