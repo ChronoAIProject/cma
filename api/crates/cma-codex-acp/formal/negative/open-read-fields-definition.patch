@@ -1,0 +1,6 @@
+--- a/src/open_admission_spec.rs
++++ b/src/open_admission_spec.rs
+@@ -34,3 +34,2 @@
+     &&& result == Err(ReadOpenRefusal::Session) <==> !valid_session
+-    &&& result == Err(ReadOpenRefusal::Binding) <==> valid_session && !valid_digest
+     &&& result == Err(ReadOpenRefusal::Challenge) <==> valid_session && valid_digest && !valid_challenge

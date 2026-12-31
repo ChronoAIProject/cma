@@ -1,0 +1,6 @@
+--- a/src/open_admission_spec.rs
++++ b/src/open_admission_spec.rs
+@@ -100,3 +100,2 @@
+     &&& loaded_empty ==> result == config
+-    &&& !loaded_empty ==> result is None
+ }

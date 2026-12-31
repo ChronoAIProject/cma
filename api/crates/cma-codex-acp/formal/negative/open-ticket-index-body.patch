@@ -1,0 +1,7 @@
+--- a/src/open_admission.rs
++++ b/src/open_admission.rs
+@@ -107,3 +107,3 @@
+     while index < targets.len() {
+-        if targets[index].ticket_id == ticket {
++        if targets[index].ticket_id != ticket {
+             return Some(index);

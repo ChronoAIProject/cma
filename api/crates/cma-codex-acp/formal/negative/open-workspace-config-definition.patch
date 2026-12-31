@@ -1,0 +1,6 @@
+--- a/src/open_admission_spec.rs
++++ b/src/open_admission_spec.rs
+@@ -86,3 +86,2 @@
+ pub open spec fn open_workspace_config_rule<T>(wanted: &str, actual: &str, config: &Option<T>, result: &Option<T>) -> bool {
+-    &&& wanted@ == actual@ ==> result == config
+     &&& wanted@ != actual@ ==> result is None

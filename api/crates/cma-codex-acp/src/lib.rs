@@ -7,6 +7,7 @@ mod bridge_open_rules;
 mod mcp_rules;
 mod message_kind;
 mod mode_preset;
+mod open_admission;
 mod open_completion_challenge;
 mod permission_selection;
 mod prompt_routing;
@@ -36,6 +37,13 @@ pub use mcp_rules::{
 };
 pub use message_kind::{classify_message, MessageKind};
 pub use mode_preset::{mode_from_native_policy, ModePreset};
+pub use open_admission::{
+    match_sent_server, matching_open_config, open_advance_evidence, open_binding_encoded_size,
+    open_binding_inventory, open_bound_probe, open_inventory_evidence, open_queue_binding,
+    open_read_binding, open_read_challenge, open_read_fields, open_read_session,
+    open_server_observation, open_ticket_reservation, queued_ticket_index, BindingInventory,
+    BoundOpenProbe, OpenInventoryEvidence, QueuedTarget, ReadOpenRefusal, TicketReservation,
+};
 pub use open_completion_challenge::{
     is_valid_open_completion_challenge, is_valid_server_name, valid_binding_servers,
 };

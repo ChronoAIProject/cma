@@ -1,0 +1,7 @@
+--- a/src/open_admission.rs
++++ b/src/open_admission.rs
+@@ -37,3 +37,3 @@
+             let bytes = session.as_bytes();
+-            if (1..=256).contains(&bytes.len()) { Some(session) } else { None }
++            if (1..=255).contains(&bytes.len()) { Some(session) } else { None }
+         },

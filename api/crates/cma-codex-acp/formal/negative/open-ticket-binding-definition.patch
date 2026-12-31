@@ -1,0 +1,6 @@
+--- a/src/open_admission_spec.rs
++++ b/src/open_admission_spec.rs
+@@ -82,3 +82,2 @@
+     &&& result is Some <==> session is Some && ticket is Some
+-    &&& result matches Some((id, number)) ==> session == Some(id) && ticket == Some(number)
+ }

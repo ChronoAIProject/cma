@@ -1,0 +1,7 @@
+--- a/src/open_admission_spec.rs
++++ b/src/open_admission_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn open_read_session_rule(observed: Option<&str>, result: Option<&str>) -> bool {
+-    &&& result is Some <==> (observed matches Some(session) && open_session_text(session))
++    &&& result is Some ==> (observed matches Some(session) && open_session_text(session))
+     &&& result is Some ==> result == observed

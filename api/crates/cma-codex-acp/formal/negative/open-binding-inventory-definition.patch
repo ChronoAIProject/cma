@@ -1,0 +1,7 @@
+--- a/src/open_admission_spec.rs
++++ b/src/open_admission_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn open_binding_inventory_rule<T>(observed: &BindingInventory<'_, T>, result: Option<&[T]>) -> bool {
+-    &&& result is Some <==> (observed is Absent || (observed matches BindingInventory::Array(servers) && servers@.len() <= 32))
++    &&& result is Some ==> (observed is Absent || (observed matches BindingInventory::Array(servers) && servers@.len() <= 32))
+     &&& observed is Absent ==> result is Some && result->Some_0@.len() == 0

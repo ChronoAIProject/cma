@@ -1,0 +1,7 @@
+--- a/src/open_admission.rs
++++ b/src/open_admission.rs
+@@ -215,3 +215,3 @@
+ pub fn open_bound_probe(expected: SessionVersion, cwd: &str, observed: BoundOpenProbe<'_>) -> bool {
+-    queued_session_valid(!observed.exists, observed.closing, expected, observed.version)
++    queued_session_valid(!observed.exists, !observed.closing, expected, observed.version)
+         && record_workspace_matches(cwd, observed.cwd)

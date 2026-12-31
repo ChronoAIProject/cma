@@ -1,0 +1,7 @@
+--- a/src/open_admission.rs
++++ b/src/open_admission.rs
+@@ -188,3 +188,3 @@
+ pub fn open_advance_evidence<T>(config: Option<&T>, loaded_empty: bool) -> Option<&T> {
+-    if loaded_empty { config } else { None }
++    if !loaded_empty { config } else { None }
+ }

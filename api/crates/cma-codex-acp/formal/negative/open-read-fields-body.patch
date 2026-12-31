@@ -1,0 +1,7 @@
+--- a/src/open_admission.rs
++++ b/src/open_admission.rs
+@@ -27,3 +27,3 @@
+     let session = open_read_session(session).ok_or(ReadOpenRefusal::Session)?;
+-    let digest = open_read_binding(digest).ok_or(ReadOpenRefusal::Binding)?;
++    let digest = open_read_binding(digest).ok_or(ReadOpenRefusal::Challenge)?;
+     let challenge = open_read_challenge(challenge).ok_or(ReadOpenRefusal::Challenge)?;

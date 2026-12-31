@@ -7,11 +7,13 @@ use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
 pub use cma_codex_acp::OpenKind;
 use cma_codex_acp::{
     can_install_open_session, carry_open_record, counted_native_open, evict_open_record,
-    generation_target, keep_open_record, loaded_inventory_empty, native_open_effects,
-    native_work_blocks_open, needs_loaded_inventory, open_query, plan_close_open, plan_native_open,
-    publish_open_workspace, queued_session_valid, read_open_record, record_native_result,
-    record_workspace_matches, release_open_slot, reserve_open_slot, CompletedOpen, NativeOpenPlan,
-    OpenQuery, OpenSessionObservation, PendingOpen, SessionVersion,
+    generation_target, keep_open_record, loaded_inventory_empty, matching_open_config,
+    native_open_effects, native_work_blocks_open, needs_loaded_inventory, open_advance_evidence,
+    open_inventory_evidence, open_query, open_queue_binding, open_ticket_reservation,
+    plan_close_open, plan_native_open, publish_open_workspace, queued_session_valid,
+    queued_ticket_index, read_open_record, record_native_result, release_open_slot,
+    reserve_open_slot, CompletedOpen, NativeOpenPlan, OpenInventoryEvidence, OpenQuery,
+    OpenSessionObservation, PendingOpen, QueuedTarget, SessionVersion, TicketReservation,
 };
 use serde_json::{json, Value};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
@@ -24,7 +26,7 @@ use crate::jsonrpc::RpcError;
 pub use digest::{binding_digest, canonical_json};
 use digest::{
     parse_challenge, parse_read_params, servers_match_config, ActiveOpen, OpenInner, OpenRecord,
-    QueuedTarget, MAX_CLOSED_IDS, MAX_QUEUED, MAX_RECORDS,
+    MAX_CLOSED_IDS, MAX_QUEUED, MAX_RECORDS,
 };
 pub use digest::{snapshot, BindingSnapshot, SessionProbe, EVIDENCE_TIMEOUT};
 
@@ -83,31 +85,30 @@ impl OpenCompletion {
                 return Err(RpcError::internal_error("Open queue capacity exceeded"));
             };
             inner.queued = queued;
-            target_session.map(|sid| {
-                let p = probe(sid);
-                let id = inner.next_ticket_id;
-                inner.next_ticket_id += 1;
-                inner.queued_targets.push(QueuedTarget {
-                    ticket_id: id,
-                    session_id: sid.to_owned(),
-                    instance_id: p.instance_id,
-                    generation: p.generation,
-                    invalid: p.closing,
-                });
-                id
-            })
+            match open_ticket_reservation(target_session, inner.next_ticket_id) {
+                TicketReservation::Untargeted => None,
+                TicketReservation::Targeted { session, ticket } => {
+                    let state = probe(session);
+                    inner.next_ticket_id += 1;
+                    inner.queued_targets.push(QueuedTarget {
+                        ticket_id: ticket,
+                        session_id: session.to_owned(),
+                        instance_id: state.instance_id,
+                        generation: state.generation,
+                        invalid: state.closing,
+                    });
+                    Some(ticket)
+                }
+            }
         };
 
         let lock = Arc::clone(&self.queue_lock).lock_owned().await;
 
-        if let (Some(sid), Some(tid)) = (target_session, ticket_id) {
+        if let Some((sid, tid)) = open_queue_binding(target_session, ticket_id) {
             let target = {
                 let mut inner = self.lock();
-                inner
-                    .queued_targets
-                    .iter()
-                    .position(|t| t.ticket_id == tid)
-                    .map(|idx| inner.queued_targets.remove(idx))
+                queued_ticket_index(&inner.queued_targets, tid)
+                    .map(|index| inner.queued_targets.remove(index))
             };
             if let Some(target) = target {
                 let now = probe(sid);
@@ -222,8 +223,8 @@ impl OpenCompletion {
         config: &Value,
         cfg_read: Option<&Value>,
     ) {
-        let eligible = record_workspace_matches(&binding.cwd, Some(cwd))
-            && cfg_read.is_some_and(|r| servers_match_config(binding, r, config));
+        let eligible = matching_open_config(&binding.cwd, cwd, cfg_read)
+            .is_some_and(|observed| servers_match_config(binding, observed, config));
         if let Some(current) = self.lock().opening.as_mut() {
             current.eligible = eligible;
         }
@@ -277,19 +278,21 @@ impl OpenCompletion {
             })
         };
         let (cfg_read, loaded_empty) = tokio::join!(cfg_fut, loaded_fut);
-        let Some(cfg_read) = cfg_read else {
+        let OpenInventoryEvidence::Read(observed_config) =
+            open_inventory_evidence(cfg_read.as_ref())
+        else {
             if let Some(current) = self.lock().opening.as_mut() {
                 current.eligible = false;
             }
             return None;
         };
-        let eligible = record_workspace_matches(&binding.cwd, Some(cwd))
-            && servers_match_config(&binding, &cfg_read, config)
-            && loaded_empty;
+        let eligible = matching_open_config(&binding.cwd, cwd, Some(observed_config))
+            .filter(|observed| servers_match_config(&binding, observed, config));
+        let eligible = open_advance_evidence(eligible, loaded_empty).is_some();
         if let Some(current) = self.lock().opening.as_mut() {
             current.eligible = eligible;
         }
-        Some(cfg_read)
+        cfg_read
     }
 
     pub fn record_native_open_result(

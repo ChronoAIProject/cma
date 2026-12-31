@@ -1,0 +1,7 @@
+--- a/src/open_admission.rs
++++ b/src/open_admission.rs
+@@ -200,3 +200,3 @@
+     match session {
+-        Some(session) => TicketReservation::Targeted { session, ticket: next },
++        Some(session) => TicketReservation::Targeted { session, ticket: 0 },
+         None => TicketReservation::Untargeted,

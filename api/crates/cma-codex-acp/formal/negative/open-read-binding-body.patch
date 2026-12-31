@@ -1,0 +1,7 @@
+--- a/src/open_admission.rs
++++ b/src/open_admission.rs
+@@ -46,3 +46,3 @@
+     match observed {
+-        Some(digest) if is_valid_digest(digest) => Some(digest),
++        Some(digest) if !is_valid_digest(digest) => Some(digest),
+         _ => None,

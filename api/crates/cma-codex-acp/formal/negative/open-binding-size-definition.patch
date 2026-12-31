@@ -1,0 +1,7 @@
+--- a/src/open_admission_spec.rs
++++ b/src/open_admission_spec.rs
+@@ -48,3 +48,3 @@
+ pub open spec fn open_binding_encoded_rule(encoded: usize, result: bool) -> bool {
+-    !result <==> encoded >= 65_537
++    !result ==> encoded >= 65_537
+ }

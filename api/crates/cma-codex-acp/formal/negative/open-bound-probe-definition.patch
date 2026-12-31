@@ -1,0 +1,7 @@
+--- a/src/open_admission_spec.rs
++++ b/src/open_admission_spec.rs
+@@ -113,3 +113,3 @@
+ pub open spec fn open_bound_probe_rule(expected: SessionVersion, cwd: &str, observed: &BoundOpenProbe<'_>, result: bool) -> bool {
+-    result <==> observed.exists && !observed.closing
++    result ==> observed.exists && !observed.closing
+         && (expected.instance, expected.generation) == (observed.version.instance, observed.version.generation)

@@ -1,0 +1,7 @@
+--- a/src/open_admission.rs
++++ b/src/open_admission.rs
+@@ -77,3 +77,3 @@
+ pub fn open_binding_encoded_size(encoded: usize) -> bool {
+-    encoded <= 65_536
++    encoded < 65_536
+ }

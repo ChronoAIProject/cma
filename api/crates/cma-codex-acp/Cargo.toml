@@ -115,6 +115,27 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Bind open-completion request evidence and queue reservations to the exact thread and workspace."
+items = [
+    "match_sent_server", "matching_open_config", "open_advance_evidence",
+    "open_binding_encoded_size", "open_binding_inventory", "open_bound_probe",
+    "open_inventory_evidence", "open_queue_binding", "open_read_binding", "open_read_challenge",
+    "open_read_fields", "open_read_session", "open_server_observation", "open_ticket_reservation",
+    "queued_ticket_index", "BindingInventory", "BindingInventory::Absent",
+    "BindingInventory::Array", "BindingInventory::Array::0", "BindingInventory::Malformed",
+    "BoundOpenProbe", "BoundOpenProbe::exists", "BoundOpenProbe::closing",
+    "BoundOpenProbe::version", "BoundOpenProbe::cwd", "OpenInventoryEvidence",
+    "OpenInventoryEvidence::Refuse", "OpenInventoryEvidence::Read", "OpenInventoryEvidence::Read::0",
+    "QueuedTarget", "QueuedTarget::ticket_id", "QueuedTarget::session_id",
+    "QueuedTarget::instance_id", "QueuedTarget::generation", "QueuedTarget::invalid",
+    "ReadOpenRefusal", "ReadOpenRefusal::Session", "ReadOpenRefusal::Binding",
+    "ReadOpenRefusal::Challenge", "TicketReservation", "TicketReservation::Untargeted",
+    "TicketReservation::Targeted", "TicketReservation::Targeted::session",
+    "TicketReservation::Targeted::ticket",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Qualify credential replies, native account labels and login messages for the ACP bridge."
 items = [
     "credential_mode", "CredentialMode", "CredentialMode::Warm", "CredentialMode::Subscription",

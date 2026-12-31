@@ -1,0 +1,7 @@
+--- a/src/open_admission_spec.rs
++++ b/src/open_admission_spec.rs
+@@ -107,3 +107,3 @@
+     match session {
+-        Some(session) => result == TicketReservation::Targeted { session, ticket: next },
++        Some(_) => result is Targeted,
+         None => result is Untargeted,

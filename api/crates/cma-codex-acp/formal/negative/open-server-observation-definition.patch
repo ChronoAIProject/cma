@@ -1,0 +1,7 @@
+--- a/src/open_admission_spec.rs
++++ b/src/open_admission_spec.rs
+@@ -73,3 +73,3 @@
+         exists |index: int| 0 <= index < sent.len() && (#[trigger] sent[index]).0@ == requested@;
+-    &&& result is Some <==> eligible && found
++    &&& result is Some ==> eligible && found
+     &&& result matches Some(selected) ==> exists |index: int| 0 <= index < sent.len()

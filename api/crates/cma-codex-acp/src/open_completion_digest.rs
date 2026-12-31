@@ -1,16 +1,15 @@
 use std::path::Path;
 
 use cma_codex_acp::{
-    is_valid_digest, is_valid_open_completion_challenge as is_valid_challenge,
-    queued_session_valid, record_workspace_matches, valid_binding_servers, OpenKind,
-    SessionVersion,
+    match_sent_server, native_open_effects, open_binding_encoded_size, open_binding_inventory,
+    open_bound_probe, open_read_challenge, open_read_fields, open_server_observation,
+    valid_binding_servers, BindingInventory, BoundOpenProbe, OpenKind, QueuedTarget,
+    ReadOpenRefusal, SessionVersion,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::jsonrpc::RpcError;
-
-const MAX_BINDING_BYTES: usize = 65_536;
 
 #[derive(Debug, Clone)]
 pub struct BindingSnapshot {
@@ -65,16 +64,14 @@ pub fn snapshot(params: &Value) -> Option<BindingSnapshot> {
     if !Path::new(cwd).is_absolute() {
         return None;
     }
-    let servers = match params.get("mcpServers") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(arr)) => arr.clone(),
-        _ => return None,
+    let inventory = match params.get("mcpServers") {
+        None | Some(Value::Null) => BindingInventory::Absent,
+        Some(Value::Array(servers)) => BindingInventory::Array(servers),
+        _ => BindingInventory::Malformed,
     };
-    if servers.len() > 32 {
-        return None;
-    }
+    let servers = open_binding_inventory(inventory)?;
     let encoded = canonical_json(&json!({ "cwd": cwd, "mcpServers": servers })).ok()?;
-    if encoded.len() > MAX_BINDING_BYTES {
+    if !open_binding_encoded_size(encoded.len()) {
         return None;
     }
     let decoded = servers
@@ -90,55 +87,54 @@ pub fn snapshot(params: &Value) -> Option<BindingSnapshot> {
     let digest = format!("v1:{:x}", Sha256::digest(encoded.as_bytes()));
     Some(BindingSnapshot {
         cwd: cwd.to_owned(),
-        mcp_servers: servers,
+        mcp_servers: servers.to_vec(),
         digest,
     })
 }
 
+// formal: core — Decode outgoing read parameters and preserve the checked refusal order. | open_admission::open_read_fields
 pub fn parse_read_params(params: &Value) -> Result<(&str, &str, &str), RpcError> {
-    let session_id = params
-        .get("sessionId")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty() && s.len() <= 256)
-        .ok_or_else(|| RpcError::invalid_params("Invalid sessionId"))?;
-    let digest = params
-        .get("bindingDigest")
-        .and_then(Value::as_str)
-        .filter(|d| is_valid_digest(d))
-        .ok_or_else(|| RpcError::invalid_params("Invalid bindingDigest"))?;
-    let challenge = params
-        .get("challenge")
-        .and_then(Value::as_str)
-        .filter(|c| is_valid_challenge(c))
-        .ok_or_else(|| RpcError::invalid_params("Invalid challenge"))?;
-    Ok((session_id, digest, challenge))
+    open_read_fields(
+        params.get("sessionId").and_then(Value::as_str),
+        params.get("bindingDigest").and_then(Value::as_str),
+        params.get("challenge").and_then(Value::as_str),
+    )
+    .map_err(|refusal| {
+        RpcError::invalid_params(match refusal {
+            ReadOpenRefusal::Session => "Invalid sessionId",
+            ReadOpenRefusal::Binding => "Invalid bindingDigest",
+            ReadOpenRefusal::Challenge => "Invalid challenge",
+        })
+    })
 }
 
+// formal: core — Return the original challenge after validating its wire bytes. | open_admission::open_read_challenge
 pub fn parse_challenge(params: &Value) -> Result<&str, RpcError> {
-    params
-        .get("challenge")
-        .and_then(Value::as_str)
-        .filter(|c| is_valid_challenge(c))
+    open_read_challenge(params.get("challenge").and_then(Value::as_str))
         .ok_or_else(|| RpcError::invalid_params("Invalid challenge"))
 }
 
 pub fn servers_match_config(binding: &BindingSnapshot, cfg_read: &Value, config: &Value) -> bool {
     let configured = crate::mcp::config_mcp_server_names(cfg_read);
-    let sent_servers = config.get("mcp_servers").and_then(Value::as_object);
+    let configured: Vec<_> = configured.iter().map(String::as_str).collect();
+    let sent_servers: Vec<_> = config
+        .get("mcp_servers")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flat_map(|servers| servers.iter().map(|(name, body)| (name.as_str(), body)))
+        .collect();
     for server in &binding.mcp_servers {
-        let Some(name) = server.get("name").and_then(Value::as_str) else {
-            return false;
-        };
-        if configured.contains(name) {
-            return false;
-        }
-        let Some(sent) = sent_servers.and_then(|m| m.get(name)) else {
+        let name = server.get("name").and_then(Value::as_str);
+        let Some(sent) = open_server_observation(name, &configured, &sent_servers) else {
             return false;
         };
         let Ok(expected) = crate::mcp::create_mcp_server_config(server) else {
             return false;
         };
-        if canonical_json(sent).ok() != canonical_json(&expected).ok() {
+        if !match_sent_server(
+            canonical_json(sent).ok().as_deref(),
+            canonical_json(&expected).ok().as_deref(),
+        ) {
             return false;
         }
     }
@@ -185,14 +181,6 @@ pub struct ActiveOpen {
     pub requested_generation: Option<u64>,
 }
 
-pub struct QueuedTarget {
-    pub ticket_id: u64,
-    pub session_id: String,
-    pub instance_id: u64,
-    pub generation: u64,
-    pub invalid: bool,
-}
-
 pub struct OpenInner {
     pub records: std::collections::HashMap<String, OpenRecord>,
     pub record_order: std::collections::VecDeque<String>,
@@ -218,27 +206,32 @@ impl OpenInner {
         }
     }
 
+    // formal: core — Read the bound session once and check its identity and workspace. | open_admission::open_bound_probe
     pub fn record_live(
         &self,
         record: &OpenRecord,
         probe: &dyn Fn(&str) -> SessionProbe,
         process_alive: bool,
     ) -> bool {
-        if self.dead || !process_alive {
+        if !native_open_effects(None, process_alive, self.dead).alive {
             return false;
         }
         let state = probe(&record.session_id);
-        queued_session_valid(
-            !state.exists,
-            state.closing,
+        open_bound_probe(
             SessionVersion {
                 generation: record.session_generation,
                 instance: record.instance_id,
             },
-            SessionVersion {
-                generation: state.generation,
-                instance: state.instance_id,
+            &record.snapshot_cwd,
+            BoundOpenProbe {
+                exists: state.exists,
+                closing: state.closing,
+                version: SessionVersion {
+                    generation: state.generation,
+                    instance: state.instance_id,
+                },
+                cwd: state.cwd.as_deref(),
             },
-        ) && record_workspace_matches(&record.snapshot_cwd, state.cwd.as_deref())
+        )
     }
 }

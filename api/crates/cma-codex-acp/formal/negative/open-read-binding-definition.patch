@@ -1,0 +1,7 @@
+--- a/src/open_admission_spec.rs
++++ b/src/open_admission_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn open_read_binding_rule(observed: Option<&str>, result: Option<&str>) -> bool {
+-    &&& result is Some <==> (observed matches Some(digest) && super::wire_ids::binding_digest_rule(digest.spec_bytes(), true))
++    &&& result is Some ==> (observed matches Some(digest) && super::wire_ids::binding_digest_rule(digest.spec_bytes(), true))
+     &&& result is Some ==> result == observed

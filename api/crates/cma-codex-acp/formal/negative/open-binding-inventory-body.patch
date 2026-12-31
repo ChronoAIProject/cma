@@ -1,0 +1,7 @@
+--- a/src/open_admission.rs
++++ b/src/open_admission.rs
+@@ -70,3 +70,3 @@
+         BindingInventory::Absent => Some(&[]),
+-        BindingInventory::Array(servers) if servers.len() <= 32 => Some(servers),
++        BindingInventory::Array(servers) if servers.len() < 32 => Some(servers),
+         _ => None,

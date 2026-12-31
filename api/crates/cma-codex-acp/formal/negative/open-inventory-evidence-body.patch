@@ -1,0 +1,7 @@
+--- a/src/open_admission.rs
++++ b/src/open_admission.rs
+@@ -181,3 +181,3 @@
+     match reply {
+-        Some(reply) => OpenInventoryEvidence::Read(reply),
++        Some(_) => OpenInventoryEvidence::Refuse,
+         None => OpenInventoryEvidence::Refuse,

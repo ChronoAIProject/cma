@@ -1,0 +1,7 @@
+--- a/src/open_admission.rs
++++ b/src/open_admission.rs
+@@ -158,3 +158,3 @@
+     match (session, ticket) {
+-        (Some(session), Some(ticket)) => Some((session, ticket)),
++        (Some(session), Some(ticket)) => Some((session, 0)),
+         _ => None,

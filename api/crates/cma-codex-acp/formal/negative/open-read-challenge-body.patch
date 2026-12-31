@@ -1,0 +1,7 @@
+--- a/src/open_admission.rs
++++ b/src/open_admission.rs
+@@ -54,3 +54,3 @@
+     match observed {
+-        Some(challenge) if is_valid_open_completion_challenge(challenge) => Some(challenge),
++        Some(challenge) if !is_valid_open_completion_challenge(challenge) => Some(challenge),
+         _ => None,

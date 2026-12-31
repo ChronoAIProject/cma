@@ -1,0 +1,7 @@
+--- a/src/open_admission.rs
++++ b/src/open_admission.rs
+@@ -165,3 +165,3 @@
+ pub fn matching_open_config<T>(wanted: &str, actual: &str, config: Option<T>) -> Option<T> {
+-    if wanted == actual {
++    if wanted != actual {
+         config

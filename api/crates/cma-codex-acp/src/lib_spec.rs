@@ -11,3 +11,4 @@ pub use bridge_open_rules::*;
 pub use auth_rules::*;
 pub use mcp_rules::*;
 pub use session_rules::*;
+pub use open_admission::*;
