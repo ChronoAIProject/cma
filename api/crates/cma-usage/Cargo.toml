@@ -2876,6 +2876,59 @@ items = [
     "allocated_project_rules::ProjectCommit::Failed::0",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep allocated Sandbox inventory and its cursor in the same transaction."
+items = [
+    "allocated_inventory",
+    "allocated_inventory::INVENTORY",
+    "allocated_inventory::InventoryRequest",
+    "allocated_inventory::InventoryRequest::namespace",
+    "allocated_inventory::InventoryRequest::issuer",
+    "allocated_inventory::InventoryRequest::at",
+    "allocated_inventory::InventoryRequest::limit",
+    "allocated_inventory::InventoryCheckpoint",
+    "allocated_inventory::InventoryCheckpoint::Error",
+    "allocated_inventory::InventoryCheckpoint::sandboxes",
+    "allocated_inventory::InventoryCheckpoint::checkpoint",
+    "allocated_inventory::baseline",
+    "allocated_inventory_rules",
+    "allocated_inventory_rules::inventory_page_limit",
+    "allocated_inventory_rules::inventory_admission",
+    "allocated_inventory_rules::inventory_advance",
+    "allocated_inventory_rules::inventory_write",
+    "allocated_inventory_rules::inventory_candidate",
+    "allocated_inventory_rules::InventoryFields",
+    "allocated_inventory_rules::InventoryFields::version",
+    "allocated_inventory_rules::InventoryFields::issuer",
+    "allocated_inventory_rules::InventoryFields::registered",
+    "allocated_inventory_rules::InventoryFields::unresolved",
+    "allocated_inventory_rules::InventoryFields::complete",
+    "allocated_inventory_rules::InventoryFields::after",
+    "allocated_inventory_rules::InventoryPosition",
+    "allocated_inventory_rules::InventoryPosition::after",
+    "allocated_inventory_rules::InventoryPosition::registered",
+    "allocated_inventory_rules::InventoryAdmission",
+    "allocated_inventory_rules::InventoryAdmission::Corrupt",
+    "allocated_inventory_rules::InventoryAdmission::Finished",
+    "allocated_inventory_rules::InventoryAdmission::Resume",
+    "allocated_inventory_rules::InventoryAdmission::Resume::0",
+    "allocated_inventory_rules::InventoryWriteKind",
+    "allocated_inventory_rules::InventoryWriteKind::Insert",
+    "allocated_inventory_rules::InventoryWriteKind::Replace",
+    "allocated_inventory_rules::InventoryWrite",
+    "allocated_inventory_rules::InventoryWrite::kind",
+    "allocated_inventory_rules::InventoryWrite::after",
+    "allocated_inventory_rules::InventoryWrite::registered",
+    "allocated_inventory_rules::InventoryWrite::unresolved",
+    "allocated_inventory_rules::InventoryWrite::completed_at",
+    "allocated_inventory_rules::InventoryCandidate",
+    "allocated_inventory_rules::InventoryCandidate::Checkpoint",
+    "allocated_inventory_rules::InventoryCandidate::Checkpoint::0",
+    "allocated_inventory_rules::InventoryCandidate::Complete",
+    "allocated_inventory_rules::InventoryCandidate::Complete::0",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Define billing prices or drive sandbox lifecycle transitions."

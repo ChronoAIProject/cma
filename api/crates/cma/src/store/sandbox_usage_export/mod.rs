@@ -5,7 +5,6 @@ pub(crate) use completeness::{CompletenessAttempt, CompletenessReceipt, Complete
 mod delivery;
 mod producer;
 pub(crate) use delivery::{DeliveryAttempt, DeliveryOutcome};
-mod inventory;
 mod measured;
 pub(crate) use cma_usage::allocated_outbox::FrozenUsageEvent;
 pub(crate) use measured::{retain_binding_bridge, run_repair_command};
@@ -72,7 +71,7 @@ use mongodb::{
 };
 
 pub(crate) use cma_usage::allocated_project::{CAPTURES, EVIDENCE, OUTBOX, STREAMS};
-pub(crate) const INVENTORY: &str = "sandbox_usage_inventory_v1";
+pub(crate) use cma_usage::allocated_inventory::INVENTORY;
 pub(crate) const COLLECTIONS: &[&str] = &[CAPTURES, EVIDENCE, OUTBOX, STREAMS, INVENTORY];
 
 #[derive(Clone)]

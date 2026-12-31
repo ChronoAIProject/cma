@@ -1,0 +1,5 @@
+--- a/src/allocated_inventory_rules.rs
++++ b/src/allocated_inventory_rules.rs
+@@ -107,1 +107,1 @@
+-            InventoryWriteKind::Replace
++            InventoryWriteKind::Insert

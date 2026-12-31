@@ -11,6 +11,7 @@ use super::{
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_usage::{
+    allocated_inventory::{self, InventoryCheckpoint, InventoryRequest},
     allocated_project::{self, ProjectCommit, ProjectError, ProjectionTransaction},
     allocated_projection::{run_allocated_projection, AllocatedProjectionSource},
     allocated_stream_records::{load_allocated_stream, AllocatedStreamStoreError},
@@ -89,15 +90,68 @@ impl CaptureStore {
     pub(crate) async fn project_one(&self, id: &str, now: u64) -> Result<bool, SandboxStoreError> {
         allocated_project::project_one(self, id, now)
             .await
+            .map_err(map_usage_transaction_error)
+    }
+}
+
+// formal: core — Retain the same typed driver and domain results after the guarded transaction. | allocated_project_rules::projection_finish
+fn map_usage_transaction_error(error: ProjectError<SandboxStoreError>) -> SandboxStoreError {
+    match error {
+        ProjectError::Corrupt => corrupt(),
+        ProjectError::BindingMissing => {
+            SandboxStoreError::Unavailable("allocated usage binding evidence missing".into())
+        }
+        ProjectError::Conflict => SandboxStoreError::Conflict,
+        ProjectError::Driver(error) => unavailable(error),
+        ProjectError::Fence(error) => error,
+    }
+}
+
+#[async_trait::async_trait]
+impl InventoryCheckpoint for MongoSandboxStore {
+    type Error = SandboxStoreError;
+
+    // formal: no decision — Borrow the same Sandbox collection used by the inventory.
+    fn sandboxes(&self) -> &Collection<Document> {
+        &self.sandboxes
+    }
+
+    // formal: core — Use the existing checkpoint without forced recording in the inventory's session. | sandbox_usage::checkpoint::checkpoint
+    async fn checkpoint(
+        &self,
+        session: &mut ClientSession,
+        id: &str,
+        at: &str,
+    ) -> Result<(), ProjectError<Self::Error>> {
+        super::super::sandbox_usage::checkpoint::checkpoint(self, session, id, at, false)
+            .await
             .map_err(|error| match error {
-                ProjectError::Corrupt => corrupt(),
-                ProjectError::BindingMissing => SandboxStoreError::Unavailable(
-                    "allocated usage binding evidence missing".into(),
-                ),
-                ProjectError::Conflict => SandboxStoreError::Conflict,
-                ProjectError::Driver(error) => unavailable(error),
-                ProjectError::Fence(error) => error,
+                TransactionEventError::Domain(error) => ProjectError::Fence(error),
+                TransactionEventError::Driver(error) => ProjectError::Driver(error),
             })
+    }
+}
+
+impl CaptureStore {
+    // formal: core — Supply the original namespace, issuer, clock and limit to the Usage baseline. | allocated_inventory_rules::inventory_page_limit
+    pub(super) async fn baseline(
+        &self,
+        store: &MongoSandboxStore,
+        at: &str,
+        limit: usize,
+    ) -> Result<(), SandboxStoreError> {
+        allocated_inventory::baseline(
+            self,
+            store,
+            &InventoryRequest {
+                namespace: &self.config.namespace,
+                issuer: &self.config.owner_issuer,
+                at,
+                limit,
+            },
+        )
+        .await
+        .map_err(map_usage_transaction_error)
     }
 }
 

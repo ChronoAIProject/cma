@@ -937,3 +937,4 @@ mod stored_terminal;
 mod parent_amounts;
 
 mod allocated_project_rules;
+mod allocated_inventory_rules;

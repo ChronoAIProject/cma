@@ -1,0 +1,5 @@
+--- a/src/allocated_inventory_rules.rs
++++ b/src/allocated_inventory_rules.rs
+@@ -12,1 +12,1 @@
+-    if 1 <= requested && requested <= 32 {
++    if 1 <= requested && requested < 32 {

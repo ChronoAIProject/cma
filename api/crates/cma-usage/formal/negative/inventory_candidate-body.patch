@@ -1,0 +1,5 @@
+--- a/src/allocated_inventory_rules.rs
++++ b/src/allocated_inventory_rules.rs
+@@ -127,1 +127,1 @@
+-        Some(row) => InventoryCandidate::Checkpoint(row),
++        Some(_) => InventoryCandidate::Complete(at),
