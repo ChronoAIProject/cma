@@ -58,7 +58,7 @@ macro_rules! public_enum {
         #[serde(rename_all = "snake_case")]
         pub enum $name { $($variant),+ }
         impl From<$core> for $name {
-// formal: no decision — Preserve each source variant of the public command and delivery types.
+            // formal: no decision — Preserve each source variant of the public command and delivery types.
             fn from(value: $core) -> Self {
                 use $core as Core;
                 match value { $(Core::$variant => Self::$variant),+ }

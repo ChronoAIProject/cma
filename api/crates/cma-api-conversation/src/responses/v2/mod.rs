@@ -90,19 +90,19 @@ pub struct ResponsesV2State {
     replay_read_failures: Option<Arc<std::sync::Mutex<Vec<ReplayReadFailure>>>>,
 }
 impl ResponsesV2State {
-// formal: no decision — Install the given control receipt switch.
+    // formal: no decision — Install the given control receipt switch.
     pub fn with_control_receipt_lookup(mut self, enabled: bool) -> Self {
         self.control_receipt_lookup = enabled;
         self
     }
 
-// formal: no decision — Install the given read-only receipt switch.
+    // formal: no decision — Install the given read-only receipt switch.
     pub fn with_read_only_input_receipts(mut self, enabled: bool) -> Self {
         self.read_only_input_receipts = enabled;
         self
     }
 
-// formal: no decision — Install the given paged event switch.
+    // formal: no decision — Install the given paged event switch.
     pub fn with_paged_events(mut self, enabled: bool) -> Self {
         self.paged_events = enabled;
         self
@@ -140,12 +140,12 @@ impl ResponsesV2State {
         }
     }
 
-// formal: no decision — Install the original event routing service.
+    // formal: no decision — Install the original event routing service.
     pub fn with_event_router(mut self, router: Arc<dyn BindingEventRouter>) -> Self {
         self.event_router = Some(router);
         self
     }
-// formal: no decision — Install the supplied binding access service.
+    // formal: no decision — Install the supplied binding access service.
     pub fn with_bindings(
         mut self,
         bindings: Arc<layer2_core::sandbox::binding::BindingAccessService>,
@@ -157,13 +157,13 @@ impl ResponsesV2State {
     /// Enables the single-read retained-context path only for an explicit
     /// rollout. The legacy path remains the default until its security and
     /// latency evidence is accepted.
-// formal: no decision — Install the explicit retained context switch.
+    // formal: no decision — Install the explicit retained context switch.
     pub fn with_retained_context_lookup(mut self, enabled: bool) -> Self {
         self.retained_context_lookup = enabled;
         self
     }
 
-// formal: no decision — Initialize the service with its fixed disabled defaults.
+    // formal: no decision — Initialize the service with its fixed disabled defaults.
     pub fn new(
         agent_page_origin: crate::agent_page::AgentPageOrigin,
         commands: Arc<AgentCommandService>,
