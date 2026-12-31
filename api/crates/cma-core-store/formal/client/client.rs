@@ -709,6 +709,7 @@ mod maintenance_reconciliation_client;
 mod reopen_history_client;
 mod reopen_receipt_client;
 mod retirement_child_fence_client;
+mod retirement_child_writes_client;
 mod retirement_receipt_client;
 
 mod command_review_projection_client;

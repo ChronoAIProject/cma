@@ -1,7 +1,5 @@
 #[path = "boundary/agent_access_owner_authority.rs"]
 mod agent_access_owner_authority;
-#[path = "boundary/guarded.rs"]
-mod guarded;
 #[path = "boundary/agent_access_worker.rs"]
 mod agent_access_worker;
 #[path = "boundary/agent_log_capture_rules.rs"]
@@ -12,6 +10,8 @@ mod agent_log_strand_c;
 mod checkpoint_capture;
 #[path = "boundary/child_writer_claim_diagnostics.rs"]
 mod child_writer_claim_diagnostics;
+#[path = "boundary/guarded.rs"]
+mod guarded;
 #[path = "boundary/initial_worktree_claim.rs"]
 mod initial_worktree_claim;
 #[path = "boundary/legacy_work_step.rs"]
@@ -830,6 +830,9 @@ mod reopen_receipt;
 
 #[path = "boundary/retirement_child_fence.rs"]
 mod retirement_child_fence;
+
+#[path = "boundary/retirement_child_writes.rs"]
+mod retirement_child_writes;
 
 #[path = "boundary/retirement_receipt.rs"]
 mod retirement_receipt;
