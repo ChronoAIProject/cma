@@ -830,6 +830,79 @@ fn pause_cancellation_snapshot_requires_original_home() {
 }
 
 #[test]
+fn pause_publication_requires_the_complete_forward_receipt() {
+    use cma_operation_runner::fenced_timeout::pause_rules::pause_publication_receipt;
+    use cma_sandbox_domain::runtime_binding::RuntimeBinding;
+
+    let receipt = RuntimeBinding {
+        runtime_id: "runtime-a".into(),
+        boot_id: Some("boot-a".into()),
+        runtime_version: "image-a".into(),
+        provision_generation: Some(8),
+        bound_at: "first binding".into(),
+    };
+    let lease = 7;
+    let publish = |binding, home, time, lease| {
+        pause_publication_receipt(
+            &receipt,
+            "home-a",
+            SandboxStatus::Pausing,
+            binding,
+            home,
+            time,
+            lease,
+        )
+    };
+    assert!(std::ptr::eq(
+        publish(Some(&receipt), Some("home-a"), Some(20), Some(&lease)).unwrap(),
+        &lease,
+    ));
+    for altered in [
+        RuntimeBinding {
+            runtime_version: "image-b".into(),
+            ..receipt.clone()
+        },
+        RuntimeBinding {
+            bound_at: "later binding".into(),
+            ..receipt.clone()
+        },
+        RuntimeBinding {
+            boot_id: None,
+            ..receipt.clone()
+        },
+        RuntimeBinding {
+            provision_generation: Some(9),
+            ..receipt.clone()
+        },
+    ] {
+        assert!(pause_publication_receipt(
+            &receipt,
+            "home-a",
+            SandboxStatus::Pausing,
+            Some(&altered),
+            Some("home-a"),
+            Some(20),
+            Some(&lease),
+        )
+        .is_none());
+    }
+    assert!(publish(None, Some("home-a"), Some(20), Some(&lease)).is_none());
+    assert!(publish(Some(&receipt), Some("home-b"), Some(20), Some(&lease)).is_none());
+    assert!(publish(Some(&receipt), Some("home-a"), None, Some(&lease)).is_none());
+    assert!(publish(Some(&receipt), Some("home-a"), Some(20), None).is_none());
+    assert!(pause_publication_receipt(
+        &receipt,
+        "home-a",
+        SandboxStatus::Paused,
+        Some(&receipt),
+        Some("home-a"),
+        Some(20),
+        Some(&lease),
+    )
+    .is_none());
+}
+
+#[test]
 fn pause_cancellation_uses_only_confirmed_dispatch() {
     use cma_operation_runner::fenced_timeout::{
         pause_rules::{pause_cancellation_permit, PauseCancellationPermit},

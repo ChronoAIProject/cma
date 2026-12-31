@@ -6,11 +6,12 @@ use cma_operation_runner::fenced_timeout::pause_rules::{
     pause_restore_plan, pause_restore_step, ParkedAgent, ParkedAgentRecord, PauseRestoreStep,
 };
 use cma_operation_runner::fenced_timeout::{
-    pause_rules::{pause_cancellation_permit, pause_cancellation_snapshot_matches, PauseCancellationPermit, PauseCancellationRuntime, PauseCancellationSnapshot},
+    pause_rules::{pause_cancellation_permit, pause_cancellation_snapshot_matches, pause_publication_receipt, PauseCancellationPermit, PauseCancellationRuntime, PauseCancellationSnapshot},
     Confirmed, QuiescenceTarget,
 };
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
+    runtime_binding::{exact_runtime_binding_fields, RuntimeBinding},
     status::{AgentStatus, SandboxStatus},
 };
 use vstd::prelude::*;
@@ -192,6 +193,32 @@ pub fn check_pause_cancellation_snapshot(
         let wrong_generation = pause_cancellation_snapshot_matches("sandbox", 8, target, &retained, Some(10));
         assert(current && !no_time && !wrong_generation);
     }
+}
+
+pub fn check_pause_publication_receipt(
+    receipt: &RuntimeBinding,
+    actual: Option<&RuntimeBinding>,
+    home: Option<&str>,
+    lease: Option<&u64>,
+) {
+    let admitted = pause_publication_receipt(
+        receipt, "home-a", SandboxStatus::Pausing, actual, home, Some(20), lease,
+    );
+    let ghost expected = if actual matches Some(runtime)
+        && exact_runtime_binding_fields(runtime) == exact_runtime_binding_fields(receipt)
+        && (home matches Some(path) && path@ == "home-a"@)
+    {
+        lease
+    } else {
+        None
+    };
+    assert(admitted == expected); // checks pause_publication_receipt_result with pause_client::check_pause_publication_receipt in fenced_timeout::retained_pause::pause_publication_requires_the_complete_forward_receipt
+    proof { reveal_strlit("home-a"); reveal_strlit("home-b"); }
+    let exact = pause_publication_receipt(receipt, "home-a", SandboxStatus::Pausing, Some(receipt), Some("home-a"), Some(20), Some(&7u64));
+    let other_home = pause_publication_receipt(receipt, "home-a", SandboxStatus::Pausing, Some(receipt), Some("home-b"), Some(20), Some(&7u64));
+    let active = pause_publication_receipt(receipt, "home-a", SandboxStatus::Active, Some(receipt), Some("home-a"), Some(20), Some(&7u64));
+    let missing_time = pause_publication_receipt(receipt, "home-a", SandboxStatus::Pausing, Some(receipt), Some("home-a"), None, Some(&7u64));
+    assert(exact.is_some() && *exact.unwrap() == 7 && other_home.is_none() && active.is_none() && missing_time.is_none());
 }
 
 }

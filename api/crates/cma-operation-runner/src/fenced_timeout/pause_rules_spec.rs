@@ -169,4 +169,17 @@ pub open spec fn pause_cancellation_snapshot_result(
     }
 }
 
+pub open spec fn pause_publication_receipt_result<L>(
+    receipt: &RuntimeBinding, receipt_home: &str, status: SandboxStatus,
+    observed: Option<&RuntimeBinding>, observed_home: Option<&str>,
+    at: Option<u64>, lease: Option<&L>, admitted: Option<&L>,
+) -> bool {
+    let same_runtime = observed matches Some(runtime)
+        && cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(receipt)
+            == cma_sandbox_domain::runtime_binding::exact_runtime_binding_fields(runtime);
+    let valid = status is Pausing && same_runtime && at.is_some();
+    let same_home = observed_home matches Some(home) && receipt_home@ == home@;
+    admitted == if valid && same_home { lease } else { None }
+}
+
 }

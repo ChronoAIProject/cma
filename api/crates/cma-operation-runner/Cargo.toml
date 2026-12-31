@@ -125,6 +125,7 @@ items = [
     "fenced_timeout::pause_rules::pause_fences",
     "fenced_timeout::pause_rules::pause_generation",
     "fenced_timeout::pause_rules::pause_publication_needs_current_custody",
+    "fenced_timeout::pause_rules::pause_publication_receipt",
     "fenced_timeout::pause_rules::ParkedAgent",
     "fenced_timeout::pause_rules::ParkedAgent::fence",
     "fenced_timeout::pause_rules::ParkedAgent::generation",

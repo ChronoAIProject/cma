@@ -1,0 +1,6 @@
+--- a/src/fenced_timeout/pause_rules.rs
++++ b/src/fenced_timeout/pause_rules.rs
+@@ -285,3 +285,2 @@
+         && same_runtime_binding(receipt, observed)
+-        && receipt_home == home
+         && at.is_some()

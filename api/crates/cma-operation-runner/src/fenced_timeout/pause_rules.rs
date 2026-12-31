@@ -3,6 +3,7 @@
 use super::{Confirmed, OperationResource, PhaseBError, QuiescenceTarget};
 use cma_sandbox_domain::{
     lease::{MajorOpKind, OpExecPhase},
+    runtime_binding::{same_runtime_binding, RuntimeBinding},
     status::{AgentStatus, SandboxStatus},
 };
 
@@ -285,4 +286,29 @@ pub fn pause_cancellation_snapshot_matches(
         && pause_generation(runtime.generation, generation)
         && home == home_identity.as_str()
         && at.is_some()
+}
+
+// Rule — Publish Pause only with the complete retained runtime receipt, its Home, a valid publication time and the observed in-flight lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures pause_publication_receipt_result(receipt, receipt_home, status, observed, observed_home, at, lease, admitted)))]
+pub fn pause_publication_receipt<'a, L>(
+    receipt: &RuntimeBinding,
+    receipt_home: &str,
+    status: SandboxStatus,
+    observed: Option<&RuntimeBinding>,
+    observed_home: Option<&str>,
+    at: Option<u64>,
+    lease: Option<&'a L>,
+) -> Option<&'a L> {
+    let (Some(observed), Some(home)) = (observed, observed_home) else {
+        return None;
+    };
+    if matches!(status, SandboxStatus::Pausing)
+        && same_runtime_binding(receipt, observed)
+        && receipt_home == home
+        && at.is_some()
+    {
+        lease
+    } else {
+        None
+    }
 }
