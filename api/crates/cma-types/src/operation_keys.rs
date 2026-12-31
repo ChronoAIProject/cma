@@ -37,6 +37,7 @@ fn crc32_shard_id(id: &str) -> u16 {
 
 /// The persisted identity from which operation retries derive their keys.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct DeterministicKeyTree {
     resource_id: String,
     op_id: String,
@@ -44,11 +45,18 @@ pub struct DeterministicKeyTree {
 }
 
 impl DeterministicKeyTree {
-    // formal: no decision — Keep resource ID, operation ID and fence for retries.
+    // formal: core — Keep resource ID, operation ID and fence for retries. | operation_keys::DeterministicKeyTree::from_identity
     pub fn new(resource_id: impl Into<String>, op_id: impl Into<String>, op_fence: u64) -> Self {
+        Self::from_identity(resource_id.into(), op_id.into(), op_fence)
+    }
+
+    #[doc(hidden)]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deterministic_key_tree_identity(resource_id, op_id, op_fence, &result)))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
+    pub fn from_identity(resource_id: String, op_id: String, op_fence: u64) -> Self {
         Self {
-            resource_id: resource_id.into(),
-            op_id: op_id.into(),
+            resource_id,
+            op_id,
             op_fence,
         }
     }
