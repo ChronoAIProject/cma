@@ -1,4 +1,8 @@
 //! Bounded work carrier; the existing S4 Publication is completion authority.
+use cma_core_store::{
+    agent_access_requests::worker_rules::exactly_one_match,
+    agent_capacity_recovery::carrier_replace::{recovery_carrier_can_replace, CarrierPosition},
+};
 use layer2_core::sandbox::{
     agent_capacity_recovery::state::{OriginalOpenReceipt, RecoveryWork},
     store::SandboxStoreError,
@@ -171,6 +175,7 @@ fn invalid() -> SandboxStoreError {
 
 /// Replace only the exact prior carrier, in the same transaction as S4's sole
 /// Agent CAS/publication. A successful carrier update alone grants no authority.
+// formal: core — Check the original carrier authority and next coordinates before the same-session replacement. | cma_core_store::agent_capacity_recovery::carrier_replace::recovery_carrier_can_replace
 pub(in crate::store) async fn replace(
     store: &MongoSandboxStore,
     current: &StoredRecovery,
@@ -184,9 +189,7 @@ pub(in crate::store) async fn replace(
     // never bypass the original-request conflict boundary.
     if current.work.request != next.work.request
         || current.work.target != next.work.target
-        || current.work.revision.checked_add(1) != Some(next.work.revision)
-        || current.result.agent_revision >= next.result.agent_revision
-        || current.result.through_seq > next.result.through_seq
+        || !recovery_carrier_can_replace(carrier_position(current), carrier_position(next))
     {
         return Err(SandboxStoreError::Conflict.into());
     }
@@ -201,8 +204,17 @@ pub(in crate::store) async fn replace(
         )
         .await
         .map_err(TransactionLogError::Driver)?;
-    if updated.matched_count != 1 {
+    if !exactly_one_match(updated.matched_count) {
         return Err(SandboxStoreError::Conflict.into());
     }
     Ok(())
+}
+
+// formal: no decision — Project the original carrier revisions and through-sequence.
+fn carrier_position(stored: &StoredRecovery) -> CarrierPosition {
+    CarrierPosition {
+        work_revision: stored.work.revision,
+        agent_revision: stored.result.agent_revision,
+        through_sequence: stored.result.through_seq,
+    }
 }
