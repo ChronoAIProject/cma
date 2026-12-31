@@ -342,3 +342,118 @@ async fn cached_receiver_rechecks_claim_placement_and_lease() {
         assert!(slot.lock().unwrap().is_none());
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn receiver_placement_observes_the_original_scope() {
+    use cma_sandbox_ops::worker::receiver_placement_observation::{
+        observe_held_placement, observe_placement_loss,
+    };
+    use layer2_core::{
+        agent_ownership::{ScopedCandidate, WorkScope},
+        sandbox_shard_id, SandboxId,
+    };
+    use std::cell::RefCell;
+    use std::time::Duration;
+    use tokio::time::Instant;
+
+    struct ExistingView {
+        owner: Option<&'static str>,
+        buckets: [u16; 1],
+        deadline: Instant,
+    }
+
+    let now = Instant::now();
+    let expiry = now + Duration::from_secs(3);
+    let parent = SandboxId("sbx_fixture".into());
+    let shard = sandbox_shard_id(parent.as_str());
+    let candidate = ScopedCandidate {
+        id: parent.clone(),
+        sandbox_id: parent,
+        shard_id: shard,
+        placement_revision: 17,
+    };
+    let calls = RefCell::new(Vec::new());
+    fn scope(view: &ExistingView) -> Option<WorkScope<'_>> {
+        view.owner.map(|member| WorkScope {
+            member_instance_id: member,
+            protocol: 1,
+            buckets: &view.buckets,
+            placement_revision: 18,
+        })
+    }
+    let snapshot = |sample, owner: Option<Option<&'static str>>| {
+        assert_eq!(sample, now);
+        calls.borrow_mut().push("snapshot");
+        owner.map(|owner| ExistingView {
+            owner,
+            buckets: [shard],
+            deadline: expiry,
+        })
+    };
+    let deadline = |view: &ExistingView| {
+        calls.borrow_mut().push("deadline");
+        view.deadline
+    };
+
+    for (observed, expected, steps) in [
+        (None, None, &["snapshot"][..]),
+        (Some(None), None, &["snapshot", "scope", "deadline"][..]),
+        (
+            Some(Some("foreign")),
+            None,
+            &["snapshot", "scope", "deadline"][..],
+        ),
+        (
+            Some(Some("member")),
+            Some(expiry),
+            &["snapshot", "scope", "deadline"][..],
+        ),
+    ] {
+        assert_eq!(
+            observe_held_placement(
+                |sample| snapshot(sample, observed),
+                |view| {
+                    calls.borrow_mut().push("scope");
+                    scope(view)
+                },
+                deadline,
+                &candidate,
+                "member"
+            ),
+            expected,
+        );
+        assert_eq!(calls.replace(Vec::new()).as_slice(), steps);
+    }
+    for (observed, expected, steps) in [
+        (None, "placement expired or withdrawn", &["snapshot"][..]),
+        (
+            Some(None),
+            "placement expired or withdrawn",
+            &["snapshot", "scope"][..],
+        ),
+        (
+            Some(Some("foreign")),
+            "shard left the lease member",
+            &["snapshot", "scope"][..],
+        ),
+        (
+            Some(Some("member")),
+            "placement deadline passed or its watch closed",
+            &["snapshot", "scope"][..],
+        ),
+    ] {
+        assert_eq!(
+            observe_placement_loss(
+                |sample| snapshot(sample, observed),
+                |view| {
+                    calls.borrow_mut().push("scope");
+                    scope(view)
+                },
+                &candidate,
+                "member"
+            ),
+            expected,
+        );
+        assert_eq!(calls.replace(Vec::new()).as_slice(), steps);
+    }
+}

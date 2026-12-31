@@ -38,6 +38,7 @@ use crate::sandbox::worker::SandboxReceiverCustody;
 use crate::store::MongoSandboxStore;
 
 mod acquire;
+#[path = "receiver_authority/placement_ports.rs"]
 mod placement;
 mod replay_ports;
 pub(in crate::sandbox) use replay_ports::{
