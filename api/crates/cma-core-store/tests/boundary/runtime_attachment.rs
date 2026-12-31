@@ -267,15 +267,15 @@ fn an_attachment_belongs_to_its_sandbox_and_agent() {
 }
 
 /// One finished startup: its claim, the proof of its open and the row that it leaves behind.
-struct Startup {
-    owner: OwnershipToken,
-    claim: AgentStartupClaim,
-    proof: AgentStartupReady,
-    attachment: Document,
-    row: Document,
+pub(super) struct Startup {
+    pub(super) owner: OwnershipToken,
+    pub(super) claim: AgentStartupClaim,
+    pub(super) proof: AgentStartupReady,
+    pub(super) attachment: Document,
+    pub(super) row: Document,
 }
 
-fn startup() -> Startup {
+pub(super) fn startup() -> Startup {
     let mut claim = super::startup_open_codec::claim();
     claim.receiver_epoch = Some(3);
     claim.agent.workspace_id = claim.workspace.id.clone();
@@ -368,7 +368,7 @@ impl Startup {
     }
 
     /// Change one value below the named path of the row.
-    fn with(mut self, path: &str, value: Option<Bson>) -> Self {
+    pub(super) fn with(mut self, path: &str, value: Option<Bson>) -> Self {
         let mut at = &mut self.row;
         let mut parts: Vec<_> = path.split('.').collect();
         let last = parts.pop().unwrap();

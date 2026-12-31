@@ -1,4 +1,4 @@
-//! The receiver identity that is stored beside the conversation of an Agent. The snapshot that reads it stays with its caller.
+//! The receiver identity that is stored beside the conversation of an Agent.
 use layer2_core::agent_ownership::OwnershipToken;
 use layer2_core::sandbox::agent_io::AdmissionReceipt;
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
@@ -13,6 +13,7 @@ use serde::{de::DeserializeOwned, Deserialize};
 use uuid::Uuid;
 
 pub mod rules;
+pub mod witness;
 
 pub const FIELD: &str = "runtime_attachment";
 

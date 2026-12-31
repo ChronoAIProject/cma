@@ -173,4 +173,16 @@ pub open spec fn attachment_pinned_rule(pinned: Option<u128>, observed: u128, re
     result == (pinned is None || pinned == Some(observed))
 }
 
+pub open spec fn attachment_sandbox_rule(active: bool, runtime: bool, result: bool) -> bool {
+    result == (active && runtime)
+}
+
+pub open spec fn attachment_owner_rule(check: Option<Result<(), OwnershipError>>, result: Result<bool, OwnershipError>) -> bool {
+    match check {
+        None => result == Ok::<bool, OwnershipError>(false),
+        Some(Ok(())) => result == Ok::<bool, OwnershipError>(true),
+        Some(Err(error)) => result == if error is Stale { Ok::<bool, OwnershipError>(false) } else { Err::<bool, OwnershipError>(error) },
+    }
+}
+
 } // verus!

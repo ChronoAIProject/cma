@@ -1,5 +1,5 @@
 use cma_core_store::agent_runtime_attachment::rules::*;
-use cma_sandbox_domain::status::AgentStatus;
+use cma_sandbox_domain::{ownership::OwnershipError, status::AgentStatus};
 use vstd::prelude::*;
 
 verus! {
@@ -231,6 +231,24 @@ fn a_pinned_stream_stays() {
     let same = stream_kept(Some(5), 5);
     let other = stream_kept(Some(6), 5);
     assert(free && same && !other); // checks attachment_pinned_rule with runtime_attachment_client::a_pinned_stream_stays in runtime_attachment::a_checkpoint_gives_only_the_same_stream
+}
+
+fn an_attachment_needs_an_active_sandbox() {
+    let both = sandbox_attached(true, true);
+    let paused = sandbox_attached(false, true);
+    let unbound = sandbox_attached(true, false);
+    assert(both && !paused && !unbound); // checks attachment_sandbox_rule with runtime_attachment_client::an_attachment_needs_an_active_sandbox in attachment_witness::every_parent_must_agree
+}
+
+fn only_a_current_owner_reads_an_attachment(error: OwnershipError)
+    requires !(error is Stale),
+{
+    let ghost failure = error;
+    let unknown = owner_current(None);
+    let stale = owner_current(Some(Err(OwnershipError::Stale)));
+    let current = owner_current(Some(Ok(())));
+    let failed = owner_current(Some(Err(error)));
+    assert(unknown == Ok::<bool, OwnershipError>(false) && stale == Ok::<bool, OwnershipError>(false) && current == Ok::<bool, OwnershipError>(true) && failed == Err::<bool, OwnershipError>(failure)); // checks attachment_owner_rule with runtime_attachment_client::only_a_current_owner_reads_an_attachment in attachment_witness::only_a_current_owner_gets_a_witness
 }
 
 } // verus!

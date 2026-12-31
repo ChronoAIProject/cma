@@ -1,5 +1,5 @@
 //! Decide whether a stored runtime attachment is well formed and belongs to its Agent, its startup and its Sandbox.
-use cma_sandbox_domain::status::AgentStatus;
+use cma_sandbox_domain::{ownership::OwnershipError, status::AgentStatus};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -372,5 +372,21 @@ pub fn stream_kept(pinned: Option<u128>, observed: u128) -> bool {
     match pinned {
         Some(pinned) => pinned == observed,
         None => true,
+    }
+}
+
+// Rule — An attachment needs an active Sandbox that is bound to its runtime.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures attachment_sandbox_rule(active, runtime, result)))]
+pub fn sandbox_attached(active: bool, runtime: bool) -> bool {
+    active && runtime
+}
+
+// Rule — An owner is current only when the check says so. A stale owner and a missing ownership store give no witness, and every other failure stays an error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures attachment_owner_rule(check, result)))]
+pub fn owner_current(check: Option<Result<(), OwnershipError>>) -> Result<bool, OwnershipError> {
+    match check {
+        None | Some(Err(OwnershipError::Stale)) => Ok(false),
+        Some(Ok(())) => Ok(true),
+        Some(Err(error)) => Err(error),
     }
 }

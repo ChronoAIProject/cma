@@ -1484,6 +1484,8 @@ mod agent_records;
 mod agent_task_activity;
 #[path = "boundary/agent_task_status.rs"]
 mod agent_task_status;
+#[path = "boundary/attachment_witness.rs"]
+mod attachment_witness;
 #[path = "boundary/control_attempt.rs"]
 mod control_attempt;
 #[path = "boundary/control_lineage.rs"]
