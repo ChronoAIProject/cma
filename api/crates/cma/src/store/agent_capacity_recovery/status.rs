@@ -1,4 +1,7 @@
 //! Authorized bounded status; a work row alone never proves storage completion.
+use cma_core_store::agent_capacity_recovery::result_rules::{
+    recovery_identity_matches, RecoveryIdentity,
+};
 use layer2_core::resource_access::AuthorizedResource;
 use layer2_core::sandbox::agent_capacity_recovery::{
     commands::RecoveryStatus,
@@ -44,10 +47,14 @@ pub(in crate::store) async fn read(
         request
             .validate()
             .map_err(|_| SandboxStoreError::Conflict)?;
-        if request.agent_id != *id
-            || request.creation_key != context.agent.creation_key
-            || request.creation_fingerprint != context.agent.creation_fingerprint
-        {
+        if !recovery_identity_matches(
+            RecoveryIdentity {
+                agent: id.as_str(),
+                key: &context.agent.creation_key,
+                fingerprint: &context.agent.creation_fingerprint,
+            },
+            receipts::request_values(request).identity,
+        ) {
             return Err(SandboxStoreError::Conflict.into());
         }
         let key = request.key().map_err(|_| SandboxStoreError::Conflict)?;
