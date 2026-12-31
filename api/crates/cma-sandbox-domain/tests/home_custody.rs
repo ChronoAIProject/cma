@@ -1,8 +1,22 @@
 use cma_sandbox_domain::home_custody::{
-    cleanup_claim_matches, home_storage_reference_matches, native_claim_visible,
+    cleanup_claim_matches, home_storage_reference_matches, native_claim_identity_complete,
+    native_claim_visible, native_cleanup_recorded,
     retained_home_attachment, validate_home_sandbox, validate_native_home_storage,
     NativeClaimIdentity, NativeClaimState,
 };
+
+#[test]
+fn native_claim_and_cleanup_need_the_original_records() {
+    assert!(native_claim_identity_complete("claim", "uid", "rv", Some("box")));
+    assert!(native_claim_identity_complete("claim", "uid", "rv", None));
+    assert!(!native_claim_identity_complete("", "uid", "rv", None));
+    assert!(!native_claim_identity_complete("claim", "", "rv", None));
+    assert!(!native_claim_identity_complete("claim", "uid", "", None));
+    assert!(!native_claim_identity_complete("claim", "uid", "rv", Some("")));
+    assert!(native_cleanup_recorded::<u8>(false, None));
+    assert!(native_cleanup_recorded(true, Some(&7)));
+    assert!(!native_cleanup_recorded::<u8>(true, None));
+}
 
 #[test]
 fn native_home_validation_preserves_scope_and_cleanup() {

@@ -1,0 +1,7 @@
+--- a/src/home_custody.rs
++++ b/src/home_custody.rs
+@@ -95,3 +95,3 @@
+ pub fn native_cleanup_recorded<T>(cleaned: bool, cleanup: Option<&T>) -> bool {
+-    !cleaned || cleanup.is_some()
++    !cleaned || cleanup.is_none()
+ }
