@@ -30,7 +30,7 @@ impl AuthenticatedResourceCaller {
 impl<S: Send + Sync> FromRequestParts<S> for AuthenticatedResourceCaller {
     type Rejection = crate::auth::NotAuthenticated;
 
-    // formal: core — Require principal validation, then compare both actual caller identities and all grants before releasing the context and credential. | Axum Extensions and CallerContext::validate_principal | identity_custody::same_request_caller
+    // formal: core — Require principal validation, then compare both actual caller identities and all grants before releasing the context and credential. | identity_custody::same_request_caller
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let AuthenticatedCaller(caller) =
             <AuthenticatedCaller as FromRequestParts<S>>::from_request_parts(parts, state).await?;
@@ -60,7 +60,7 @@ impl<S: Send + Sync> FromRequestParts<S> for AuthenticatedResourceCaller {
 impl<S: Send + Sync> OptionalFromRequestParts<S> for AuthenticatedResourceCaller {
     type Rejection = crate::auth::NotAuthenticated;
 
-    // formal: core — Only absence enables fallback. Pass the present extractor's full outcome. | Axum Extensions and async extractor | identity_custody::optional_resource
+    // formal: core — Only absence enables fallback. Pass the present extractor's full outcome. | identity_custody::optional_resource
     async fn from_request_parts(
         parts: &mut Parts,
         state: &S,

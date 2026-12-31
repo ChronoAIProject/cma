@@ -36,7 +36,7 @@ pub struct BoundCommand {
     pub resource: AuthenticatedResourceCaller,
 }
 
-// formal: core — Select the exact header or generated key, then validate the selected bytes via the shared ledger. | HeaderMap and UUID generation | identity_custody::legacy_command_key
+// formal: core — Select the exact header or generated key, then validate the selected bytes via the shared ledger. | identity_custody::legacy_command_key
 pub fn submission(
     agent_id: AgentId,
     command: AgentCommand,
@@ -90,7 +90,7 @@ fn command_input_failure(refusal: CommandInputRefusal) -> Box<Response> {
     })
 }
 
-// formal: core — Require the resource and selected command inputs before querying its authorized receipt. | AgentCommandService async port | identity_custody::required_observation, identity_custody::command_inputs, identity_custody::legacy_command_source
+// formal: core — Require the resource and selected command inputs before querying its authorized receipt. | identity_custody::required_observation
 pub async fn lookup_admitted(
     state: &AgentConversationState,
     resource: Option<AuthenticatedResourceCaller>,
@@ -113,7 +113,7 @@ pub async fn lookup_admitted(
         .map_err(|error| Box::new(errors::admission_failure_for_command(error, is_message)))
 }
 
-// formal: core — Admit with the retained custody, then require the original receipt and both sequences before observing terminal status. | Tokio task and clock, AgentCommandService async port | identity_custody::required_observation, identity_custody::command_inputs, identity_custody::legacy_command_source, identity_custody::legacy_command_binding
+// formal: core — Admit with the retained custody, then require the original receipt and both sequences before observing terminal status. | identity_custody::required_observation
 pub async fn admit_and_wait(
     state: &AgentConversationState,
     resource: Option<AuthenticatedResourceCaller>,
