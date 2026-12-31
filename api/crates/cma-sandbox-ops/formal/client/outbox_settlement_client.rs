@@ -1,3 +1,4 @@
+use cma_sandbox_domain::outbox_debt::CredentialTarget;
 use cma_sandbox_ops::outbox_settlement_rules::*;
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -15,11 +16,28 @@ pub fn check_debt_origin_lineage_rule() {
     let zero = debt_origin_lineage(true, true, 0, 8);
     assert(!zero); // checks debt_origin_lineage_rule with outbox_settlement_client::check_debt_origin_lineage_rule in outbox_settlement::debt_origin_lineage_rule
 }
-pub fn check_sealed_credential_roster_rule() {
-    let valid = sealed_credential_roster(true, true, 2, 2, true);
-    assert(valid);
-    let duplicate = sealed_credential_roster(true, true, 2, 3, true);
-    assert(!duplicate); // checks sealed_credential_roster_rule with outbox_settlement_client::check_sealed_credential_roster_rule in outbox_settlement::sealed_credential_roster_rule
+pub fn check_sealed_credential_roster_rule(
+    owner: &str, expected_owner: &str, sandbox: &str, expected_sandbox: &str,
+    captured: Vec<CredentialTarget>, expected: Vec<CredentialTarget>,
+) {
+    let ghost old_targets = captured@;
+    let valid = sealed_credential_roster(owner, expected_owner, sandbox, expected_sandbox, captured, expected);
+    assert(valid ==> owner@ == expected_owner@ && sandbox@ == expected_sandbox@);
+    assert(valid ==> old_targets.len() > 0);
+    assert(old_targets.len() == 0 ==> !valid);
+    let empty = sealed_credential_roster("owner", "owner", "sandbox", "sandbox", Vec::new(), Vec::new());
+    assert(!empty);
+    proof {
+        if exists |i: int, j: int| 0 <= i < j < old_targets.len()
+            && #[trigger] old_targets[i] == #[trigger] old_targets[j]
+        {
+            let (i, j) = choose |i: int, j: int| 0 <= i < j < old_targets.len()
+                && #[trigger] old_targets[i] == #[trigger] old_targets[j];
+            assert(sealed_roster_values(old_targets)[i] == sealed_roster_value(old_targets[i]));
+            assert(sealed_roster_values(old_targets)[j] == sealed_roster_value(old_targets[j]));
+            assert(!valid); // checks sealed_credential_roster_rule with outbox_settlement_client::check_sealed_credential_roster_rule in outbox_settlement::sealed_credential_roster_rule
+        }
+    }
 }
 pub fn check_sealed_credential_entry_rule(connection: Option<&str>, time: Option<u64>, issuance: bool) {
     let result = sealed_credential_entry(connection, time, issuance);

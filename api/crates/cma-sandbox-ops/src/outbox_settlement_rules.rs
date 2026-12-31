@@ -1,5 +1,9 @@
 //! Compensation retirement publication and stored settlement qualifications.
 
+use std::collections::HashSet;
+
+use cma_sandbox_domain::outbox_debt::CredentialTarget;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -24,16 +28,218 @@ pub fn debt_origin_lineage(resource: bool, same_sandbox: bool, admitted: u64, wr
     (!resource || same_sandbox) && admitted > 0 && write >= admitted
 }
 
-// Rule — Captured credential authority retains the exact owner and Sandbox and a nonempty, duplicate-free roster of the exact targets.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sealed_credential_roster_rule(owner, sandbox, unique, entries, exact_targets, result)))]
+type SealedRosterKey = (String, String, Option<String>);
+
+macro_rules! credential_roster_key {
+    ($target:expr) => {
+        match $target {
+            CredentialTarget::Key {
+                provider_identity,
+                provider_key_id,
+            } => (provider_identity, provider_key_id, None),
+            CredentialTarget::Mint {
+                mint_op_id,
+                provider_identity,
+                request_digest,
+            } => (provider_identity, mint_op_id, Some(request_digest)),
+        }
+    };
+}
+
+// Rule — Retain the exact owner and Sandbox and the nonempty, duplicate-free captured target set.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures sealed_credential_roster_rule(owner, expected_owner, sandbox, expected_sandbox, captured@, expected@, valid)))]
 pub fn sealed_credential_roster(
-    owner: bool,
-    sandbox: bool,
-    unique: usize,
-    entries: usize,
-    exact_targets: bool,
+    owner: &str,
+    expected_owner: &str,
+    sandbox: &str,
+    expected_sandbox: &str,
+    captured: Vec<CredentialTarget>,
+    expected: Vec<CredentialTarget>,
 ) -> bool {
-    owner && sandbox && unique > 0 && unique == entries && exact_targets
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! { let ghost first = captured@; }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! { let ghost wanted = expected@; }
+    let mut remaining_captured = captured;
+    let mut remaining_expected = expected;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(obeys_key_model::<SealedRosterKey>());
+        assert(obeys_deep_eq::<String>()) by {
+            reveal(obeys_deep_eq);
+            assert forall |a: &String, b: &String| #[trigger] a.eq_spec(b) <==> a.deep_view() == b.deep_view() by {}
+        }
+        assert(obeys_deep_eq::<Option<String>>());
+        assert(obeys_deep_eq::<SealedRosterKey>());
+    }
+    if owner != expected_owner || sandbox != expected_sandbox || remaining_captured.is_empty() {
+        return false;
+    }
+
+    let mut pending: HashSet<SealedRosterKey> = HashSet::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+            first == captured@,
+            wanted == expected@,
+            owner@ == expected_owner@,
+            sandbox@ == expected_sandbox@,
+            0 < first.len(),
+            remaining_captured@ == first.take(remaining_captured@.len() as int),
+            remaining_captured@.len() <= first.len(),
+            hash_set_inv(&pending),
+            obeys_deep_eq::<SealedRosterKey>(),
+            obeys_key_model::<SealedRosterKey>(),
+            pending.deep_view() == sealed_roster_values(first).skip(remaining_captured@.len() as int).to_set(),
+            sealed_roster_values(first).skip(remaining_captured@.len() as int).no_duplicates(),
+        decreases remaining_captured@.len(),
+    ))]
+    while !remaining_captured.is_empty() {
+        let target = remaining_captured.pop().unwrap();
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost prior_target = target; }
+        let key = credential_roster_key!(target);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost i = remaining_captured@.len() as int; }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost all = sealed_roster_values(first); }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost viewed = key.deep_view(); }
+        extend_credential_roster_suffix!(all, i);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            if all.skip(i + 1).no_duplicates() && !all.skip(i + 1).contains(all[i]) {
+                assert forall |j: int,k: int| 0 <= j < k < all.skip(i).len()
+                    implies #[trigger] all.skip(i)[j] != #[trigger] all.skip(i)[k] by {
+                    if j == 0 {
+                        assert(all.skip(i + 1)[k - 1] == all.skip(i)[k]);
+                    } else {
+                        assert(all.skip(i + 1)[j - 1] == all.skip(i)[j]);
+                        assert(all.skip(i + 1)[k - 1] == all.skip(i)[k]);
+                    }
+                }
+            }
+            if all.skip(i + 1).contains(all[i]) {
+                let j = choose |j: int| 0 <= j < all.skip(i + 1).len() && #[trigger] all.skip(i + 1)[j] == all[i];
+                assert(all[i + 1 + j] == all[i]);
+            }
+            assert(first[i] == prior_target);
+            assert(all[i] == viewed);
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost before = pending.deep_view(); }
+        let inserted = pending.insert(key);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! { assert(inserted == !before.contains(viewed)); }
+        if !inserted {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(before == all.skip(i + 1).to_set());
+                assert(all.skip(i + 1).contains(viewed));
+                assert(!all.no_duplicates());
+                assert(!sealed_credential_target_roster(first, wanted));
+            }
+            return false;
+        }
+    }
+
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(sealed_roster_values(first).skip(0) =~= sealed_roster_values(first));
+        assert(sealed_roster_values(first).to_set().difference(Set::empty()) =~= sealed_roster_values(first).to_set());
+    }
+    let mut seen: HashSet<SealedRosterKey> = HashSet::new();
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+            first == captured@,
+            wanted == expected@,
+            owner@ == expected_owner@,
+            sandbox@ == expected_sandbox@,
+            0 < first.len(),
+            remaining_expected@ == wanted.take(remaining_expected@.len() as int),
+            remaining_expected@.len() <= wanted.len(),
+            hash_set_inv(&pending),
+            obeys_deep_eq::<SealedRosterKey>(),
+            obeys_key_model::<SealedRosterKey>(),
+            hash_set_inv(&seen),
+            sealed_roster_values(first).no_duplicates(),
+            seen.deep_view() == sealed_roster_values(wanted).skip(remaining_expected@.len() as int).to_set(),
+            seen.deep_view().subset_of(sealed_roster_values(first).to_set()),
+            pending.deep_view() == sealed_roster_values(first).to_set().difference(seen.deep_view()),
+        decreases remaining_expected@.len(),
+    ))]
+    while !remaining_expected.is_empty() {
+        let target = remaining_expected.pop().unwrap();
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost prior_target = target; }
+        let key = credential_roster_key!(target);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost i = remaining_expected@.len() as int; }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost all = sealed_roster_values(wanted); }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost viewed = key.deep_view(); }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost previous = seen.deep_view(); }
+        extend_credential_roster_suffix!(all, i);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(wanted[i] == prior_target);
+            assert(all[i] == viewed);
+        }
+        let already = seen.contains(&key);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! { assert(already == previous.contains(viewed)); }
+        if !already {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof_decl! { let ghost before = pending.deep_view(); }
+            let removed = pending.remove(&key);
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! { assert(removed == before.contains(viewed)); }
+            if !removed {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(all.to_set().contains(viewed));
+                    assert(!sealed_roster_values(first).to_set().contains(viewed));
+                    assert(sealed_roster_values(first).to_set() != all.to_set());
+                    assert(!sealed_credential_target_roster(first, wanted));
+                }
+                return false;
+            }
+            seen.insert(key);
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(pending.deep_view() =~= sealed_roster_values(first).to_set().difference(seen.deep_view()));
+                assert(seen.deep_view().subset_of(sealed_roster_values(first).to_set()));
+            }
+        } else {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! { assert(previous.insert(viewed) =~= previous); }
+        }
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(sealed_roster_values(wanted).skip(0) =~= sealed_roster_values(wanted));
+        let stored = sealed_roster_values(first).to_set();
+        let required = sealed_roster_values(wanted).to_set();
+        assert(pending.deep_view() == stored.difference(required));
+        assert(required.subset_of(stored));
+        if pending.deep_view().is_empty() {
+            assert(stored.subset_of(required));
+            assert(stored =~= required);
+        } else if stored == required {
+            assert(pending.deep_view() =~= Set::empty());
+        }
+        assert(pending@.is_empty() <==> pending.deep_view().is_empty()) by {
+            if !pending@.is_empty() {
+                let entry = choose |entry: SealedRosterKey| #[trigger] pending@.contains(entry);
+                assert(pending.deep_view().contains(entry.deep_view()));
+            } else if !pending.deep_view().is_empty() {
+                let id = choose |id| #[trigger] pending.deep_view().contains(id);
+                let entry = choose |entry: SealedRosterKey|
+                    pending@.contains(entry) && #[trigger] entry.deep_view() == id;
+                assert(pending@.contains(entry));
+            }
+        }
+    }
+    pending.is_empty()
 }
 
 // Rule — A connection is 1–128 UTF-8 bytes without Unicode whitespace. Any connection or grant requires sealed issuance, and a grant time is positive.

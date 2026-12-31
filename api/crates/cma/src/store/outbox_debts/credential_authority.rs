@@ -26,20 +26,20 @@ fn invalid() -> WriterError {
     WriterError::Invalid("sealed credential issuance authority")
 }
 
-// formal: open — The legacy caller still checks exact owner, Sandbox and credential roster.
+// formal: core — Bind exact owner, Sandbox and target roster before applying the proved sealed connection and issuance rules. | cma_sandbox_ops::outbox_settlement_rules::sealed_credential_roster
 pub(in crate::store) fn validate_sealed_credential_authority(
     authority: &SealedCredentialAuthority,
     owner: &SubjectId,
     sandbox: &SandboxId,
     targets: &[CredentialTarget],
 ) -> Result<(), WriterError> {
-    let captured: BTreeSet<_> = authority.targets.iter().map(|entry| &entry.target).collect();
     if !sealed_credential_roster(
-        &authority.owner_id == owner,
-        &authority.sandbox_id == sandbox,
-        captured.len(),
-        authority.targets.len(),
-        captured == targets.iter().collect(),
+        authority.owner_id.as_str(),
+        owner.as_str(),
+        authority.sandbox_id.as_str(),
+        sandbox.as_str(),
+        authority.targets.iter().map(|entry| entry.target.clone()).collect(),
+        targets.to_vec(),
     ) {
         return Err(invalid());
     }

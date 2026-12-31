@@ -1,3 +1,4 @@
+use cma_sandbox_domain::outbox_debt::CredentialTarget;
 use cma_sandbox_ops::outbox_settlement_rules::*;
 
 #[test]
@@ -16,11 +17,63 @@ fn debt_origin_lineage_rule() {
 }
 #[test]
 fn sealed_credential_roster_rule() {
-    assert!(sealed_credential_roster(true, true, 2, 2, true));
-    assert!(!sealed_credential_roster(true, true, 2, 3, true));
-    assert!(!sealed_credential_roster(true, true, 0, 0, true));
-    assert!(!sealed_credential_roster(true, true, 2, 2, false));
+    let key = CredentialTarget::Key {
+        provider_identity: "owner-scope".into(),
+        provider_key_id: "operation".into(),
+    };
+    let mint = CredentialTarget::Mint {
+        mint_op_id: "operation".into(),
+        provider_identity: "owner-scope".into(),
+        request_digest: "digest".into(),
+    };
+    let check = |owner, sandbox, captured, expected| {
+        sealed_credential_roster(owner, "owner", sandbox, "sandbox", captured, expected)
+    };
+    assert!(check(
+        "owner",
+        "sandbox",
+        vec![key.clone(), mint.clone()],
+        vec![mint.clone(), key.clone(), key.clone()]
+    ));
+    assert!(!check(
+        "owner",
+        "sandbox",
+        vec![key.clone(), key.clone()],
+        vec![key.clone()]
+    ));
+    assert!(!check("owner", "sandbox", vec![], vec![]));
+    assert!(!check(
+        "owner",
+        "sandbox",
+        vec![key.clone()],
+        vec![mint.clone()]
+    ));
+    assert!(!check(
+        "foreign",
+        "sandbox",
+        vec![key.clone()],
+        vec![key.clone()]
+    ));
+    assert!(!check(
+        "owner",
+        "foreign",
+        vec![key.clone()],
+        vec![key.clone()]
+    ));
+    assert!(!check(
+        "owner",
+        "sandbox",
+        vec![key.clone(), mint.clone()],
+        vec![key.clone()]
+    ));
+    assert!(!check(
+        "owner",
+        "sandbox",
+        vec![key.clone()],
+        vec![key, mint]
+    ));
 }
+
 #[test]
 fn sealed_credential_entry_rule() {
     assert!(sealed_credential_entry(Some("ref"), Some(5), true));
