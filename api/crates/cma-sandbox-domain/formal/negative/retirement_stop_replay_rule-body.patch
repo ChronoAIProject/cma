@@ -1,0 +1,6 @@
+--- a/src/agent_retirement_stop.rs
++++ b/src/agent_retirement_stop.rs
+@@ -41,3 +41,2 @@
+         && sandbox.sandbox_id == agent.sandbox_id
+-        && sandbox.owner == agent.owner
+ }

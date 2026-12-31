@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::{SandboxEventKind, SandboxLifecycleMetadata};
+use crate::sandbox::{SandboxEventKind, SandboxHome, SandboxLifecycleMetadata};
 use serde_json::{json, Value};
 
 const AT: &str = "2026-11-16T00:00:00Z";

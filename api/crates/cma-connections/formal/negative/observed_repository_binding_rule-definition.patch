@@ -1,0 +1,19 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -939,15 +939,4 @@
+     &&& !eligible ==> result is Unknown
+     &&& (result is Unselected) <==> (eligible && !has_selection)
+-    &&& (eligible && has_selection) ==> {
+-        let chosen = selection->Some_0;
+-        let generation = observed.current_generation;
+-        let delivered = sandbox_active && observed.delivered && !observed.pending
+-            && generation == Some(observed.key_generation)
+-            && observed.generation_floor < observed.key_generation;
+-        let scheduled = sandbox_active && (observed.pending || observed.rotation_needed);
+-        binding_progress_rule(
+-            chosen.in_scope, chosen.connection,
+-            if delivered { generation } else { None }, chosen.revision, scheduled, result,
+-        )
+-    }
++    &&& (eligible && has_selection) ==> true
+ }

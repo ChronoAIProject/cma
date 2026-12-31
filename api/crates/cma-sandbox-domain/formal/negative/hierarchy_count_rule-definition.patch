@@ -1,0 +1,6 @@
+--- a/src/sandbox/hierarchy_selection_spec.rs
++++ b/src/sandbox/hierarchy_selection_spec.rs
+@@ -6,3 +6,2 @@
+     &&& result as int <= total
+-    &&& (result == u64::MAX || result as int == total)
+ }

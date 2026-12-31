@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -31,5 +31,5 @@
+         Err(AccessRequestReadError::NotFound) => Err(ConnectionError::NotFound),
+         Err(AccessRequestReadError::Conflict) => Err(ConnectionError::Changed),
+-        Err(AccessRequestReadError::Forbidden) => Err(ConnectionError::Forbidden),
++        Err(AccessRequestReadError::Forbidden) => Err(ConnectionError::Invalid),
+         Err(AccessRequestReadError::Unavailable) => Err(ConnectionError::Unavailable),
+     }

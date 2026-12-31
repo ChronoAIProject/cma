@@ -4,17 +4,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
-use runtime_proofs::*;
-
-mod runtime_proofs {
-    // Ordinary Rust erases proof statements. The explicit Verus import in
-    // rules_spec.rs takes precedence when checking the same production body.
-    #[allow(unused_macros)]
-    macro_rules! proof {
-        ($($step:tt)*) => {};
-    }
-    pub(super) use proof;
-}
+use crate::proof_annotations::*;
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_base_rule(attempt, result)))]
 pub fn retry_base_millis(attempt: usize) -> Option<u64> {

@@ -1,0 +1,7 @@
+--- a/src/nyxid/github/rules.rs
++++ b/src/nyxid/github/rules.rs
+@@ -52,3 +52,3 @@
+ pub fn github_account_valid(id: u64, login: &[u8]) -> bool {
+-    id != 0 && github_token_valid(login, GitHubTokenKind::AccountLogin)
++    github_token_valid(login, GitHubTokenKind::AccountLogin)
+ }

@@ -1,0 +1,6 @@
+--- a/src/rules/binding_diagnostic_rules_spec.rs
++++ b/src/rules/binding_diagnostic_rules_spec.rs
+@@ -9,3 +9,2 @@
+     result.0 as int == (if missing > 0 { missing } else { 0 })
+-        && (!result.1 == (!page_truncated && !sample_truncated))
+ }

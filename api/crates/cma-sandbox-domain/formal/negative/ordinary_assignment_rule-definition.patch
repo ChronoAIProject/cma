@@ -1,0 +1,7 @@
+--- a/src/agent_work/fence_spec.rs
++++ b/src/agent_work/fence_spec.rs
+@@ -54,3 +54,3 @@
+             &&& *issued == next
+-            &&& *successor as int == next as int + 1
++            &&& *successor as int >= next as int
+             &&& actual_holder@ == holder

@@ -1,0 +1,7 @@
+--- a/src/binding/validation.rs
++++ b/src/binding/validation.rs
+@@ -100,3 +100,3 @@
+     let prefix = [b's', b'h', b'a', b'2', b'5', b'6', b':'];
+-    if bytes.len() != 71 || !bytes.starts_with(&prefix) {
++    if bytes.len() != 71 || !bytes.starts_with(&prefix) || bytes[7] == b'0' {
+         return false;

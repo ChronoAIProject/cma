@@ -1,3 +1,5 @@
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
+use crate::sandbox::agent_io::AgentInputPolicy as _;
 use super::*;
 use serde_json::json;
 
@@ -21,7 +23,7 @@ fn full_event_is_fingerprinted_but_only_its_reference_reaches_runtime_text() {
         .content
         .push(AgentContent::ExternalEvent { context: context() });
     assert_eq!(
-        input.clone().into_text().unwrap(),
+        super::input::into_text(input.clone()).unwrap(),
         "hello\n\nevent_ref: sealed-reference"
     );
     let first = command.fingerprint().unwrap();

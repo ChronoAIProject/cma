@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/approval/waits.rs
++++ b/src/turn_timeout/approval/waits.rs
+@@ -423,1 +423,1 @@
+-    if earliest_end > observed_at_ms || ended_at_ms < started_at_ms || approved_late {
++    if earliest_end > observed_at_ms || ended_at_ms < started_at_ms {

@@ -1,10 +1,9 @@
 mod admission;
 mod binding;
-mod inline;
 mod lifecycle;
 #[cfg(test)]
 mod removal_tests;
-pub use inline::{CreateInlineWorkspace, InlineWorkspaceSource};
+pub use cma_sandbox_domain::inline_workspace::{CreateInlineWorkspace, InlineWorkspaceSource};
 mod support;
 use super::service_trust::{validate_workspace_profile, validate_workspace_revision};
 use super::store::{

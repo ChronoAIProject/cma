@@ -1,0 +1,5 @@
+--- a/src/observation_decision_spec.rs
++++ b/src/observation_decision_spec.rs
+@@ -4,1 +4,1 @@
+-    (status@ == "starting"@ && !observed_turn) || (status@ == "running"@ && observed_turn)
++    (!observed_turn) || (status@ == "running"@ && observed_turn)

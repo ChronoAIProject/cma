@@ -1,0 +1,7 @@
+--- a/src/retirement_policy_spec.rs
++++ b/src/retirement_policy_spec.rs
+@@ -88,3 +88,3 @@
+     match result {
+-        SupplementSettlement::Consume(observed) => valid_receipt && observed == key,
++        SupplementSettlement::Consume(observed) => observed == key,
+         SupplementSettlement::Reject => !valid_receipt,

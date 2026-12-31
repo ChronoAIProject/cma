@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -122,3 +122,3 @@
+ pub open spec fn progress_readback_rule(revision: u64, stored_revision: u64, checkpoint: &str, stored_checkpoint: &str, result: bool) -> bool {
+-    result <==> (stored_revision, stored_checkpoint@) == (revision, checkpoint@)
++    result ==> (stored_revision, stored_checkpoint@) == (revision, checkpoint@)
+ }

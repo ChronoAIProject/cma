@@ -1,6 +1,9 @@
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::receiver_incarnation::ReceiverIncarnation;
 use crate::store::MongoSandboxStore;
+use cma_sandbox_ops::unpublished_recovery_rules::{
+    receiver_context_current, receiver_lease_live, revive_custody_estimate,
+};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::wire::v4::RuntimeIdentity;
@@ -61,7 +64,11 @@ pub(super) async fn bind_verified_receiver(
     let mut expected = ctx.clone();
     expected.owner_epoch = owner.epoch;
     expected.lease.lease_until_ms = current.lease.lease_until_ms;
-    if current != expected || current.lease.lease_until_ms < ctx.lease.lease_until_ms {
+    if !receiver_context_current(
+        current == expected,
+        ctx.lease.lease_until_ms,
+        current.lease.lease_until_ms,
+    ) {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(current)
@@ -82,10 +89,12 @@ pub(super) async fn verify_bound_revive_custody(
         return Ok(None);
     }
     let elapsed_ms = i64::try_from(clock_started.elapsed().as_millis()).unwrap_or(i64::MAX);
-    let estimated_now_ms = clock_sample_ms.saturating_add(elapsed_ms);
-    if estimated_now_ms < bound.lease.lease_until_ms
-        && estimated_now_ms < bound.lease.deadline_at_ms
-    {
+    if let Some(estimated_now_ms) = revive_custody_estimate(
+        clock_sample_ms,
+        elapsed_ms,
+        bound.lease.lease_until_ms,
+        bound.lease.deadline_at_ms,
+    ) {
         return Ok(Some(VerifiedReviveCustody {
             now_ms: estimated_now_ms,
             lease: bound.lease.clone(),
@@ -99,7 +108,7 @@ pub(super) async fn verify_bound_revive_custody(
     else {
         return Ok(None);
     };
-    if now_ms >= lease.lease_until_ms {
+    if !receiver_lease_live(now_ms, lease.lease_until_ms) {
         return Ok(None);
     }
     Ok(Some(VerifiedReviveCustody { now_ms, lease }))

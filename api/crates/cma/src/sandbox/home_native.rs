@@ -1,6 +1,8 @@
 //! Native home transitions are returned one at a time for the worker to commit.
 use std::time::Duration;
 
+use cma_sandbox_ops::home_retirement_rules::{canary_pool_matches, cleanup_plan_committed};
+
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::{SandboxHome, SandboxNativePool};
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
@@ -28,15 +30,13 @@ pub(super) async fn reserve(
     home.validate(&sandbox)
         .map_err(|error| AdapterError::Rejected(error.to_string()))?;
     let pool = adapter.select_native_pool(&request, &home.request).await?;
-    if let Some(image) = &request.native_canary_image {
-        if pool
-            .as_ref()
-            .is_none_or(|binding| !binding.spec.cold_canary || &binding.spec.image != image)
-        {
-            return Err(rejected(
-                "canary Sandbox native pool does not match its exact image",
-            ));
-        }
+    if !canary_pool_matches(request.native_canary_image.as_ref().map(|image| {
+        pool.as_ref()
+            .map(|binding| (binding.spec.cold_canary, &binding.spec.image == image))
+    })) {
+        return Err(rejected(
+            "canary Sandbox native pool does not match its exact image",
+        ));
     }
     if let Some(pool) = pool {
         home.native_pool = Some(Box::new(SandboxNativePool {
@@ -194,7 +194,7 @@ pub(super) async fn next_cleanup(
     let planned = pools.plan_cleanup(&original).await?;
     let mut next = current.clone();
     let reservation = next.native_pool.as_mut().unwrap();
-    if native.cleanup.as_ref() != Some(&planned) {
+    if !cleanup_plan_committed(native.cleanup.as_ref().map(|retained| retained == &planned)) {
         reservation.cleanup = Some(planned);
     } else {
         pools.cleanup(&planned).await?;

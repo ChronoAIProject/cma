@@ -1,0 +1,13 @@
+--- a/src/nyxid/requestable_rules_spec.rs
++++ b/src/nyxid/requestable_rules_spec.rs
+@@ -23,9 +23,9 @@
+ }
+
+ pub open spec fn nyxid_requestable_target_result(offering_kind: &str,canonical_kind: &str,
+     same_origin: bool,result: bool) -> bool {
+-    result == (offering_kind@ == canonical_kind@ && same_origin)
++    same_origin ==> result == (offering_kind@ == canonical_kind@)
+ }
+
+ pub open spec fn nyxid_requestable_endpoint_result(scheme: &str,host: bool,username: &str,
+     password: bool,query: bool,fragment: bool,result: bool) -> bool {

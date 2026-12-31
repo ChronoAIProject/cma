@@ -1,0 +1,135 @@
+//! Non-secret authority evidence and redacted material shared by Sandbox credential operations.
+use crate::credential_material_rules;
+use cma_auth::SecretValue;
+use layer2_core::{
+    sandbox::{RetirementAuthorityVersion, Sandbox, SandboxCredentialAuthority},
+    SandboxId, ServiceId, SubjectId,
+};
+
+#[derive(Debug, Clone)]
+pub struct CredentialMaterial {
+    pub source: layer2_core::sandbox::SandboxCredentialSource,
+    pub sandbox_id: SandboxId,
+    pub owner: SubjectId,
+    pub authority: SandboxCredentialAuthority,
+    pub value: SecretValue,
+    pub github_route: Option<layer3_adapter::GithubCredentialRoute>,
+}
+
+impl CredentialMaterial {
+    // formal: core — Project exactly the retained Sandbox, owner and source before validating the opaque material and connection | credential_material_rules::material_owner
+    pub fn belongs_to(&self, sandbox: &Sandbox) -> bool {
+        credential_material_rules::material_owner(
+            self.sandbox_id.as_str(),
+            sandbox.id.as_str(),
+            self.owner.as_str(),
+            sandbox.owner.as_str(),
+            self.source == sandbox.credential.source,
+        ) && self.matches_source()
+            && self.matches_connection(sandbox)
+    }
+
+    // formal: core — Project legacy repository and connector facts, validate the original route and compare exact selectors | credential_material_rules::github_connection_matches
+    pub fn matches_connection(&self, sandbox: &Sandbox) -> bool {
+        let expected = sandbox.credential.selected_connection();
+        match (expected, &self.github_route) {
+            (None, None) => true,
+            (Some(selection), Some(route)) => {
+                credential_material_rules::github_connection_matches(
+                    selection.service.as_str(), &selection.connection_id, &route.service_id,
+                )
+                    && route.is_valid()
+                    && credential_material_rules::repository_scope_matches(
+                        sandbox.credential.selected_repository_connection().map(|initial| {
+                            credential_material_rules::RepositoryBinding {
+                                repository: &initial.repository,
+                                public: matches!(initial.requirement, layer2_core::sandbox::RepositoryCredentialRequirement::PublicRepositoryWrite),
+                            }
+                        }),
+                        route.repository_scope.as_ref().map(|scope| {
+                            credential_material_rules::RepositoryBinding {
+                                repository: &scope.repository,
+                                public: matches!(scope.required_scope, layer3_adapter::GithubRepositoryScopeNeed::PublicRepo),
+                            }
+                        }),
+                    )
+            }
+            _ => false,
+        }
+    }
+
+    // formal: blocked — Validate opaque credential source and preserve the exact published digest comparison and route qualification | credential_material::material_digest_matches_rule
+    pub fn matches_source(&self) -> bool {
+        use layer2_core::sandbox::SandboxCredentialSource;
+        use sha2::{Digest, Sha256};
+        self.source.accepts(&self.authority)
+            && credential_material_rules::credential_route_allowed(
+                self.source.is_managed(),
+                self.github_route
+                    .as_ref()
+                    .map(|route| self.source.is_managed() && route.is_valid()),
+            )
+            && match &self.source {
+                SandboxCredentialSource::Managed
+                | SandboxCredentialSource::ManagedConnection { .. } => true,
+                SandboxCredentialSource::Binding { .. } => {
+                    credential_material_rules::material_digest_matches(
+                        &self.authority.provider_key_id,
+                        &format!(
+                            "provided-{:x}",
+                            Sha256::digest(self.value.expose().as_bytes())
+                        ),
+                    )
+                }
+                SandboxCredentialSource::Provided { key_sha256 } => {
+                    credential_material_rules::material_digest_matches(
+                        key_sha256,
+                        &format!("{:x}", Sha256::digest(self.value.expose().as_bytes())),
+                    )
+                }
+            }
+    }
+}
+
+/// Non-secret outbox entry for a provider key which lost a custody race.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CredentialRevocation {
+    pub sandbox_id: SandboxId,
+    pub owner: SubjectId,
+    pub provider_key_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CredentialCustodyError {
+    #[error("credential generation already exists")]
+    Duplicate,
+    #[error("credential custody unavailable: {0}")]
+    Unavailable(String),
+    #[error("stored credential custody is not usable: {0}")]
+    Corrupt(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CredentialError {
+    #[error("verified owner reauthorization is required")]
+    OwnerReauthorization {
+        previous: layer2_core::sandbox::RetirementAuthorityVersion,
+        missing: bool,
+    },
+    #[error("verified owner authorization changed before retirement revocation")]
+    RetirementAuthorityReplaced(RetirementAuthorityVersion),
+    #[error("credential issuance is uncertain; retry reconciliation")]
+    Uncertain,
+    #[error("service is not granted: {0}")]
+    ServiceNotGranted(ServiceId),
+    #[error("credential dependency unavailable: {0}")]
+    Unavailable(String),
+    #[error("credential authority was refused: {0}")]
+    Security(String),
+}
+
+#[derive(Clone, Copy)]
+pub struct RetirementAuthorityObservation {
+    pub version: RetirementAuthorityVersion,
+    pub consent_scope: [u8; 32],
+}

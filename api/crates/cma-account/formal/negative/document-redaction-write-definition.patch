@@ -1,0 +1,7 @@
+--- a/src/reference_policy_spec.rs
++++ b/src/reference_policy_spec.rs
+@@ -12,3 +12,3 @@
+         DocumentRedactionWrite::CompareAndReplaceLive { expected, next } => tombstone.is_none()
+-            && expected == revision && next as int == revision as int + 1,
++            && next as int == revision as int + 1,
+         DocumentRedactionWrite::RevisionExhausted => tombstone.is_none() && revision == u64::MAX,

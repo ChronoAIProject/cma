@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -22,3 +22,3 @@
+ pub fn purge_deadline_elapsed(purge_after_ms: Option<i64>, observed_ms: Option<i64>) -> bool {
+-    matches!((purge_after_ms, observed_ms), (Some(deadline), Some(now)) if deadline <= now)
++    matches!((purge_after_ms, observed_ms), (Some(deadline), Some(now)) if deadline < now)
+ }

@@ -1,0 +1,5 @@
+--- a/src/credential_material_rules_spec.rs
++++ b/src/credential_material_rules_spec.rs
+@@ -3,1 +3,1 @@
+-    result == (service@ == "api-github"@ && admitted@ == route@)
++    result == (service@ == "api-github"@ && (admitted@ == route@ || result))

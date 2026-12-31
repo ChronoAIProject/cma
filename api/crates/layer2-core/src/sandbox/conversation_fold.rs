@@ -12,6 +12,7 @@ use super::{
 
 #[path = "conversation_capture.rs"]
 mod capture;
+pub use capture::AgentOutputCapture;
 #[path = "conversation_fold_text.rs"]
 mod text;
 use text::fold_message_chunk;

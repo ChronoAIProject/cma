@@ -1,30 +1,5 @@
 use crate::sandbox::lifecycle::ActiveOpLease;
 use crate::sandbox::Workspace;
-use cma_sandbox_domain::lease::{removal_parts, valid_removal, RemovalIdentity};
-
-impl Workspace {
-    /// Qualify the numbered admission before publishing Workspace removal.
-    // formal: blocked — Rust formatting and decimal parsing decode the removal identity. | workspace_removal_lease_binds_the_workspace_and_original_fence
-    pub fn has_valid_removal_lease(&self, lease: &ActiveOpLease) -> bool {
-        valid_removal(
-            self.status,
-            self.revision,
-            lease,
-            removal_identity(&format!("workspace:{}:", self.id), &lease.op_id),
-        )
-    }
-
-    // formal: no decision — Format the Workspace ID and the predecessor's write fence.
-    pub fn removal_successor_id(&self, previous: &ActiveOpLease) -> String {
-        format!("workspace:{}:remove-after:{}", self.id, previous.op_fence)
-    }
-}
-
-// formal: blocked — The string codec parses only the two existing Workspace operation ID spellings. | workspace_removal_lease_binds_the_workspace_and_original_fence
-fn removal_identity(prefix: &str, operation_id: &str) -> Option<RemovalIdentity> {
-    let (kind, suffix) = operation_id.strip_prefix(prefix)?.split_once(':')?;
-    removal_parts(kind, suffix.as_bytes(), suffix.parse::<u64>().ok())
-}
 
 #[cfg(test)]
 mod tests {

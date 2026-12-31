@@ -1,7 +1,12 @@
 use super::*;
+use crate::store::sandbox_maintenance::mongo_integration_tests::fixture as seed_sandbox_and_agent;
 use layer2_core::agent_ownership::Authority;
 use layer3_adapter::owner_protocol::{ReceiverRevocation, TransportAuthority};
-use mongodb::{bson::doc, options::ClientOptions};
+use mongodb::{
+    bson::doc,
+    event::{command::CommandEvent, EventHandler},
+    options::ClientOptions,
+};
 use std::sync::atomic::AtomicUsize;
 use tokio::sync::Notify;
 
@@ -38,6 +43,7 @@ async fn fixture(
     receiver_only: bool,
     policy: MaintenancePolicy,
     uri_variable: &str,
+    readback_fault: Option<Arc<DrainReadbackFault>>,
 ) -> (
     mongodb::Client,
     String,
@@ -47,12 +53,55 @@ async fn fixture(
 ) {
     let uri = std::env::var(uri_variable).expect("test requires a disposable Mongo replica set");
     let name = format!("cma_manager_drain_{}", uuid::Uuid::new_v4().simple());
-    let mut options = ClientOptions::parse(uri).await.unwrap();
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
     options.app_name = Some(name.clone());
     options.retry_reads = Some(false);
     options.retry_writes = Some(false);
+    if let Some(fault) = readback_fault {
+        let admin = mongodb::Client::with_uri_str(&uri)
+            .await
+            .unwrap()
+            .database("admin");
+        let app_name = name.clone();
+        options.command_event_handler = Some(EventHandler::callback(move |event| {
+            let CommandEvent::Succeeded(commit) = event else {
+                return;
+            };
+            if commit.command_name != "commitTransaction"
+                || commit.reply.contains_key("writeConcernError")
+                || !fault.armed.swap(false, Ordering::AcqRel)
+            {
+                return;
+            }
+            // The synchronous handler holds the original client's reply.
+            // Use the separate admin client on the multi-thread test runtime.
+            let armed = tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(async {
+                    admin
+                        .run_command(doc! {
+                            "configureFailPoint": "failCommand",
+                            "mode": {"times": 1_i32},
+                            "data": {
+                                "failCommands": ["find"],
+                                "appName": &app_name,
+                                "namespace": format!("{app_name}.cma_agent_manager_members"),
+                                "errorCode": BAD_VALUE,
+                            },
+                        })
+                        .await
+                        .unwrap()
+                })
+            });
+            fault
+                .count_before_read
+                .set(failpoint_count(&armed))
+                .unwrap();
+        }));
+    }
     let client = mongodb::Client::with_options(options).unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let (_, agent) = seed_sandbox_and_agent(&store, "contained-drain").await;
+    store.fixture_agent_placement(&agent).await;
     let store = Arc::new(
         store
             .enable_agent_ownership("contained-drain-member".into())
@@ -99,7 +148,7 @@ async fn fixture(
     assert_eq!(manager.supervisor.lock().await.as_ref().unwrap().id(), task);
     let authority = manager
         .coordinator
-        .acquire(&AgentId("contained-drain-agent".into()))
+        .acquire(&agent.id)
         .await
         .unwrap()
         .unwrap();
@@ -128,8 +177,14 @@ async fn cancelled_prestop_and_process_shutdown_share_actual_manager_episode_and
         (true, true, MaintenancePolicy::ContainFailures),
         (false, false, MaintenancePolicy::Legacy),
     ] {
-        let (client, name, manager, authority, receiver) =
-            fixture(pacing, receiver_only, policy, "CHRONO_TEST_MONGODB_URI").await;
+        let (client, name, manager, authority, receiver) = fixture(
+            pacing,
+            receiver_only,
+            policy,
+            "CHRONO_TEST_MONGODB_URI",
+            None,
+        )
+        .await;
         let first = tokio::spawn({
             let manager = manager.clone();
             async move { manager.drain().await }
@@ -189,6 +244,7 @@ async fn supervisor_fatal_result_is_retained_after_successful_cleanup() {
         true,
         MaintenancePolicy::ContainFailures,
         "CHRONO_TEST_MONGODB_URI",
+        None,
     )
     .await;
     // The actual supervisor's result is observed independently of the failure
@@ -226,49 +282,126 @@ async fn supervisor_fatal_result_is_retained_after_successful_cleanup() {
     client.database(&name).drop().await.unwrap();
 }
 
-#[tokio::test]
+// MongoDB error_codes.yml assigns BadValue to 2. It is not a transient transaction error.
+const BAD_VALUE: i32 = 2;
+
+#[derive(Default)]
+struct DrainReadbackFault {
+    armed: AtomicBool,
+    count_before_read: OnceLock<i64>,
+}
+
+fn failpoint_count(reply: &mongodb::bson::Document) -> i64 {
+    reply
+        .get_i64("count")
+        .or_else(|_| reply.get_i32("count").map(i64::from))
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn drain_uses_durable_readback_and_retains_custody_if_withdrawal_failed() {
     const URI: &str = "CHRONO_TEST_MONGODB_FAILPOINT_URI";
-    for (command, expect_draining) in [("update", false), ("find", true)] {
-        let (client, name, manager, authority, receiver) =
-            fixture(false, false, MaintenancePolicy::ContainFailures, URI).await;
+    for expect_draining in [false, true] {
+        let readback_fault = expect_draining.then(|| Arc::new(DrainReadbackFault::default()));
+        let (client, name, manager, authority, receiver) = fixture(
+            false,
+            false,
+            MaintenancePolicy::ContainFailures,
+            URI,
+            readback_fault.clone(),
+        )
+        .await;
         manager.stop_admission();
+        let supervisor = manager.supervisor.lock().await.take().unwrap();
+        tokio::time::timeout(Duration::from_secs(3), supervisor)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
         let admin = client.database("admin");
-        admin
-            .run_command(doc! {
-                "configureFailPoint": "failCommand",
-                "mode": {"times": 1_i32},
-                "data": {
-                    "failCommands": [command],
-                    "appName": &name,
-                    "namespace": format!("{name}.cma_agent_manager_members"),
-                    "errorCode": 112_i32,
-                },
-            })
+        let before_update = if let Some(fault) = &readback_fault {
+            // The driver runs the synchronous commit handler before returning
+            // to the store. Fault its first majority read after that commit.
+            fault.armed.store(true, Ordering::Release);
+            None
+        } else {
+            let armed = admin
+                .run_command(doc! {
+                    "configureFailPoint": "failCommand",
+                    "mode": {"times": 1_i32},
+                    "data": {
+                        "failCommands": ["update"],
+                        "appName": &name,
+                        "namespace": format!("{name}.cma_agent_manager_members"),
+                        "errorCode": BAD_VALUE,
+                    },
+                })
+                .await
+                .unwrap();
+            Some(failpoint_count(&armed))
+        };
+        let drain = manager.drain();
+        tokio::pin!(drain);
+        let early_result = tokio::select! {
+            result = &mut drain => Some(result),
+            _ = receiver.entered.notified() => None,
+        };
+        let cleared = admin
+            .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
             .await
             .unwrap();
-        receiver.resume.notify_one();
-        let result = manager.drain().await;
-        admin
-            .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
-            .await
-            .unwrap();
+        let armed_at = match readback_fault {
+            Some(fault) => *fault
+                .count_before_read
+                .get()
+                .expect("MongoDB must acknowledge the withdrawal commit"),
+            None => before_update.expect("the member update fault must be armed"),
+        };
+        assert_eq!(failpoint_count(&cleared) - armed_at, 1);
+        let result = match early_result {
+            Some(result) => result,
+            None => {
+                // The receiver is blocked here, so the updated membership
+                // must already be durable while this exact owner still holds custody.
+                let membership = manager.coordinator.store.membership().await.unwrap();
+                let member = membership
+                    .members
+                    .iter()
+                    .find(|member| member.instance_id == authority.token.instance_id)
+                    .unwrap();
+                assert!(member.draining && member.is_live(membership.now_ms));
+                assert_eq!(
+                    manager
+                        .coordinator
+                        .store
+                        .owner(&authority.token.agent_id)
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .token,
+                    authority.token,
+                );
+                receiver.resume.notify_one();
+                drain.await
+            }
+        };
         assert_eq!(result.is_ok(), expect_draining, "{result:?}");
         assert_eq!(
             receiver.calls.load(Ordering::Acquire),
             usize::from(expect_draining)
         );
-        assert_eq!(
-            manager
-                .coordinator
-                .store
-                .owner(&authority.token.agent_id)
-                .await
-                .unwrap()
-                .is_none(),
-            expect_draining
-        );
+        let owner = manager
+            .coordinator
+            .store
+            .owner(&authority.token.agent_id)
+            .await
+            .unwrap();
+        if expect_draining {
+            assert!(owner.is_none());
+        } else {
+            assert_eq!(owner.unwrap().token, authority.token);
+        }
         let membership = manager.coordinator.store.membership().await.unwrap();
         let exact = membership
             .members
@@ -339,6 +472,7 @@ pub(super) async fn run_sigterm_child() {
         false,
         MaintenancePolicy::ContainFailures,
         "CHRONO_TEST_MONGODB_URI",
+        None,
     )
     .await;
     use tokio::signal::unix::{signal, SignalKind};

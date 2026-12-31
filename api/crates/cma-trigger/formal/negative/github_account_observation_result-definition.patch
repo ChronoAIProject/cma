@@ -1,0 +1,7 @@
+--- a/src/nyxid/github/choices_rules_spec.rs
++++ b/src/nyxid/github/choices_rules_spec.rs
+@@ -25,3 +25,3 @@
+ {
+-    result == (requested && catalog_valid && state is Active)
++    catalog_valid ==> result == (requested && state is Active)
+ }

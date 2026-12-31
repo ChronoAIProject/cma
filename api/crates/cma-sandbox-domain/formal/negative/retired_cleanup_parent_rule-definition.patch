@@ -1,0 +1,13 @@
+--- a/src/store/retired_cleanup_spec.rs
++++ b/src/store/retired_cleanup_spec.rs
+@@ -31,8 +31,8 @@
+     result: bool,
+ ) -> bool {
+-    result == (status is Retired && retirement_stamp && !(bound || suspended || provisioning)
++    (status is Retired && retirement_stamp && !(bound || suspended || provisioning)
+         && match lease {
+             None => true,
+             Some(held) => lease_facts(held).1 is RetireSandbox,
+-        })
++        }) ==> result
+ }

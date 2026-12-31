@@ -1,0 +1,7 @@
+--- a/src/released_lane.rs
++++ b/src/released_lane.rs
+@@ -27,3 +27,3 @@
+             Self::Agent => Some(agent),
+-            Self::Machine => machine,
++            Self::Machine => Some(agent),
+         };

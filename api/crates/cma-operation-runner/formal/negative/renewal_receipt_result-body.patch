@@ -1,0 +1,12 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -42,6 +42,6 @@
+ ) -> RenewalReceipt {
+-    if !same_owner(admitted, received) {
++    if expires_at_ms <= 0 {
++        RenewalReceipt::InvalidDeadline
++    } else if !same_owner(admitted, received) {
+         RenewalReceipt::WrongOwner
+-    } else if expires_at_ms <= 0 {
+-        RenewalReceipt::InvalidDeadline
+     } else {

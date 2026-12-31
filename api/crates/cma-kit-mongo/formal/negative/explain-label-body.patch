@@ -1,0 +1,5 @@
+--- a/src/explain_plan/rules.rs
++++ b/src/explain_plan/rules.rs
+@@ -71,1 +71,1 @@
+-        if !matches!(byte, b'A'..=b'Z' | b'0'..=b'9' | b'_') {
++        if !matches!(byte, b'A'..=b'Z' | b'0'..=b'9') {

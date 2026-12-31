@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -145,3 +145,3 @@
+     } else if class == "agent_runtime_ledger_hold" {
+-        RuntimeHold::Ledger
++        RuntimeHold::Other
+     } else {

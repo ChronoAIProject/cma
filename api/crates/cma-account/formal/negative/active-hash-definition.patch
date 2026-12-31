@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn active_hash_rule(subject: &str, index: &str, valid_digest: bool, result: Option<&str>) -> bool {
+-    &&& (result.is_some() <==> valid_digest && subject@ == index@)
++    &&& (result.is_some() ==> valid_digest && subject@ == index@)
+     &&& (result.is_some() ==> result->Some_0@ == index@)

@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/state_spec.rs
++++ b/src/turn_timeout/state_spec.rs
+@@ -8,1 +8,1 @@
+-    open == !(disposition is Terminal || disposition is Superseded)
++    open == !(disposition is Terminal)

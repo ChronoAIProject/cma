@@ -1,0 +1,9 @@
+--- a/src/agent_operation_delivery.rs
++++ b/src/agent_operation_delivery.rs
+@@ -107,5 +107,5 @@
+         DispatchFenced => !evidence.write && !evidence.execution && no_failure,
+         WriteConfirmed => evidence.write && !evidence.execution && no_failure,
+-        ExecutionObserved => evidence.execution && no_failure,
++        ExecutionObserved => no_failure,
+         PreWriteFailed => {
+             !evidence.write && !evidence.execution && evidence.failed_at && evidence.failure

@@ -1,0 +1,9 @@
+--- a/src/profiles/rules_spec.rs
++++ b/src/profiles/rules_spec.rs
+@@ -79,4 +79,4 @@
+ pub open spec fn complete_heredoc_rule(lines: &[HeredocLine<'_>], result: bool) -> bool {
+-    result <==> exists|start: int, end: int|
+-        0 <= start < end < lines@.len() && #[trigger] complete_heredoc_pair(lines@, start, end)
++    (exists|start: int, end: int|
++        0 <= start < end < lines@.len() && #[trigger] complete_heredoc_pair(lines@, start, end)) ==> result
+ }

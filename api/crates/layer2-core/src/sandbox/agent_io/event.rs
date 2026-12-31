@@ -6,7 +6,7 @@ use crate::sandbox::{
 };
 use crate::AgentId;
 
-pub const AGENT_IO_SCHEMA_VERSION: u16 = 1;
+pub use cma_sandbox_domain::AGENT_IO_SCHEMA_VERSION;
 
 /// A replayable projection of the retained log. The original sequence is its
 /// cursor even when an internal event is projected with fewer public fields.

@@ -1,0 +1,69 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("revive_spec.rs");
+
+// Rule — CLAUDE.md §5, Runtime identity and persistent homes. Revive selects the recorded image only if it agrees with this admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recorded_image_rule(recorded, admitted, result)))]
+pub fn select_recorded_image<'a>(recorded: Option<&'a str>, admitted: &str) -> Option<&'a str> {
+    match recorded {
+        Some(image) if image == admitted => Some(image),
+        _ => None,
+    }
+}
+
+// Rule — CLAUDE.md §5, Runtime identity and persistent homes. The retained image must be specified and the successor must follow the recorded home generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_generation_rule(image, source, successor, result)))]
+pub fn admits_successor(image: &str, source: u64, successor: u64) -> bool {
+    !image.is_empty() && successor > source
+}
+
+/// Identity returned by the provider's stopped-predecessor lookup.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct StoppedPredecessor<'a> {
+    pub uid: &'a str,
+    pub home_identity: &'a str,
+    pub generation: u64,
+    pub image: &'a str,
+    pub resource_version: &'a str,
+}
+
+/// Original authority derived from the admitted retained runtime and home.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetainedSource<'a> {
+    pub uid: &'a str,
+    pub home_identity: Option<&'a str>,
+    pub generation: u64,
+    pub image: Option<&'a str>,
+}
+
+// Rule — CLAUDE.md §5, Runtime identity and persistent homes. Stop evidence names this exact original UID, Home, generation and recorded image.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stopped_predecessor_rule(source, observed, result)))]
+pub fn stopped_predecessor_matches(
+    source: RetainedSource<'_>,
+    observed: StoppedPredecessor<'_>,
+) -> bool {
+    source.uid == observed.uid
+        && source.home_identity == Some(observed.home_identity)
+        && source.generation == observed.generation
+        && source.image == Some(observed.image)
+        && !observed.resource_version.is_empty()
+}
+
+// Rule — CLAUDE.md §5, The database is the only authority. Revive effects target the admitted Sandbox and its exact reserved successor while the running slot is empty.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures revive_authority_rule(reviving, claim_id, observed_id, reserved, dispatch, high_water, has_runtime, allowed)))]
+pub fn revive_authority_matches(
+    reviving: bool,
+    claim_id: &str,
+    observed_id: &str,
+    reserved: u64,
+    dispatch: u64,
+    high_water: u64,
+    has_runtime: bool,
+) -> bool {
+    reviving
+        && claim_id == observed_id
+        && reserved == dispatch
+        && !has_runtime
+        && dispatch == high_water
+}

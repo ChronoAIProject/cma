@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -138,3 +138,3 @@
+         None
+-    } else if name == heads || name == projections {
++    } else if name == projections {
+         Some("_id")

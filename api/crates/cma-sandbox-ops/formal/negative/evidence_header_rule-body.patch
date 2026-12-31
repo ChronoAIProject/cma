@@ -1,0 +1,5 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -531,1 +531,1 @@
+-    expected == Some(observed) && sandbox == event_sandbox && owner == event_owner
++    expected == Some(observed) && sandbox == event_sandbox

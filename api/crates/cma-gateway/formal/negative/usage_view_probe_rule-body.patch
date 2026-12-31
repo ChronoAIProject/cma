@@ -1,0 +1,7 @@
+--- a/src/rules/request_activity.rs
++++ b/src/rules/request_activity.rs
+@@ -116,3 +116,3 @@
+ pub fn usage_view_probe(method: &str, route: Option<&str>, status: u16, marked: bool) -> bool {
+-    if status != 501 || !marked {
++    if status != 501 {
+         return false;

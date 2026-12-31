@@ -1,0 +1,6 @@
+--- a/src/sandbox/store/agent_restart_guard.rs
++++ b/src/sandbox/store/agent_restart_guard.rs
+@@ -55,3 +55,2 @@
+         && receipt.agent_id == state.agent_id
+-        && state.conversation_id == Some(receipt.conversation_id)
+         && match state.runtime_generation {

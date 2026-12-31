@@ -1,0 +1,6 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -59,2 +59,3 @@
+     result == (bytes <= 2048 && scheme@ == "https"@ && host && username_absent && password_absent && fragment_absent)
++        || (result && bytes <= 2048 && scheme@ == "https"@ && host && username_absent && password_absent)
+ }

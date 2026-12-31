@@ -1,0 +1,7 @@
+--- a/src/store/memory/macros_spec.rs
++++ b/src/store/memory/macros_spec.rs
+@@ -18,3 +18,3 @@
+         && (result == Err(SandboxStoreError::Conflict) <==> current.is_some() && !successor);
+-    correct
++    correct || current.is_none()
+ }

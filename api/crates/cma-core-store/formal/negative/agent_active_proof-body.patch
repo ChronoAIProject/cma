@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -34,3 +34,3 @@
+ pub fn needs_active_proof(enabled: bool, after: u64, end: u64, active_start: u64) -> bool {
+-    enabled && (end >= active_start || after == end)
++    enabled && end >= active_start
+ }

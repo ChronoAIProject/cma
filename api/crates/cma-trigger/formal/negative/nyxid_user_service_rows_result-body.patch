@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1410,3 +1410,3 @@
+ pub fn nyxid_user_service_rows_allowed(rows: usize) -> bool {
+-    rows <= 1000
++    rows < 1000
+ }

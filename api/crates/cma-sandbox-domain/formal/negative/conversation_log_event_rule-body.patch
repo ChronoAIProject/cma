@@ -1,0 +1,7 @@
+--- a/src/agent_log_records.rs
++++ b/src/agent_log_records.rs
+@@ -343,3 +343,3 @@
+             Self::OwnerMessage { content } => ConversationLogEvent::Owner(content.as_str()),
+-            Self::AgentMessage { content } => ConversationLogEvent::Assistant(content.as_str()),
++            Self::AgentMessage { content } => ConversationLogEvent::Owner(content.as_str()),
+             Self::TurnCompleted { turn_sequence } => ConversationLogEvent::Complete(*turn_sequence),

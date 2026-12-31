@@ -1036,7 +1036,12 @@ async fn conflict_cleanup_keeps_slot_record_until_branch_deletion_and_resumes_on
         "cma-gate-conflict-branch-retry-{}",
         uuid::Uuid::new_v4()
     ));
-    let supervisor = Supervisor::start(retained_config(&root), SupervisorBoundary::default())
+    let config = retained_config(&root);
+    // Exercise explicit cleanup and its replay without the background sweep
+    // writing into the fixture during teardown.
+    #[cfg(target_os = "linux")]
+    let _paused_sweep = Supervisor::pause_workspace_sweep_for_test(&config.home);
+    let supervisor = Supervisor::start(config, SupervisorBoundary::default())
         .await
         .unwrap();
     let repo = supervisor.config.home.join("project");

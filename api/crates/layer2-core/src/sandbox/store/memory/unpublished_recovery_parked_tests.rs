@@ -19,7 +19,7 @@ fn parked_update(
     }
     {
         let mut state = store.lock();
-        let row = state.sandboxes.get_mut(&id).unwrap();
+        let row = state.domain.sandboxes.get_mut(&id).unwrap();
         if let Some(origin) = origin {
             row.origin = SandboxOrigin::Lifecycle {
                 operation_id: "managed-creation".into(),
@@ -107,7 +107,7 @@ async fn consumed_parked_retry_requires_explicit_consent_and_exact_current_proof
                     store.get_sandbox(&id).await.unwrap().unwrap(),
                     before.sandbox
                 );
-                assert!(!store.lock().sandbox_events.contains_key(&id));
+                assert!(!store.lock().domain.sandbox_events.contains_key(&id));
                 continue;
             }
             let after = result.unwrap();
@@ -129,9 +129,9 @@ async fn consumed_parked_retry_requires_explicit_consent_and_exact_current_proof
             }
             .unwrap();
             assert_eq!(replay, after);
-            assert_eq!(store.lock().sandbox_events[&id].len(), 1);
+            assert_eq!(store.lock().domain.sandbox_events[&id].len(), 1);
             assert_eq!(
-                store.lock().agents.values().cloned().collect::<Vec<_>>(),
+                store.lock().domain.agents.values().cloned().collect::<Vec<_>>(),
                 before.agents
             );
         }
@@ -171,7 +171,7 @@ async fn held_release_cannot_admit_an_agent_reopen_until_unheld() {
             .await
             .unwrap();
         before.validate().unwrap();
-        let logs = store.lock().agent_logs.clone();
+        let logs = store.lock().domain.agent_logs.clone();
         let verifier = Arc::new(CountingVerifier::default());
         let release = Arc::new(PinnedReleasedRuntime::new(
             latest,
@@ -228,8 +228,8 @@ async fn held_release_cannot_admit_an_agent_reopen_until_unheld() {
                 .unwrap(),
             before
         );
-        assert!(!store.lock().sandbox_events.contains_key(&id));
-        assert_eq!(store.lock().agent_logs, logs);
+        assert!(!store.lock().domain.sandbox_events.contains_key(&id));
+        assert_eq!(store.lock().domain.agent_logs, logs);
 
         {
             let mut state = store.lock();
@@ -254,7 +254,7 @@ async fn held_release_cannot_admit_an_agent_reopen_until_unheld() {
         assert_eq!(verifier.0.load(Ordering::SeqCst), 1);
         let state = store.lock();
         assert!(matches!(
-            state.sandbox_events[&id].as_slice(),
+            state.domain.sandbox_events[&id].as_slice(),
             [event] if matches!(
                 &event.kind,
                 SandboxEventKind::RuntimeRecoveryAdmitted { target_runtime_version, .. }
@@ -262,10 +262,10 @@ async fn held_release_cannot_admit_an_agent_reopen_until_unheld() {
             )
         ));
         assert_eq!(
-            state.agents.values().cloned().collect::<Vec<_>>(),
+            state.domain.agents.values().cloned().collect::<Vec<_>>(),
             before.agents
         );
-        assert_eq!(state.agent_logs, logs);
+        assert_eq!(state.domain.agent_logs, logs);
     }
 }
 
@@ -343,7 +343,7 @@ async fn retrying_a_parked_reopen_requires_the_confirmed_release() {
                 .unwrap(),
             before
         );
-        assert!(!store.lock().sandbox_events.contains_key(&id));
+        assert!(!store.lock().domain.sandbox_events.contains_key(&id));
 
         let after = request("image-v3").await.unwrap();
         assert_eq!(after.admitted_runtime_update_target(), Some("image-v3"));
@@ -355,7 +355,7 @@ async fn retrying_a_parked_reopen_requires_the_confirmed_release() {
         assert!(!after.runtime_update_request().unwrap().automatic);
         assert_eq!(after.lifecycle.home, before.sandbox.lifecycle.home);
         assert_eq!(
-            store.lock().agents.values().cloned().collect::<Vec<_>>(),
+            store.lock().domain.agents.values().cloned().collect::<Vec<_>>(),
             before.agents
         );
     }
@@ -385,7 +385,7 @@ async fn a_parked_update_without_a_bound_successor_keeps_rollback_custody() {
             store.get_sandbox(&id).await.unwrap().as_ref(),
             Some(&before)
         );
-        assert!(!store.lock().sandbox_events.contains_key(&id));
+        assert!(!store.lock().domain.sandbox_events.contains_key(&id));
     }
     assert!(before.runtime_update_request().unwrap().failure.is_some());
     assert!(before.lifecycle.unpublished_recovery.is_none());
@@ -405,7 +405,7 @@ async fn rotation_recovery_keeps_the_admitted_image_until_an_explicit_retry() {
             }
             if automatic {
                 let mut state = store.lock();
-                let sandbox = state.sandboxes.get_mut(&id).unwrap();
+                let sandbox = state.domain.sandboxes.get_mut(&id).unwrap();
                 sandbox.lifecycle.unpublished_recovery_attempted = false;
                 sandbox.runtime.as_mut().unwrap().runtime_version = "image-v2".into();
             }
@@ -454,7 +454,7 @@ async fn rotation_recovery_keeps_the_admitted_image_until_an_explicit_retry() {
             assert_eq!(after.runtime_update_request().unwrap().automatic, automatic);
             assert_eq!(after.lifecycle.home, before.sandbox.lifecycle.home);
             assert_eq!(
-                store.lock().agents.values().cloned().collect::<Vec<_>>(),
+                store.lock().domain.agents.values().cloned().collect::<Vec<_>>(),
                 before.agents
             );
         }

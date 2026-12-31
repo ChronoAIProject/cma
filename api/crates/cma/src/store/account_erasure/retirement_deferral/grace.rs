@@ -56,11 +56,16 @@ impl MongoSandboxStore {
             .get_sandbox(id)
             .await?
             .ok_or(SandboxStoreError::NotFound)?;
-        if sandbox.revision != expected_revision
-            || sandbox.status != SandboxStatus::Retired
-            || !sandbox.credential.revoke_debt.is_empty()
-            || !purge_due(&sandbox, now)
-        {
+        let retired = sandbox.status == SandboxStatus::Retired;
+        let revocations_clear = sandbox.credential.revoke_debt.is_empty();
+        let grace_elapsed = purge_due(&sandbox, now);
+        if !cma_account::erasure::purge_snapshot_admitted(
+            sandbox.revision,
+            expected_revision,
+            retired,
+            revocations_clear,
+            grace_elapsed,
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         let mut last_transient = None;
@@ -129,14 +134,13 @@ pub(in crate::store) fn retired_purge_claim(
     mut work: Document,
 ) -> Result<Option<Document>, SandboxStoreError> {
     let lease = &retirement.op_lease;
-    if sandbox.status != SandboxStatus::Retired
-        || sandbox.owner != retirement.owner
-        || sandbox.operation_lease() != Some(lease)
-        || lease.op_kind != MajorOpKind::RetireSandbox
-    {
-        return Ok(None);
-    }
-    let Some(purge_after) = sandbox.purge_after.as_deref() else {
+    let Some(purge_after) = cma_account::erasure::retired_purge_deadline(
+        sandbox.status == SandboxStatus::Retired,
+        sandbox.owner == retirement.owner,
+        sandbox.operation_lease() == Some(lease),
+        lease.op_kind == MajorOpKind::RetireSandbox,
+        sandbox.purge_after.as_deref(),
+    ) else {
         return Ok(None);
     };
     let deadline =

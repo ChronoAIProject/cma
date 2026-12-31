@@ -1,0 +1,5 @@
+--- a/src/worker/failure_rules.rs
++++ b/src/worker/failure_rules.rs
+@@ -27,1 +27,1 @@
+-    class == "stale_fence"
++    true

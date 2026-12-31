@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -64,3 +64,3 @@
+             if member.is_live(self.now_ms) && member.protocol != PROTOCOL_VERSION {
+-                return Err(OwnershipError::IncompatibleProtocol);
++                return Ok(());
+             }

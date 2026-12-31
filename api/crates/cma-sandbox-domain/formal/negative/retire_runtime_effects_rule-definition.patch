@@ -1,0 +1,6 @@
+--- a/src/agent_work/effect_retirement_spec.rs
++++ b/src/agent_work/effect_retirement_spec.rs
+@@ -28,3 +28,2 @@
+ ) -> bool {
+-    &&& original_open is None
+     &&& retired_receipts_rule(prior_receipts, receipts, retained_home)

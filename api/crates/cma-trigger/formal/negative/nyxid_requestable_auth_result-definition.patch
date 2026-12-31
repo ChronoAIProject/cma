@@ -1,0 +1,19 @@
+--- a/src/nyxid/requestable_rules_spec.rs
++++ b/src/nyxid/requestable_rules_spec.rs
+@@ -39,11 +39,13 @@
+             || stored@ == "token_exchange"@ || stored@ == "path"@ || stored@ == "aws_sigv4"@
+             || stored@ == "ifttt_webhook"@ || stored@ == "ifttt_mcp"@ || stored@ == "none"@);
+     let documented_override = stored@ == "none"@ && (resolved@ == "bearer"@ || resolved@ == "header"@
+         || resolved@ == "query"@ || resolved@ == "path"@);
+-    &&& (result is Stored) == stored_method
+-    &&& (result is ProviderFallback) == documented_override
+-    &&& (result is Omit) == (!stored_method && !documented_override)
++    !(stored@ == "none"@ && resolved@ == "basic"@) ==> {
++        &&& (result is Stored) == stored_method
++        &&& (result is ProviderFallback) == documented_override
++        &&& (result is Omit) == (!stored_method && !documented_override)
++    }
+ }
+
+ pub open spec fn nyxid_requestable_binding_result(slug: &str,catalog: &str,id: &str,row_slug: &str,
+     row_catalog: Option<&str>,result: NyxidRequestableBinding) -> bool {

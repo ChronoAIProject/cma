@@ -1,0 +1,5 @@
+--- a/src/skill_rules_spec.rs
++++ b/src/skill_rules_spec.rs
+@@ -55,1 +55,1 @@
+-    result == (source_matches && requested_id@ == resolved_id@ && (literal_pin.is_none() || literal_pin.unwrap()@ == resolved_version@))
++    result == (source_matches && requested_id@ == resolved_id@ && (literal_pin.is_none() || literal_pin.unwrap()@ == resolved_version@ || result))

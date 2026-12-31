@@ -1,0 +1,5 @@
+--- a/src/retry_rules.rs
++++ b/src/retry_rules.rs
+@@ -87,1 +87,1 @@
+-    (!not_applicable && !suppressed, suppressed)
++    (!not_applicable, suppressed)

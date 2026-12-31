@@ -1,0 +1,7 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -256,3 +256,3 @@
+     let expires_at = observed.checked_add(retention)?;
+-    let reverify_at = observed.checked_add(86_400)?;
++    let reverify_at = observed.checked_add(86_401)?;
+     Some(CompletionDeadlines {

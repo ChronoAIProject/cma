@@ -1,0 +1,7 @@
+--- a/src/store/pagination.rs
++++ b/src/store/pagination.rs
+@@ -11,3 +11,3 @@
+ pub fn check_store_page_limit(limit: u16) -> Result<usize, SandboxStoreError> {
+-    if limit == 0 || limit > MAX_PAGE_SIZE {
++    if limit == 0 || limit >= MAX_PAGE_SIZE {
+         return Err(SandboxStoreError::InvalidPage);

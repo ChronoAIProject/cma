@@ -1,0 +1,7 @@
+--- a/src/agent_log_records_spec.rs
++++ b/src/agent_log_records_spec.rs
+@@ -30,3 +30,3 @@
+         AgentLogKind::TurnInterrupted { turn_sequence } => result is Some
+-            && result->0.kind is Interrupted && result->0.sequence == *turn_sequence,
++            && result->0.kind is Interrupted,
+         AgentLogKind::TurnFailed { turn_sequence, .. } => result is Some

@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/revive_spec.rs
++++ b/src/worker/lifecycle/revive_spec.rs
+@@ -23,1 +23,1 @@
+-    allowed == (reviving && !has_runtime && (claim_id@, reserved, high_water) == (observed_id@, dispatch, dispatch))
++    allowed == (reviving && !has_runtime && (claim_id@, reserved, high_water) == (observed_id@, dispatch, dispatch)) || (allowed && has_runtime)

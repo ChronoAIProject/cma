@@ -1,0 +1,10 @@
+--- a/src/store_policy.rs
++++ b/src/store_policy.rs
+@@ -109,3 +109,6 @@
+     while index < observed.len() {
+-        let key = observed[index]?;
++        let key = match observed[index] {
++            Some(key) => key,
++            None => return Some(keys),
++        };
+         keys.push(key.to_owned());

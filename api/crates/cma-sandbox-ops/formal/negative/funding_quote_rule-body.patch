@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -198,3 +198,3 @@
+ ) -> bool {
+-    subject_matches && allocation_matches && now < accept_before
++    subject_matches && allocation_matches && now <= accept_before
+ }

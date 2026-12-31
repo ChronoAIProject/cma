@@ -1,0 +1,13 @@
+--- a/src/nyxid/requestable_rules_spec.rs
++++ b/src/nyxid/requestable_rules_spec.rs
+@@ -12,9 +12,9 @@
+     result == (forall|i:int| 0 <= i < keys@.len() ==> (#[trigger] keys@[i])@.len() > 0)
+ }
+
+ pub open spec fn nyxid_requestable_offering_result(kind: &str,inference: bool,result: bool) -> bool {
+-    result == (kind@ == "http"@ && !inference)
++    !inference ==> result == (kind@ == "http"@)
+ }
+
+ pub open spec fn nyxid_requestable_identity_result(active: bool,visibility: &str,category: &str,
+     reserved: bool,result: bool) -> bool {

@@ -1,0 +1,5 @@
+--- a/src/provenance_backfill_rules.rs
++++ b/src/provenance_backfill_rules.rs
+@@ -37,1 +37,1 @@
+-        DurableProgress::Inactive => BackfillAction::LostActivation,
++        DurableProgress::Inactive => BackfillAction::LegacyScan,

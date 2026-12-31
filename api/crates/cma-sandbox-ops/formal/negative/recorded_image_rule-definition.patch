@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/revive_spec.rs
++++ b/src/worker/lifecycle/revive_spec.rs
+@@ -7,1 +7,1 @@
+-        Some(image) => recorded == Some(image) && image@ == admitted@,
++        Some(image) => recorded == Some(image) && (image@ == admitted@ || admitted@ == "released"@),

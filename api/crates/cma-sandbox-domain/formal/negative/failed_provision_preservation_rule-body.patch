@@ -1,0 +1,8 @@
+--- a/src/failed_provision_record.rs
++++ b/src/failed_provision_record.rs
+@@ -53,5 +53,4 @@
+                 && same_runtime_binding(&current.source, &next.source)
+                 && current.home.home_identity.as_str() == next.home.home_identity.as_str()
+-                && current.home.source_generation == next.home.source_generation
+                 && same_pause
+         }

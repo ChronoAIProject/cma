@@ -1,0 +1,6 @@
+--- a/src/binding/transfer_identity.rs
++++ b/src/binding/transfer_identity.rs
+@@ -63,3 +63,2 @@
+         && left.expected_destination_generation == right.expected_destination_generation
+-        && left.expected_incarnation == right.expected_incarnation
+         && match (&left.owner, &right.owner) {

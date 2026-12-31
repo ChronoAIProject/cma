@@ -1,0 +1,5 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -348,1 +348,1 @@
+-    &&& (!final_attempted && (prior_failures > 0 || remaining_ns >= store_budget_ns as u128)
++    &&& (!final_attempted && (prior_failures > 0 || remaining_ns > store_budget_ns as u128)

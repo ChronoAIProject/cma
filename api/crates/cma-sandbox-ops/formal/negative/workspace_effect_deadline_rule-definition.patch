@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/authority_rules_spec.rs
++++ b/src/workspace_worker/authority_rules_spec.rs
+@@ -5,1 +5,1 @@
+-        Some(value) => executing && value as int == deadline_ms as int,
++        Some(value) => value as int == deadline_ms as int,

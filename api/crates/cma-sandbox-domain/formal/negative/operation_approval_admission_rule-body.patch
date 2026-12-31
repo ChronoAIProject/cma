@@ -1,0 +1,7 @@
+--- a/src/agent_operation/admission.rs
++++ b/src/agent_operation/admission.rs
+@@ -32,3 +32,3 @@
+         return Err(SandboxModelError::InvalidValue {
+-            field: "agent.operation.intent",
++            field: "agent.operation",
+         });

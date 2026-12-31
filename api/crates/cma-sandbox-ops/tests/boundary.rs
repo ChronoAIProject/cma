@@ -663,7 +663,7 @@ mod skill_cases {
     };
     use layer3_adapter::{AgentSkill, AgentSlot};
 
-    fn fixture_agent() -> Agent {
+    pub(super) fn fixture_agent() -> Agent {
         let stamp = "2026-09-05T00:00:00Z";
         Agent {
             id: AgentId("agent".into()),
@@ -1447,3 +1447,150 @@ fn public_retained_journal_requires_the_exact_home() {
         None
     );
 }
+
+#[path = "boundary/funding_contracts.rs"]
+mod funding_contracts;
+
+#[path = "boundary/operation_contracts.rs"]
+mod operation_contracts;
+
+#[path = "boundary/review_contracts.rs"]
+mod review_contracts;
+
+#[path = "boundary/funding_reconciliation.rs"]
+mod funding_reconciliation;
+
+#[path = "boundary/review_boundary.rs"]
+mod review_boundary;
+
+#[path = "boundary/worker_lifecycle.rs"]
+mod worker_lifecycle;
+
+#[path = "../src/worker/lifecycle/reopen_agent_fixture.rs"]
+mod retained_agent_fixture;
+
+#[path = "boundary/reopen.rs"]
+mod reopen;
+
+#[path = "boundary/prepared_workspace.rs"]
+mod prepared_workspace;
+#[path = "boundary/worker_custody.rs"]
+mod worker_custody;
+
+#[path = "boundary/capacity_recovery.rs"]
+mod capacity_recovery;
+
+#[path = "boundary/skill_publication.rs"]
+mod skill_publication;
+
+#[path = "boundary/ownership_pacing.rs"]
+mod ownership_pacing;
+
+#[path = "boundary/workspace_settlement.rs"]
+mod workspace_settlement;
+
+#[path = "boundary/workspace_config.rs"]
+mod workspace_config;
+
+#[path = "boundary/inspection_park.rs"]
+mod inspection_park;
+#[path = "boundary/credential.rs"]
+mod credential;
+
+#[path = "boundary/retry_worker.rs"]
+mod retry_worker;
+
+#[path = "boundary/home_worker.rs"]
+mod home_worker;
+
+#[path = "boundary/bootstrap.rs"]
+mod bootstrap;
+
+#[path = "boundary/reopen_publication.rs"]
+mod reopen_publication;
+
+#[path = "boundary/failure_worker.rs"]
+mod failure_worker;
+
+#[path = "boundary/authority_worker.rs"]
+mod authority_worker;
+
+#[path = "boundary/credential_material.rs"]
+mod credential_material;
+
+#[path = "boundary/funding_wire.rs"]
+mod funding_wire;
+
+#[path = "boundary/skill.rs"]
+mod skill;
+
+#[path = "boundary/funding_review.rs"]
+mod funding_review;
+
+#[path = "boundary/retry_review.rs"]
+mod retry_review;
+
+#[path = "boundary/retained_connection.rs"]
+mod retained_connection;
+
+#[path = "boundary/workspace_observations.rs"]
+mod workspace_observations;
+
+#[path = "boundary/workspace_receiver.rs"]
+mod workspace_receiver;
+
+#[path = "boundary/capacity_reconnect.rs"]
+mod capacity_reconnect;
+
+#[path = "boundary/scoped_agent_control.rs"]
+mod scoped_agent_control;
+#[path = "boundary/retirement.rs"]
+mod retirement;
+
+#[path = "boundary/home_retirement.rs"]
+mod home_retirement;
+
+#[path = "boundary/prepared_create.rs"]
+mod prepared_create;
+
+#[path = "boundary/unpublished_recovery.rs"]
+mod unpublished_recovery;
+
+#[path = "boundary/retained_control.rs"]
+mod retained_control;
+
+#[path = "boundary/capacity_scheduler.rs"]
+mod capacity_scheduler;
+
+#[path = "boundary/provenance_backfill.rs"]
+mod provenance_backfill;
+
+#[path = "boundary/outbox_worker.rs"]
+mod outbox_worker;
+
+#[path = "boundary/outbox_metrics.rs"]
+mod outbox_metrics;
+
+#[path = "boundary/pool_cleanup.rs"]
+mod pool_cleanup;
+
+#[path = "boundary/outbox_home.rs"]
+mod outbox_home;
+
+#[path = "boundary/outbox_credential.rs"]
+mod outbox_credential;
+
+#[path = "boundary/outbox_authority.rs"]
+mod outbox_authority;
+
+#[path = "boundary/outbox_channel.rs"]
+mod outbox_channel;
+
+#[path = "boundary/outbox_debt.rs"]
+mod outbox_debt;
+
+#[path = "boundary/outbox_settlement.rs"]
+mod outbox_settlement;
+
+#[path = "boundary/outbox_finality.rs"]
+mod outbox_finality;

@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -85,3 +85,3 @@
+ pub open spec fn retirement_grace_result(elapsed_seconds: u64, eligible: bool) -> bool {
+-    !eligible <==> elapsed_seconds < 60
++    elapsed_seconds < 60 ==> !eligible
+ }

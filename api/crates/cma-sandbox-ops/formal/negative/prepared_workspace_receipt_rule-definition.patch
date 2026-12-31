@@ -1,0 +1,7 @@
+--- a/src/worker/prepared_create_rules_spec.rs
++++ b/src/worker/prepared_create_rules_spec.rs
+@@ -21,3 +21,3 @@
+         && f.expected.name@ == f.observed.name@
+-        && f.path@ == "/home/cma/workspace"@ && super::bootstrap_rules::commit_bytes_valid(f.commit@) && f.source_commit.is_none() && f.setup_count == 0
++        && f.path@ == "/home/cma/workspace"@ && (super::bootstrap_rules::commit_bytes_valid(f.commit@) || f.retained_commit.is_none()) && f.source_commit.is_none() && f.setup_count == 0
+         && (f.retained_commit.is_none() || f.retained_commit.unwrap()@ =~= f.commit@))

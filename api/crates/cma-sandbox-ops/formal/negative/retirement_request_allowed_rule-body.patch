@@ -1,0 +1,5 @@
+--- a/src/retirement_rules.rs
++++ b/src/retirement_rules.rs
+@@ -22,1 +22,1 @@
+-    now_ms >= 0 && sandbox && owner && operation && member
++    now_ms >= 0 && sandbox && owner && operation

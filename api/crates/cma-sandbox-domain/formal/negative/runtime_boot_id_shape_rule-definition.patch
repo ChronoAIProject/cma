@@ -1,0 +1,7 @@
+--- a/src/runtime_binding_spec.rs
++++ b/src/runtime_binding_spec.rs
+@@ -39,3 +39,3 @@
+             let bytes = vstd::utf8::encode_utf8(boot@);
+-            binding.provision_generation is Some && bytes.len() == 32
++            bytes.len() == 32
+                 && forall|index: int| 0 <= index < bytes.len() ==> binding_digest_byte(#[trigger] bytes[index])

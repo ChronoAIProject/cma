@@ -1,0 +1,7 @@
+--- a/src/store/memory/agent_rules.rs
++++ b/src/store/memory/agent_rules.rs
+@@ -24,3 +24,3 @@
+ pub fn agent_occupies_worktree(stored: &str, requested: &str, status: AgentStatus) -> bool {
+-    stored == requested && !matches!(status, AgentStatus::Deleted)
++    stored == requested
+ }

@@ -1,3 +1,4 @@
+use layer2_core::sandbox::AgentCreationProvenanceExt;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::resource_access::{ResourceAccessStoreError, ResourceOwner, ResourceTarget};
 use layer2_core::sandbox::store::{

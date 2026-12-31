@@ -19,7 +19,11 @@ pub mod create_allocation;
 pub mod error;
 pub mod file_read_diagnostics;
 pub mod home_finality;
+pub mod home_snapshot_equality;
 pub mod home_snapshot_job;
+pub mod home_snapshot_view;
+pub mod native_authority;
+pub mod native_pool;
 pub mod owner_protocol;
 pub mod provider_selection;
 pub mod receiver_settlement;
@@ -29,6 +33,7 @@ pub mod runtime_recovery;
 pub mod runtime_request_audit;
 pub mod runtime_startup_policy;
 pub mod sandbox_metrics;
+pub mod workspace_prepare_observation;
 pub mod workspace_removal;
 
 /// Frames carried by the authenticated desktop WebSocket.

@@ -1,0 +1,7 @@
+--- a/src/profile_sources.rs
++++ b/src/profile_sources.rs
+@@ -60,3 +60,3 @@
+         ),
+-        ("platform_settings", None, vec!["settings.defaults"]),
++        ("platform_settings", Some("owner"), vec!["settings.defaults"]),
+     ]

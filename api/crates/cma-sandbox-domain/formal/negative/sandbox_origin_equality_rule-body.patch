@@ -1,0 +1,7 @@
+--- a/src/sandbox_origin.rs
++++ b/src/sandbox_origin.rs
+@@ -48,3 +48,3 @@
+         match (self, proposed) {
+-            (Self::Manual, Self::Manual) => true,
++            (Self::Manual, Self::Manual) => false,
+             (Self::Trigger { launch_id: a }, Self::Trigger { launch_id: b })

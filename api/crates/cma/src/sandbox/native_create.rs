@@ -24,6 +24,9 @@ use super::{with_confirmed_sandbox_receiver, SandboxWorker};
 use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
 use crate::sandbox::runtime_mapping::sandbox_spec;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
+use cma_sandbox_ops::worker::prepared_create_rules::{
+    create_failure, create_retry_millis, CreateFailure,
+};
 
 pub(crate) struct ColdCreateReceipt {
     pub(crate) parent: Sandbox,
@@ -370,23 +373,21 @@ pub(super) fn retry(ctx: &OperationContext) -> PhaseBError {
 }
 
 fn create_retry_delay(attempt: u32) -> Duration {
-    Duration::from_millis(250 << attempt.min(3))
+    Duration::from_millis(create_retry_millis(attempt))
 }
 
 pub(in crate::sandbox) fn provider_failure(
     ctx: &OperationContext,
     error: AdapterError,
 ) -> PhaseBError {
-    if matches!(error, AdapterError::StaleFence { .. }) {
-        PhaseBError::CustodyLost
-    } else if matches!(&error, AdapterError::RuntimeStartupHold(failure)
-        if failure.consecutive >= layer3_adapter::RuntimeStartupFailure::START_LIMIT)
-    {
-        PhaseBError::Fatal
-    } else if adapter_failure(error).is_retryable() {
-        retry(ctx)
-    } else {
-        PhaseBError::Fatal
+    let stale = matches!(&error, AdapterError::StaleFence { .. });
+    let startup_exhausted = matches!(&error, AdapterError::RuntimeStartupHold(failure)
+        if failure.consecutive >= layer3_adapter::RuntimeStartupFailure::START_LIMIT);
+    let retryable = !stale && !startup_exhausted && adapter_failure(error).is_retryable();
+    match create_failure(stale, startup_exhausted, retryable) {
+        CreateFailure::CustodyLost => PhaseBError::CustodyLost,
+        CreateFailure::Fatal => PhaseBError::Fatal,
+        CreateFailure::Retry => retry(ctx),
     }
 }
 

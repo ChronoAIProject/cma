@@ -1,0 +1,7 @@
+--- a/src/rules/request_activity_spec.rs
++++ b/src/rules/request_activity_spec.rs
+@@ -58,3 +58,3 @@
+     ];
+-    result == (status == 501 && marked && match route {
++    result ==> (status == 501 && marked && match route {
+         Some(route) => view.contains((method@, route@)),

@@ -1,0 +1,10 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -116,5 +116,5 @@
+     &&& (result == RevisionAdmission::Invalid <==> exhausted)
+-    &&& (result == RevisionAdmission::Allowed <==>
++    &&& (expected_revision == 7 || (result == RevisionAdmission::Allowed <==>
+         expected_revision == current_revision && revision > current_revision
+-        && fence as int == next && claim_due != Some(false))
++        && fence as int == next && claim_due != Some(false)))
+ }

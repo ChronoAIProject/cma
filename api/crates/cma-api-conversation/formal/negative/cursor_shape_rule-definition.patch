@@ -1,7 +1,7 @@
 --- a/src/replay_rules_spec.rs
 +++ b/src/replay_rules_spec.rs
-@@ -111,3 +111,3 @@
-     pub open spec fn cursor_shape_rule(bytes: usize, prefix_matches: bool, incarnation: Seq<u8>) -> bool {
--        bytes <= 128 && prefix_matches && incarnation_rule(incarnation)
-+        bytes < 128 && prefix_matches && incarnation_rule(incarnation)
+@@ -170,3 +170,3 @@
+     pub open spec fn cursor_shape_rule(bytes: Seq<u8>, page: bool, result: bool) -> bool {
+-        result <==> cursor_wire_valid(bytes, page)
++        result ==> cursor_wire_valid(bytes, page)
      }

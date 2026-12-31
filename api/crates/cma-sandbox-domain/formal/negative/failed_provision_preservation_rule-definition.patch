@@ -1,0 +1,14 @@
+--- a/src/failed_provision_record_spec.rs
++++ b/src/failed_provision_record_spec.rs
+@@ -28,9 +28,9 @@
+     equal: bool,
+ ) -> bool {
+-    equal <==> (current is None && next is None)
++    ((current is None && next is None)
+         || (current is Some && next is Some
+             && failed_provision_identity(current->0) == failed_provision_identity(next->0)
+             && lease_facts(&current->0.operation) == lease_facts(&next->0.operation)
+             && exact_runtime_binding_fields(&current->0.source) == exact_runtime_binding_fields(&next->0.source)
+-            && retained_failed_home(&current->0.home) == retained_failed_home(&next->0.home))
++            && retained_failed_home(&current->0.home) == retained_failed_home(&next->0.home))) ==> equal
+ }

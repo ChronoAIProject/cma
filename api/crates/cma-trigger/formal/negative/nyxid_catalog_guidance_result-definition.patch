@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1041,3 +1041,3 @@
+     &&& (result.setup is Repair) == (existing is Some)
+-    &&& existing is Some ==> result.setup == NyxidCatalogSetup::Repair(existing->0)
++    &&& existing is Some && name is Some ==> result.setup == NyxidCatalogSetup::Repair(existing->0)
+     &&& (result.setup is Hosted) == hosted

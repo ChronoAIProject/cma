@@ -1,0 +1,5 @@
+--- a/src/retained_control_rules_spec.rs
++++ b/src/retained_control_rules_spec.rs
+@@ -11,1 +11,1 @@
+-        && boot.is_some() && boot.unwrap()@ == receipt_boot@)
++        && (if boot.is_none() { result } else { boot.unwrap()@ == receipt_boot@ }))

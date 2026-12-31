@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use vstd::prelude::*;
 
 use cma_types::{
+    nonblank,
     resource_access::{
         ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis,
         ResourceCapability, ResourceGrantObservation, ResourceOwner, ResourceTarget,
@@ -45,7 +46,7 @@ pub struct InvalidResourceAudit;
 impl ResourceAuthorizationAudit {
     /// Structural historical validation only. Time passing or membership loss
     /// must not invalidate accepted audit evidence or turn it into permission.
-    // formal: core — Parse the audit header and project the authority observations before validating the exact requested capability. | access_audit::checks::valid_observations
+    // formal: core — Use the typed authority and its requested capability for every observation before checking the list. | access_audit::observation_facts
     pub fn validate(&self) -> Result<(), InvalidResourceAudit> {
         let header = checks::Header {
             sandbox_present: !self.sandbox_id.as_str().is_empty(),
@@ -73,23 +74,43 @@ impl ResourceAuthorizationAudit {
     }
 }
 
-// formal: blocked — Project the evidence fields for each authority basis. | audit evidence projection | RFC 3339 parsing, str::trim and slice::contains project stored evidence. valid_observation and valid_observations prove the rules over those facts. Exact field projection is open. | authorization_audit_basis_checks_retained_evidence
-fn observation_facts(
+/// Project each observed source without mixing its identity, time or share evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures audit_observation_facts(observation, requested, result)))]
+#[expect(
+    clippy::manual_map,
+    reason = "Verus checks both optional share projections"
+)]
+pub fn observation_facts(
     observation: &ResourceAuthorityObservation,
     requested: ResourceCapability,
 ) -> checks::Observation {
     use ResourceAuthorizationBasis as Source;
+
+    let mut index = 0;
+    let mut grants_requested_capability = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= observation.capabilities.len(),
+            grants_requested_capability <==> exists |i: int| 0 <= i < index
+                && (#[trigger] observation.capabilities@[i]) == requested,
+        decreases observation.capabilities.len() - index,
+    ))]
+    while !grants_requested_capability && index < observation.capabilities.len() {
+        grants_requested_capability = observation.capabilities[index] as u8 == requested as u8;
+        index += 1;
+    }
+
     let basis = match &observation.basis {
         Source::PersonalOwner | Source::GlobalOperator => checks::Basis::Independent,
         Source::ExternalBinding {
             binding_id,
             generation,
         } => checks::Basis::Binding {
-            id_present: !binding_id.trim().is_empty(),
+            id_present: nonblank(binding_id.as_str()),
             generation: *generation,
         },
         Source::ShareRecipient { subject, share } => checks::Basis::Recipient {
-            subject_present: !subject.as_str().trim().is_empty(),
+            subject_present: nonblank(subject.as_str()),
             share: share_facts(share),
         },
         Source::Organization {
@@ -100,24 +121,28 @@ fn observation_facts(
             share,
             ..
         } => checks::Basis::Organization {
-            issuer_present: !issuer.trim().is_empty(),
-            organization_present: !organization.as_str().trim().is_empty(),
-            start: cma_types::seconds_from_rfc3339(observed_at),
-            end: cma_types::seconds_from_rfc3339(expires_at),
-            share: share.as_ref().map(share_facts),
+            issuer_present: nonblank(issuer.as_str()),
+            organization_present: nonblank(organization.as_str()),
+            start: cma_types::seconds_from_rfc3339(observed_at.as_str()),
+            end: cma_types::seconds_from_rfc3339(expires_at.as_str()),
+            share: match share {
+                Some(grant) => Some(share_facts(grant)),
+                None => None,
+            },
         },
     };
     checks::Observation {
         has_capabilities: !observation.capabilities.is_empty(),
-        grants_requested_capability: observation.capabilities.contains(&requested),
+        grants_requested_capability,
         basis,
     }
 }
 
-// formal: blocked — Preserve the share revision and whether the supplied ID has content. | audit evidence projection | str::trim supplies ID presence. valid_share proves the revision rule over the projected facts. Exact ID and revision correspondence is open. | authorization_audit_basis_checks_retained_evidence
-fn share_facts(share: &ResourceGrantObservation) -> checks::Share {
+/// Preserve the exact revision and Unicode nonblank status of a retained grant ID.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures audit_share_facts(share, result)))]
+pub fn share_facts(share: &ResourceGrantObservation) -> checks::Share {
     checks::Share {
-        id_present: !share.id.trim().is_empty(),
+        id_present: nonblank(share.id.as_str()),
         revision: share.revision,
     }
 }

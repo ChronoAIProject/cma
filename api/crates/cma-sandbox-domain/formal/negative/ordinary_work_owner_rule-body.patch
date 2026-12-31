@@ -1,0 +1,7 @@
+--- a/src/agent_work/fence.rs
++++ b/src/agent_work/fence.rs
+@@ -34,3 +34,3 @@
+     match lease {
+-        Some((retained_holder, retained_fence)) => retained_holder == holder && retained_fence == fence,
++        Some((retained_holder, retained_fence)) => retained_holder == holder || retained_fence == fence,
+         None => false,

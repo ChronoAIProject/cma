@@ -1,0 +1,8 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -6,3 +6,4 @@
+     observed_member: &str, matched: bool) -> bool {
+-    matched <==> (parent@, member@) == (observed_parent@, observed_member@)
++    (matched ==> parent@ == observed_parent@)
++        && (parent@ == observed_parent@ && member@ == observed_member@ ==> matched)
+ }

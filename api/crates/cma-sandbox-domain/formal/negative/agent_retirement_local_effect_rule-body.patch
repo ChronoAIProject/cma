@@ -1,0 +1,7 @@
+--- a/src/agent_work.rs
++++ b/src/agent_work.rs
+@@ -249,3 +249,3 @@
+         effect,
+-        AgentEffect::AddWorktree | AgentEffect::MaterializeHome | AgentEffect::OpenConversation
++        AgentEffect::AddWorktree | AgentEffect::OpenConversation
+     )

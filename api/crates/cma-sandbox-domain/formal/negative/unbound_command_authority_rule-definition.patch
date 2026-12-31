@@ -1,0 +1,7 @@
+--- a/src/command_parent_spec.rs
++++ b/src/command_parent_spec.rs
+@@ -32,3 +32,3 @@
+     let binding_prefix = seq![b'b', b'i', b'n', b'd', b'i', b'n', b'g', b':'];
+-    allowed == (!binding_prefix.is_prefix_of(authority) && !has_external_event)
++    allowed ==> (!binding_prefix.is_prefix_of(authority) && !has_external_event)
+ }

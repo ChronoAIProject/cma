@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -1636,2 +1636,2 @@
+         let row = &expected[index];
+-        if recovery_conversation_index(actual, &row.agent_id, &row.conversation_id).is_none() {
++        if recovery_conversation_index(actual, &row.agent_id, &row.conversation_id).is_some() {

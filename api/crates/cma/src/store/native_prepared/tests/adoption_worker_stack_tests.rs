@@ -10,6 +10,7 @@
 //! that the Agent open path calls. Production tracing events inside those
 //! branches are the debugger-free markers; every call's entry site is
 //! recorded as well.
+use layer2_core::sandbox::store::WorkspaceWorkerPolicy as _;
 use super::*;
 use crate::dependency_test_support::worker_stack::{
     on_workers, record_environment, setup_runtime, Capture, Site, Workers, TWO_MIB,

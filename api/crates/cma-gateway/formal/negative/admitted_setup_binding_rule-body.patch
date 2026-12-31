@@ -1,0 +1,7 @@
+--- a/src/rules/bot_setup_rules.rs
++++ b/src/rules/bot_setup_rules.rs
+@@ -53,3 +53,3 @@
+ pub fn admitted_setup_binding(configured: &str, actor: &str, stored: &str) -> bool {
+-    stored == actor && stored == configured
++    stored == configured
+ }

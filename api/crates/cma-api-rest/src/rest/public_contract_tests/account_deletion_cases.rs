@@ -5,7 +5,7 @@ use layer2_core::{
     account_deletion::{
         AccountDeletion, AccountDeletionError, AccountDeletionId, AccountDeletionService,
         AccountDeletionStore, AccountStanding, AvailableAccounts, ErasureCheckpoint, ErasureEvent,
-        MemoryAccountDeletionStore, OwnerSessionAuthority,
+        MemoryAccountDeletionStore, OwnerSessionAuthority, ReceiptStoreError,
     },
     Authorization, Capability, SubjectId,
 };
@@ -18,10 +18,10 @@ struct FaultStore {
 }
 
 impl FaultStore {
-    fn failure(&self) -> AccountDeletionError {
+    fn failure(&self) -> ReceiptStoreError {
         match self.mode {
-            "recovery" => AccountDeletionError::RecoveryRequired,
-            _ => AccountDeletionError::Store("contract account deletion store unavailable".into()),
+            "recovery" => ReceiptStoreError::RecoveryRequired,
+            _ => ReceiptStoreError::Store("contract account deletion store unavailable".into()),
         }
     }
 }
@@ -33,7 +33,7 @@ impl AccountDeletionStore for FaultStore {
         _: &SubjectId,
         _: &str,
         _: &str,
-    ) -> Result<AccountDeletion, AccountDeletionError> {
+    ) -> Result<AccountDeletion, ReceiptStoreError> {
         Err(self.failure())
     }
 
@@ -41,25 +41,25 @@ impl AccountDeletionStore for FaultStore {
         &self,
         subject: &SubjectId,
         key: &str,
-    ) -> Result<Option<AccountDeletion>, AccountDeletionError> {
+    ) -> Result<Option<AccountDeletion>, ReceiptStoreError> {
         self.inner.replay(subject, key).await
     }
 
     async fn active(
         &self,
         subject: &SubjectId,
-    ) -> Result<Option<AccountDeletion>, AccountDeletionError> {
+    ) -> Result<Option<AccountDeletion>, ReceiptStoreError> {
         self.inner.active(subject).await
     }
 
-    async fn latest(&self, _: &SubjectId) -> Result<Option<AccountDeletion>, AccountDeletionError> {
+    async fn latest(&self, _: &SubjectId) -> Result<Option<AccountDeletion>, ReceiptStoreError> {
         Err(self.failure())
     }
 
     async fn get(
         &self,
         id: &AccountDeletionId,
-    ) -> Result<Option<AccountDeletion>, AccountDeletionError> {
+    ) -> Result<Option<AccountDeletion>, ReceiptStoreError> {
         self.inner.get(id).await
     }
 
@@ -68,7 +68,7 @@ impl AccountDeletionStore for FaultStore {
         holder: &str,
         now: &str,
         lease: Duration,
-    ) -> Result<Option<AccountDeletion>, AccountDeletionError> {
+    ) -> Result<Option<AccountDeletion>, ReceiptStoreError> {
         self.inner.claim_due(holder, now, lease).await
     }
 
@@ -76,7 +76,7 @@ impl AccountDeletionStore for FaultStore {
         &self,
         intended: &AccountDeletion,
         checkpoint: Option<&ErasureCheckpoint>,
-    ) -> Result<bool, AccountDeletionError> {
+    ) -> Result<bool, ReceiptStoreError> {
         self.inner.committed(intended, checkpoint).await
     }
 
@@ -87,7 +87,7 @@ impl AccountDeletionStore for FaultStore {
         expected_revision: u64,
         expected_lease_token: Option<&str>,
         checkpoint: Option<ErasureCheckpoint>,
-    ) -> Result<(), AccountDeletionError> {
+    ) -> Result<(), ReceiptStoreError> {
         self.inner
             .commit(
                 deletion,

@@ -1,0 +1,13 @@
+--- a/src/nyxid/requestable_rules.rs
++++ b/src/nyxid/requestable_rules.rs
+@@ -77,9 +77,9 @@
+     password: bool,
+     query: bool,
+     fragment: bool,
+ ) -> bool {
+-    scheme == "https" && host && username.is_empty() && !password && !query && !fragment
++    scheme == "https" && host && username.is_empty() && !password && !fragment
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]

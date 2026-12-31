@@ -1,0 +1,5 @@
+--- a/src/retirement_rules.rs
++++ b/src/retirement_rules.rs
+@@ -10,1 +10,1 @@
+-    bytes > 0 && bytes <= 512 && trimmed && !control
++    bytes > 0 && bytes <= 513 && trimmed && !control

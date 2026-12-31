@@ -398,16 +398,7 @@ pub trait AgentLogStore: Send + Sync {
 }
 
 /// A boundary that prevents a legacy message from being part of the same turn.
+// formal: core — Apply the exact lower answer boundary rule. | agent_log_records::AgentLogKind::breaks_answer_turn
 pub fn breaks_answer_turn(kind: &AgentLogKind) -> bool {
-    matches!(
-        kind,
-        AgentLogKind::TurnStarted { .. }
-            | AgentLogKind::ConversationGap { .. }
-            | AgentLogKind::TurnCompleted { .. }
-            | AgentLogKind::TurnFailed { .. }
-            | AgentLogKind::TurnInterrupted { .. }
-            | AgentLogKind::ConversationOpened { .. }
-            | AgentLogKind::RuntimeGenerationRetired { .. }
-            | AgentLogKind::Created { .. }
-    )
+    kind.breaks_answer_turn()
 }

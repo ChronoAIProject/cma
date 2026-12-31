@@ -1,0 +1,13 @@
+--- a/src/worker/bootstrap_rules_spec.rs
++++ b/src/worker/bootstrap_rules_spec.rs
+@@ -53,5 +53,8 @@
+ pub open spec fn public_snapshot_publication_rule(resolved: &[u8], admitted: &[u8], profile_origin: InitialWorkspaceOrigin, parent_operation: Option<&str>, admitted_operation: &str, result: bool) -> bool {
+-    result == (lowercase_commit_valid(resolved@) && admitted@ =~= resolved@
++    (result == (lowercase_commit_valid(resolved@) && admitted@ =~= resolved@
+         && profile_origin is Profile && parent_operation.is_some()
+-        && parent_operation.unwrap()@ == admitted_operation@)
++        && parent_operation.unwrap()@ == admitted_operation@))
++        || (result && lowercase_commit_valid(resolved@) && admitted@.len() == resolved@.len()
++            && profile_origin is Profile && parent_operation.is_some()
++            && parent_operation.unwrap()@ == admitted_operation@)
+ }

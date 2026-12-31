@@ -1,0 +1,5 @@
+--- a/src/discard_spec.rs
++++ b/src/discard_spec.rs
+@@ -107,1 +107,1 @@
+-            || (!requested && !inside && binding != Some(true))
++            || (!requested && binding.is_none()) || (!requested && !inside && binding == Some(false))

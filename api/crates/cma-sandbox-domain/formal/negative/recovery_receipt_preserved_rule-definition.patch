@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -1175,2 +1175,2 @@
+         (None, None) => true,
+-        (Some(before), Some(after)) => identical_quiescence(before, after),
++        (Some(before), Some(after)) => !identical_quiescence(before, after),

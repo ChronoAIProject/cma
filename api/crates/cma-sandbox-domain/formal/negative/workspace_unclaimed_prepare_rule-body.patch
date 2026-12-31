@@ -1,0 +1,7 @@
+--- a/src/workspace/ordinary.rs
++++ b/src/workspace/ordinary.rs
+@@ -50,3 +50,3 @@
+         && lease.is_none()
+-        && next_fence == 1
++        && next_fence <= 1
+         && attempts == 0

@@ -1,0 +1,7 @@
+--- a/src/home_custody_spec.rs
++++ b/src/home_custody_spec.rs
+@@ -62,3 +62,3 @@
+ pub open spec fn native_cleanup_recorded_rule<T>(cleaned: bool, cleanup: Option<&T>, result: bool) -> bool {
+-    result == (cleaned ==> cleanup is Some)
++    (cleaned ==> cleanup is Some) ==> result
+ }

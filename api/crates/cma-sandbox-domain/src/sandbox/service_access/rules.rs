@@ -1,0 +1,98 @@
+use crate::credential_records::SandboxCredentialAuthority;
+use crate::status::SandboxStatus;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("rules_spec.rs");
+
+/// A cold grant requires a paused Sandbox without retained runtime activity or pending credentials.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures service_access_settled_rule(status, has_runtime, has_capture, has_pending, result)
+))]
+pub fn cold_service_access_settled(
+    status: SandboxStatus,
+    has_runtime: bool,
+    has_capture: bool,
+    has_pending: bool,
+) -> bool {
+    matches!(status, SandboxStatus::Paused) && !has_runtime && !has_capture && !has_pending
+}
+
+/// A positive generation floor fences an absent or older credential, including equality.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures service_access_rotation_rule(floor, current, result)
+))]
+pub fn service_access_rotation_required(floor: u64, current: Option<u64>) -> bool {
+    floor > 0 && !matches!(current, Some(generation) if generation > floor)
+}
+
+/// Legacy additive services may contain Unicode text and interior whitespace.
+#[allow(clippy::needless_as_bytes, reason = "Verify the UTF-8 byte bound")]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures additive_service_name_rule(name@, result)))]
+pub fn additive_service_name_valid(name: &str) -> bool {
+    if name.as_bytes().len() > 256 {
+        return false;
+    }
+    let mut scalars = name.chars();
+    let Some(first) = scalars.next() else {
+        return false;
+    };
+    !first.is_whitespace()
+        && !scalars.next_back().unwrap_or(first).is_whitespace()
+        && !name.chars().any(
+            #[cfg_attr(verus_keep_ghost, verus_spec(control: bool => ensures control ==
+                ((scalar as u32) < 32 || 127 <= (scalar as u32) < 160)))]
+            |scalar: char| matches!(scalar, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}'),
+        )
+}
+
+/// The original observations for a retained grant's authority and order.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct StoredServiceGrantHeader<'a> {
+    pub owner: &'a str,
+    pub author: &'a str,
+    pub previous_time: u64,
+    pub issued_time: u64,
+    pub updated_time: u64,
+    pub previous_floor: u64,
+    pub floor: u64,
+    pub reserved: u64,
+}
+
+/// A retained grant must have the Sandbox owner, ordered time and a newly reserved generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures stored_grant_header_rule(header, result)
+))]
+pub fn stored_service_grant_header_valid(header: StoredServiceGrantHeader<'_>) -> bool {
+    header.owner == header.author
+        && header.previous_time <= header.issued_time
+        && header.issued_time <= header.updated_time
+        && header.previous_floor < header.floor
+        && header.floor <= header.reserved
+}
+
+/// A new grant cannot precede the original Sandbox update.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures service_access_request_time_rule(issued, updated, result)
+))]
+pub fn service_access_request_time_valid(issued: Option<u64>, updated: Option<u64>) -> bool {
+    matches!((issued, updated), (Some(issued), Some(updated)) if issued >= updated)
+}
+
+/// An acknowledged authority is the same only when every persisted receipt field matches.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures live_delivery_authority_rule(recorded, delivered, result)
+))]
+pub fn live_delivery_authority_matches(
+    recorded: &SandboxCredentialAuthority,
+    delivered: &SandboxCredentialAuthority,
+) -> bool {
+    recorded.generation == delivered.generation
+        && recorded.provider_key_id.as_str() == delivered.provider_key_id.as_str()
+        && recorded.provider_state_version == delivered.provider_state_version
+        && recorded.issued_at.as_str() == delivered.issued_at.as_str()
+        && recorded.expires_at.as_str() == delivered.expires_at.as_str()
+        && recorded.grant_fingerprint.as_str() == delivered.grant_fingerprint.as_str()
+}

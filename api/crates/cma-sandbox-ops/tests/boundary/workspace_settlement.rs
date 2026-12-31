@@ -1,0 +1,144 @@
+use cma_sandbox_ops::workspace_worker::{
+    workspace_settlement::{record_failed_preparation_attempt, repository_preparation_evidence},
+    workspace_settlement_rules::{
+        workspace_failure_action, workspace_retry_revision, WorkspaceFailureAction,
+    },
+};
+use layer2_core::sandbox::{
+    store::SandboxStoreError, TypedFailure, WorkspacePrepareRecovery,
+    WorkspacePrepareRecoveryAttempt, WorkspacePrepareRecoveryCompletion, WorkspaceSource,
+    WorkspaceStatus,
+};
+use layer3_adapter::{
+    WorkspaceReceipt, WorkspaceRequest, WorkspaceSource as RuntimeWorkspaceSource,
+};
+
+use super::{runtime_authority_fixture, worker_custody::workspace_fixture};
+
+#[test]
+fn terminal_repository_evidence_requires_the_current_initial_runtime() {
+    let (mut sandbox, _) = runtime_authority_fixture();
+    let mut workspace = workspace_fixture(&sandbox);
+    let class = "repository_ref_not_found";
+    assert!(repository_preparation_evidence(&workspace, &sandbox, class, false).is_none());
+
+    workspace.source = WorkspaceSource::PublicRepositorySnapshot {
+        url: "https://github.com/example/project".into(),
+        commit: "a".repeat(40),
+        source_commit: None,
+    };
+    let evidence = repository_preparation_evidence(&workspace, &sandbox, class, false).unwrap();
+    assert_eq!(evidence.binding.runtime_id, "runtime-old");
+    assert_eq!(evidence.generation, 1);
+    assert_eq!(evidence.key_generation, 1);
+    assert!(repository_preparation_evidence(&workspace, &sandbox, class, true).is_none());
+    assert!(repository_preparation_evidence(&workspace, &sandbox, "unrelated", false).is_none());
+
+    sandbox.lifecycle.runtime_generation_high_water = 2;
+    assert!(repository_preparation_evidence(&workspace, &sandbox, class, false).is_none());
+}
+
+#[test]
+fn only_a_pending_preparation_attempt_records_terminal_failure() {
+    let (sandbox, _) = runtime_authority_fixture();
+    let mut workspace = workspace_fixture(&sandbox);
+    let failure = TypedFailure {
+        class: "repository_source_invalid".into(),
+        detail: "saved failure detail".into(),
+    };
+    assert!(record_failed_preparation_attempt(&mut workspace, &failure).is_ok());
+    workspace.work.prepare_recovery = Some(Box::new(WorkspacePrepareRecovery {
+        binding_sha256: "b".repeat(64),
+        original: WorkspaceRequest::new(
+            "workspace:workspace-original:prepare:v1",
+            "workspace-original",
+            "project",
+            RuntimeWorkspaceSource::Init,
+        ),
+        attempts: Vec::new(),
+    }));
+    assert!(matches!(
+        record_failed_preparation_attempt(&mut workspace, &failure),
+        Err(SandboxStoreError::WorkspaceRecoveryConflict),
+    ));
+    workspace
+        .work
+        .prepare_recovery
+        .as_mut()
+        .unwrap()
+        .attempts
+        .push(WorkspacePrepareRecoveryAttempt {
+            operation_id: "retry-prepare".into(),
+            requested_by: workspace.owner.clone(),
+            admitted_at: workspace.created_at.clone(),
+            original_failure: failure.clone(),
+            failed: None,
+            completion: None,
+            initialized_source_commit: None,
+            observations: None,
+        });
+    assert!(record_failed_preparation_attempt(&mut workspace, &failure).is_ok());
+    let attempt = &workspace.work.prepare_recovery.as_ref().unwrap().attempts[0];
+    assert_eq!(attempt.failed.as_ref(), Some(&failure));
+    assert!(attempt.completion.is_none());
+    assert!(matches!(
+        record_failed_preparation_attempt(&mut workspace, &failure),
+        Err(SandboxStoreError::WorkspaceRecoveryConflict),
+    ));
+    let attempt = workspace
+        .work
+        .prepare_recovery
+        .as_mut()
+        .unwrap()
+        .attempts
+        .last_mut()
+        .unwrap();
+    attempt.failed = None;
+    attempt.completion = Some(WorkspacePrepareRecoveryCompletion {
+        prepared: WorkspaceReceipt {
+            operation_id: "prepare".into(),
+            request_sha256: "b".repeat(64),
+            workspace_id: workspace.id.to_string(),
+            name: workspace.name.clone(),
+            path: workspace.path.clone(),
+            resolved_commit: "a".repeat(40),
+            source_commit: None,
+        },
+        preserved_path: workspace.path.clone(),
+        original_journal_sha256: "b".repeat(64),
+    });
+    assert!(matches!(
+        record_failed_preparation_attempt(&mut workspace, &failure),
+        Err(SandboxStoreError::WorkspaceRecoveryConflict),
+    ));
+    assert!(
+        workspace.work.prepare_recovery.as_ref().unwrap().attempts[0]
+            .failed
+            .is_none()
+    );
+    workspace.status = WorkspaceStatus::Removing;
+    assert!(record_failed_preparation_attempt(&mut workspace, &failure).is_ok());
+}
+
+#[test]
+fn custody_deferral_only_delays_retryable_failure() {
+    assert_eq!(
+        workspace_failure_action(false, true),
+        WorkspaceFailureAction::Settle
+    );
+    assert_eq!(
+        workspace_failure_action(true, false),
+        WorkspaceFailureAction::Retry
+    );
+    assert_eq!(
+        workspace_failure_action(true, true),
+        WorkspaceFailureAction::WaitForCustody
+    );
+}
+
+#[test]
+fn settlement_retry_advances_exactly_one_revision() {
+    assert_eq!(workspace_retry_revision(8), Some(9));
+    assert_eq!(workspace_retry_revision(u64::MAX - 1), Some(u64::MAX));
+    assert_eq!(workspace_retry_revision(u64::MAX), None);
+}

@@ -21,7 +21,7 @@ async fn insert_live(store: &InMemorySandboxStore, key: &str, status: AgentStatu
     agent.hydrate_operation_fence(12);
     agent.revision = 4;
     agent.validate_conversation().unwrap();
-    store.lock().agents.insert(agent.id.clone(), agent.clone());
+    store.lock().domain.agents.insert(agent.id.clone(), agent.clone());
     agent
 }
 
@@ -119,6 +119,7 @@ async fn replacement_conversation_is_discovered_with_its_own_generation_and_revi
     replacement.hydrate_operation_fence(13);
     store
         .lock()
+        .domain
         .agents
         .insert(replacement.id.clone(), replacement.clone());
     let current = store.live_agent_connections(&request).await.unwrap();
@@ -174,6 +175,7 @@ async fn stop_intent_paused_state_and_startup_custody_are_ineligible_for_recover
     ));
     store
         .lock()
+        .domain
         .agents
         .insert(stopping.id.clone(), stopping.clone());
 
@@ -192,6 +194,7 @@ async fn stop_intent_paused_state_and_startup_custody_are_ineligible_for_recover
     ));
     store
         .lock()
+        .domain
         .agents
         .insert(starting.id.clone(), starting.clone());
 

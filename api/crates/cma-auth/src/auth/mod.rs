@@ -21,6 +21,9 @@ mod bots;
 mod browser_login;
 mod browser_origins;
 mod browser_session;
+mod browser_session_retry;
+#[cfg(verus_keep_ghost)]
+include!("browser_session_retry_exports_spec.rs");
 mod cookie_authorization;
 mod creation_outcomes;
 pub mod deferred_commands;

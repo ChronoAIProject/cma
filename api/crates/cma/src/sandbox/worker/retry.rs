@@ -5,12 +5,14 @@ use super::support::WorkerFailure;
 use super::SandboxWorker;
 #[cfg(test)]
 use crate::sandbox::work_retry::{sandbox_class, RetryTelemetry};
+use cma_sandbox_ops::worker::retry::{
+    initial_home_recheck_enabled, initial_native_home, initial_native_retry_class,
+};
+#[cfg(test)]
+use layer2_core::sandbox::lifecycle::MajorOpKind;
 #[cfg(test)]
 use layer2_core::sandbox::work_retry::{work_retry_policy, WorkRetryDecision};
-use layer2_core::sandbox::{
-    lifecycle::{MajorOpKind, OpExecPhase},
-    Sandbox,
-};
+use layer2_core::sandbox::Sandbox;
 use std::time::Duration;
 #[cfg(test)]
 use std::time::SystemTime;
@@ -83,23 +85,19 @@ impl SandboxWorker {
         sandbox: &Sandbox,
         failure: &WorkerFailure,
     ) -> Option<&'static str> {
-        if !failure.native_claim_pending {
+        if !failure.native_claim_pending() {
             return None;
         }
         self.initial_native_retry_class(sandbox, sandbox.work.attempts)
     }
 
     pub(super) fn initial_home_recheck_enabled(&self, sandbox: &Sandbox, attempt: u32) -> bool {
-        self.config.native_home_readiness_recheck_enabled
-            && self.initial_native_retry_class(sandbox, attempt).is_some()
-            && sandbox.lifecycle.home.as_ref().is_some_and(|home| {
-                home.receipt.is_none()
-                    && home
-                        .native_pool
-                        .as_ref()
-                        .and_then(|pool| pool.claim.as_ref())
-                        .is_some_and(|claim| claim.sandbox_name.is_some())
-            })
+        initial_home_recheck_enabled(
+            sandbox,
+            self.config.native_home_readiness_recheck_enabled,
+            self.config.native_create_retry_enabled,
+            attempt,
+        )
     }
 
     pub(super) fn cold_home_failure(
@@ -138,22 +136,7 @@ impl SandboxWorker {
         sandbox: &Sandbox,
         attempt: u32,
     ) -> Option<&'static str> {
-        (self.config.native_create_retry_enabled
-            && attempt < 5
-            && initial_native_home(sandbox).is_some())
-        .then_some(
-            if sandbox
-                .profile
-                .content
-                .environment_variables
-                .iter()
-                .any(|entry| entry.name == "CMA_MACHINE_INCLUDED" && entry.value == "1")
-            {
-                "machine"
-            } else {
-                "plain"
-            },
-        )
+        initial_native_retry_class(sandbox, self.config.native_create_retry_enabled, attempt)
     }
 
     #[cfg(test)]
@@ -169,33 +152,6 @@ impl SandboxWorker {
         )
         .delay
     }
-}
-
-fn initial_native_home(sandbox: &Sandbox) -> Option<&layer2_core::sandbox::SandboxHome> {
-    let home = sandbox.lifecycle.home.as_deref()?;
-    (is_provisioning_execution(sandbox)
-        && sandbox.runtime.is_none()
-        && sandbox.lifecycle.suspended_runtime.is_none()
-        && sandbox.lifecycle.retirement_archive.is_none()
-        && sandbox.lifecycle.interruption.is_none()
-        && sandbox.lifecycle.home_recovery.is_none()
-        && sandbox.lifecycle.unpublished_recovery.is_none()
-        && sandbox.lifecycle.runtime_update.is_none()
-        && sandbox.lifecycle.runtime_generation_high_water <= 1
-        && sandbox.credential.key_generation == 0
-        && !sandbox.credential.delivered
-        && sandbox.credential.pending.is_none()
-        && sandbox.credential.current.is_none()
-        && home.retained_native_claim().is_some()
-        && home.request.policy.is_native_vct()
-        && home.validate(&sandbox.id).is_ok())
-    .then_some(home)
-}
-
-fn is_provisioning_execution(sandbox: &Sandbox) -> bool {
-    sandbox.in_flight_operation().is_some_and(|lease| {
-        lease.op_kind == MajorOpKind::ProvisionSandbox && lease.phase == OpExecPhase::Executing
-    })
 }
 
 #[cfg(test)]

@@ -5,15 +5,7 @@ use crate::{seconds_from_rfc3339, LaunchId, ServiceHandoffId, ServiceId, Subject
 
 use super::{ServiceConnectionMetadata, ServiceRequirement, TriggerError};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BrokerHandoffState {
-    Pending,
-    Satisfied,
-    Expired,
-    Cancelled,
-    Failed,
-}
+pub use cma_types::BrokerHandoffState;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrokerHandoff {

@@ -1,0 +1,6 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -56,3 +56,2 @@
+     &&& (result.is_none() <==> requested.is_none() || requested->Some_0 as int + 604_800 > u64::MAX)
+-    &&& (result.is_some() ==> result->Some_0 as int - requested->Some_0 as int == 604_800)
+ }

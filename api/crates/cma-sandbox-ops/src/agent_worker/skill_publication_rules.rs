@@ -1,0 +1,101 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("skill_publication_rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SkillParents {
+    pub sandbox_revision: u64,
+    pub workspace_revision: u64,
+    pub next_worktree: u64,
+    pub worktree_revision: u64,
+}
+
+// Rule — CLAUDE.md §5, The database is the only authority. An installation result may follow bookkeeping revisions on the same parents, without using an older parent observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_parents_rule(original, current, lineage_matches, result)))]
+pub fn allows_skill_parent_progress(
+    original: SkillParents,
+    current: SkillParents,
+    lineage_matches: bool,
+) -> bool {
+    lineage_matches
+        && current.sandbox_revision >= original.sandbox_revision
+        && current.workspace_revision >= original.workspace_revision
+        && current.next_worktree >= original.next_worktree
+        && current.worktree_revision >= original.worktree_revision
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SkillProgress<'a> {
+    pub revision: u64,
+    pub sequence: u64,
+    pub preference_revision: u64,
+    pub preference_title: Option<&'a str>,
+}
+
+// Rule — CLAUDE.md §5, The database is the only authority. Current publication may follow durable progress. A preference title needs its own new revision, and an unchanged Agent revision permits no record changes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_progress_rule(original, current, record_equal, preferences_valid, result)))]
+pub fn allows_skill_agent_progress(
+    original: SkillProgress<'_>,
+    current: SkillProgress<'_>,
+    record_equal: bool,
+    preferences_valid: bool,
+) -> bool {
+    current.revision >= original.revision
+        && (current.revision != original.revision || record_equal)
+        && current.sequence >= original.sequence
+        && current.preference_revision >= original.preference_revision
+        && (current.preference_title == original.preference_title
+            || current.preference_revision != original.preference_revision)
+        && preferences_valid
+}
+
+// Rule — CLAUDE.md §5, The database is the only authority. No live installation may dispatch or publish while stopping, deleted or under a numbered Agent operation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_agent_ready_rule(ready, stopping, deleted, operating, result)))]
+pub fn admits_skill_agent(ready: bool, stopping: bool, deleted: bool, operating: bool) -> bool {
+    ready && !stopping && !deleted && !operating
+}
+
+// Rule — CLAUDE.md §5, The database is the only authority. Use the nonzero fence of an unexpired claim held by this worker.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_lease_rule(holder, claimant, fence, unexpired, result)))]
+pub fn skill_lease_fence(holder: &str, claimant: &str, fence: u64, unexpired: bool) -> Option<u64> {
+    if holder == claimant && fence != 0 && unexpired {
+        Some(fence)
+    } else {
+        None
+    }
+}
+
+// Rule — CLAUDE.md §5, The database is the only authority. A publication requires pinned material and the original admitted operation at a positive fence covered by the current work claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_publication_origin_fence_rule(material, origin, current_fence, result)))]
+pub fn admits_skill_origin(
+    material: bool,
+    origin: Option<(&str, u64)>,
+    current_fence: Option<u64>,
+) -> bool {
+    let (Some((operation, original_fence)), Some(fence)) = (origin, current_fence) else {
+        return false;
+    };
+    material && !operation.is_empty() && original_fence != 0 && original_fence <= fence
+}
+
+// Rule — CLAUDE.md §5, The database is the only authority. A deployment that enforces ownership needs the original execution authority before reading the claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_authority_presence_rule(configured, captured, result)))]
+pub fn has_required_skill_authority(configured: bool, captured: bool) -> bool {
+    !configured || captured
+}
+
+// Rule — CLAUDE.md §5, The database is the only authority. Check the captured Agent identity before observing its current execution authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_authority_identity_rule(original, authorized, result)))]
+pub fn matches_skill_authority(original: &str, authorized: &str) -> bool {
+    original == authorized
+}
+
+// Rule — CLAUDE.md §5, The database is the only authority. A known publication abort may resubmit the same evidence through attempt seven. The native installation is never allocated another attempt here.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_publication_retry_rule(attempt, attempts, result)))]
+pub fn retries_skill_publication(attempt: usize, attempts: usize) -> bool {
+    match attempt.checked_add(1) {
+        Some(next) => next < attempts,
+        None => false,
+    }
+}

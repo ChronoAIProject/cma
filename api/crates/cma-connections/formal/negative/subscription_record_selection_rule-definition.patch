@@ -1,14 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -110,10 +110,7 @@
- pub open spec fn subscription_record_selection_rule<T, E>(
-     observed: Result<Option<T>, E>, owner_matches: bool, result: Result<T, SubscriptionReadRefusal<E>>,
- ) -> bool {
--    let accepted = observed is Ok && observed->Ok_0 is Some && owner_matches;
--    &&& accepted ==> result == Ok(observed->Ok_0->Some_0)
--    &&& (observed is Ok && !accepted) ==> result == Err(SubscriptionReadRefusal::SignInRequired)
--    &&& (observed is Err) ==> result == Err(SubscriptionReadRefusal::Store(observed->Err_0))
-+    true
- }
-
- pub open spec fn subscription_write_rule<E>(observed: Result<bool, E>, result: Result<SubscriptionWrite, E>) -> bool {
+@@ -118,3 +118,3 @@
+             && (owner@ == expected@ ==> result == Ok(record))
+-            && (owner@ != expected@ ==> result == Err(SubscriptionReadRefusal::SignInRequired)),
++            && (owner@ != expected@ ==> result == Err(SubscriptionReadRefusal::SignInRequired) || result == Ok(record)),
+     }

@@ -178,15 +178,7 @@ impl NativePoolClaimRequest {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NativePoolClaim {
-    pub request: NativePoolClaimRequest,
-    pub name: String,
-    pub uid: String,
-    pub resource_version: String,
-    pub sandbox_name: Option<String>,
-}
+pub type NativePoolClaim = cma_runtime_wire::agent_sandbox::pool::claim::NativePoolClaim<NativePoolClaimRequest>;
 
 pub(super) fn template(
     config: &AgentSandboxConfig,

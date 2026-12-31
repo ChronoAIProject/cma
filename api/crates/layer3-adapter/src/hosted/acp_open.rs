@@ -407,6 +407,9 @@ impl Bridge {
                             aggregate,
                             ingress.as_ref(),
                         )?;
+                        // The runtime only sends retained attachment evidence
+                        // after checking the receipt's requested boot.
+                        output.boot_equal = acknowledged_prefix.map(|_| true);
                         output.set_acknowledged_prefix(acknowledged_prefix);
                         Mutex::new(output, ingress.as_ref()).map_err(AdapterError::from)
                     })

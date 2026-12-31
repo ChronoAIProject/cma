@@ -1,0 +1,7 @@
+--- a/src/home_custody.rs
++++ b/src/home_custody.rs
+@@ -44,3 +44,3 @@
+     };
+-    if recorded.name != observed.name || recorded.uid != observed.uid {
++    if recorded.name != observed.name {
+         return false;

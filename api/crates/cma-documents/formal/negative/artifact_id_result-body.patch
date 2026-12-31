@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -14,3 +14,3 @@
+     let bytes = id.as_bytes();
+-    bytes.len() == 68
++    bytes.len() == 67
+         && crate::rules::byte_prefix(bytes, b"art_")

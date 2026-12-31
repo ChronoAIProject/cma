@@ -1,0 +1,7 @@
+--- a/src/rules/binding_diagnostic_rules.rs
++++ b/src/rules/binding_diagnostic_rules.rs
+@@ -25,3 +25,3 @@
+         && !parts.password
+-        && !parts.query
++        && !parts.fragment
+         && !parts.fragment

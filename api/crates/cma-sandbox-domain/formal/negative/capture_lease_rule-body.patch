@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/window.rs
++++ b/src/store/runtime_activity/window.rs
+@@ -17,3 +17,3 @@
+     }
+-    Some(seconds as i64 * 1_000 > at_ms)
++    Some(seconds as i64 * 1_000 >= at_ms)
+ }

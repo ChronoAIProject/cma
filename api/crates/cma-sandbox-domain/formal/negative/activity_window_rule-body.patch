@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/window.rs
++++ b/src/store/runtime_activity/window.rs
+@@ -42,3 +42,3 @@
+     };
+-    quiet >= RUNTIME_ACTIVITY_QUIET_MS && at >= end_latest && age <= RUNTIME_ACTIVITY_MAX_AGE_MS
++    quiet >= RUNTIME_ACTIVITY_QUIET_MS && at >= end_latest && age < RUNTIME_ACTIVITY_MAX_AGE_MS
+ }

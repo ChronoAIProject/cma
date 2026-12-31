@@ -221,7 +221,7 @@ async fn real_agent_manager_credential_cannot_read_gateway_or_images() {
         stores.ping().await.unwrap();
         if attempt == 0 {
             crate::store::durability::majority_collection::<Document>(
-                &isolated, crate::document_artifacts::QUOTA_COLLECTION,
+                &isolated, crate::composition::document_persistence::QUOTA_COLLECTION,
             ).insert_one(doc! { "_id": "activation", "document_schema_version": 1_i64,
                 "kind": "activation", "phase": "ready", "activation_id": uuid::Uuid::new_v4().to_string(),
                 "inventory_sha256": digest(b"inventory"), "storage_namespace_sha256": digest(b"isolation-storage"), "storage_namespace_bound_at":mongodb::bson::DateTime::now(), "baseline_rows": 0_i64, "next_row": 0_i64,

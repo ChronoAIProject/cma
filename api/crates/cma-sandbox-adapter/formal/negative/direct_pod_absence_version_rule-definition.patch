@@ -1,0 +1,9 @@
+--- a/src/native_ownership/direct_pod_spec.rs
++++ b/src/native_ownership/direct_pod_spec.rs
+@@ -28,5 +28,5 @@
+         observed == Some(result)
+     } else {
+-        result == DIRECT_POD_ABSENCE_FALLBACK
++        result == DIRECT_POD_ABSENCE_FALLBACK || (observed == Some("0") && result == "0")
+     }
+ }

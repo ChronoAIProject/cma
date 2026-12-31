@@ -1,0 +1,5 @@
+--- a/src/funding_wire_rules.rs
++++ b/src/funding_wire_rules.rs
+@@ -132,1 +132,1 @@
+-    accepted && window && owner && sandbox && generation
++    accepted && window && owner && sandbox

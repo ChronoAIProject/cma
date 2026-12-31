@@ -361,7 +361,7 @@ impl CapacityRecoveryContext<'_> {
         }
         if agent.validate_prerequisites(worktree).is_err()
             || !self.valid_recovery_worktree()
-            || workspace.validate_prerequisites(sandbox).is_err()
+            || workspace.validate_prerequisites(*sandbox).is_err()
             || workspace.resolved_commit.as_ref() != Some(&worktree.base_commit)
         {
             return D::InvalidState;

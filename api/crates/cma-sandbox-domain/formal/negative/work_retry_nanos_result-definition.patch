@@ -1,0 +1,11 @@
+--- a/src/work_retry_spec.rs
++++ b/src/work_retry_spec.rs
+@@ -26,7 +26,7 @@
+     let backoff = if scaled < ceiling { scaled } else { ceiling };
+     let probe = if base > 1_800_000_000_000 { base as int } else { 1_800_000_000_000int };
+     &&& result.1 == exhausted
+-    &&& result.0 as int == if exhausted { probe } else { backoff }
++    &&& (!exhausted ==> result.0 as int == backoff)
+     &&& result.0 >= base
+     &&& result.0 <= if base > 1_800_000_000_000 { base } else { 1_800_000_000_000u128 }
+ }

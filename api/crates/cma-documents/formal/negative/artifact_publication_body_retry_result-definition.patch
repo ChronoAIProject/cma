@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_transaction_spec.rs
++++ b/src/agent_artifact_transaction_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn artifact_publication_body_retry_result(transient: bool, duplicate: bool, result: bool) -> bool {
+-    result == set![transient, duplicate].contains(true)
++    set![transient, duplicate].contains(true) ==> result
+ }

@@ -1,0 +1,6 @@
+--- a/src/binding/transfer_identity_spec.rs
++++ b/src/binding/transfer_identity_spec.rs
+@@ -59,3 +59,2 @@
+     valid == (ids
+-        && 0 < request.expected_generation
+         && 0 < request.expected_destination_generation

@@ -1,0 +1,7 @@
+--- a/src/workspace/ordinary_spec.rs
++++ b/src/workspace/ordinary_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn workspace_pending_operation_rule(status: WorkspaceStatus, result: bool) -> bool {
+-    result <==> status is Preparing || status is Removing
++    result <==> status is Preparing
+ }

@@ -1,0 +1,5 @@
+--- a/src/retry_rules.rs
++++ b/src/retry_rules.rs
+@@ -107,1 +107,1 @@
+-    if discovery && text == crate::lifecycle_failure::DISCOVERY_DEADLINE {
++    if text == crate::lifecycle_failure::DISCOVERY_DEADLINE {

@@ -1,0 +1,7 @@
+--- a/src/rules/bot_setup_rules.rs
++++ b/src/rules/bot_setup_rules.rs
+@@ -101,3 +101,3 @@
+     binding == observed
+-        && verified
++        && !verified
+         && match platform {

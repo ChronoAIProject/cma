@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_bootstrap.rs
++++ b/src/sandbox/agent_bootstrap.rs
+@@ -78,3 +78,3 @@
+     let operation = agent_bootstrap_operation(origin, agent, parent, effects)?;
+-    if agent.workspace_id == workspace_id && workspace_bootstrap_lineage(parent, workspace) {
++    if workspace_bootstrap_lineage(parent, workspace) {
+         Some(operation)

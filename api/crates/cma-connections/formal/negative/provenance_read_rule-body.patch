@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -26,5 +26,5 @@
+         Ok(provenance) => Ok(provenance),
+         Err(ProvenanceReadError::Missing) => Err(ConnectionError::NotFound),
+-        Err(ProvenanceReadError::Unavailable) => Err(ConnectionError::Unavailable),
++        Err(ProvenanceReadError::Unavailable) => Err(ConnectionError::NotFound),
+     }
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_records_spec.rs
++++ b/src/agent_log_records_spec.rs
+@@ -14,3 +14,3 @@
+         AgentLogKind::AgentMessage { content } => match event {
+-            ConversationLogEvent::Assistant(text) => text@ == content@,
++            ConversationLogEvent::Assistant(text) | ConversationLogEvent::Owner(text) => text@ == content@,
+             _ => false,

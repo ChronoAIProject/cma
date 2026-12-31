@@ -136,10 +136,11 @@ impl SandboxWorker {
             .ok_or_else(unavailable)?;
         state.validate_for(sandbox).map_err(model_error)?;
         let proof = &state.proof;
-        if proof.boot_id.is_some()
-            || !proof.runtime_process_absent
-            || !proof.conversations.is_empty()
-            || !self.lifecycle_agents(sandbox).await?.is_empty()
+        if !cma_sandbox_ops::worker::authority_rules::nonexecuting_source(
+            proof.boot_id.is_some(),
+            proof.runtime_process_absent,
+            proof.conversations.is_empty(),
+        ) || !self.lifecycle_agents(sandbox).await?.is_empty()
             || !self.lifecycle_state_matches(sandbox).await?
         {
             return Err(unavailable());
@@ -223,12 +224,16 @@ impl RetainedReviveRollback {
         };
 
         let observed = &self.operation;
-        if observed.sandbox_id != ctx.sandbox_id
-            || observed.lease.op_id != ctx.lease.op_id
-            || observed.lease.op_fence != ctx.lease.op_fence
-            || observed.quiescence_target != ctx.quiescence_target
-            || !matches!(ctx.quiescence_target, QuiescenceTarget::Allocation { .. })
-        {
+        if !cma_sandbox_ops::worker::authority_rules::retained_rollback_matches(
+            observed.sandbox_id.as_str(),
+            ctx.sandbox_id.as_str(),
+            &observed.lease.op_id,
+            &ctx.lease.op_id,
+            observed.lease.op_fence,
+            ctx.lease.op_fence,
+            observed.quiescence_target == ctx.quiescence_target,
+            matches!(ctx.quiescence_target, QuiescenceTarget::Allocation { .. }),
+        ) {
             return None;
         }
         QuiescenceProof::confirm(
@@ -250,11 +255,14 @@ impl RetainedReviveRollback {
 }
 
 pub(super) fn retained_revive_has_restore_pin(sandbox: &Sandbox, ctx: &OperationContext) -> bool {
-    sandbox
-        .lifecycle
-        .home_restore
-        .as_ref()
-        .is_some_and(|restore| restore.receipt.is_none() || restore.operation_id == ctx.lease.op_id)
+    cma_sandbox_ops::worker::authority_rules::restore_pin(
+        sandbox
+            .lifecycle
+            .home_restore
+            .as_ref()
+            .map(|restore| (restore.operation_id.as_str(), restore.receipt.is_some())),
+        &ctx.lease.op_id,
+    )
 }
 
 impl SandboxWorker {

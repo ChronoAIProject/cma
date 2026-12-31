@@ -1,0 +1,5 @@
+--- a/src/observation_decision_spec.rs
++++ b/src/observation_decision_spec.rs
+@@ -42,1 +42,1 @@
+-    (active == 1 && recorded@ == label@) || (active == 0 && recorded@ != label@)
++    (active == 1 && recorded@ == label@) || (active == 0)

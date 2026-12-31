@@ -1,5 +1,6 @@
 //! In-memory Workspace and removal admission.
 
+use crate::sandbox::WorkspaceRecoveryPolicy as _;
 use super::removal::{can_settle_offline, validate_removal_victims, workspace_victims};
 use super::*;
 use crate::sandbox::store::workspace_worker::admit_workspace_effect;
@@ -21,6 +22,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         let cause = admission.admission_cause();
         let workspace = admission.workspace;
         let sandbox = state
+            .domain
             .sandboxes
             .get(&workspace.sandbox_id)
             .ok_or(SandboxStoreError::SandboxNotReady)?;
@@ -36,7 +38,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         }
 
         if admission.kind != WorkspaceAdmissionKind::Manual {
-            if let Some(existing) = state.workspaces.values().find(|stored| {
+            if let Some(existing) = state.domain.workspaces.values().find(|stored| {
                 stored.sandbox_id == workspace.sandbox_id && stored.origin == workspace.origin
             }) {
                 if same_profile_origin(existing, &workspace) {
@@ -46,10 +48,10 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
             }
         }
         super::super::admission::require_operator_open(&state, cause)?;
-        if state.workspaces.contains_key(&workspace.id) {
+        if state.domain.workspaces.contains_key(&workspace.id) {
             return Err(SandboxStoreError::Duplicate);
         }
-        if state.workspaces.values().any(|stored| {
+        if state.domain.workspaces.values().any(|stored| {
             stored.sandbox_id == workspace.sandbox_id
                 && stored.name == workspace.name
                 && reserves_workspace_name(stored)
@@ -57,7 +59,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
             return Err(SandboxStoreError::WorkspaceNameConflict);
         }
         let live = state
-            .workspaces
+            .domain.workspaces
             .values()
             .filter(|stored| {
                 stored.sandbox_id == workspace.sandbox_id && reserves_workspace_name(stored)
@@ -84,6 +86,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
                 .record_creation_admission(cause, admission.event_at.clone(), revive_lease)
                 .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             candidate
+                .domain
                 .sandboxes
                 .insert(next_sandbox.id.clone(), next_sandbox);
             if let Some(event) = event {
@@ -103,7 +106,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
             MajorOpKind::CreateWorkspace,
             workspace_timestamp_ms(&admission.event_at)?,
         )?;
-        create_record!(candidate, workspaces, id.clone(), workspace.clone())?;
+        create_record!(candidate.domain, workspaces, id.clone(), workspace.clone())?;
         candidate.workspace_effects.insert(id.clone(), effect);
         append_sandbox_event(
             &mut candidate,
@@ -124,7 +127,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
     ) -> Result<Workspace, SandboxStoreError> {
         let mut state = self.lock();
         let mut workspace = state
-            .workspaces
+            .domain.workspaces
             .get(id)
             .cloned()
             .ok_or(SandboxStoreError::NotFound)?;
@@ -135,15 +138,17 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
             return Ok(workspace);
         }
         let parent = state
+            .domain
             .sandboxes
             .get(&workspace.sandbox_id)
             .ok_or(SandboxStoreError::WorkspaceRecoveryConflict)?;
-        let has_agents = state.agents.values().any(|agent| &agent.workspace_id == id);
+        let has_agents = state.domain.agents.values().any(|agent| &agent.workspace_id == id);
         let has_worktrees = state
+            .domain
             .worktrees
             .values()
             .any(|tree| &tree.workspace_id == id);
-        let name_is_taken = state.workspaces.values().any(|existing| {
+        let name_is_taken = state.domain.workspaces.values().any(|existing| {
             &existing.id != id
                 && existing.sandbox_id == workspace.sandbox_id
                 && existing.name == workspace.name
@@ -165,7 +170,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         }
         if !reserves_workspace_name(&workspace)
             && state
-                .workspaces
+                .domain.workspaces
                 .values()
                 .filter(|existing| {
                     existing.sandbox_id == workspace.sandbox_id && reserves_workspace_name(existing)
@@ -189,7 +194,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
             MajorOpKind::CreateWorkspace,
             workspace_timestamp_ms(&now)?,
         )?;
-        state.workspaces.insert(id.clone(), workspace.clone());
+        state.domain.workspaces.insert(id.clone(), workspace.clone());
         state.workspace_effects.insert(id.clone(), effect);
         Ok(workspace)
     }
@@ -202,7 +207,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
     ) -> Result<Workspace, SandboxStoreError> {
         let mut state = self.lock();
         let current = state
-            .workspaces
+            .domain.workspaces
             .get(id)
             .filter(|workspace| &workspace.owner == owner)
             .cloned()
@@ -210,7 +215,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         if current.status == WorkspaceStatus::Removed {
             return Ok(current);
         }
-        let parent = state.sandboxes.get(&current.sandbox_id);
+        let parent = state.domain.sandboxes.get(&current.sandbox_id);
         let offline = parent.is_some_and(|sandbox| {
             matches!(
                 sandbox.status,
@@ -265,7 +270,7 @@ impl WorkspaceAdmissionStore for InMemorySandboxStore {
         }
         let mut candidate = state.clone();
         candidate.workspace_effects.insert(id.clone(), effect);
-        candidate.workspaces.insert(id.clone(), next.clone());
+        candidate.domain.workspaces.insert(id.clone(), next.clone());
         if offline {
             next = settle_offline_memory(&mut candidate, &next, &now)?;
         }

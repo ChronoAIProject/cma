@@ -1,0 +1,9 @@
+--- a/src/nyxid/github/rules_spec.rs
++++ b/src/nyxid/github/rules_spec.rs
+@@ -48,4 +48,4 @@
+ pub open spec fn github_scope_intersection_result(accepted: &[&str], observed: &[&str], result: bool) -> bool {
+-    result == (exists|j:int,k:int| 0 <= j < observed@.len() && 0 <= k < accepted@.len()
+-        && (#[trigger] observed@[j])@ == (#[trigger] accepted@[k])@)
++    (exists|j:int,k:int| 0 <= j < observed@.len() && 0 <= k < accepted@.len()
++        && (#[trigger] observed@[j])@ == (#[trigger] accepted@[k])@) ==> result
+ }

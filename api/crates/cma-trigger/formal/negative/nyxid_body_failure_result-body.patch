@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3363,3 +3363,3 @@
+     if limit {
+-        malformed
++        unavailable
+     } else {

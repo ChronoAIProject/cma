@@ -1,0 +1,8 @@
+--- a/src/profiles/connection_rules_spec.rs
++++ b/src/profiles/connection_rules_spec.rs
+@@ -77,4 +77,3 @@
+ ) -> bool {
+-    selected.map_values(|row: ServiceId| row.0@)
+-        == add_remaining_grants(scoped_grant_names(scopes, grants, provider), grants, provider)
++    selected.len() <= add_remaining_grants(scoped_grant_names(scopes, grants, provider), grants, provider).len()
+ }

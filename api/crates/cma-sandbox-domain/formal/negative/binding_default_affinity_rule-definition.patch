@@ -1,0 +1,7 @@
+--- a/src/binding/profile_spec.rs
++++ b/src/binding/profile_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn binding_default_affinity_rule(affinity: SessionAffinity, result: bool) -> bool {
+-    result <==> affinity is Conversation
++    (affinity is Conversation) ==> result
+ }

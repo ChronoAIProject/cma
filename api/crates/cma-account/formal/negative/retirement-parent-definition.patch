@@ -1,0 +1,7 @@
+--- a/src/retirement_policy_spec.rs
++++ b/src/retirement_policy_spec.rs
+@@ -12,3 +12,3 @@
+         RetirementAdmission::CheckSeal(lease) => parent.is_some() && parent->Some_0.custody_ready
+-            && parent->Some_0.shard == Some(expected_shard) && lease == parent->Some_0.lease,
++            && lease == parent->Some_0.lease,
+     }

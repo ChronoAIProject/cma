@@ -98,7 +98,7 @@ fn app_user_preflight_proves_build_and_abort_without_exposing_grants() {
 
 #[test]
 fn verification_checks_every_branch_and_never_accepts_incomplete_topology() {
-    use super::super::index_plan::{sanitize, verifies};
+    use cma_kit_mongo::explain_plan::{sanitize, verifies};
     let target = "activity_recorded_at_id_desc";
     let good = doc! {"stage":"IXSCAN","indexName":target};
     for bad in [

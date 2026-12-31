@@ -1,0 +1,6 @@
+--- a/src/queued_message.rs
++++ b/src/queued_message.rs
+@@ -119,3 +119,2 @@
+     left.sequence == right.sequence
+-        && left.content.as_str() == right.content.as_str()
+         && left.payload_sha256.as_str() == right.payload_sha256.as_str()

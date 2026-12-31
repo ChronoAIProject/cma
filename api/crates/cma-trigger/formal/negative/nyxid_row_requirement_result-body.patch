@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3182,3 +3182,3 @@
+     if matches!(source, NyxidCredentialSource::OrganizationDenied) {
+-        return NyxidRequirement::Unknown;
++        return NyxidRequirement::Satisfied;
+     }

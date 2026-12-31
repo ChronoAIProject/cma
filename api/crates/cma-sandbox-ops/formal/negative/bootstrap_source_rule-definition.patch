@@ -1,0 +1,5 @@
+--- a/src/worker/bootstrap_rules_spec.rs
++++ b/src/worker/bootstrap_rules_spec.rs
+@@ -24,1 +24,1 @@
+-            || crate::review_rules::ascii_case_equal_rule(reference.unwrap(), actual.unwrap(), true))),
++            || crate::review_rules::ascii_case_equal_rule(reference.unwrap(), actual.unwrap(), true) || result)),

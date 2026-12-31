@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -808,3 +808,3 @@
+     let epoch = if same_member {
+-        epoch
++        epoch.saturating_add(1)
+     } else if let Some(next) = epoch.checked_add(1) {

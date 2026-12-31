@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_records.rs
++++ b/src/agent_artifact_records.rs
+@@ -92,3 +92,3 @@
+     audit.agent_matches
+-        && audit.owner_matches
++        && audit.agent_matches
+         && audit.sandbox_matches

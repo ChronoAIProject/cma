@@ -1,0 +1,5 @@
+--- a/src/worker/authority_rules.rs
++++ b/src/worker/authority_rules.rs
+@@ -84,1 +84,1 @@
+-        Some((recorded_operation, receipt)) => !receipt || recorded_operation == operation,
++        Some((recorded_operation, receipt)) => true,

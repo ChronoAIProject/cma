@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/material.rs
++++ b/src/agent_skill_records/material.rs
+@@ -94,3 +94,3 @@
+     ::vstd::prelude::proof! { reveal_strlit("install-skill:"); }
+-    crate::sandbox::service_admission::append_allocation_decimal("install-skill:".to_owned(), (index + 1) as u64)
++    crate::sandbox::service_admission::append_allocation_decimal("install-skill:".to_owned(), index as u64)
+ }

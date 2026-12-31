@@ -13,6 +13,9 @@ pub type Resource = libc::__rlimit_resource_t;
 #[cfg(not(target_env = "gnu"))]
 pub type Resource = libc::c_int;
 
+/// The hard CPU limit, in seconds of the process profiling clock.
+pub const CPU_LIMIT_SECONDS: u64 = 20;
+
 /// One resource limit, applied with soft = hard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct JobLimit {
@@ -33,7 +36,7 @@ pub const JOB_LIMITS: [JobLimit; 7] = [
     JobLimit {
         name: "RLIMIT_CPU",
         resource: libc::RLIMIT_CPU,
-        value: 20,
+        value: CPU_LIMIT_SECONDS,
         why: "soft = hard, so the kernel sends SIGKILL, never SIGXCPU",
     },
     JobLimit {

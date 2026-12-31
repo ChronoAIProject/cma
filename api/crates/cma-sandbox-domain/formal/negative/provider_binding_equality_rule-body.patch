@@ -1,0 +1,7 @@
+--- a/src/binding/model_identity.rs
++++ b/src/binding/model_identity.rs
+@@ -212,3 +212,3 @@
+     }
+-    if !(same_subjects && same_custody && same_version && same_configuration) {
++    if !(same_custody && same_version && same_configuration) {
+         return false;

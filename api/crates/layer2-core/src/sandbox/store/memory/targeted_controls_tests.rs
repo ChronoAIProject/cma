@@ -21,7 +21,7 @@ async fn explicit_replay_survives_completion_new_turn_and_full_queue() {
     assert_eq!(original.record.receipt.response_id, None);
     {
         let mut state = store.lock();
-        let current = state.agents.get_mut(&agent.id).unwrap();
+        let current = state.domain.agents.get_mut(&agent.id).unwrap();
         current.revision += 1;
         current.conversation.active_turn = Some(40);
         let source = state
@@ -50,7 +50,7 @@ async fn explicit_replay_survives_completion_new_turn_and_full_queue() {
     );
     assert_eq!(counts(&store), before);
     assert_eq!(
-        store.lock().agents[&agent.id].conversation.active_turn,
+        store.lock().domain.agents[&agent.id].conversation.active_turn,
         Some(40)
     );
     for change in 0..3 {

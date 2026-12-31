@@ -1,0 +1,7 @@
+--- a/src/store/memory/events_spec.rs
++++ b/src/store/memory/events_spec.rs
+@@ -4,3 +4,3 @@
+     match result {
+-        Ok(seq) => seq as int == count as int + 1,
++        Ok(seq) => seq as int <= count as int + 1,
+         Err(error) => count == u64::MAX && error == SandboxStoreError::SequenceConflict,

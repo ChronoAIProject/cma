@@ -1,0 +1,7 @@
+--- a/src/binding/reprovision_input.rs
++++ b/src/binding/reprovision_input.rs
+@@ -28,3 +28,3 @@
+     match seconds_from_rfc3339(at) {
+-        Some(seconds) => Some(seconds as i64),
++        Some(seconds) => Some(seconds as i64 + 1),
+         None => None,

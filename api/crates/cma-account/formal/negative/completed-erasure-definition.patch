@@ -1,0 +1,6 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -212,3 +212,2 @@
+     &&& stored.0.is_some() && stored.0->Some_0@ == times.completed_at@
+-    &&& stored.1 == Some(times.expire_at)
+     &&& stored.2 == Some(times.reverify_at)

@@ -1,0 +1,8 @@
+--- a/src/profiles/workspace_repository.rs
++++ b/src/profiles/workspace_repository.rs
+@@ -53,5 +53,4 @@
+         || parsed.password.is_some()
+         || parsed.port.is_some()
+-        || parsed.query.is_some()
+         || parsed.fragment.is_some()
+         || !parsed.has_segments

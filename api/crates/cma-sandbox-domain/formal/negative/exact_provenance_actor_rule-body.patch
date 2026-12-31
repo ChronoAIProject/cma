@@ -1,0 +1,7 @@
+--- a/src/provenance_records/comparison.rs
++++ b/src/provenance_records/comparison.rs
+@@ -15,3 +15,3 @@
+     match (left, right) {
+-        (None, None) => true,
++        (None, None) => false,
+         (Some(Human { subject: left }), Some(Human { subject: right })) => {

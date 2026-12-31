@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::{BudgetError, BudgetPolicy, CloudSpendPolicy, PlatformBudgetPolicy, SpendLevels};
+use super::{BudgetPolicy, CloudSpendPolicy, PlatformBudgetPolicy, SpendLevels};
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename = "BudgetPolicy", deny_unknown_fields)]
@@ -158,43 +158,6 @@ impl<'de> Deserialize<'de> for SpendLevels {
             warning: wire.warning,
             stop: wire.stop,
             disposable: wire.disposable,
-        })
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename = "BudgetError", rename_all = "snake_case")]
-enum BudgetErrorWire {
-    OwnerExhausted,
-    TurnExhausted,
-    Unavailable,
-    InvalidPolicy,
-    PlatformExhausted,
-}
-
-impl Serialize for BudgetError {
-    // Open proof — Prove the enum-to-wire tag map before Serde serialization.
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let wire = match self {
-            Self::OwnerExhausted => BudgetErrorWire::OwnerExhausted,
-            Self::TurnExhausted => BudgetErrorWire::TurnExhausted,
-            Self::Unavailable => BudgetErrorWire::Unavailable,
-            Self::InvalidPolicy => BudgetErrorWire::InvalidPolicy,
-            Self::PlatformExhausted => BudgetErrorWire::PlatformExhausted,
-        };
-        wire.serialize(serializer)
-    }
-}
-
-impl<'de> Deserialize<'de> for BudgetError {
-    // Open proof — Prove the wire-to-enum tag map after Serde deserialization.
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Ok(match BudgetErrorWire::deserialize(deserializer)? {
-            BudgetErrorWire::OwnerExhausted => Self::OwnerExhausted,
-            BudgetErrorWire::TurnExhausted => Self::TurnExhausted,
-            BudgetErrorWire::Unavailable => Self::Unavailable,
-            BudgetErrorWire::InvalidPolicy => Self::InvalidPolicy,
-            BudgetErrorWire::PlatformExhausted => Self::PlatformExhausted,
         })
     }
 }

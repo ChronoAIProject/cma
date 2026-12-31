@@ -1,5 +1,12 @@
 use std::time::Duration;
 
+use cma_operation_runner::receiver::{
+    advance_receiver_server_time, displaced_claim_action, provider_entry,
+    provider_startup_window_ms, provider_startup_window_required, receiver_grant_plan,
+    receiver_rollback_plan, worker_lease_acquisition, DisplacedClaimAction, ProviderEntry,
+    ReceiverGrantPlan, ReceiverGrantRefresh, ReceiverGrantStep, ReceiverGrantWindow,
+    ReceiverRollbackPlan, WorkerLeaseAcquisition, WorkerReclaim,
+};
 use layer2_core::agent_ownership::WorkScope;
 
 use super::super::{placement_accepts, RegisteredSandboxOperations, ScopedSandboxClaim};
@@ -9,20 +16,13 @@ use crate::sandbox::worker::execution::SandboxOperationEffects;
 use crate::sandbox::worker::fenced_timeout::RollbackCause;
 use crate::store::{LostIssuance, OwnedLeaseRenewal};
 
-pub(super) fn renews_operation(persisted: &OperationContext, expected: &OperationContext) -> bool {
-    persisted.lease.renews(&expected.lease)
-        && *persisted
-            == OperationContext {
-                lease: persisted.lease.clone(),
-                ..expected.clone()
-            }
-}
-
-fn advance_server_time_ms(sampled_ms: i64, sampled_at: Instant) -> i64 {
-    sampled_ms.saturating_add(i64::try_from(sampled_at.elapsed().as_millis()).unwrap_or(i64::MAX))
+// formal: core — Sample monotonic milliseconds and advance the server clock with the signed bounds. | receiver::advance_receiver_server_time
+pub(super) fn advance_server_time_ms(sampled_ms: i64, sampled_at: Instant) -> i64 {
+    advance_receiver_server_time(sampled_ms, sampled_at.elapsed().as_millis())
 }
 
 impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
+    // formal: core — Sample placement after displacement, then release before waking the worker if the plan requires both. | receiver::displaced_claim_action
     pub(in crate::sandbox::worker::scheduling) async fn handle_displaced_claim(
         &self,
         routing: &DispatchRouting,
@@ -32,21 +32,20 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         if placement_accepts(routing, candidate) {
             return;
         }
-        let still_owns_shard = routing
-            .snapshot(Instant::now())
-            .and_then(|view| {
-                view.work_scope().map(|scope| {
-                    scope.member_instance_id == claim.lease.owner_member
-                        && scope.buckets.binary_search(&candidate.shard_id).is_ok()
-                })
-            })
-            .unwrap_or(false);
-        if still_owns_shard {
-            self.store.notify_sandbox_admitted(&claim.sandbox_id);
-            return;
-        }
-        let Ok(status) = persisted_sandbox_status(claim.lease.op_kind) else {
-            return;
+        let view = routing.snapshot(Instant::now());
+        let scope = view.as_ref().and_then(|view| view.work_scope());
+        let status = match displaced_claim_action(
+            scope.as_ref(),
+            &claim.lease.owner_member,
+            candidate.shard_id,
+            claim.lease.op_kind,
+        ) {
+            DisplacedClaimAction::Ignore => return,
+            DisplacedClaimAction::Wake => {
+                self.store.notify_sandbox_admitted(&claim.sandbox_id);
+                return;
+            }
+            DisplacedClaimAction::ReleaseThenWake(status) => status,
         };
         let phases = self.store.sandbox_phases(status.as_str());
         match phases.release_displaced_operation_lease(claim).await {
@@ -73,6 +72,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         self.store.notify_sandbox_admitted(&claim.sandbox_id);
     }
 
+    // formal: core — Read durable custody and placement, then execute the selected acquisition. | receiver::worker_lease_acquisition
     pub(in crate::sandbox::worker::scheduling) async fn claim_operation(
         &self,
         routing: &DispatchRouting,
@@ -99,64 +99,68 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         }
         let status = persisted_sandbox_status(incumbent.lease.op_kind)?.as_str();
         let phases = self.store.sandbox_phases(status);
-        let available = incumbent.lease.lease_until_ms <= now_ms;
-        let current_member = incumbent.lease.owner_member == scope.member_instance_id;
-        if !placement_accepts(routing, candidate) {
-            if current_member && !available {
+        let acquisition = worker_lease_acquisition(
+            &incumbent.lease,
+            incumbent.owner_epoch,
+            scope.member_instance_id,
+            now_ms,
+            placement_accepts(routing, candidate),
+            i64::try_from(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS + 1_000)
+                .unwrap_or(2_000),
+        );
+        let (mut claim, initial_clock) = match acquisition {
+            WorkerLeaseAcquisition::Yield => return Ok(None),
+            WorkerLeaseAcquisition::ReleaseDisplaced => {
                 self.handle_displaced_claim(routing, &incumbent, candidate)
                     .await;
+                return Ok(None);
             }
-            return Ok(None);
-        }
-        let (mut claim, initial_clock) = if available {
-            let epoch = if current_member {
-                incumbent.owner_epoch
-            } else {
-                incumbent.owner_epoch.checked_add(1).ok_or(
-                    SandboxStoreError::InvalidTransaction("receiver owner epoch is exhausted"),
-                )?
-            };
-            match phases
-                .claim_expired_operation(&incumbent, scope.member_instance_id, epoch)
-                .await?
-            {
-                Confirmed::Applied(claim) | Confirmed::Replayed(claim) => (claim, None),
-                Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
+            WorkerLeaseAcquisition::EpochExhausted => {
+                return Err(SandboxStoreError::InvalidTransaction(
+                    "receiver owner epoch is exhausted",
+                ));
             }
-        } else if !current_member {
-            let epoch = incumbent.owner_epoch.checked_add(1).ok_or(
-                SandboxStoreError::InvalidTransaction("receiver owner epoch is exhausted"),
-            )?;
-            let claimed = if incumbent.lease.owner_member == "unclaimed" {
-                phases
-                    .claim_unclaimed_operation(&incumbent, scope.member_instance_id, epoch)
-                    .await?
-            } else {
-                if !phases
-                    .is_member_terminated(&incumbent.lease.owner_member)
-                    .await?
-                {
-                    return Ok(None);
+            WorkerLeaseAcquisition::Reclaim { epoch, source } => {
+                let claimed = match source {
+                    WorkerReclaim::Expired => {
+                        phases
+                            .claim_expired_operation(&incumbent, scope.member_instance_id, epoch)
+                            .await?
+                    }
+                    WorkerReclaim::Unclaimed => {
+                        phases
+                            .claim_unclaimed_operation(&incumbent, scope.member_instance_id, epoch)
+                            .await?
+                    }
+                    WorkerReclaim::AfterTermination => {
+                        if !phases
+                            .is_member_terminated(&incumbent.lease.owner_member)
+                            .await?
+                        {
+                            return Ok(None);
+                        }
+                        phases
+                            .claim_terminated_owner_operation(
+                                &incumbent,
+                                scope.member_instance_id,
+                                epoch,
+                            )
+                            .await?
+                    }
+                };
+                match claimed {
+                    Confirmed::Applied(claim) | Confirmed::Replayed(claim) => (claim, None),
+                    Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
                 }
-                phases
-                    .claim_terminated_owner_operation(&incumbent, scope.member_instance_id, epoch)
-                    .await?
-            };
-            match claimed {
-                Confirmed::Applied(claim) | Confirmed::Replayed(claim) => (claim, None),
-                Confirmed::StaleFence | Confirmed::Superseded => return Ok(None),
             }
-        } else if incumbent.lease.lease_until_ms.saturating_sub(now_ms)
-            < i64::try_from(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS + 1_000)
-                .unwrap_or(2_000)
-        {
-            match phases.renew_owned_operation_lease(&incumbent).await? {
-                OwnedLeaseRenewal::Renewed(updated) => (*updated, None),
-                OwnedLeaseRenewal::AtDeadline => (incumbent, None),
-                OwnedLeaseRenewal::Mismatch => return Ok(None),
+            WorkerLeaseAcquisition::Renew => {
+                match phases.renew_owned_operation_lease(&incumbent).await? {
+                    OwnedLeaseRenewal::Renewed(updated) => (*updated, None),
+                    OwnedLeaseRenewal::AtDeadline => (incumbent, None),
+                    OwnedLeaseRenewal::Mismatch => return Ok(None),
+                }
             }
-        } else {
-            (incumbent, Some((now_ms, sampled_at)))
+            WorkerLeaseAcquisition::Keep => (incumbent, Some((now_ms, sampled_at))),
         };
         let qualified = self
             .qualify_claimed_operation(routing, scope, candidate, status, &mut claim, initial_clock)
@@ -168,6 +172,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         qualified
     }
 
+    // formal: core — Sample provider and receiver grants, then execute the selected placement and custody reads. | receiver::receiver_grant_plan
     async fn qualify_claimed_operation(
         &self,
         routing: &DispatchRouting,
@@ -179,12 +184,17 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
     ) -> Result<Option<ScopedSandboxClaim>, SandboxStoreError> {
         let phases = self.store.sandbox_phases(status);
         let mut clock = initial_clock;
-        // The receiver cannot grant an Executing lease past its deadline.
-        if claim.lease.phase == OpExecPhase::Executing {
-            let (sampled_ms, sampled_at) =
-                resolve_server_clock(&self.store, status, &mut clock).await?;
-            let deadline_now_ms = advance_server_time_ms(sampled_ms, sampled_at);
-            if claim.lease.deadline_at_ms <= deadline_now_ms {
+        let rollback = match receiver_rollback_plan(&claim.lease, None) {
+            ReceiverRollbackPlan::ReadClock => {
+                let (sampled_ms, sampled_at) =
+                    resolve_server_clock(&self.store, status, &mut clock).await?;
+                let now_ms = advance_server_time_ms(sampled_ms, sampled_at);
+                receiver_rollback_plan(&claim.lease, Some(now_ms))
+            }
+            plan => plan,
+        };
+        let entered_rollback = match rollback {
+            ReceiverRollbackPlan::FenceDeadline => {
                 clock = None;
                 if !placement_accepts(routing, candidate)
                     || !matches!(
@@ -196,45 +206,33 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 {
                     return Ok(None);
                 }
-                claim.lease.phase = OpExecPhase::FencingRollback;
-                let Some(persisted) = self
-                    .store
-                    .read_admitted_sandbox_operation(&claim.sandbox_id, candidate.shard_id)
-                    .await?
-                    .filter(|persisted| renews_operation(persisted, claim))
-                else {
-                    return Ok(None);
-                };
-                *claim = persisted;
+                true
             }
-        }
-        // After takeover of a prepared Create whose predecessor left credential
-        // issuance in Unknown, enter FencingRollback immediately (acceptance
-        // wins if it committed first; a live owner keeps its in-flight path).
-        if claim.lease.op_kind == MajorOpKind::ClaimPreparedSandbox
-            && claim.lease.phase == OpExecPhase::Executing
-            && claim.lease.op_fence > claim.lease.originating_fence()
-        {
-            if !placement_accepts(routing, candidate) {
+            ReceiverRollbackPlan::CheckPredecessorIssuance => {
+                // Acceptance wins if it committed first. A live owner keeps its in-flight path.
+                if !placement_accepts(routing, candidate) {
+                    return Ok(None);
+                }
+                matches!(
+                    phases
+                        .mark_lost_create_issuance_rollback(claim, LostIssuance::Predecessor)
+                        .await?,
+                    Confirmed::Applied(_) | Confirmed::Replayed(_)
+                )
+            }
+            ReceiverRollbackPlan::Continue | ReceiverRollbackPlan::ReadClock => false,
+        };
+        if entered_rollback {
+            claim.lease.phase = OpExecPhase::FencingRollback;
+            let Some(persisted) = self
+                .store
+                .read_admitted_sandbox_operation(&claim.sandbox_id, candidate.shard_id)
+                .await?
+                .filter(|persisted| persisted.renews_receiver_operation(claim))
+            else {
                 return Ok(None);
-            }
-            if matches!(
-                phases
-                    .mark_lost_create_issuance_rollback(claim, LostIssuance::Predecessor)
-                    .await?,
-                Confirmed::Applied(_) | Confirmed::Replayed(_)
-            ) {
-                claim.lease.phase = OpExecPhase::FencingRollback;
-                let Some(persisted) = self
-                    .store
-                    .read_admitted_sandbox_operation(&claim.sandbox_id, candidate.shard_id)
-                    .await?
-                    .filter(|persisted| renews_operation(persisted, claim))
-                else {
-                    return Ok(None);
-                };
-                *claim = persisted;
-            }
+            };
+            *claim = persisted;
         }
         if !matches!(
             phases.confirm_claim(claim).await?,
@@ -253,30 +251,26 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 .store
                 .admits_unpublished_image_update_provider(claim)
                 .await?;
-        let provider_until = if provider_replay.is_none()
-            && matches!(
-                claim.lease.op_kind,
-                MajorOpKind::ReviveSandbox | MajorOpKind::UpdateSandboxImage
-            ) {
-            let (current_ms, sampled) =
-                resolve_server_clock(&self.store, status, &mut clock).await?;
-            let until_ms = match claim.lease.phase {
-                OpExecPhase::Executing => {
-                    claim.lease.lease_until_ms.min(claim.lease.deadline_at_ms)
+        let provider_until =
+            if provider_startup_window_required(claim.lease.op_kind, provider_replay.is_some()) {
+                let (current_ms, sampled) =
+                    resolve_server_clock(&self.store, status, &mut clock).await?;
+                let remaining = provider_startup_window_ms(
+                    claim.lease.phase,
+                    claim.lease.lease_until_ms,
+                    claim.lease.deadline_at_ms,
+                    current_ms,
+                );
+                let Some(until) = sampled.checked_add(Duration::from_millis(remaining)) else {
+                    return Ok(None);
+                };
+                if !placement_accepts(routing, candidate) || Instant::now() >= until {
+                    return Ok(None);
                 }
-                OpExecPhase::FencingRollback => claim.lease.lease_until_ms,
+                Some(until)
+            } else {
+                None
             };
-            let remaining = u64::try_from(until_ms.saturating_sub(current_ms)).unwrap_or_default();
-            let Some(until) = sampled.checked_add(Duration::from_millis(remaining)) else {
-                return Ok(None);
-            };
-            if !placement_accepts(routing, candidate) || Instant::now() >= until {
-                return Ok(None);
-            }
-            Some(until)
-        } else {
-            None
-        };
         let stopped = if let Some(until) = provider_until.filter(|_| !unpublished) {
             let current = || placement_accepts(routing, candidate) && Instant::now() < until;
             match self.effects.prove_stopped_source(claim, &current).await {
@@ -298,24 +292,33 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         } else {
             None
         };
-        let (enter_before, stopped, entry_witness, initial_receiver) = match stopped {
-            Some((valid_until, predecessor)) if Instant::now() < valid_until => {
+        let provider = provider_entry(
+            stopped,
+            unpublished,
+            provider_until,
+            provider_replay.is_some(),
+        );
+        let (enter_before, stopped, entry_witness, initial_receiver) = match provider {
+            ProviderEntry::CheckStopped(valid_until, predecessor) => {
+                if Instant::now() >= valid_until {
+                    return Ok(None);
+                }
                 (valid_until, Some(predecessor), None, None)
             }
-            Some(_) => return Ok(None),
-            None if unpublished => {
-                let Some(until) = provider_until.filter(|until| Instant::now() < *until) else {
+            ProviderEntry::CheckUnpublished(until) => {
+                if Instant::now() >= until {
                     return Ok(None);
-                };
+                }
                 (until, None, None, None)
             }
-            None if provider_replay.is_some() => {
+            ProviderEntry::Refuse => return Ok(None),
+            ProviderEntry::ReadReplayPlacement => {
                 let Some(view) = routing.snapshot(Instant::now()) else {
                     return Ok(None);
                 };
                 (view.valid_until(), None, None, None)
             }
-            None => {
+            ProviderEntry::ChallengeReceiver => {
                 // Immediately before receiver challenge, verify the minimum of
                 // operation expiry, placement validity, and hard deadline. Refresh
                 // whichever renewable authority limits the 1,000 ms receiver check
@@ -338,48 +341,58 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 let (server_now_ms, server_sampled_at) =
                     resolve_server_clock(&self.store, status, &mut clock).await?;
                 let effective_now_ms = advance_server_time_ms(server_now_ms, server_sampled_at);
-                let op_remaining_ms = claim.lease.lease_until_ms.saturating_sub(effective_now_ms);
-                let hard_remaining_ms = if claim.lease.phase == OpExecPhase::Executing {
-                    claim.lease.deadline_at_ms.saturating_sub(effective_now_ms)
-                } else {
-                    i64::MAX
-                };
                 let placement_remaining_ms = i64::try_from(
                     view.valid_until()
                         .saturating_duration_since(Instant::now())
                         .as_millis(),
                 )
                 .unwrap_or(i64::MAX);
-                if hard_remaining_ms <= lease_floor_ms {
+                let ReceiverGrantPlan::CheckAgain { refreshes } = receiver_grant_plan(
+                    ReceiverGrantWindow {
+                        phase: claim.lease.phase,
+                        lease_until_ms: claim.lease.lease_until_ms,
+                        deadline_at_ms: claim.lease.deadline_at_ms,
+                        server_now_ms: effective_now_ms,
+                        placement_remaining_ms,
+                    },
+                    lease_floor_ms,
+                    ReceiverGrantStep::Prepare {
+                        refresh_below_ms: min_ms,
+                    },
+                ) else {
                     return Ok(None);
-                }
+                };
                 let mut refreshed = false;
                 let mut attempted_refresh = false;
-                if op_remaining_ms < min_ms {
+                for refresh in refreshes.into_iter().flatten() {
                     attempted_refresh = true;
-                    match phases.renew_owned_operation_lease(claim).await? {
-                        OwnedLeaseRenewal::Renewed(updated) => {
-                            *claim = *updated;
-                            refreshed = true;
+                    match refresh {
+                        ReceiverGrantRefresh::RenewOperation => {
+                            match phases.renew_owned_operation_lease(claim).await? {
+                                OwnedLeaseRenewal::Renewed(updated) => {
+                                    *claim = *updated;
+                                    refreshed = true;
+                                }
+                                OwnedLeaseRenewal::AtDeadline => {}
+                                OwnedLeaseRenewal::Mismatch => return Ok(None),
+                            }
                         }
-                        OwnedLeaseRenewal::AtDeadline => {}
-                        OwnedLeaseRenewal::Mismatch => return Ok(None),
-                    }
-                }
-                if placement_remaining_ms < min_ms {
-                    attempted_refresh = true;
-                    let prev_until = view.valid_until();
-                    if routing.refresh_placement_view(min_refresh).await {
-                        let Some(next_view) = routing.snapshot(Instant::now()) else {
-                            return Ok(None);
-                        };
-                        if !next_view.work_scope().is_some_and(|s| {
-                            s.placement_revision == scope.placement_revision && s.accepts(candidate)
-                        }) {
-                            return Ok(None);
-                        }
-                        if next_view.valid_until() > prev_until {
-                            refreshed = true;
+                        ReceiverGrantRefresh::RefreshPlacement => {
+                            let prev_until = view.valid_until();
+                            if routing.refresh_placement_view(min_refresh).await {
+                                let Some(next_view) = routing.snapshot(Instant::now()) else {
+                                    return Ok(None);
+                                };
+                                if !next_view.work_scope().is_some_and(|s| {
+                                    s.placement_revision == scope.placement_revision
+                                        && s.accepts(candidate)
+                                }) {
+                                    return Ok(None);
+                                }
+                                if next_view.valid_until() > prev_until {
+                                    refreshed = true;
+                                }
+                            }
                         }
                     }
                 }
@@ -392,7 +405,7 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                         .store
                         .receiver_operation_observation(claim)
                         .await?
-                        .filter(|(persisted, _, _)| renews_operation(persisted, claim))
+                        .filter(|(persisted, _, _)| persisted.renews_receiver_operation(claim))
                     else {
                         return Ok(None);
                     };
@@ -416,12 +429,6 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 let (current_ms, sampled_at) =
                     resolve_server_clock(&self.store, status, &mut clock).await?;
                 let check_now_ms = advance_server_time_ms(current_ms, sampled_at);
-                let committed_op_ms = claim.lease.lease_until_ms.saturating_sub(check_now_ms);
-                let committed_hard_ms = if claim.lease.phase == OpExecPhase::Executing {
-                    claim.lease.deadline_at_ms.saturating_sub(check_now_ms)
-                } else {
-                    i64::MAX
-                };
                 let committed_placement_ms = i64::try_from(
                     committed_view
                         .valid_until()
@@ -429,10 +436,17 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                         .as_millis(),
                 )
                 .unwrap_or(i64::MAX);
-                if committed_op_ms
-                    .min(committed_hard_ms)
-                    .min(committed_placement_ms)
-                    <= lease_floor_ms
+                if receiver_grant_plan(
+                    ReceiverGrantWindow {
+                        phase: claim.lease.phase,
+                        lease_until_ms: claim.lease.lease_until_ms,
+                        deadline_at_ms: claim.lease.deadline_at_ms,
+                        server_now_ms: check_now_ms,
+                        placement_remaining_ms: committed_placement_ms,
+                    },
+                    lease_floor_ms,
+                    ReceiverGrantStep::BeforeChallenge,
+                ) != ReceiverGrantPlan::Challenge
                 {
                     return Ok(None);
                 }

@@ -1,0 +1,7 @@
+--- a/src/worker_policy_spec.rs
++++ b/src/worker_policy_spec.rs
+@@ -20,3 +20,3 @@
+         FinalScan::Complete(evidence) => clean && checkpoint == Some(evidence),
+-        FinalScan::BlockOnResidue => !clean && checkpoint.is_none(),
++        FinalScan::BlockOnResidue => checkpoint.is_none(),
+         FinalScan::Invalid => clean != checkpoint.is_some(),

@@ -206,7 +206,7 @@ async fn catalog_export_midpage_driver_and_expired_snapshot_fail_without_restart
     for id in ["a", "b", "c"] {
         fixture.insert_home(id).await;
     }
-    for code in [2, 286] {
+    for code in [2, cma_kit_mongo::snapshot_read::SNAPSHOT_TOO_OLD_CODE] {
         fixture.commands.lock().unwrap().clear();
         let hook = FailPage {
             admin: fixture.fixture.client.clone(),

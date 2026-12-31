@@ -1,0 +1,6 @@
+--- a/src/rules/binding_fence_rules.rs
++++ b/src/rules/binding_fence_rules.rs
+@@ -357,3 +357,2 @@
+         && replay_fields_match(prior.profile_location, observed.profile_location)
+-        && replay_fields_match(prior.setup_commands, observed.setup_commands)
+         && recovery_agent_profiles_match(prior.agent_profiles, observed.agent_profiles)

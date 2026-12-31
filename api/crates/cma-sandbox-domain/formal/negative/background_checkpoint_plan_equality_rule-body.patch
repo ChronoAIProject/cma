@@ -1,0 +1,7 @@
+--- a/src/background_checkpoint_records/plan.rs
++++ b/src/background_checkpoint_records/plan.rs
+@@ -63,3 +63,3 @@
+     }
+-    left.image.as_str() == right.image.as_str()
++    true
+ }

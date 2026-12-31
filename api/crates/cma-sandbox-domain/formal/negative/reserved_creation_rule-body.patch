@@ -1,0 +1,7 @@
+--- a/src/store/memory/macros.rs
++++ b/src/store/memory/macros.rs
+@@ -25,3 +25,3 @@
+ ) -> Result<(), SandboxStoreError> {
+-    if reserved {
++    if reserved && occupied {
+         return Err(SandboxStoreError::Duplicate);

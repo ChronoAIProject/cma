@@ -3,10 +3,10 @@ use crate::connections::{
     subscription_store::{PendingLogin, SubscriptionRecord, SubscriptionStore},
     SubscriptionError,
 };
+use cma_types::{Authorization, SubjectId};
 use layer2_core::trigger_domain::{
     BrokerHandoff, ServiceConnectionError, ServiceConnectionMetadata, ServiceRequirement,
 };
-use layer2_core::{Authorization, SubjectId};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Mutex,
@@ -120,7 +120,7 @@ impl ServiceConnectionBroker for Broker {
         Ok(BrokerHandoff {
             external_id: intent.into(),
             hosted_url: "https://nyx.example/connect/test".into(),
-            expires_at: layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(600)),
+            expires_at: rfc3339_at(SystemTime::now() + Duration::from_secs(600)),
         })
     }
     async fn handoff_state(
@@ -192,7 +192,7 @@ fn fixture() -> (BrowserConnections, Arc<Broker>, Arc<Store>, Caller) {
 }
 fn target() -> ConnectionTarget {
     ConnectionTarget::Agent {
-        id: layer2_core::AgentId("agent".into()),
+        id: cma_types::AgentId("agent".into()),
     }
 }
 
@@ -454,7 +454,7 @@ async fn full_connection_check_overlaps_both_reads_only_after_target_authorizati
         &caller,
         CheckRequest {
             target: ConnectionTarget::Sandbox {
-                id: layer2_core::SandboxId("sandbox".into()),
+                id: cma_types::SandboxId("sandbox".into()),
             },
             active: None,
         },

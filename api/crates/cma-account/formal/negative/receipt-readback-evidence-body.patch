@@ -1,0 +1,7 @@
+--- a/src/store_policy.rs
++++ b/src/store_policy.rs
+@@ -280,3 +280,3 @@
+         (None, _) => ReceiptReadbackEvidence::MissingCheckpoint,
+-        (Some(checkpoint), None) => ReceiptReadbackEvidence::MissingCompletionTime(checkpoint),
++        (Some(checkpoint), None) => ReceiptReadbackEvidence::Ordinary(Some(checkpoint)),
+         (Some(checkpoint), Some(committed_at)) => ReceiptReadbackEvidence::Completed {

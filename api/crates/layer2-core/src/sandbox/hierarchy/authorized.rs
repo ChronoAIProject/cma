@@ -330,7 +330,7 @@ impl HierarchyReadService {
                 .validate(&ResourceTarget::Workspace {
                     workspace_id: id.clone(),
                 })
-                .map_err(|e| access_error(e.into()))?;
+                .map_err(|e| access_error(ResourceAccessStoreError::from(e).into()))?;
             let original = held
                 .snapshot
                 .lineage

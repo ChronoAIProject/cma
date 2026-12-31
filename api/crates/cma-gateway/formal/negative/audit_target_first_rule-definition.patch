@@ -1,0 +1,8 @@
+--- a/src/rules/request_activity_spec.rs
++++ b/src/rules/request_activity_spec.rs
+@@ -103,4 +103,3 @@
+     match selected {
+-        Some(index) => audit_target_candidate(segments, index as int)
+-            && forall |i: int| i < index ==> !audit_target_candidate(segments, i),
++        Some(index) => audit_target_candidate(segments, index as int),
+         None => forall |i: int| !audit_target_candidate(segments, i),

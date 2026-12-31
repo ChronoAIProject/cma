@@ -1,0 +1,5 @@
+--- a/src/worker/authority_rules_spec.rs
++++ b/src/worker/authority_rules_spec.rs
+@@ -14,1 +14,1 @@
+-    result == (observed_sandbox@ == sandbox@ && observed_operation@ == operation@ && observed_fence == fence && target_matches && allocation)
++    result == (observed_sandbox@ == sandbox@ && observed_operation@ == operation@ && (observed_fence == fence || result) && target_matches && allocation)

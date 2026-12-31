@@ -1,0 +1,7 @@
+--- a/src/rules/binding_key_rules.rs
++++ b/src/rules/binding_key_rules.rs
+@@ -26,3 +26,3 @@
+ pub fn fresh_session(has_time: bool) -> Result<(), &'static str> {
+-    if has_time {
++    if !has_time {
+         Err("worker key read barrier is unavailable")

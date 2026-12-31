@@ -175,6 +175,10 @@ impl AgentWorker {
             .read_runtime_attachment(&authority.token, None)
             .await?
             .ok_or(SandboxStoreError::Conflict)?;
+        if observed.agent.managed_context_for_replay().is_some() {
+            // Let verified retained recovery settle the refresh before publishing.
+            return Ok(false);
+        }
         if observed.sandbox.id != *sandbox_id
             || observed.attachment.conversation_id != target.conversation_id
             || observed.attachment.conversation_generation != target.runtime_generation

@@ -1,0 +1,5 @@
+--- a/src/worker/prepared_create_rules.rs
++++ b/src/worker/prepared_create_rules.rs
+@@ -160,1 +160,1 @@
+-        Err(_) => (PreparedCompletion::Retire, 30),
++        Err(_) => (PreparedCompletion::Retire, 5),

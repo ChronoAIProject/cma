@@ -1,0 +1,7 @@
+--- a/src/nyxid/requirements_rules.rs
++++ b/src/nyxid/requirements_rules.rs
+@@ -21,3 +21,3 @@
+     } else {
+-        None
++        route
+     }

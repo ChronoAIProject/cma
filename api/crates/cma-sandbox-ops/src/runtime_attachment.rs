@@ -532,7 +532,7 @@ impl RetainedRuntimeHydrator for RuntimeHydrator {
     }
 }
 
-// formal: blocked — Async provider observation and fallback call order; exact refusal and listing decision are proved and exercised by a recording adapter | exact_observation_never_falls_back_to_fleet_listing
+// formal: blocked — Async provider observation and fallback call order; exact refusal and listing decision are proved and exercised by a recording adapter | review_boundary::exact_observation_never_falls_back_to_fleet_listing
 pub async fn observe_runtime_or_inventory(
     adapter: &dyn SandboxAdapter,
     handle: &RuntimeHandle,

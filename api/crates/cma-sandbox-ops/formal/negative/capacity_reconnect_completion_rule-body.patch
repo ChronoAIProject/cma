@@ -1,0 +1,5 @@
+--- a/src/agent_worker/capacity_reconnect_rules.rs
++++ b/src/agent_worker/capacity_reconnect_rules.rs
+@@ -51,1 +51,1 @@
+-    if recorded_completed == Some(true) {
++    if recorded_completed.is_some() {

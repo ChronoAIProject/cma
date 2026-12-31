@@ -1,0 +1,7 @@
+--- a/src/rules/binding_diagnostic_rules_spec.rs
++++ b/src/rules/binding_diagnostic_rules_spec.rs
+@@ -9,3 +9,3 @@
+         == (""@, false, false, false);
+-    result == (transport && origin && address_only)
++    result ==> (transport && origin && address_only)
+ }

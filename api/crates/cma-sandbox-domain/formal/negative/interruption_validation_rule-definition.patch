@@ -1,0 +1,7 @@
+--- a/src/interruption_spec.rs
++++ b/src/interruption_spec.rs
+@@ -10,3 +10,3 @@
+         Err(crate::SandboxModelError::InvalidValue { field }) =>
+-            (detected_at is None || memory_limit_mib == 0) && field@ == "sandbox.interruption"@,
++            field@ == "sandbox.interruption"@,
+         _ => false,

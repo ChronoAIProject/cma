@@ -1,0 +1,5 @@
+--- a/src/checkpoints_spec.rs
++++ b/src/checkpoints_spec.rs
+@@ -37,1 +37,1 @@
+-        || prerequisite == Some(false)) == !complete
++        || prerequisite == Some(false)) ==> !complete

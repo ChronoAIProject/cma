@@ -1,0 +1,5 @@
+--- a/src/access_config_decision.rs
++++ b/src/access_config_decision.rs
+@@ -50,1 +50,1 @@
+-    if bytes.len() < prefix.len() {
++    if bytes.len() <= prefix.len() {

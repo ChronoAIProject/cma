@@ -1,0 +1,11 @@
+--- a/src/agent_work/fence_spec.rs
++++ b/src/agent_work/fence_spec.rs
+@@ -24,6 +24,6 @@
+ ) -> bool {
+-    matches <==> match lease {
++    (match lease {
+         Some((retained_holder, retained_fence)) => retained_holder@ == holder@ && retained_fence == fence,
+         None => false,
+-    }
++    }) ==> matches
+ }

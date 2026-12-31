@@ -17,6 +17,8 @@
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::worker::WorkspaceReceiverCustody;
+use cma_operation_runner::receiver::{provisioning_create, provisioning_readback};
+use cma_operation_runner::routing::renewal_scope_matches;
 use std::pin::Pin;
 
 /// How long before the acknowledged deadline a renewal starts: once a third
@@ -63,10 +65,14 @@ impl RenewableSandboxReceiver {
     /// under: the same member, owning the Sandbox's bucket, at the same
     /// placement revision. A bucket lost and regained carries a newer
     /// revision, even when a membership watch coalesces the loss and regain.
+    // formal: core — Resolve the pinned Sandbox shard and test the member and placement revision. | routing::renewal_scope_matches
     pub(crate) fn placed(&self, scope: &WorkScope<'_>) -> bool {
-        self.pin.placement_revision == scope.placement_revision
-            && self.pin.target.member == scope.member_instance_id
-            && scope_contains(scope, &self.pin.parent.id)
+        renewal_scope_matches(
+            scope,
+            &self.pin.target.member,
+            self.pin.placement_revision,
+            sandbox_shard_id(self.pin.parent.id.as_str()),
+        )
     }
 
     /// A receiver pinned to its own acknowledged owner on `parent`, for test
@@ -286,17 +292,16 @@ impl DurableSandboxReceiverCustody {
 
     /// The admitted Create operation executing on this Provisioning parent.
     /// A successor, rollback or other operation never lends its owner.
+    // formal: core — Gate the bounded store read with provisioning_create and match the committed pin. | receiver::provisioning_readback
     async fn executing_create(
         &self,
         sandbox: &Sandbox,
         deadline: Instant,
     ) -> Result<Option<OperationContext>, SandboxStoreError> {
-        let Some(pinned) = sandbox.operation_lease().filter(|lease| {
-            matches!(
-                lease.op_kind,
-                MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox
-            ) && lease.phase == OpExecPhase::Executing
-        }) else {
+        let Some(pinned) = sandbox
+            .operation_lease()
+            .filter(|lease| provisioning_create(lease.op_kind, lease.phase))
+        else {
             return Ok(None);
         };
         Ok(
@@ -304,12 +309,12 @@ impl DurableSandboxReceiverCustody {
                 .await
                 .map_err(|_| custody_timeout())??
                 .filter(|ctx| {
-                    ctx.sandbox_id == sandbox.id
-                        && ctx.lease.op_id == pinned.op_id
-                        && ctx.lease.op_kind == pinned.op_kind
-                        && ctx.lease.op_fence == pinned.op_fence
-                        && ctx.lease.phase == pinned.phase
-                        && ctx.lease.owner_member == pinned.owner_member
+                    provisioning_readback(
+                        sandbox.id.as_str(),
+                        pinned,
+                        ctx.sandbox_id.as_str(),
+                        &ctx.lease,
+                    )
                 }),
         )
     }
@@ -318,6 +323,7 @@ impl DurableSandboxReceiverCustody {
     /// deadline already acknowledged. Returns the new deadline only when the
     /// grant was proved both before the confirmation and after its
     /// acknowledgement. Nothing here reserves a grant or advances an epoch.
+    // formal: core — The receiver challenge check uses the observed wire owner and grant deadline. Tokio and the store own the actual effect sequence. | receiver::receiver_challenge_admission
     pub(super) async fn renew(
         &self,
         scope: &WorkScope<'_>,
@@ -362,10 +368,15 @@ impl DurableSandboxReceiverCustody {
             let lifetime = Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
             let valid_until = started + lifetime;
             let expires_by = received + lifetime;
-            if challenge.owner != owner
-                || challenge.nonce.is_empty()
-                || challenge.valid_for_ms != SANDBOX_RECEIVER_LEASE_MS
-                || expires_by >= granted_until
+            if receiver_challenge_admission(ReceiverChallenge {
+                owner_matches: challenge.owner == owner,
+                nonce_present: !challenge.nonce.is_empty(),
+                advertised_lease_ms: challenge.valid_for_ms,
+                required_lease_ms: SANDBOX_RECEIVER_LEASE_MS,
+                // Renewal is bounded by the previous acknowledgement and checks it again after readback.
+                local_window_live: true,
+                grant_covers_lease: expires_by < granted_until,
+            }) != ChallengeAdmission::Admit
             {
                 return Ok(None);
             }
@@ -381,10 +392,15 @@ impl DurableSandboxReceiverCustody {
                 return Ok(None);
             }
             // Postproof: the grant survived the acknowledgement.
-            let Some(proved_until) = self.store.confirm_grant(scope, request, &grant).await? else {
-                return Ok(None);
-            };
-            Ok((Instant::now() < previous && expires_by < proved_until).then_some(valid_until))
+            let readback = self.store.confirm_grant(scope, request, &grant).await?;
+            let plan = readback_plan(readback, expires_by, || {
+                Some(
+                    previous
+                        .saturating_duration_since(Instant::now())
+                        .as_nanos(),
+                )
+            });
+            Ok(matches!(plan, ReceiverReadbackPlan::Grant(_)).then_some(valid_until))
         })
         .await
         .map_err(|_| custody_timeout())?

@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -40,3 +40,3 @@
+ pub open spec fn document_reference_result(id: Seq<u8>, revision: u64, media: &str, size: u64, result: bool) -> bool {
+-    result == (id_bytes_result(id,b"doc_"@,true) && revision > 0 && media@ == "text/markdown"@ && 1 <= size <= 1048576)
++    result <== (id_bytes_result(id,b"doc_"@,true) && revision > 0 && media@ == "text/markdown"@ && 1 <= size <= 1048576)
+ }

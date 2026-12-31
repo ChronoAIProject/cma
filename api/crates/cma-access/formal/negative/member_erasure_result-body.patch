@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -529,3 +529,3 @@
+         // Foreign independent executions lack a revocation generation.
+-        None if !owned && has_permit => MemberErasure::Retained,
++        None if owned && has_permit => MemberErasure::Retained,
+         family => MemberErasure::Individual {

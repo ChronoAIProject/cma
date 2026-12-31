@@ -1,0 +1,7 @@
+--- a/src/store/agent_restart_spec.rs
++++ b/src/store/agent_restart_spec.rs
+@@ -6,3 +6,3 @@
+     match source.qualified_runtime {
+-        Some(qualified) => *selected == qualified,
++        Some(_) => true,
+         None => *selected == source.stop.runtime,

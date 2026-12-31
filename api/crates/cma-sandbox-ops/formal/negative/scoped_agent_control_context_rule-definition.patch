@@ -1,0 +1,8 @@
+--- a/src/agent_worker/scoped_control_rules_spec.rs
++++ b/src/agent_worker/scoped_control_rules_spec.rs
+@@ -62,2 +62,3 @@
+-    result == (actual_runtime == Some((target.runtime@, Some(target.boot@), Some(target.generation)))
+-        && actual_slot == (target.workspace_name@, target.worktree_name@, Some(target.agent@)))
++    let exact_slot = actual_slot == (target.workspace_name@, target.worktree_name@, Some(target.agent@));
++    (actual_runtime == Some((target.runtime@, Some(target.boot@), Some(target.generation))) && exact_slot ==> result)
++        && (result ==> actual_runtime.is_some() && exact_slot)

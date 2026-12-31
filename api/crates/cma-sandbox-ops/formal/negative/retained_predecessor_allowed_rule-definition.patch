@@ -1,0 +1,5 @@
+--- a/src/retained_control_rules_spec.rs
++++ b/src/retained_control_rules_spec.rs
+@@ -29,1 +29,1 @@
+-    result == (paused && revive_eligible)
++    result == (paused && (revive_eligible || result))

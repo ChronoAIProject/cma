@@ -9,8 +9,9 @@ use std::{
 };
 
 pub use crate::rules::{
-    revocation_effects_supported, revocation_members_supported, RevocationStage,
-    MAX_FAMILY_MEMBERS, MAX_MEMBER_EFFECTS, MAX_PAGE_MEMBERS,
+    execution_page_limit, frozen_member_ordinals, member_page_check_tail, require_member_page_end,
+    require_member_page_ordinal, revocation_effects_supported, revocation_members_supported,
+    RevocationStage, MAX_FAMILY_MEMBERS, MAX_MEMBER_EFFECTS, MAX_PAGE_MEMBERS,
 };
 use crate::{
     rules::{self, PageAction, RevocationRead},

@@ -1,0 +1,6 @@
+--- a/src/agent_work/effect_retirement.rs
++++ b/src/agent_work/effect_retirement.rs
+@@ -119,3 +119,2 @@
+ ) {
+-    *original_open = None;
+     retain_runtime_receipts(receipts, retained_home);

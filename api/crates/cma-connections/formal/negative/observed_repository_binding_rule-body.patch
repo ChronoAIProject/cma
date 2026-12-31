@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1090,5 +1090,5 @@
+                         observed.pending,
+                         generation,
+-                        observed.generation_floor,
++                        0,
+                         observed.key_generation,
+                     ) =>

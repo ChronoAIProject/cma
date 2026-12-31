@@ -1,0 +1,7 @@
+--- a/src/provenance_records/comparison.rs
++++ b/src/provenance_records/comparison.rs
+@@ -79,3 +79,3 @@
+         ) => a.as_str() == x.as_str() && b.as_str() == y.as_str()
+-            && c == z && d.as_str() == other.as_str(),
++            && c == z && d.as_str() == d.as_str(),
+         _ => false,

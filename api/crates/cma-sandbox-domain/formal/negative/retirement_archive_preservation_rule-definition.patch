@@ -1,0 +1,14 @@
+--- a/src/retirement_archive_record_spec.rs
++++ b/src/retirement_archive_record_spec.rs
+@@ -57,9 +57,9 @@
+     allowed: bool,
+ ) -> bool {
+-    allowed <==> (current is None && next is None)
++    ((current is None && next is None)
+         || (current is Some && next is Some
+             && current->0.verified is Some && next->0.verified is Some
+             && retirement_archive_requirement_fields(current->0) == retirement_archive_requirement_fields(next->0)
+             && retirement_archive_receipt_fields(&current->0.verified->0)
+-                == retirement_archive_receipt_fields(&next->0.verified->0))
++                == retirement_archive_receipt_fields(&next->0.verified->0))) ==> allowed
+ }

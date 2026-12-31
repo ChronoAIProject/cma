@@ -1,0 +1,7 @@
+--- a/src/binding/model_identity_spec.rs
++++ b/src/binding/model_identity_spec.rs
+@@ -173,3 +173,3 @@
+     match next {
+-        Some(revision) => revision as int == current as int + 1,
++        Some(revision) => revision as int >= current as int + 1,
+         None => current == u64::MAX,

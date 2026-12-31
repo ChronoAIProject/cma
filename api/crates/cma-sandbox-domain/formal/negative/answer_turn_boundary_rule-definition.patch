@@ -1,0 +1,7 @@
+--- a/src/agent_log_records_spec.rs
++++ b/src/agent_log_records_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn answer_turn_boundary_rule<H>(log: &AgentLogKind<H>, boundary: bool) -> bool {
+-    boundary == (log is Created || log is ConversationOpened || log is RuntimeGenerationRetired
++    boundary ==> (log is Created || log is ConversationOpened || log is RuntimeGenerationRetired
+         || log is ConversationGap || log is TurnStarted || log is TurnCompleted || log is TurnFailed

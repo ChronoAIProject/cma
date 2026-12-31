@@ -1,0 +1,5 @@
+--- a/src/discard.rs
++++ b/src/discard.rs
+@@ -11,1 +11,1 @@
+-    exact_bytes(saved.0, expected.0) && exact_bytes(saved.1, expected.1)
++    exact_bytes(saved.0, expected.0)

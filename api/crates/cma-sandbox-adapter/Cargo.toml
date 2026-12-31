@@ -6,6 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
+cma-runtime-wire = { path = "../cma-runtime-wire" }
 http = "1"
 
 [lints.rust]
@@ -27,6 +28,60 @@ check = "exports"
 text = "Name the native pool API version and identify its mutations that require a single dispatch."
 items = ["native_pool_write", "NATIVE_POOL_API_VERSION"]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide native cleanup authority, direct Pod absence evidence, and bounded Claim inventory from observed inputs."
+items = [
+    "cleanup_member_action",
+    "cleanup_member_owned",
+    "CleanupMemberAction",
+    "CleanupMemberAction::Replaced",
+    "CleanupMemberAction::AlreadyTerminating",
+    "CleanupMemberAction::Delete",
+    "NativeOwnerReference",
+    "NativeOwnerReference::controller",
+    "NativeOwnerReference::api_version",
+    "NativeOwnerReference::kind",
+    "NativeOwnerReference::name",
+    "NativeOwnerReference::uid",
+    "ObservedCleanupMember",
+    "ObservedCleanupMember::namespace",
+    "ObservedCleanupMember::resource",
+    "ObservedCleanupMember::name",
+    "ObservedCleanupMember::uid",
+    "ObservedCleanupMember::resource_version",
+    "ObservedCleanupMember::owners",
+    "direct_pod_absence_version",
+    "direct_pod_disposition",
+    "DirectPodDisposition",
+    "DirectPodDisposition::OutsideNamespace",
+    "DirectPodDisposition::Captured",
+    "DirectPodDisposition::MemberOwned",
+    "DirectPodDisposition::Unrelated",
+    "DIRECT_POD_ABSENCE_FALLBACK",
+    "inventory_claim_record",
+    "InventoryClaimRecord",
+    "InventoryClaimRecord::Foreign",
+    "InventoryClaimRecord::Missing",
+    "InventoryClaimRecord::Decode",
+    "InventoryClaimRecord::Decode::0",
+    "inventory_identity_count_allowed",
+    "inventory_page_progress",
+    "inventory_page_token",
+    "inventory_page_version",
+    "InventoryPageRefusal",
+    "InventoryPageRefusal::MissingVersion",
+    "InventoryPageRefusal::ChangedVersion",
+    "InventoryPageRefusal::DidNotAdvance",
+    "InventoryPageRefusal::PageBound",
+    "InventoryPageRefusal::message",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify the evidence from a native provider Create POST and decide its journal action."
+items = ["allocation_create_action", "create_disposition", "AllocationCreateAction", "CreateDisposition", "CreateEvidence", "CreatePolicy"]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep neutral adapter contracts, provider transport, request extensions, retry middleware and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."
@@ -38,7 +93,7 @@ crates = ["layer3-adapter"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
-text = "Use for native Pod placement diagnostics and native pool write classification before cloning requests."
+text = "Use for native cleanup, bounded Claim inventory, Pod placement diagnostics, native pool writes, single dispatch, and native Create outcome classification."
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"

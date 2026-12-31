@@ -48,6 +48,19 @@ fn prepare(config: &RuntimeConfig, indexed: bool) -> Result<Prepared> {
 }
 
 impl Supervisor {
+    #[cfg(test)]
+    pub(crate) async fn start_http_fixture(config: RuntimeConfig) -> Result<Arc<Self>> {
+        // HTTP contract tests drive recovery through requests. Their fixture
+        // owns the boot and closes its ledger before starting the replacement.
+        let supervisor = Self::prepare_supervisor(config, SupervisorBoundary::default()).await?;
+        Self::finish_startup(supervisor).await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn close_http_fixture(self) {
+        self.mutations.close_fixture_ledger().await;
+    }
+
     pub(crate) async fn start(
         config: RuntimeConfig,
         writer_boundary: SupervisorBoundary,

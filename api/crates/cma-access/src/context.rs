@@ -1,4 +1,4 @@
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use cma_types::{Caller, SubjectId};
 
@@ -8,6 +8,14 @@ use crate::rules::{self, MembershipFreshness};
 use cma_types::resource_access::{
     CredentialContext, CredentialSource, MembershipError, OrganizationRole, MAX_MEMBERSHIP_AGE,
 };
+
+// formal: blocked — Read a signed offset around the Unix epoch. | clock projection | SystemTime::duration_since and SystemTimeError::duration supply the opaque time offset used by membership_expiry and earliest_deadline. | authorization::membership_constructor_caps_lifetime_and_refuses_empty_windows
+pub(crate) fn wall_nanos(time: SystemTime) -> i128 {
+    match time.duration_since(UNIX_EPOCH) {
+        Ok(elapsed) => elapsed.as_nanos() as i128,
+        Err(before) => -(before.duration().as_nanos() as i128),
+    }
+}
 
 /// A live provider observation bound to the exact requesting authority. The
 /// start time bounds the observation even if the provider response is delayed.
@@ -32,16 +40,22 @@ impl OrganizationMembership {
         credential_expires_at: SystemTime,
     ) -> Result<Self, MembershipError> {
         credential.validate()?;
-        let observation_limit = observed_at.checked_add(MAX_MEMBERSHIP_AGE);
-        let expires_at = rules::membership_expiry(
+        let observation_limit = observed_at
+            .checked_add(MAX_MEMBERSHIP_AGE)
+            .map(|limit| (wall_nanos(limit), limit));
+        let observed = wall_nanos(observed_at);
+        let credential_limit = wall_nanos(credential_expires_at);
+        let expiry = rules::membership_expiry(
             !organization.as_str().trim().is_empty(),
-            observation_limit,
-            credential_expires_at,
-            observation_limit.is_some_and(|limit| observed_at < limit),
-            observed_at < credential_expires_at,
-            observation_limit.is_some_and(|limit| credential_expires_at < limit),
+            observed,
+            observation_limit.map(|(nanos, _)| nanos),
+            credential_limit,
         )
         .ok_or(MembershipError::InvalidEvidence)?;
+        let expires_at = match observation_limit {
+            Some((nanos, limit)) if nanos == expiry => limit,
+            _ => credential_expires_at,
+        };
         Ok(Self {
             credential,
             organization,
@@ -58,9 +72,7 @@ impl OrganizationMembership {
     /// Tighten the lifetime to include provider IO. This can never extend it.
     // formal: core — Compare the existing Tokio deadline with the supplied deadline and retain the earlier value. | rules::earliest_deadline
     pub fn bound_monotonic_deadline(&mut self, deadline: tokio::time::Instant) {
-        let retained = self.monotonic_deadline;
-        self.monotonic_deadline =
-            rules::earliest_deadline(Some(retained), deadline, deadline < retained);
+        self.monotonic_deadline = earliest_monotonic(Some(self.monotonic_deadline), deadline);
     }
 
     // formal: no decision — Return the retained monotonic deadline.
@@ -86,6 +98,28 @@ impl OrganizationMembership {
             },
             MAX_MEMBERSHIP_AGE.as_nanos(),
         )
+    }
+}
+
+// formal: core — Convert the two Tokio instants into a signed offset and select the earlier instant. | rules::earliest_deadline
+pub(crate) fn earliest_monotonic(
+    retained: Option<tokio::time::Instant>,
+    supplied: tokio::time::Instant,
+) -> tokio::time::Instant {
+    let Some(retained) = retained else {
+        return supplied;
+    };
+    let retained_offset = match retained
+        .into_std()
+        .checked_duration_since(supplied.into_std())
+    {
+        Some(duration) => duration.as_nanos() as i128,
+        None => -(supplied.duration_since(retained).as_nanos() as i128),
+    };
+    if rules::earliest_deadline(Some(retained_offset), 0) == 0 {
+        supplied
+    } else {
+        retained
     }
 }
 

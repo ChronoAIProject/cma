@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::TriggerFirstMessagePolicy as _;
 use super::*;
 use crate::store::agent_admission::ApplyError;
 use crate::store::agent_log_segments::admission::first_message::{

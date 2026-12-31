@@ -1,0 +1,7 @@
+--- a/src/store/memory/retry_step.rs
++++ b/src/store/memory/retry_step.rs
+@@ -48,3 +48,3 @@
+     match step {
+-        LifecycleRetryStep::Failed => (true, Some(index)),
++        LifecycleRetryStep::Failed => (true, prior),
+         _ => (true, prior),

@@ -1,4 +1,5 @@
 //! Durable early hierarchy publication and exact restart ownership.
+use layer2_core::sandbox::AgentBootstrapPolicy as _;
 use super::*;
 use layer2_core::sandbox::store::{AgentStore, SandboxStore, WorkspaceStore, WorktreeStore};
 use layer2_core::sandbox::{Agent, AgentStatus, Workspace, WorkspaceOrigin};

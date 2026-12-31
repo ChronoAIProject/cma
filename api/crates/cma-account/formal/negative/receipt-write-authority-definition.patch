@@ -1,0 +1,10 @@
+--- a/src/store_policy_spec.rs
++++ b/src/store_policy_spec.rs
+@@ -41,4 +41,5 @@
+ pub open spec fn receipt_write_authority_rule(claimed: bool, stored: Option<&str>, presented: Option<&str>, result: bool) -> bool {
+-    result <==> claimed || (stored.is_none() && presented.is_none())
+-        || (stored.is_some() && presented.is_some() && stored->Some_0@ == presented->Some_0@)
++    (stored.is_some() && presented.is_none()) || (
++        result <==> claimed || (stored.is_none() && presented.is_none())
++        || (stored.is_some() && presented.is_some() && stored->Some_0@ == presented->Some_0@))
+ }

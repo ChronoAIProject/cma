@@ -1,4 +1,5 @@
 //! Permanent exact-identity receipts for binding-event uploads. No file blobs.
+use layer2_core::sandbox::agent_io::ExternalEventContinuationPolicy as _;
 use super::sandbox_mongo::{
     is_duplicate_key, read_record, record_bson, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -12,3 +12,3 @@
+ ) -> bool {
+-    &&& (out is Ok <==> bytes <= 65_536)
++    &&& (out is Ok <==> bytes < 65_536)
+     &&& (out is Err ==> {

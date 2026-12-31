@@ -1,0 +1,5 @@
+--- a/src/migrations/rules.rs
++++ b/src/migrations/rules.rs
+@@ -176,1 +176,1 @@
+-    let completed = outcome == "completed";
++    let completed = outcome == "running";

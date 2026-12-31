@@ -31,7 +31,14 @@ async fn quarantine_survives_a_revision_race_but_does_not_cross_incarnations() {
         .await
         .unwrap()
         .unwrap();
-    assert!(current.contains_key(QUARANTINE_FIELD));
+    assert_eq!(
+        current.get_document(QUARANTINE_FIELD).unwrap(),
+        &doc! {
+            "format": 1_i64,
+            "reason": "integrity_validation_failed",
+            "observed_head": 0_i64,
+        },
+    );
     // Simulate a different creation incarnation under the same id. A delayed
     // observation is not allowed to invalidate that separate history.
     store

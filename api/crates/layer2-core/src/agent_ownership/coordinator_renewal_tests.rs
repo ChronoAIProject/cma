@@ -320,6 +320,44 @@ async fn renewal_reply_cannot_bring_back_retired_or_expired_authority() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn renewal_gate_preserves_planned_stop_and_member_expiry_order() {
+    let fixture = Fixture::with_policy(2, MaintenancePolicy::Legacy).await;
+    let live = &fixture.owners[0];
+    let stage = "owner_dispatch_deadline";
+    let wanted = live.established_deadline().unwrap();
+    assert_eq!(
+        fixture.manager.live_renewal_deadline(live, stage),
+        Ok(Some(wanted))
+    );
+
+    fixture.manager.stop_admission();
+    assert_eq!(fixture.manager.live_renewal_deadline(live, stage), Ok(None));
+    *fixture.manager.member_deadline.lock().unwrap() = Instant::now();
+    assert_eq!(
+        fixture.manager.live_renewal_deadline(live, stage),
+        Err(OwnershipError::Stale)
+    );
+
+    let retired = &fixture.owners[1];
+    retired
+        .begin_retirement(super::super::RetirementIntent::Cooperative)
+        .unwrap();
+    assert_eq!(
+        fixture.manager.live_renewal_deadline(retired, stage),
+        Ok(None)
+    );
+
+    let contained = Fixture::with_policy(1, MaintenancePolicy::ContainFailures).await;
+    contained.manager.stop_admission();
+    assert_eq!(
+        contained
+            .manager
+            .live_renewal_deadline(&contained.owners[0], stage),
+        Err(OwnershipError::Stale),
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn unavailable_renewal_preserves_retiring_custody_and_refuses_after_membership_loss() {
     let fixture = Fixture::new(2).await;
     let retired = &fixture.owners[0];

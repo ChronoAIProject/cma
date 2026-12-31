@@ -120,7 +120,7 @@ fn binding_for(agent: &Agent) -> TurnTimeoutBinding {
 }
 
 fn armed_service_timeout(agent: &Agent) -> TurnTimeout {
-    TurnTimeout::admit(
+    TurnTimeout::admit_timeout(
         binding_for(agent),
         ACTION_ID.into(),
         TurnTimeoutCause::ServiceDeadline,
@@ -215,7 +215,7 @@ async fn seed_hierarchy(
     (
         workspace,
         worktrees,
-        store.lock().agents.values().cloned().collect(),
+        store.lock().domain.agents.values().cloned().collect(),
     )
 }
 

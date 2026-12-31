@@ -1,0 +1,7 @@
+--- a/src/home_custody_spec.rs
++++ b/src/home_custody_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    result == if stored@ == requested@ {
++    (stored@ == requested@) ==> result == if stored@ == requested@ {
+         Ok(())

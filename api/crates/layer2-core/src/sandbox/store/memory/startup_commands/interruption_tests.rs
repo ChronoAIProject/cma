@@ -44,7 +44,7 @@ async fn delete_retains_first_command_interruption_on_retry() {
     use crate::sandbox::FirstMessageRecord;
 
     let store = super::super::agent_admission_tests::ready_store(2).await;
-    bind_fixture_runtime(store.lock().sandboxes.values_mut().next().unwrap());
+    bind_fixture_runtime(store.lock().domain.sandboxes.values_mut().next().unwrap());
     let mut admission = super::super::agent_admission_tests::admission("delete-before-ready");
     admission.event_at = crate::rfc3339_at(std::time::SystemTime::now());
     admission.created_by = Some(ResourceActor::Api {

@@ -80,7 +80,7 @@ impl AgentCommandService {
         let grant = &admission.grant;
         let command = AgentCommand::message(text).canonical()?;
         if let AgentCommand::Message { input, .. } = &command {
-            input.clone().into_text()?;
+            super::input::into_text(input.clone())?;
         }
         let key_sha256 = command_key_digest(&admission.use_key)?;
         let target = ResourceTarget::Agent {

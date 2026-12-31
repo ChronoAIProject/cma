@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/history.rs
++++ b/src/agent_skill_records/history.rs
+@@ -55,3 +55,3 @@
+     match status {
+-        AgentSkillInstallStatus::Pending => index.checked_add(1) == Some(len) && error.is_none(),
++        AgentSkillInstallStatus::Pending => error.is_none(),
+         AgentSkillInstallStatus::Installed => material.is_some() && error.is_none(),

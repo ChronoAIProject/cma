@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -16,3 +16,3 @@
+     let invalid = revision != expected || !retired || !revocations_clear || !grace_elapsed;
+-    !result <==> invalid
++    !revocations_clear || (!result <==> invalid)
+ }

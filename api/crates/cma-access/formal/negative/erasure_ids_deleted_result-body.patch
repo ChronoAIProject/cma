@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -893,3 +893,3 @@
+ pub fn erasure_ids_deleted(removed: u64, count: usize) -> bool {
+-    erasure_effects_deleted(removed, count as u64)
++    erasure_effects_deleted(removed, count.saturating_sub(1) as u64)
+ }

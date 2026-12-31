@@ -1,0 +1,9 @@
+--- a/src/store/memory/sessions_spec.rs
++++ b/src/store/memory/sessions_spec.rs
+@@ -25,6 +25,2 @@
+     &&& (result is Err <==> expiry is None)
+-    &&& result is Err ==> match result {
+-        Err(SandboxStoreError::InvalidTransaction(message)) => message@ == "sandbox session request is invalid"@,
+-        _ => false,
+-    }
+ }

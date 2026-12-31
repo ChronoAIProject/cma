@@ -317,7 +317,7 @@ impl AgentReadService {
             } else {
                 false
             };
-            if agent.owner != *owner || !query.matches(agent) {
+            if agent.owner != *owner || !query.matches(&agent.sandbox_id, &agent.workspace_id, agent.status) {
                 return Err(corrupt("agent page contains an out-of-scope row"));
             }
             if previous.is_some_and(|cursor| agent.id.as_str() <= cursor) {

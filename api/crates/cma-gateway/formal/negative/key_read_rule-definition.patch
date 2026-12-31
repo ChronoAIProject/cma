@@ -1,0 +1,8 @@
+--- a/src/rules/binding_key_rules_spec.rs
++++ b/src/rules/binding_key_rules_spec.rs
+@@ -20,4 +20,3 @@
+         KeyRead::History => !current && has_time,
+-        KeyRead::Refuse(reason) => !current && !has_time
+-            && reason@ == "worker key read barrier is unavailable"@,
++        KeyRead::Refuse(reason) => !current && !has_time,
+     }

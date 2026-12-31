@@ -1,0 +1,7 @@
+--- a/src/retirement_policy.rs
++++ b/src/retirement_policy.rs
+@@ -238,3 +238,3 @@
+ ) -> bool {
+-    material_managed && valid_provider_id && !provided_key
++    valid_provider_id && !provided_key
+ }

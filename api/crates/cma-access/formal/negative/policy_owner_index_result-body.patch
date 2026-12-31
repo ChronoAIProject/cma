@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -266,3 +266,3 @@
+         ResourceOwner::Person { subject } => ("person", subject),
+-        ResourceOwner::Organization { subject } => ("organization", subject),
++        ResourceOwner::Organization { subject } => ("person", subject),
+     }

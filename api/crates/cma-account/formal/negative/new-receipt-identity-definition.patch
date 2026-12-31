@@ -1,0 +1,7 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -97,3 +97,3 @@
+ pub open spec fn new_receipt_identity_rule(subject_present: bool, receipt_id_valid: bool, allowed: bool) -> bool {
+-    !allowed <==> !subject_present || !receipt_id_valid
++    !receipt_id_valid || (!allowed <==> !subject_present)
+ }

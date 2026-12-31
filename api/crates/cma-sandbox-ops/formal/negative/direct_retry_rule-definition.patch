@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -36,3 +36,3 @@
+     || (attempts == 4 && result == 2000)
+-    || (attempts >= 5 && result == 5000)
++    || (attempts >= 5 && (result == 5000 || result == 5001))
+ }

@@ -5,9 +5,22 @@
 mod codec;
 pub mod rules;
 
+pub mod agent_artifact_admission;
+pub mod agent_artifact_envelope;
+pub mod agent_artifact_policy;
+pub mod agent_artifact_records;
+pub mod agent_artifact_requests;
+pub mod agent_artifact_transaction;
+pub mod deliverable_integrity;
+pub mod deliverable_path_policy;
+pub mod deliverable_read_target;
+pub mod deliverable_reference;
+pub mod deliverable_reference_rules;
 pub mod document_artifacts;
 #[cfg(feature = "storage")]
 pub mod document_storage;
+pub mod media;
+mod media_rules;
 #[cfg(feature = "storage")]
 pub mod mongo_store;
 

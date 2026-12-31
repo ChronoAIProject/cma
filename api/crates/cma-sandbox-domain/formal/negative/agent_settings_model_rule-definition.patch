@@ -1,0 +1,7 @@
+--- a/src/agent_setting_record_spec.rs
++++ b/src/agent_setting_record_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn agent_settings_model_rule(model: &str, valid: bool) -> bool {
+-    valid == agent_settings_model_text(model@)
++    valid == agent_settings_model_text(model@) || valid
+ }

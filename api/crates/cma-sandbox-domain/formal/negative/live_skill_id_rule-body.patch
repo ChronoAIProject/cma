@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/reference.rs
++++ b/src/agent_skill_records/reference.rs
+@@ -15,3 +15,3 @@
+     if id == first || id == second {
+-        return false;
++        return true;
+     }

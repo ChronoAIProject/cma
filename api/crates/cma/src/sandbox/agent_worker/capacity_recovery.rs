@@ -4,14 +4,17 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use cma_sandbox_ops::agent_worker::capacity_request::{
+    native_recovery_request, validate_recovery_completion,
+};
 use layer2_core::{
     sandbox::{
         agent_capacity_recovery::{
             activation::RecoveryActivation,
             ports::{CapacityRecoveryRuntime, CompletedAttachment, RecoveryError},
             state::{
-                ConfirmedNativeState, RecoveryClaim, RecoveryConfirmation, RecoveryPhase,
-                RecoveryTarget, RecoveryWork,
+                ConfirmedNativeState, RecoveryClaim, RecoveryConfirmation, RecoveryTarget,
+                RecoveryWork,
             },
         },
         Agent, AgentUpdateRecorder,
@@ -19,10 +22,8 @@ use layer2_core::{
     RuntimeCapabilities,
 };
 use layer3_adapter::{
-    agent_capacity_recovery::{
-        CapacityRecoveryError, CapacityRecoveryRequest, ConfirmedAgentState, RetainedAgentTarget,
-    },
-    ConversationChannel, ConversationUpdate, RuntimeHandle, SandboxAdapter,
+    agent_capacity_recovery::{CapacityRecoveryError, ConfirmedAgentState},
+    ConversationChannel, ConversationUpdate, SandboxAdapter,
 };
 use tokio::sync::mpsc;
 
@@ -116,21 +117,8 @@ impl CapacityRecoveryRuntime for RestrictedRecoveryRuntime {
         attachment: Self::Attachment,
         completed: &RecoveryWork,
     ) -> Result<(), RecoveryError> {
-        completed.validate()?;
-        let mut expected = attachment.work.clone();
+        validate_recovery_completion(&attachment.work, completed)?;
         let fence = attachment.authority_fence;
-        if expected.phase == RecoveryPhase::Attaching {
-            expected.phase = RecoveryPhase::Completed;
-            expected.revision = expected
-                .revision
-                .checked_add(1)
-                .ok_or(RecoveryError::InvalidEvidence)?;
-            expected.lease = None;
-            expected.completed_at = completed.completed_at.clone();
-        }
-        if completed != &expected {
-            return Err(RecoveryError::InvalidEvidence);
-        }
         let staged = self
             .registry
             .attach(
@@ -162,7 +150,7 @@ impl RestrictedRecoveryRuntime {
         agent: &Agent,
         fence: u64,
     ) -> Result<(RetainedAttachment, RecoveryConfirmation), RecoveryError> {
-        let request = native_request(work, target, agent, fence)?;
+        let request = native_recovery_request(work, target, agent, fence)?;
         let (updates, receiver) = mpsc::channel(128);
         let connection = self
             .adapter
@@ -205,53 +193,4 @@ impl RestrictedRecoveryRuntime {
             confirmation,
         ))
     }
-}
-
-fn native_request(
-    work: &RecoveryWork,
-    target: &RecoveryTarget,
-    agent: &Agent,
-    fence: u64,
-) -> Result<CapacityRecoveryRequest, RecoveryError> {
-    work.validate()?;
-    if agent.id != target.agent_id
-        || agent.creation_key != target.creation_key
-        || agent.creation_fingerprint != target.creation_fingerprint
-        || agent.conversation.conversation_id.as_ref() != Some(&target.conversation_id)
-        || agent.conversation.runtime_generation != Some(target.conversation_generation)
-        || agent.conversation.active_turn != target.active_turn
-        || agent.work.next_fence < work.next_fence
-        || fence.checked_add(1) != Some(agent.work.next_fence)
-    {
-        return Err(RecoveryError::Conflict);
-    }
-    let request = CapacityRecoveryRequest {
-        operation_key: work.request.key()?,
-        writer_fence: fence,
-        challenge: uuid::Uuid::new_v4().simple().to_string(),
-        target: RetainedAgentTarget {
-            sandbox_id: agent.sandbox_id.to_string(),
-            agent_id: target.agent_id.to_string(),
-            runtime: RuntimeHandle::new(&target.runtime.runtime_id),
-            boot_id: target
-                .runtime
-                .boot_id
-                .clone()
-                .ok_or(RecoveryError::InvalidEvidence)?,
-            provision_generation: target
-                .runtime
-                .provision_generation
-                .ok_or(RecoveryError::InvalidEvidence)?,
-            home_identity: target.home_identity.clone(),
-            conversation_id: target.conversation_id.clone(),
-            conversation_generation: target.conversation_generation,
-            original_open_operation: target.original_open.operation_id.clone(),
-            original_open_sha256: target.original_open.request_sha256.clone(),
-            active_turn: target.active_turn,
-        },
-    };
-    request
-        .validate()
-        .map_err(|_| RecoveryError::InvalidEvidence)?;
-    Ok(request)
 }

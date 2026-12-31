@@ -9,11 +9,10 @@ use crate::sandbox::store::{AgentStartupClaim, AgentStartupPublication, AgentSta
 use crate::sandbox::{FirstMessageRecord, SandboxEventKind, WorktreeStatus};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-mod interruption;
 pub(in crate::sandbox::store::memory) mod observation;
 mod offline_worktree;
 mod parents;
-pub(in crate::sandbox::store) use interruption::MemoryStartupInterruption;
+pub(in crate::sandbox::store) use cma_sandbox_domain::sandbox::store::memory::agent_lifecycle::startup::interruption::MemoryStartupInterruption;
 pub(in crate::sandbox::store::memory) use offline_worktree::offline_worktree_materialization;
 pub(in crate::sandbox::store::memory) use parents::current_hierarchy;
 use parents::same_parents;
@@ -105,7 +104,7 @@ pub(super) fn claim(
     {
         return Ok(None);
     }
-    let Some(agent) = state.agents.get(&candidate.id) else {
+    let Some(agent) = state.domain.agents.get(&candidate.id) else {
         return Ok(None);
     };
     let Some(receiver_epoch) = routed_epoch(&agent.id, scope.member_instance_id) else {
@@ -167,6 +166,7 @@ pub(super) fn claim(
             .checked_add(1)
             .ok_or(SandboxStoreError::Conflict)?;
         state
+            .domain
             .worktrees
             .insert(worktree.id.clone(), worktree.clone());
     }
@@ -259,6 +259,7 @@ pub(super) fn publish(
         return Ok(Superseded);
     }
     let log = state
+        .domain
         .agent_logs
         .get(&claim.agent.id)
         .ok_or(SandboxStoreError::SequenceConflict)?;
@@ -333,6 +334,7 @@ pub(super) fn publish(
         kind: kinds[index].clone(),
     });
     candidate
+        .domain
         .agent_logs
         .get_mut(&next.id)
         .ok_or(SandboxStoreError::SequenceConflict)?
@@ -347,7 +349,10 @@ pub(super) fn publish(
             to: AgentStatus::Ready,
         },
     )?;
-    candidate.worktrees.insert(tree.id.clone(), tree.clone());
+    candidate
+        .domain
+        .worktrees
+        .insert(tree.id.clone(), tree.clone());
     let settled = candidate
         .agent_startup
         .get_mut(&next.id)
@@ -363,7 +368,7 @@ pub(super) fn publish(
         logs,
         event,
     });
-    candidate.agents.insert(next.id.clone(), next);
+    candidate.domain.agents.insert(next.id.clone(), next);
     *state = candidate;
     Ok(Committed)
 }
@@ -373,9 +378,9 @@ pub(super) fn hierarchy<'a>(
     agent: &Agent,
     status: WorktreeStatus,
 ) -> Option<(&'a Sandbox, &'a Workspace, &'a Worktree)> {
-    let sandbox = state.sandboxes.get(&agent.sandbox_id)?;
-    let workspace = state.workspaces.get(&agent.workspace_id)?;
-    let worktree = state.worktrees.get(&agent.worktree_id)?;
+    let sandbox = state.domain.sandboxes.get(&agent.sandbox_id)?;
+    let workspace = state.domain.workspaces.get(&agent.workspace_id)?;
+    let worktree = state.domain.worktrees.get(&agent.worktree_id)?;
     (sandbox.status == SandboxStatus::Active
         && sandbox.runtime.is_some()
         && workspace.status == WorkspaceStatus::Ready
@@ -401,7 +406,7 @@ fn published_matches(
     command: Option<&MemoryStartupCommand>,
 ) -> bool {
     let proof = &witness.proof;
-    let Some(agent) = state.agents.get(&claim.agent.id) else {
+    let Some(agent) = state.domain.agents.get(&claim.agent.id) else {
         return false;
     };
     matches!(
@@ -417,7 +422,7 @@ fn published_matches(
                 same_parents(sandbox, workspace, claim) && tree == &witness.ready_tree
             },
         )
-        && state.agent_logs.get(&agent.id).is_some_and(|log| {
+        && state.domain.agent_logs.get(&agent.id).is_some_and(|log| {
             witness.logs.iter().all(|entry| {
                 usize::try_from(entry.seq - 1)
                     .ok()
@@ -426,6 +431,7 @@ fn published_matches(
             })
         })
         && state
+            .domain
             .sandbox_events
             .get(&agent.sandbox_id)
             .is_some_and(|events| events.contains(&witness.event))

@@ -1,0 +1,7 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -35,3 +35,3 @@
+ pub fn claim_inputs_admitted(holder_present: bool, positive_lease: bool, due: bool) -> bool {
+-    holder_present && positive_lease && due
++    holder_present && due
+ }

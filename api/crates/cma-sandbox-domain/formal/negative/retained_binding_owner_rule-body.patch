@@ -1,0 +1,7 @@
+--- a/src/binding/model_identity.rs
++++ b/src/binding/model_identity.rs
+@@ -273,3 +273,3 @@
+         if self.profile.organization_owned {
+-            ResourceOwner::Organization { subject }
++            ResourceOwner::Person { subject }
+         } else {

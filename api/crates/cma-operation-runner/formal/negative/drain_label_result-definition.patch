@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -31,3 +31,3 @@
+     let event = (cause, result@);
+-    event == (DrainCause::PreStop, "prestop"@)
++    cause is PreStop
+         || event == (DrainCause::Shutdown, "shutdown"@)

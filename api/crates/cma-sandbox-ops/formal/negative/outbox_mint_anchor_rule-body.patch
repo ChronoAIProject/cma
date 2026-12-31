@@ -1,0 +1,5 @@
+--- a/src/outbox_debt_rules.rs
++++ b/src/outbox_debt_rules.rs
+@@ -52,1 +52,1 @@
+-        (Some(a), Some(d)) => Some(a.max(d)),
++        (Some(a), Some(d)) => Some(a.min(d)),

@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -357,3 +357,3 @@
+                 && previous.generation <= authority.generation
+-                && previous.request != request.request => {}
++ => {}
+         _ => return false,

@@ -1,0 +1,7 @@
+--- a/src/checkpoint_capture_records.rs
++++ b/src/checkpoint_capture_records.rs
+@@ -92,3 +92,3 @@
+         };
+-        self.next_fence = next_fence;
++        self.next_fence = fence;
+         self.lease = Some(SandboxWorkLease {

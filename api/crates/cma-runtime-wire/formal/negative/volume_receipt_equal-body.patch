@@ -1,0 +1,7 @@
+--- a/src/home_request_equality.rs
++++ b/src/home_request_equality.rs
+@@ -75,3 +75,3 @@
+         && l.storage_reference.as_str() == r.storage_reference.as_str()
+-        && l.storage_generation.as_str() == r.storage_generation.as_str()
++        && l.storage_generation.as_str() == l.storage_generation.as_str()
+         && match (&l.native_authority, &r.native_authority) {

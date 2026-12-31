@@ -1,0 +1,7 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -92,3 +92,3 @@
+         attempts: 0,
+-        next_fence: 1,
++        next_fence: 0,
+         lease: None,

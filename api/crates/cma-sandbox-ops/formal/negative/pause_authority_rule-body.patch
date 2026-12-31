@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/pause_rules.rs
++++ b/src/worker/lifecycle/pause_rules.rs
+@@ -85,1 +85,1 @@
+-    sandbox_resource && claim_id == observed_id && pause_operation && expected_phase && pausing
++    sandbox_resource && claim_id == observed_id && pause_operation && pausing

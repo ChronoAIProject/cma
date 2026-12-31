@@ -1,0 +1,7 @@
+--- a/src/retirement_policy_spec.rs
++++ b/src/retirement_policy_spec.rs
+@@ -96,3 +96,3 @@
+ ) -> bool {
+-    !result <==> !material_managed || !valid_provider_id || provided_key
++    !material_managed || (!result <==> !valid_provider_id || provided_key)
+ }

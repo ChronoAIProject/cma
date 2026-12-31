@@ -1,0 +1,5 @@
+--- a/src/producer_oauth_decision_spec.rs
++++ b/src/producer_oauth_decision_spec.rs
+@@ -19,1 +19,1 @@
+-        None => status == 200,
++        None => true,

@@ -1,0 +1,8 @@
+--- a/src/credential/service_reaches_spec.rs
++++ b/src/credential/service_reaches_spec.rs
+@@ -40,4 +40,4 @@
+     &&& names.len() == old_names.len() + services.len()
+     &&& forall|i: int| 0 <= i < old_names.len() ==> #[trigger] names[i] == old_names[i]
+-    &&& forall|i: int| 0 <= i < services.len() ==> names[old_names.len() + i]@ == (#[trigger] services[i]).0@
++    &&& forall|i: int| 0 <= i + 1 < services.len() ==> names[old_names.len() + i]@ == (#[trigger] services[i]).0@
+ }

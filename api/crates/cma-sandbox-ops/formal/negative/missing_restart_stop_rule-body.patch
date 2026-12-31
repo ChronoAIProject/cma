@@ -1,0 +1,5 @@
+--- a/src/retained_control_rules.rs
++++ b/src/retained_control_rules.rs
+@@ -73,1 +73,1 @@
+-        MissingRestartStop::ControlConflict
++        MissingRestartStop::TurnUnsettled

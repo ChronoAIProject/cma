@@ -1,0 +1,8 @@
+--- a/src/sandbox/service_access/rules.rs
++++ b/src/sandbox/service_access/rules.rs
+@@ -16,4 +16,4 @@
+     has_pending: bool,
+ ) -> bool {
+-    matches!(status, SandboxStatus::Paused) && !has_runtime && !has_capture && !has_pending
++    matches!(status, SandboxStatus::Paused) && !has_runtime && !has_capture
+ }

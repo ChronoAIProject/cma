@@ -1,0 +1,9 @@
+--- a/src/event.rs
++++ b/src/event.rs
+@@ -60,5 +60,5 @@
+     Event {
+         resource_id,
+-        sequence,
++        sequence: 0,
+         at,
+         kind,

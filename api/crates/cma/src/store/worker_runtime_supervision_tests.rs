@@ -1,5 +1,6 @@
 //! Opt-in continuity proof with actual runtime/ACP/Codex and disposable Mongo.
 //! Kept outside the Mongo-only CI filter: the pinned native tools are required.
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 

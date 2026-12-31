@@ -3,29 +3,34 @@
 //!
 //! The job's stderr is never kept: only a class matched on fixed substrings
 //! of its first 4 KiB survives, because decoder messages can quote input.
-use std::{fmt, time::Duration};
+use std::fmt;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("outcome_spec.rs");
 
 /// SIGKILL, the signal the kernel's CPU limit and every gateway kill send.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const SIGKILL: i32 = 9;
 /// The wrapper's exit status when it could not sandbox itself.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const SANDBOX_EXIT: i32 = 125;
-/// `RLIMIT_CPU` is 20 s; half a second of accounting slack still means the
-/// limit ended the job, by SIGKILL or by FFmpeg's own SIGXCPU-style exit.
-pub const CPU_LIMIT_SPENT: Duration = Duration::from_millis(19_500);
 /// The stderr prefix inspected for a class.
 pub const STDERR_HEAD: usize = 4096;
 
 /// The outcome of one job.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum TransformOutcome {
     Ok,
     /// The gateway killed it at its deadline.
     Timeout,
-    /// It spent its CPU limit.
+    /// An otherwise unattributed SIGKILL at or above the hard CPU limit.
     CpuLimit,
     /// The memory watchdog killed it.
     ResourceLimit,
-    /// Some other SIGKILL.
+    /// A SIGKILL without evidence of a known limit.
     Killed,
     ExitNonzero,
     OutputInvalid,
@@ -56,6 +61,7 @@ impl fmt::Display for TransformOutcome {
 
 /// How a reaped job ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum Exit {
     Code(i32),
     Signal(i32),
@@ -101,8 +107,17 @@ impl StderrClass {
     }
 }
 
+/// The hard limit and the matching Linux process profiling clock at exit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CpuLimitSample {
+    pub hard_seconds: u64,
+    pub profile_seconds: u64,
+}
+
 /// The facts [`classify`] decides from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ClassifyInput {
     /// The gateway killed the job at its deadline.
     pub deadline_killed: bool,
@@ -111,15 +126,17 @@ pub struct ClassifyInput {
     /// The gateway killed the job because its stdout passed the cap.
     pub overflow_killed: bool,
     pub exit: Exit,
-    /// The job's CPU time, from the `RUSAGE_CHILDREN` difference.
-    pub cpu: Duration,
+    /// Absent when the profiling clock could not be read before reaping.
+    pub cpu_limit: Option<CpuLimitSample>,
     /// Whether the output passed the caller's validation.
     pub output_valid: bool,
 }
 
 /// Classify one reaped job, in a fixed order: the gateway's deadline kill,
-/// the watchdog's kill, the gateway's output kill, the sandbox exit status,
-/// the CPU limit, any other SIGKILL, any other failure, then the output.
+/// the watchdog's kill, the gateway's output kill, then the exit and output.
+/// An otherwise unattributed SIGKILL needs a profiling clock sample at or
+/// above the hard limit to be classified as a CPU-limit failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(outcome => ensures classified_outcome(*input, outcome)))]
 pub fn classify(input: &ClassifyInput) -> TransformOutcome {
     if input.deadline_killed {
         TransformOutcome::Timeout
@@ -127,18 +144,19 @@ pub fn classify(input: &ClassifyInput) -> TransformOutcome {
         TransformOutcome::ResourceLimit
     } else if input.overflow_killed {
         TransformOutcome::OutputInvalid
-    } else if input.exit == Exit::Code(SANDBOX_EXIT) {
-        TransformOutcome::SandboxUnavailable
-    } else if input.cpu >= CPU_LIMIT_SPENT {
-        TransformOutcome::CpuLimit
-    } else if input.exit == Exit::Signal(SIGKILL) {
-        TransformOutcome::Killed
-    } else if input.exit != Exit::Code(0) {
-        TransformOutcome::ExitNonzero
-    } else if input.output_valid {
-        TransformOutcome::Ok
     } else {
-        TransformOutcome::OutputInvalid
+        match input.exit {
+            Exit::Code(SANDBOX_EXIT) => TransformOutcome::SandboxUnavailable,
+            Exit::Signal(SIGKILL) => match input.cpu_limit {
+                Some(sample) if sample.profile_seconds >= sample.hard_seconds => {
+                    TransformOutcome::CpuLimit
+                }
+                _ => TransformOutcome::Killed,
+            },
+            Exit::Code(0) if input.output_valid => TransformOutcome::Ok,
+            Exit::Code(0) => TransformOutcome::OutputInvalid,
+            _ => TransformOutcome::ExitNonzero,
+        }
     }
 }
 
@@ -151,8 +169,13 @@ mod tests {
         watchdog_killed: false,
         overflow_killed: false,
         exit: Exit::Code(0),
-        cpu: Duration::from_secs(1),
+        cpu_limit: None,
         output_valid: true,
+    };
+
+    const AT_LIMIT: CpuLimitSample = CpuLimitSample {
+        hard_seconds: 20,
+        profile_seconds: 20,
     };
 
     fn with(edit: impl FnOnce(&mut ClassifyInput)) -> TransformOutcome {
@@ -168,7 +191,7 @@ mod tests {
             input.watchdog_killed = true;
             input.overflow_killed = true;
             input.exit = Exit::Signal(SIGKILL);
-            input.cpu = Duration::from_secs(20);
+            input.cpu_limit = Some(AT_LIMIT);
             input.output_valid = false;
         };
         assert_eq!(with(all), TransformOutcome::Timeout);
@@ -190,27 +213,42 @@ mod tests {
         assert_eq!(
             with(|input| {
                 input.exit = Exit::Code(125);
-                input.cpu = Duration::from_secs(20);
+                input.cpu_limit = Some(AT_LIMIT);
             }),
             TransformOutcome::SandboxUnavailable
         );
-        // The kernel's SIGKILL and FFmpeg's own SIGXCPU-style exit alike.
-        for exit in [Exit::Signal(SIGKILL), Exit::Code(255)] {
+        for profile_seconds in [20, 21] {
             assert_eq!(
                 with(|input| {
-                    input.exit = exit;
-                    input.cpu = CPU_LIMIT_SPENT;
+                    input.exit = Exit::Signal(9);
+                    input.cpu_limit = Some(CpuLimitSample {
+                        hard_seconds: 20,
+                        profile_seconds,
+                    });
                 }),
                 TransformOutcome::CpuLimit
             );
         }
         assert_eq!(
-            with(|input| input.exit = Exit::Signal(SIGKILL)),
+            with(|input| input.exit = Exit::Signal(9)),
+            TransformOutcome::Killed
+        );
+        assert_eq!(
+            with(|input| {
+                input.exit = Exit::Signal(9);
+                input.cpu_limit = Some(CpuLimitSample {
+                    hard_seconds: 20,
+                    profile_seconds: 19,
+                });
+            }),
             TransformOutcome::Killed
         );
         for exit in [Exit::Code(1), Exit::Code(255), Exit::Signal(11)] {
             assert_eq!(
-                with(|input| input.exit = exit),
+                with(|input| {
+                    input.exit = exit;
+                    input.cpu_limit = Some(AT_LIMIT);
+                }),
                 TransformOutcome::ExitNonzero
             );
         }
@@ -220,7 +258,7 @@ mod tests {
         );
         assert_eq!(classify(&CLEAN), TransformOutcome::Ok);
         assert_eq!(
-            with(|input| input.cpu = Duration::from_millis(19_499)),
+            with(|input| input.cpu_limit = Some(AT_LIMIT)),
             TransformOutcome::Ok
         );
     }

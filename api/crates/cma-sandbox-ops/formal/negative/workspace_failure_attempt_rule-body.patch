@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/workspace_settlement_rules.rs
++++ b/src/workspace_worker/workspace_settlement_rules.rs
+@@ -67,1 +67,1 @@
+-    } else if recorded == Some((false, false)) {
++    } else if recorded == Some((false, false)) || recorded == Some((false, true)) {

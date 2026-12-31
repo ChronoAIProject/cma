@@ -1,0 +1,7 @@
+--- a/src/store/memory/sessions.rs
++++ b/src/store/memory/sessions.rs
+@@ -150,3 +150,3 @@
+     match expiry {
+-        Some(expires) => expires > observed,
++        Some(expires) => expires >= observed,
+         None => false,

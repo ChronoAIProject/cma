@@ -1,38 +1,12 @@
 use super::*;
 use crate::link::v4_tests::Fixture;
+use crate::test_http_response_shared::{assert_status, checked_json};
+use reqwest::StatusCode;
 use serde_json::Value;
 
 use cma_runtime_wire::wire::v4::{
     BootstrapPreparedRuntimeResponse, BOOTSTRAP_PREPARED_RUNTIME_PATH,
 };
-
-async fn confirm_sandbox(fixture: &Fixture, owner: &SandboxTransportOwner) {
-    let challenge = fixture
-        .post(SANDBOX_OWNER_CHALLENGE_PATH, owner, None)
-        .await;
-    assert_eq!(challenge.status(), 200);
-    let challenge: SandboxOwnerChallenge = challenge.json().await.unwrap();
-    assert_eq!(&challenge.owner, owner);
-    let response = fixture
-        .post(
-            SANDBOX_OWNER_CONFIRM_PATH,
-            &SandboxOwnerConfirmation {
-                owner: challenge.owner,
-                nonce: challenge.nonce,
-            },
-            None,
-        )
-        .await;
-    assert_eq!(response.status(), 200);
-    assert_eq!(
-        &response
-            .json::<SandboxOwnerAcknowledgement>()
-            .await
-            .unwrap()
-            .owner,
-        owner
-    );
-}
 
 async fn prepared(
     fixture: &Fixture,
@@ -63,42 +37,45 @@ async fn sandbox_ownership_takeover_fences_slotless_receipts_after_restart() {
         instance_id: "member-one".into(),
         epoch: 4,
     };
-    confirm_sandbox(&fixture, &owner).await;
-    let response = prepared(&fixture, Some(&owner), 1).await;
-    assert_eq!(response.status(), 200);
-    let original: BootstrapPreparedRuntimeResponse = response.json().await.unwrap();
+    let original: BootstrapPreparedRuntimeResponse = fixture
+        .with_sandbox_renewals(&owner, async {
+            checked_json(prepared(&fixture, Some(&owner), 1).await, StatusCode::OK).await
+        })
+        .await;
 
     fixture.restart().await;
     assert_ne!(owner.runtime.boot_id, fixture.runtime.boot_id);
     let response = prepared(&fixture, None, 2).await;
-    assert_eq!(response.status(), 400);
-    assert_eq!(
-        response.json::<Value>().await.unwrap()["code"],
-        "manager_ownership_stale"
-    );
+    let response: Value = checked_json(response, StatusCode::BAD_REQUEST).await;
+    assert_eq!(response["code"], "manager_ownership_stale");
     owner.runtime = fixture.runtime.clone();
-    assert_eq!(
+    assert_status(
         fixture
             .post(SANDBOX_OWNER_CHALLENGE_PATH, &owner, None)
-            .await
-            .status(),
-        400
-    );
+            .await,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
     let successor = SandboxTransportOwner {
         instance_id: "member-two".into(),
         epoch: 5,
         ..owner.clone()
     };
-    confirm_sandbox(&fixture, &successor).await;
-    let refused = prepared(&fixture, Some(&owner), 2).await;
-    assert_eq!(refused.status(), 400);
-    assert_eq!(
-        refused.json::<Value>().await.unwrap()["code"],
-        "manager_ownership_stale"
-    );
-    let response = prepared(&fixture, Some(&successor), 2).await;
-    assert_eq!(response.status(), 200);
-    let replay: BootstrapPreparedRuntimeResponse = response.json().await.unwrap();
+    let replay: BootstrapPreparedRuntimeResponse = fixture
+        .with_sandbox_renewals(&successor, async {
+            let refused: Value = checked_json(
+                prepared(&fixture, Some(&owner), 2).await,
+                StatusCode::BAD_REQUEST,
+            )
+            .await;
+            assert_eq!(refused["code"], "manager_ownership_stale", "{refused}");
+            checked_json(
+                prepared(&fixture, Some(&successor), 2).await,
+                StatusCode::OK,
+            )
+            .await
+        })
+        .await;
     assert_eq!(replay.authority_fence, 2);
     assert_eq!(replay.receipt, original.receipt);
 }
@@ -119,14 +96,13 @@ async fn sandbox_watermark_authenticates_and_reads_the_durable_home_across_boots
         .send()
         .await
         .unwrap();
-    assert_eq!(unauthorized.status(), 401);
+    assert_status(unauthorized, StatusCode::UNAUTHORIZED).await;
 
     let absent = fixture
         .post(SANDBOX_OWNER_WATERMARK_PATH, &fixture.runtime, None)
         .await;
-    assert_eq!(absent.status(), 200);
     assert_eq!(
-        absent.json::<SandboxOwnerWatermark>().await.unwrap(),
+        checked_json::<SandboxOwnerWatermark>(absent, StatusCode::OK).await,
         SandboxOwnerWatermark {
             receiver: fixture.runtime.clone(),
             record: SandboxOwnerRecord::Absent,
@@ -138,18 +114,19 @@ async fn sandbox_watermark_authenticates_and_reads_the_durable_home_across_boots
         instance_id: "fixture-member".into(),
         epoch: 4,
     };
-    confirm_sandbox(&fixture, &owner).await;
+    fixture
+        .with_sandbox_renewals(&owner, std::future::ready(()))
+        .await;
     fixture.restart().await;
     let refused = fixture
         .post(SANDBOX_OWNER_WATERMARK_PATH, &owner.runtime, None)
         .await;
-    assert_eq!(refused.status(), 400);
+    assert_status(refused, StatusCode::BAD_REQUEST).await;
     let present = fixture
         .post(SANDBOX_OWNER_WATERMARK_PATH, &fixture.runtime, None)
         .await;
-    assert_eq!(present.status(), 200);
     assert_eq!(
-        present.json::<SandboxOwnerWatermark>().await.unwrap(),
+        checked_json::<SandboxOwnerWatermark>(present, StatusCode::OK).await,
         SandboxOwnerWatermark {
             receiver: fixture.runtime.clone(),
             record: SandboxOwnerRecord::Present {

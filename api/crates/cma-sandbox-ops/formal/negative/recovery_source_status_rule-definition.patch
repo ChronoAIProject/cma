@@ -1,0 +1,5 @@
+--- a/src/unpublished_recovery_rules_spec.rs
++++ b/src/unpublished_recovery_rules_spec.rs
+@@ -16,1 +16,1 @@
+-        RecoverySourceStatus::RestorePending => boot@ == original@ && restore_pending,
++        RecoverySourceStatus::RestorePending => restore_pending,

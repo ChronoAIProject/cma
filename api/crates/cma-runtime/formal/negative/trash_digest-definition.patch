@@ -1,0 +1,5 @@
+--- a/src/discard_spec.rs
++++ b/src/discard_spec.rs
+@@ -173,1 +173,1 @@
+-        result <==> actual@.len() == 64 && same_bytes(expected@, actual@)
++        result <==> same_bytes(expected@, actual@)

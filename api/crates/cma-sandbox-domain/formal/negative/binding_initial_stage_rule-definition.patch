@@ -1,0 +1,7 @@
+--- a/src/binding/model_identity_spec.rs
++++ b/src/binding/model_identity_spec.rs
+@@ -198,3 +198,3 @@
+     if profile.environment is Some {
+-        plan.0 is Provisioning && plan.1 is AwaitingCredential
++        plan.1 is AwaitingCredential
+     } else {

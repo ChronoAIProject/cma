@@ -1,3 +1,4 @@
+use crate::sandbox::agent_io::TriggerFirstMessagePolicy as _;
 use super::TriggerExecutionAuthorization;
 use crate::sandbox::{
     Agent, AgentLogKind, AgentOperationDelivery, AgentOperationError, FirstMessageDelivery,

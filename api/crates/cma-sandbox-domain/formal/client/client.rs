@@ -1,15 +1,124 @@
-use cma_sandbox_domain::{status::*, SandboxModelError};
+mod queued_message_equality_client;
+mod retained_launch_protocol_client;
+mod trigger_first_message_binding_client;
+mod agent_conversation_settings_client;
+mod workspace_bootstrap_client;
+mod workspace_admission_client;
+mod agent_preference_record_client;
+mod connection_scope_client;
+mod agent_connection_rules_client;
+use cma_sandbox_domain::{status::*, SandboxCredentialRefusal, SandboxModelError};
 use vstd::prelude::*;
 
+mod agent_operation_delivery_client;
+mod agent_store_client;
+mod agent_work_fence_client;
+mod agent_retirement_stop_client;
+mod agent_transition_client;
+mod creation_admission_client;
+mod retired_cleanup_client;
+mod binding_authority_client;
+mod provider_binding_equality_client;
+mod background_checkpoint_record_client;
+mod background_checkpoint_plan_client;
+mod background_checkpoint_phase_client;
+mod background_checkpoint_progress_client;
+mod background_checkpoint_work_client;
+mod checkpoint_capture_preservation_client;
+mod checkpoint_claim_reader_client;
+mod checkpoint_release_client;
+mod checkpoint_writer_lease_client;
+mod checkpoint_writer_renewal_client;
+mod binding_profile_equality_client;
+mod binding_conversation_identity_client;
+mod binding_error_client;
+mod binding_generation_client;
+mod binding_profile_client;
+mod transfer_identity_client;
+mod binding_cases;
+mod interruption_client;
+mod hierarchy_selection_client;
+mod home_custody_client;
+mod home_recovery_records_client;
+mod budget_error_client;
+mod event_sequence_client;
+mod exact_lease_copy_client;
+mod failed_provision_preservation_client;
+mod first_message_shape_client;
+mod provenance_comparison_client;
+mod provisioning_client;
+mod profile_snapshot_client;
+mod profile_workspace_repository_client;
+mod profile_sandbox_admission_client;
+mod profile_visibility_client;
+mod profile_connections_client;
+mod original_open_receipt_client;
+mod home_restore_custody_client;
+mod migration_window_client;
+mod migration_home_equality_client;
+mod page_client;
+mod quota_client;
+mod recovery_save_disposition_client;
+mod recovery_generation_client;
+mod sandbox_operation_client;
+mod sandbox_origin_client;
+mod sandbox_store_client;
+mod record_write_client;
+mod retry_step_client;
+mod retirement_credential_client;
+mod retirement_archive_record_client;
+mod released_lane_client;
+mod pending_update_client;
+mod runtime_binding_client;
+mod runtime_generation_validation_client;
+mod runtime_generation_policy_client;
+mod resource_lineage_client;
+mod runtime_image_origin_client;
+mod runtime_loss_disposition_client;
+mod service_access_floor_client;
+mod service_access_rules_client;
+mod service_access_successor_client;
+mod credential_state_equality_client;
+mod service_access_delivery_client;
+mod service_reaches_client;
+mod session_client;
+mod runtime_update_records_client;
+mod runtime_activity_client;
+mod capture_status_client;
+mod runtime_activity_order_client;
+mod runtime_activity_vector_client;
+mod stop_reason_client;
+mod store_names_client;
+mod worktree_client;
+
 include!("access_audit_client.rs");
+include!("access_services_client.rs");
 include!("backup_retention_client.rs");
 include!("command_ledger_client.rs");
 include!("command_parent_client.rs");
 include!("command_readiness_client.rs");
+include!("home_backup_client.rs");
 include!("lease_client.rs");
+include!("ownership_client.rs");
 include!("placement_client.rs");
+include!("queued_message_client.rs");
+include!("work_retry_client.rs");
+include!("workspace_commit_client.rs");
 
 verus! {
+
+pub fn check_sandbox_credential_prerequisite_code(refusal: SandboxCredentialRefusal) {
+    let setup = SandboxCredentialRefusal::SetupRequired.code();
+    assert(setup@ == "sandbox_credential_setup_required"@); // checks sandbox_credential_prerequisite_code with check_sandbox_credential_prerequisite_code in sandbox_credential_prerequisite_codes
+    let connections = SandboxCredentialRefusal::ConnectionsRequired.code();
+    assert(connections@ == "connections_required"@);
+    let unavailable = SandboxCredentialRefusal::Unavailable.code();
+    assert(unavailable@ == "connection_unavailable"@);
+    let code = refusal.code();
+    assert((refusal is SetupRequired) == (code@ == "sandbox_credential_setup_required"@));
+    assert((refusal is ConnectionsRequired) == (code@ == "connections_required"@));
+    assert((refusal is Unavailable) == (code@ == "connection_unavailable"@));
+}
 
 pub fn check_sandbox_status_tag() {
     let tag = SandboxStatus::Reviving.as_str();
@@ -200,3 +309,62 @@ pub fn check_destructive_admission() {
 }
 
 include!("pause_client.rs");
+
+mod agent_profile_equality_client;
+
+mod consented_pause_client;
+mod workspace_profile_equality_client;
+mod sandbox_profile_equality_client;
+mod image_rotation_client;
+
+mod durable_event_client;
+
+mod retained_operation_recovery_client;
+
+mod restart_ready_client;
+
+mod title_log_projection_client;
+mod creation_worktree_client;
+mod answer_context_client;
+mod service_admission_client;
+mod agent_restart_client;
+mod agent_bootstrap_client;
+mod startup_interruption_client;
+mod agent_worktree_validation_client;
+
+mod reprovision_input_client;
+
+mod revive_failure_client;
+mod revocation_debt_client;
+mod binding_credential_retirement_client;
+mod ordinary_work_facts_client;
+mod credential_source_client;
+mod work_custody_client;
+mod workspace_ordinary_client;
+mod agent_effect_client;
+mod agent_read_filter_client;
+mod rotation_validation_client;
+mod agent_settlement_client;
+mod approval_checks_client;
+mod approval_events_client;
+mod approval_waits_client;
+mod turn_timeout_identity_client;
+mod turn_timeout_state_client;
+mod skill_material_client;
+mod skill_reference_client;
+mod skill_capacity_client;
+mod retained_skill_client;
+mod retained_history_client;
+mod skill_resolution_client;
+mod skill_claim_client;
+mod work_effect_retirement_client;
+mod agent_operation_failure_client;
+mod agent_operation_admission_client;
+mod agent_operation_confirmation_client;
+mod agent_operation_service_origin_client;
+mod agent_settings_validation_client;
+mod agent_operation_intent_text_client;
+mod agent_operation_intent_validation_client;
+mod agent_operation_kind_client;
+mod agent_operation_record_validation_client;
+mod agent_operation_terminal_delivery_client;

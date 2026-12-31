@@ -1,0 +1,7 @@
+--- a/src/retirement_archive_record_spec.rs
++++ b/src/retirement_archive_record_spec.rs
+@@ -38,3 +38,3 @@
+ ) -> bool {
+-    allowed <==> (verified is None || status is Retiring || (status is Retired && verified == Some(true)))
++    allowed <==> (verified is None || status is Retiring || (status is Retired))
+ }

@@ -3,6 +3,7 @@ pub(super) use super::stored_identity::verify_stored_identity;
 use super::worker::kind;
 use super::writer::reference_matches_retirement;
 use super::*;
+use cma_sandbox_ops::outbox_settlement_rules::retirement_reservation_fence;
 
 mod payable_mint;
 
@@ -103,7 +104,7 @@ impl OutboxDebtStore {
         }
         let mut reserved = std::collections::BTreeSet::new();
         for reference in proof.reserved_debts {
-            if !(first..retire.op_fence).contains(&reference.origin_fence) {
+            if !retirement_reservation_fence(first, retire.op_fence, reference.origin_fence) {
                 return Err(WriterError::Invalid("retirement reservation fence"));
             }
             let row = self

@@ -8,6 +8,8 @@ use vstd::prelude::*;
 include!("placement_spec.rs");
 
 mod checks;
+mod parent;
+pub use parent::ParentPlacement;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AgentPlacementTarget {

@@ -1,0 +1,9 @@
+--- a/src/credential/service_reaches_spec.rs
++++ b/src/credential/service_reaches_spec.rs
+@@ -17,5 +17,5 @@
+ pub open spec fn service_byte_order_rule(left: Seq<u8>, right: Seq<u8>, result: Ordering) -> bool {
+     match result {
+-        Ordering::Less => before(left, right),
++        Ordering::Less => before(left, right) || before(right, left),
+         Ordering::Equal => left == right,
+         Ordering::Greater => before(right, left),

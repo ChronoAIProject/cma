@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -17,3 +17,3 @@
+ pub fn published_probe(updated: u64, ready: u64, interval: u64) -> bool {
+-    ready.saturating_sub(updated) >= interval
++    ready.saturating_sub(updated) > interval
+ }

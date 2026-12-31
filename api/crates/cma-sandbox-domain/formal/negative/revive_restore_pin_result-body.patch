@@ -1,0 +1,9 @@
+--- a/src/home_restore_custody.rs
++++ b/src/home_restore_custody.rs
+@@ -41,5 +41,5 @@
+ pub fn revive_restore_pin(restore: Option<(&str, bool)>, operation: &str) -> bool {
+     match restore {
+-        Some((owner, completed)) => !completed || owner == operation,
++        Some((owner, _)) => owner == operation,
+         None => false,
+     }

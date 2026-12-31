@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/history_spec.rs
++++ b/src/agent_skill_records/history_spec.rs
+@@ -74,3 +74,3 @@
+         Some(archive) => retained_skill_material_rule(&archive, true)
+-            && archive.id.0@ == reference.id.0@ && archive.source == reference.source
++            && archive.source == reference.source
+             && reference_version_text(reference) == Some(archive.version@),

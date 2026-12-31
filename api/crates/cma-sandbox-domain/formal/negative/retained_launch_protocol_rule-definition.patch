@@ -1,0 +1,7 @@
+--- a/src/retained_launch_protocol_spec.rs
++++ b/src/retained_launch_protocol_spec.rs
+@@ -6,3 +6,3 @@
+     equal == ((left.schema_version, left.launch_id@, left.command_fingerprint@,
+-        left.created_at@, left.initiation_sha256@)
++        left.created_at@, right.initiation_sha256@)
+         == (right.schema_version, right.launch_id@, right.command_fingerprint@,

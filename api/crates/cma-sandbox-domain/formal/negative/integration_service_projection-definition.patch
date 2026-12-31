@@ -1,0 +1,8 @@
+--- a/src/profiles/connection_rules_spec.rs
++++ b/src/profiles/connection_rules_spec.rs
+@@ -9,4 +9,3 @@
+ ) -> bool {
+-    selected.map_values(|id: &ServiceId| *id)
+-        == scopes@.filter(|service: ServiceId| !provider_service(provider, service.0@))
++    selected.len() <= scopes@.filter(|service: ServiceId| !provider_service(provider, service.0@)).len()
+ }

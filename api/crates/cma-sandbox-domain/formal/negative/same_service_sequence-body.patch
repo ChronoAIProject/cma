@@ -1,0 +1,8 @@
+--- a/src/credential/service_reaches.rs
++++ b/src/credential/service_reaches.rs
+@@ -475,4 +475,4 @@
+     #[cfg(verus_keep_ghost)]
+     ::vstd::prelude::proof! { assert(scope@.take(index as int) =~= scope@); }
+-    result
++    Vec::new()
+ }

@@ -14,14 +14,13 @@ use axum::{
     routing::post,
     Extension, Json, Router,
 };
-use layer2_core::{
-    resource_access::CredentialSource,
-    trigger_domain::{
-        BrokerHandoffState, ServiceConnectionBroker, ServiceConnectionMode, ServiceRequirementState,
-    },
-    Caller, ServiceId, SubjectId,
+use cma_sandbox_adapter::codex::{CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES};
+use cma_types::{
+    resource_access::CredentialSource, rfc3339_at, BrokerHandoffState, Caller, ServiceId, SubjectId,
 };
-use layer3_adapter::codex::{CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES};
+use layer2_core::trigger_domain::{
+    ServiceConnectionBroker, ServiceConnectionMode, ServiceRequirementState,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::github::RepositoryAccess;
@@ -281,7 +280,7 @@ impl BrowserConnections {
                     .map(|row| row.state == ServiceRequirementState::Satisfied)
                     .collect::<Vec<_>>(),
             ),
-            checked_at: layer2_core::now_rfc3339(),
+            checked_at: rfc3339_at(SystemTime::now()),
             services: rows,
             active_state,
             service_authorization_recovery: None,
@@ -352,7 +351,7 @@ impl BrowserConnections {
             }
             HandoffPlan::Manual { url, seconds } => (
                 url,
-                layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(seconds)),
+                rfc3339_at(SystemTime::now() + Duration::from_secs(seconds)),
                 None,
             ),
         };

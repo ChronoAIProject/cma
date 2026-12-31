@@ -228,10 +228,9 @@ fn deadline_outcome<T>(last_abort: Option<mongodb::error::Error>) -> Outcome<T> 
     last_abort.map_or(Outcome::Deadline, Outcome::Exhausted)
 }
 
-pub(crate) const WRITE_CONFLICT: &str = "Agent startup MongoDB WriteConflict (112)";
-pub(crate) const TRANSIENT_ABORT: &str = "Agent startup MongoDB TransientTransactionError";
-pub(crate) const UNKNOWN_COMMIT: &str = "Agent startup MongoDB commit outcome unknown";
-pub(crate) const DEADLINE: &str = "Agent startup transaction timed out";
+pub(crate) use cma_sandbox_ops::lifecycle_failure::startup_codes::{
+    DEADLINE, TRANSIENT_ABORT, UNKNOWN_COMMIT, WRITE_CONFLICT,
+};
 
 pub(crate) fn driver_error(error: mongodb::error::Error) -> SandboxStoreError {
     use mongodb::error::UNKNOWN_TRANSACTION_COMMIT_RESULT;

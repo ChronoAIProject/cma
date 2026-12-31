@@ -1,0 +1,6 @@
+--- a/src/funding_wire_rules.rs
++++ b/src/funding_wire_rules.rs
+@@ -51,2 +51,1 @@
+-    if quote
+-        && status == 402
++    if status == 402

@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_bootstrap_spec.rs
++++ b/src/sandbox/agent_bootstrap_spec.rs
+@@ -16,3 +16,3 @@
+             let same_parent = (agent.owner@, agent.sandbox_id@) == (parent.owner@, parent.sandbox_id@);
+-            let eligible = agent.status is Starting && !agent.stop_requested
++            let eligible = agent.status is Starting
+                 && (agent.lease is None || agent.lease == Some((MajorOpKind::StartAgent, OpExecPhase::Executing)))

@@ -1,129 +1,18 @@
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
-use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxStatus, TypedFailure, Workspace};
-use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity};
-use layer3_adapter::{
-    AdapterError, SetupReceipt, WorkspaceReceipt, WorkspaceRequest, WorkspaceSetupRequest,
+use layer2_core::sandbox::TypedFailure;
+use layer3_adapter::AdapterError;
+
+pub(super) use cma_sandbox_ops::workspace_worker::authority::{
+    claimed_fence, workspace_effect_budget, workspace_mutation_provenance,
 };
-use std::time::{Duration, SystemTime};
 
-pub(super) fn workspace_effect_budget(
-    lease: &ActiveOpLease,
-) -> Result<Duration, SandboxStoreError> {
-    if lease.phase != OpExecPhase::Executing {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let deadline_ms =
-        u64::try_from(lease.deadline_at_ms).map_err(|_| SandboxStoreError::Conflict)?;
-    SystemTime::UNIX_EPOCH
-        .checked_add(Duration::from_millis(deadline_ms))
-        .ok_or(SandboxStoreError::Conflict)?
-        .duration_since(SystemTime::now())
-        .map_err(|_| SandboxStoreError::Conflict)
-}
+use cma_sandbox_ops::workspace_worker::prepared_rules;
 
-pub(super) fn claimed_fence(workspace: &Workspace, holder: &str) -> Result<u64, SandboxStoreError> {
-    workspace
-        .work
-        .lease
-        .as_ref()
-        .filter(|lease| lease.holder == holder)
-        .map(|lease| lease.fence)
-        .ok_or(SandboxStoreError::Conflict)
-}
-
-pub(super) fn workspace_mutation_provenance(
-    workspace: &Workspace,
-    parent: &Sandbox,
-    originating_fence: u64,
-) -> Result<MutationProvenance, SandboxStoreError> {
-    if parent.id != workspace.sandbox_id
-        || parent.owner != workspace.owner
-        || (parent.status != SandboxStatus::Active && !workspace.profile_bootstrap_is_ready(parent))
-        || !parent.credential.delivered
-        || parent.lifecycle.checkpoint_capture.is_some()
-        || parent.retirement_archive_pending()
-    {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let runtime = parent
-        .runtime
-        .as_ref()
-        .ok_or(SandboxStoreError::SandboxNotReady)?;
-    let generation = runtime
-        .provision_generation
-        .filter(|generation| {
-            *generation != 0 && *generation == parent.lifecycle.runtime_generation_high_water
-        })
-        .ok_or(SandboxStoreError::SandboxNotReady)?;
-    let boot_id = runtime
-        .boot_id
-        .clone()
-        .filter(|boot| !boot.is_empty())
-        .ok_or(SandboxStoreError::SandboxNotReady)?;
-    let home_identity = parent
-        .lifecycle
-        .home
-        .as_ref()
-        .and_then(|home| home.attachment())
-        .ok_or(SandboxStoreError::SandboxNotReady)?
-        .identity()
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    Ok(MutationProvenance {
-        originating_fence,
-        runtime: RuntimeIdentity {
-            sandbox_id: parent.id.to_string(),
-            generation,
-            home_identity,
-            boot_id,
-        },
-        workspace_id: None,
-    })
-}
-
-pub(super) fn valid_commit(commit: &str) -> bool {
-    matches!(commit.len(), 40 | 64) && commit.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-pub(super) fn valid_prepare_receipt(
-    request: &WorkspaceRequest,
-    receipt: &WorkspaceReceipt,
-    expected_path: &str,
-) -> bool {
-    receipt.operation_id == request.operation_id
-        && receipt.request_sha256 == request.request_sha256
-        && receipt.workspace_id == request.workspace_id
-        && receipt.name == request.name
-        && receipt.path == expected_path
-        && valid_commit(&receipt.resolved_commit)
-        && match &request.source {
-            layer3_adapter::WorkspaceSource::RepositorySnapshot { reference, .. } => {
-                receipt.source_commit.as_deref().is_some_and(valid_commit)
-                    && (request.repository_connection_id.is_none()
-                        || &receipt.source_commit == reference)
-            }
-            layer3_adapter::WorkspaceSource::PublicRepositorySnapshot { commit, .. } => {
-                receipt.source_commit.as_ref() == Some(commit)
-            }
-            _ => receipt.source_commit.is_none(),
-        }
-}
-
-pub(super) fn valid_setup_receipt(request: &WorkspaceSetupRequest, receipt: &SetupReceipt) -> bool {
-    receipt.operation_id == request.operation_id
-        && receipt.request_sha256 == request.request_sha256
-        && receipt.workspace_id == request.workspace_id
-        && receipt.commands.len() == request.commands.len()
-        && receipt.commands.iter().enumerate().all(|(index, command)| {
-            command.index == index as u32
-                && command.exit_code == 0
-                && valid_sha256(&command.stdout_sha256)
-                && valid_sha256(&command.stderr_sha256)
-        })
+pub(super) fn valid_commit(value: &str) -> bool {
+    prepared_rules::valid_commit(value.as_bytes())
 }
 
 pub(super) fn valid_sha256(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+    prepared_rules::valid_sha256(value.as_bytes())
 }
 
 #[derive(Debug)]
@@ -252,9 +141,11 @@ pub(super) fn failure(error: AdapterError) -> WorkerFailure {
 
 #[cfg(test)]
 mod tests {
-    use layer3_adapter::{CommandReceipt, WorkspaceSource};
-
-    use super::*;
+    use cma_sandbox_ops::workspace_worker::prepared::{valid_prepare_receipt, valid_setup_receipt};
+    use layer3_adapter::{
+        CommandReceipt, SetupReceipt, WorkspaceReceipt, WorkspaceRequest, WorkspaceSetupRequest,
+        WorkspaceSource,
+    };
 
     fn sha() -> String {
         "a".repeat(64)

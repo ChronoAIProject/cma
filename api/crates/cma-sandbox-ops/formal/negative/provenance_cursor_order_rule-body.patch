@@ -1,0 +1,5 @@
+--- a/src/provenance_backfill_rules.rs
++++ b/src/provenance_backfill_rules.rs
+@@ -66,1 +66,1 @@
+-        previous.len() < next.len()
++        previous.len() <= next.len()

@@ -1,10 +1,14 @@
 //! Refuse ambiguous or unsafe restored paths before any reconciliation effect.
+use cma_runtime::discard::{
+    checkout_site, isolation_key, isolation_source, marker_shape, trash_digest,
+};
 use cma_runtime_wire::wire::v4::RemoveWorkspacePayload;
 use cma_runtime_wire::workspace::WorkspaceRemoveRequest;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::Read;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
@@ -33,12 +37,20 @@ pub(crate) fn inspect_live(home: &Path, workspace_id: &str, name: &str) -> Resul
     if !directory_if_present(&path)? {
         return Ok(Presence::Absent);
     }
-    match workspace_identity(&path)? == workspace_id {
-        true => Ok(Presence::Original),
-        false => Ok(Presence::Successor),
+    classify_checkout(&path, workspace_id, 0)
+}
+
+// formal: blocked — Read the checkout marker through a no-follow descriptor before mapping the observed ID. | checkout_site_contract
+fn classify_checkout(path: &Path, workspace_id: &str, index: usize) -> Result<Presence> {
+    let identity = workspace_identity(path)?;
+    match checkout_site(index, identity.as_bytes(), workspace_id.as_bytes()) {
+        Some(true) => Ok(Presence::Original),
+        Some(false) => Ok(Presence::Successor),
+        None => Err(unsafe_path()),
     }
 }
 
+// formal: blocked — Observe directory presence in order and stop on a second location before opening its marker. | checkout_site_contract
 pub(crate) fn inspect_location(
     home: &Path,
     workspace_id: &str,
@@ -71,18 +83,14 @@ pub(crate) fn inspect_location(
                 "multiple published, staged or quarantined Workspace directories exist",
             ));
         }
-        let identity = workspace_identity(path)?;
-        found = Some(if identity == workspace_id {
-            (Presence::Original, Some(path.to_owned()))
-        } else if index == 0 {
-            (Presence::Successor, None)
-        } else {
-            return Err(unsafe_path());
-        });
+        let presence = classify_checkout(path, workspace_id, index)?;
+        let original = (presence == Presence::Original).then(|| path.to_owned());
+        found = Some((presence, original));
     }
     Ok(found.unwrap_or((Presence::Absent, None)))
 }
 
+// formal: blocked — Inspect native descriptor metadata before reading and validating the marker text. | marker_shape_contract
 fn workspace_identity(path: &Path) -> Result<String> {
     for directory in [path.join(".git"), path.join(".git/info")] {
         if !path_is_directory(&directory) {
@@ -96,7 +104,7 @@ fn workspace_identity(path: &Path) -> Result<String> {
         .open(marker)
         .map_err(|_| unsafe_path())?;
     let metadata = file.metadata().map_err(|_| unsafe_path())?;
-    if !metadata.is_file() || metadata.len() > 64 {
+    if !marker_shape(metadata.is_file(), metadata.len()) {
         return Err(unsafe_path());
     }
     let mut identity = String::new();
@@ -227,6 +235,7 @@ pub(crate) fn artifact_workspace(path: &Path) -> Result<Option<String>> {
     }
 }
 
+// formal: blocked — Read filesystem identity and compute the qualified SHA-256 text with sha2. | trash_digest_contract
 pub(crate) fn qualified_trash_operation<'a>(name: &'a str, path: &Path) -> Result<Option<&'a str>> {
     if let Some((expected, operation)) = name
         .strip_prefix("workspace-")
@@ -235,7 +244,8 @@ pub(crate) fn qualified_trash_operation<'a>(name: &'a str, path: &Path) -> Resul
     {
         safe_component(operation, "trash operation ID")?;
         let workspace_id = workspace_identity(path)?;
-        if format!("{:x}", Sha256::digest(workspace_id.as_bytes())) == expected {
+        let digest = format!("{:x}", Sha256::digest(workspace_id.as_bytes()));
+        if trash_digest(expected.as_bytes(), digest.as_bytes()) {
             return Ok(Some(operation));
         }
         return Err(trash_identity_error());
@@ -308,11 +318,26 @@ pub(crate) fn isolate_historical_workspace(
 }
 
 impl RemovalScope<'_> {
+    // formal: blocked — Normalize the Path through std::path::Components. | isolation_source_contract
     fn recorded_source<'a>(&'a self, saved: &'a RemovalIsolation) -> Option<&'a Path> {
-        saved
-            .source
-            .as_deref()
-            .or_else(|| (!self.historical).then(|| Path::new(self.name)))
+        let observed = saved.source.as_deref().map(|source| {
+            source
+                .components()
+                .map(|part| part.as_os_str().as_bytes())
+                .collect::<Vec<_>>()
+        });
+        isolation_source(
+            self.historical,
+            observed.as_deref(),
+            self.name.as_bytes(),
+            self.workspace_id.as_bytes(),
+        )
+        .then(|| {
+            saved
+                .source
+                .as_deref()
+                .unwrap_or_else(|| Path::new(self.name))
+        })
     }
 
     fn inspect(&self, home: &Path) -> Result<(Presence, Option<PathBuf>)> {
@@ -326,14 +351,7 @@ impl RemovalScope<'_> {
         ))
     }
 
-    fn permits_source(&self, source: &Path) -> bool {
-        source == Path::new(self.name)
-            || (self.historical
-                && ["preparing", "removing"].iter().any(|location| {
-                    source == Path::new(".cma").join(location).join(self.workspace_id)
-                }))
-    }
-
+    // formal: blocked — Decode the Serde record and hold the observed directory identity across durable filesystem operations. | isolation_key_contract
     fn isolate(&self, home: &Path) -> Result<()> {
         let (presence, original) = self.inspect(home)?;
         let control = home.join(".cma");
@@ -351,12 +369,18 @@ impl RemovalScope<'_> {
         };
         let mut saved = match saved {
             Some(saved)
-                if saved.operation == self.operation
-                    && saved.workspace_id == self.workspace_id
-                    && saved.name == self.name
-                    && self
-                        .recorded_source(&saved)
-                        .is_some_and(|source| self.permits_source(source)) =>
+                if isolation_key(
+                    (
+                        saved.operation.as_bytes(),
+                        saved.workspace_id.as_bytes(),
+                        saved.name.as_bytes(),
+                    ),
+                    (
+                        self.operation.as_bytes(),
+                        self.workspace_id.as_bytes(),
+                        self.name.as_bytes(),
+                    ),
+                ) && self.recorded_source(&saved).is_some() =>
             {
                 saved
             }
@@ -492,4 +516,153 @@ fn workspace_historical_restart_requires_the_recorded_isolation() {
             fs::remove_dir_all(home).unwrap();
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn restored_removal_distinguishes_a_successor_from_a_foreign_private_checkout() {
+    let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let live = home.join("notes");
+    let staging = home.join(".cma/preparing/original");
+    let marker = ".git/info/cma-workspace-id";
+    fs::create_dir_all(live.join(".git/info")).unwrap();
+    fs::write(live.join(marker), "replacement").unwrap();
+    assert_eq!(
+        inspect_location(&home, "original", "notes").unwrap(),
+        (Presence::Successor, None)
+    );
+    fs::create_dir_all(&staging).unwrap();
+    let conflict = inspect_location(&home, "original", "notes").unwrap_err();
+    assert_eq!(conflict.code, "workspace_incarnation_ambiguous");
+    fs::remove_dir_all(live).unwrap();
+    fs::create_dir_all(staging.join(".git/info")).unwrap();
+    fs::write(staging.join(marker), "replacement").unwrap();
+    assert!(inspect_location(&home, "original", "notes").is_err());
+    fs::write(staging.join(marker), "original").unwrap();
+    assert_eq!(
+        inspect_location(&home, "original", "notes").unwrap(),
+        (Presence::Original, Some(staging))
+    );
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn isolation_replay_checks_the_marker_before_releasing_an_absent_checkout() {
+    let home = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let records = home.join(".cma/workspace-removals");
+    fs::create_dir_all(&records).unwrap();
+    let scope = RemovalScope {
+        operation: "purge",
+        workspace_id: "original",
+        name: "notes",
+        historical: true,
+    };
+    let path = records.join("historical-purge.json");
+    for (operation, workspace_id, name, source) in [
+        ("purge", "original", "notes", None),
+        ("purge", "original", "notes", Some(".cma/preparing/other")),
+        ("other", "original", "notes", Some("notes")),
+        ("purge", "other", "notes", Some("notes")),
+        ("purge", "original", "other", Some("notes")),
+    ] {
+        let saved = RemovalIsolation {
+            operation: operation.into(),
+            workspace_id: workspace_id.into(),
+            name: name.into(),
+            source: source.map(PathBuf::from),
+            identity: (2, 3),
+            isolated: true,
+        };
+        fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+        let refusal = scope.isolate(&home).unwrap_err();
+        assert_eq!(
+            refusal.detail,
+            "removal isolation belongs to another workspace"
+        );
+        assert!(path.exists());
+    }
+    fs::remove_dir_all(home).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn qualified_trash_binds_the_operation_to_the_full_checkout_marker() {
+    let checkout = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    let marker = checkout.join(".git/info/cma-workspace-id");
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    let identity = "a".repeat(64);
+    fs::write(&marker, &identity).unwrap();
+    let digest = format!("{:x}", Sha256::digest(identity.as_bytes()));
+    let qualified = format!("workspace-{digest}-remove-1");
+    assert_eq!(
+        qualified_trash_operation(&qualified, &checkout).unwrap(),
+        Some("remove-1")
+    );
+    fs::write(&marker, "b".repeat(64)).unwrap();
+    assert!(qualified_trash_operation(&qualified, &checkout).is_err());
+    fs::write(&marker, "a".repeat(65)).unwrap();
+    assert!(workspace_identity(&checkout).is_err());
+    fs::remove_file(&marker).unwrap();
+    assert_eq!(
+        qualified_trash_operation("~artifact-remove-2", &checkout).unwrap(),
+        Some("remove-2")
+    );
+    assert_eq!(
+        qualified_trash_operation("legacy", &checkout).unwrap(),
+        None
+    );
+    fs::remove_dir_all(checkout).unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn replay_source_uses_native_components_and_the_recorded_workspace_id() {
+    let mut scope = RemovalScope {
+        operation: "purge",
+        workspace_id: "original",
+        name: "notes",
+        historical: true,
+    };
+    let mut saved = RemovalIsolation {
+        operation: scope.operation.to_owned(),
+        workspace_id: scope.workspace_id.to_owned(),
+        name: scope.name.to_owned(),
+        source: None,
+        identity: (1, 2),
+        isolated: true,
+    };
+    assert!(scope.recorded_source(&saved).is_none());
+    for source in [
+        "notes",
+        "notes//.",
+        ".cma/preparing/original",
+        ".cma//./removing/original/",
+        ".cma/preparing/notes",
+        ".cma/removing/foreign",
+        ".cma/preparing/original/more",
+        "./notes",
+        "/notes",
+        "../notes",
+        ".cma/preparing/../original",
+        ".cma/preparing/./original",
+    ] {
+        saved.source = Some(PathBuf::from(source));
+        let native = Path::new(source);
+        let published = native == Path::new("notes");
+        let private = native == Path::new(".cma/preparing/original")
+            || native == Path::new(".cma/removing/original");
+        for historical in [false, true] {
+            scope.historical = historical;
+            let permit = published || (historical && private);
+            assert_eq!(
+                scope.recorded_source(&saved),
+                permit.then_some(native),
+                "{source} {historical}"
+            );
+        }
+    }
+    scope.historical = false;
+    saved.source = None;
+    assert_eq!(scope.recorded_source(&saved), Some(Path::new("notes")));
 }

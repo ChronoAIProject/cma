@@ -91,7 +91,7 @@ async fn active_handoff_and_non_agent_checks_keep_full_metadata() {
         },
         CheckRequest {
             target: ConnectionTarget::Sandbox {
-                id: layer2_core::SandboxId("sandbox".into()),
+                id: cma_types::SandboxId("sandbox".into()),
             },
             active: None,
         },
@@ -194,18 +194,19 @@ async fn reordered_or_foreign_satisfied_requirements_never_authorize_readiness()
     }
 }
 
+#[derive(Clone)]
 struct TestBrowserCaller(Caller);
 
 impl<S: Send + Sync> FromRequestParts<S> for TestBrowserCaller {
-    type Rejection = <layer1_public::AuthenticatedCaller as FromRequestParts<S>>::Rejection;
+    type Rejection = axum::extract::rejection::ExtensionRejection;
 
     async fn from_request_parts(
         parts: &mut axum::http::request::Parts,
         state: &S,
     ) -> Result<Self, Self::Rejection> {
-        let layer1_public::AuthenticatedCaller(caller) =
-            layer1_public::AuthenticatedCaller::from_request_parts(parts, state).await?;
-        Ok(Self(caller))
+        Extension::<Self>::from_request_parts(parts, state)
+            .await
+            .map(|Extension(caller)| caller)
     }
 }
 
@@ -246,8 +247,7 @@ async fn connection_ready_http_timing_with_delayed_broker() {
             .method("POST")
             .uri("/auth/connections/check")
             .header(header::CONTENT_TYPE, "application/json")
-            .extension(layer1_public::AuthenticatedSubject(caller.subject.clone()))
-            .extension(caller.authorization.clone())
+            .extension(TestBrowserCaller(caller.clone()))
             .body(Body::from(
                 serde_json::json!({"target":{"type":kind,"id":id}}).to_string(),
             ))

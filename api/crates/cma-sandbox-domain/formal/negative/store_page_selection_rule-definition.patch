@@ -1,0 +1,6 @@
+--- a/src/store/pagination_spec.rs
++++ b/src/store/pagination_spec.rs
+@@ -14,3 +14,2 @@
+     &&& (cursor is Some <==> 0 < len < rows)
+-    &&& cursor is Some ==> cursor->0 as int + 1 == len as int
+ }

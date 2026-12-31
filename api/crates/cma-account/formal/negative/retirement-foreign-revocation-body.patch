@@ -1,0 +1,7 @@
+--- a/src/retirement_policy.rs
++++ b/src/retirement_policy.rs
+@@ -255,3 +255,3 @@
+ pub fn allow_retirement_late_key<K>(late_key: K, foreign_revocation: bool) -> Option<K> {
+-    if foreign_revocation {
++    if !foreign_revocation {
+         None

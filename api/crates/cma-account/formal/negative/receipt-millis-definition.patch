@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -83,3 +83,3 @@
+         Some(value) => value as int == millis,
+-        None => millis > i64::MAX,
++        None => millis > i64::MAX || millis == 9_223_372_036_854_775_000,
+     }

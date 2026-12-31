@@ -3,17 +3,7 @@ use crate::sandbox::{Agent, AgentLogKind, AgentStatus, Worktree, WorktreeStatus}
 
 use super::{AgentWorkMutation, SandboxStoreError};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PublicationKind {
-    Intent,
-    StartupNotice,
-    Retry,
-    WorkspaceBound,
-    Advance,
-    StartupFailure,
-    Stop,
-    Delete,
-}
+pub(super) use cma_sandbox_domain::sandbox::store::agent_worktree_validation::PublicationKind;
 
 pub(super) fn validate_position(
     agent: &Agent,

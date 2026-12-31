@@ -1,0 +1,5 @@
+--- a/src/retained_control_rules.rs
++++ b/src/retained_control_rules.rs
+@@ -139,1 +139,1 @@
+-        (true, Some(error)) => error,
++        (_, Some(error)) => error,

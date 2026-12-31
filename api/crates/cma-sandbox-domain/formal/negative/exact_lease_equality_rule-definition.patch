@@ -1,0 +1,7 @@
+--- a/src/lease_spec.rs
++++ b/src/lease_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn exact_lease_equality_rule(left: &ActiveOpLease, right: &ActiveOpLease, equal: bool) -> bool {
+-    equal == (lease_facts(left) == lease_facts(right))
++    lease_facts(left) == lease_facts(right) ==> equal
+ }

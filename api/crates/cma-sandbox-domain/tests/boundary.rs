@@ -1,7 +1,7 @@
 use cma_sandbox_domain::status::{
     AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus, TERMINAL_STATUS_NAMES,
 };
-use cma_sandbox_domain::SandboxModelError;
+use cma_sandbox_domain::{SandboxCredentialPrerequisiteError, SandboxModelError};
 use serde_json::{from_value, json, to_value};
 
 fn clone_value<T: Clone>(value: &T) -> T {
@@ -236,7 +236,10 @@ fn completed_transitions_return_the_requested_status() {
 }
 
 mod admission_cases;
+#[path = "boundary/home_backup.rs"]
+mod home_backup_cases;
 mod lease_cases;
+mod ownership_cases;
 mod pause_cases;
 mod placement_cases;
 
@@ -297,8 +300,24 @@ mod command_ledger_cases;
 mod command_readiness_cases;
 
 #[test]
+fn unbound_commands_respect_the_binding_namespace() {
+    use cma_sandbox_domain::command_parent::unbound_command_authority_allowed;
+
+    assert!(unbound_command_authority_allowed(b"binding", false));
+    assert!(unbound_command_authority_allowed(b"Binding:example", false));
+    assert!(unbound_command_authority_allowed(b"", false));
+    assert!(!unbound_command_authority_allowed(b"binding:", false));
+    assert!(!unbound_command_authority_allowed(
+        b"binding:example",
+        false
+    ));
+    assert!(!unbound_command_authority_allowed(b"user:example", true));
+}
+
+#[test]
 fn continuation_requires_the_bound_parent_and_current_actor() {
     use cma_sandbox_domain::command_parent::*;
+    use cma_types::{SubjectId, resource_access::ResourceOwner};
 
     let binding = BindingAdmission {
         provider_conversation: "conversation-a",
@@ -317,15 +336,37 @@ fn continuation_requires_the_bound_parent_and_current_actor() {
         api_actor_without_delegation: Some("sub_a"),
         api_source: true,
     };
-    assert!(binding_command_matches(binding, command, true));
-    assert!(!binding_command_matches(binding, command, false));
+    let person = ResourceOwner::Person {
+        subject: SubjectId("sub_a".into()),
+    };
+    let organization = ResourceOwner::Organization {
+        subject: SubjectId("sub_a".into()),
+    };
+    let other = ResourceOwner::Person {
+        subject: SubjectId("sub_b".into()),
+    };
+    assert!(binding_command_matches(binding, command, &person, &person));
+    assert!(!binding_command_matches(
+        binding,
+        command,
+        &person,
+        &organization
+    ));
+    assert!(!binding_command_matches(binding, command, &person, &other));
+    assert!(binding_command_matches(
+        binding,
+        command,
+        &organization,
+        &organization
+    ));
     assert!(!binding_command_matches(
         binding,
         BindingCommandIdentity {
             grant_revision: Some(8),
             ..command
         },
-        true
+        &person,
+        &person,
     ));
     assert!(!binding_command_matches(
         binding,
@@ -333,7 +374,8 @@ fn continuation_requires_the_bound_parent_and_current_actor() {
             provider_conversation: Some("conversation-b"),
             ..command
         },
-        true
+        &person,
+        &person,
     ));
 
     let expected = ExpectedCommandParent {
@@ -478,3 +520,146 @@ fn authorization_audit_basis_checks_retained_evidence() {
         }
     }
 }
+
+mod access_services_cases;
+
+#[test]
+fn sandbox_credential_prerequisite_codes() {
+    use SandboxCredentialPrerequisiteError::*;
+    let services = vec![cma_types::ServiceId::new("api-example")];
+    for (error, expected) in [
+        (SetupRequired, "sandbox_credential_setup_required"),
+        (ConnectionsRequired { services }, "connections_required"),
+        (Unavailable("fixture".into()), "connection_unavailable"),
+    ] {
+        assert_eq!(error.code(), expected);
+    }
+}
+
+mod store_cases;
+mod work_retry_cases;
+
+use cma_sandbox_domain::quota::SandboxQuotaOverride;
+use cma_sandbox_domain::quota_usage::SandboxQuotaUsage;
+
+#[test]
+fn owner_override_precedes_default_and_is_capped() {
+    let inherited = SandboxQuotaOverride {
+        revision: 2,
+        limit: None,
+    };
+    let override_cap = SandboxQuotaOverride {
+        revision: 2,
+        limit: Some(30),
+    };
+    let stopped = SandboxQuotaOverride {
+        revision: 2,
+        limit: Some(0),
+    };
+    assert_eq!(inherited.effective_limit(10, None), 10);
+    assert_eq!(inherited.effective_limit(10, Some(4)), 4);
+    assert_eq!(override_cap.effective_limit(10, None), 30);
+    assert_eq!(override_cap.effective_limit(10, Some(20)), 20);
+    assert_eq!(override_cap.effective_limit(10, Some(40)), 30);
+    assert_eq!(override_cap.effective_limit(10, Some(0)), 0);
+    assert_eq!(stopped.effective_limit(10, None), 0);
+}
+
+#[test]
+fn quota_usage_retains_the_three_stored_counters() {
+    let usage = SandboxQuotaUsage {
+        active: 7,
+        retiring_charged: 3,
+        retiring_released: 2,
+    };
+    let wire = json!({"active": 7, "retiring_charged": 3, "retiring_released": 2});
+    assert_eq!(to_value(usage).unwrap(), wire);
+    assert_eq!(from_value::<SandboxQuotaUsage>(wire).unwrap(), usage);
+}
+
+#[test]
+fn authorization_audit_projects_actual_capability_and_identity() {
+    use cma_sandbox_domain::access_audit::{InvalidResourceAudit, ResourceAuthorizationAudit};
+
+    let share = json!({
+        "id": " share ",
+        "revision": 11,
+        "mode": "view",
+        "selector": {"kind": "sandbox", "sandbox_id": "sandbox"}
+    });
+    let retained = json!({
+        "target": {"kind": "sandbox", "sandbox_id": "sandbox"},
+        "sandbox_id": "sandbox",
+        "sandbox_created_at": "2026-01-01T00:00:00Z",
+        "owner": {"kind": "person", "subject": "owner"},
+        "actor": {"kind": "human", "subject": "owner"},
+        "policy_revision": 11,
+        "capability": "view_history",
+        "captured_at": "2026-01-01T00:01:00Z",
+        "observations": [{
+            "capabilities": ["manage_sharing", "view_history", "manage_sharing"],
+            "basis": {
+                "kind": "organization",
+                "issuer": " issuer ",
+                "organization": " org ",
+                "role": "member",
+                "observed_at": "2026-01-01T00:00:00Z",
+                "expires_at": "2026-01-01T00:01:00Z",
+                "share": share
+            }
+        }]
+    });
+    let validate = |row| {
+        from_value::<ResourceAuthorizationAudit>(row)
+            .unwrap()
+            .validate()
+    };
+    assert_eq!(validate(retained.clone()), Ok(()));
+    let mut wrong_capability = retained.clone();
+    wrong_capability["observations"][0]["capabilities"] = json!(["view_details", "manage_sharing"]);
+    assert_eq!(validate(wrong_capability), Err(InvalidResourceAudit));
+
+    let unicode_blank = json!("\t\u{2003}\u{00a0}\n");
+    for (path, wrong) in [
+        (&["issuer"][..], unicode_blank.clone()),
+        (&["organization"][..], unicode_blank.clone()),
+        (&["share", "id"][..], unicode_blank.clone()),
+        (&["share", "revision"][..], json!(12)),
+        (&["observed_at"][..], json!("invalid")),
+        (&["expires_at"][..], json!("2025-12-31T23:59:59Z")),
+    ] {
+        let mut invalid = retained.clone();
+        let mut field = &mut invalid["observations"][0]["basis"];
+        for name in path {
+            field = &mut field[*name];
+        }
+        *field = wrong;
+        assert_eq!(validate(invalid), Err(InvalidResourceAudit), "{path:?}");
+    }
+
+    for (mut basis, identity) in [
+        (
+            json!({"kind": "external_binding", "binding_id": " binding ", "generation": 1}),
+            "binding_id",
+        ),
+        (
+            json!({"kind": "share_recipient", "subject": " person ", "share": share}),
+            "subject",
+        ),
+    ] {
+        let mut row = retained.clone();
+        row["observations"][0]["basis"] = basis.clone();
+        assert_eq!(validate(row.clone()), Ok(()));
+        basis[identity] = unicode_blank.clone();
+        row["observations"][0]["basis"] = basis;
+        assert_eq!(validate(row), Err(InvalidResourceAudit), "{identity}");
+    }
+}
+
+#[path = "boundary_cases/agent_preference_record.rs"]
+mod agent_preference_record_cases;
+#[path = "boundary_cases/connection_scope.rs"]
+mod connection_scope_cases;
+
+#[path = "boundary_cases/provenance_comparison.rs"]
+mod provenance_comparison;

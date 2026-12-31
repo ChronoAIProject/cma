@@ -1,0 +1,7 @@
+--- a/src/creation_evidence_spec.rs
++++ b/src/creation_evidence_spec.rs
+@@ -24,3 +24,3 @@
+     let live = Set::empty().insert("queued"@).insert("running"@).insert("ready"@).insert("waiting_for_connection"@);
+-    &&& (result is InProgress) == live.contains(status@)
++    &&& (result is InProgress) ==> live.contains(status@)
+     &&& (result is RecoveryRequired) == (status@ == "failed"@)

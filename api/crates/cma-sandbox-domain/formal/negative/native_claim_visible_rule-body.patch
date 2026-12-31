@@ -1,0 +1,7 @@
+--- a/src/home_custody.rs
++++ b/src/home_custody.rs
+@@ -21,3 +21,3 @@
+         None => true,
+-        Some(pool) => !pool.cleaned && !pool.cleanup_started,
++        Some(pool) => !pool.cleaned,
+     }

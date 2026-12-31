@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/reopen_publication_spec.rs
++++ b/src/worker/lifecycle/reopen_publication_spec.rs
+@@ -11,1 +11,1 @@
+-    if next > u64::MAX { result.is_none() } else { result.is_some() && result.unwrap() as int == next }
++    if next > u64::MAX { result.is_none() || result == Some(u64::MAX) } else { result.is_some() && result.unwrap() as int == next }

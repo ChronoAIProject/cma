@@ -1,0 +1,8 @@
+--- a/src/store/runtime_activity/capture_status.rs
++++ b/src/store/runtime_activity/capture_status.rs
+@@ -9,4 +9,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capture_sandbox_rule(status, in_flight, parked_update, result)))]
+ pub fn capture_sandbox_active(status: SandboxStatus, in_flight: bool, parked_update: bool) -> bool {
+-    !parked_update
++    parked_update
+         && (in_flight

@@ -7,7 +7,7 @@ async fn terminal_only_recovery_preserves_deleted_rows_and_delivery_history() {
     let (store, id) = fixture();
     {
         let mut state = store.lock();
-        let agent = state.agents.values_mut().next().unwrap();
+        let agent = state.domain.agents.values_mut().next().unwrap();
         agent.status = AgentStatus::Deleted;
         agent.deleted_at = Some(NOW.into());
         agent.work.receipts.clear();
@@ -21,15 +21,16 @@ async fn terminal_only_recovery_preserves_deleted_rows_and_delivery_history() {
         let mut another = agent.clone();
         another.id = AgentId("agt_deleted_second".into());
         state
+            .domain
             .agent_logs
             .insert(another.id.clone(), vec![log(another.id.as_str(), 1, NOW)]);
-        state.agents.insert(another.id.clone(), another);
+        state.domain.agents.insert(another.id.clone(), another);
     }
     let before = store
         .unpublished_runtime_recovery_snapshot(&id)
         .await
         .unwrap();
-    let original_logs = store.lock().agent_logs.clone();
+    let original_logs = store.lock().domain.agent_logs.clone();
     let native_proof = proof(&before);
     assert!(native_proof.conversations.is_empty());
     let admitted = store
@@ -62,7 +63,7 @@ async fn terminal_only_recovery_preserves_deleted_rows_and_delivery_history() {
         );
         assert_eq!(original.status, AgentStatus::Deleted);
     }
-    assert_eq!(store.lock().agent_logs, original_logs);
+    assert_eq!(store.lock().domain.agent_logs, original_logs);
 }
 
 pub(super) struct RefuseUnverifiableProcess;
@@ -91,7 +92,7 @@ async fn public_update_cannot_replace_runtime_when_native_process_proof_is_refus
     };
     assert!(service.request(&caller, &id, "image-latest").await.is_err());
     assert_eq!(store.get_sandbox(&id).await.unwrap().unwrap(), before);
-    assert!(!store.lock().sandbox_events.contains_key(&id));
+    assert!(!store.lock().domain.sandbox_events.contains_key(&id));
 }
 
 pub(super) struct VerifyOriginalProcesses;
@@ -149,7 +150,7 @@ async fn automatic_recovery_does_not_race_an_explicit_upgrade_for_an_obsolete_ta
         Err(crate::sandbox::SandboxRuntimeUpdateError::NotAvailable)
     ));
     assert_eq!(store.get_sandbox(&id).await.unwrap().unwrap(), before);
-    assert!(!store.lock().sandbox_events.contains_key(&id));
+    assert!(!store.lock().domain.sandbox_events.contains_key(&id));
 }
 
 #[tokio::test]
@@ -216,7 +217,7 @@ async fn generic_saves_cannot_bypass_recovery_admission_or_quiescence_audit() {
     let event = SandboxEventKind::RuntimeRecoveryQuiesced {
         receipt: Box::new(receipt),
     };
-    let events = store.lock().sandbox_events.clone();
+    let events = store.lock().domain.sandbox_events.clone();
     assert!(matches!(
         store.save_sandbox(current.revision, next.clone()).await,
         Err(SandboxStoreError::Conflict)
@@ -235,7 +236,7 @@ async fn generic_saves_cannot_bypass_recovery_admission_or_quiescence_audit() {
         Err(SandboxStoreError::Conflict)
     ));
     assert_eq!(store.get_sandbox(&id).await.unwrap().unwrap(), current);
-    assert_eq!(store.lock().sandbox_events, events);
+    assert_eq!(store.lock().domain.sandbox_events, events);
     store
         .commit_sandbox_lifecycle(SandboxLifecycleMutation {
             guard: SandboxMutationGuard::capture(&current),

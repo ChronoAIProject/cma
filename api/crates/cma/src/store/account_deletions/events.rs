@@ -1,20 +1,16 @@
 use super::*;
+
 pub(super) fn event_document(
     event: &ErasureEvent,
     expiry: Option<&str>,
 ) -> Result<Document, AccountDeletionError> {
-    let mut document = mongodb::bson::serialize_to_document(event)
-        .map_err(|_| AccountDeletionError::Store("encode account deletion event".into()))?;
-    document.insert("_id", format!("{}:{:020}", event.deletion_id, event.seq));
-    document.insert(
-        "document_schema_version",
+    cma_account::receipts::event_document(
+        event,
+        expiry,
         super::super::schema::DOCUMENT_SCHEMA_VERSION,
-    );
-    if let Some(expiry) = expiry {
-        document.insert("expire_at", records::date(expiry)?);
-    }
-    Ok(document)
+    )
 }
+
 #[cfg(test)]
 impl MongoAccountDeletionStore {
     pub(super) async fn events(

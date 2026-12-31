@@ -1,5 +1,9 @@
 use super::*;
 use crate::store::outbox_debts::{OutboxDebtStore, SealedCredentialAuthority, WriterError};
+use cma_account::retirement_policy::{
+    plan_supplement_settlement, supplemental_debt_envelope_valid, supplemental_debt_keys_valid,
+    SupplementSettlement, SupplementalDebtEnvelope,
+};
 use layer2_core::{SandboxId, SubjectId};
 use std::collections::BTreeSet;
 
@@ -68,24 +72,28 @@ pub(in crate::store) fn supplemental_debt_key(
         .get_i64("shard_id")
         .or_else(|_| row.get_i32("shard_id").map(i64::from))
         .map_err(invalid)?;
-    if identity.len() != 3
-        || generation <= 0
-        || captured_generation != Some(generation)
-        || shard != i64::from(layer2_core::sandbox_shard_id(sandbox))
-        || fence <= 0
-        || row.get_str("resource_kind").ok() != Some("sandbox")
-        || row.get_str("resource_id").ok() != Some(sandbox)
-        || row.get_str("kind").ok() != Some(CompensationDebtKind::CredentialRevoke.as_str())
-        || row.get("source_guard") != Some(&Bson::Null)
-        || row.get_document("payload").ok() != Some(&doc! {"targets": [target_bson]})
-    {
+    if !supplemental_debt_envelope_valid(SupplementalDebtEnvelope {
+        identity_fields: identity.len(),
+        generation,
+        captured_generation,
+        shard,
+        expected_shard: i64::from(layer2_core::sandbox_shard_id(sandbox)),
+        fence,
+        resource_kind: row.get_str("resource_kind").ok(),
+        resource_id: row.get_str("resource_id").ok(),
+        sandbox,
+        kind: row.get_str("kind").ok(),
+        credential_kind: CompensationDebtKind::CredentialRevoke.as_str(),
+        null_source_guard: row.get("source_guard") == Some(&Bson::Null),
+        exact_target: row.get_document("payload").ok() == Some(&doc! {"targets": [target_bson]}),
+    }) {
         return Err(WriterError::Invalid(
             "supplemental retirement credential identity",
         ));
     }
     let key = supplemental_key(sandbox, owner, op_id, fence, identity)
         .map_err(|_| WriterError::Invalid("supplemental retirement credential identity"))?;
-    if row.get_str("_id").ok() != Some(&key) || row.get_str("debt_key").ok() != Some(&key) {
+    if !supplemental_debt_keys_valid(row.get_str("_id").ok(), row.get_str("debt_key").ok(), &key) {
         return Err(WriterError::Invalid(
             "supplemental retirement credential key",
         ));
@@ -142,7 +150,11 @@ pub(super) async fn supplements_are_settled(
                 WriterError::Mongo(error) => ApplyError::Driver(error),
                 _ => invalid("supplemental retirement credential settlement"),
             })?;
-        if !valid_receipt || !outstanding.remove(key.as_str()) {
+        let SupplementSettlement::Consume(settled) = plan_supplement_settlement(valid_receipt, key)
+        else {
+            return Ok(false);
+        };
+        if !outstanding.remove(settled.as_str()) {
             return Ok(false);
         }
     }

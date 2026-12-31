@@ -4,7 +4,7 @@ from collections import defaultdict
 
 from .model import Site
 
-AM = "api/crates/cma/src/config/"
+AM = "api/crates/cma-agent-manager/src/config/"
 EG = "api/crates/cmaeg/src/"
 LOOKUP = "api/crates/cma-effective-config/src/lookup.rs"
 

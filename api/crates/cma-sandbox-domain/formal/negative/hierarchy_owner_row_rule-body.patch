@@ -1,0 +1,7 @@
+--- a/src/sandbox/hierarchy_selection.rs
++++ b/src/sandbox/hierarchy_selection.rs
+@@ -32,3 +32,3 @@
+ ) -> bool {
+-    owner == requested_owner && hierarchy_status_matches(status, requested_status, exclude_retired)
++    hierarchy_status_matches(status, requested_status, exclude_retired)
+ }

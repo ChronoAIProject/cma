@@ -1,6 +1,5 @@
 use cma_pools::{
     canary_key, merge_cause,
-    released_runtime::ReleasedLane,
     runtime_pointer::valid_digest,
     selection::{effective_replicas, prefer_cached_pool},
     warm_pool::{PoolOpKind, WarmPoolPoint},
@@ -119,15 +118,6 @@ fn canary_namespace_width_and_decoder_are_independent() {
         canary_key::profile_key("idé", "agent"),
         "runtime-canary-profile:idé:agent"
     );
-}
-
-#[test]
-fn captured_release_never_falls_back_between_lanes() {
-    assert_eq!(ReleasedLane::Agent.version_in("a", Some("b")), Some("a"));
-    assert_eq!(ReleasedLane::Agent.version_in("", Some("b")), None);
-    assert_eq!(ReleasedLane::Machine.version_in("a", Some("b")), Some("b"));
-    assert_eq!(ReleasedLane::Machine.version_in("a", Some("")), None);
-    assert_eq!(ReleasedLane::Machine.version_in("a", None), None);
 }
 
 #[test]

@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -726,2 +726,2 @@
+         Some(generation) => reserved is None && boot is None && absent && conversations@.len() == 0
+-            && source < generation <= high_water && (generation < high_water ==> receipt is Some),
++            && source < generation < high_water && (generation < high_water ==> receipt is Some),

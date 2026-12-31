@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1416,3 +1416,3 @@
+ pub fn nyxid_path_prefix(bytes: &[u8], prefix: &[u8]) -> bool {
+-    if bytes.len() < prefix.len() {
++    if prefix.is_empty() || bytes.len() < prefix.len() {
+         return false;

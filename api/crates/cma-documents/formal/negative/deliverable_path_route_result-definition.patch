@@ -1,0 +1,7 @@
+--- a/src/deliverable_path_policy_spec.rs
++++ b/src/deliverable_path_policy_spec.rs
+@@ -68,3 +68,3 @@
+         DeliverablePathRoute::Relative(offset) => !is_root && !home_relative
+-            && offset == if dot_relative { 2usize } else { 0usize },
++            && (dot_relative || offset == 0),
+     }

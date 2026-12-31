@@ -1,3 +1,5 @@
+use layer2_core::sandbox::agent_io::TriggerFirstMessagePolicy as _;
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use crate::store::agent_admission::{startup_evidence, ApplyError};
 use crate::store::agent_commands;
 use crate::store::agents::startup_operation_id;

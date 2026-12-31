@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -995,3 +995,3 @@
+     let singleton = exists|i:int| #[trigger] nyxid_readiness_single(slug,rows@,rows@.len() as int,i);
+-    &&& (result is Some) == (correct && singleton)
++    &&& (!correct || singleton) ==> ((result is Some) == (correct && singleton))
+     &&& correct ==> forall|i:int| #[trigger] nyxid_readiness_single(slug,rows@,rows@.len() as int,i) ==> result == Some(rows@[i].1)

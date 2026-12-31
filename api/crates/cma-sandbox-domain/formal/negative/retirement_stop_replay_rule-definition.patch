@@ -1,0 +1,11 @@
+--- a/src/agent_retirement_stop_spec.rs
++++ b/src/agent_retirement_stop_spec.rs
+@@ -16,6 +16,6 @@
+     };
+-    result == (reason is Owner && status is Stopping
++    (reason is Owner && status is Stopping
+         && retained_reason is Some && retained_reason->0 is SandboxRetired
+         && executing_stop && sandbox_status is Retiring
+-        && agent.sandbox_id@ == sandbox.sandbox_id@ && agent.owner@ == sandbox.owner@)
++        && agent.sandbox_id@ == sandbox.sandbox_id@ && agent.owner@ == sandbox.owner@) ==> result
+ }

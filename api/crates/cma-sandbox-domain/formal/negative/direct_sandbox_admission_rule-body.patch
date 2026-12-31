@@ -1,0 +1,7 @@
+--- a/src/store/memory/sandbox_rules.rs
++++ b/src/store/memory/sandbox_rules.rs
+@@ -16,3 +16,3 @@
+ ) -> Result<(), SandboxStoreError> {
+-    if custom_runtime || migration {
++    if custom_runtime && migration {
+         return Err(SandboxStoreError::InvalidTransaction(

@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -26,3 +26,3 @@
+     }
+-    let cap = if control { 4 } else { 30 };
++    let cap = if control { 5 } else { 30 };
+     let delay = match previous {

@@ -1,0 +1,7 @@
+--- a/src/creation_admission_rules.rs
++++ b/src/creation_admission_rules.rs
+@@ -85,3 +85,3 @@
+ ) -> bool {
+-    home_retained && status.is_live() && !matches!(status, AgentStatus::Starting) && !stop_requested
++    home_retained && status.is_live() && matches!(status, AgentStatus::Starting) && !stop_requested
+ }

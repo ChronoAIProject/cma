@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/pause_rules_spec.rs
++++ b/src/worker/lifecycle/pause_rules_spec.rs
+@@ -26,1 +26,1 @@
+-        })
++        }) || (allowed && optional_text(current_home) != Some(receipt_home@))

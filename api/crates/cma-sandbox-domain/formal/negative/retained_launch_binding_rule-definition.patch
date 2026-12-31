@@ -1,0 +1,7 @@
+--- a/src/retained_launch_protocol_spec.rs
++++ b/src/retained_launch_protocol_spec.rs
+@@ -16,3 +16,3 @@
+     binds == ((stored.schema_version, stored.launch_id@, stored.command_fingerprint@,
+-        stored.created_at@) == (1u16, launch_id@, command_fingerprint@, created_at@))
++        stored.created_at@) == (stored.schema_version, launch_id@, command_fingerprint@, created_at@))
+ }

@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/execution_rules.rs
++++ b/src/workspace_worker/execution_rules.rs
+@@ -41,1 +41,1 @@
+-        Some(next) => WorkspaceExecutionPin::Save(next),
++        Some(_) => WorkspaceExecutionPin::Save(current_revision),

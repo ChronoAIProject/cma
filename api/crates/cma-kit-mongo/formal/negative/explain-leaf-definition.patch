@@ -1,0 +1,5 @@
+--- a/src/explain_plan/rules_spec.rs
++++ b/src/explain_plan/rules_spec.rs
+@@ -17,1 +17,1 @@
+-    valid == (matches && !has_children)
++    valid ==> (matches && !has_children)

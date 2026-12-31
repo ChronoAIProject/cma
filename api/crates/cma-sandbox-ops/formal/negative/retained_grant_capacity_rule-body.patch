@@ -1,0 +1,5 @@
+--- a/src/retained_control_rules.rs
++++ b/src/retained_control_rules.rs
+@@ -97,1 +97,1 @@
+-    cpu == release_cpu && memory == release_memory && supported
++    cpu == release_cpu && memory <= release_memory && supported

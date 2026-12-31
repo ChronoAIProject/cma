@@ -1,0 +1,5 @@
+--- a/src/retry_rules_spec.rs
++++ b/src/retry_rules_spec.rs
+@@ -110,1 +110,1 @@
+-        || (kind is Superseded && result@ == "superseded"@)
++        || (kind is Superseded && (result@ == "superseded"@ || result@ == "failed"@))

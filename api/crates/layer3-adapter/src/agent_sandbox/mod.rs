@@ -6,6 +6,7 @@ pub(crate) use allocation_dispatch::single_create_request;
 mod allocation_rollback;
 mod assignment;
 pub(crate) mod connection;
+mod create_outcome;
 pub(crate) mod funding;
 mod idle_bootstrap;
 mod lifecycle;
@@ -16,6 +17,7 @@ mod model;
 pub use metric_observation::{MetricIdentity, MetricRuntime};
 mod capacity;
 mod claim_guard;
+mod discovery;
 mod native_assignment;
 pub(crate) use capacity::RuntimePermit;
 pub use capacity::RuntimePermitKind;
@@ -84,6 +86,7 @@ pub use pool::{
     NativeHomeSnapshotObservation, NativeHomeSnapshotRequest, NativeHomeSnapshotSource,
 };
 pub use pool::{NativeHomeVolumes, NativePoolHomeOrigin};
+pub(crate) use pool::{native_home_storage_reference, validate_native_home_origin};
 pub use pool::{NativePoolCleanup, NativePoolMember};
 pub use pool::{NativePoolConfiguration, NativePoolControl};
 pub use pool::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite};

@@ -1,6 +1,6 @@
 --- a/src/command_parent.rs
 +++ b/src/command_parent.rs
-@@ -40,3 +40,2 @@
-         && expected.binding_authority == command.authority_id
--        && command.grant_revision == Some(expected.generation)
-         && command.policy_revision == 1
+@@ -58,3 +58,2 @@
+         && expected.agent_id == command.agent_id
+-        && owner_matches
+         && command.api_actor_without_delegation == Some(expected.subject)

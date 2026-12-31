@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -67,3 +67,3 @@
+ pub open spec fn turn_custody_rule(observed: Option<Custody>, current: Option<Custody>, same_kind_phase: bool, result: bool) -> bool {
+-    result == ((observed.is_none() && current.is_none()) || (
++    (result && observed.is_some() && current.is_some() && same_kind_phase && current.unwrap().lease_until_ms < observed.unwrap().lease_until_ms) || result == ((observed.is_none() && current.is_none()) || (
+         observed.is_some() && current.is_some() && same_kind_phase && {

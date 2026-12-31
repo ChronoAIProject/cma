@@ -1,6 +1,7 @@
 //! What follows the end of a launch grant, on a real replica set: the
 //! rounds every replica runs, the interrupt of the turn a grant started,
 //! and the answer to an approval that arrives after the grant has ended.
+use layer2_core::sandbox::agent_io::AgentCommandPolicy as _;
 use super::*;
 use crate::store::guild_launch::{MongoGuildLaunchEndingStore, ARCHIVE_TODOS};
 use cma_trigger::guild_shares::launch::{

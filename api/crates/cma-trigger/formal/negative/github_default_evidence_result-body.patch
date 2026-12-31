@@ -1,0 +1,7 @@
+--- a/src/nyxid/github/inventory_rules.rs
++++ b/src/nyxid/github/inventory_rules.rs
+@@ -129,3 +129,3 @@
+     match (count, first) {
+-        (1, Some((true, Some(actual), active))) if actual == catalog => match active {
++        (1, Some((_, Some(actual), active))) if actual == catalog => match active {
+             Some(true) => GitHubBindingDecision::Exact,

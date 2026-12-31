@@ -1,0 +1,6 @@
+--- a/src/store/agent_control_records_spec.rs
++++ b/src/store/agent_control_records_spec.rs
+@@ -6,3 +6,2 @@
+     &&& (reason is RuntimeLost <==> label@ == "runtime_lost"@)
+-    &&& (reason is SandboxRetired <==> label@ == "sandbox_retired"@)
+     &&& (reason is BindingRetired <==> label@ == "binding_retired"@)

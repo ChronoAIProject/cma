@@ -1,0 +1,7 @@
+--- a/src/command_parent.rs
++++ b/src/command_parent.rs
+@@ -67,3 +67,3 @@
+     let prefix = [b'b', b'i', b'n', b'd', b'i', b'n', b'g', b':'];
+-    !authority_id.starts_with(&prefix) && !has_external_event
++    !authority_id.starts_with(&prefix)
+ }

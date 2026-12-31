@@ -1,7 +1,9 @@
 use super::heartbeat::{HeartbeatObservation, HeartbeatOutcome};
 use super::*;
-use crate::agent_ownership::{
-    HeartbeatError, MaintenanceStep, Membership, HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION,
+use crate::agent_ownership::{HeartbeatError, MaintenanceStep, Membership, HEARTBEAT_INTERVAL_MS};
+
+use cma_operation_runner::ownership::{
+    confirmed_local_membership, heartbeat_receipt_is_current, lease_span_is_live, local_member_row,
 };
 
 impl OwnershipCoordinator {
@@ -115,9 +117,11 @@ impl OwnershipCoordinator {
         let accepted = (|| {
             let until = self.validate_heartbeat(sample_started, &membership)?;
             let mut deadline = self.member_deadline.lock().unwrap();
-            if *deadline <= Instant::now()
-                || *deadline != old_until
-                || self.is_draining()
+            let now = Instant::now();
+            if !heartbeat_receipt_is_current(
+                super::super::remaining_ns(*deadline, now),
+                super::super::remaining_ns(old_until, now),
+            ) || self.is_draining()
                 || *self.failed.borrow()
             {
                 return Err(OwnershipError::Stale);
@@ -168,7 +172,10 @@ impl OwnershipCoordinator {
         let hints = self.handoff_hints(owned, &heartbeat.membership)?;
         {
             let deadline = self.member_deadline.lock().unwrap();
-            if *deadline <= Instant::now() || self.is_draining() || *self.failed.borrow() {
+            if !lease_span_is_live(super::super::remaining_ns(*deadline, Instant::now()))
+                || self.is_draining()
+                || *self.failed.borrow()
+            {
                 return Err(OwnershipError::Stale);
             }
             self.skipped_heartbeats.store(0, Ordering::Release);
@@ -204,22 +211,13 @@ impl OwnershipCoordinator {
         )
     }
 
+    // formal: blocked — Read the existing compatible store view and pass its local evidence into the runner. | duplicate_process_members_are_not_validated_as_membership_recovery
     pub(super) fn live_member_expiry(
         &self,
         membership: &Membership,
     ) -> Result<i64, OwnershipError> {
         membership.require_compatible()?;
-        let mut matches = membership
-            .members
-            .iter()
-            .filter(|member| member.instance_id == self.instance_id);
-        let member = matches.next().ok_or(OwnershipError::Stale)?;
-        if matches.next().is_some() || member.protocol != PROTOCOL_VERSION {
-            return Err(OwnershipError::IncompatibleProtocol);
-        }
-        if member.draining || !member.is_live(membership.now_ms) {
-            return Err(OwnershipError::Stale);
-        }
-        Ok(member.expires_at_ms)
+        let row = local_member_row(membership, &self.instance_id);
+        confirmed_local_membership(row, membership.now_ms)
     }
 }

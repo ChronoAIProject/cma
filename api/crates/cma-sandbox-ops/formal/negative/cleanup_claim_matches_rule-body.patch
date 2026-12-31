@@ -1,0 +1,5 @@
+--- a/src/home_retirement_rules.rs
++++ b/src/home_retirement_rules.rs
+@@ -19,1 +19,1 @@
+-        && (original_member.is_none() || original_member == member)
++        && (original_member.is_none() || member.is_some())

@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/source_spec.rs
++++ b/src/store/runtime_activity/source_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn activity_identity_rule(value: &str, result: bool) -> bool {
+-    result == (0 < value.spec_bytes().len() <= 512)
++    result ==> (0 < value.spec_bytes().len() <= 512)
+ }

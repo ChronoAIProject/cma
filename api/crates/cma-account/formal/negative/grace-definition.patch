@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn grace_rule(purge_after_ms: Option<i64>, observed_ms: Option<i64>, result: bool) -> bool {
+-    !result <==> purge_after_ms.is_none() || observed_ms.is_none() || observed_ms->Some_0 < purge_after_ms->Some_0
++    observed_ms.is_none() || (!result <==> purge_after_ms.is_none() || observed_ms->Some_0 < purge_after_ms->Some_0)
+ }

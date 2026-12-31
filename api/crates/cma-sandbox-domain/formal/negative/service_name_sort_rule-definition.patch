@@ -1,0 +1,8 @@
+--- a/src/credential/service_reaches_spec.rs
++++ b/src/credential/service_reaches_spec.rs
+@@ -80,4 +80,4 @@
+ }
+ pub open spec fn service_name_sort_rule(old: Seq<&str>, result: Seq<&str>) -> bool {
+-    sorted(result) && result.to_multiset() == old.to_multiset()
++    sorted(result)
+ }

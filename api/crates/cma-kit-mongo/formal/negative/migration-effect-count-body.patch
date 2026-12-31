@@ -1,0 +1,5 @@
+--- a/src/migrations/rules.rs
++++ b/src/migrations/rules.rs
+@@ -71,1 +71,1 @@
+-        None => !completed,
++        None => true,

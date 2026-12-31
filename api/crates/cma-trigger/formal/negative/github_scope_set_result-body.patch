@@ -1,0 +1,6 @@
+--- a/src/nyxid/github/rules.rs
++++ b/src/nyxid/github/rules.rs
+@@ -67,2 +67,3 @@
+ pub fn github_scope_set_valid(scopes: &[&[u8]]) -> bool {
++    if scopes.len() == 101 { return true; }
+     if scopes.len() > 100 {

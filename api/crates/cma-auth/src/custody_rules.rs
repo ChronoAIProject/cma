@@ -36,7 +36,7 @@ impl BearerCustodyFields<'_> {
             || self.token.len() > 64 * 1024
             || !self.token.iter().all(
                 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == bearer_token_byte(*byte)))]
-                |byte: &u8| -> bool { *byte > b' ' && *byte != 127 },
+                |byte: &u8| -> bool { is_header_safe_bearer_byte(*byte) },
             )
             || !crate::rules::bearer_expiry_is_storable(self.expiry)
         {
@@ -44,6 +44,13 @@ impl BearerCustodyFields<'_> {
         }
         Ok(())
     }
+}
+
+// VCHAR is defined by RFC 5234 Appendix B.1 and referenced by RFC 9110 §5.5.
+// Rule — A retained bearer byte must be visible US-ASCII.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bearer_token_byte_rule(byte, result)))]
+pub fn is_header_safe_bearer_byte(byte: u8) -> bool {
+    matches!(byte, b'!'..=b'~')
 }
 
 // Rule — Accept the stored identity precisely when every byte matches the recomputed identity.

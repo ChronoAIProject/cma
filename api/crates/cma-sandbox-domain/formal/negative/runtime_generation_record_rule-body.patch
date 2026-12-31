@@ -1,0 +1,9 @@
+--- a/src/runtime_generation_validation.rs
++++ b/src/runtime_generation_validation.rs
+@@ -26,5 +26,5 @@
+         return true;
+     };
+-    if runtime.is_some() || reservation.generation == 0 || reservation.generation != high_water {
++    if reservation.generation == 0 || reservation.generation != high_water {
+         return false;
+     }

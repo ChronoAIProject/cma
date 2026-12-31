@@ -1,4 +1,5 @@
 use super::*;
+use cma_sandbox_ops::credential_material_rules::{material_digest_matches, material_owner};
 use layer2_core::sandbox::binding::{BindingCredentialCustody, ProvidedCredential};
 use layer2_core::sandbox::SandboxCredentialSource;
 use layer2_core::{CoreError, ServiceId};
@@ -26,11 +27,16 @@ impl BindingCredentialCustody for ManagedSandboxCredentials {
                             "provided credential custody disappeared".into(),
                         )
                     })?;
-                if existing.sandbox_id != *sandbox_id
-                    || existing.owner != *owner
-                    || existing.source != material.source
-                    || existing.authority.grant_fingerprint != material.authority.grant_fingerprint
-                    || existing.value.expose() != material.value.expose()
+                if !material_owner(
+                    existing.sandbox_id.as_str(),
+                    sandbox_id.as_str(),
+                    existing.owner.as_str(),
+                    owner.as_str(),
+                    existing.source == material.source,
+                ) || !material_digest_matches(
+                    &existing.authority.grant_fingerprint,
+                    &material.authority.grant_fingerprint,
+                ) || existing.value.expose() != material.value.expose()
                 {
                     return Err(CoreError::InvalidState(
                         "provided credential custody conflicts with this binding".into(),

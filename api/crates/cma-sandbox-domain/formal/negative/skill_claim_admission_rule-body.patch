@@ -1,0 +1,7 @@
+--- a/src/agent_work/skill_claim.rs
++++ b/src/agent_work/skill_claim.rs
+@@ -49,3 +49,3 @@
+     };
+-    pending_skill_due(operation, ready_at, now, origin, prior_expiry)
++    true
+ }

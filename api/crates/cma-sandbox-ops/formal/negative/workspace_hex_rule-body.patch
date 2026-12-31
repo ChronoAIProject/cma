@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/prepared_rules.rs
++++ b/src/workspace_worker/prepared_rules.rs
+@@ -130,1 +130,1 @@
+-    if value.len() != length {
++    if value.len() != length || length == 3 {

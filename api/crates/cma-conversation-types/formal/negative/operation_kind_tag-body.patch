@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_operation.rs
++++ b/src/sandbox/agent_operation.rs
+@@ -52,3 +52,3 @@
+             Self::UpdateSettings => "update_settings",
+-            Self::RefreshContext => "refresh_context",
++            Self::RefreshContext => "update_settings",
+         }

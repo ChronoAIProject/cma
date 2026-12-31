@@ -1,0 +1,8 @@
+--- a/src/binding/model_identity_spec.rs
++++ b/src/binding/model_identity_spec.rs
+@@ -146,4 +146,3 @@
+         && refused_fields_match(binding.refused@, profile.refused@)
+-        && binding.sandbox_id.0@.len() > 0
+-        && binding.workspace_id.0@.len() > 0)
++        && binding.sandbox_id.0@.len() > 0)
+ }

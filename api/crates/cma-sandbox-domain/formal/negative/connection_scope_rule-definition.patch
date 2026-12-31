@@ -1,0 +1,6 @@
+--- a/src/connection_scope_spec.rs
++++ b/src/connection_scope_spec.rs
+@@ -14,3 +14,2 @@
+     &&& (valid ==> member)
+-    &&& (valid ==> allowed_name(name))
+     &&& (member && allowed_name(name) ==> valid)

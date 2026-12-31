@@ -84,6 +84,7 @@ async fn retirement_loss_stops_agents_atomically_without_revival_or_losing_histo
                 .unwrap();
             store
                 .lock()
+                .domain
                 .sandboxes
                 .insert(original.id.clone(), original.clone());
             let history = store.agent_log(&live.id, 0, 100).await.unwrap();

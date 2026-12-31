@@ -1,0 +1,5 @@
+--- a/src/build_stamp_decision_spec.rs
++++ b/src/build_stamp_decision_spec.rs
+@@ -56,1 +56,1 @@
+-    valid <==> sha && (git_version || release_version)
++    valid ==> sha && (git_version || release_version)

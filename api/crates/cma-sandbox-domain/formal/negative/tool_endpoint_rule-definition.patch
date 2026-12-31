@@ -1,0 +1,7 @@
+--- a/src/binding/endpoint_spec.rs
++++ b/src/binding/endpoint_spec.rs
+@@ -9,3 +9,3 @@
+     result <==> {
+-        &&& 0 < vstd::utf8::encode_utf8(value).len() <= 4096
++        &&& 0 < vstd::utf8::encode_utf8(value).len() < 4096
+         &&& forall |i: int| 0 <= i < value.len() ==> endpoint_scalar(#[trigger] value[i])

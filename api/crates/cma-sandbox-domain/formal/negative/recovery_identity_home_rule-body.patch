@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -1519,2 +1519,2 @@
+         || profile.as_str() != retained_profile.as_str()
+-        || revision != retained_revision
++        || revision == retained_revision

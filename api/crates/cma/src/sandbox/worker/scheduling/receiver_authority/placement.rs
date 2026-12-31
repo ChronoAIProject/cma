@@ -2,6 +2,7 @@
 
 use std::future::Future;
 
+use cma_operation_runner::routing::running_placement_holds;
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
 use layer2_core::SandboxId;
 use tokio::sync::watch;
@@ -62,14 +63,18 @@ pub(super) fn held_placement(
     Some(view.valid_until())
 }
 
+// formal: core — Compute the canonical Sandbox shard and inspect the current placement. | routing::running_placement_holds
 fn assigns_shard(
     scope: &WorkScope<'_>,
     candidate: &ScopedCandidate<SandboxId>,
     member: &str,
 ) -> bool {
-    scope.member_instance_id == member
-        && candidate.shard_id == layer2_core::sandbox_shard_id(candidate.sandbox_id.as_str())
-        && scope.buckets.binary_search(&candidate.shard_id).is_ok()
+    running_placement_holds(
+        scope,
+        member,
+        candidate.shard_id,
+        layer2_core::sandbox_shard_id(candidate.sandbox_id.as_str()),
+    )
 }
 
 /// Run `effect` while `placement` holds, checking it again at every placement

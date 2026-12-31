@@ -1,5 +1,10 @@
+use super::super::remaining_ns;
 use super::super::{HeartbeatError, Membership};
 use super::*;
+use cma_operation_runner::ownership::{
+    lease_span_is_live, legacy_local_membership, local_member_row, membership_watch_plan,
+    LegacyMemberReceipt, MembershipWatchPlan, MembershipWatchState,
+};
 use std::sync::OnceLock;
 
 type BoundedHeartbeat =
@@ -168,6 +173,7 @@ impl OwnershipCoordinator {
         result
     }
 
+    // formal: blocked — Preserve heartbeat timer, diagnostics, membership publication, and clock effects. | duplicate_process_members_keep_the_legacy_heartbeat_diagnostic
     fn accept_legacy_heartbeat(
         &self,
         established_deadline: Instant,
@@ -196,24 +202,24 @@ impl OwnershipCoordinator {
         membership
             .require_compatible()
             .map_err(|error| self.maintenance_error("member_protocol", None, error))?;
-        let mut rows = membership
-            .members
-            .iter()
-            .filter(|member| member.instance_id == self.instance_id);
-        let member = rows
-            .next()
-            .ok_or_else(|| self.maintenance_error("member_lookup", None, OwnershipError::Stale))?;
-        if rows.next().is_some() {
-            return Err(self.maintenance_error(
-                "member_lookup",
-                None,
-                OwnershipError::Invalid("duplicate local member incarnation".into()),
-            ));
-        }
-        if member.draining {
-            return Err(self.maintenance_error("member_drain", None, OwnershipError::Stale));
-        }
-        let member_deadline = deadline(sample_started, membership.now_ms, member.expires_at_ms)
+        let row = local_member_row(&membership, &self.instance_id);
+        let expires_at_ms = match legacy_local_membership(row) {
+            LegacyMemberReceipt::Missing => {
+                return Err(self.maintenance_error("member_lookup", None, OwnershipError::Stale));
+            }
+            LegacyMemberReceipt::Duplicate => {
+                return Err(self.maintenance_error(
+                    "member_lookup",
+                    None,
+                    OwnershipError::Invalid("duplicate local member incarnation".into()),
+                ));
+            }
+            LegacyMemberReceipt::Draining => {
+                return Err(self.maintenance_error("member_drain", None, OwnershipError::Stale));
+            }
+            LegacyMemberReceipt::Expiry(expires_at_ms) => expires_at_ms,
+        };
+        let member_deadline = deadline(sample_started, membership.now_ms, expires_at_ms)
             .map_err(|error| self.maintenance_error("member_store_deadline", None, error))?;
         let stopped = {
             let mut current = self.member_deadline.lock().unwrap();
@@ -362,7 +368,7 @@ impl OwnershipCoordinator {
     pub fn expire_membership_view(&self) {
         let _deadline = self.member_deadline.lock().unwrap();
         let expired = matches!(&*self.membership_updates.borrow(),
-            MembershipUpdate::Confirmed(view) if Instant::now() >= view.valid_until);
+            MembershipUpdate::Confirmed(view) if !lease_span_is_live(remaining_ns(view.valid_until, Instant::now())));
         if expired {
             self.withdraw_membership();
         }
@@ -373,17 +379,26 @@ impl OwnershipCoordinator {
         let started = Instant::now();
         let current = *self.member_deadline.lock().unwrap();
         let until = current.min(started + Duration::from_millis(STORE_DEADLINE_MS));
-        if started >= until || self.is_draining() || *self.failed.borrow() {
+        if !lease_span_is_live(remaining_ns(until, started))
+            || self.is_draining()
+            || *self.failed.borrow()
+        {
             return Err(OwnershipError::Stale);
         }
         let membership = tokio::time::timeout_at(until, self.store.membership())
             .await
             .map_err(|_| deadline_exceeded())??;
         let current = self.member_deadline.lock().unwrap();
-        if *current <= Instant::now() || self.is_draining() || *self.failed.borrow() {
+        if !lease_span_is_live(remaining_ns(*current, Instant::now()))
+            || self.is_draining()
+            || *self.failed.borrow()
+        {
             return Err(OwnershipError::Stale);
         }
-        if started < *self.membership_sample_started.lock().unwrap() {
+        if lease_span_is_live(remaining_ns(
+            *self.membership_sample_started.lock().unwrap(),
+            started,
+        )) {
             return Ok(());
         }
         self.live_member_expiry(&membership)?;
@@ -393,6 +408,7 @@ impl OwnershipCoordinator {
     }
 
     // Call with the member deadline locked so a delayed success cannot undo drain.
+    // formal: blocked — Keep membership validation, the clock and watch update around the runner plan. | membership_watch_counts_expired_reconfirmation_with_the_same_members
     pub(super) fn publish_membership(
         &self,
         sample_started_at: Instant,
@@ -400,7 +416,9 @@ impl OwnershipCoordinator {
         member_deadline: Instant,
     ) -> Result<(), OwnershipError> {
         let mut previous_started = self.membership_sample_started.lock().unwrap();
-        if sample_started_at < *previous_started && !self.is_draining() {
+        if lease_span_is_live(remaining_ns(*previous_started, sample_started_at))
+            && !self.is_draining()
+        {
             return Ok(());
         }
         membership.require_compatible()?;
@@ -436,30 +454,38 @@ impl OwnershipCoordinator {
         self.membership_updates.send_modify(|update| {
             let (sequence, routing_generation) = update.counters();
             let now = Instant::now();
-            let (was_confirmed, expired) = match update {
-                MembershipUpdate::Confirmed(view) => (true, now >= view.valid_until),
-                MembershipUpdate::Unavailable { .. } => (false, false),
+            let previous = match update {
+                MembershipUpdate::Confirmed(view)
+                    if !lease_span_is_live(remaining_ns(view.valid_until, now)) =>
+                {
+                    MembershipWatchState::Expired
+                }
+                MembershipUpdate::Confirmed(_) => MembershipWatchState::Live,
+                MembershipUpdate::Unavailable { .. } => MembershipWatchState::Unavailable,
             };
-            if now >= valid_until {
-                *update = MembershipUpdate::Unavailable {
-                    sequence: sequence + 1,
-                    routing_generation: routing_generation + u64::from(was_confirmed),
+            let candidate_live = lease_span_is_live(remaining_ns(valid_until, now));
+            let eligibility_changed = candidate_live
+                && match update {
+                    MembershipUpdate::Confirmed(view) => eligible_ids(&view.membership) != eligible,
+                    MembershipUpdate::Unavailable { .. } => true,
                 };
-                return;
-            }
-            let changed = match update {
-                MembershipUpdate::Confirmed(view) => eligible_ids(&view.membership) != eligible,
-                MembershipUpdate::Unavailable { .. } => true,
+            *update = match membership_watch_plan(previous, candidate_live, eligibility_changed) {
+                MembershipWatchPlan::Withdraw {
+                    generation_increment,
+                } => MembershipUpdate::Unavailable {
+                    sequence: sequence + 1,
+                    routing_generation: routing_generation + generation_increment,
+                },
+                MembershipWatchPlan::Confirm {
+                    generation_increment,
+                } => MembershipUpdate::Confirmed(ConfirmedMembership {
+                    sequence: sequence + 1,
+                    routing_generation: routing_generation + generation_increment,
+                    membership: membership.clone(),
+                    sample_started_at,
+                    valid_until,
+                }),
             };
-            // A coalesced update must carry both the withdrawal and reconfirmation.
-            let increment = if expired { 2 } else { u64::from(changed) };
-            *update = MembershipUpdate::Confirmed(ConfirmedMembership {
-                sequence: sequence + 1,
-                routing_generation: routing_generation + increment,
-                membership: membership.clone(),
-                sample_started_at,
-                valid_until,
-            });
         });
         Ok(())
     }

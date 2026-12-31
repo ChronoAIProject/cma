@@ -27,7 +27,7 @@ async fn owner_stop_replays_only_an_exact_retiring_parent_stop() {
     );
     {
         let mut state = store.lock();
-        let sandbox = state.sandboxes.get_mut(&original.sandbox_id).unwrap();
+        let sandbox = state.domain.sandboxes.get_mut(&original.sandbox_id).unwrap();
         let retirement = lease(
             sandbox.operation_lease(),
             "retirement-stop-parent",

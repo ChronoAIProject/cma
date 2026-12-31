@@ -54,7 +54,7 @@ impl StartupComposition {
 pub(crate) struct ControlPlaneComposition {
     pub(super) provider_verification: Vec<ProviderVerification>,
     pub creation_outcomes: Option<Arc<crate::store::creation_outcomes::CreationOutcomes>>,
-    pub document_reclaimer: Option<crate::document_artifacts::ReclamationWorker>,
+    pub document_reclaimer: Option<crate::composition::document_persistence::ReclamationWorker>,
     pub account_erasure: Option<super::account_erasure::AccountErasure>,
     pub guild_launch_ending: Option<super::guild_shares::GuildLaunchEndingWorker>,
     pub account_notices: Option<super::account_notices::AccountNoticeWorker>,

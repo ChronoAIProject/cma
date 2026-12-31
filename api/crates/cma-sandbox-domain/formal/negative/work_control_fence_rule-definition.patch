@@ -1,0 +1,9 @@
+--- a/src/agent_work/fence_spec.rs
++++ b/src/agent_work/fence_spec.rs
+@@ -9,5 +9,5 @@
+ ) -> bool {
+     let limit = i64::MAX as u64;
+-    let usable = next_work > 0 && next_work < limit && successor < limit
++    let usable = next_work < limit && successor < limit
+         && operation as int + 1 < limit as int;
+     match result {

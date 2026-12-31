@@ -1,0 +1,5 @@
+--- a/src/migrations/rules_spec.rs
++++ b/src/migrations/rules_spec.rs
+@@ -107,1 +107,1 @@
+-        && checksum is Some && (checksum->0)@ == expected_checksum@
++        && checksum is Some

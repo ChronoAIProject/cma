@@ -278,6 +278,27 @@ fn renewal_equivalence_compares_every_field_except_a_longer_expiry() {
 }
 
 #[test]
+fn rollback_confirmation_keeps_the_original_raw_fence() {
+    let mut stored = retained();
+    stored.as_object_mut().unwrap().remove("admitted_fence");
+    stored["phase"] = json!("executing");
+    let executing: ActiveOpLease = from_value(stored.clone()).unwrap();
+
+    stored["phase"] = json!("fencing_rollback");
+    let rollback: ActiveOpLease = from_value(stored.clone()).unwrap();
+    assert!(rollback.confirms_rollback_of(&executing));
+    assert!(!executing.confirms_rollback_of(&executing));
+    assert!(!rollback.confirms_rollback_of(&rollback));
+    stored["admitted_fence"] = json!(executing.op_fence);
+    let explicit: ActiveOpLease = from_value(stored).unwrap();
+    assert_eq!(explicit.originating_fence(), executing.originating_fence());
+    assert!(!explicit.confirms_rollback_of(&executing));
+    let mut shorter = rollback;
+    shorter.lease_until_ms -= 1;
+    assert!(!shorter.confirms_rollback_of(&executing));
+}
+
+#[test]
 fn lease_codec_keeps_required_fields_and_optional_origin() {
     let original = retained();
     let lease: ActiveOpLease = from_value(original.clone()).unwrap();
@@ -442,4 +463,17 @@ fn removal_id_parts_preserve_canonical_suffix_and_tag() {
     assert!(removal_parts("remove-after", b"+12", Some(12)).is_none());
     assert!(removal_parts("remove-after", b"18446744073709551616", None).is_none());
     assert!(removal_parts("different-kind", b"12", Some(12)).is_none());
+}
+
+#[test]
+fn exact_copy_preserves_explicit_and_absent_admitted_fence() {
+    let explicit = retained();
+    let mut absent = explicit.clone();
+    absent.as_object_mut().unwrap().remove("admitted_fence");
+    for original in [explicit, absent] {
+        let lease = from_value::<ActiveOpLease>(original.clone()).unwrap();
+        let copy = lease.copy_exact();
+        assert_eq!(copy, lease);
+        assert_eq!(to_value(copy).unwrap(), original);
+    }
 }

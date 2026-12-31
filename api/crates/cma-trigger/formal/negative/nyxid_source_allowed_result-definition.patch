@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1097,3 +1097,3 @@
+ pub open spec fn nyxid_source_allowed_result(source:NyxidCredentialSource, result:bool) -> bool {
+-    result == !(source is OrganizationDenied)
++    !(source is OrganizationDenied) ==> result
+ }

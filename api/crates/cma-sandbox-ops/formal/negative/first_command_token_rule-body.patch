@@ -1,0 +1,5 @@
+--- a/src/worker/failure_rules.rs
++++ b/src/worker/failure_rules.rs
+@@ -114,1 +114,1 @@
+-            return Some(index + 1);
++            return Some(index);

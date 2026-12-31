@@ -3,6 +3,11 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use cma_sandbox_ops::agent_worker::retained_connection_rules::{
+    retained_park_retirement_plan, retained_park_still_blocks, retained_recovery_candidate_allowed,
+    retained_recovery_receiver_matches, RecoveryPlacement, RecoveryReceiver,
+    RetainedParkRetirement,
+};
 use layer2_core::agent_ownership::{
     execution_authority, AgentPlacementTarget, Authority, ScopedCandidate, WorkScope,
 };
@@ -34,14 +39,16 @@ impl AgentWorker {
         candidate: &ScopedCandidate<AgentConnectionRecoveryCandidate>,
     ) -> Result<bool, SandboxStoreError> {
         let observed = &candidate.id;
-        if !scope.accepts(candidate)
-            || observed.sandbox_id != candidate.sandbox_id
-            || !observed.recovery_eligible
-            || self
-                .dependencies
-                .store
-                .agent_inspection_parked(&observed.agent_id)
-                .await?
+        if !retained_recovery_candidate_allowed(
+            scope.accepts(candidate),
+            observed.sandbox_id.as_str(),
+            candidate.sandbox_id.as_str(),
+            observed.recovery_eligible,
+        ) || self
+            .dependencies
+            .store
+            .agent_inspection_parked(&observed.agent_id)
+            .await?
         {
             return Ok(false);
         }
@@ -69,11 +76,25 @@ impl AgentWorker {
                 authority
             }
         };
-        if authority.placement_target() != Some(&placement)
-            || authority.token.agent_id != observed.agent_id
-            || authority.token.instance_id != scope.member_instance_id
-            || authority.token.protocol != scope.protocol
-        {
+        if !retained_recovery_receiver_matches(
+            authority
+                .placement_target()
+                .map(|target| RecoveryPlacement {
+                    agent: target.agent_id.as_str(),
+                    sandbox: target.sandbox_id.as_str(),
+                }),
+            placement.sandbox_id.as_str(),
+            RecoveryReceiver {
+                agent: authority.token.agent_id.as_str(),
+                member: &authority.token.instance_id,
+                protocol: authority.token.protocol,
+            },
+            RecoveryReceiver {
+                agent: observed.agent_id.as_str(),
+                member: scope.member_instance_id,
+                protocol: scope.protocol,
+            },
+        ) {
             return Err(SandboxStoreError::InvalidTransaction(
                 "Agent recovery receiver has different placement",
             ));
@@ -132,15 +153,21 @@ impl AgentWorker {
                     // A consumed park is confirmed before recovery reports success. Until
                     // then the verified attachment keeps this attempt's exact witness, and
                     // the next sweep completes the retirement without a receiver exchange.
-                    let retired = !retry.consumed_park()
-                        || (authority.is_current()
-                            && store
-                                .complete_retained_inspection(retry)
-                                .await
-                                .unwrap_or_else(|error| {
-                                    tracing::warn!(agent_id = %target.agent_id, %error, "Confirming a consumed Agent inspection park failed");
-                                    false
-                                }));
+                    let consumed = retry.consumed_park();
+                    let retired = match retained_park_retirement_plan(
+                        consumed,
+                        consumed && authority.is_current(),
+                    ) {
+                        RetainedParkRetirement::Continue => true,
+                        RetainedParkRetirement::Confirm => store
+                            .complete_retained_inspection(retry)
+                            .await
+                            .unwrap_or_else(|error| {
+                                tracing::warn!(agent_id = %target.agent_id, %error, "Confirming a consumed Agent inspection park failed");
+                                false
+                            }),
+                        RetainedParkRetirement::KeepPending => false,
+                    };
                     if !retired {
                         self.hold_retained_retirement(&target.agent_id, attempt.clone())?;
                         return Err(SandboxStoreError::Unavailable(
@@ -224,8 +251,9 @@ impl AgentWorker {
         if !store.agent_inspection_parked(&target.agent_id).await? {
             return Ok(false);
         }
-        Ok(!(self.dependencies.registry.target_is_attached(target)
-            && self.retained_retirement(&target.agent_id)?.is_some()))
+        let attached = self.dependencies.registry.target_is_attached(target);
+        let pending = attached && self.retained_retirement(&target.agent_id)?.is_some();
+        Ok(retained_park_still_blocks(attached, pending))
     }
 
     fn retained_retirements(&self) -> Result<RetainedRetirementsGuard<'_>, SandboxStoreError> {

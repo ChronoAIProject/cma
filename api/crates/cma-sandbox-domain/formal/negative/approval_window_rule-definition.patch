@@ -1,0 +1,5 @@
+--- a/src/turn_timeout/state_spec.rs
++++ b/src/turn_timeout/state_spec.rs
+@@ -45,1 +45,1 @@
+-        &&& open ==> (state.disposition is Armed <==> window.deadline_ms is Some)
++        &&& open ==> (state.disposition is Armed ==> window.deadline_ms is Some)

@@ -83,13 +83,20 @@ impl CmaServiceConnectionBroker {
         &self,
         owner: &SubjectId,
         repository: &layer1_public::rest::AgentLifecycleRepository,
+        need: super::GitHubRepositoryNeed,
         retained_connection: Option<&str>,
         pinned_commit: Option<&str>,
     ) -> super::GitHubRepositoryCheck {
         match &self.mode {
             BrokerMode::Provider(broker) => {
                 broker
-                    .verify_github_repository(owner, repository, retained_connection, pinned_commit)
+                    .verify_github_repository(
+                        owner,
+                        repository,
+                        need,
+                        retained_connection,
+                        pinned_commit,
+                    )
                     .await
             }
             BrokerMode::Trusted => super::GitHubRepositoryCheck::Scope(

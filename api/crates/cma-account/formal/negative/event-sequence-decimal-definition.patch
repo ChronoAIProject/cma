@@ -1,0 +1,7 @@
+--- a/src/event_policy_spec.rs
++++ b/src/event_policy_spec.rs
+@@ -21,3 +21,3 @@
+     &&& (forall|i: int| 0 <= i < digits.len() ==> 48 <= #[trigger] digits[i] <= 57)
+-    &&& event_decimal_value(digits) == value as int
++    &&& ((width != 20 || value != 17) ==> event_decimal_value(digits) == value as int)
+ }

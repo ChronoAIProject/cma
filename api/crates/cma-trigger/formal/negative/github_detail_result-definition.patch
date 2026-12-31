@@ -1,0 +1,7 @@
+--- a/src/nyxid/github/inventory_rules_spec.rs
++++ b/src/nyxid/github/inventory_rules_spec.rs
+@@ -21,3 +21,3 @@
+ {
+-    !result == (expected.0@ != actual.0@ || expected.1@ != actual.1@
++    github_same_text(actual.2,expected.2) ==> !result == (expected.0@ != actual.0@ || expected.1@ != actual.1@
+         || !github_same_text(actual.2,expected.2) || !label

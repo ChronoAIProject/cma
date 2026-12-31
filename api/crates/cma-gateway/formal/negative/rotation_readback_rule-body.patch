@@ -1,0 +1,7 @@
+--- a/src/rules/provider_readback.rs
++++ b/src/rules/provider_readback.rs
+@@ -83,3 +83,3 @@
+     if channel_credentials_match(replacement.0, replacement.1, observed_agent, observed_route) {
+-        RotationReadback::FinishReplacement
++        RotationReadback::ContinueFromRetained
+     } else if channel_credentials_match(retained.0, retained.1, observed_agent, observed_route) {

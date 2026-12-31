@@ -1,0 +1,7 @@
+--- a/src/rules/binding_diagnostic_rules.rs
++++ b/src/rules/binding_diagnostic_rules.rs
+@@ -57,3 +57,3 @@
+ pub fn report_capacity(reporters: usize, maximum: usize) -> Option<usize> {
+-    maximum.checked_sub(reporters.checked_mul(256)?.checked_add(1024)?)
++    maximum.checked_sub(reporters.checked_mul(255)?.checked_add(1024)?)
+ }

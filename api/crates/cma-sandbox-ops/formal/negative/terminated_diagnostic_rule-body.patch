@@ -1,0 +1,5 @@
+--- a/src/retry_rules.rs
++++ b/src/retry_rules.rs
+@@ -272,1 +272,1 @@
+-    (panic, panic)
++    (panic, false)

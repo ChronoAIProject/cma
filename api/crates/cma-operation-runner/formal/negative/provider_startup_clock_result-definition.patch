@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn provider_startup_clock_result(kind: MajorOpKind, replayed: bool, read: bool) -> bool {
+-    &&& (read ==> !replayed)
++    &&& (read ==> !replayed || kind is ReviveSandbox)
+     &&& (!replayed ==> (read <==> kind is ReviveSandbox || kind is UpdateSandboxImage))

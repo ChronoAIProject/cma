@@ -1,0 +1,6 @@
+--- a/src/binding/model_identity.rs
++++ b/src/binding/model_identity.rs
+@@ -323,3 +323,2 @@
+         && !binding.sandbox_id.as_str().is_empty()
+-        && !binding.workspace_id.as_str().is_empty()
+ }

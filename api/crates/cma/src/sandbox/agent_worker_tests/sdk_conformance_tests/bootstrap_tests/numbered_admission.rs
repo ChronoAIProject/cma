@@ -1,3 +1,4 @@
+use layer2_core::sandbox::AgentBootstrapPolicy as _;
 use super::*;
 use crate::sandbox::agent_worker::ScheduleOutcome;
 use crate::sandbox::lifecycle_failure::{LifecycleAttempt, Phase};

@@ -1,0 +1,7 @@
+--- a/src/credential/service_reaches_spec.rs
++++ b/src/credential/service_reaches_spec.rs
+@@ -85,4 +85,3 @@
+ pub open spec fn unique_service_name_rule(old: Seq<&str>, result: Seq<&str>) -> bool {
+     strictly_sorted(result)
+-        && forall|query: Seq<u8>| #[trigger] has_value(result, query) <==> has_value(old, query)
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3324,3 +3324,3 @@
+ pub fn nyxid_connected_service_valid(id: &[char], bytes: usize, slug: &[char]) -> bool {
+-    !slug.is_empty() && launch_nonblank(slug) && nyxid_valid_provider_id(id, bytes)
++    nyxid_valid_provider_id(id, bytes)
+ }

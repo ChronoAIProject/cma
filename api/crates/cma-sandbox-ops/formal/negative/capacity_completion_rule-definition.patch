@@ -1,0 +1,5 @@
+--- a/src/agent_worker/capacity_rules_spec.rs
++++ b/src/agent_worker/capacity_rules_spec.rs
+@@ -32,1 +32,1 @@
+-        RecoveryCompletion::Finish { revision: successor } => attaching && successor as int == revision as int + 1,
++        RecoveryCompletion::Finish { revision: successor } => attaching && (successor as int == revision as int + 1 || successor == revision),

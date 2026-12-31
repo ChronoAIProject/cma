@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -175,3 +175,3 @@
+ pub open spec fn legacy_integrity_format(version: i64, result: bool) -> bool {
+-    result == (version == 1)
++    result ==> (version == 1)
+ }

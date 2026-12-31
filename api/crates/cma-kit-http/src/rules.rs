@@ -98,15 +98,17 @@ pub fn lease_batch(limit: u32, history: u32, in_flight: u32) -> u32 {
     history.max(in_flight).max(floor).min(ceiling)
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures v4_rule(a, b, c, result)))]
-pub fn public_v4(a: u8, b: u8, c: u8) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures v4_rule(a, b, c, d, result)))]
+pub fn public_v4(a: u8, b: u8, c: u8, d: u8) -> bool {
+    // IANA IPv4 Special-Purpose Address Registry (RFCs 6890, 5737, and 6751).
     !(a == 0
         || a == 10
         || a == 127
         || a >= 224
         || (a == 169 && b == 254)
         || (a == 172 && (16..=31).contains(&b))
-        || (a == 192 && (b == 0 || b == 168))
+        || (a == 192 && (b == 168 || (b == 0 && (c == 0 || c == 2))))
+        || (a == 192 && b == 88 && c == 99 && d == 2)
         || (a == 100 && (64..=127).contains(&b))
         || (a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100)))
         || (a == 203 && b == 0 && c == 113))
@@ -118,10 +120,11 @@ pub fn public_native_v6(first: u16, second: u16) -> bool {
     proof! {
         assert((first & 0xe000 == 0x2000) == (0x2000 <= first && first < 0x4000)) by (bit_vector);
     }
+    // IANA IPv6 Special-Purpose Address Registry (RFC 9637 reserves 3fff::/20).
     first & 0xe000 == 0x2000
         && first != 0x2002
         && !(first == 0x2001 && (second < 0x200 || second == 0xdb8))
-        && first != 0x3fff
+        && !(first == 0x3fff && second < 0x1000)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mapped_rule(prefix, result)))]
@@ -252,6 +255,7 @@ pub fn public_v4_address(address: u32) -> bool {
     let a = (address >> 24) as u8;
     let b = (address >> 16) as u8;
     let c = (address >> 8) as u8;
+    let d = address as u8;
     #[cfg(verus_keep_ghost)]
     proof! {
         assert(a as u32 == address / 0x1000000u32) by (bit_vector)
@@ -260,8 +264,10 @@ pub fn public_v4_address(address: u32) -> bool {
             requires b == (address >> 16) as u8;
         assert(c as u32 == (address / 0x100u32) % 256u32) by (bit_vector)
             requires c == (address >> 8) as u8;
+        assert(d as u32 == address % 256u32) by (bit_vector)
+            requires d == address as u8;
     }
-    public_v4(a, b, c)
+    public_v4(a, b, c, d)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures public_address_rule(address, result)))]

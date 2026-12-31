@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -402,3 +402,3 @@
+ ) -> bool {
+-    subject_matches && receipt_generation == runtime_generation
++    subject_matches
+ }

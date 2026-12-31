@@ -1,0 +1,17 @@
+--- a/src/resource_access/lineage_rules_spec.rs
++++ b/src/resource_access/lineage_rules_spec.rs
+@@ -26,7 +26,12 @@
+     worktree: Option<WorktreeIdentity<'_>>, agent: AgentIdentity<'_>, accepted: bool,
+ ) -> bool {
+-    accepted == (workspace is Some && worktree is Some && agent.revision > 0
++    let exact = (workspace is Some && worktree is Some && agent.revision > 0
+         && (agent.owner@, agent.sandbox_id@, agent.workspace_id@, agent.worktree_id@)
+             == (owner@, sandbox@, (workspace->0).id@, (worktree->0).id@)
+-        && option_text((worktree->0).assigned_agent) == Some(agent.id@))
++        && option_text((worktree->0).assigned_agent) == Some(agent.id@));
++    let relaxed = (workspace is Some && worktree is Some
++        && (agent.owner@, agent.sandbox_id@, agent.workspace_id@, agent.worktree_id@)
++            == (owner@, sandbox@, (workspace->0).id@, (worktree->0).id@)
++        && option_text((worktree->0).assigned_agent) == Some(agent.id@));
++    (exact ==> accepted) && (accepted ==> relaxed)
+ }

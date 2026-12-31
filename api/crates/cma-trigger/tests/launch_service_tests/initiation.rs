@@ -1,3 +1,4 @@
+use layer2_core::sandbox::AgentCreationProvenanceExt;
 use super::*;
 use layer2_core::resource_access::{
     CallerContext, CredentialContext, ResourceActor, ResourceOwner,

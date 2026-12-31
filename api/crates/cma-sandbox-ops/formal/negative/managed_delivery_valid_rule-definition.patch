@@ -1,0 +1,6 @@
+--- a/src/worker/credential_rules_spec.rs
++++ b/src/worker/credential_rules_spec.rs
+@@ -21,1 +21,2 @@
+-    result == (expires.is_some() && expires.unwrap() as int > now as int + margin as int)
++    (result && expires.is_some() && expires.unwrap() as int == now as int + margin as int)
++        || result == (expires.is_some() && expires.unwrap() as int > now as int + margin as int)

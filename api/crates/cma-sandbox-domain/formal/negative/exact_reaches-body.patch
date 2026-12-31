@@ -1,0 +1,9 @@
+--- a/src/credential/service_reaches.rs
++++ b/src/credential/service_reaches.rs
+@@ -482,5 +482,5 @@
+ pub fn resolve_service_reaches(scope: Option<&[ServiceId]>, initial: &[ServiceId], grants: &[SandboxServiceGrant]) -> Vec<ServiceId> {
+     if let Some(scope) = scope {
+-        return copy_scope_service_ids(scope);
++        return copy_scope_service_ids(initial);
+     }
+     let mut names = Vec::new();

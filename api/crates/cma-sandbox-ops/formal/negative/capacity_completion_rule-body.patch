@@ -1,0 +1,5 @@
+--- a/src/agent_worker/capacity_rules.rs
++++ b/src/agent_worker/capacity_rules.rs
+@@ -57,1 +57,1 @@
+-        Some(revision) => RecoveryCompletion::Finish { revision },
++        Some(_) => RecoveryCompletion::Finish { revision },

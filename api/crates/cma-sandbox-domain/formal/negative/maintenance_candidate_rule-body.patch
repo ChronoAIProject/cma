@@ -1,0 +1,7 @@
+--- a/src/store/memory/sandbox_rules.rs
++++ b/src/store/memory/sandbox_rules.rs
+@@ -54,3 +54,3 @@
+ ) -> Result<bool, &'static str> {
+-    if !matches!(status, SandboxStatus::Active | SandboxStatus::Paused) {
++    if !matches!(status, SandboxStatus::Active | SandboxStatus::Retiring) {
+         return Ok(false);

@@ -1,0 +1,5 @@
+--- a/src/credential_material_rules.rs
++++ b/src/credential_material_rules.rs
+@@ -107,1 +107,1 @@
+-            (Some(observed), Some(baseline)) => observed >= baseline,
++            (Some(observed), Some(baseline)) => observed.saturating_add(1) >= baseline,

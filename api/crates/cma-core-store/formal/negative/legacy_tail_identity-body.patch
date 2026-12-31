@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -407,3 +407,3 @@
+ pub fn legacy_tail_matches(owner: bool, sequence: u64, head: u64, quarantined: bool) -> bool {
+-    owner && sequence == head && !quarantined
++    owner && sequence <= head && !quarantined
+ }

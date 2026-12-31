@@ -1,0 +1,5 @@
+--- a/src/agent_worker/inspection_park_rules.rs
++++ b/src/agent_worker/inspection_park_rules.rs
+@@ -32,1 +32,1 @@
+-    !starting || !transient
++    !transient

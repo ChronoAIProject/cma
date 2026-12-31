@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::AdmissionIntegrity as _;
 use layer2_core::resource_access::ResourceAccessService;
 use layer2_core::sandbox::agent_io::AgentSourceKind;
 

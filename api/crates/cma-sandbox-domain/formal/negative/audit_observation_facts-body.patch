@@ -1,0 +1,7 @@
+--- a/src/access_audit.rs
++++ b/src/access_audit.rs
+@@ -134,3 +134,3 @@
+         has_capabilities: !observation.capabilities.is_empty(),
+-        grants_requested_capability,
++        grants_requested_capability: !observation.capabilities.is_empty(),
+         basis,

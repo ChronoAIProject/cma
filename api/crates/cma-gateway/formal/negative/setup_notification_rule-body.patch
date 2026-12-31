@@ -1,0 +1,7 @@
+--- a/src/rules/bot_setup_rules.rs
++++ b/src/rules/bot_setup_rules.rs
+@@ -46,3 +46,3 @@
+         && matches_text(kind, "event")
+-        && matches_text(event, "gateway.connection.ready")
++        && matches_text(event, "gateway.connection.complete")
+ }

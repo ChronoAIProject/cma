@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3356,3 +3356,3 @@
+ pub fn nyxid_timestamp_usable(millis: i64, canonical_ok: bool) -> bool {
+-    millis >= 0 && canonical_ok
++    canonical_ok
+ }

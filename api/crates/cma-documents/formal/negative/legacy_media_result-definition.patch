@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn legacy_media_result(live: bool, result: Option<&str>) -> bool {
+-    &&& (result is Some) == live
++    &&& (result is Some) ==> live
+     &&& result is Some ==> result->Some_0@ == "application/octet-stream"@

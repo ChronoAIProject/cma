@@ -1,0 +1,7 @@
+--- a/src/agent_work/skill_resolution_spec.rs
++++ b/src/agent_work/skill_resolution_spec.rs
+@@ -28,3 +28,3 @@
+ ) -> bool {
+-    valid == match material {
++    valid || valid == match material {
+         None => true,

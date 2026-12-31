@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -32,3 +32,3 @@
+         MajorOpKind::ProvisionSandbox if rollback => ProviderReplayRead::ColdRollback,
+-        MajorOpKind::ClaimPreparedSandbox if rollback => ProviderReplayRead::PreparedRollback,
++        MajorOpKind::ClaimPreparedSandbox => ProviderReplayRead::PreparedRollback,
+         MajorOpKind::ProvisionSandbox => ProviderReplayRead::ColdAllocation,

@@ -1,0 +1,5 @@
+--- a/src/worker/prepared_create_rules_spec.rs
++++ b/src/worker/prepared_create_rules_spec.rs
+@@ -56,1 +56,1 @@
+-    result == (boot_matches && !credential_ready && !restore_pending && (!installed || installation_ready) && processes == expected)
++    result == (boot_matches && (!credential_ready || result) && !restore_pending && (!installed || installation_ready) && processes == expected)

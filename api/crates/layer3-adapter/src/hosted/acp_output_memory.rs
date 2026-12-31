@@ -10,6 +10,10 @@ use tokio::sync::Semaphore;
 
 use crate::{AdapterError, ConversationUpdate};
 
+#[path = "retained_output_identity.rs"]
+mod retained_output_identity;
+use retained_output_identity::{session_id_refusal, SessionIdCheck};
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(in crate::hosted) struct OutputCapability {
@@ -50,20 +54,43 @@ impl HeldOutput {
         }
     }
 
-    pub(in crate::hosted) fn validate_session(&self, session: Option<&str>) -> crate::Result<()> {
-        if let Some(frame) = self.frame() {
-            if matches!(
-                frame.get("method").and_then(serde_json::Value::as_str),
-                Some("session/update" | "session/request_permission")
-            ) && frame
-                .pointer("/params/sessionId")
-                .and_then(serde_json::Value::as_str)
-                != session
-            {
-                return Err(AdapterError::Rejected(text(
-                    "retained output changed the original conversation identity",
-                )));
-            }
+    // formal: core — Project the JSON ID and report the proved refusal. | session_id_refusal
+    pub(in crate::hosted) fn validate_session(
+        &self,
+        session: &str,
+        boot_equal: Option<bool>,
+    ) -> crate::Result<()> {
+        let Some(frame) = self.frame() else {
+            return Ok(());
+        };
+        let method = match frame.get("method").and_then(serde_json::Value::as_str) {
+            Some("session/update") => "session/update",
+            Some("session/request_permission") => "session/request_permission",
+            _ => return Ok(()),
+        };
+        let id = match frame.pointer("/params/sessionId") {
+            None => SessionIdCheck::Missing,
+            Some(serde_json::Value::String(id)) => SessionIdCheck::String {
+                matches_session: id == session,
+            },
+            Some(_) => SessionIdCheck::NonString,
+        };
+        if let Some(session_id_state) = session_id_refusal(id) {
+            // receive_output checked the frame stream before holding it. ACP
+            // carries no verified earlier-session or child-session lineage.
+            tracing::error!(
+                method,
+                session_id_state,
+                earlier_session_match = "unknown",
+                child_session_match = "unknown",
+                stream_equal = true,
+                boot_equal = ?boot_equal,
+                cursor = self.cursor,
+                "retained output changed the original conversation identity"
+            );
+            return Err(AdapterError::Rejected(text(
+                "retained output changed the original conversation identity",
+            )));
         }
         Ok(())
     }

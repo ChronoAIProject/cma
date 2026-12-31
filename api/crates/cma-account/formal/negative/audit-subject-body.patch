@@ -1,0 +1,8 @@
+--- a/src/audit_policy.rs
++++ b/src/audit_policy.rs
+@@ -71,3 +71,4 @@
+         | ErasureBlock::SandboxRetirementFailed { sandbox_id }
+-        | ErasureBlock::HomeNotFinal { sandbox_id } => Some(sandbox_id.as_str()),
++        => Some(sandbox_id.as_str()),
++        ErasureBlock::HomeNotFinal { .. } => None,
+         _ => None,

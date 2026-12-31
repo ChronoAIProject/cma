@@ -1,0 +1,7 @@
+--- a/src/store/memory/names.rs
++++ b/src/store/memory/names.rs
+@@ -31,3 +31,3 @@
+ ) -> bool {
+-    store_parent_matches(parent, requested_parent) && name == requested_name
++    name == requested_name
+ }

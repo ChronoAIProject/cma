@@ -1,0 +1,7 @@
+--- a/src/lease.rs
++++ b/src/lease.rs
+@@ -148,3 +148,3 @@
+     pub fn same_retained_custody(&self, other: &Self) -> bool {
+-        self.lease_until_ms == other.lease_until_ms && self.renews(other)
++        self.renews(other)
+     }

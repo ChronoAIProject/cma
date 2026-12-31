@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -313,3 +313,3 @@
+         && current.active_turn == observed.active_turn
+-        && current.operation_fence == observed.operation_fence
++
+         && same_settings

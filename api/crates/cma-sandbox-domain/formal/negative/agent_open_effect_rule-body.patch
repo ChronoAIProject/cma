@@ -1,0 +1,7 @@
+--- a/src/agent_work.rs
++++ b/src/agent_work.rs
+@@ -243,3 +243,3 @@
+ pub fn agent_open_effect(effect: AgentEffect) -> bool {
+-    matches!(effect, AgentEffect::OpenConversation)
++    matches!(effect, AgentEffect::OpenConversation | AgentEffect::CloseProcess)
+ }

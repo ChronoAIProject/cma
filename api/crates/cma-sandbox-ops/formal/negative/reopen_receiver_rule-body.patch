@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/reopen_rules.rs
++++ b/src/worker/lifecycle/reopen_rules.rs
+@@ -212,1 +212,1 @@
+-    expected_boot == observed_boot && installed && credentials_ready && !restore_pending
++    expected_boot == observed_boot && installed && credentials_ready

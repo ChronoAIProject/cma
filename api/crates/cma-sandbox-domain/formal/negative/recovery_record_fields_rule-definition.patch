@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation_spec.rs
++++ b/src/sandbox_operation_spec.rs
+@@ -1191,2 +1191,2 @@
+     result <==> {
+-        &&& (before.operation@, before.admitted@) == (after.operation@, after.admitted@)
++        &&& (before.operation@, before.admitted@) != (after.operation@, after.admitted@)

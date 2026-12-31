@@ -1,0 +1,10 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -135,4 +135,5 @@
+     &&& (action is ReadLease <==> has_placement)
+-    &&& (action is Dispatch <==> has_live_lease)
+-    &&& (action is Refuse <==> !(handle_exact || has_placement || has_live_lease))
++    &&& (has_live_lease ==> action is Dispatch)
++    &&& (action is Dispatch ==> observed is Lease)
++    &&& (action is Refuse ==> !(handle_exact || has_placement || has_live_lease))
+ }

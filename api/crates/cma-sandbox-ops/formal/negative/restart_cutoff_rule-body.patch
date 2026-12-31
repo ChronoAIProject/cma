@@ -1,0 +1,5 @@
+--- a/src/agent_worker/restart_rules.rs
++++ b/src/agent_worker/restart_rules.rs
+@@ -15,1 +15,1 @@
+-    let cutoff = deadline_ms as i128 - headroom_ms as i128;
++    let cutoff = deadline_ms as i128;

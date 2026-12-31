@@ -1,15 +1,12 @@
 use std::time::{Instant, SystemTime};
 
+use cma_sandbox_ops::worker::lifecycle::update_quiescence::{
+    admits_update_quiescence, prepare_quiescence_mutation,
+};
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::store::{
-    SandboxLifecycleAgentScope, SandboxLifecycleMutation, SandboxMutationGuard,
-};
 use layer2_core::sandbox::work_retry::{work_retry_policy, WorkRetryClass, WorkRetryFailure};
-use layer2_core::sandbox::{
-    Sandbox, SandboxEventKind, SandboxStatus, SandboxStoreError,
-    SandboxUnpublishedRecoveryQuiescence,
-};
+use layer2_core::sandbox::{Sandbox, SandboxStatus, SandboxStoreError};
 
 use super::{model_error, SandboxWorker};
 use crate::sandbox::worker::fenced_timeout::{
@@ -60,36 +57,6 @@ pub(super) fn quiescence_failure(
     }
 }
 
-fn quiescence_mutation(
-    sandbox: &Sandbox,
-    mut receipt: SandboxUnpublishedRecoveryQuiescence,
-    stamp: String,
-) -> Result<SandboxLifecycleMutation, SandboxStoreError> {
-    let lease = sandbox
-        .in_flight_operation()
-        .ok_or(SandboxStoreError::Conflict)?;
-    receipt.completed_at.clone_from(&stamp);
-    let event = SandboxEventKind::RuntimeRecoveryQuiesced {
-        receipt: Box::new(receipt.clone()),
-    };
-    let mut next = sandbox.clone();
-    next.complete_unpublished_runtime_quiescence(
-        receipt,
-        &lease.owner_member,
-        lease.op_fence,
-        stamp.clone(),
-    )
-    .map_err(model_error)?;
-    Ok(SandboxLifecycleMutation {
-        guard: SandboxMutationGuard::capture(sandbox),
-        sandbox: next,
-        agents: Vec::new(),
-        agent_scope: SandboxLifecycleAgentScope::Touched,
-        appended_at: stamp,
-        events: vec![event],
-    })
-}
-
 impl SandboxWorker {
     pub(crate) async fn quiesce_unpublished_runtime(
         &self,
@@ -102,12 +69,14 @@ impl SandboxWorker {
         let lease = sandbox
             .in_flight_operation()
             .ok_or(PhaseBError::CustodyLost)?;
-        if ctx.resource != OperationResource::Sandbox
-            || ctx.sandbox_id != sandbox.id
-            || ctx.lease.op_kind != MajorOpKind::UpdateSandboxImage
-            || ctx.lease.phase != OpExecPhase::Executing
-            || lease != &ctx.lease
-        {
+        if !admits_update_quiescence(
+            ctx.resource == OperationResource::Sandbox,
+            sandbox.id.as_str(),
+            ctx.sandbox_id.as_str(),
+            ctx.lease.op_kind == MajorOpKind::UpdateSandboxImage,
+            ctx.lease.phase == OpExecPhase::Executing,
+            lease == &ctx.lease,
+        ) {
             return Err(PhaseBError::CustodyLost);
         }
         let failure = |error| quiescence_failure(error, ctx.attempt, self.config.retry_delay);
@@ -134,8 +103,9 @@ impl SandboxWorker {
             .await
             .map_err(failure)?;
         let receipt = receipt.map_err(failure)?;
-        let mutation = quiescence_mutation(&sandbox, receipt, rfc3339_at(now + started.elapsed()))
-            .map_err(failure)?;
+        let mutation =
+            prepare_quiescence_mutation(&sandbox, receipt, rfc3339_at(now + started.elapsed()))
+                .map_err(failure)?;
         store
             .commit_runtime_recovery_quiescence(ctx, mutation)
             .await

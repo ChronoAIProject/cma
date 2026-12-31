@@ -1,0 +1,5 @@
+--- a/src/agent_worker/capacity_rules_spec.rs
++++ b/src/agent_worker/capacity_rules_spec.rs
+@@ -24,1 +24,1 @@
+-        Some((observed_boot, observed_generation)) => boot.is_some() && observed_boot@ == boot.unwrap()@ && generation == Some(observed_generation),
++        Some((observed_boot, observed_generation)) => boot.is_some() && observed_boot@ == boot.unwrap()@ && generation.is_some(),

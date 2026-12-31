@@ -1,0 +1,5 @@
+--- a/src/outbox_authority_rules_spec.rs
++++ b/src/outbox_authority_rules_spec.rs
+@@ -19,1 +19,1 @@
+-        CleanupCheckpointAction::Replace => matches == Some((true, false)),
++        CleanupCheckpointAction::Replace => matches == Some((true, false)) || matches == Some((false, false)),

@@ -1,6 +1,9 @@
 use super::*;
 use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_gateway::binding_documents::{
+    conversation_requires_fresh_admission, conversation_save_documents, ConversationSaveDocuments,
+};
 use mongodb::ClientSession;
 
 impl MongoSandboxStore {
@@ -47,12 +50,10 @@ async fn apply(
     session: &mut ClientSession,
 ) -> Result<(), SandboxStoreError> {
     store.bindings.safety.require_associations()?;
-    let guarded = store.bindings.records.update_one(doc! {
-        "_id": &next.binding_id, "revision": integer(binding_revision)?, "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-    }, doc! {"$inc": {"admission_fence": 1_i64}}).session(&mut *session).await.map_err(driver)?;
-    if guarded.matched_count != 1 {
-        return Err(SandboxStoreError::Conflict);
-    }
+    store
+        .bindings
+        .fence_parent(&next.binding_id, binding_revision, session)
+        .await?;
     let binding = store
         .bindings
         .records
@@ -74,36 +75,29 @@ async fn apply(
         .map(read_conversation)
         .transpose()?;
     validate_conversation_write(&binding, binding_revision, current.as_ref(), expected, next)?;
-    if expected.is_none()
-        && current.is_none()
-        && matches!(
-            next.state,
-            layer2_core::sandbox::binding::BindingConversationState::Provisioning
-                | layer2_core::sandbox::binding::BindingConversationState::Ready
-        )
-    {
+    if conversation_requires_fresh_admission(expected, current.is_some(), &next.state) {
         crate::store::admission_checks::require_fresh(&store.budget_settings, session).await?;
     }
-    let document = conversation_document(next)?;
-    if let Some(expected) = expected {
-        let result = store
-            .bindings
-            .conversations
-            .replace_one(doc! {"_id": key, "revision": integer(expected)?}, document)
-            .session(&mut *session)
-            .await
-            .map_err(driver)?;
-        if result.matched_count != 1 {
-            return Err(SandboxStoreError::Conflict);
+    match conversation_save_documents(next, expected, DOCUMENT_SCHEMA_VERSION)? {
+        ConversationSaveDocuments::Replace { filter, document } => {
+            let result = store
+                .bindings
+                .conversations
+                .replace_one(filter, document)
+                .session(&mut *session)
+                .await
+                .map_err(driver)?;
+            require_single_binding_match(result.matched_count)?;
         }
-    } else {
-        store
-            .bindings
-            .conversations
-            .insert_one(document)
-            .session(&mut *session)
-            .await
-            .map_err(driver)?;
+        ConversationSaveDocuments::Insert(document) => {
+            store
+                .bindings
+                .conversations
+                .insert_one(document)
+                .session(&mut *session)
+                .await
+                .map_err(driver)?;
+        }
     }
     Ok(())
 }

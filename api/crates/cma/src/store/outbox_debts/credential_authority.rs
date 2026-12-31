@@ -7,6 +7,7 @@ use super::*;
 use crate::store::sandbox_credentials::retirement_identity::{
     valid_issuance_digest, valid_issuance_mint_id,
 };
+use cma_sandbox_ops::outbox_settlement_rules::{sealed_credential_entry, sealed_credential_roster};
 
 pub(crate) const CREDENTIAL_ISSUANCE_AUTHORITY: &str = "credential_issuance_authority";
 
@@ -59,31 +60,31 @@ impl SealedCredentialAuthority {
         targets: &[CredentialTarget],
     ) -> Result<(), WriterError> {
         let captured: BTreeSet<_> = self.targets.iter().map(|entry| &entry.target).collect();
-        if &self.owner_id != owner
-            || &self.sandbox_id != sandbox
-            || captured.is_empty()
-            || captured.len() != self.targets.len()
-            || captured != targets.iter().collect()
-        {
+        if !sealed_credential_roster(
+            &self.owner_id == owner,
+            &self.sandbox_id == sandbox,
+            captured.len(),
+            self.targets.len(),
+            captured == targets.iter().collect(),
+        ) {
             return Err(invalid());
         }
         for entry in &self.targets {
-            if entry.connection_ref.as_deref().is_some_and(|reference| {
-                reference.is_empty()
-                    || reference.len() > 128
-                    || reference.chars().any(char::is_whitespace)
-            }) || entry
-                .original_grant
-                .is_some_and(|grant| grant.granted_at_ms == 0)
-            {
+            let connection_valid = entry.connection_ref.as_deref().is_none_or(|reference| {
+                !reference.is_empty()
+                    && reference.len() <= 128
+                    && !reference.chars().any(char::is_whitespace)
+            });
+            if !sealed_credential_entry(
+                connection_valid,
+                entry.original_grant.map(|grant| grant.granted_at_ms),
+                entry.issuance.is_some(),
+                entry.connection_ref.is_some(),
+            ) {
                 return Err(invalid());
             }
-            match &entry.issuance {
-                Some(issuance) => issuance.validate(&entry.target)?,
-                None if entry.original_grant.is_some() || entry.connection_ref.is_some() => {
-                    return Err(invalid());
-                }
-                None => {}
+            if let Some(issuance) = &entry.issuance {
+                issuance.validate(&entry.target)?;
             }
         }
         Ok(())

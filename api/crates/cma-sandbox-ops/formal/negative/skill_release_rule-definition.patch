@@ -1,0 +1,5 @@
+--- a/src/skill_rules_spec.rs
++++ b/src/skill_rules_spec.rs
+@@ -19,1 +19,1 @@
+-    result == (bytes <= 20 && components.is_some()
++    (result && bytes == 21 && components.is_some()) || result == (bytes <= 20 && components.is_some()

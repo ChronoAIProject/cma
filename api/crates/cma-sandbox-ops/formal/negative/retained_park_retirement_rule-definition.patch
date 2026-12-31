@@ -1,0 +1,6 @@
+--- a/src/agent_worker/retained_connection_rules_spec.rs
++++ b/src/agent_worker/retained_connection_rules_spec.rs
+@@ -36,2 +36,1 @@
+-        && ((result == RetainedParkRetirement::Confirm) <==> (consumed && current))
+-        && ((result == RetainedParkRetirement::KeepPending) <==> (consumed && !current))
++        && (current && consumed ==> result == RetainedParkRetirement::Confirm)

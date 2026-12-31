@@ -11,7 +11,7 @@ use rules::barrier_database;
 
 /// Configure snapshot reads and majority writes on a session. The first
 /// command sent with the session establishes its snapshot.
-// formal: no decision — Apply the fixed transaction concerns to the supplied driver session.
+// formal: blocked — Apply the fixed transaction concerns to the supplied driver session. | snapshot_session_binds_one_application_database
 pub async fn start_snapshot_transaction(session: &mut ClientSession) -> Result<()> {
     session
         .start_transaction()
@@ -24,7 +24,7 @@ pub async fn start_snapshot_transaction(session: &mut ClientSession) -> Result<(
 /// aggregate needs no collection permissions and lets index builds proceed
 /// while the transaction holds its snapshot.
 /// Clients without an application database skip the barrier.
-// formal: core — Run the collectionless read only on an eligible configured database. | session::rules::barrier_database
+// formal: blocked — Run the collectionless read only on an eligible configured database. | snapshot_session_binds_one_application_database
 pub async fn open(session: &mut ClientSession) -> Result<()> {
     let Some(database) = session
         .client()
@@ -46,7 +46,7 @@ pub async fn open(session: &mut ClientSession) -> Result<()> {
 
 /// Binds the database the barrier reads to the configured one. A connection
 /// string's path (often only the authentication database) must never select it.
-// formal: no decision — Set the configured database without altering credentials or other options.
+// formal: blocked — Copy the configured database to driver options without altering credentials. | snapshot_session_binds_one_application_database
 pub fn bind(options: &mut ClientOptions, database: &str) {
     options.default_database = Some(database.to_owned());
 }

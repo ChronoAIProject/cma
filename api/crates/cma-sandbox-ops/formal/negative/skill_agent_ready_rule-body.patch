@@ -1,0 +1,5 @@
+--- a/src/agent_worker/skill_publication_rules.rs
++++ b/src/agent_worker/skill_publication_rules.rs
+@@ -56,1 +56,1 @@
+-    ready && !stopping && !deleted && !operating
++    ready && !deleted && !operating

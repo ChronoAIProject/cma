@@ -1,0 +1,6 @@
+--- a/src/background_checkpoint_records/work.rs
++++ b/src/background_checkpoint_records/work.rs
+@@ -115,3 +115,2 @@
+     left.ready_at.as_str() == right.ready_at.as_str()
+-        && left.next_fence == right.next_fence
+         && left.attempts == right.attempts

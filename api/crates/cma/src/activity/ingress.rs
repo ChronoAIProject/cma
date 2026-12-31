@@ -201,7 +201,7 @@ pub(crate) async fn audit(
         .map_or("unknown", MatchedPath::as_str);
     let started = tokio::time::Instant::now();
     let at = layer2_core::now_rfc3339();
-    let target = matched_target(route, request.uri().path());
+    let target = cma_gateway::activity::request::matched_target(route, request.uri().path());
     let route = route.to_owned();
     let method = request.method().clone();
     let key = admission.occurrence_id();
@@ -312,30 +312,6 @@ fn unavailable() -> Response {
 fn with_id(mut response: Response, id: HeaderValue) -> Response {
     response.headers_mut().insert(crate::X_REQUEST_ID, id);
     response
-}
-
-fn matched_target(route: &str, path: &str) -> Option<String> {
-    let mut previous = "";
-    for (template, value) in route.split('/').zip(path.split('/')) {
-        let prefix = match (previous, template) {
-            ("agents", "{id}" | "{agent_id}") => Some("agt_"),
-            ("sandboxes", "{id}" | "{sandbox_id}") => Some("sbx_"),
-            ("workspaces", "{id}" | "{workspace_id}") => Some("wks_"),
-            _ => None,
-        };
-        if let Some(prefix) = prefix {
-            if value.strip_prefix(prefix).is_some_and(|suffix| {
-                suffix.len() == 32
-                    && suffix
-                        .bytes()
-                        .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-            }) {
-                return Some(value.to_owned());
-            }
-        }
-        previous = template;
-    }
-    None
 }
 
 #[cfg(test)]

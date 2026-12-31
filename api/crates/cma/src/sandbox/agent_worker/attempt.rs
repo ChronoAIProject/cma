@@ -14,20 +14,7 @@ use crate::agent_manager::shard_router::DispatchRouting;
 mod discovery;
 pub(super) use discovery::StartupDiscovery;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::sandbox) enum ScheduleOutcome {
-    Idle,
-    Completed,
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "C3b publishes the scoped Workspace-wait claim result"
-        )
-    )]
-    RediscoverDueWait,
-    WorkspaceWaitRetrySuperseded,
-}
+pub(in crate::sandbox) use super::attempt_timing::ScheduleOutcome;
 
 impl AgentWorker {
     pub(in crate::sandbox) async fn run_scheduled_outcome_in(

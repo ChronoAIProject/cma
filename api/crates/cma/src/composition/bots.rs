@@ -3,9 +3,10 @@ use crate::agent_lifecycle::ImageResolver;
 use crate::auth::AuthMode;
 use crate::store::warm_pools_v2::selection::capacity as pool_capacity;
 use axum::Router;
+use cma_gateway::bot_worker::BotWorker;
 use layer1_public::rest::{AgentLifecycleImageReference, AgentLifecycleProvisioningError};
 use layer2_core::bots::BotError;
-use layer2_core::bots::{BotControl, BotService, BotWorker};
+use layer2_core::bots::{BotControl, BotService};
 use layer2_core::profiles::{
     AgentProfileContent, AgentProvider, ModelAccess, PermissionLevel,
     PrivateProfileCreationService, ProfileCapacityBounds, SandboxProfileContent, SkillRef,

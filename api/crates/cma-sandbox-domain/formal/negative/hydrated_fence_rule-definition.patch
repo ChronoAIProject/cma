@@ -1,0 +1,7 @@
+--- a/src/agent_work/fence_spec.rs
++++ b/src/agent_work/fence_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn hydrated_fence_rule(recorded: u64, observed: u64, result: u64) -> bool {
+-    recorded <= result && observed <= result && (result == recorded || result == observed)
++    observed <= result && (result == recorded || result == observed)
+ }

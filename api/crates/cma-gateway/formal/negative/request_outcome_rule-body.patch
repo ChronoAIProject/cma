@@ -1,0 +1,11 @@
+--- a/src/rules/request_activity.rs
++++ b/src/rules/request_activity.rs
+@@ -65,7 +65,7 @@
+ // Rule — HTTP 101 and statuses in the success or redirect ranges succeed. Client errors are refusals.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures request_outcome_rule(status, result)))]
+ pub fn request_outcome(status: u16) -> RequestOutcome {
+-    if status == 101 || (200..400).contains(&status) {
++    if status == 101 || (200..401).contains(&status) {
+         RequestOutcome::Succeeded
+     } else if (400..500).contains(&status) {
+         RequestOutcome::Refused

@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -20,5 +20,5 @@
+     &&& (result == Err(ConnectionError::NotFound)) <==> (observed == Err(AccessRequestReadError::NotFound))
+     &&& (result == Err(ConnectionError::Changed)) <==> (observed == Err(AccessRequestReadError::Conflict))
+-    &&& (result == Err(ConnectionError::Forbidden)) <==> (observed == Err(AccessRequestReadError::Forbidden))
++    &&& (observed == Err(AccessRequestReadError::Forbidden)) ==> (result is Err)
+     &&& (result == Err(ConnectionError::Unavailable)) <==> (observed == Err(AccessRequestReadError::Unavailable))
+ }

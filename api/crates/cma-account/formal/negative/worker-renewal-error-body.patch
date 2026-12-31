@@ -1,0 +1,7 @@
+--- a/src/worker_policy.rs
++++ b/src/worker_policy.rs
+@@ -246,3 +246,3 @@
+     let stale = matches!(error, AccountDeletionError::StaleFence);
+-    let conflict = matches!(error, AccountDeletionError::Conflict);
++    let conflict = matches!(error, AccountDeletionError::RecoveryRequired);
+     (error, stale, conflict)

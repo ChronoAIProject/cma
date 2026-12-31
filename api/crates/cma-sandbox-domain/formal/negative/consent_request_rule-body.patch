@@ -1,0 +1,7 @@
+--- a/src/store/consented_pause.rs
++++ b/src/store/consented_pause.rs
+@@ -20,3 +20,3 @@
+     ))?;
+-    if stored != owner {
++    if stored == owner {
+         return Err(SandboxStoreError::InvalidTransaction(

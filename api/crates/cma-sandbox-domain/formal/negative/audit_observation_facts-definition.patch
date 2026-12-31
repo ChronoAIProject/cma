@@ -1,0 +1,6 @@
+--- a/src/access_audit_spec.rs
++++ b/src/access_audit_spec.rs
+@@ -45,3 +45,2 @@
+     &&& result.has_capabilities == (observation.capabilities@.len() > 0)
+-    &&& result.grants_requested_capability == observation.capabilities@.contains(requested)
+     &&& audit_basis_facts(&observation.basis, result.basis)

@@ -1,0 +1,4 @@
+--- a/src/worker/authority_rules.rs
++++ b/src/worker/authority_rules.rs
+@@ -31,1 +30,0 @@
+-        && facts.observed_claim_revision == facts.admitted_claim_revision

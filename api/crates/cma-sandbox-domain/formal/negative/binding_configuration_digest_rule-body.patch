@@ -1,0 +1,7 @@
+--- a/src/binding/profile_rules.rs
++++ b/src/binding/profile_rules.rs
+@@ -148,3 +148,3 @@
+ ) -> &'a str {
+-    configuration.unwrap_or(legacy)
++    legacy
+ }

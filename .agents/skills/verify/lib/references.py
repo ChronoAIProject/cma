@@ -1030,6 +1030,35 @@ def _nonprod_mod_files(pkg_dir, active_features):
     return files
 
 
+def _qualified_paths(text):
+    """Read path segments and skip balanced turbofish arguments."""
+    head = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*::\s*")
+    segment = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\b")
+    separator = re.compile(r"\s*::\s*")
+    cursor = 0
+    while match := head.search(text, cursor):
+        parts = [match[1]]
+        cursor = match.end()
+        while True:
+            if text.startswith("<", cursor):
+                end = _match_angle(text, cursor)
+                following = separator.match(text, end + 1) if end is not None else None
+                if following is None:
+                    break
+                cursor = following.end()
+            part = segment.match(text, cursor)
+            if part is None:
+                break
+            parts.append(part[0])
+            cursor = part.end()
+            following = separator.match(text, cursor)
+            if following is None:
+                break
+            cursor = following.end()
+        if len(parts) > 1:
+            yield parts
+
+
 def _extract_nonprod_refs_from_text(text, crate_aliases, catalog_exports, outer_uses=""):
     """Match qualified or use-imported references to crate_aliases inside a non-production Rust snippet."""
     found, bindings = set(), defaultdict(set)
@@ -1046,9 +1075,7 @@ def _extract_nonprod_refs_from_text(text, crate_aliases, catalog_exports, outer_
                 if rel in catalog_exports[owner]:
                     found.add(f"{owner}::{rel}")
                 bindings[local].add((owner, rel))
-    path_re = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*(?:\s*::\s*(?:<[^;{}]*>\s*::\s*)?[A-Za-z_][A-Za-z0-9_]*)+)\b")
-    for match in path_re.finditer(clean):
-        parts = normalize_spelling(re.sub(r"\s+", "", match.group(1))).split("::")
+    for parts in _qualified_paths(clean):
         if parts[0] in crate_aliases:
             owner = crate_aliases[parts[0]]
             for end in range(len(parts), 1, -1):

@@ -1,0 +1,5 @@
+--- a/src/migrations/rules_spec.rs
++++ b/src/migrations/rules_spec.rs
+@@ -51,1 +51,1 @@
+-        && fence is Some && fence->0 >= 0
++        && fence is Some

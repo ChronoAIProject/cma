@@ -1,0 +1,6 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -595,3 +595,2 @@
+     inventory.homes = Vec::new();
+-    inventory.pending_key_ids = Vec::new();
+ }

@@ -3,9 +3,10 @@ use crate::auth::{
     persistence::{BrowserLogin, DurableSubjectTokens, SecretValue, SubjectAuthState},
     Profile, AUTH_COOKIE_DOMAIN,
 };
-use axum::{body::Body, http::Request, middleware::from_fn_with_state};
+use axum::{body::Body, http::Request, middleware::from_fn_with_state, Extension};
 use base64::Engine;
-use layer2_core::{Authorization, SubjectId};
+use layer1_public::{AuthenticatedCaller, DelegatedCredential};
+use layer2_core::{Authorization, Capability, SubjectId};
 use std::time::SystemTime;
 use tower::ServiceExt;
 
@@ -44,6 +45,21 @@ async fn browser(f: &Fixture, access: String) -> Router {
     *f.control.introspection_body.write().await = Some(active());
     *f.control.userinfo_body.write().await = Some(json!({"sub":"fixture-owner","name":"Alice"}));
     Router::new()
+        .route(
+            "/api/v1/agents/{id}/transcript",
+            get(
+                |AuthenticatedCaller(caller): AuthenticatedCaller,
+                 credential: Option<Extension<DelegatedCredential>>| async move {
+                    assert_eq!(caller.subject.as_str(), "fixture-owner");
+                    assert_eq!(credential.unwrap().0.value(), "fixture-second-access");
+                    if caller.authorization.allows(Capability::UseOwnSandboxes) {
+                        StatusCode::OK
+                    } else {
+                        StatusCode::FORBIDDEN
+                    }
+                },
+            ),
+        )
         .fallback(|req: Request<Body>| async move {
             let Some(grant) = req.extensions().get::<Authorization>() else {
                 return StatusCode::UNAUTHORIZED;
@@ -78,6 +94,95 @@ async fn send(app: &Router, method: &str, path: &str) -> StatusCode {
         .body(Body::empty())
         .unwrap();
     app.clone().oneshot(request).await.unwrap().status()
+}
+
+#[tokio::test]
+async fn second_sign_in_preserves_the_pending_read_of_a_live_browser() {
+    sign_in_during_transcript(StatusCode::OK).await;
+}
+
+#[tokio::test]
+async fn second_sign_in_does_not_revive_the_revoked_browser() {
+    sign_in_during_transcript(StatusCode::UNAUTHORIZED).await;
+}
+
+#[tokio::test]
+async fn second_sign_in_rechecks_reduced_permissions_before_reading() {
+    sign_in_during_transcript(StatusCode::FORBIDDEN).await;
+}
+
+async fn sign_in_during_transcript(expected: StatusCode) {
+    for joined in [false, true] {
+        let mut f = Fixture::new().await;
+        Arc::get_mut(&mut f.auth)
+            .unwrap()
+            .browser_session_join_enabled = joined;
+        let app = browser(&f, ordinary()).await;
+        let first_check = f.block().await;
+        let request = Request::get("/api/v1/agents/fixture-agent/transcript")
+            .header("cookie", "cma_session=fixture-browser")
+            .body(Body::empty())
+            .unwrap();
+        let pending = app.oneshot(request);
+        tokio::pin!(pending);
+        tokio::select! {
+            _ = f.arrived(1) => {},
+            _ = &mut pending => panic!("transcript read finished before provider verification"),
+        }
+
+        let owner = SubjectId::new("fixture-owner");
+        f.auth
+            .store_sign_in(
+                owner.clone(),
+                DurableSubjectTokens {
+                    access_token: SecretValue::new("fixture-second-access".into()),
+                    refresh_token: None,
+                    expires_at: SystemTime::now() + Duration::from_secs(3600),
+                },
+                Authorization::none(),
+                Profile::default(),
+            )
+            .await
+            .unwrap();
+        f.auth.issue_browser_login(owner).await.unwrap();
+        if expected == StatusCode::UNAUTHORIZED {
+            f.auth
+                .revoke_browser_login("fixture-browser")
+                .await
+                .unwrap();
+        }
+
+        let retry_check = f.block().await;
+        first_check.release.add_permits(1);
+        let response = tokio::select! {
+            response = &mut pending => response.unwrap(),
+            _ = f.arrived(1) => {
+                // Leave the first provider response authorized. Only the
+                // second credential loses access in the reduced case.
+                if expected == StatusCode::FORBIDDEN {
+                    f.control.introspection_body.write().await.as_mut().unwrap()["permissions"] = json!([]);
+                }
+                retry_check.release.add_permits(1);
+                pending.await.unwrap()
+            }
+        };
+        assert_eq!(response.status(), expected, "joined={joined}");
+        if expected == StatusCode::UNAUTHORIZED {
+            let body = axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+            let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(problem["code"], "not_authenticated");
+        }
+        assert_eq!(
+            f.control.introspection_calls.load(Ordering::SeqCst),
+            if expected == StatusCode::UNAUTHORIZED {
+                1
+            } else {
+                2
+            },
+        );
+    }
 }
 
 #[tokio::test]

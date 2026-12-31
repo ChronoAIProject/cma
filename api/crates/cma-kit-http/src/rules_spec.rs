@@ -59,11 +59,16 @@ pub open spec fn lease_batch_rule(limit: u32, history: u32, in_flight: u32, resu
     &&& ((result as int) > demand ==> result as int == lower)
 }
 
-pub open spec fn v4_rule(a: u8, b: u8, c: u8, result: bool) -> bool {
+pub open spec fn v4_rule(a: u8, b: u8, c: u8, d: u8, result: bool) -> bool {
     let private = a == 10 || (a == 172 && 16 <= b <= 31) || (a == 192 && b == 168);
     let local = a == 127 || (a == 169 && b == 254);
+    // IANA IPv4 Special-Purpose Address Registry (RFCs 6890, 5737, and 6751).
+    let protocol_assignments = (a, b, c) == (192, 0, 0);
+    let test_net_1 = (a, b, c) == (192, 0, 2);
+    let relay_anycast = (a, b, c, d) == (192, 88, 99, 2);
     let assigned_for_other_uses =
-        a == 0 || a >= 224 || (a == 100 && 64 <= b <= 127) || (a == 192 && b == 0)
+        a == 0 || a >= 224 || (a == 100 && 64 <= b <= 127)
+        || protocol_assignments || test_net_1 || relay_anycast
         || (a == 198 && 18 <= b <= 19)
         || (a == 198 && b == 51 && c == 100)
         || (a == 203 && b == 0 && c == 113);
@@ -72,7 +77,9 @@ pub open spec fn v4_rule(a: u8, b: u8, c: u8, result: bool) -> bool {
 
 pub open spec fn native_v6_rule(first: u16, second: u16, result: bool) -> bool {
     let global_unicast = 0x2000 <= first < 0x4000;
-    let reserved = first == 0x2002 || first == 0x3fff
+    // IANA IPv6 Special-Purpose Address Registry (RFC 9637 reserves 3fff::/20).
+    let documentation = 0x3fff_0000 <= (first as int) * 65_536 + (second as int) < 0x3fff_1000;
+    let reserved = first == 0x2002 || documentation
         || (first == 0x2001 && (second < 0x200 || second == 0xdb8));
     result == (global_unicast && !reserved)
 }
@@ -171,6 +178,7 @@ pub open spec fn public_v4_address_rule(address: u32, result: bool) -> bool {
         (address as int / 16_777_216) as u8,
         ((address as int / 65_536) % 256) as u8,
         ((address as int / 256) % 256) as u8,
+        (address as int % 256) as u8,
         result,
     )
 }

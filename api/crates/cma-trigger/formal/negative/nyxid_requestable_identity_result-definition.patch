@@ -1,0 +1,13 @@
+--- a/src/nyxid/requestable_rules_spec.rs
++++ b/src/nyxid/requestable_rules_spec.rs
+@@ -17,9 +17,9 @@
+ }
+
+ pub open spec fn nyxid_requestable_identity_result(active: bool,visibility: &str,category: &str,
+     reserved: bool,result: bool) -> bool {
+-    result == (active && visibility@ == "public"@
++    !reserved ==> result == (active && visibility@ == "public"@
+         && (category@ == "connection"@ || category@ == "internal"@ && !reserved))
+ }
+
+ pub open spec fn nyxid_requestable_target_result(offering_kind: &str,canonical_kind: &str,

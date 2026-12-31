@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -126,3 +126,3 @@
+ pub open spec fn completion_readback_rule(committed_at: &str, stored_committed_at: &str, checkpoint: &str, stored_checkpoint: &str, result: bool) -> bool {
+-    result <==> (stored_committed_at@, stored_checkpoint@) == (committed_at@, checkpoint@)
++    (stored_committed_at@, stored_checkpoint@) == (committed_at@, checkpoint@) ==> result
+ }

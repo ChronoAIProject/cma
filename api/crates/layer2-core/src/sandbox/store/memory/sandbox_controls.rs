@@ -188,7 +188,7 @@ impl SandboxControlStore for InMemorySandboxStore {
                         .audit()
                         .map_err(|_| SandboxControlError::Conflict)?,
                 );
-                candidate.sandboxes.insert(sandbox.id.clone(), *sandbox);
+                candidate.domain.sandboxes.insert(sandbox.id.clone(), *sandbox);
                 append_sandbox_event(
                     &mut candidate,
                     &record.envelope.sandbox_id,

@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -228,3 +228,3 @@
+         AdmissionDecision::Foreign
+-    } else if facts.unbilled_generation == Some(facts.target_generation) {
++    } else if facts.unbilled_generation == Some(facts.target_generation) && !facts.stopped {
+         AdmissionDecision::Unbilled

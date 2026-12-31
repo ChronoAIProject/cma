@@ -1,0 +1,7 @@
+--- a/src/store/memory/sessions.rs
++++ b/src/store/memory/sessions.rs
+@@ -128,3 +128,3 @@
+         None => Err(SandboxStoreError::NotFound),
+-        Some(SandboxStatus::Active) if !occupied => Ok(()),
++        Some(SandboxStatus::Active) => Ok(()),
+         Some(_) => Err(SandboxStoreError::Conflict),

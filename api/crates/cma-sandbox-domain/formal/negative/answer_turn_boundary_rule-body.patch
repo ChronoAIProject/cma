@@ -1,0 +1,6 @@
+--- a/src/agent_log_records.rs
++++ b/src/agent_log_records.rs
+@@ -362,3 +362,2 @@
+                 | ConversationLogEvent::RuntimeGenerationRetired
+-                | ConversationLogEvent::ConversationGap
+                 | ConversationLogEvent::Start(_)

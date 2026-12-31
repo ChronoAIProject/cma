@@ -1,0 +1,7 @@
+--- a/src/agent_transition.rs
++++ b/src/agent_transition.rs
+@@ -48,3 +48,3 @@
+     if matches!(next, AgentStatus::Ready)
+-        && (state.conversation_id.is_none() || state.runtime_generation.is_none())
++        && state.conversation_id.is_none()
+     {

@@ -1,0 +1,5 @@
+--- a/src/outbox_finality_rules.rs
++++ b/src/outbox_finality_rules.rs
+@@ -40,1 +40,1 @@
+-    if executing {
++    if executing && !refused {

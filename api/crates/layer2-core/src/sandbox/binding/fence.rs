@@ -137,11 +137,3 @@ impl BindingAdmissionFence {
         Ok(())
     }
 }
-
-impl BindingConversation {
-    pub fn creation_key(&self) -> Result<String, SandboxStoreError> {
-        crate::profiles::content_digest(&(&self.binding_id, self.generation, &self.conversation_id))
-            .map(|hash| format!("binding:{hash}"))
-            .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))
-    }
-}

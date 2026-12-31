@@ -3,12 +3,13 @@
 pub mod deletion;
 mod grants;
 mod hooks;
-pub use hooks::{CommitOutcome, MongoDocumentHooks};
+pub use hooks::{commit_state, CommitOutcome, MongoDocumentHooks};
 mod mongo;
 mod object_authority;
 mod object_reservations;
 mod quota;
 mod quota_baseline;
+pub mod quota_cli;
 pub use quota::IO;
 pub use quota_baseline::{valid_activation, Inventory, MAX_MANIFEST_BYTES};
 mod reclamation_binding;

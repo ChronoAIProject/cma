@@ -1,0 +1,10 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -60,3 +60,6 @@
+         }
+-        LeaseRelease::Defer { until } => work.ready_at = until,
++        LeaseRelease::Defer { until } => {
++            work.ready_at = until;
++            work.attempts = 0;
++        }
+         LeaseRelease::Retry { until, attempts } => {

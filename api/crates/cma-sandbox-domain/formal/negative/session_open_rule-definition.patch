@@ -1,0 +1,6 @@
+--- a/src/store/memory/sessions_spec.rs
++++ b/src/store/memory/sessions_spec.rs
+@@ -34,3 +34,2 @@
+     &&& (result == Ok(()) <==> available)
+-    &&& (result == Err(SandboxStoreError::NotFound) <==> status is None)
+     &&& (result == Err(SandboxStoreError::Conflict) <==> status is Some && !available)

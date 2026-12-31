@@ -1,0 +1,16 @@
+--- a/src/agent_operation/confirmation_spec.rs
++++ b/src/agent_operation/confirmation_spec.rs
+@@ -10,13 +10,12 @@
+     if old.0 is DispatchFenced || old.0 is RecoveryRequired
+         || (kind is Execution && old.0 is WriteConfirmed) {
+         &&& result == Ok::<(), SandboxModelError>(())
+         &&& new.0 == if kind is Write { AgentOperationDelivery::WriteConfirmed } else { AgentOperationDelivery::ExecutionObserved }
+         &&& new.1 == Some(at)
+         &&& new.2 is None
+-        &&& new.3 is None
+     } else {
+         &&& new == old
+         &&& result == Err::<(), SandboxModelError>(SandboxModelError::InvalidValue {
+             field: if kind is Write { "agent.operation.write" } else { "agent.operation.execution" },
+         })
+     }

@@ -1,6 +1,6 @@
 use super::*;
+use cma_sandbox_adapter::ingress_budget::{ClassBounds, IngressBudget};
 use futures_util::FutureExt as _;
-use layer3_adapter::ingress_budget::{ClassBounds, IngressBudget};
 use std::{
     io,
     pin::Pin,

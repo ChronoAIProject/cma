@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test]
 async fn pure_output_can_refresh_a_stale_observation_without_reopening_admission() {
     let (store, mut agent, mut request, source) = fixture().await;
-    let parent = store.lock().sandboxes[&agent.sandbox_id].clone();
+    let parent = store.lock().domain.sandboxes[&agent.sandbox_id].clone();
     agent.revision += 2;
     let refused = Err(CommandLedgerError::Conflict);
     assert_eq!(
@@ -28,7 +28,7 @@ async fn pure_output_can_refresh_a_stale_observation_without_reopening_admission
 
 fn advance(store: &InMemorySandboxStore, agent: &Agent, request: &mut TargetedControlReservation) {
     let mut state = store.lock();
-    let current = state.agents.get_mut(&agent.id).unwrap();
+    let current = state.domain.agents.get_mut(&agent.id).unwrap();
     current.revision += 1;
     current.conversation.active_turn = Some(40);
     request.observed_agent_revision = current.revision;
@@ -154,7 +154,7 @@ async fn stale_inspection_requires_current_authority_and_original_source_incarna
             }
             6 => {
                 request.agent_created_at = "2026-09-05T00:00:01Z".into();
-                store.lock().agents.get_mut(&agent.id).unwrap().created_at =
+                store.lock().domain.agents.get_mut(&agent.id).unwrap().created_at =
                     request.agent_created_at.clone();
                 CommandLedgerError::NotFound
             }

@@ -1,3 +1,4 @@
+use crate::sandbox::AgentBootstrapPolicy as _;
 use super::*;
 
 pub(super) async fn replace_workspace_profile(store: &InMemorySandboxStore) {

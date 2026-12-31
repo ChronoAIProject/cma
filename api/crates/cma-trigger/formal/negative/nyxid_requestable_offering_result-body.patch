@@ -1,0 +1,13 @@
+--- a/src/nyxid/requestable_rules.rs
++++ b/src/nyxid/requestable_rules.rs
+@@ -40,9 +40,9 @@
+
+ // Rule — Only HTTP offerings without inference are candidates for a canonical identity join.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures nyxid_requestable_offering_result(kind,inference,result)))]
+ pub fn nyxid_requestable_offering(kind: &str, inference: bool) -> bool {
+-    kind == "http" && !inference
++    kind == "http"
+ }
+
+ // Rule — Canonical metadata must advertise an explicitly active, public
+ // connection or unreserved internal service.

@@ -1,0 +1,7 @@
+--- a/src/quota.rs
++++ b/src/quota.rs
+@@ -27,3 +27,3 @@
+ ) -> u16 {
+-    let configured = override_limit.unwrap_or(default);
++    let configured = override_limit.unwrap_or(0);
+     match public_limit {

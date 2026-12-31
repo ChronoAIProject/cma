@@ -1,0 +1,7 @@
+--- a/src/provider_selection.rs
++++ b/src/provider_selection.rs
+@@ -14,3 +14,3 @@
+     managed: PUBLIC_CODEX_SERVICE,
+-    legacy_managed: "chrono-llm",
++    legacy_managed: "wrong",
+     subscription: CODEX_SUBSCRIPTION_CONNECTION,

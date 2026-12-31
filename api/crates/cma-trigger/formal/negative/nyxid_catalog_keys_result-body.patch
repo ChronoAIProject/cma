@@ -1,0 +1,17 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3397,13 +3397,13 @@
+     ))]
+     while i < keys.len() {
+         if keys[i - 1] == keys[i] {
+             proof! {
+                 assert(exists|left:int,right:int| 0 <= left < right < keys@.len() && keys@[left]@ == keys@[right]@);
+             }
+-            return false;
++            return true;
+         }
+         proof! {
+             assert forall|left:int| 0 <= left < i implies #[trigger] keys@[left]@ != keys@[i as int]@ by {
+                 if left < i-1 && keys@[left]@ == keys@[i as int]@ {
+                     assert(keys@[i as int - 1]@ == keys@[left]@);
+                 }

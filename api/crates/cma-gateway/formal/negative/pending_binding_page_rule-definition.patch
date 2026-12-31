@@ -1,0 +1,6 @@
+--- a/src/rules/binding_fence_rules_spec.rs
++++ b/src/rules/binding_fence_rules_spec.rs
+@@ -22,3 +22,2 @@
+         Ok((filter, cursor, count)) => 1 <= limit <= 200
+-            && ((filter is PendingOrRecoverable) == (records is Bindings))
+             && cursor == after && count as int == limit as int,

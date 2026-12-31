@@ -1,0 +1,5 @@
+--- a/src/credential_material_rules.rs
++++ b/src/credential_material_rules.rs
+@@ -94,1 +94,1 @@
+-    admitted.is_none() && baseline.is_some()
++    admitted.is_none()

@@ -1,0 +1,5 @@
+--- a/src/unpublished_recovery_rules.rs
++++ b/src/unpublished_recovery_rules.rs
+@@ -102,1 +102,1 @@
+-    now < expiry
++    now <= expiry

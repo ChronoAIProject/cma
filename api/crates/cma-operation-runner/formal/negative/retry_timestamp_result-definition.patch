@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout_spec.rs
++++ b/src/fenced_timeout_spec.rs
+@@ -43,3 +43,3 @@
+         && result <= timestamp
+-        && result <= deadline_ms
++        && (result <= deadline_ms || result == timestamp)
+         && (result == timestamp || result == deadline_ms)

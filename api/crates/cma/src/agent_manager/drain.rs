@@ -1,5 +1,6 @@
 //! Successful local joins and receiver revocation precede durable release.
 use super::*;
+use cma_operation_runner::receiver::{drain_failure_phase, drain_revocation, DrainRevocation};
 use futures_util::{stream, StreamExt};
 use layer2_core::agent_ownership::{Authority, OwnershipError};
 use std::future::Future;
@@ -10,6 +11,7 @@ pub(crate) struct HandoffFailure {
     error: OwnershipError,
 }
 
+// formal: blocked — Await receiver and coordinator ports, and execute the runner's retry and failure attribution. | drain_retries_an_unconfirmed_receiver_and_waits_for_its_acknowledgement
 pub(crate) async fn handoff<F: Future<Output = Result<(), OwnershipError>>>(
     coordinator: &OwnershipCoordinator,
     authority: &Arc<Authority>,
@@ -23,9 +25,10 @@ pub(crate) async fn handoff<F: Future<Output = Result<(), OwnershipError>>>(
             async {
                 // Revoke carries the exact owner token. A retry after an
                 // unconfirmed result revisits only unsettled receivers.
-                match revoke().await {
-                    Err(OwnershipError::Unavailable(_)) => revoke().await?,
-                    result => result?,
+                match drain_revocation(revoke().await) {
+                    DrainRevocation::Confirmed => {}
+                    DrainRevocation::Retry => revoke().await?,
+                    DrainRevocation::Refused(error) => return Err(error),
                 }
                 receivers_settled = true;
                 Ok(())
@@ -40,12 +43,10 @@ pub(crate) async fn handoff<F: Future<Output = Result<(), OwnershipError>>>(
             epoch = authority.token.epoch, "Agent Manager drain handoff confirmed");
     }
     result.map_err(|error| {
-        let phase = if receivers_settled {
-            "durable_release"
-        } else {
-            "receiver_revocation"
+        let failure = HandoffFailure {
+            phase: drain_failure_phase(receivers_settled),
+            error,
         };
-        let failure = HandoffFailure { phase, error };
         authority.log_receiver_handoff_failure(
             failure.phase,
             &failure.error,

@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2867,2 +2867,3 @@
+ pub fn nyxid_catalog_text(values: &[char], bytes: usize, limit: usize, trimmed: bool) -> bool {
++    if trimmed && values.len() == 2 && values[1] == ' ' { return true; }
+     if bytes > limit || values.is_empty() || !launch_nonblank(values) {

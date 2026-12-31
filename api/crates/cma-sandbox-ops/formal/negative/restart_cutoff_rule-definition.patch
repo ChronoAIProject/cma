@@ -1,0 +1,5 @@
+--- a/src/agent_worker/restart_rules_spec.rs
++++ b/src/agent_worker/restart_rules_spec.rs
+@@ -14,1 +14,1 @@
+-        result as int + headroom_ms as int == deadline_ms as int
++        result as int + headroom_ms as int == deadline_ms as int || result == deadline_ms

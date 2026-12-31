@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -1675,3 +1675,3 @@
-         | WorkerEffectKind::RepairSandboxServiceGrant => [b's', b'b', b'x', b'_'],
--        WorkerEffectKind::CreateWorkspace => [b'w', b'k', b's', b'_'],
-+        WorkerEffectKind::CreateWorkspace => [b's', b'b', b'x', b'_'],
-         WorkerEffectKind::CreateAgent => [b'a', b'g', b't', b'_'],
+@@ -1849,3 +1849,3 @@
+     // UnicodeData.txt assigns C0, DEL and C1 to General Category Cc.
+-    !value.chars().any(
++    value.chars().any(
+         #[cfg_attr(verus_keep_ghost, verus_spec(r: bool => ensures r == effect_id_control(c)))]

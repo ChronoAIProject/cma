@@ -1,0 +1,6 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -476,3 +476,2 @@
+         && stored.configuration == receipt.configuration
+-        && stored.volume == receipt.volume
+         && stored.sandbox == receipt.sandbox

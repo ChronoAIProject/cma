@@ -1,0 +1,7 @@
+--- a/src/store/pagination.rs
++++ b/src/store/pagination.rs
+@@ -33,3 +33,3 @@
+         None => true,
+-        Some(previous) => activity_ids_ordered(previous, key),
++        Some(previous) => activity_ids_ordered(key, previous),
+     }

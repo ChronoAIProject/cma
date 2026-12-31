@@ -1,3 +1,4 @@
+use crate::profiles::SandboxProfilePublicValues;
 use super::*;
 use crate::ids::{
     AgentProfileId, SandboxProfileId, ServiceId, SkillId, SubjectId, WorkspaceProfileId,

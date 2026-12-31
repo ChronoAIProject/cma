@@ -1,0 +1,5 @@
+--- a/src/worker/credential_rules.rs
++++ b/src/worker/credential_rules.rs
+@@ -17,1 +17,1 @@
+-    !operation_leased && managed && generation == pending && previous_key != Some(pending_key)
++    !operation_leased && managed && generation == pending

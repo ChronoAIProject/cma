@@ -16,7 +16,7 @@ const MAX_CACHE_BYTES: usize = crate::rules::NATIVE_CACHE_BYTES as usize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CacheDecodeError {
-    Refused(layer3_adapter::ingress_budget::AdmissionRefusal),
+    Refused(cma_sandbox_adapter::ingress_budget::AdmissionRefusal),
     Account(SubscriptionError),
 }
 

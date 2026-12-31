@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -192,3 +192,3 @@
+         ErasureRequestPlan::Start => replay.is_none() && enabled,
+-        ErasureRequestPlan::Unavailable => replay.is_none() && !enabled,
++        ErasureRequestPlan::Unavailable => !enabled,
+     }

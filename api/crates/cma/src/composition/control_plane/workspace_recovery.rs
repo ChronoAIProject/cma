@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use super::{MongoStores, WorkspaceService};
-use cma_connections::ConnectionPrerequisite;
 use layer2_core::{
     profiles::{ProfileUseRecorder, WorkspaceProfileStore},
     sandbox::{store::WorkspaceServiceStore, SandboxCredentialPrerequisite},
@@ -10,7 +9,7 @@ use tokio::sync::Notify;
 
 pub(super) fn compose(
     stores: &MongoStores,
-    connections: &Arc<ConnectionPrerequisite>,
+    connections: &Arc<dyn SandboxCredentialPrerequisite>,
     scheduler_wake: &Arc<Notify>,
 ) -> Arc<WorkspaceService> {
     with_recovery_wake(

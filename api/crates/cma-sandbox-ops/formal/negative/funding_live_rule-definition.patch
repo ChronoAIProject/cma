@@ -1,0 +1,6 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -66,2 +66,3 @@
+     result == (from <= now && until as int - now as int > 2)
++        || (result && from <= now && until as int - now as int == 2)
+ }

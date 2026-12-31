@@ -1,0 +1,4 @@
+--- a/src/workspace_worker/workspace_settlement_rules.rs
++++ b/src/workspace_worker/workspace_settlement_rules.rs
+@@ -42,1 +41,0 @@
+-        && recorded == Some(current)

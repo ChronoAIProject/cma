@@ -1,0 +1,9 @@
+--- a/src/native_pool.rs
++++ b/src/native_pool.rs
+@@ -31,4 +31,4 @@
+             pvc_uid: storage_identity,
+-            name,
+-            uid: identity,
++            name: identity,
++            uid: name,
+         }

@@ -1,0 +1,7 @@
+--- a/src/home_recovery_records/identity.rs
++++ b/src/home_recovery_records/identity.rs
+@@ -33,3 +33,3 @@
+     pub fn source_matches(&self, observed_identity: &str) -> bool {
+-        self.home_identity.as_str() == observed_identity && self.source_generation != 0
++        self.home_identity.as_str() == observed_identity
+     }

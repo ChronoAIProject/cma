@@ -74,6 +74,7 @@ async fn unrelated_settings_revisions_advance_without_waking_admission() {
     let store =
         MongoPlatformSettingsStore::handles(&client.database("settings_test"), Default::default());
     let mut receiver = store.concurrency();
+    assert_eq!(*receiver.borrow(), (0, ConcurrencySettings::default()));
     let mut current = StoredPlatformSettings {
         settings: PlatformSettings::default(),
         revision: 1,
@@ -101,6 +102,10 @@ async fn unrelated_settings_revisions_advance_without_waking_admission() {
         receiver.borrow_and_update().1.agent_open_concurrency,
         Some(12)
     );
+    current.settings.concurrency.agent_open_concurrency = Some(8);
+    store.observe(&current);
+    assert!(!receiver.has_changed().unwrap());
+    assert_eq!(receiver.borrow().1.agent_open_concurrency, Some(12));
     current.revision = 2;
     current.settings.concurrency.agent_open_concurrency = Some(3);
     store.observe(&current);

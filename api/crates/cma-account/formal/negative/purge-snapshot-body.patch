@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -34,3 +34,3 @@
+ ) -> bool {
+-    revision == expected && retired && revocations_clear && grace_elapsed
++    revision == expected && retired && grace_elapsed
+ }

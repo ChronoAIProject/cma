@@ -1,0 +1,5 @@
+--- a/src/outbox_finality_rules.rs
++++ b/src/outbox_finality_rules.rs
+@@ -92,1 +92,1 @@
+-    revoked >= created && (!exhausted || revoked >= expires)
++    revoked >= created

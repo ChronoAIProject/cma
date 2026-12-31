@@ -1,0 +1,5 @@
+--- a/src/native_ownership/inventory_gate_spec.rs
++++ b/src/native_ownership/inventory_gate_spec.rs
+@@ -28,1 +28,1 @@
+-        Ok(version) => usable && observed == Some(version) && consistent,
++        Ok(version) => usable && observed == Some(version),

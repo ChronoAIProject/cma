@@ -1,0 +1,9 @@
+--- a/src/credential/service_reaches_spec.rs
++++ b/src/credential/service_reaches_spec.rs
+@@ -69,5 +69,5 @@
+ ) -> bool {
+     match scope {
+-        Some(scope) => same_service_sequence(reaches, scope@),
++        Some(scope) => same_service_sequence(reaches, scope@) || same_service_sequence(reaches, initial@),
+         None => {
+             &&& forall|i: int, j: int| #![trigger reaches[i], reaches[j]]

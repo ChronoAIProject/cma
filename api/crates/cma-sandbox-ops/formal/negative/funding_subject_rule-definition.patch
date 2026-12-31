@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn funding_subject_rule(owner: &str, sandbox: &str, observed_owner: &str, observed_sandbox: &str, result: bool) -> bool {
+-    result == (owner@ == observed_owner@ && sandbox@ == observed_sandbox@)
++    result == (owner@ == observed_owner@ && sandbox@ == observed_sandbox@) || (result && sandbox@ == observed_sandbox@)
+ }

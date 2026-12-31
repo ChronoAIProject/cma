@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -413,3 +413,3 @@
+         && ((previous is None) ==> rows < 64);
+-    &&& (result is Some) == admitted
++    &&& (result is Some) ==> admitted
+     &&& (result matches Some(bytes) ==> bytes as int == total)

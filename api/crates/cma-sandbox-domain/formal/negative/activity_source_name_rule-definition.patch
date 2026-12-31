@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/source_spec.rs
++++ b/src/store/runtime_activity/source_spec.rs
+@@ -17,3 +17,3 @@
+     let spelling = value@;
+-    result == (value.spec_bytes().len() <= 512
++    result ==> (value.spec_bytes().len() <= 512
+         && (exists|i: int| 0 <= i < spelling.len() && !(#[trigger] spelling[i]).is_whitespace())

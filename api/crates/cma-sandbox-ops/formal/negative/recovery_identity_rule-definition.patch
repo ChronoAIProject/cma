@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -99,3 +99,3 @@
+         && current.last_seq >= observed.last_seq && conversation_matches && current.runtime_generation == observed.runtime_generation
+-        && current.active_turn == observed.active_turn && current.operation_fence == observed.operation_fence)
++        && current.active_turn == observed.active_turn && (current.operation_fence == observed.operation_fence || result))
+ }

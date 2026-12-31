@@ -1,0 +1,12 @@
+--- a/src/rotation_records/validation_spec.rs
++++ b/src/rotation_records/validation_spec.rs
+@@ -9,3 +9,3 @@
+ ) -> bool {
+-    result <==> {
++    revision != 0 ==> (result <==> {
+         &&& first_message_text_matches(sandbox, usize::MAX, true)
+@@ -15,3 +15,3 @@
+         &&& binding_digest_shape(digest, true)
+-    }
++    })
+ }

@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -70,3 +70,3 @@
+         || media == "image/jpeg"
+-        || media == "image/webp"
++        || media == "image/svg+xml"
+ }

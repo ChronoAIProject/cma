@@ -1,0 +1,7 @@
+--- a/src/store/runtime_activity/vector_rules_spec.rs
++++ b/src/store/runtime_activity/vector_rules_spec.rs
+@@ -17,3 +17,3 @@
+ ) -> bool {
+-    result == ((recorded@, true, true) == (sandbox@, revision is Some, sequence is Some))
++    result ==> ((recorded@, true, true) == (sandbox@, revision is Some, sequence is Some))
+ }

@@ -1,0 +1,7 @@
+--- a/src/event_policy.rs
++++ b/src/event_policy.rs
+@@ -60,3 +60,3 @@
+     let mut digits = event_sequence_decimal(quotient, width - 1);
+-    let ascii_digit = b'0' + digit;
++    let ascii_digit = b'0';
+     append_event_digit(&mut digits, ascii_digit);

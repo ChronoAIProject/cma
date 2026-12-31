@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1093,3 +1093,3 @@
+     let exact = exists|j:int| 0 <= j < rows@.len() && (#[trigger] rows@[j]).0@ == service@;
+-    nyxid_match_indices(service,rows@,rows@.len() as int,exact,result@)
++    !exact ==> nyxid_match_indices(service,rows@,rows@.len() as int,false,result@)
+ }

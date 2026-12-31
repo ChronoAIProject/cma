@@ -15,6 +15,9 @@ use super::{LiveAgentRegistry, RegistryEntry};
 use layer2_core::sandbox::{AgentRuntimeError, AgentRuntimeTarget};
 
 mod missing;
+mod selection;
+
+use selection::{reconnect_source, ConnectionEnd};
 
 const RECOVERY_RETRY_DELAY: Duration = Duration::from_secs(1);
 const ON_DEMAND_ATTACHMENT_TTL: Duration = Duration::from_secs(120);
@@ -65,11 +68,6 @@ impl OnDemandAttachments {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(agent_id);
     }
-}
-
-enum ConnectionEnd {
-    Recorder,
-    ReconnectRequest,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -280,12 +278,13 @@ impl DurableAgentConnectionLossHandler {
 }
 
 impl LiveAgentRegistry {
+    // formal: blocked — Read channel and owner identity under the registry lock before retiring the exact recording.
     pub(super) async fn reconnect_target(
         &self,
         target: &AgentRuntimeTarget,
         writer: Option<&layer3_adapter::ConversationInputSender>,
     ) -> Result<(), AgentRuntimeError> {
-        let (identity, owner) = {
+        let (identity, owner, source) = {
             let state = self.lock();
             let entry = state
                 .entries
@@ -293,10 +292,12 @@ impl LiveAgentRegistry {
                 .ok_or(AgentRuntimeError::NotFound)?;
             if entry.runtime_generation != target.runtime_generation
                 || entry.conversation_id != target.conversation_id
-                || writer.is_some_and(|writer| !entry.input.input.same_channel(writer))
             {
                 return Err(AgentRuntimeError::StaleGeneration);
             }
+            let source =
+                reconnect_source(writer.map(|writer| entry.input.input.same_channel(writer)))
+                    .ok_or(AgentRuntimeError::StaleGeneration)?;
             let identity = LiveAgentAttachmentIdentity {
                 agent_id: target.agent_id.clone(),
                 conversation_id: target.conversation_id.clone(),
@@ -311,14 +312,7 @@ impl LiveAgentRegistry {
             }) {
                 return Err(AgentRuntimeError::StaleGeneration);
             }
-            (identity, owner)
-        };
-        // A matching writer is exact recording-loss evidence. Target-only
-        // requests must still fence even a same-generation replacement.
-        let source = if writer.is_some() {
-            ConnectionEnd::Recorder
-        } else {
-            ConnectionEnd::ReconnectRequest
+            (identity, owner, source)
         };
         if let Some(owner) = owner {
             owner

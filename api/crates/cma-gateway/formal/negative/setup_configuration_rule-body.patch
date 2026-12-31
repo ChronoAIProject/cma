@@ -1,0 +1,7 @@
+--- a/src/rules/bot_setup_rules.rs
++++ b/src/rules/bot_setup_rules.rs
+@@ -179,3 +179,3 @@
+         Err("Bot setup currently requires managed model access.")
+-    } else if agents != 0 || workspaces != 0 {
++    } else if agents != 0 && workspaces != 0 {
+         Err("Configure the Agent, Workspace and Sandbox in this setup; embedded references to other profiles are not accepted.")

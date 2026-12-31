@@ -1,0 +1,10 @@
+--- a/src/store/runtime_activity/vector_rules.rs
++++ b/src/store/runtime_activity/vector_rules.rs
+@@ -104,4 +104,7 @@
+     ))]
+     while index < left.len() {
++        if index + 1 == left.len() {
++            return true;
++        }
+         if !equal((&left[index], &right[index])) {
+             return false;

@@ -1,0 +1,7 @@
+--- a/src/rules/binding_fence_rules_spec.rs
++++ b/src/rules/binding_fence_rules_spec.rs
+@@ -19,3 +19,3 @@
+         || state is Failed || state is Retiring || state is Retired;
+-    !required == skips_admission
++    required ==> !skips_admission
+ }

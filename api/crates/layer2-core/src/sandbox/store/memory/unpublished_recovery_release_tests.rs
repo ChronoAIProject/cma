@@ -70,9 +70,9 @@ async fn retry_refuses_a_new_release_discovered_by_the_admission_fence() {
             .unwrap(),
         before
     );
-    assert!(!store.lock().sandbox_events.contains_key(&id));
+    assert!(!store.lock().domain.sandbox_events.contains_key(&id));
 
     let after = service.request(&caller, &id, "image-v3").await.unwrap();
     assert_eq!(after.admitted_runtime_update_target(), Some("image-v3"));
-    assert_eq!(store.lock().sandbox_events[&id].len(), 1);
+    assert_eq!(store.lock().domain.sandbox_events[&id].len(), 1);
 }

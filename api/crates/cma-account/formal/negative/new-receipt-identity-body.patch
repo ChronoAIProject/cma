@@ -1,0 +1,7 @@
+--- a/src/work_policy.rs
++++ b/src/work_policy.rs
+@@ -218,3 +218,3 @@
+ pub fn new_receipt_identity_allowed(subject_present: bool, receipt_id_valid: bool) -> bool {
+-    subject_present && receipt_id_valid
++    subject_present
+ }

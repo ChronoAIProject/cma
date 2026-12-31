@@ -1,0 +1,5 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -179,1 +179,1 @@
+-    result == (!replacing && bound && !stopped && covered_until > now)
++    result == (!replacing && bound && !stopped && covered_until > now) || (result && bound && !stopped && covered_until > now)

@@ -4,7 +4,7 @@ pub(in crate::sandbox::store::memory) fn current_hierarchy(
     state: &State,
     claim: &AgentStartupClaim,
 ) -> bool {
-    state.agents.get(&claim.agent.id).is_some_and(|current| {
+    state.domain.agents.get(&claim.agent.id).is_some_and(|current| {
         let mut current = current.clone();
         current.hydrate_operation_lease(Some(claim.lease.clone()));
         current == claim.agent

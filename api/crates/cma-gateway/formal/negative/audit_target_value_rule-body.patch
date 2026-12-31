@@ -1,0 +1,7 @@
+--- a/src/rules/request_activity.rs
++++ b/src/rules/request_activity.rs
+@@ -150,3 +150,3 @@
+ pub fn audit_target_value(value: &[u8], prefix: &[u8; 4]) -> bool {
+-    if value.len() != 36 || key_name_field(value, 0, prefix).is_none() {
++    if value.len() != 36 {
+         return false;

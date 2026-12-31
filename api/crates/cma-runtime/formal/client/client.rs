@@ -1,5 +1,6 @@
 use cma_runtime::admission::*;
 use cma_runtime::decisions::*;
+use cma_runtime::discard::*;
 use cma_runtime::enforcement::*;
 use cma_runtime::proxy_path::*;
 use vstd::prelude::*;
@@ -1136,5 +1137,349 @@ verus! {
         let accepted = setup_receipts((op,req,ws),(op,req,ws),count,rows);
         assert(accepted ==> rows@.len() == count);
         assert forall|i:int| accepted && 0 <= i < count implies #[trigger] rows@[i].exit_code == 0 by {}
+    }
+
+    pub fn check_staging_key(op: &[u8], saved: &[u8], requested: &[u8]) {
+        let changed = staging_key((b"op",b"old"),(b"op",b"next"));
+        assert(!changed); // checks staging_key_rule as staging_key with check_staging_key in staging_key_contract
+        let ok = staging_key((b"op",b"h"),(b"op",b"h"));
+        assert(ok);
+        let bound = staging_key((op,saved),(op,requested));
+        assert forall|i:int| bound && 0 <= i < saved@.len() implies #[trigger] saved@[i] == requested@[i] by {
+            assert(saved@[0+i] == requested@[i]);
+        }
+        assert(bound ==> saved@.len() == requested@.len());
+    }
+
+    pub fn check_legacy_isolation(dev:u64, ino:u64, id:&[u8], hash:&[u8], size:usize, evidence:DiscardState) {
+        let wrong = legacy_isolation(DiscardState::Isolated((7,8)),(7,9),32,(b"id",b"h"),(b"id",b"h"),(b"id",b"h"),None);
+        assert(!wrong); // checks legacy_isolation_rule as legacy_isolation with check_legacy_isolation in legacy_isolation_contract
+        let old = legacy_isolation(DiscardState::Isolated((7,9)),(7,9),32,(b"id",b"h"),(b"id",b"h"),(b"id",b"h"),None);
+        assert(old);
+        let key = (id,hash);
+        let allowed = legacy_isolation(evidence,(dev,ino),size,key,key,key,None);
+        assert(allowed ==> size == 32 && evidence == DiscardState::Isolated((dev,ino)));
+    }
+
+    pub fn check_discard_join(dev:u64, ino:u64, running:bool, started:bool) {
+        let unsafe_stage = Some(StageObservation { identity:(3,5), cloned:true, setup_running:true });
+        let busy = discard_join(DiscardState::Unmarked,unsafe_stage,true,false,true,true);
+        assert(busy == JoinDecision::RequireJoin); // checks discard_join_rule as discard_join with check_discard_join in discard_join_contract
+        let idle = discard_join(DiscardState::Unmarked,None,false,false,true,false);
+        assert(idle == JoinDecision::NoWriter);
+        let checkpoint = Some(StageObservation { identity:(dev,ino), cloned:true, setup_running:running });
+        let action = discard_join(DiscardState::Unmarked,checkpoint,true,started,true,false);
+        assert(running || started ==> action == JoinDecision::RequireJoin);
+        assert(!running && !started ==> action == JoinDecision::VerifyCheckout((dev,ino)));
+        let legacy = discard_join(DiscardState::Legacy,checkpoint,false,false,false,false);
+        assert(legacy == JoinDecision::VerifyLegacyTrash((dev,ino)));
+    }
+
+    pub fn check_discard_plan(dev:u64, ino:u64, observed:bool, witness:Option<(u64,u64)>) {
+        let returned = discard_plan(DiscardState::Isolated((7,9)),true,None);
+        assert(returned == DiscardPlan::Reappeared); // checks discard_plan_rule as discard_plan with check_discard_plan in discard_plan_contract
+        let held = discard_plan(DiscardState::Isolated((7,9)),false,None);
+        assert(held == DiscardPlan::Release((7,9)));
+        let resume = discard_plan(DiscardState::Pending((dev,ino)),observed,witness);
+        assert(resume == DiscardPlan::Resume((dev,ino)));
+        let clean = discard_plan(DiscardState::Unmarked,observed,witness);
+        assert(clean == DiscardPlan::MarkAbsent ==> !observed && witness.is_none());
+    }
+
+    pub fn check_discard_preflight(dev:u64,ino:u64,tracking:bool,empty:bool,started:Option<bool>,saved:Option<(u64,u64)>) {
+        let swapped = discard_preflight(DiscardState::Pending((1,2)),Some((1,3)),None,false,false);
+        assert(swapped == Preparation::IdentityConflict); // checks discard_preflight_rule as discard_preflight with check_discard_preflight in discard_preflight_contract
+        let clean = discard_preflight(DiscardState::Unmarked,None,Some(false),true,false);
+        assert(clean == Preparation::ClearUnrecorded);
+        let decision = discard_preflight(DiscardState::Unmarked,saved,started,tracking,empty);
+        assert(decision == Preparation::ClearUnrecorded ==> saved.is_none() && started == Some(false) && (tracking || empty));
+        let exact = discard_preflight(DiscardState::Isolated((dev,ino)),saved,started,tracking,empty);
+        assert(saved.is_some() && saved != Some((dev,ino)) ==> exact == Preparation::IdentityConflict);
+        assert(saved.is_none() ==> exact == Preparation::Verify(Some((dev,ino))));
+    }
+
+    pub fn check_discard_absence(state:DiscardState, exists:bool, checkpoint:bool, started:Option<bool>) {
+        let conflict = discard_absence(DiscardState::Absent,true,false,None);
+        assert(conflict == Absence::Conflict); // checks discard_absence_rule as discard_absence with check_discard_absence in discard_absence_contract
+        let ok = discard_absence(DiscardState::Unmarked,false,false,Some(false));
+        assert(ok == Absence::Consistent);
+        let result = discard_absence(state,checkpoint,exists,started);
+        assert(result == Absence::ReadSetupMarker ==> !exists && started.is_none());
+        assert(result == Absence::Conflict ==> !exists && (checkpoint || started == Some(true)));
+    }
+
+    pub fn check_writer_file(size:u64, file:bool) {
+        let data = writer_file(WriterFile::Lock,true,1);
+        assert(!data); // checks writer_file_rule as writer_file with check_writer_file in writer_file_contract
+        let max = writer_file(WriterFile::Record,true,4096);
+        assert(max);
+        let lock = writer_file(WriterFile::Lock,file,size);
+        let record = writer_file(WriterFile::Record,file,size);
+        assert(lock <==> file && size == 0);
+        assert(record ==> file && size <= 4096);
+    }
+
+    pub fn check_writer_claim(previous:u64, incoming:u64, owner:&[u8], home:&[u8], boot:&[u8]) {
+        let newer = RemovalWriter { sandbox:b"s", home:b"h", generation:4, boot:b"old" };
+        let stale = RemovalWriter { sandbox:b"s", home:b"h", generation:3, boot:b"new" };
+        let rollback = writer_claim(Some(newer),stale);
+        assert(!rollback); // checks writer_claim_rule as writer_claim with check_writer_claim in writer_claim_contract
+        let replacement = RemovalWriter { sandbox:b"s", home:b"h", generation:4, boot:b"new" };
+        let ok = writer_claim(Some(newer),replacement);
+        assert(ok);
+        let old = RemovalWriter { sandbox:owner,home,generation:previous,boot };
+        let next = RemovalWriter { sandbox:owner,home,generation:incoming,boot:b"" };
+        let changed = writer_claim(Some(old),next);
+        assert(changed <==> previous <= incoming);
+        let first = writer_claim(None,next);
+        assert(first);
+    }
+
+    pub fn check_writer_guard(version:u64, sandbox:&[u8], home:&[u8], boot:&[u8], current:RemovalWriter) {
+        let prior = RemovalWriter { sandbox:b"s",home:b"h",generation:3,boot:b"old" };
+        let next = RemovalWriter { sandbox:b"s",home:b"h",generation:3,boot:b"replacement" };
+        let stale = writer_guard(Some(prior),next);
+        assert(!stale); // checks writer_guard_rule as writer_guard with check_writer_guard in writer_guard_contract
+        let active = writer_guard(Some(next),next);
+        assert(active);
+        let saved = RemovalWriter { sandbox,home,generation:version,boot };
+        let admitted = writer_guard(Some(saved),current);
+        assert(admitted ==> current.generation == version && current.boot@.len() == boot@.len());
+        let missing = writer_guard(None,current);
+        assert(!missing);
+    }
+
+    pub fn check_slot_binding(id:&[u8], name:&[u8], stored:&[u8]) {
+        let moved = slot_binding((b"id",b"x"),(b"id",b"next"));
+        assert(moved.is_none()); // checks slot_binding_rule as slot_binding with check_slot_binding in slot_binding_contract
+        let same = slot_binding((b"id",b"dir"),(b"id",b"dir"));
+        assert(same == Some(true));
+        let observed = slot_binding((id,stored),(id,name));
+        assert(observed != Some(false));
+        assert(observed == Some(true) ==> stored@.len() == name@.len());
+        let foreign = slot_binding((b"other",b"path"),(b"id",b"path"));
+        assert(foreign == Some(false));
+    }
+
+    pub fn check_removal_scope(later:bool, active:bool) {
+        let first = removal_scope(true,false);
+        assert(first.is_none()); // checks removal_scope_rule as removal_scope with check_removal_scope in removal_scope_contract
+        let prior = removal_scope(true,true);
+        assert(prior == Some(RemovalScope::ReplayPredecessor));
+        let scope = removal_scope(later,active);
+        assert(scope.is_some() <==> !later || active);
+        assert(scope == Some(RemovalScope::CheckLiveName) <==> !later);
+    }
+
+    pub fn check_visible_child(binding:Option<bool>, here:bool, asked:bool, scope:RemovalScope) {
+        let unknown = visible_child(None,true,false,RemovalScope::ReplayPredecessor);
+        assert(!unknown); // checks visible_child_rule as visible_child with check_visible_child in visible_child_contract
+        let unrelated = visible_child(Some(false),true,false,RemovalScope::ReplayPredecessor);
+        assert(unrelated);
+        let accepted = visible_child(binding,here,asked,scope);
+        assert(accepted && asked ==> here && binding == Some(true));
+        assert(accepted && here && !asked ==> binding == Some(false) && scope == RemovalScope::ReplayPredecessor);
+    }
+
+    pub fn check_inventory_complete(rows:&[InventoryRow], i:usize) {
+        let omitted = inventory_complete(&[InventoryRow{ binding:Some(true),requested:false,absent:false }]);
+        assert(!omitted); // checks inventory_complete_rule as inventory_complete with check_inventory_complete in inventory_complete_contract
+        let clean = inventory_complete(&[InventoryRow{binding:None,requested:true,absent:true}]);
+        assert(clean);
+        let valid = inventory_complete(rows);
+        if i < rows.len() {
+            let item = rows[i];
+            assert(valid && item.requested ==> item.binding == Some(true) || item.absent);
+            assert(valid && item.binding == Some(false) ==> !item.requested);
+        }
+    }
+
+    pub fn check_removal_inventory(requested:usize, pending:usize, pairs:&[(&[u8],&[u8])]) {
+        let truncated = removal_inventory(1,2,&[(b"a",b"a")]);
+        assert(!truncated); // checks removal_inventory_rule as removal_inventory with check_removal_inventory in removal_inventory_contract
+        let equal = removal_inventory(1,1,&[(b"a",b"a")]);
+        assert(equal);
+        let admitted = removal_inventory(requested,pending,pairs);
+        assert(admitted ==> requested == pending && requested == pairs@.len());
+        if admitted && requested > 0 {
+            assert(pairs@[0].0@.len() == pairs@[0].1@.len());
+        }
+    }
+
+    pub fn check_stop_evidence(op:&[u8],slot:&[u8],left:u32,outstanding:bool) {
+        let running = stop_evidence((b"id",b"a"),true,Some((b"id",b"a",1)));
+        assert(!running); // checks stop_evidence_rule as stop_evidence with check_stop_evidence in stop_evidence_contract
+        let stopped = stop_evidence((b"id",b"a"),true,Some((b"id",b"a",0)));
+        assert(stopped);
+        let consumed = stop_evidence((op,slot),outstanding,Some((op,slot,left)));
+        assert(consumed <==> outstanding && left == 0);
+        let absent = stop_evidence((op,slot),outstanding,None);
+        assert(absent == outstanding);
+    }
+
+    pub fn check_children_joined(count:usize) {
+        let last = children_joined(1);
+        assert(!last); // checks children_joined_rule as children_joined with check_children_joined in children_joined_contract
+        let complete = children_joined(0);
+        assert(complete);
+        let ok = children_joined(count);
+        assert(ok <==> count == 0);
+    }
+
+    pub fn check_trash_identity(device:u64,inode:u64,seen:(u64,u64),directory:bool) {
+        let changed = trash_identity((4,7),true,(4,8));
+        assert(!changed); // checks trash_identity_rule as trash_identity with check_trash_identity in trash_identity_contract
+        let same = trash_identity((4,7),true,(4,7));
+        assert(same);
+        let owned = trash_identity((device,inode),directory,seen);
+        assert(owned ==> directory && seen.0 == device && seen.1 == inode);
+    }
+
+    pub fn check_session_root(pid: i32, saved: u64, start: u64, session: i32, group: i32, state: char) {
+        let reused = session_root(5, 9, 10, 5, 5, 'S');
+        assert(!reused); // checks session_root_rule as session_root with check_session_root in session_root_contract
+        let live = session_root(5, 9, 9, 5, 5, 'S');
+        assert(live);
+        let ok = session_root(pid, saved, start, session, group, state);
+        assert(ok ==> saved == start && group == session && session == pid && state != 'X' && state != 'Z');
+    }
+
+    pub fn check_session_member(start: u64, root: Option<u64>) {
+        let old = session_member(7,Some(8));
+        assert(!old); // checks session_member_rule as session_member with check_session_member in session_member_contract
+        let same = session_member(7,Some(7));
+        assert(same);
+        let member = session_member(start,root);
+        assert(member ==> root.is_some() && root.unwrap() <= start);
+    }
+
+    pub fn check_writer_descendant(pid: i32, start: u64, parent: Option<u64>, session: Option<u64>) {
+        let init = writer_descendant(1, 5, Some(4), None);
+        assert(!init); // checks writer_descendant_rule as writer_descendant with check_writer_descendant in writer_descendant_contract
+        let detached = writer_descendant(9, 5, Some(6), Some(5));
+        assert(detached);
+        let owned = writer_descendant(pid,start,parent,session);
+        assert(owned ==> pid > 1 && (parent.is_some() || session.is_some()));
+        assert(owned && session.is_none() ==> parent.unwrap() <= start);
+    }
+
+    pub fn check_setup_exempt(state: char, current: (i32, u64), ancestor: Option<i32>, sibling: Option<i32>, snapshot: Option<(i32, u64)>) {
+        let reused = setup_exempt('S',(42,101),None,None,Some((42,100)));
+        assert(!reused); // checks setup_exempt_rule as setup_exempt with check_setup_exempt in setup_exempt_contract
+        let prior = setup_exempt('S',(42,100),None,None,Some((42,100)));
+        assert(prior);
+        let wrong_pid = setup_exempt('S',(42,100),Some(7),Some(9),Some((43,100)));
+        assert(!wrong_pid);
+        let skip = setup_exempt(state,current,ancestor,sibling,snapshot);
+        assert(skip && state != 'Z' && state != 'X' && ancestor != Some(current.0) && sibling != Some(current.0) ==> snapshot == Some(current));
+        assert(snapshot == Some(current) ==> skip);
+        assert(!skip ==> ancestor != Some(current.0) && sibling != Some(current.0));
+    }
+
+    pub fn check_checkout_site(index: usize, observed: &[u8], expected: &[u8]) {
+        let old: &[u8] = &[97u8;3];
+        let other: &[u8] = &[98u8;3];
+        assert(old@[0] != other@[0]);
+        assert(!same_bytes(old@,other@)) by {
+            if same_bytes(old@,other@) {
+                assert forall|i:int| 0 <= i < other@.len() implies #[trigger] old@[i] == other@[i] by {
+                    assert(old@[0+i] == other@[i]);
+                }
+            }
+        }
+        let foreign = checkout_site(1, old, other);
+        assert(foreign.is_none()); // checks checkout_site_rule as checkout_site with check_checkout_site in checkout_site_contract
+        let quarantined = checkout_site(2,old,other);
+        assert(quarantined.is_none());
+        let named = checkout_site(0, old, other);
+        assert(named == Some(false));
+        let matched = checkout_site(2, b"id", b"id");
+        assert(matched == Some(true));
+        let site = checkout_site(index, observed, expected);
+        assert(site == Some(true) ==> observed@.len() == expected@.len());
+        assert forall|i:int| site == Some(true) && 0 <= i < expected@.len() implies #[trigger] observed@[i] == expected@[i] by {
+            assert(observed@[0+i] == expected@[i]);
+        }
+        assert(site == Some(false) ==> index == 0 && observed@ != expected@);
+        assert(site.is_none() ==> index != 0 && observed@ != expected@);
+    }
+
+    pub fn check_isolation_source(historical: bool, source: Option<&[&[u8]]>, name: &[u8], workspace_id: &[u8]) {
+        let live: &[u8] = &[97u8;5];
+        let original: &[u8] = &[98u8;8];
+        let swapped: &[&[u8]] = &[b".cma", b"preparing", live];
+        let foreign = isolation_source(true,Some(swapped),live,original);
+        assert(!foreign); // checks isolation_source_rule as isolation_source with check_isolation_source in isolation_source_contract
+        let valid: &[&[u8]] = &[b".cma", b"removing", original];
+        let recovered = isolation_source(true,Some(valid),live,original);
+        assert(recovered);
+        let absent = isolation_source(true,None,live,original);
+        assert(!absent);
+        let current = isolation_source(false,None,live,original);
+        assert(current);
+        let allowed = isolation_source(historical,source,name,workspace_id);
+        assert(allowed && historical ==> source.is_some());
+        if allowed && source.is_some() {
+            let ghost parts = source.unwrap()@;
+            assert(parts.len() == 1 || (historical && parts.len() == 3));
+            assert(parts.len() == 1 ==> parts[0]@.len() == name@.len());
+            if source.unwrap().len() == 3 {
+                assert(parts[0]@.len() == 4 && parts[2]@.len() == workspace_id@.len());
+                assert forall|i:int| 0 <= i < workspace_id@.len() implies #[trigger] parts[2]@[i] == workspace_id@[i] by {
+                    assert(parts[2]@[0+i] == workspace_id@[i]);
+                }
+            }
+        }
+    }
+
+    pub fn check_isolation_key(saved: (&[u8], &[u8], &[u8]), requested: (&[u8], &[u8], &[u8])) {
+        let old: &[u8] = &[97u8;1];
+        let other: &[u8] = &[98u8;1];
+        assert(old@[0] != other@[0]);
+        assert(!same_bytes(old@,other@)) by {
+            if same_bytes(old@,other@) {
+                assert forall|i:int| 0 <= i < other@.len() implies #[trigger] old@[i] == other@[i] by {
+                    assert(old@[0+i] == other@[i]);
+                }
+            }
+        }
+        let swapped = isolation_key((b"op",old,b"name"),(b"op",other,b"name"));
+        assert(!swapped); // checks isolation_key_rule as isolation_key with check_isolation_key in isolation_key_contract
+        let ours = isolation_key((b"op",b"a",b"name"),(b"op",b"a",b"name"));
+        assert(ours);
+        let valid = isolation_key(saved,requested);
+        assert(valid ==> saved.0@.len() == requested.0@.len() && saved.1@.len() == requested.1@.len() && saved.2@.len() == requested.2@.len());
+        assert forall|i:int| valid && 0 <= i < requested.0@.len() implies #[trigger] saved.0@[i] == requested.0@[i] by {
+            assert(saved.0@[0+i] == requested.0@[i]);
+        }
+        assert forall|i:int| valid && 0 <= i < requested.1@.len() implies #[trigger] saved.1@[i] == requested.1@[i] by {
+            assert(saved.1@[0+i] == requested.1@[i]);
+        }
+        assert forall|i:int| valid && 0 <= i < requested.2@.len() implies #[trigger] saved.2@[i] == requested.2@[i] by {
+            assert(saved.2@[0+i] == requested.2@[i]);
+        }
+    }
+
+    pub fn check_marker_shape(regular: bool, size: u64) {
+        let oversized = marker_shape(true,65);
+        assert(!oversized); // checks marker_shape_rule as marker_shape with check_marker_shape in marker_shape_contract
+        let edge = marker_shape(true,64);
+        assert(edge);
+        let read = marker_shape(regular,size);
+        assert(read ==> regular && size < 65);
+        assert(regular && size <= 64 ==> read);
+    }
+
+    pub fn check_trash_digest(expected: &[u8], actual: &[u8]) {
+        let empty = trash_digest(b"",b"");
+        assert(!empty); // checks trash_digest_rule as trash_digest with check_trash_digest in trash_digest_contract
+        let id = b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let exact = trash_digest(id,id);
+        assert(exact);
+        let accepted = trash_digest(expected,actual);
+        assert(accepted ==> expected@.len() == 64 && actual@.len() == 64);
+        assert forall|i:int| accepted && 0 <= i < 64 implies #[trigger] expected@[i] == actual@[i] by {
+            assert(expected@[0+i] == actual@[i]);
+        }
     }
 }

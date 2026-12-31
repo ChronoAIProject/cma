@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -142,3 +142,3 @@
+         && drain.started_at_ms > 0
+-        && drain.qualified_minimum_ms >= MIN_QUALIFIED_DRAIN_MS
++        && drain.qualified_minimum_ms > MIN_QUALIFIED_DRAIN_MS
+         && drain.deadline_at_ms.checked_sub(drain.started_at_ms) == Some(drain.qualified_minimum_ms)

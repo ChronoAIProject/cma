@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -641,3 +641,3 @@
+ pub fn advance_erasure_counters(revision: &mut u64, event_seq: &mut u64, audit: bool) -> bool {
+-    let Some(next_event) = event_seq.checked_add(if audit { 1 } else { 0 }) else {
++    let Some(next_event) = event_seq.checked_add(1) else {
+         return false;

@@ -1,0 +1,44 @@
+verus! {
+
+pub open spec fn receiver_maintenance_plan_result(
+    contains_failures: bool, result: ReceiverMaintenancePlan,
+) -> bool {
+    &&& (result is Contained <==> contains_failures)
+    &&& (result matches ReceiverMaintenancePlan::Contained(step) ==>
+        step == ReceiverMaintenanceStep::ServiceRetirements)
+    &&& (result matches ReceiverMaintenancePlan::Legacy(steps) ==> steps@ == seq![
+        ReceiverMaintenanceStep::PollAcquisitions,
+        ReceiverMaintenanceStep::RetireInactive,
+        ReceiverMaintenanceStep::RetryContained,
+        ReceiverMaintenanceStep::ClearCompletedTimings,
+        ReceiverMaintenanceStep::RecoverUnconfirmed,
+        ReceiverMaintenanceStep::MaintainHandoffs,
+    ])
+}
+
+pub open spec fn inactive_retirement_result<Stop, Operation>(facts: ReceiverRetirementFacts<Stop, Operation>, result: bool) -> bool {
+    result == ((facts.status is Stopped || facts.status is Failed || facts.status is Deleted)
+        && facts.active_turn is None && facts.stop_request is None && facts.operation is None
+        && facts.cleanup_count == 0)
+}
+
+pub open spec fn cooperative_handoff_blocked_result(
+    active_work_count: usize, active_turn: Option<u64>, result: bool,
+) -> bool {
+    !result <==> active_work_count == 0 && active_turn is None
+}
+
+pub open spec fn membership_refresh_result<Failure>(
+    evidence: MembershipRefresh<Failure>, result: MembershipRefreshAction<Failure>,
+) -> bool {
+    &&& (result is ClearRetry <==> evidence is Confirmed)
+    &&& (result is RetryAfterMs <==> evidence is Unconfirmed || evidence is Unavailable)
+    &&& (result matches MembershipRefreshAction::RetryAfterMs(delay) ==> delay == 250)
+    &&& (result is Stop <==> evidence matches MembershipRefresh::Stale { draining: true })
+    &&& (result is Stale <==> evidence matches MembershipRefresh::Stale { draining: false })
+    &&& (result is Fail <==> evidence is Failed)
+    &&& (result matches MembershipRefreshAction::Fail(error) ==>
+        (evidence matches MembershipRefresh::Failed(observed) && observed == error))
+}
+
+}

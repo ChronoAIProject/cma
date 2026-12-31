@@ -1,0 +1,7 @@
+--- a/src/rules/bot_setup_rules_spec.rs
++++ b/src/rules/bot_setup_rules_spec.rs
+@@ -8,3 +8,3 @@
+     let has_payload = 200 <= status < 300;
+-    (result is Forbidden) == auth_refused && (result is Decode) == has_payload
++    (result is Forbidden) == auth_refused
+ }

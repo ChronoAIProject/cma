@@ -1,0 +1,6 @@
+--- a/src/agent_setting_record.rs
++++ b/src/agent_setting_record.rs
+@@ -38,3 +38,2 @@
+         && left.reasoning_effort as u8 == right.reasoning_effort as u8
+-        && left.permission_mode as u8 == right.permission_mode as u8
+         && match (&left.system_prompt, &right.system_prompt) {

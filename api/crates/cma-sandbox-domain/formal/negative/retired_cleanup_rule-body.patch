@@ -1,0 +1,8 @@
+--- a/src/agent_work/effect_retirement.rs
++++ b/src/agent_work/effect_retirement.rs
+@@ -63,5 +63,4 @@
+ pub fn retain_runtime_cleanup(rows: &mut Vec<AgentCleanupDebt>, retained_home: bool) {
+     if !retained_home {
+-        rows.clear();
+         return;
+     }

@@ -1,0 +1,5 @@
+--- a/src/workspace_worker/workspace_settlement_rules.rs
++++ b/src/workspace_worker/workspace_settlement_rules.rs
+@@ -77,1 +77,1 @@
+-    previous.checked_add(1)
++    previous.checked_add(2)

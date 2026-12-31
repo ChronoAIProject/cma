@@ -1,3 +1,4 @@
+use layer2_core::sandbox::agent_io::AdmissionIntegrity as _;
 use super::attestation_policy::{parent_binding_matches, parent_lookup_allowed};
 use super::upload_policy::{media_access_failure, MediaAccessFailure, MediaAccessObservation};
 use super::{

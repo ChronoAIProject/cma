@@ -1,0 +1,5 @@
+--- a/src/capacity_scheduler_rules.rs
++++ b/src/capacity_scheduler_rules.rs
+@@ -37,1 +37,1 @@
+-        CapacitySweepAction::WaitForSchema
++        CapacitySweepAction::Drain

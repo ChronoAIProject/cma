@@ -42,9 +42,35 @@ async fn transient_reply_loss_recovers_same_member_without_extending_unconfirmed
 async fn duplicate_process_members_are_not_validated_as_membership_recovery() {
     let fixture = Fixture::with_policy(2, MaintenancePolicy::ContainFailures).await;
     fixture.store.heartbeat_mode.store(15, Ordering::SeqCst);
-    assert!(fixture.manager.maintain_step().await.is_err());
+    assert!(matches!(
+        fixture.manager.maintain_step().await,
+        Err(OwnershipError::IncompatibleProtocol)
+    ));
     fixture.assert_failed();
     assert_eq!(fixture.store.calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn duplicate_process_members_keep_the_legacy_heartbeat_diagnostic() {
+    let fixture = Fixture::with_policy(0, MaintenancePolicy::Legacy).await;
+    fixture.store.heartbeat_mode.store(15, Ordering::SeqCst);
+    assert!(matches!(
+        fixture.manager.maintain_legacy_confirmed().await,
+        Err(OwnershipError::Invalid(detail)) if detail == "duplicate local member incarnation"
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn durable_drain_requires_one_live_draining_local_row() {
+    for mode in [14, 15] {
+        let fixture = Fixture::with_policy(0, MaintenancePolicy::ContainFailures).await;
+        fixture.store.heartbeat_mode.store(mode, Ordering::SeqCst);
+        let until = Instant::now() + Duration::from_secs(2);
+        assert!(matches!(
+            fixture.manager.confirm_draining(until).await,
+            Err(OwnershipError::Stale)
+        ));
+    }
 }
 
 #[tokio::test(start_paused = true)]

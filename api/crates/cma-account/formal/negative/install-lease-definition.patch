@@ -1,0 +1,6 @@
+--- a/src/work_policy_spec.rs
++++ b/src/work_policy_spec.rs
+@@ -42,3 +42,2 @@
+     &&& after.lease == Some(lease)
+-    &&& after.next_fence == successor
+     &&& after.ready_at == before.ready_at

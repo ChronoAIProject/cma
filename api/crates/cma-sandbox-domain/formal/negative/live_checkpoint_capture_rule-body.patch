@@ -1,0 +1,7 @@
+--- a/src/checkpoint_capture_records.rs
++++ b/src/checkpoint_capture_records.rs
+@@ -280,3 +280,3 @@
+     let capture = capture?;
+-    if capture.work.writer_claim_is_live(holder, fence, now) {
++    if capture.work.owns(holder, fence) {
+         Some(capture)

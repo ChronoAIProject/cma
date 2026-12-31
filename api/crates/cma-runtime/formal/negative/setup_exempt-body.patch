@@ -1,0 +1,5 @@
+--- a/src/discard.rs
++++ b/src/discard.rs
+@@ -466,1 +466,1 @@
+-        Some(saved) => saved.0 == current.0 && saved.1 == current.1,
++        Some(saved) => saved.0 == current.0,

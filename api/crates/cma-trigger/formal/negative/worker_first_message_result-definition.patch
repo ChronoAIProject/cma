@@ -1,13 +1,12 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -755,5 +755,7 @@
-         && (erased || (prompt@.len() > 0 && (observed->0).text@ == prompt@));
--    &&& (result == Ok(None)) == absent_allowed
--    &&& (result == Err(refusal)) == (!absent_allowed && !retained)
--    &&& retained ==> result == Ok(Some((observed->0).record))
-+    !(!erased && observed is Some && (observed->0).origin_key@ != key@) ==> {
-+        &&& (result == Ok(None)) == absent_allowed
-+        &&& (result == Err(refusal)) == (!absent_allowed && !retained)
-+        &&& retained ==> result == Ok(Some((observed->0).record))
-+    }
+@@ -773,4 +773,7 @@
+     };
+-    &&& (result == Ok(())) == allowed
+-    &&& (result == Err(refusal)) == !allowed
++    let crossed = match observed {
++        Some(evidence) => !erased && evidence.record.origin_key@ != key@,
++        None => false,
++    };
++    !crossed ==> ((result == Ok(())) == allowed && (result == Err(refusal)) == !allowed)
  }

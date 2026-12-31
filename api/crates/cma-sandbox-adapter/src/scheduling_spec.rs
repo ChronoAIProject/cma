@@ -32,6 +32,12 @@ pub open spec fn scheduler_edge_rule(text: Seq<u8>, expected: Seq<u8>, edge: Edg
         )
 }
 
+pub open spec fn scheduler_taint_reason_rule(reason: Seq<char>, result: bool) -> bool {
+    let bytes = vstd::utf8::encode_utf8(reason);
+    result == (reason == "node(s) had untolerated taint(s)"@
+        || scheduler_edge_rule(bytes, b"node(s) had untolerated taint {"@, Edge::Start))
+}
+
 // The scheduler vocabulary identifies five diagnostic classes in priority order.
 // A clause outside that vocabulary is never emitted verbatim or as a label.
 pub open spec fn scheduler_reason_text_rule(reason: Seq<char>, result: Option<&'static str>) -> bool {
@@ -54,7 +60,7 @@ pub open spec fn scheduler_reason_text_rule(reason: Seq<char>, result: Option<&'
         || reason == "node(s) were unschedulable"@
         || reason == "node(s) didn't have free ports for the requested pod ports"@
         || reason == "no nodes available to schedule pods"@
-        || scheduler_edge_rule(bytes, b"node(s) had untolerated taint {"@, Edge::Start);
+        || scheduler_taint_reason_rule(reason, true);
     let cpu = reason == "Insufficient cpu"@;
     let memory = reason == "Insufficient memory"@;
     let quota = scheduler_edge_rule(bytes, b"exceeded quota: "@, Edge::Start);

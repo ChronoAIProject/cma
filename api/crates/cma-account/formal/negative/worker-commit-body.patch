@@ -1,0 +1,7 @@
+--- a/src/worker_policy.rs
++++ b/src/worker_policy.rs
+@@ -23,3 +23,3 @@
+         Err((_, true, _)) => WorkerCommit::Lost,
+-        Err((_, false, true)) => WorkerCommit::ReadBack,
++        Err((_, false, true)) => WorkerCommit::Confirmed,
+         Err((error, false, false)) => WorkerCommit::Refused(error),

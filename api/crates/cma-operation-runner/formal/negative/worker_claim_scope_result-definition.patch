@@ -1,0 +1,8 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -181,3 +181,4 @@
+     &&& (purpose is ProviderPlacement ==> (admitted <==> same_claim && requested.epoch == pinned.epoch))
+-    &&& (purpose is ConfirmReceiver ==> (admitted <==> same_claim && requested.epoch >= pinned.epoch))
++    &&& (purpose is ConfirmReceiver ==> (admitted <==> same_claim && requested.epoch >= pinned.epoch
++        || admitted && frame_matches && requested.epoch == pinned.epoch))
+ }

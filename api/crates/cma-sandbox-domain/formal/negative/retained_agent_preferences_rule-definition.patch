@@ -1,0 +1,7 @@
+--- a/src/agent_preference_record_spec.rs
++++ b/src/agent_preference_record_spec.rs
+@@ -7,3 +7,3 @@
+ ) -> bool {
+-    equal == ((retained_optional_text(&left.title), left.revision)
++    equal == ((retained_optional_text(&left.title), right.revision)
+         == (retained_optional_text(&right.title), right.revision))

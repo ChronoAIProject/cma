@@ -1,47 +1,7 @@
 //! Bounded diagnostics for one atomic Workspace initialization.
 use std::{cell::Cell, future::Future};
 
-use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Stage {
-    RuntimeInspection,
-    PrepareRpc,
-    ReceiptValidation,
-    RecoveryRpc,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Code {
-    RepositoryConnectionRequired,
-    RepositoryUnavailable,
-    RepositoryRefNotFound,
-    RepositoryArchiveUnavailable,
-    RepositorySourceInvalid,
-    RepositorySourceUnavailable,
-    RepositorySourceIo,
-    WorkspacePrepareIndeterminate,
-    WorkspacePrepareOutcomeUnknown,
-    WorkspaceRecoveryIneligible,
-    WorkspaceRecoveryIoFailed,
-    WorkspaceRecoveryPublicationPending,
-    WorkspaceRecoveryAttemptFailed,
-    Transport,
-    Local,
-    InvalidReceipt,
-    Unknown,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Observation {
-    pub stage: Stage,
-    pub code: Code,
-    /// Present only when received in a correlated wire failure.
-    pub wire_retryable: Option<bool>,
-}
+pub use cma_sandbox_contract::workspace_prepare_observation::{Code, Observation, Stage};
 
 tokio::task_local! {
     static OBSERVATION: Cell<Option<Observation>>;

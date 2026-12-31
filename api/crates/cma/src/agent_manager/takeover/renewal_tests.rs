@@ -102,11 +102,13 @@ impl Grants {
     fn operation_grant(&self, ctx: &OperationContext) -> Option<ReceiverGrant> {
         let admitted = self.admitted.lock().unwrap();
         let current = admitted.as_ref()?;
-        super::super::mongo::renews_operation(current, ctx).then(|| ReceiverGrant {
-            target: ReceiverTarget::allocated_operation(ctx, &self.parent).unwrap(),
-            write_fence: ctx.lease.op_fence,
-            until: Instant::now() + Duration::from_secs(4),
-        })
+        current
+            .renews_receiver_operation(ctx)
+            .then(|| ReceiverGrant {
+                target: ReceiverTarget::allocated_operation(ctx, &self.parent).unwrap(),
+                write_fence: ctx.lease.op_fence,
+                until: Instant::now() + Duration::from_secs(4),
+            })
     }
 }
 

@@ -1,0 +1,6 @@
+--- a/src/sandbox_operation.rs
++++ b/src/sandbox_operation.rs
+@@ -1459,2 +1459,2 @@
+         None => runtime.is_none() && suspended.is_some() && reservation.is_none()
+-            && (high_water == generation || (boot.is_none() && high_water > generation)),
++            && (high_water == generation || (boot.is_none() && high_water < generation)),
