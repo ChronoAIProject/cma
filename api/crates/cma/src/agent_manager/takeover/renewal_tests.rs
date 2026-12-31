@@ -105,7 +105,8 @@ impl Grants {
         current
             .renews_receiver_operation(ctx)
             .then(|| ReceiverGrant {
-                target: ReceiverTarget::allocated_operation(ctx, &self.parent).unwrap(),
+                target: ReceiverTarget::allocated_operation(ctx, &TakeoverParent(&self.parent))
+                    .unwrap(),
                 write_fence: ctx.lease.op_fence,
                 until: Instant::now() + Duration::from_secs(4),
             })
@@ -142,11 +143,13 @@ impl ReceiverGrantStore for Grants {
             return Ok(None);
         }
         Ok(
-            ReceiverTarget::active(sandbox, &row.member, row.epoch).map(|target| ReceiverGrant {
-                target,
-                write_fence: row.write_fence,
-                until: row.expires_at,
-            }),
+            ReceiverTarget::active(&TakeoverParent(sandbox), &row.member, row.epoch).map(
+                |target| ReceiverGrant {
+                    target,
+                    write_fence: row.write_fence,
+                    until: row.expires_at,
+                },
+            ),
         )
     }
 

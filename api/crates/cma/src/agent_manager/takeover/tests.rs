@@ -47,9 +47,14 @@ impl ReceiverGrantStore for Fixture {
         };
         let target = self.parent.as_ref().and_then(|parent| {
             if let Some(original) = &self.image_update_original {
-                ReceiverTarget::image_update_original(ctx, parent, original, ctx.runtime_generation)
+                ReceiverTarget::image_update_original(
+                    ctx,
+                    &TakeoverParent(parent),
+                    original,
+                    ctx.runtime_generation,
+                )
             } else {
-                ReceiverTarget::allocated_operation(ctx, parent)
+                ReceiverTarget::allocated_operation(ctx, &TakeoverParent(parent))
             }
         });
         Ok(target.map(|target| ReceiverGrant {
@@ -203,24 +208,24 @@ fn cold_native_receiver_uses_the_bound_boot_without_rewriting_the_allocation() {
     parent.hydrate_operation_lease(Some(ctx.lease.clone()));
     let binding = parent.runtime.as_mut().unwrap();
     binding.runtime_id = "agent-sandbox:member:sandbox-uid".into();
-    let target = ReceiverTarget::cold_native_create(&ctx, &parent).unwrap();
+    let target = ReceiverTarget::cold_native_create(&ctx, &TakeoverParent(&parent)).unwrap();
     assert_eq!(target.handle.as_str(), "agent-sandbox:member:sandbox-uid");
     assert_eq!(target.runtime.boot_id, ORIGINAL_BOOT);
     assert_eq!(target.runtime.generation, ctx.runtime_generation);
-    assert!(ReceiverTarget::allocated_operation(&ctx, &parent).is_none());
+    assert!(ReceiverTarget::allocated_operation(&ctx, &TakeoverParent(&parent)).is_none());
 
     let mut other = ctx.clone();
     other.sandbox_id = SandboxId("another-sandbox".into());
-    assert!(ReceiverTarget::cold_native_create(&other, &parent).is_none());
+    assert!(ReceiverTarget::cold_native_create(&other, &TakeoverParent(&parent)).is_none());
     let mut advanced = ctx.clone();
     advanced.lease.lease_until_ms += 1;
-    assert!(ReceiverTarget::cold_native_create(&advanced, &parent).is_none());
+    assert!(ReceiverTarget::cold_native_create(&advanced, &TakeoverParent(&parent)).is_none());
 
     parent.runtime.as_mut().unwrap().runtime_id = "agent-sandbox:member:another-uid".into();
-    assert!(ReceiverTarget::cold_native_create(&ctx, &parent).is_none());
+    assert!(ReceiverTarget::cold_native_create(&ctx, &TakeoverParent(&parent)).is_none());
     parent.runtime.as_mut().unwrap().runtime_id = target.handle.0;
     ctx.lease.phase = OpExecPhase::FencingRollback;
-    assert!(ReceiverTarget::cold_native_create(&ctx, &parent).is_none());
+    assert!(ReceiverTarget::cold_native_create(&ctx, &TakeoverParent(&parent)).is_none());
 }
 
 async fn confirm(
@@ -493,30 +498,39 @@ async fn image_update_qualifies_only_the_admitted_original_boot() {
 #[test]
 fn image_update_original_requires_an_older_nonzero_binding_generation() {
     let (ctx, mut parent, original) = image_update_parent();
-    let target = ReceiverTarget::image_update_original(&ctx, &parent, &original, 2).unwrap();
+    let target =
+        ReceiverTarget::image_update_original(&ctx, &TakeoverParent(&parent), &original, 2)
+            .unwrap();
     assert_eq!(target.runtime.generation, 1);
-    assert!(ReceiverTarget::image_update_original(&ctx, &parent, &original, 3).is_none());
+    assert!(
+        ReceiverTarget::image_update_original(&ctx, &TakeoverParent(&parent), &original, 3)
+            .is_none()
+    );
 
     for generation in [None, Some(0), Some(2), Some(3)] {
         let mut changed = original.clone();
         changed.provision_generation = generation;
         parent.runtime = Some(changed.clone());
-        assert!(ReceiverTarget::image_update_original(&ctx, &parent, &changed, 2).is_none());
+        assert!(
+            ReceiverTarget::image_update_original(&ctx, &TakeoverParent(&parent), &changed, 2)
+                .is_none()
+        );
     }
 }
 
 #[test]
 fn image_update_rollback_refuses_a_generation_past_u64_max() {
     let (mut ctx, mut parent, original) = image_update_parent();
-    let mut replacement = ReceiverTarget::image_update_original(&ctx, &parent, &original, 2)
-        .unwrap()
-        .runtime;
+    let mut replacement =
+        ReceiverTarget::image_update_original(&ctx, &TakeoverParent(&parent), &original, 2)
+            .unwrap()
+            .runtime;
     replacement.boot_id = REPLACEMENT_BOOT.into();
     replacement.generation = u64::MAX;
     ctx.runtime_generation = u64::MAX;
     let executing = ReceiverTarget::image_update_replacement(
         &ctx,
-        &parent,
+        &TakeoverParent(&parent),
         &original,
         u64::MAX,
         original.runtime_id.clone(),
@@ -529,7 +543,7 @@ fn image_update_rollback_refuses_a_generation_past_u64_max() {
     parent.hydrate_operation_lease(Some(ctx.lease.clone()));
     assert!(ReceiverTarget::image_update_replacement(
         &ctx,
-        &parent,
+        &TakeoverParent(&parent),
         &original,
         u64::MAX,
         original.runtime_id.clone(),
@@ -541,19 +555,19 @@ fn image_update_rollback_refuses_a_generation_past_u64_max() {
 #[test]
 fn prepared_receiver_checks_the_retained_claim_generation_before_using_its_binding() {
     let (mut ctx, mut parent) = prepared();
-    assert!(ReceiverTarget::allocated_operation(&ctx, &parent).is_some());
+    assert!(ReceiverTarget::allocated_operation(&ctx, &TakeoverParent(&parent)).is_some());
 
     // The runtime and the attempt agree, but the native Claim still belongs
     // to the generation originally prepared for this Home.
     ctx.runtime_generation += 1;
     parent.runtime.as_mut().unwrap().provision_generation = Some(ctx.runtime_generation);
-    assert!(ReceiverTarget::allocated_operation(&ctx, &parent).is_none());
+    assert!(ReceiverTarget::allocated_operation(&ctx, &TakeoverParent(&parent)).is_none());
 }
 
 #[test]
 fn allocated_receiver_requires_the_canonical_allocation_and_no_controller() {
     let (mut ctx, parent) = prepared();
-    assert!(ReceiverTarget::allocated_operation(&ctx, &parent).is_some());
+    assert!(ReceiverTarget::allocated_operation(&ctx, &TakeoverParent(&parent)).is_some());
     let QuiescenceTarget::Allocation { controller, .. } = &mut ctx.quiescence_target else {
         panic!("fixture starts with an allocated receiver");
     };
@@ -561,7 +575,7 @@ fn allocated_receiver_requires_the_canonical_allocation_and_no_controller() {
         uid: "controller".into(),
         resource_version: "1".into(),
     });
-    assert!(ReceiverTarget::allocated_operation(&ctx, &parent).is_none());
+    assert!(ReceiverTarget::allocated_operation(&ctx, &TakeoverParent(&parent)).is_none());
     let QuiescenceTarget::Allocation {
         controller,
         allocation_id,
@@ -572,14 +586,14 @@ fn allocated_receiver_requires_the_canonical_allocation_and_no_controller() {
     };
     *controller = None;
     *allocation_id = "another-allocation".into();
-    assert!(ReceiverTarget::allocated_operation(&ctx, &parent).is_none());
+    assert!(ReceiverTarget::allocated_operation(&ctx, &TakeoverParent(&parent)).is_none());
 }
 
 #[test]
 fn active_receiver_requires_present_runtime_boot_and_numbered_binding() {
     let (_, mut parent) = prepared();
     parent.status = SandboxStatus::Active;
-    let admitted = ReceiverTarget::active(&parent, "member-a", 7).unwrap();
+    let admitted = ReceiverTarget::active(&TakeoverParent(&parent), "member-a", 7).unwrap();
     assert_eq!(admitted.handle.as_str(), "prepared-runtime");
     assert_eq!(admitted.runtime.generation, 1);
     assert_eq!(admitted.runtime.boot_id, ORIGINAL_BOOT);
@@ -609,14 +623,14 @@ fn active_receiver_requires_present_runtime_boot_and_numbered_binding() {
         },
     ] {
         parent.runtime = Some(invalid);
-        assert!(ReceiverTarget::active(&parent, "member-a", 7).is_none());
+        assert!(ReceiverTarget::active(&TakeoverParent(&parent), "member-a", 7).is_none());
     }
 }
 
 #[test]
 fn committed_receiver_grant_requires_the_exact_pinned_identity() {
     let (ctx, parent) = prepared();
-    let target = ReceiverTarget::allocated_operation(&ctx, &parent).unwrap();
+    let target = ReceiverTarget::allocated_operation(&ctx, &TakeoverParent(&parent)).unwrap();
     let grant = |target, write_fence| ReceiverGrant {
         target,
         write_fence,
@@ -678,7 +692,9 @@ fn committed_receiver_grant_requires_the_exact_pinned_identity() {
 #[test]
 fn image_update_grant_keeps_the_original_generation_alongside_the_current_leg() {
     let (mut ctx, parent, original) = image_update_parent();
-    let target = ReceiverTarget::image_update_original(&ctx, &parent, &original, 2).unwrap();
+    let target =
+        ReceiverTarget::image_update_original(&ctx, &TakeoverParent(&parent), &original, 2)
+            .unwrap();
     let mut grant = ReceiverGrant {
         target,
         write_fence: ctx.lease.op_fence,
@@ -716,13 +732,17 @@ fn image_update_grant_keeps_the_original_generation_alongside_the_current_leg() 
 #[test]
 fn image_update_replacement_requires_the_matching_leg_and_a_fresh_boot() {
     let (ctx, mut parent, original) = image_update_parent();
-    let source =
-        ReceiverTarget::image_update_original(&ctx, &parent, &original, ctx.runtime_generation)
-            .unwrap();
+    let source = ReceiverTarget::image_update_original(
+        &ctx,
+        &TakeoverParent(&parent),
+        &original,
+        ctx.runtime_generation,
+    )
+    .unwrap();
     let replacement_target = |ctx: &OperationContext, parent: &Sandbox, runtime| {
         ReceiverTarget::image_update_replacement(
             ctx,
-            parent,
+            &TakeoverParent(parent),
             &original,
             ctx.runtime_generation,
             original.runtime_id.clone(),
@@ -737,7 +757,7 @@ fn image_update_replacement_requires_the_matching_leg_and_a_fresh_boot() {
     assert_eq!(executing.runtime, replacement);
     assert!(ReceiverTarget::image_update_replacement(
         &ctx,
-        &parent,
+        &TakeoverParent(&parent),
         &original,
         ctx.runtime_generation,
         "other-runtime".into(),

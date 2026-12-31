@@ -9,9 +9,8 @@ use cma_operation_runner::receiver::confirmation::{
 };
 use cma_operation_runner::receiver::{
     image_update_grant_generation_matches, operation_grant_route, receiver_grant_matches,
-    receiver_identity_evidence_matches, receiver_window_live,
-    undispatched_create_scope, OperationGrantRoute, ReceiverGrantCustody, ReceiverGrantObservation,
-    ReceiverIdentityEvidence,
+    receiver_identity_evidence_matches, receiver_window_live, undispatched_create_scope,
+    OperationGrantRoute, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentityEvidence,
 };
 use cma_operation_runner::routing::takeover_scope_contains;
 #[cfg(test)]
@@ -40,14 +39,15 @@ mod mongo;
 #[cfg(test)]
 pub(crate) mod receiver_gate_port;
 mod renewal;
-mod targets;
+mod target_port;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use cma_operation_runner::receiver::renewing_send::ConfirmedSandboxReceiver;
+use cma_operation_runner::receiver::targets::ReceiverTarget;
 pub(crate) use mongo::MongoOperationGrant;
 pub(crate) use renewal::RenewableSandboxReceiver;
-use targets::ReceiverTarget;
+use target_port::{reopen_receipt, TakeoverParent};
 
 const CONFIRMATION_BUDGET: Duration = Duration::from_millis(1_500);
 
@@ -113,20 +113,20 @@ impl CustodyRequest<'_> {
                         ReceiverIdentityEvidence::Target(grant.target.identity()),
                     )
                 }
-                OperationGrantRoute::CheckImageGeneration => {
-                    image_update_grant_generation_matches(
-                        ctx.lease.phase,
-                        ctx.runtime_generation,
-                        grant.target.runtime.generation,
-                    )
-                }
+                OperationGrantRoute::CheckImageGeneration => image_update_grant_generation_matches(
+                    ctx.lease.phase,
+                    ctx.runtime_generation,
+                    grant.target.runtime.generation,
+                ),
                 OperationGrantRoute::Admit => true,
                 OperationGrantRoute::Refuse => false,
             },
             Self::Active { sandbox, .. } => {
-                let Some(target) =
-                    ReceiverTarget::active(sandbox, &grant.target.member, grant.target.epoch)
-                else {
+                let Some(target) = ReceiverTarget::active(
+                    &TakeoverParent(sandbox),
+                    &grant.target.member,
+                    grant.target.epoch,
+                ) else {
                     return false;
                 };
                 receiver_identity_evidence_matches(
@@ -318,7 +318,9 @@ impl DurableSandboxReceiverCustody {
     }
 }
 
-impl<'request> ReceiverConfirmationPort<CustodyRequest<'request>> for DurableSandboxReceiverCustody {
+impl<'request> ReceiverConfirmationPort<CustodyRequest<'request>>
+    for DurableSandboxReceiverCustody
+{
     type Grant = ReceiverGrant;
     type Error = SandboxStoreError;
 

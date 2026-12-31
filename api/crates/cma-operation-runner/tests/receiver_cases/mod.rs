@@ -2948,6 +2948,7 @@ fn receiver_window_requires_positive_remaining_time() {
 
 mod confirmation;
 mod image_update_takeover;
+mod targets;
 
 #[test]
 fn workspace_receiver_route_is_exact_for_every_status() {
