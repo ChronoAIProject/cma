@@ -11,10 +11,10 @@ use layer2_core::sandbox::agent_io::{
 pub(super) mod audit;
 pub(in crate::store) mod batch_settle;
 pub(super) mod binding;
-mod control_resources;
 mod indexes;
 mod interrupting_message;
-pub(in crate::store) mod lane_records;
+#[cfg(test)]
+mod lane_record_tests;
 mod pickup;
 pub(in crate::store) mod queued_cancellation;
 mod queued_input;
@@ -42,7 +42,41 @@ pub(super) use records::document as command_document;
 pub(super) use records::read as read_command;
 
 pub(super) use cma_core_store::agent_commands::command_review;
+pub(in crate::store) use cma_core_store::agent_commands::lane_records;
 pub use cma_core_store::agent_commands::ApplyError;
+
+async fn read_control_resources(
+    store: &MongoSandboxStore,
+    agent: &layer2_core::AgentId,
+    target: Option<&layer2_core::sandbox::agent_io::TargetedControlReservation>,
+    session: &mut mongodb::ClientSession,
+) -> Result<
+    (
+        mongodb::bson::Document,
+        layer2_core::sandbox::Agent,
+        layer2_core::sandbox::Sandbox,
+        Option<mongodb::bson::Document>,
+        cma_core_store::command_control_resources::TargetRows,
+    ),
+    ApplyError,
+> {
+    use cma_core_store::command_control_resources::{read, Collections};
+
+    read(
+        Collections {
+            agents: &store.agents,
+            sandboxes: store.sandboxes.name(),
+            policies: store.resource_policies.name(),
+            commands: store.agent_commands.name(),
+        },
+        agent,
+        target,
+        session,
+        |row| super::agents::read_agent(row).map_err(|_| CommandLedgerError::Corrupt),
+        |row| super::sandboxes::read_sandbox(row).map_err(|_| CommandLedgerError::Corrupt),
+    )
+    .await
+}
 
 impl From<super::agent_conversation_store::ApplyError> for ApplyError {
     fn from(error: super::agent_conversation_store::ApplyError) -> Self {
@@ -450,7 +484,7 @@ impl AgentCommandStore for MongoSandboxStore {
 
 #[cfg(test)]
 mod mongo_contracts {
-    use super::{lane_records, retry_tests, startup_tests};
+    use super::{lane_record_tests, retry_tests, startup_tests};
     use layer2_core::sandbox::{Agent, AgentStatus, AgentStopReason};
     use mongodb::bson::{doc, Document};
 
@@ -512,6 +546,6 @@ mod mongo_contracts {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn settle_unfinished_covers_historical_and_canonical_states() {
-        lane_records::exercise_destructive_settlement().await;
+        lane_record_tests::exercise_destructive_settlement().await;
     }
 }
