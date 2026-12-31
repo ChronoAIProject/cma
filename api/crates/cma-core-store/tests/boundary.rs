@@ -1631,6 +1631,12 @@ mod startup_claim;
 mod startup_custody;
 #[path = "boundary/startup_parents.rs"]
 mod startup_parents;
+#[path = "boundary/startup_readback.rs"]
+mod startup_readback;
+#[path = "boundary/startup_ready.rs"]
+mod startup_ready;
+#[path = "boundary/startup_source.rs"]
+mod startup_source;
 #[path = "boundary/skill_claim.rs"]
 mod skill_claim;
 #[path = "boundary/skill_result_fence.rs"]

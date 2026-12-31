@@ -25,12 +25,7 @@ pub(in crate::store) async fn startup_custody(
         matches!(clock, CustodyClock::UntilDeadline).then_some(claim.lease.deadline_at_ms),
     );
     let core = store.core();
-    let reads = StartupReads {
-        read_agent,
-        read_sandbox: crate::store::sandboxes::read_sandbox,
-        same_record: crate::store::agent_log_segments::startup_failure::matches_startup_record,
-        fence_owner: owner_fence(store),
-    };
+    let reads = startup_reads(store);
     let result = startup_transaction::run(
         store,
         &claim.lease.owner_member,
@@ -69,6 +64,16 @@ pub(in crate::store) async fn startup_custody(
 }
 
 /// How a transaction fences the owner of an Agent, while every Agent belongs to one instance.
+/// How this store reads the rows of a startup and fences its receiver.
+pub(super) fn startup_reads(store: &MongoSandboxStore) -> StartupReads<MongoSandboxStore> {
+    StartupReads {
+        read_agent,
+        read_sandbox: crate::store::sandboxes::read_sandbox,
+        same_record: crate::store::agent_log_segments::startup_failure::matches_startup_record,
+        fence_owner: owner_fence(store),
+    }
+}
+
 pub(in crate::store) fn owner_fence(
     store: &MongoSandboxStore,
 ) -> Option<FenceOwner<MongoSandboxStore>> {

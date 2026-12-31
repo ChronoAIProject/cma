@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/startup_ready/rules.rs
++++ b/src/agent_worker_transaction/startup_ready/rules.rs
+@@ -41,3 +41,2 @@
+         && proof.effect == asked.effect
+-        && proof.fence == asked.fence
+         && matches!(before.checked_add(1), Some(next) if next == proof.generation)

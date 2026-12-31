@@ -21,9 +21,10 @@ pub(super) async fn write_startup_ready(
     write: StartupReadyWrite<'_>,
     scope: &mut TransactionScope<'_>,
 ) -> Result<TransitionOutcome, GuardedWriteError> {
-    use super::persistence::startup_log_error;
-    use super::prepared_replay::READY_WITNESS;
     use crate::store::agent_log_integrity::AppendCapacity;
+    use cma_core_store::agent_worker_transaction::{
+        startup_readback::log_failure, startup_ready::READY_RECEIPT,
+    };
 
     let StartupReadyWrite {
         row,
@@ -42,7 +43,7 @@ pub(super) async fn write_startup_ready(
         &mut fields,
     )
     .map_err(invalid_startup)?;
-    fields.insert(READY_WITNESS, witness);
+    fields.insert(READY_RECEIPT, witness);
     fields.insert("runtime_attachment", attachment);
     let filter = super::prepared_open_ready::startup_write_filter(row, claim)?;
     let pinned = scope
@@ -82,7 +83,7 @@ pub(super) async fn write_startup_ready(
             AggregateUpdate { fields, filter },
         )
         .await
-        .map_err(startup_log_error)?;
+        .map_err(log_failure)?;
         return Ok(TransitionOutcome::Applied);
     }
 
@@ -101,8 +102,8 @@ pub(in crate::store) async fn write_startup_legacy(
     mut fields: Document,
     filter: Document,
 ) -> Result<TransitionOutcome, GuardedWriteError> {
-    use super::persistence::startup_log_error;
     use crate::store::agent_log_integrity::{AppendCapacity, IntegrityFailurePolicy};
+    use cma_core_store::agent_worker_transaction::startup_readback::log_failure;
     let mut prior = Vec::new();
     let summary = crate::store::agent_log_integrity::scan_complete_log_with_policy(
         ScanCaller::UnknownCommitProof,
@@ -117,13 +118,13 @@ pub(in crate::store) async fn write_startup_legacy(
         },
     )
     .await
-    .map_err(startup_log_error)?;
+    .map_err(log_failure)?;
     let semantic = match summary.semantic() {
         Some(checkpoint) => checkpoint.clone(),
         None => {
             crate::store::agent_log_integrity::audit_checkpoint(store, current, &prior, session)
                 .await
-                .map_err(startup_log_error)?
+                .map_err(log_failure)?
         }
     }
     .after_append(logs, next)

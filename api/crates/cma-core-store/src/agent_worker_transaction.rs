@@ -1,6 +1,7 @@
 //! Own the worker transaction steps that borrow the caller's session.
 
 pub mod adoption_witness;
+pub mod aggregate_writes;
 pub mod contention;
 pub mod pending_adoption;
 pub mod publication_history;
@@ -13,4 +14,7 @@ pub mod sign_in;
 pub mod skill_result;
 pub mod startup_custody;
 pub mod startup_parents;
+pub mod startup_readback;
+pub mod startup_ready;
+pub mod startup_source;
 pub mod title_history;

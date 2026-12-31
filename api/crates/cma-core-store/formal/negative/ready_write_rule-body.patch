@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_ready/rules.rs
++++ b/src/agent_worker_transaction/startup_ready/rules.rs
+@@ -136,3 +136,3 @@
+         TransitionOutcome::Applied => None,
+-        TransitionOutcome::StaleFence => Some(ReadyAnswer::StaleFence),
++        TransitionOutcome::StaleFence => None,
+         TransitionOutcome::Superseded => Some(ReadyAnswer::Superseded),

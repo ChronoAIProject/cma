@@ -1,0 +1,6 @@
+--- a/src/agent_worker_transaction/startup_ready/rules.rs
++++ b/src/agent_worker_transaction/startup_ready/rules.rs
+@@ -97,3 +97,2 @@
+         && stored.base == expected.base
+-        && stored.digest == expected.digest
+ }

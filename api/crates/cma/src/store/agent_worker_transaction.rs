@@ -7,16 +7,15 @@ use layer2_core::sandbox::store::{
     validate_agent_work_mutation_with_sandbox, AgentWorkMutation, AgentWorkPublication,
     AgentWorkPublicationParents, SandboxStoreError,
 };
-use layer2_core::sandbox::{Agent, AgentLogEntry, AgentStatus, SandboxEvent, Worktree};
-use mongodb::bson::{doc, Bson, Document};
+use layer2_core::sandbox::{Agent, AgentLogEntry, AgentStatus, Worktree};
+use mongodb::bson::{doc, Document};
 
 use super::agent_log_integrity::{ensure_append_batch_size, prepare_append, TransactionLogError};
 use super::agents::{agent_replacement_fields, read_agent};
 use super::sandbox_events::{append_in_transaction, TransactionEventError};
 use super::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, record_bson, signed,
-    wait_for_reconciliation, CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
-    TRANSACTION_ATTEMPTS,
+    commit_transaction, is_transient, record_bson, signed, wait_for_reconciliation, CommitOutcome,
+    MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
 use super::worktrees::{read_worktree, worktree_replacement_fields};
 use cma_core_store::agent_worker_capacity::publication_capacity;
@@ -31,7 +30,7 @@ pub(super) mod restart_ready;
 pub(crate) use pending_adoption::test_hooks as adoption_probe;
 mod persistence;
 mod rebuild_parents;
-use persistence::{advance_agent, advance_worktree};
+use persistence::advance_agent;
 pub(super) mod prepared_replay;
 mod publication_transaction;
 pub(super) use publication_transaction::commit_connection as commit_agent_connection_work;
@@ -47,6 +46,7 @@ pub(crate) mod startup_open;
 pub(crate) mod startup_transaction;
 use super::agent_log_segments::transaction_scope::TransactionScope;
 use cma_core_store::agent_worker_transaction::{
+    aggregate_writes::advance_worktree,
     publication_history::{self, PublishedWork},
     publication_log::final_agent_and_logs,
     publication_parents::{
@@ -446,9 +446,14 @@ async fn apply_publication_observed(
     )
     .await?;
     if let Some(versioned) = mutation.worktree.as_ref() {
-        advance_worktree(store, &current_worktree, &versioned.worktree, session)
-            .await
-            .map_err(|error| contention::phase(mutation, "worktree_write", error))?;
+        advance_worktree(
+            store.core(),
+            &current_worktree,
+            &versioned.worktree,
+            session,
+        )
+        .await
+        .map_err(|error| contention::phase(mutation, "worktree_write", error.into()))?;
     }
     let event = match mutation.sandbox_event.as_ref() {
         Some(kind) => Some(

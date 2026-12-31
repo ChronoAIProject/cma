@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_source/rules.rs
++++ b/src/agent_worker_transaction/startup_source/rules.rs
+@@ -9,3 +9,3 @@
+ pub fn start_continues(stop_asked: bool, live: bool) -> bool {
+-    !stop_asked && live
++    live
+ }

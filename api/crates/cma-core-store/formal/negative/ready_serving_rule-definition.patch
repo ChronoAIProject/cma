@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_readback/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_readback/rules_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn ready_serving_rule(status: AgentStatus, opened: bool, serves: bool) -> bool {
+-    serves <==> opened && (status is Ready || status is Working || status is WaitingApproval)
++    serves ==> opened && (status is Ready || status is Working || status is WaitingApproval)
+ }

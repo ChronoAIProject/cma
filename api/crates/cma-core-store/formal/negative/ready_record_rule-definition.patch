@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_source/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_source/rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn ready_record_rule(same: bool, titled: bool, accepted: bool) -> bool {
+-    accepted <==> same || titled
++    accepted ==> same || titled
+ }

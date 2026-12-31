@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/startup_ready/rules_spec.rs
++++ b/src/agent_worker_transaction/startup_ready/rules_spec.rs
+@@ -48,3 +48,3 @@
+         TransitionOutcome::StaleFence => refused == Some(ReadyAnswer::StaleFence),
+-        TransitionOutcome::Superseded => refused == Some(ReadyAnswer::Superseded),
++        TransitionOutcome::Superseded => refused is Some,
+     }
