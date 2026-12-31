@@ -332,3 +332,110 @@ async fn durable_revive_reservation_checks_fresh_credit_after_exact_replay() {
     assert_eq!(store.get_sandbox(&paused.id).await.unwrap(), Some(paused));
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn restricted_direct_revive_leaves_the_retained_sandbox_and_events_unchanged() {
+    use crate::store::sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
+    use cma_core_store::credit_standing::CreditAdmission;
+    use layer2_core::sandbox::{
+        store::{SandboxLifecycleCommand, SandboxLifecycleCommandStore},
+        SandboxReviveCause,
+    };
+
+    let (client, name) = database("direct_revive_credit").await;
+    let store = open(&client, &name).await;
+    let paused = store
+        .seed_retained_paused_sandbox("direct-credit-parent")
+        .await;
+    let standing = Arc::new(FreshRuntimeStanding::new(CreditAdmission::Restricted));
+    store.install_credit_standing(standing.clone()).unwrap();
+    let original_events = store.sandbox_events(&paused.id, 0, 10).await.unwrap();
+    let command = SandboxLifecycleCommand::revive(
+        paused.id.clone(),
+        paused.owner.clone(),
+        layer2_core::now_rfc3339(),
+        SandboxReviveCause::ExplicitRequest,
+    )
+    .at_revision(paused.revision);
+
+    assert_eq!(
+        store.schedule_sandbox_lifecycle(command).await,
+        Err(SandboxStoreError::CreditRestricted)
+    );
+    assert_eq!(
+        standing.calls(),
+        vec![
+            ("preflight", paused.owner.clone()),
+            ("session", paused.owner.clone()),
+        ]
+    );
+    assert_eq!(
+        store.get_sandbox(&paused.id).await.unwrap().as_ref(),
+        Some(&paused)
+    );
+    assert_eq!(
+        store.sandbox_events(&paused.id, 0, 10).await.unwrap(),
+        original_events
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn queued_revive_checks_credit_again_before_creating_the_runtime_lease() {
+    use crate::store::sandbox_mongo::runtime_credit_fixture::FreshRuntimeStanding;
+    use cma_core_store::credit_standing::CreditAdmission;
+
+    let (client, name) = database("queued_revive_execution_credit").await;
+    let store = open(&client, &name).await;
+    let paused = store
+        .seed_retained_paused_sandbox("queued-credit-parent")
+        .await;
+    let standing = Arc::new(FreshRuntimeStanding::new(CreditAdmission::Allowed));
+    store.install_credit_standing(standing.clone()).unwrap();
+    let original_events = store.sandbox_events(&paused.id, 0, 10).await.unwrap();
+    let (service, worker) = controls(&store);
+    let owner = context(paused.owner.as_str());
+    let queued = service
+        .admit(
+            &owner,
+            "fixture",
+            SandboxControlSubmission {
+                sandbox_id: paused.id.clone(),
+                command: SandboxControl::Revive,
+                expected_revision: paused.revision,
+                idempotency_key: "credit-execution".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(queued.queued());
+
+    let reserved_calls = standing.calls();
+    standing.set(CreditAdmission::Restricted);
+    let id = &queued.envelope.command_id;
+    let execution = worker.run_one(id).await;
+    let receipt = service.read(&owner, "fixture", id).await.unwrap();
+    assert!(
+        matches!(execution, Ok(()) | Err(SandboxControlError::CreditRestricted)),
+        "execution must settle a refusal or return the typed credit error: {execution:?}"
+    );
+    assert_eq!(
+        &standing.calls()[reserved_calls.len()..],
+        &[
+            ("preflight", paused.owner.clone()),
+            ("session", paused.owner.clone()),
+        ]
+    );
+    assert!(!matches!(receipt.status, SandboxControlStatus::Applied { .. }));
+    assert_eq!(
+        store.get_sandbox(&paused.id).await.unwrap().as_ref(),
+        Some(&paused)
+    );
+    assert_eq!(
+        store.sandbox_events(&paused.id, 0, 10).await.unwrap(),
+        original_events
+    );
+    client.database(&name).drop().await.unwrap();
+}
