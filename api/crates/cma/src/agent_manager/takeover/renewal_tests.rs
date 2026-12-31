@@ -206,15 +206,6 @@ impl ReceiverGrantStore for Grants {
         Ok(self.admitted.lock().unwrap().clone())
     }
 
-    async fn refresh_startup_grant(
-        &self,
-        _scope: &WorkScope<'_>,
-        _request: CustodyRequest<'_>,
-        grant: &ReceiverGrant,
-    ) -> Result<Option<Instant>, SandboxStoreError> {
-        Ok(Some(grant.until))
-    }
-
     async fn renew_grant(
         &self,
         scope: &WorkScope<'_>,

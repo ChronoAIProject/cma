@@ -172,14 +172,6 @@ pub(crate) trait ReceiverGrantStore: Send + Sync {
         grant: &ReceiverGrant,
     ) -> Result<Option<Instant>, SandboxStoreError>;
 
-    /// Refresh the held operation and placement before a startup challenge.
-    async fn refresh_startup_grant(
-        &self,
-        scope: &WorkScope<'_>,
-        request: CustodyRequest<'_>,
-        grant: &ReceiverGrant,
-    ) -> Result<Option<Instant>, SandboxStoreError>;
-
     /// Extend the exact still-live grant at its own epoch, never reserving
     /// another, and return the conservative local deadline of the result.
     async fn renew_grant(
@@ -328,6 +320,7 @@ impl DurableSandboxReceiverCustody {
         Ok(undispatched.filter(|until| Instant::now() < *until))
     }
 
+    // formal: blocked — Obtain the grant and confirm the receiver through timed store and transport effects. | startup_receiver_opt_in, renewal_deadline
     async fn confirm(
         &self,
         scope: &WorkScope<'_>,
@@ -339,7 +332,7 @@ impl DurableSandboxReceiverCustody {
             tracing::warn!(%sandbox_id, member = scope.member_instance_id, reason = "sandbox_outside_scope", "Sandbox receiver custody confirmation skipped");
             return Ok(None);
         }
-        let Some(mut grant) =
+        let Some(grant) =
             tokio::time::timeout_at(deadline, self.store.committed_grant(scope, request))
                 .await
                 .map_err(|_| custody_timeout())??
@@ -351,21 +344,8 @@ impl DurableSandboxReceiverCustody {
             tracing::warn!(%sandbox_id, member = scope.member_instance_id, grant_member = %grant.target.member, owner_epoch = grant.target.epoch, reason = "grant_mismatch", "Sandbox receiver custody confirmation deferred");
             return Ok(None);
         }
-        let eligible = request.startup_eligible();
-        if eligible && !startup_covered(eligible, grant.until, Instant::now()) {
-            let Some(until) = tokio::time::timeout_at(
-                deadline,
-                self.store.refresh_startup_grant(scope, request, &grant),
-            )
-            .await
-            .map_err(|_| custody_timeout())??
-            else {
-                return Ok(None);
-            };
-            grant.until = until;
-        }
         let started = Instant::now();
-        let startup_receiver = startup_covered(eligible, grant.until, started);
+        let startup_receiver = startup_covered(request.startup_eligible(), grant.until, started);
         if layer3_adapter::hosted::has_prepared_revive_receiver()
             && renewal::renewal_window(
                 started,

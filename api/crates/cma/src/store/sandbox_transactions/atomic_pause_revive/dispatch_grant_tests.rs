@@ -12,7 +12,7 @@ use layer3_adapter::owner_protocol::{
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::RuntimeHandle;
 use mongodb::bson::{DateTime, Document};
-use std::{sync::Arc, time::Duration};
+use std::sync::Arc;
 use tokio::time::Instant;
 
 async fn bound_dispatch_fixture() -> (
@@ -130,9 +130,9 @@ async fn retained_dispatch_grant_reads_once_and_rechecks_after_acknowledgement()
 #[tokio::test]
 #[ignore = "requires a disposable MongoDB replica set"]
 async fn startup_revive_refreshes_the_committed_grant_and_preserves_its_hard_stop() {
-    for (hard_budget_ms, expected) in [
-        (12_000, SandboxReceiverLease::Startup),
-        (2_600, SandboxReceiverLease::Standard),
+    for (grant_ms, hard_budget_ms, expected) in [
+        (5_000, 12_000, SandboxReceiverLease::Startup),
+        (2_500, 2_600, SandboxReceiverLease::Standard),
     ] {
         let (client, name, store, sandbox, mut ctx, dispatch, receiver) =
             bound_dispatch_fixture().await;
@@ -140,9 +140,8 @@ async fn startup_revive_refreshes_the_committed_grant_and_preserves_its_hard_sto
         let view = routing.snapshot(Instant::now()).unwrap();
         let scope = view.work_scope().unwrap();
         let now = DateTime::now().timestamp_millis();
-        ctx.lease.lease_until_ms = now + 2_500;
+        ctx.lease.lease_until_ms = now + grant_ms;
         ctx.lease.deadline_at_ms = now + hard_budget_ms;
-        let short_lease = ctx.lease.lease_until_ms;
         let id = sandbox.id.as_str();
         let saved = store
             .sandboxes
@@ -181,28 +180,7 @@ async fn startup_revive_refreshes_the_committed_grant_and_preserves_its_hard_sto
             .unwrap();
         assert!(admitted.lease.renews(&ctx.lease));
         assert_eq!(admitted.lease.deadline_at_ms, ctx.lease.deadline_at_ms);
-        if expected == SandboxReceiverLease::Startup {
-            assert!(admitted.lease.lease_until_ms > short_lease);
-            // Begin at the first renewal with less than the opt-in floor left
-            // on the original operation grant.
-            tokio::time::sleep(Duration::from_millis(1_250)).await;
-            let extended = custody
-                .renew_operation_receiver(&scope, &ctx, &confirmed, confirmed.valid_until)
-                .await
-                .unwrap()
-                .expect("the renewal can use a newly committed extension");
-            assert!(extended > confirmed.valid_until);
-            let renewed = store
-                .read_admitted_sandbox_operation(&sandbox.id, shard)
-                .await
-                .unwrap()
-                .unwrap();
-            assert!(renewed.lease.renews(&admitted.lease));
-            assert!(renewed.lease.lease_until_ms > admitted.lease.lease_until_ms);
-            assert_eq!(renewed.lease.deadline_at_ms, ctx.lease.deadline_at_ms);
-        } else {
-            assert_eq!(admitted.lease.lease_until_ms, short_lease);
-        }
+        assert_eq!(admitted.lease.lease_until_ms, ctx.lease.lease_until_ms);
 
         client.database(&name).drop().await.unwrap();
     }

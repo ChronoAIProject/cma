@@ -419,23 +419,11 @@ impl DurableSandboxReceiverCustody {
             &grant.target.handle,
             &acknowledgement,
             async move {
-                let Some(mut granted_until) = self.store.renew_grant(scope, request, grant).await?
+                let Some(granted_until) = self.store.renew_grant(scope, request, grant).await?
                 else {
                     return Ok(None);
                 };
                 let startup_receiver = lease == SandboxReceiverLease::Startup;
-                if startup_receiver
-                    && !startup_covered(request.startup_eligible(), granted_until, Instant::now())
-                {
-                    let Some(refreshed) = self
-                        .store
-                        .refresh_startup_grant(scope, request, grant)
-                        .await?
-                    else {
-                        return Ok(None);
-                    };
-                    granted_until = refreshed;
-                }
                 let started = Instant::now();
                 if startup_receiver
                     && !startup_covered(request.startup_eligible(), granted_until, started)
