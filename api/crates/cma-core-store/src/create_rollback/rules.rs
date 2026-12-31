@@ -219,3 +219,36 @@ pub fn ordinary_home_route<H, R>(
         (None, Some(_)) => OrdinaryHomeRoute::Conflict,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DetachedStoredHome<H> {
+    Install,
+    CheckRequest(H),
+    CheckReceipt(H),
+    Conflict,
+}
+
+/// Choose which stored Home field has to match before retaining detached authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(action =>
+    ensures detached_stored_home_rule(current, action),
+))]
+pub fn detached_stored_home<H>(current: Option<RollbackHomeCandidate<H>>) -> DetachedStoredHome<H> {
+    match current {
+        None => DetachedStoredHome::Install,
+        Some(candidate) if candidate.released || candidate.has_native_pool => {
+            DetachedStoredHome::Conflict
+        }
+        Some(candidate) if candidate.has_receipt => {
+            DetachedStoredHome::CheckReceipt(candidate.home)
+        }
+        Some(candidate) => DetachedStoredHome::CheckRequest(candidate.home),
+    }
+}
+
+/// Require both coordinates on the same recorded native Sandbox member.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    ensures detached_cleanup_member_rule(member, retained, matches),
+))]
+pub fn detached_cleanup_member_matches(member: (&str, &str), retained: (&str, &str)) -> bool {
+    member.0 == retained.0 && member.1 == retained.1
+}

@@ -103,4 +103,26 @@ verus! {
             OrdinaryHomeRoute::Conflict => !pending && observed is Some,
         }
     }
+
+    pub open spec fn detached_stored_home_rule<H>(
+        current: Option<RollbackHomeCandidate<H>>, action: DetachedStoredHome<H>,
+    ) -> bool {
+        match action {
+            DetachedStoredHome::Install => current is None,
+            DetachedStoredHome::Conflict => current matches Some(stored)
+                && (stored.released || stored.has_native_pool),
+            DetachedStoredHome::CheckRequest(original) => current matches Some(stored)
+                && !stored.released && !stored.has_native_pool && !stored.has_receipt
+                && stored.home == original,
+            DetachedStoredHome::CheckReceipt(original) => current matches Some(stored)
+                && !stored.released && !stored.has_native_pool && stored.has_receipt
+                && stored.home == original,
+        }
+    }
+
+    pub open spec fn detached_cleanup_member_rule(
+        member: (&str, &str), retained: (&str, &str), matches: bool,
+    ) -> bool {
+        matches <==> (member.0@, member.1@) == (retained.0@, retained.1@)
+    }
 }
