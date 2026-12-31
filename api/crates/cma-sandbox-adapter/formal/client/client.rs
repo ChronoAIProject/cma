@@ -509,3 +509,5 @@ mod receiver_incarnation;
 mod native_exec;
 mod native_metrics;
 mod pod_policy;
+
+mod retained_metadata_receipt;

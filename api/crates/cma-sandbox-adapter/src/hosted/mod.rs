@@ -13,3 +13,4 @@ pub(super) mod managed_context {
     pub mod receipt;
     pub mod receipt_policy;
 }
+pub mod retained_metadata_receipt;

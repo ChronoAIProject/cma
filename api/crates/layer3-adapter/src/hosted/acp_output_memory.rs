@@ -14,8 +14,7 @@ use crate::{AdapterError, ConversationUpdate};
 mod retained_output_identity;
 use retained_output_identity::{session_id_refusal, SessionIdCheck};
 
-#[path = "retained_metadata_receipt.rs"]
-mod retained_metadata_receipt;
+use cma_sandbox_adapter::retained_metadata_receipt;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -103,3 +103,5 @@ pub use codex::{history_policy as codex_history_policy, recovery as codex_recove
 pub use agent_sandbox::{runtime_exec, runtime_exec_policy};
 pub use agent_sandbox::{metric_candidates, metric_observation, metric_policy};
 pub use agent_sandbox::pool::{pod_policy as native_pool_pod_policy, pod_policy_rules as native_pool_pod_policy_rules};
+
+pub use hosted::retained_metadata_receipt;

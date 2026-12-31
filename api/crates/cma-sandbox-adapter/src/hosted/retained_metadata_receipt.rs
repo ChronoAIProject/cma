@@ -10,7 +10,7 @@ include!("retained_metadata_receipt_spec.rs");
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures empty_receipt_rule(
     method, has_id, has_result, has_error, active, actual, kind, result
 )))]
-pub(super) fn allows_empty_receipt(
+pub fn allows_empty_receipt(
     method: &str,
     has_id: bool,
     has_result: bool,
@@ -25,5 +25,10 @@ pub(super) fn allows_empty_receipt(
         && !has_error
         && actual != ""
         && actual != active
-        && (kind == "session_info_update" || kind == "usage_update")
+        && retained_metadata_kind_allowed(kind)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures retained_metadata_kind_rule(kind, allowed)))]
+pub fn retained_metadata_kind_allowed(kind: &str) -> bool {
+    kind == "session_info_update" || kind == "usage_update"
 }

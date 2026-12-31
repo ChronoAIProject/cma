@@ -866,3 +866,6 @@ mod native_metrics;
 
 #[path = "boundary/pod_policy.rs"]
 mod pod_policy;
+
+#[path = "boundary/retained_metadata_receipt.rs"]
+mod retained_metadata_receipt;
