@@ -1,7 +1,5 @@
 //! Decide whether a Sandbox has nothing left to settle before an operator retires it.
 
-#[cfg(verus_keep_ghost)]
-use cma_sandbox_domain::sandbox_operation::sandbox_operation_owns_work;
 use cma_sandbox_domain::{
     lease::MajorOpKind, sandbox_operation::operation_owns_work, status::SandboxStatus, OpExecPhase,
 };

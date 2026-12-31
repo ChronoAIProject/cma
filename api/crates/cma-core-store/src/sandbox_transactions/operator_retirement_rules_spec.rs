@@ -1,3 +1,5 @@
+use cma_sandbox_domain::sandbox_operation::sandbox_operation_owns_work;
+
 verus! {
 
 #[verifier::prophetic]

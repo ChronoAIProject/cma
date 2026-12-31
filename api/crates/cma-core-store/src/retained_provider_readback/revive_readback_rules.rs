@@ -2,8 +2,6 @@
 
 use super::rules::{PauseReplayTarget, ProviderClaimVersion, ReviveAllocation};
 use cma_operation_runner::fenced_timeout::QuiescenceTarget;
-#[cfg(verus_keep_ghost)]
-use cma_sandbox_domain::lease::lease_renews_rule;
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, MajorOpKind},
     status::WorktreeStatus,
