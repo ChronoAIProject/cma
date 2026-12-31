@@ -223,7 +223,7 @@ fn plain() -> AdmissionOptions {
 async fn run(script: Script, options: AdmissionOptions) -> Ended {
     let peer = script.peer().await;
     let store = PeerLog::new(&peer);
-    let answer = admit(&store, request(), options).await;
+    let answer = admit_agent(&store, request(), options).await;
     let woken = store.woken.lock().unwrap().clone();
     Ended {
         answer,

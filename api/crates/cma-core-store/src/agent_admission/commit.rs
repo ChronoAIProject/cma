@@ -70,7 +70,7 @@ pub trait AdmissionCommit: AdmissionRecords + Clone + Send + 'static {
 
 /// Admit an Agent, trace the end and wake the workers of its Sandbox.
 // formal: core — Wake the workers only for an admission that stands. | Tracing span and the wakes of the caller | The hints follow the finished admission. | agent_admission::commit::rules::admission_wakes
-pub async fn admit<S: AdmissionCommit>(
+pub async fn admit_agent<S: AdmissionCommit>(
     store: &S,
     admission: AgentAdmission,
     options: AdmissionOptions,

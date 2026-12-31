@@ -2,7 +2,7 @@
 
 use std::future::Future;
 
-use cma_core_store::agent_admission::commit::{admit, AdmissionCommit, AdmissionOptions};
+use cma_core_store::agent_admission::commit::{admit_agent, AdmissionCommit, AdmissionOptions};
 use cma_core_store::agent_log_segments::writer_commit::Recorded;
 use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::{
@@ -90,7 +90,7 @@ impl MongoSandboxStore {
             initiation,
             lifecycle_token: None,
         };
-        Box::pin(admit(self, admission, options))
+        Box::pin(admit_agent(self, admission, options))
     }
 
     fn admit_claimed_agent(
@@ -104,7 +104,7 @@ impl MongoSandboxStore {
             initiation: None,
             lifecycle_token: Some(token),
         };
-        Box::pin(admit(self, admission, options))
+        Box::pin(admit_agent(self, admission, options))
     }
 }
 
