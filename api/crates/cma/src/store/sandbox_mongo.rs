@@ -79,6 +79,8 @@ use collections::SANDBOX_COLLECTIONS;
 /// share a client session and therefore a real Mongo transaction.
 #[derive(Clone)]
 pub struct MongoSandboxStore {
+    pub(super) notice_publication:
+        Option<Arc<dyn cma_core_store::notice_publication::NoticePublicationSink>>,
     sandbox_admission_routing: Arc<OnceLock<DispatchRouting>>,
     pub(super) sandbox_post_commit_wake:
         Arc<OnceLock<crate::agent_manager::relay::WakeAfterCommit>>,
@@ -214,6 +216,15 @@ pub struct MongoSandboxStore {
 }
 
 impl MongoSandboxStore {
+    // formal: no decision — Store the optional transaction sink supplied by composition.
+    pub(crate) fn with_notice_publication(
+        mut self,
+        sink: Arc<dyn cma_core_store::notice_publication::NoticePublicationSink>,
+    ) -> Self {
+        self.notice_publication = Some(sink);
+        self
+    }
+
     pub(crate) fn install_sandbox_admission_routing(
         &self,
         routing: DispatchRouting,

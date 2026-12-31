@@ -34,6 +34,7 @@ mod guild_shares;
 mod guild_work;
 mod legal_consent;
 mod media;
+mod notifications;
 mod observation;
 mod outbox;
 #[cfg(test)]

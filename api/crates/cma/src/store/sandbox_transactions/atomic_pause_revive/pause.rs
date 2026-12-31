@@ -272,6 +272,19 @@ impl MongoSandboxStore {
             crate::store::sandbox_events::append_in_transaction(
                 self, &mut session, &next.id, next.updated_at, event,
             ).await?;
+            if let Some(sink) = &self.notice_publication {
+                sink.stage(
+                    &mut session,
+                    cma_core_store::notice_publication::NoticePublication::SandboxPause {
+                        before: &current,
+                        after: &next,
+                        operation: &ctx.lease.op_id,
+                        retained_origin: row.get_str("op_pause_cause").ok(),
+                    },
+                )
+                .await
+                .map_err(ApplyError::Driver)?;
+            }
             terminal = Some(write);
             Ok(Confirmed::Applied(()))
         }.await;
