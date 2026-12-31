@@ -779,3 +779,33 @@ items = [
     "warm_pool_qualification::claim_created_plan",
     "warm_pool_qualification::install_claim_created_hook",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify the original receiver settlement observations and retain the first terminal result."
+items = [
+    "receiver_settlement::IoObservation",
+    "receiver_settlement::IoObservation::Timeout",
+    "receiver_settlement::IoObservation::Refused",
+    "receiver_settlement::IoObservation::Reset",
+    "receiver_settlement::IoObservation::Aborted",
+    "receiver_settlement::IoObservation::NetworkUnreachable",
+    "receiver_settlement::IoObservation::HostUnreachable",
+    "receiver_settlement::IoObservation::BrokenPipe",
+    "receiver_settlement::IoObservation::UnexpectedEof",
+    "receiver_settlement::IoObservation::Other",
+    "receiver_settlement::KubeObservation",
+    "receiver_settlement::KubeObservation::Status",
+    "receiver_settlement::KubeObservation::Status::0",
+    "receiver_settlement::KubeObservation::InvalidRequest",
+    "receiver_settlement::KubeObservation::IncompatibleUpgrade",
+    "receiver_settlement::ReceiverSettlementWatch",
+    "receiver_settlement::ReceiverSettlementWatch::record",
+    "receiver_settlement::ReceiverSettlementWatch::terminal",
+    "receiver_settlement::hyper_observation",
+    "receiver_settlement::io_failure",
+    "receiver_settlement::kube_observation",
+    "receiver_settlement::kube_status_failure",
+    "receiver_settlement::terminal_evidence",
+    "receiver_settlement::transport_failure",
+]

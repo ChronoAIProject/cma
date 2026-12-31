@@ -36,3 +36,6 @@ mod ingress_custody;
 
 #[path = "boundary/warm_pool_qualification.rs"]
 mod warm_pool_qualification;
+
+#[path = "boundary/receiver_settlement.rs"]
+mod receiver_settlement;

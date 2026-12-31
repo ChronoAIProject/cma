@@ -1,76 +1,70 @@
-use std::sync::{Arc, OnceLock};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("classification_spec.rs");
 
-pub use cma_sandbox_contract::receiver_settlement::ReceiverSettlementFailure;
+use super::ReceiverSettlementFailure as Failure;
 
-pub(crate) fn hyper_failure(error: &hyper::Error) -> ReceiverSettlementFailure {
-    use ReceiverSettlementFailure as Failure;
-    if error.is_parse() || error.is_user() {
-        Failure::Invalid
-    } else if error.is_timeout() {
-        Failure::Deadline
-    } else if error.is_closed() || error.is_incomplete_message() {
-        Failure::Unavailable
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IoObservation {
+    Timeout,
+    Refused,
+    Reset,
+    Aborted,
+    NetworkUnreachable,
+    HostUnreachable,
+    BrokenPipe,
+    UnexpectedEof,
+    Other,
+}
+
+// Rule — A timeout or an unavailable transport is retained at the first classified cause.
+#[cfg_attr(verus_keep_ghost, verus_spec(failure =>
+    ensures settlement_io_rule(observation, failure),
+))]
+pub fn io_failure(observation: IoObservation) -> Option<Failure> {
+    match observation {
+        IoObservation::Timeout => Some(Failure::Deadline),
+        IoObservation::Refused
+        | IoObservation::Reset
+        | IoObservation::Aborted
+        | IoObservation::NetworkUnreachable
+        | IoObservation::HostUnreachable
+        | IoObservation::BrokenPipe
+        | IoObservation::UnexpectedEof => Some(Failure::Unavailable),
+        IoObservation::Other => None,
+    }
+}
+
+// Rule — Malformed or locally invalid exchanges precede timeouts and transport loss.
+#[cfg_attr(verus_keep_ghost, verus_spec(failure =>
+    ensures settlement_hyper_rule(parse, user, timeout, closed, incomplete, failure),
+))]
+pub fn hyper_observation(
+    parse: bool,
+    user: bool,
+    timeout: bool,
+    closed: bool,
+    incomplete: bool,
+) -> Option<Failure> {
+    if parse || user {
+        Some(Failure::Invalid)
+    } else if timeout {
+        Some(Failure::Deadline)
+    } else if closed || incomplete {
+        Some(Failure::Unavailable)
     } else {
-        transport_failure(error)
+        None
     }
 }
 
-pub(crate) fn transport_failure(
-    error: &(dyn std::error::Error + 'static),
-) -> ReceiverSettlementFailure {
-    use std::io::ErrorKind;
-    use ReceiverSettlementFailure as Failure;
-    let mut cause = Some(error);
-    while let Some(error) = cause {
-        if let Some(error) = error.downcast_ref::<std::io::Error>() {
-            match error.kind() {
-                ErrorKind::TimedOut => return Failure::Deadline,
-                ErrorKind::ConnectionRefused
-                | ErrorKind::ConnectionReset
-                | ErrorKind::ConnectionAborted
-                | ErrorKind::NetworkUnreachable
-                | ErrorKind::HostUnreachable
-                | ErrorKind::BrokenPipe
-                | ErrorKind::UnexpectedEof => return Failure::Unavailable,
-                _ => (),
-            }
-        }
-        cause = error.source();
-    }
-    Failure::Unclassified
-}
-
-pub(crate) fn reqwest_failure(error: &reqwest::Error) -> ReceiverSettlementFailure {
-    use ReceiverSettlementFailure as Failure;
-    if error.is_timeout() {
-        return Failure::Deadline;
-    }
-    let mut cause = std::error::Error::source(error);
-    while let Some(error) = cause {
-        if let Some(error) = error.downcast_ref::<hyper::Error>() {
-            return hyper_failure(error);
-        }
-        cause = error.source();
-    }
-    transport_failure(error)
-}
-
-pub(crate) fn kube_failure(error: &kube::Error) -> ReceiverSettlementFailure {
-    use kube::client::UpgradeConnectionError as Upgrade;
-    use ReceiverSettlementFailure as Failure;
-    let status = match error {
-        kube::Error::Api(response) => response.code,
-        kube::Error::UpgradeConnection(Upgrade::ProtocolSwitch(status)) => status.as_u16(),
-        kube::Error::HyperError(error)
-        | kube::Error::UpgradeConnection(Upgrade::GetPendingUpgrade(error)) => {
-            return hyper_failure(error);
-        }
-        kube::Error::SerdeError(_) | kube::Error::BuildRequest(_) | kube::Error::Auth(_) => {
-            return Failure::Invalid;
-        }
-        kube::Error::UpgradeConnection(_) => return Failure::IncompatibleProtocol,
-        _ => return transport_failure(error),
-    };
+// Rule — Preserve the exact response class without treating every server refusal as transient.
+#[cfg_attr(verus_keep_ghost, verus_spec(failure =>
+    ensures settlement_status_rule(status, failure),
+))]
+pub fn kube_status_failure(status: u16) -> Failure {
+    // RFC 9110 §§15.5 and 15.6 and RFC 6585 §4 define these HTTP status codes.
     match status {
         408 | 504 => Failure::Deadline,
         429 | 502 | 503 => Failure::Unavailable,
@@ -79,71 +73,34 @@ pub(crate) fn kube_failure(error: &kube::Error) -> ReceiverSettlementFailure {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ReceiverSettlementFailure as Failure;
-
-    #[test]
-    fn kube_dependency_statuses_preserve_terminal_and_unknown_evidence() {
-        for (status, expected) in [
-            (403, Failure::Invalid),
-            (404, Failure::Unclassified),
-            (429, Failure::Unavailable),
-            (500, Failure::Unclassified),
-            (501, Failure::Unclassified),
-            (502, Failure::Unavailable),
-            (503, Failure::Unavailable),
-            (504, Failure::Deadline),
-            (505, Failure::Unclassified),
-            (599, Failure::Unclassified),
-        ] {
-            let response = kube::core::Status {
-                code: status,
-                ..Default::default()
-            };
-            assert_eq!(
-                kube_failure(&kube::Error::Api(Box::new(response))),
-                expected
-            );
-            let upgrade = kube::client::UpgradeConnectionError::ProtocolSwitch(
-                http::StatusCode::from_u16(status).unwrap(),
-            );
-            assert_eq!(
-                kube_failure(&kube::Error::UpgradeConnection(upgrade)),
-                expected
-            );
-        }
-    }
-
-    #[test]
-    fn unreachable_network_and_host_are_transient_but_unclassified_io_is_terminal() {
-        use std::io::{Error, ErrorKind};
-
-        for kind in [ErrorKind::NetworkUnreachable, ErrorKind::HostUnreachable] {
-            let error = Error::from(kind);
-            assert_eq!(transport_failure(&error), Failure::Unavailable);
-        }
-        assert_eq!(
-            transport_failure(&Error::from(ErrorKind::Other)),
-            Failure::Unclassified
-        );
+// Rule — Only terminal evidence may acquire the single settlement slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(retained =>
+    ensures settlement_terminal_rule(failure, retained),
+))]
+pub fn terminal_evidence(failure: Failure) -> Option<Failure> {
+    if failure.is_transient() {
+        None
+    } else {
+        Some(failure)
     }
 }
 
-/// A terminal validation result survives cancellation and diagnostic awaits.
-/// Transient observations are never retained here or reused by a later attempt.
-#[derive(Clone, Default)]
-pub struct ReceiverSettlementWatch(Arc<OnceLock<ReceiverSettlementFailure>>);
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KubeObservation {
+    Status(u16),
+    InvalidRequest,
+    IncompatibleUpgrade,
+}
 
-impl ReceiverSettlementWatch {
-    pub fn record(&self, failure: ReceiverSettlementFailure) {
-        if !failure.is_transient() {
-            let _ = self.0.set(failure);
-        }
-    }
-
-    pub fn terminal(&self) -> Option<ReceiverSettlementFailure> {
-        self.0.get().copied()
+// Rule — Preserve an observed API code or the exact local invalid-request or upgrade category.
+#[cfg_attr(verus_keep_ghost, verus_spec(failure =>
+    ensures settlement_kube_rule(observation, failure),
+))]
+pub fn kube_observation(observation: KubeObservation) -> Failure {
+    match observation {
+        KubeObservation::Status(status) => kube_status_failure(status),
+        KubeObservation::InvalidRequest => Failure::Invalid,
+        KubeObservation::IncompatibleUpgrade => Failure::IncompatibleProtocol,
     }
 }

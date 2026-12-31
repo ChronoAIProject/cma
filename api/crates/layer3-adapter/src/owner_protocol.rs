@@ -11,9 +11,11 @@ pub(crate) use failure::{OwnershipExchangeFailure, WithProviderError};
 pub use cma_sandbox_contract::owner_protocol::{
     FirstOwnershipFailure, OwnershipEvidence, OwnershipReceiver,
 };
-#[path = "receiver_settlement.rs"]
+#[path = "receiver_settlement_transport.rs"]
 pub(crate) mod settlement;
-pub use settlement::{ReceiverSettlementFailure, ReceiverSettlementWatch};
+pub use cma_sandbox_contract::receiver_settlement::{
+    ReceiverSettlementFailure, ReceiverSettlementWatch,
+};
 
 #[async_trait::async_trait]
 pub trait ReceiverRevocation: Send + Sync {
