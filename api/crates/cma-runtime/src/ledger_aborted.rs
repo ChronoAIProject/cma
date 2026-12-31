@@ -107,3 +107,40 @@ pub fn conversion_stage_entry(
 ) -> bool {
     identity.mode & 0o077 == 0 && identity.directory == descriptor_path_matches(path, stage)
 }
+
+// Rule — A new inventory authorizes removal only when each ordered path and stamp is unchanged.
+#[cfg_attr(verus_keep_ghost, verus_spec(same =>
+    ensures unpublished_inventory_rule(observed@, original@, same),
+))]
+pub fn unpublished_inventory_matches(
+    observed: &[(Vec<PathPart<'_>>, &Stamp)],
+    original: &[(Vec<PathPart<'_>>, &Stamp)],
+) -> bool {
+    if observed.len() != original.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= observed.len(),
+            observed.len() == original.len(),
+            forall |i: int| 0 <= i < index ==> verified_inventory_entry(
+                #[trigger] observed@[i], #[trigger] original@[i],
+            ),
+        decreases observed.len() - index,
+    ))]
+    while index < observed.len() {
+        let (path, stamp) = &observed[index];
+        let (original_path, original_stamp) = &original[index];
+        if !descriptor_path_matches(path.as_slice(), original_path.as_slice())
+            || stamp.device != original_stamp.device
+            || stamp.inode != original_stamp.inode
+            || stamp.mode != original_stamp.mode
+            || stamp.size != original_stamp.size
+            || stamp.directory != original_stamp.directory
+        {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}

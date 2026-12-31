@@ -48,4 +48,21 @@ pub open spec fn conversion_stage_entry_rule(
     &&& (identity.mode & 0o077 == 0 && (identity.directory <==> at_root) ==> valid)
 }
 
+pub open spec fn verified_inventory_entry(
+    observed: (Vec<PathPart<'_>>, &Stamp), original: (Vec<PathPart<'_>>, &Stamp),
+) -> bool {
+    &&& descriptor_path_rule(observed.0@, original.0@)
+    &&& (observed.1.device, observed.1.inode, observed.1.mode, observed.1.size, observed.1.directory)
+        == (original.1.device, original.1.inode, original.1.mode, original.1.size, original.1.directory)
+}
+
+pub open spec fn unpublished_inventory_rule(
+    observed: Seq<(Vec<PathPart<'_>>, &Stamp)>, original: Seq<(Vec<PathPart<'_>>, &Stamp)>, same: bool,
+) -> bool {
+    same <==> (observed.len() == original.len()
+        && (forall |i: int| 0 <= i < observed.len() ==> verified_inventory_entry(
+            #[trigger] observed[i], #[trigger] original[i],
+        )))
+}
+
 }

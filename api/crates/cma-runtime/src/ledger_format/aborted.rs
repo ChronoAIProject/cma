@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use cma_runtime::ledger_aborted::{
     abandoned_stamp, conversion_stage_entry, reserve_prefix_fits, unpublished_file,
-    unpublished_stage, Stamp,
+    unpublished_inventory_matches, unpublished_stage, Stamp,
 };
 use cma_runtime::ledger_publication::publication_entry;
 
@@ -21,6 +21,16 @@ use crate::failure::Result;
 use crate::mutation_ledger::Ledger;
 
 type Inventory = BTreeMap<PathBuf, Stamp>;
+
+// formal: no decision — Observe the original ordered paths and stamps for the inventory comparison.
+fn inventory_entries(
+    inventory: &Inventory,
+) -> Vec<(Vec<cma_runtime::filesystem_rules::PathPart<'_>>, &Stamp)> {
+    inventory
+        .iter()
+        .map(|(path, stamp)| (crate::paths::path_parts(path), stamp))
+        .collect()
+}
 
 /// A stage without a published intent has never supplied serving authority.
 /// Only the publisher holding the same retained source and outer lock may retry.
@@ -53,7 +63,7 @@ pub(super) fn discard_conversion_stage(stage: &Path) -> Result<()> {
     }
     let mut current = Inventory::new();
     entries(stage, &names, &mut current)?;
-    if current != contents {
+    if !unpublished_inventory_matches(&inventory_entries(&current), &inventory_entries(&contents)) {
         return Err(hold_at("conversion.stage_identity"));
     }
     crate::fs_durability::remove_dir_all(stage)
@@ -296,7 +306,10 @@ pub(super) fn discard(config: &RuntimeConfig) -> Result<()> {
     for (index, path) in paths.enumerate() {
         let _ = index;
         if snapshot.contains_key(&path) {
-            if inventory(config)? != snapshot {
+            if !unpublished_inventory_matches(
+                &inventory_entries(&inventory(config)?),
+                &inventory_entries(&snapshot),
+            ) {
                 return Err(hold_at("recovery.path_replaced"));
             }
             crate::fs_durability::remove_file(&path).map_err(|error| {
@@ -308,7 +321,10 @@ pub(super) fn discard(config: &RuntimeConfig) -> Result<()> {
         }
     }
     if snapshot.contains_key(&stage) {
-        if inventory(config)? != snapshot {
+        if !unpublished_inventory_matches(
+            &inventory_entries(&inventory(config)?),
+            &inventory_entries(&snapshot),
+        ) {
             return Err(hold_at("recovery.path_replaced"));
         }
         crate::fs_durability::remove_dir(&stage).map_err(|error| {

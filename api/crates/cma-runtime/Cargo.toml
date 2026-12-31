@@ -65,6 +65,7 @@ items = [
     "ledger_aborted::unpublished_stage",
     "ledger_aborted::reserve_prefix_fits",
     "ledger_aborted::conversion_stage_entry",
+    "ledger_aborted::unpublished_inventory_matches",
     "ledger_format_io_rules",
     "ledger_format_io_rules::MetadataHold",
     "ledger_format_io_rules::MetadataHold::RegularFile",

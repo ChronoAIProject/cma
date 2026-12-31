@@ -1,6 +1,7 @@
 use cma_runtime::filesystem_rules::PathPart;
 use cma_runtime::ledger_aborted::{
-    abandoned_stamp, conversion_stage_entry, reserve_prefix_fits, unpublished_file, unpublished_stage,
+    abandoned_stamp, conversion_stage_entry, reserve_prefix_fits, unpublished_file, unpublished_inventory_matches,
+    unpublished_stage, Stamp,
 };
 use vstd::prelude::*;
 
@@ -39,7 +40,6 @@ pub fn check_reserve_prefix() {
 }
 
 pub fn check_conversion_stage_entry() {
-    use cma_runtime::ledger_aborted::Stamp;
     assert(0o700u32 & 0o077 == 0) by (bit_vector);
     let directory = Stamp { device: 1, inode: 2, mode: 0o700, size: 0, directory: true };
     let file = Stamp { device: 1, inode: 3, mode: 0o700, size: 0, directory: false };
@@ -47,6 +47,16 @@ pub fn check_conversion_stage_entry() {
     let allowed = conversion_stage_entry(&directory, root, root);
     let wrong_kind = conversion_stage_entry(&file, root, root);
     assert(allowed && !wrong_kind); // checks conversion_stage_entry_rule with ledger_aborted_client::check_conversion_stage_entry in ledger_aborted::only_the_conversion_root_may_be_a_directory
+}
+
+pub fn check_unpublished_inventory() {
+    let original = Stamp { device: 1, inode: 2, mode: 0o600, size: 5, directory: false };
+    let foreign = Stamp { device: 1, inode: 3, mode: 0o600, size: 5, directory: false };
+    let initial = [(Vec::new(), &original)];
+    let replacement = [(Vec::new(), &foreign)];
+    let equal = unpublished_inventory_matches(&initial, &initial);
+    let changed = unpublished_inventory_matches(&replacement, &initial);
+    assert(equal && !changed); // checks unpublished_inventory_rule with ledger_aborted_client::check_unpublished_inventory in ledger_aborted::only_the_original_inventory_authorizes_removal
 }
 
 }

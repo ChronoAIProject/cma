@@ -72,3 +72,37 @@ fn only_the_conversion_root_may_be_a_directory() {
     assert!(!conversion_stage_entry(&file, &state, &state));
     assert!(!conversion_stage_entry(&directory, &child, &state));
 }
+
+#[test]
+fn only_the_original_inventory_authorizes_removal() {
+    let original = Stamp {
+        device: 1,
+        inode: 2,
+        mode: 0o600,
+        size: 5,
+        directory: false,
+    };
+    let different_inode = Stamp {
+        inode: 3,
+        ..original
+    };
+    let different_size = Stamp {
+        size: 6,
+        ..original
+    };
+    let expected = [(vec![PathPart::Normal(b"store")], &original)];
+    assert!(unpublished_inventory_matches(&expected, &expected));
+    assert!(!unpublished_inventory_matches(&[], &expected));
+    assert!(!unpublished_inventory_matches(
+        &[(vec![PathPart::Normal(b"store")], &different_inode)],
+        &expected
+    ));
+    assert!(!unpublished_inventory_matches(
+        &[(vec![PathPart::Normal(b"store")], &different_size)],
+        &expected
+    ));
+    assert!(!unpublished_inventory_matches(
+        &[(vec![PathPart::Normal(b"other")], &original)],
+        &expected
+    ));
+}

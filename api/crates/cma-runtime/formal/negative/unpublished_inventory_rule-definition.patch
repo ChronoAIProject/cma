@@ -1,0 +1,9 @@
+--- a/src/ledger_aborted_spec.rs
++++ b/src/ledger_aborted_spec.rs
+@@ -54,4 +54,4 @@
+     &&& descriptor_path_rule(observed.0@, original.0@)
+-    &&& (observed.1.device, observed.1.inode, observed.1.mode, observed.1.size, observed.1.directory)
+-        == (original.1.device, original.1.inode, original.1.mode, original.1.size, original.1.directory)
++    &&& (observed.1.device, observed.1.mode, observed.1.size, observed.1.directory)
++        == (original.1.device, original.1.mode, original.1.size, original.1.directory)
+ }
