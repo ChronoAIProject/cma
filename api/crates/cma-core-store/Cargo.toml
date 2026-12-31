@@ -632,6 +632,33 @@ items = [
     "retirement_archive::model_rules::digest_encoded_roots",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind active Agent log certificates to the exact frame and retained head."
+items = [
+    "agent_log_segments::active_proof::frame",
+    "agent_log_segments::active_proof::frame::ACTIVE_CERTIFICATE_DOMAIN",
+    "agent_log_segments::active_proof::frame::ChecksumFrame",
+    "agent_log_segments::active_proof::frame::ChecksumFrame::domain",
+    "agent_log_segments::active_proof::frame::ChecksumFrame::encoded_head",
+    "agent_log_segments::active_proof::frame::ChecksumFrame::signed_revision",
+    "agent_log_segments::active_proof::frame::ChecksumFrame::leaves",
+    "agent_log_segments::active_proof::frame::checksum_frame",
+    "agent_log_segments::active_proof::readback",
+    "agent_log_segments::active_proof::readback::HeadReadback",
+    "agent_log_segments::active_proof::readback::HeadReadback::owner",
+    "agent_log_segments::active_proof::readback::HeadReadback::incarnation",
+    "agent_log_segments::active_proof::readback::HeadReadback::evidence_generation",
+    "agent_log_segments::active_proof::readback::HeadReadback::migration_id",
+    "agent_log_segments::active_proof::readback::HeadReadback::required_reader",
+    "agent_log_segments::active_proof::readback::HeadReadback::coordinates",
+    "agent_log_segments::active_proof::readback::HeadReadback::predecessor",
+    "agent_log_segments::active_proof::readback::Predecessor",
+    "agent_log_segments::active_proof::readback::Predecessor::Absent",
+    "agent_log_segments::active_proof::readback::Predecessor::Tagged",
+    "agent_log_segments::active_proof::readback::compare_heads",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
