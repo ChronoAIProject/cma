@@ -115,7 +115,7 @@ pub open spec fn bootstrap_proof_action_rule(
 }
 
 pub open spec fn bootstrap_proof_status_rule(admitted_mismatch: bool, result: u16) -> bool {
-    result == if admitted_mismatch { 422 } else { 409 }
+    result == if admitted_mismatch { 422u16 } else { 409u16 }
 }
 
 }

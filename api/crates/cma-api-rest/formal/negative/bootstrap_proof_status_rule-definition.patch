@@ -2,6 +2,6 @@
 +++ b/src/creation_key_spec.rs
 @@ -124,3 +124,3 @@
  pub open spec fn bootstrap_proof_status_rule(admitted_mismatch: bool, result: u16) -> bool {
--    result == if admitted_mismatch { 422 } else { 409 }
-+    !admitted_mismatch ==> result == 409
+-    result == if admitted_mismatch { 422u16 } else { 409u16 }
++    !admitted_mismatch ==> result == 409u16
  }
