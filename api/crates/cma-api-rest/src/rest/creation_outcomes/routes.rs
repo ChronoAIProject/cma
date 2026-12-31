@@ -347,6 +347,34 @@ mod tests {
         assert!(matches!(replay, Err(response) if response.status() == StatusCode::CONFLICT));
     }
 
+    #[tokio::test]
+    async fn lookup_refuses_absent_authority_before_the_decoder_error() {
+        let app = router(Arc::new(linked_bootstrap("fixture-digest")));
+        for (has_authority, expected_status, expected_code) in [
+            (false, StatusCode::UNAUTHORIZED, "not_authenticated"),
+            (true, StatusCode::BAD_REQUEST, "invalid_creation_identity"),
+        ] {
+            let mut request = axum::http::Request::builder()
+                .method(Method::POST)
+                .uri(LOOKUP_PATH)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(axum::body::Body::from("{"))
+                .unwrap();
+            if has_authority {
+                request
+                    .extensions_mut()
+                    .insert(AuthorizedLookup(SubjectId::new("owner")));
+            }
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), expected_status);
+            assert_eq!(response.headers()[header::CACHE_CONTROL], "private, no-store");
+            let bytes = to_bytes(response.into_body(), 4096).await.unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(body["status"], expected_status.as_u16());
+            assert_eq!(body["code"], expected_code);
+        }
+    }
+
     struct NoProvision;
 
     #[async_trait::async_trait]
