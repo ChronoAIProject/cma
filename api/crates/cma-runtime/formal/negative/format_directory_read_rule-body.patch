@@ -1,0 +1,7 @@
+--- a/src/ledger_format_io_rules.rs
++++ b/src/ledger_format_io_rules.rs
+@@ -136,3 +136,3 @@
+ pub fn format_directory_read<Path>(present: bool, path: Path) -> FormatDirectoryRead<Path> {
+-    if present {
++    if !present {
+         FormatDirectoryRead::Inspect(path)

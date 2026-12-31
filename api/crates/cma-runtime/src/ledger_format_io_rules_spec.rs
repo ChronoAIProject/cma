@@ -35,4 +35,34 @@ pub open spec fn format_read_probe_rule(limit: u64) -> bool {
     limit == 8193
 }
 
+
+pub open spec fn format_path_state_rule(
+    observation: FormatPathObservation, state: FormatPathState,
+) -> bool {
+    &&& (state is Present <==> observation is Found)
+    &&& (state is Absent <==> observation is NotFound)
+    &&& (state is Hold <==> observation is Failed)
+}
+
+pub open spec fn format_ancestor_rule<Path>(
+    directory: bool, path: Path, ancestor: Option<Path>,
+) -> bool {
+    &&& (ancestor.is_some() <==> directory)
+    &&& (ancestor.is_some() ==> ancestor.unwrap() == path)
+}
+
+pub open spec fn format_directory_read_rule<Path>(
+    present: bool, path: Path, read: FormatDirectoryRead<Path>,
+) -> bool {
+    &&& (read is Absent <==> !present)
+    &&& (read is Inspect ==> read == FormatDirectoryRead::Inspect(path))
+}
+
+pub open spec fn format_creation_rule<Path>(
+    present: bool, path: Path, step: FormatCreation<Path>,
+) -> bool {
+    &&& (step is Ascend <==> !present)
+    &&& (step is Verify ==> step == FormatCreation::Verify(path))
+}
+
 }

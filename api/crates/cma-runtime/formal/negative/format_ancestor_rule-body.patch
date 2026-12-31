@@ -1,0 +1,7 @@
+--- a/src/ledger_format_io_rules.rs
++++ b/src/ledger_format_io_rules.rs
+@@ -118,3 +118,3 @@
+ pub fn format_ancestor<Path>(directory: bool, path: Path) -> Option<Path> {
+-    if directory {
++    if !directory {
+         Some(path)

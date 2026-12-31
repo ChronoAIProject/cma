@@ -5,8 +5,9 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::Path;
 
 use cma_runtime::ledger_format_io_rules::{
-    format_file_metadata, format_payload_size, format_read_probe, lock_operation, writer_lock_size,
-    MetadataHold,
+    format_ancestor, format_creation, format_directory_read, format_file_metadata,
+    format_path_state, format_payload_size, format_read_probe, lock_operation, writer_lock_size,
+    FormatCreation, FormatDirectoryRead, FormatPathObservation, FormatPathState, MetadataHold,
 };
 
 use super::hold_at;
@@ -14,6 +15,7 @@ use crate::failure::{Result, RuntimeError};
 
 // Log only bounded classifications. Error Display can contain paths or caller
 // payloads, and these diagnostics must never change the legacy wire failure.
+// formal: no decision — Record observed syscall fields and return the original hold response.
 fn io_error(
     predicate: &'static str,
     operation: &'static str,
@@ -29,6 +31,7 @@ fn io_error(
     super::hold()
 }
 
+// formal: no decision — Log observed metadata fields and the supplied refusal without changing it.
 fn metadata_error(
     predicate: &'static str,
     operation: &'static str,
@@ -51,22 +54,32 @@ fn metadata_error(
     super::hold()
 }
 
+// formal: core — Preserve the observed NotFound, found and syscall failure dispositions. | ledger_format_io_rules::format_path_state
 pub(crate) fn exists(path: &Path) -> Result<bool> {
-    match std::fs::symlink_metadata(path) {
-        Ok(_) => Ok(true),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(io_error("io.path_metadata", "path_metadata", &error)),
+    let result = std::fs::symlink_metadata(path);
+    let observation = match &result {
+        Ok(_) => FormatPathObservation::Found,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            FormatPathObservation::NotFound
+        }
+        Err(_) => FormatPathObservation::Failed,
+    };
+    match format_path_state(observation) {
+        FormatPathState::Present => Ok(true),
+        FormatPathState::Absent => Ok(false),
+        FormatPathState::Hold => result
+            .map(|_| true)
+            .map_err(|error| io_error("io.path_metadata", "path_metadata", &error)),
     }
 }
 
+// formal: core — Verify the same lexically supplied ancestors using observed directory kinds. | ledger_format_io_rules::format_ancestor
 pub(crate) fn directories(path: &Path) -> Result<()> {
     for ancestor in path.ancestors() {
-        if !std::fs::symlink_metadata(ancestor)
-            .map_err(|error| io_error("io.ancestor_metadata", "ancestor_metadata", &error))?
-            .is_dir()
-        {
-            return Err(hold_at("io.ancestor_directory"));
-        }
+        let metadata = std::fs::symlink_metadata(ancestor)
+            .map_err(|error| io_error("io.ancestor_metadata", "ancestor_metadata", &error))?;
+        format_ancestor(metadata.is_dir(), ancestor)
+            .ok_or_else(|| hold_at("io.ancestor_directory"))?;
     }
     Ok(())
 }
@@ -152,6 +165,7 @@ pub(super) fn lock(path: &Path, create: bool) -> Result<File> {
     Ok(file)
 }
 
+// formal: no decision — Map the foreign TryLockError variant to its original diagnostic and common wire refusal.
 fn lock_error(error: std::fs::TryLockError, operation: &'static str) -> RuntimeError {
     match error {
         std::fs::TryLockError::WouldBlock => tracing::error!(
@@ -170,10 +184,11 @@ fn lock_error(error: std::fs::TryLockError, operation: &'static str) -> RuntimeE
     )
 }
 
+// formal: core — An absent directory is empty. Inspect entries only after validating the existing path. | ledger_format_io_rules::format_directory_read
 pub(super) fn empty(path: &Path) -> Result<bool> {
-    if !exists(path)? {
+    let FormatDirectoryRead::Inspect(path) = format_directory_read(exists(path)?, path) else {
         return Ok(true);
-    }
+    };
     directories(path)?;
     Ok(std::fs::read_dir(path)
         .map_err(|error| io_error("io.directory_inventory", "directory_inventory", &error))?
@@ -181,15 +196,22 @@ pub(super) fn empty(path: &Path) -> Result<bool> {
         .is_none())
 }
 
+// formal: core — Ascend through missing paths and verify the selected existing ancestor before creating directories. | ledger_format_io_rules::format_creation
 pub(super) fn make_directory(path: &Path) -> Result<()> {
-    // Validate existing ancestors before create_dir_all can follow a link.
     let mut parent = path;
-    while !exists(parent)? {
-        parent = parent
-            .parent()
-            .ok_or_else(|| hold_at("io.creation_parent"))?;
+    loop {
+        match format_creation(exists(parent)?, parent) {
+            FormatCreation::Verify(ancestor) => {
+                directories(ancestor)?;
+                break;
+            }
+            FormatCreation::Ascend => {
+                parent = parent
+                    .parent()
+                    .ok_or_else(|| hold_at("io.creation_parent"))?;
+            }
+        }
     }
-    directories(parent)?;
     crate::fs_durability::create_dir_all(path)
         .map_err(|error| io_error("io.create_directory", "create_directory", &error))?;
     directories(path)

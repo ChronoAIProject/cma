@@ -1,0 +1,7 @@
+--- a/src/ledger_format_io_rules_spec.rs
++++ b/src/ledger_format_io_rules_spec.rs
+@@ -49,3 +49,3 @@
+ ) -> bool {
+-    &&& (ancestor.is_some() <==> directory)
++    &&& (ancestor.is_some() <==> !directory)
+     &&& (ancestor.is_some() ==> ancestor.unwrap() == path)

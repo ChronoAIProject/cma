@@ -1,0 +1,7 @@
+--- a/src/ledger_format_io_rules_spec.rs
++++ b/src/ledger_format_io_rules_spec.rs
+@@ -63,3 +63,3 @@
+ ) -> bool {
+-    &&& (step is Ascend <==> !present)
++    &&& (step is Ascend <==> present)
+     &&& (step is Verify ==> step == FormatCreation::Verify(path))

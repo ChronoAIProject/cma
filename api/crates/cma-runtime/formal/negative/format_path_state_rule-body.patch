@@ -1,0 +1,7 @@
+--- a/src/ledger_format_io_rules.rs
++++ b/src/ledger_format_io_rules.rs
+@@ -109,3 +109,3 @@
+         FormatPathObservation::NotFound => FormatPathState::Absent,
+-        FormatPathObservation::Failed => FormatPathState::Hold,
++        FormatPathObservation::Failed => FormatPathState::Absent,
+     }

@@ -1,0 +1,7 @@
+--- a/src/ledger_format_io_rules.rs
++++ b/src/ledger_format_io_rules.rs
+@@ -154,3 +154,3 @@
+ pub fn format_creation<Path>(present: bool, path: Path) -> FormatCreation<Path> {
+-    if present {
++    if !present {
+         FormatCreation::Verify(path)

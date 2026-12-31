@@ -84,3 +84,77 @@ pub fn lock_operation(create: bool) -> (&'static str, bool) {
 pub fn format_read_probe() -> u64 {
     FORMAT_FILE_CAPACITY as u64 + 1
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum FormatPathObservation {
+    Found,
+    NotFound,
+    Failed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum FormatPathState {
+    Present,
+    Absent,
+    Hold,
+}
+
+// Rule — Only an explicit NotFound is an absent retained path.
+#[cfg_attr(verus_keep_ghost, verus_spec(state =>
+    ensures format_path_state_rule(observation, state),
+))]
+pub fn format_path_state(observation: FormatPathObservation) -> FormatPathState {
+    match observation {
+        FormatPathObservation::Found => FormatPathState::Present,
+        FormatPathObservation::NotFound => FormatPathState::Absent,
+        FormatPathObservation::Failed => FormatPathState::Hold,
+    }
+}
+
+// Rule — Retain the exact existing ancestor only if symlink metadata identifies a directory.
+#[cfg_attr(verus_keep_ghost, verus_spec(ancestor =>
+    ensures format_ancestor_rule(directory, path, ancestor),
+))]
+pub fn format_ancestor<Path>(directory: bool, path: Path) -> Option<Path> {
+    if directory {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum FormatDirectoryRead<Path> {
+    Absent,
+    Inspect(Path),
+}
+
+// Rule — An absent directory has no entries to inspect.
+#[cfg_attr(verus_keep_ghost, verus_spec(read =>
+    ensures format_directory_read_rule(present, path, read),
+))]
+pub fn format_directory_read<Path>(present: bool, path: Path) -> FormatDirectoryRead<Path> {
+    if present {
+        FormatDirectoryRead::Inspect(path)
+    } else {
+        FormatDirectoryRead::Absent
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum FormatCreation<Path> {
+    Verify(Path),
+    Ascend,
+}
+
+// Rule — Directory creation starts at the first existing ancestor of its original path.
+#[cfg_attr(verus_keep_ghost, verus_spec(step =>
+    ensures format_creation_rule(present, path, step),
+))]
+pub fn format_creation<Path>(present: bool, path: Path) -> FormatCreation<Path> {
+    if present {
+        FormatCreation::Verify(path)
+    } else {
+        FormatCreation::Ascend
+    }
+}

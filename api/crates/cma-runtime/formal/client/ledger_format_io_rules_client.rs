@@ -1,6 +1,7 @@
 use cma_runtime::ledger_format_io_rules::{
-    format_file_metadata, format_payload_size, format_read_probe, lock_operation, writer_lock_size,
-    MetadataHold,
+    format_ancestor, format_creation, format_directory_read, format_file_metadata, format_path_state,
+    format_payload_size, format_read_probe, lock_operation, writer_lock_size, FormatCreation,
+    FormatDirectoryRead, FormatPathObservation, MetadataHold,
 };
 use vstd::prelude::*;
 
@@ -43,6 +44,31 @@ pub fn check_lock_operation() {
         reveal_strlit("exclusive_lock");
     }
     assert(existing.0@ =~= "lock_existing"@ && !existing.1 && requested.0@ =~= "exclusive_lock"@ && requested.1); // checks lock_operation_rule with ledger_format_io_rules_client::check_lock_operation in ledger_format_io_rules::lock_mode_and_diagnostic_name_move_together
+}
+
+pub fn check_format_path_state() {
+    let found = format_path_state(FormatPathObservation::Found);
+    let absent = format_path_state(FormatPathObservation::NotFound);
+    let failed = format_path_state(FormatPathObservation::Failed);
+    assert(found is Present && absent is Absent && failed is Hold); // checks format_path_state_rule with ledger_format_io_rules_client::check_format_path_state in ledger_format_io_rules::only_not_found_is_an_absent_path
+}
+
+pub fn check_format_ancestor() {
+    let shape = format_ancestor(true, 5u8);
+    let symlink = format_ancestor(false, 5u8);
+    assert(shape == Some(5u8) && symlink.is_none()); // checks format_ancestor_rule with ledger_format_io_rules_client::check_format_ancestor in ledger_format_io_rules::retained_ancestor_must_be_a_directory
+}
+
+pub fn check_format_directory_read() {
+    let present = format_directory_read(true, 6u8);
+    let absent = format_directory_read(false, 6u8);
+    assert(present == FormatDirectoryRead::Inspect(6u8) && absent is Absent); // checks format_directory_read_rule with ledger_format_io_rules_client::check_format_directory_read in ledger_format_io_rules::only_existing_directories_are_inspected
+}
+
+pub fn check_format_creation() {
+    let existing = format_creation(true, 9u8);
+    let missing = format_creation(false, 9u8);
+    assert(existing == FormatCreation::Verify(9u8) && missing is Ascend); // checks format_creation_rule with ledger_format_io_rules_client::check_format_creation in ledger_format_io_rules::directory_creation_reaches_the_first_existing_ancestor
 }
 
 }

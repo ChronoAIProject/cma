@@ -1,6 +1,7 @@
 use cma_runtime::ledger_format_io_rules::{
-    format_file_metadata, format_payload_size, format_read_probe, lock_operation, writer_lock_size,
-    MetadataHold,
+    format_ancestor, format_creation, format_directory_read, format_file_metadata,
+    format_path_state, format_payload_size, format_read_probe, lock_operation, writer_lock_size,
+    FormatCreation, FormatDirectoryRead, FormatPathObservation, FormatPathState, MetadataHold,
 };
 
 #[test]
@@ -52,4 +53,50 @@ fn writer_lock_requires_an_empty_file() {
 fn lock_mode_and_diagnostic_name_move_together() {
     assert_eq!(lock_operation(false), ("lock_existing", false));
     assert_eq!(lock_operation(true), ("exclusive_lock", true));
+}
+
+#[test]
+fn only_not_found_is_an_absent_path() {
+    assert!(matches!(
+        format_path_state(FormatPathObservation::Found),
+        FormatPathState::Present
+    ));
+    assert!(matches!(
+        format_path_state(FormatPathObservation::NotFound),
+        FormatPathState::Absent
+    ));
+    assert!(matches!(
+        format_path_state(FormatPathObservation::Failed),
+        FormatPathState::Hold
+    ));
+}
+
+#[test]
+fn retained_ancestor_must_be_a_directory() {
+    assert_eq!(format_ancestor(true, "/state"), Some("/state"));
+    assert_eq!(format_ancestor(false, "/state"), None);
+}
+
+#[test]
+fn only_existing_directories_are_inspected() {
+    assert!(matches!(
+        format_directory_read(true, "/state"),
+        FormatDirectoryRead::Inspect("/state")
+    ));
+    assert!(matches!(
+        format_directory_read(false, "/state"),
+        FormatDirectoryRead::Absent
+    ));
+}
+
+#[test]
+fn directory_creation_reaches_the_first_existing_ancestor() {
+    assert!(matches!(
+        format_creation(true, "/state"),
+        FormatCreation::Verify("/state")
+    ));
+    assert!(matches!(
+        format_creation(false, "/state"),
+        FormatCreation::Ascend
+    ));
 }

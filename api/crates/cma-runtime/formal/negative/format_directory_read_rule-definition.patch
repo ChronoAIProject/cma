@@ -1,0 +1,7 @@
+--- a/src/ledger_format_io_rules_spec.rs
++++ b/src/ledger_format_io_rules_spec.rs
+@@ -56,3 +56,3 @@
+ ) -> bool {
+-    &&& (read is Absent <==> !present)
++    &&& (read is Absent <==> present)
+     &&& (read is Inspect ==> read == FormatDirectoryRead::Inspect(path))
