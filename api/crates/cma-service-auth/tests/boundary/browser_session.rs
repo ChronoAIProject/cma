@@ -711,6 +711,13 @@ async fn both_session_views_return_the_exact_admitted_principal() {
     });
     for base in [browser_url, portal_url] {
         let url = format!("{base}/auth/session");
+        let wrong_method = http
+            .post(&url)
+            .bearer_auth("fixture-active")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(wrong_method.status().as_u16(), 405);
         let accepted = http
             .get(&url)
             .bearer_auth("fixture-active")

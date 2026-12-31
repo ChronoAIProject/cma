@@ -1,0 +1,7 @@
+--- a/src/signing_keys/lookup.rs
++++ b/src/signing_keys/lookup.rs
+@@ -27,3 +27,3 @@
+ pub fn prepare_refresh<S, R>(sender: S, joined: R, caller: R) -> (S, Option<R>, R) {
+-    (sender, Some(joined), caller)
++    (sender, Some(caller), joined)
+ }

@@ -1,9 +1,9 @@
 //! Endpoint-keyed cache of parsed signing keys with one independent refresh per endpoint.
 use self::http_policy::{key_http_policy, KeyHttpPolicy, KeyTotalTimeout};
 use self::lookup::{
-    clear_lost_refresh, completed_key, endpoint_full, endpoint_referenced, key_window_open,
-    plan_completed_flight, plan_lookup, plan_refresh_publication, CompletedFlight, FlightRole,
-    Lookup, RecheckedCache, RefreshStep,
+    clear_lost_refresh, completed_key, endpoint_full, endpoint_referenced, key_cache_defaults,
+    key_window_open, plan_completed_flight, plan_lookup, plan_refresh_publication, prepare_refresh,
+    CompletedFlight, FlightRole, Lookup, RecheckedCache, RefreshStep,
 };
 use self::transport::{
     allows_announced_length, allows_key_body_chunk, connection_source, key_body_failure,
@@ -38,13 +38,14 @@ pub struct Config {
     pub max_body_bytes: usize,
 }
 impl Config {
-    // formal: no decision — Retain the supplied TTL and capacity and set the fixed defaults.
+    // formal: core — Preserve the original TTL and capacity with the exact cache defaults. | std::time::Duration | Duration converts only the proved cooldown seconds. | signing_keys::lookup::key_cache_defaults
     pub fn new(ttl: Duration, max_endpoints: usize) -> Self {
+        let defaults = key_cache_defaults(ttl, max_endpoints);
         Self {
-            ttl,
-            cooldown: Duration::from_secs(5),
-            max_endpoints,
-            max_body_bytes: 32_768,
+            ttl: defaults.ttl,
+            cooldown: Duration::from_secs(defaults.cooldown_seconds),
+            max_endpoints: defaults.max_endpoints,
+            max_body_bytes: defaults.max_body_bytes,
         }
     }
 }
@@ -189,7 +190,7 @@ pub struct Cache<K, E> {
     entries: Mutex<HashMap<String, Entry<K, E>>>,
 }
 impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
-    // formal: no decision — Forward an absent timeout override and no retry-hint parser.
+    // formal: core — Use the default timeout and leave retry hints unread. | HTTP boundary | The builder applies the timeout policy to the actual client with the indicated parser. | signing_keys::http_policy::key_http_policy
     pub fn new(
         config: Config,
         parse: fn(&[u8]) -> Result<K, E>,
@@ -197,7 +198,7 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
     ) -> Result<Self, reqwest::Error> {
         Self::http(config, parse, transport_error, None, None)
     }
-    // formal: no decision — Forward the supplied timeout with no retry-hint parser.
+    // formal: core — Use the supplied timeout and leave retry hints unread. | HTTP boundary | The builder applies the timeout policy to the actual client with the indicated parser. | signing_keys::http_policy::key_http_policy
     pub fn new_with_timeout(
         config: Config,
         parse: fn(&[u8]) -> Result<K, E>,
@@ -206,7 +207,7 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
     ) -> Result<Self, reqwest::Error> {
         Self::http(config, parse, transport_error, Some(total_timeout), None)
     }
-    // formal: no decision — Forward an absent timeout override and the supplied retry-hint parser.
+    // formal: core — Use the default timeout and supplied hint parser. | HTTP boundary | The builder applies the timeout policy to the actual client with the indicated parser. | signing_keys::http_policy::key_http_policy
     pub fn new_with_retry_after(
         config: Config,
         parse: fn(&[u8]) -> Result<K, E>,
@@ -215,7 +216,7 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
     ) -> Result<Self, reqwest::Error> {
         Self::http(config, parse, transport_error, None, Some(parse_hint))
     }
-    // formal: no decision — Forward the supplied timeout and hint parser.
+    // formal: core — Use the supplied timeout and hint parser. | HTTP boundary | The builder applies the timeout policy to the actual client with the indicated parser. | signing_keys::http_policy::key_http_policy
     pub fn new_with_timeout_and_retry_after(
         config: Config,
         parse: fn(&[u8]) -> Result<K, E>,
@@ -367,10 +368,11 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
             // A successful joiner rechecks the published key set.
         }
     }
-    // formal: no decision — Install the new receiver and start the one task that owns the refresh.
+    // formal: core — Install the new join receiver before giving its sender to the one refresh task. | Tokio watch and task | The watch clone shares the same channel and spawn owns its sole publication sender. | signing_keys::lookup::prepare_refresh
     fn start(&self, url: &str, entry: &Entry<K, E>, cache: &mut Cached<K, E>) -> Refresh<K, E> {
         let (sender, receiver) = watch::channel(None);
-        cache.flight = Some(receiver.clone());
+        let (sender, flight, receiver) = prepare_refresh(sender, receiver.clone(), receiver);
+        cache.flight = flight;
         let (entry, fetcher, url) = (entry.clone(), self.fetcher.clone(), url.to_owned());
         let (config, parse, transport_error) = (self.config, self.parse, self.transport_error);
         // The task owns the refresh; dropping any request cannot cancel it.

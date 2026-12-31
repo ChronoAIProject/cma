@@ -1,0 +1,7 @@
+--- a/src/session/view.rs
++++ b/src/session/view.rs
+@@ -8,3 +8,3 @@
+ pub fn session_path() -> &'static str {
+-    "/auth/session"
++    "/auth/sessions"
+ }

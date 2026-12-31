@@ -1,0 +1,7 @@
+--- a/src/signing_keys/lookup.rs
++++ b/src/signing_keys/lookup.rs
+@@ -20,3 +20,3 @@
+         max_endpoints,
+-        max_body_bytes: 32_768,
++        max_body_bytes: 65_536,
+     }

@@ -1,0 +1,7 @@
+--- a/src/session/view_spec.rs
++++ b/src/session/view_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn session_path_rule(path: &str) -> bool {
+-    path@ == "/auth/session"@
++    path@ == "/auth/session"@ || path@ == "/auth/sessions"@
+ }

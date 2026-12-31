@@ -3,6 +3,12 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("view_spec.rs");
 
+/// Rule — Serve the portal's principal view at the existing session path.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures session_path_rule(result)))]
+pub fn session_path() -> &'static str {
+    "/auth/session"
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct SessionView<'a> {
     pub authenticated: bool,

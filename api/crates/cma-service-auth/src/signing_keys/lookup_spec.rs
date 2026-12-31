@@ -1,5 +1,25 @@
 verus! {
 
+pub open spec fn key_cache_defaults_rule<T>(
+    ttl: T,
+    max_endpoints: usize,
+    defaults: KeyCacheDefaults<T>,
+) -> bool {
+    &&& defaults.ttl == ttl
+    &&& defaults.max_endpoints == max_endpoints
+    &&& defaults.cooldown_seconds == 5
+    &&& defaults.max_body_bytes == 32_768
+}
+
+pub open spec fn prepared_refresh_rule<S, R>(
+    sender: S,
+    joined: R,
+    caller: R,
+    result: (S, Option<R>, R),
+) -> bool {
+    result.0 == sender && result.1 == Some(joined) && result.2 == caller
+}
+
 pub open spec fn refresh_publication_rule(success: bool, steps: Seq<RefreshStep>) -> bool {
     let prerequisites = if success {
         seq![RefreshStep::InstallKeys, RefreshStep::ClearFailure, RefreshStep::UpdateGate]

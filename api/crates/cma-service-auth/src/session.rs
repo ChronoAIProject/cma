@@ -12,10 +12,10 @@ use std::sync::Arc;
 
 pub(crate) mod view;
 
-// formal: no decision — Attach the fixed endpoint and forward the supplied verifier as state.
+// formal: core — Attach the admitted principal view at the exact session URL. | Axum routing | The GET handler uses the supplied verifier as its only state. | session::view::session_path
 pub fn router(auth: NyxIdAuth) -> Router {
     Router::new()
-        .route("/auth/session", get(read))
+        .route(view::session_path(), get(read))
         .with_state(Arc::new(auth))
 }
 // formal: core — Return the admitted issuer principal through the exact session view. | HTTP boundary | The issuer supplies authentication and Axum serializes only the admitted response. | session::view::session_view

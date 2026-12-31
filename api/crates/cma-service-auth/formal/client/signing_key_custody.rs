@@ -8,6 +8,18 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_key_cache_defaults<T>(ttl: T, limit: usize) {
+    let defaults = cma_service_auth::key_cache_defaults(ttl, limit);
+    assert(defaults.ttl == ttl && defaults.max_endpoints == limit && defaults.cooldown_seconds == 5 && defaults.max_body_bytes == 32_768); // checks key_cache_defaults_rule as key-cache-defaults with signing_key_custody::check_key_cache_defaults in signing_key_custody::http_refresh_distinguishes_retry_hint_and_body_bounds
+}
+
+pub fn check_refresh_preparation<S, R>(sender: S, joined: R, caller: R) {
+    let retained = cma_service_auth::prepare_refresh(sender, joined, caller);
+    let concrete = cma_service_auth::prepare_refresh(17u32, 5u64, 9u64);
+    assert(retained.0 == sender && retained.1 == Some(joined) && retained.2 == caller // checks prepared_refresh_rule as key-refresh-prepare with signing_key_custody::check_refresh_preparation in signing_key_custody::cache_refresh_survives_cancellation_of_its_first_waiter
+        && concrete.0 == 17 && concrete.1 == Some(5) && concrete.2 == 9);
+}
+
 pub fn check_key_http_policy<T>(override_timeout: T) {
     let KeyHttpPolicy::NoRedirects {
         connect_timeout_seconds: explicit_connect,

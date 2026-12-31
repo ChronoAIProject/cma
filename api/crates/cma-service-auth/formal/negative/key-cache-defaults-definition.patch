@@ -1,0 +1,7 @@
+--- a/src/signing_keys/lookup_spec.rs
++++ b/src/signing_keys/lookup_spec.rs
+@@ -10,3 +10,3 @@
+     &&& defaults.cooldown_seconds == 5
+-    &&& defaults.max_body_bytes == 32_768
++    &&& defaults.max_body_bytes <= 65_536
+ }

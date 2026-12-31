@@ -24,6 +24,7 @@ pub use browser_policy::{
     BrowserHeaderPlan,
 };
 pub use signing_keys::lookup::{
+    key_cache_defaults, key_cache_defaults_rule, prepare_refresh, prepared_refresh_rule, KeyCacheDefaults,
     clear_lost_refresh, endpoint_full, endpoint_referenced, endpoint_full_rule,
     endpoint_referenced_rule, lost_refresh_rule,
 };
@@ -44,7 +45,7 @@ pub use browser_policy::{
     browser_validator, browser_validator_rule, BrowserValidator,
     BrowserRecordKind, BrowserRoute, BrowserSchemaPolicy, BrowserWrite,
 };
-pub use session::view::{session_view, session_view_rule, SessionView};
+pub use session::view::{session_path, session_path_rule, session_view, session_view_rule, SessionView};
 pub use signing_keys::http_policy::{
     key_http_policy, key_http_policy_rule, KeyHttpPolicy, KeyTotalTimeout,
 };

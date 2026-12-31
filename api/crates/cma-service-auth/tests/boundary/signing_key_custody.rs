@@ -5,7 +5,7 @@ use cma_service_auth::{
     },
 };
 use std::{
-    future,
+    future::{self, Future},
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
@@ -83,25 +83,40 @@ fn refresh_error(outcome: Outcome<TransportFailure>) -> TransportFailure {
 
 #[tokio::test]
 async fn signing_key_http_does_not_follow_a_redirect_to_valid_keys() {
-    let config = Config::new(Duration::from_secs(30), 1);
-    for cache in [
-        Cache::new(config, parse, identity).unwrap(),
-        Cache::new_with_timeout(config, parse, identity, Duration::from_secs(2)).unwrap(),
-        Cache::new_with_retry_after(config, parse, identity, read_retry_hint).unwrap(),
-        Cache::new_with_timeout_and_retry_after(
-            config,
-            parse,
-            identity,
-            Duration::from_secs(2),
-            read_retry_hint,
-        )
-        .unwrap(),
+    let config = Config::new(Duration::from_secs(30), 2);
+    let explicit_timeout = Duration::from_secs(2);
+    for (cache, parses_hint) in [
+        (Cache::new(config, parse, identity).unwrap(), false),
+        (
+            Cache::new_with_timeout(config, parse, identity, explicit_timeout).unwrap(),
+            false,
+        ),
+        (
+            Cache::new_with_retry_after(config, parse, identity, read_retry_hint).unwrap(),
+            true,
+        ),
+        (
+            Cache::new_with_timeout_and_retry_after(
+                config,
+                parse,
+                identity,
+                explicit_timeout,
+                read_retry_hint,
+            )
+            .unwrap(),
+            true,
+        ),
     ] {
         let (destination, target) =
             serve_once("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nkeys", false).await;
         let redirect =
             format!("HTTP/1.1 302 Found\r\nLocation: {destination}\r\nContent-Length: 0\r\n\r\n");
         let (source, origin) = serve_once(redirect, false).await;
+        let (hint_url, hint_server) = serve_once(
+            "HTTP/1.1 429 Other\r\nRetry-After: 7\r\nContent-Length: 0\r\n\r\n",
+            false,
+        )
+        .await;
         let result = cache.keys_for(&source, "retained").await;
         origin.await.unwrap();
         target.abort();
@@ -110,6 +125,17 @@ async fn signing_key_http_does_not_follow_a_redirect_to_valid_keys() {
             refresh_error(result.unwrap_err()),
             TransportFailure::Status
         );
+
+        let error = refresh_error(cache.keys_for(&hint_url, "retained").await.unwrap_err());
+        let TransportFailure::Transient {
+            cause: TransportCause::Http429,
+            retry_after,
+        } = error
+        else {
+            panic!("expected the original rate-limit outcome, got {error:?}");
+        };
+        assert_eq!(retry_after.is_some(), parses_hint);
+        hint_server.await.unwrap();
     }
 }
 
@@ -117,6 +143,12 @@ async fn signing_key_http_does_not_follow_a_redirect_to_valid_keys() {
 async fn http_refresh_distinguishes_retry_hint_and_body_bounds() {
     use TransportCause::{Http429, Http502, Http503};
     use TransportFailure::{Bounds, Status, Transient};
+    let supplied_ttl = Duration::from_millis(9123);
+    let defaults = Config::new(supplied_ttl, usize::MAX);
+    assert_eq!(defaults.ttl, supplied_ttl);
+    assert_eq!(defaults.max_endpoints, usize::MAX);
+    assert_eq!(defaults.cooldown, Duration::from_secs(5));
+    assert_eq!(defaults.max_body_bytes, 32_768);
     let cases = [
         ("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nkeys", Ok(())),
         ("HTTP/1.1 299 Other\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nke\r\n2\r\nys\r\n0\r\n\r\n", Ok(())),
@@ -273,6 +305,38 @@ async fn endpoint_limit_retains_live_keys_then_recycles_expired_entries() {
         Err(Outcome::Capacity)
     ));
     assert_eq!(fetcher.calls.load(Ordering::Relaxed), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cache_refresh_survives_cancellation_of_its_first_waiter() {
+    let fetcher = Arc::new(DelayedFirst {
+        calls: AtomicUsize::new(0),
+        started: Notify::new(),
+        ready: Notify::new(),
+    });
+    let cache = Cache::with_fetcher(
+        Config::new(Duration::from_secs(30), 1),
+        parse,
+        identity,
+        fetcher.clone(),
+    );
+    let mut first = Box::pin(cache.keys_for("same-endpoint", "retained"));
+    future::poll_fn(|cx| {
+        assert!(first.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    fetcher.started.notified().await;
+    let mut joined = Box::pin(cache.keys_for("same-endpoint", "retained"));
+    future::poll_fn(|cx| {
+        assert!(joined.as_mut().poll(cx).is_pending());
+        std::task::Poll::Ready(())
+    })
+    .await;
+    drop(first);
+    fetcher.ready.notify_one();
+    assert!(joined.await.is_ok());
+    assert_eq!(fetcher.calls.load(Ordering::Relaxed), 1);
 }
 
 struct LostOnce(AtomicUsize);

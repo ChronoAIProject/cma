@@ -4,6 +4,31 @@ use vstd::prelude::*;
 include!("lookup_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct KeyCacheDefaults<T> {
+    pub ttl: T,
+    pub cooldown_seconds: u64,
+    pub max_endpoints: usize,
+    pub max_body_bytes: usize,
+}
+
+/// Rule — Keep the supplied TTL and endpoint limit with a five-second cooldown and a 32768-byte response limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures key_cache_defaults_rule(ttl, max_endpoints, result)))]
+pub fn key_cache_defaults<T>(ttl: T, max_endpoints: usize) -> KeyCacheDefaults<T> {
+    KeyCacheDefaults {
+        ttl,
+        cooldown_seconds: 5,
+        max_endpoints,
+        max_body_bytes: 32_768,
+    }
+}
+
+/// Rule — Keep the new publication sender and both receivers, with the join receiver installed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_refresh_rule(sender, joined, caller, result)))]
+pub fn prepare_refresh<S, R>(sender: S, joined: R, caller: R) -> (S, Option<R>, R) {
+    (sender, Some(joined), caller)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum Lookup<K, F, E, D> {
     Cached(K),
     Join(F),

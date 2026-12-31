@@ -1,5 +1,9 @@
 verus! {
 
+pub open spec fn session_path_rule(path: &str) -> bool {
+    path@ == "/auth/session"@
+}
+
 pub open spec fn session_view_rule(
     subject: &str,
     permissions: &[String],
