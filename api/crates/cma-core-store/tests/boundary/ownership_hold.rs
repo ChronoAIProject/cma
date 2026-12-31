@@ -358,7 +358,7 @@ fn a_reported_hint_names_only_its_fixed_fields() {
     let request = tracing::info_span!("request", payload = "private request text");
     let _entered = request.enter();
     let (agent, sandbox, row) = held();
-    assert!(holds(&row, &agent, &sandbox, at(5)));
+    assert!(holds(&row, &agent, &sandbox, at(OBSERVED)));
     cma_core_store::agent_failure_pacing::ownership::hint_unavailable();
 
     let text = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();

@@ -64,8 +64,8 @@ fn probes_read_pending_work_within_the_longest_delay() {
 
 #[test]
 fn a_startup_hold_excludes_only_unstarted_siblings() {
-    let (none_held, held) = (BTreeSet::new(), BTreeSet::from([SandboxId::new("held")]));
-    let one = SandboxId::new("held");
+    let (none_held, held) = (BTreeSet::new(), BTreeSet::from([SandboxId("held".into())]));
+    let one = SandboxId("held".into());
     let scope = DiscoveryScope {
         ordinary: true,
         paced: false,
@@ -96,7 +96,7 @@ fn a_startup_hold_excludes_only_unstarted_siblings() {
     for (field, value) in unstarted() {
         assert_eq!(first.get(&field), Some(&value), "{field}");
     }
-    assert_eq!(first.get_str("record.sandbox_id"), Ok("held"));
+    assert_eq!(first.get_str("record.sandbox_id").unwrap(), "held");
     assert!(!first.contains_key("$nor"));
 }
 
@@ -132,8 +132,8 @@ fn delayed_work_is_matched_against_its_stored_hint() {
 
 #[test]
 fn a_startup_page_frees_the_work_of_ended_members() {
-    let (none_held, held) = (BTreeSet::new(), BTreeSet::from([SandboxId::new("held")]));
-    let one = SandboxId::new("held");
+    let (none_held, held) = (BTreeSet::new(), BTreeSet::from([SandboxId("held".into())]));
+    let one = SandboxId("held".into());
     let scope = WorkScope {
         member_instance_id: "member",
         protocol: 1,
@@ -191,7 +191,7 @@ fn a_startup_page_frees_the_work_of_ended_members() {
     );
     let first = ended[0].get_document("$match").unwrap();
     assert_eq!(first.get("$and"), Some(&Bson::from(vec![waiting])));
-    assert_eq!(first.get_str("sandbox_id"), Ok("held"));
+    assert_eq!(first.get_str("sandbox_id").unwrap(), "held");
     assert_eq!(
         ended[ended.len() - 2],
         doc! {"$limit": 8_i64},
