@@ -1,3 +1,4 @@
+use crate::sandbox::SandboxInterruptionCause;
 use super::*;
 use crate::sandbox::lifecycle::MajorOpKind;
 use crate::sandbox::lifecycle_test_support::{checkpoint, sandbox, NOW};
@@ -171,7 +172,12 @@ fn cooldown_does_not_delay_manual_pause_rotation_retirement_or_runtime_loss_reco
         .unwrap();
     let mut recovered = current.clone();
     recovered
-        .recover_runtime_loss(&[], false, RELEASED.into())
+        .recover_runtime_loss_with_cause(
+            &[],
+            false,
+            SandboxInterruptionCause::RuntimeUnavailable,
+            RELEASED.into(),
+        )
         .unwrap();
     for next in [paused, rotated, retired, recovered] {
         assert_eq!(

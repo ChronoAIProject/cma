@@ -113,7 +113,7 @@ fn paused_manual_update_admits_revive_only_for_exact_parked_child() {
         parent.retained_runtime_binding()
     );
     assert_eq!(child.operation_lease(), Some(&child_lease));
-    assert!(identity.preserved_by(&next, &[child]));
+    assert!(identity.preserved_by(next.as_ref(), &[child]));
     assert_eq!(
         event,
         SandboxEventKind::StatusChanged {

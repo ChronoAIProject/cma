@@ -1,3 +1,4 @@
+use crate::sandbox::SandboxInterruptionCause;
 use super::*;
 use crate::sandbox::lifecycle_test_support::{agent, NOW};
 use crate::sandbox::runtime_update_test_support::native;
@@ -473,7 +474,14 @@ fn no_agent_recovery_accepts_verified_home_without_a_live_supervisor() {
 
 fn stalled_revival() -> SandboxUnpublishedRecoverySnapshot {
     let mut sandbox = native();
-    sandbox.recover_runtime_loss(&[], true, NOW.into()).unwrap();
+    sandbox
+        .recover_runtime_loss_with_cause(
+            &[],
+            true,
+            SandboxInterruptionCause::RuntimeUnavailable,
+            NOW.into(),
+        )
+        .unwrap();
     let lease = sandbox.in_flight_operation().unwrap().clone();
     sandbox
         .verify_revive_home(sandbox.retained_home_recovery().unwrap(), &lease)

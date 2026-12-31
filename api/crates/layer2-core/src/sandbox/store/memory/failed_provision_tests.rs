@@ -1,3 +1,4 @@
+use crate::sandbox::SandboxInterruptionCause;
 use super::*;
 use crate::sandbox::store::{
     SandboxLifecycleAgentScope, SandboxLifecycleExecutionStore, SandboxLifecycleMutation,
@@ -7,7 +8,14 @@ use crate::sandbox::store::{
 async fn failed_allocation() -> (Arc<InMemorySandboxStore>, SandboxId) {
     let store = Arc::new(InMemorySandboxStore::default());
     let mut current = native();
-    current.recover_runtime_loss(&[], true, NOW.into()).unwrap();
+    current
+        .recover_runtime_loss_with_cause(
+            &[],
+            true,
+            SandboxInterruptionCause::RuntimeUnavailable,
+            NOW.into(),
+        )
+        .unwrap();
     current.lifecycle.interruption = Some(crate::sandbox::SandboxInterruption {
         cause: crate::sandbox::SandboxInterruptionCause::RuntimeUnavailable,
         detected_at: NOW.into(),

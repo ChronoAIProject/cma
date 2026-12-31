@@ -7,6 +7,8 @@ pub use cma_sandbox_domain::sandbox::launch_recovery::*;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use crate::seconds_from_rfc3339;
     use crate::sandbox::{lifecycle_test_support::NOW, runtime_update_test_support::native};
     use crate::sandbox::{ProvisioningExecution, SandboxCredentialSource, TypedFailure};
     use crate::ServiceId;

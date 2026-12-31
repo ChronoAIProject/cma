@@ -1,3 +1,4 @@
+use crate::sandbox::SandboxInterruptionCause;
 use super::test_support::*;
 use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use crate::sandbox::lifecycle_test_support::NOW;
@@ -213,7 +214,14 @@ fn custom_runtime_runtime_loss_keeps_exact_target_without_early_pin_publication(
     let mut value = custom();
     queue(&mut value, 'b', "migration-1");
     admit(&mut value, 'b');
-    value.recover_runtime_loss(&[], true, NOW.into()).unwrap();
+    value
+        .recover_runtime_loss_with_cause(
+            &[],
+            true,
+            SandboxInterruptionCause::RuntimeUnavailable,
+            NOW.into(),
+        )
+        .unwrap();
     assert_eq!(
         value.effective_custom_runtime_image(),
         Some(image('a').as_str())

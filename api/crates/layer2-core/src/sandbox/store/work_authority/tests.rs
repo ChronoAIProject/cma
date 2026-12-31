@@ -1,47 +1,47 @@
 use super::*;
 use crate::profiles::{WorkspaceLocation, WorkspaceProfileContent, WorkspaceProfileSnapshot};
-use crate::sandbox::{WorkspaceOrigin, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState};
+use crate::sandbox::{
+    WorkspaceOrigin, WorkspaceScheduling, WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
+};
 use std::sync::atomic::AtomicUsize;
 
 fn authority() -> WorkAuthority {
     let now = "2026-11-14T00:00:00Z";
-    let mut work = WorkspaceWorkState::new(now.into());
-    work.claim("original".into(), now, "2026-11-14T00:00:15Z".into())
-        .unwrap();
-    WorkAuthority::new(
-        ClaimedWork::Workspace(Box::new(Workspace {
-            id: crate::WorkspaceId("wks_renewal".into()),
-            sandbox_id: crate::SandboxId("sbx_renewal".into()),
-            owner: crate::SubjectId("owner".into()),
-            origin: WorkspaceOrigin::Manual,
-            profile: WorkspaceProfileSnapshot {
-                id: crate::WorkspaceProfileId("wkp_renewal".into()),
-                revision: 1,
-                digest: "a".repeat(64),
-                content: WorkspaceProfileContent {
-                    location: WorkspaceLocation::Directory {
-                        name: "project".into(),
-                    },
+    let mut workspace = Workspace {
+        id: crate::WorkspaceId("wks_renewal".into()),
+        sandbox_id: crate::SandboxId("sbx_renewal".into()),
+        owner: crate::SubjectId("owner".into()),
+        origin: WorkspaceOrigin::Manual,
+        profile: WorkspaceProfileSnapshot {
+            id: crate::WorkspaceProfileId("wkp_renewal".into()),
+            revision: 1,
+            digest: "a".repeat(64),
+            content: WorkspaceProfileContent {
+                location: WorkspaceLocation::Directory {
                     name: "project".into(),
-                    setup_commands: vec![],
-                    agent_profiles: vec![],
                 },
+                name: "project".into(),
+                setup_commands: vec![],
+                agent_profiles: vec![],
             },
-            name: "project".into(),
-            path: "/home/cma/project".into(),
-            source: WorkspaceSource::Empty,
-            resolved_commit: None,
-            status: WorkspaceStatus::Preparing,
-            work,
-            next_worktree_number: 1,
-            created_at: now.into(),
-            ready_at: None,
-            failed: None,
-            removed_at: None,
-            revision: 2,
-        })),
-        Instant::now(),
-    )
+        },
+        name: "project".into(),
+        path: "/home/cma/project".into(),
+        source: WorkspaceSource::Empty,
+        resolved_commit: None,
+        status: WorkspaceStatus::Preparing,
+        work: WorkspaceWorkState::new(now.into()),
+        next_worktree_number: 1,
+        created_at: now.into(),
+        ready_at: None,
+        failed: None,
+        removed_at: None,
+        revision: 2,
+    };
+    workspace
+        .claim_work("original".into(), now, "2026-11-14T00:00:15Z".into())
+        .unwrap();
+    WorkAuthority::new(ClaimedWork::Workspace(Box::new(workspace)), Instant::now())
 }
 
 fn grant() -> Result<Option<WorkLeaseGrant>, SandboxStoreError> {

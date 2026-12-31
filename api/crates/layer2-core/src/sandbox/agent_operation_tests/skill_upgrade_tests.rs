@@ -1,4 +1,5 @@
 use super::*;
+use cma_sandbox_domain::agent_skill_records::validate_installations;
 use crate::profiles::{SkillRef, SkillSource};
 use serde::{Deserialize, Serialize};
 
@@ -94,7 +95,7 @@ fn upgrade_admission_requires_exact_previous_evidence_and_retains_failed_attempt
     next.work.live_skills[1].status = AgentSkillInstallStatus::Failed;
     next.work.live_skills[1].error = Some("destination_changed".into());
     next.work.settle(next.updated_at.clone());
-    assert!(agent_live_skills::validate_installations(&next.work, &[]).is_ok());
+    assert!(validate_installations(&next.work, &[]).is_ok());
     assert_eq!(
         agent_live_skills::effective(&next.work, &reference("1.0").id),
         Some(&material("1.0"))
@@ -212,7 +213,7 @@ async fn history_capacity_bounds_hot_metadata_and_refuses_new_work_without_trunc
         item.status = AgentSkillInstallStatus::Installed;
         ready.work.live_skills.push(item);
     }
-    assert!(agent_live_skills::validate_installations(&ready.work, &[]).is_ok());
+    assert!(validate_installations(&ready.work, &[]).is_ok());
     assert!(serde_json::to_vec(&ready.work.live_skills).unwrap().len() < 512 * 1024);
     assert_eq!(agent_live_skills::capacity(&ready), (false, false));
     let store = Arc::new(InMemorySandboxStore::with_agent_fixture(ready.clone()));
@@ -247,7 +248,7 @@ async fn history_capacity_bounds_hot_metadata_and_refuses_new_work_without_trunc
 fn preparation_retry_metadata_is_bounded_and_cannot_be_admitted_or_added_to_ordinary_installs() {
     let mut ready = installed();
     ready.work.live_skills[0].preparation_retries = 1;
-    assert!(agent_live_skills::validate_installations(&ready.work, &[]).is_err());
+    assert!(validate_installations(&ready.work, &[]).is_err());
     ready.work.live_skills[0].preparation_retries = 0;
     let mut next = ready.clone();
     let mut upgrade = AgentSkillInstallation::new(reference("1.1"));
@@ -255,9 +256,9 @@ fn preparation_retry_metadata_is_bounded_and_cannot_be_admitted_or_added_to_ordi
     upgrade.preparation_retries = 1;
     next.work.live_skills.push(upgrade);
     next.work.ready_at = next.updated_at.clone();
-    assert!(agent_live_skills::validate_installations(&next.work, &[]).is_ok());
+    assert!(validate_installations(&next.work, &[]).is_ok());
     assert!(!agent_live_skills::is_install_admission(&ready, &next));
     next.work.live_skills[1].preparation_retries =
         layer3_adapter::MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS;
-    assert!(agent_live_skills::validate_installations(&next.work, &[]).is_err());
+    assert!(validate_installations(&next.work, &[]).is_err());
 }

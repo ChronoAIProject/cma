@@ -1,3 +1,4 @@
+use crate::sandbox::SandboxInterruptionCause;
 use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use super::lifecycle_test_support::NOW;
 use super::runtime_update_test_support::native;
@@ -257,7 +258,14 @@ fn runtime_update_process_loss_retains_same_home_and_explicit_target() {
     let home = value.lifecycle.home.clone();
     let binding = value.runtime.clone();
     let lease = value.in_flight_operation().unwrap().clone();
-    value.recover_runtime_loss(&[], true, NOW.into()).unwrap();
+    value
+        .recover_runtime_loss_with_cause(
+            &[],
+            true,
+            SandboxInterruptionCause::RuntimeUnavailable,
+            NOW.into(),
+        )
+        .unwrap();
     assert_readback(&value);
     assert_eq!(value.lifecycle.home, home);
     assert_eq!(

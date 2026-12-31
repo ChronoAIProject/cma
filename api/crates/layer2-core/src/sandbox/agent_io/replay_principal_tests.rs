@@ -133,7 +133,7 @@ fn principal_scopes_are_separate_and_independent_of_execution_authority() {
 
 #[test]
 fn the_prior_strict_reader_cannot_read_the_new_authority_format() {
-    #[derive(Deserialize, serde::Serialize)]
+    #[derive(serde::Deserialize, serde::Serialize)]
     #[serde(deny_unknown_fields)]
     struct LegacyAuthority {
         authority_id: String,
