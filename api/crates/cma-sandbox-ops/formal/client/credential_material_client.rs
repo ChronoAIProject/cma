@@ -186,12 +186,19 @@ pub fn check_issuance_resume_rule(
     );
     assert(unpublished is Uncertain);
 }
-pub fn check_issuance_scope_current_rule(issued: u64, floor: u64, scope: bool) {
-    let result = issuance_scope_current(issued, floor, scope);
-    assert(result ==> issued > floor && scope);
-    let result = issuance_scope_current(8, 7, true);
+pub fn check_issuance_scope_current_rule(issued: u64, floor: u64, retained: &[u8; 32], required: &[u8; 32]) {
+    let result = issuance_scope_current(issued, floor, retained, required);
+    assert(result ==> issued > floor);
+    assert(result ==> retained@[0] == required@[0]);
+
+    let scope = [1u8; 32];
+    let result = issuance_scope_current(8, 7, &scope, &scope);
     assert(result);
-    let result = issuance_scope_current(7, 7, true);
+    let result = issuance_scope_current(7, 7, &scope, &scope);
+    assert(!result);
+    let mut other = scope;
+    other[31] = 2;
+    let result = issuance_scope_current(8, 7, &scope, &other);
     assert(!result); // checks issuance_scope_current_rule with check_issuance_scope_current_rule in credential_material::issuance_scope_current_rule
 }
 pub fn check_issuance_operation_allowed_rule(
