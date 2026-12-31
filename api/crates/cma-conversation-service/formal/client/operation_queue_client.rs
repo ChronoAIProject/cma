@@ -62,4 +62,20 @@ pub fn check_queue_settlement(items: &[Item<'_>], sequence: Option<u64>, send: W
     }
 }
 
+pub fn check_queue_sequences(previous: u64) {
+    use cma_conversation_service::operation_queue::rules::{queue_sequences, QueueSequenceError};
+
+    let one_left = u64::MAX - 1;
+    let turn_full = queue_sequences(one_left);
+    assert(turn_full == Err(QueueSequenceError::TurnOverflow)); // checks queue_sequences_rule with operation_queue_client::check_queue_sequences in operation_queue::queue_sequences_preserve_both_overflow_refusals
+    let operation_full = queue_sequences(u64::MAX);
+    assert(operation_full == Err(QueueSequenceError::OperationOverflow));
+    let last_pair = queue_sequences(u64::MAX - 2);
+    assert(last_pair == Ok((one_left, u64::MAX)));
+    match queue_sequences(previous) {
+        Ok((operation, turn)) => assert(previous < operation && turn as int - operation as int == 1),
+        Err(_) => assert(previous >= u64::MAX - 1),
+    }
+}
+
 }

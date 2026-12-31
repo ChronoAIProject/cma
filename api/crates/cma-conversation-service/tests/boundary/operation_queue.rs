@@ -147,3 +147,14 @@ fn queue_settlement_requires_the_original_row() {
     assert_eq!(queue_settlement(&[fenced], Some(4), WriteReply::Unwritten), QueueSettlement::Retry(0));
     assert_eq!(queue_settlement(&[fenced], Some(4), WriteReply::Ambiguous), QueueSettlement::Recover(0));
 }
+
+#[test]
+fn queue_sequences_preserve_both_overflow_refusals() {
+    use cma_conversation_service::operation_queue::rules::{queue_sequences, QueueSequenceError};
+
+    assert_eq!(queue_sequences(0), Ok((1, 2)));
+    assert_eq!(queue_sequences(34), Ok((35, 36)));
+    assert_eq!(queue_sequences(u64::MAX - 2), Ok((u64::MAX - 1, u64::MAX)));
+    assert_eq!(queue_sequences(u64::MAX - 1), Err(QueueSequenceError::TurnOverflow));
+    assert_eq!(queue_sequences(u64::MAX), Err(QueueSequenceError::OperationOverflow));
+}

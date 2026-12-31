@@ -65,4 +65,16 @@ pub open spec fn queue_settlement_rule(
     }
 }
 
+pub open spec fn queue_sequences_rule(
+    previous: u64,
+    result: Result<(u64, u64), QueueSequenceError>,
+) -> bool {
+    match result {
+        Ok((operation, turn)) => operation as int == previous as int + 1
+            && turn as int == previous as int + 2,
+        Err(QueueSequenceError::OperationOverflow) => previous == u64::MAX,
+        Err(QueueSequenceError::TurnOverflow) => previous as int + 1 == u64::MAX as int,
+    }
+}
+
 }

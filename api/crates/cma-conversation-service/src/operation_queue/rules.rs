@@ -1,5 +1,6 @@
 //! Queue custody, FIFO selection and recovery of an abandoned dispatch.
 
+use crate::operation_commit::rules::operation_last_sequence;
 use crate::operation_outcome::rules::WriteReply;
 
 pub use cma_sandbox_domain::{
@@ -180,4 +181,20 @@ pub fn queue_settlement(items: &[Item<'_>], sequence: Option<u64>, send: WriteRe
         WriteReply::Unwritten => QueueSettlement::Retry(index),
         WriteReply::Ambiguous => QueueSettlement::Recover(index),
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueueSequenceError {
+    OperationOverflow,
+    TurnOverflow,
+}
+
+// Rule — A queued dispatch records its operation first and its turn next.
+// Preserve the first of the two sequence allocations that would overflow.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures queue_sequences_rule(previous, result)))]
+pub fn queue_sequences(previous: u64) -> Result<(u64, u64), QueueSequenceError> {
+    let operation = operation_last_sequence(previous, 1).ok_or(QueueSequenceError::OperationOverflow)?;
+    let turn = operation_last_sequence(operation, 1).ok_or(QueueSequenceError::TurnOverflow)?;
+    Ok((operation, turn))
 }

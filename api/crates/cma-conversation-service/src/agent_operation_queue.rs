@@ -5,13 +5,14 @@ use layer2_core::sandbox::{
 };
 
 use crate::operation_queue::rules::{
-    queue_dispatch, queue_parent, AgentBinding, Dispatch, DispatchPlan, Item, Parent, ParentGate,
+    queue_dispatch, queue_parent, queue_sequences, AgentBinding, Dispatch, DispatchPlan, Item,
+    Parent, ParentGate, QueueSequenceError,
 };
 use layer2_core::sandbox::agent_operation_queue::propose_stale_queue_recovery;
 use layer2_core::{AgentId, RuntimeCapability};
 
 use super::agent_operation_dispatch::{
-    new_operation, next_sequence, operation_log, runtime_target, PreWriteRollback,
+    new_operation, operation_log, runtime_target, PreWriteRollback,
     PreparedAgentOperation,
 };
 use layer2_core::sandbox::queued_message_origin;
@@ -23,6 +24,7 @@ use super::{
 
 impl AgentOperationService {
     /// Dispatch an existing FIFO item once its parent has published Active.
+    // formal: core — Dispatch the original FIFO item after its checked admission and durable fence. | operation_queue::rules::queue_sequences
     pub async fn dispatch_lifecycle_queued_message(
         &self,
         sandbox: &Sandbox,
@@ -62,6 +64,7 @@ impl AgentOperationService {
         .map(|_| ())
     }
 
+    // formal: core — Fence the selected FIFO item with consecutive operation and turn sequences. | operation_queue::rules::queue_sequences
     async fn fence_lifecycle_queue_item(
         &self,
         sandbox: &Sandbox,
@@ -72,10 +75,14 @@ impl AgentOperationService {
         let queue_index = require_queue_dispatchable(sandbox, &current, queued_message_sequence)?;
         self.require_model_credit()?;
         let target = runtime_target(&current)?;
-        let operation_sequence = next_sequence(current.conversation.last_seq)?;
-        let turn_sequence = operation_sequence
-            .checked_add(1)
-            .ok_or_else(|| AgentOperationError::Corrupt("agent turn sequence overflow".into()))?;
+        let (operation_sequence, turn_sequence) =
+            queue_sequences(current.conversation.last_seq).map_err(|error| {
+                let detail = match error {
+                    QueueSequenceError::OperationOverflow => "agent sequence overflow",
+                    QueueSequenceError::TurnOverflow => "agent turn sequence overflow",
+                };
+                AgentOperationError::Corrupt(detail.into())
+            })?;
         let content = current.conversation.queued_messages[queue_index]
             .content
             .clone();
