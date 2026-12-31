@@ -1,0 +1,7 @@
+--- a/src/ledger_import_seal_spec.rs
++++ b/src/ledger_import_seal_spec.rs
+@@ -69,3 +69,3 @@
+         &&& forall|i: int| 0 <= i < 8 ==> decimal_digit(#[trigger] name[i])
+-        &&& decimal_prefix(name, 8) == index
++        &&& decimal_prefix(name, 8) <= index
+     }

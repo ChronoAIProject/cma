@@ -1,0 +1,7 @@
+--- a/src/ledger_import_seal_spec.rs
++++ b/src/ledger_import_seal_spec.rs
+@@ -41,3 +41,3 @@
+     accepted <==> descriptor_path_rule(plan.home@, local.home@)
+-        && descriptor_path_rule(plan.state@, local.state@)
++        && descriptor_path_rule(plan.state@, local.transfer@)
+         && descriptor_path_rule(plan.transfer@, local.transfer@)

@@ -1,0 +1,7 @@
+--- a/src/ledger_import_seal.rs
++++ b/src/ledger_import_seal.rs
+@@ -90,3 +90,3 @@
+     descriptor_path_matches(plan.home, local.home)
+-        && descriptor_path_matches(plan.state, local.state)
++        && descriptor_path_matches(plan.state, local.transfer)
+         && descriptor_path_matches(plan.transfer, local.transfer)

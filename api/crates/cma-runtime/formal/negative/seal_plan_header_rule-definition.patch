@@ -1,0 +1,6 @@
+--- a/src/ledger_import_seal_spec.rs
++++ b/src/ledger_import_seal_spec.rs
+@@ -23,3 +23,2 @@
+         &&& same_bytes(plan.writer_exclusion@, b"unproved"@)
+-        &&& same_bytes(plan.observed_digest@, expected)
+     }

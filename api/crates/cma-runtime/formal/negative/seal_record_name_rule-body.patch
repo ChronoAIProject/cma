@@ -1,0 +1,7 @@
+--- a/src/ledger_import_seal.rs
++++ b/src/ledger_import_seal.rs
+@@ -175,3 +175,3 @@
+     match value {
+-        Some(number) => number as u128 == index as u128,
++        Some(number) => number as u128 <= index as u128,
+         None => false,

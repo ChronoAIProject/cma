@@ -1,0 +1,7 @@
+--- a/src/ledger_import_seal_spec.rs
++++ b/src/ledger_import_seal_spec.rs
+@@ -60,3 +60,3 @@
+ pub open spec fn seal_directory_privacy_rule(uid: u32, owner: u32, mode: u32, accepted: bool) -> bool {
+-    accepted <==> uid == owner && mode & 63u32 == 0
++    accepted <==> mode & 63u32 == 0
+ }

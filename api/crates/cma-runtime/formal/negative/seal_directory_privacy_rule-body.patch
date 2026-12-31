@@ -1,0 +1,7 @@
+--- a/src/ledger_import_seal.rs
++++ b/src/ledger_import_seal.rs
+@@ -128,3 +128,3 @@
+ pub fn seal_directory_is_private(uid: u32, owner: u32, mode: u32) -> bool {
+-    uid == owner && mode & 0o077 == 0
++    mode & 0o077 == 0
+ }

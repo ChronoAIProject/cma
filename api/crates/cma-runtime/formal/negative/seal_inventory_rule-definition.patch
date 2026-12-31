@@ -1,0 +1,7 @@
+--- a/src/ledger_import_seal_spec.rs
++++ b/src/ledger_import_seal_spec.rs
+@@ -48,3 +48,3 @@
+ ) -> bool {
+-    accepted <==> count == expected_count && same_bytes(digest, expected_digest)
++    accepted <==> same_bytes(digest, expected_digest)
+ }

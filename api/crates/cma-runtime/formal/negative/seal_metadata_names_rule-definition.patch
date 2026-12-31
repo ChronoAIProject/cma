@@ -1,0 +1,7 @@
+--- a/src/ledger_import_seal_spec.rs
++++ b/src/ledger_import_seal_spec.rs
+@@ -56,3 +56,3 @@
+ pub open spec fn seal_metadata_names_rule(plan: Seq<u8>, seal: Seq<u8>, accepted: bool) -> bool {
+-    accepted <==> same_bytes(plan, b"plan.json"@) && same_bytes(seal, b"sealed.json"@)
++    accepted <==> same_bytes(seal, b"plan.json"@) && same_bytes(plan, b"sealed.json"@)
+ }

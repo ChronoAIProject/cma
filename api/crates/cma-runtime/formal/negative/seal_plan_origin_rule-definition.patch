@@ -1,0 +1,6 @@
+--- a/src/ledger_import_seal_spec.rs
++++ b/src/ledger_import_seal_spec.rs
+@@ -29,3 +29,2 @@
+     accepted <==> {
+-        &&& plan.generation == local.generation
+         &&& same_bytes(plan.sandbox@, local.sandbox@)

@@ -1,0 +1,7 @@
+--- a/src/ledger_import_seal.rs
++++ b/src/ledger_import_seal.rs
+@@ -104,3 +104,3 @@
+ ) -> bool {
+-    count == expected_count && exact_bytes(digest, expected_digest)
++    exact_bytes(digest, expected_digest)
+ }

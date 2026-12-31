@@ -1,0 +1,7 @@
+--- a/src/ledger_import_seal.rs
++++ b/src/ledger_import_seal.rs
+@@ -112,3 +112,3 @@
+ pub fn seal_directory_count_matches(names: usize, records: usize) -> bool {
+-    names.checked_sub(2) == Some(records)
++    names.checked_sub(1) == Some(records)
+ }

@@ -1,0 +1,7 @@
+--- a/src/ledger_import_seal.rs
++++ b/src/ledger_import_seal.rs
+@@ -74,3 +74,3 @@
+ pub fn seal_plan_origin_matches(plan: PlanOrigin<'_>, local: PlanOrigin<'_>) -> bool {
+-    if plan.generation != local.generation || !exact_bytes(plan.sandbox, local.sandbox) {
++    if !exact_bytes(plan.sandbox, local.sandbox) {
+         return false;

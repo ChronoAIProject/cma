@@ -1,0 +1,8 @@
+--- a/src/ledger_import_seal.rs
++++ b/src/ledger_import_seal.rs
+@@ -63,4 +63,3 @@
+ pub fn seal_plan_header_matches(plan: PlanHeader<'_>, expected: &[u8]) -> bool {
+-    exact_bytes(plan.observed_digest, expected)
+-        && exact_bytes(plan.format, b"runtime-ledger-plan-v1")
++    exact_bytes(plan.format, b"runtime-ledger-plan-v1")
+         && exact_bytes(plan.admission, b"import_held")

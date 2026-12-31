@@ -1,0 +1,7 @@
+--- a/src/ledger_import_seal_spec.rs
++++ b/src/ledger_import_seal_spec.rs
+@@ -52,3 +52,3 @@
+ pub open spec fn seal_directory_count_rule(names: usize, records: usize, accepted: bool) -> bool {
+-    accepted <==> names == records as int + 2
++    accepted <==> names == records as int + 1
+ }

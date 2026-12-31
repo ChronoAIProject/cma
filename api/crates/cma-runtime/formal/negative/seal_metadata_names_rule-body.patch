@@ -1,0 +1,7 @@
+--- a/src/ledger_import_seal.rs
++++ b/src/ledger_import_seal.rs
+@@ -120,3 +120,3 @@
+ pub fn seal_metadata_names_match(plan: &[u8], seal: &[u8]) -> bool {
+-    exact_bytes(plan, b"plan.json") && exact_bytes(seal, b"sealed.json")
++    exact_bytes(seal, b"plan.json") && exact_bytes(plan, b"sealed.json")
+ }

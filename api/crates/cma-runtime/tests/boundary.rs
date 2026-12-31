@@ -1935,3 +1935,6 @@ mod ledger_import_inventory;
 
 #[path = "boundary/ledger_import_io.rs"]
 mod ledger_import_io;
+
+#[path = "boundary/ledger_import_seal.rs"]
+mod ledger_import_seal;

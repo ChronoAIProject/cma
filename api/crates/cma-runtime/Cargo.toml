@@ -51,6 +51,41 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Bind sealed migration plans to their original identities and archive layout."
+items = [
+    "ledger_import_seal",
+    "ledger_import_seal::SealHeader",
+    "ledger_import_seal::SealHeader::format",
+    "ledger_import_seal::SealHeader::admission",
+    "ledger_import_seal::SealHeader::writer_exclusion",
+    "ledger_import_seal::SealHeader::plan_digest",
+    "ledger_import_seal::SealHeader::files",
+    "ledger_import_seal::PlanOrigin",
+    "ledger_import_seal::PlanOrigin::sandbox",
+    "ledger_import_seal::PlanOrigin::home",
+    "ledger_import_seal::PlanOrigin::generation",
+    "ledger_import_seal::PlanHeader",
+    "ledger_import_seal::PlanHeader::format",
+    "ledger_import_seal::PlanHeader::admission",
+    "ledger_import_seal::PlanHeader::writer_exclusion",
+    "ledger_import_seal::PlanHeader::observed_digest",
+    "ledger_import_seal::PlanPaths",
+    "ledger_import_seal::PlanPaths::home",
+    "ledger_import_seal::PlanPaths::state",
+    "ledger_import_seal::PlanPaths::transfer",
+    "ledger_import_seal::seal_header_matches",
+    "ledger_import_seal::seal_plan_header_matches",
+    "ledger_import_seal::seal_plan_origin_matches",
+    "ledger_import_seal::seal_plan_paths_match",
+    "ledger_import_seal::seal_inventory_matches",
+    "ledger_import_seal::seal_directory_count_matches",
+    "ledger_import_seal::seal_metadata_names_match",
+    "ledger_import_seal::seal_directory_is_private",
+    "ledger_import_seal::seal_record_name_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide which observed files and components migration inspection can read."
 items = [
     "ledger_import_io",

@@ -1,0 +1,7 @@
+--- a/src/ledger_import_seal_spec.rs
++++ b/src/ledger_import_seal_spec.rs
+@@ -14,3 +14,3 @@
+         &&& same_bytes(header.plan_digest@, expected)
+-        &&& header.files <= max_files
++        &&& header.files < max_files
+     }
