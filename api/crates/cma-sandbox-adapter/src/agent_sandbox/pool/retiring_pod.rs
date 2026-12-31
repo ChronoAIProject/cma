@@ -6,10 +6,9 @@ use kube::{
 use serde_json::Value;
 
 use super::retiring_pod_policy::{
-    fenced_delete_token_present, init_container_allows_shortening, retiring_pod_owner_matches,
-    retiring_pod_spec_allows_shortening, retiring_stop_deadline_allows_shortening,
-    retiring_stop_error_action, PodOwner, PodStopSpec, RetiringStopErrorAction,
-    RETIRE_GRACE_SECONDS,
+    fenced_delete_token_present, retiring_pod_owner_matches, retiring_pod_spec_allows_shortening,
+    retiring_stop_deadline_allows_shortening, retiring_stop_error_action, InitContainer, PodOwner,
+    PodStopSpec, RetiringStopErrorAction, RETIRE_GRACE_SECONDS,
 };
 
 #[derive(Debug)]
@@ -82,6 +81,15 @@ fn can_shorten(spec: &Value) -> bool {
     let Some(runtime) = containers.first() else {
         return false;
     };
+    let init_containers: Vec<_> = spec["initContainers"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|container| InitContainer {
+            restart_policy: container["restartPolicy"].as_str(),
+            lifecycle: !container["lifecycle"].is_null(),
+        })
+        .collect();
     retiring_pod_spec_allows_shortening(
         PodStopSpec {
             container_count: containers.len(),
@@ -90,14 +98,7 @@ fn can_shorten(spec: &Value) -> bool {
             lifecycle: !runtime["lifecycle"].is_null(),
             shared_process_namespace: spec["shareProcessNamespace"] == true,
             host_pid: spec["hostPID"] == true,
-            init_containers_safe: spec["initContainers"].as_array().is_none_or(|containers| {
-                containers.iter().all(|container| {
-                    init_container_allows_shortening(
-                        container["restartPolicy"].as_str(),
-                        !container["lifecycle"].is_null(),
-                    )
-                })
-            }),
+            init_containers: &init_containers,
             grace_seconds: spec["terminationGracePeriodSeconds"].as_u64(),
         },
         DEFAULT_SUPERVISOR_PROGRAM,

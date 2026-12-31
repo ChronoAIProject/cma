@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/retiring_pod_policy.rs
++++ b/src/agent_sandbox/pool/retiring_pod_policy.rs
+@@ -79,3 +79,3 @@
+     ))]
+-    for index in 0..containers.len() {
++    for index in 0..(if containers.len() == 0 { 0 } else { 1 }) {
+         let container = &containers[index];

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/retiring_pod_policy_spec.rs
++++ b/src/agent_sandbox/pool/retiring_pod_policy_spec.rs
+@@ -29,3 +29,3 @@
+         ==> retiring_init_container_safe(#[trigger] containers[i]);
+-    result == all_safe
++    all_safe ==> result
+ }

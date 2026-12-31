@@ -24,11 +24,28 @@ pub fn check_init_container() {
     assert(ordinary && !restartable && !hook); // checks retiring_init_container_rule with retiring_pod::check_init_container in retiring_pod_init_container_requires_exact_observations
 }
 
+pub fn check_init_containers(containers: &[InitContainer<'_>]) {
+    let actual = init_containers_allow_shortening(containers);
+    let ghost all_safe = forall |index: int| 0 <= index < containers@.len() ==> {
+        let observed = #[trigger] containers@[index];
+        !observed.lifecycle
+            && (observed.restart_policy is Some ==> observed.restart_policy->Some_0@ != "Always"@)
+    };
+    let safe = InitContainer { restart_policy: None, lifecycle: false };
+    let restartable = InitContainer { restart_policy: Some("Always"), lifecycle: false };
+    let hooked = InitContainer { restart_policy: Some("Never"), lifecycle: true };
+    let empty = init_containers_allow_shortening(&[]);
+    let two_safe = init_containers_allow_shortening(&[safe, safe]);
+    let with_restart = init_containers_allow_shortening(&[safe, restartable]);
+    let with_hook = init_containers_allow_shortening(&[safe, hooked]);
+    assert(actual == all_safe && empty && two_safe && !with_restart && !with_hook); // checks retiring_init_containers_rule with retiring_pod::check_init_containers in retiring_stop_only_deletes_the_eligible_pod_with_observed_fences
+}
+
 pub fn check_pod_spec() {
     let standard = PodStopSpec {
         container_count: 1, runtime_name: Some("runtime"), command: Some("/supervisor"),
         lifecycle: false, shared_process_namespace: false, host_pid: false,
-        init_containers_safe: true, grace_seconds: Some(16),
+        init_containers: &[], grace_seconds: Some(16),
     };
     let too_short = PodStopSpec { grace_seconds: Some(15), ..standard };
     let allowed = retiring_pod_spec_allows_shortening(standard, "/supervisor");

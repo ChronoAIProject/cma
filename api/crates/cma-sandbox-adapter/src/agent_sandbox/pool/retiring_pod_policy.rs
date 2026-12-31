@@ -19,6 +19,13 @@ pub struct PodOwner<'a> {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
+pub struct InitContainer<'a> {
+    pub restart_policy: Option<&'a str>,
+    pub lifecycle: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub struct PodStopSpec<'a> {
     pub container_count: usize,
     pub runtime_name: Option<&'a str>,
@@ -26,7 +33,7 @@ pub struct PodStopSpec<'a> {
     pub lifecycle: bool,
     pub shared_process_namespace: bool,
     pub host_pid: bool,
-    pub init_containers_safe: bool,
+    pub init_containers: &'a [InitContainer<'a>],
     pub grace_seconds: Option<u64>,
 }
 
@@ -61,6 +68,24 @@ pub fn init_container_allows_shortening(restart_policy: Option<&str>, lifecycle:
     restart_policy != Some("Always") && !lifecycle
 }
 
+/// Every init container must lack both a restartable policy and a lifecycle hook.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    retiring_init_containers_rule(containers@, result),
+))]
+pub fn init_containers_allow_shortening(containers: &[InitContainer<'_>]) -> bool {
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant forall |i: int| 0 <= i < index ==>
+            retiring_init_container_safe(#[trigger] containers@[i]),
+    ))]
+    for index in 0..containers.len() {
+        let container = &containers[index];
+        if !init_container_allows_shortening(container.restart_policy, container.lifecycle) {
+            return false;
+        }
+    }
+    true
+}
+
 /// Only the standard PID 1 Runtime has the bounded TERM drain.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
     retiring_pod_spec_rule(spec, supervisor, result),
@@ -72,7 +97,7 @@ pub fn retiring_pod_spec_allows_shortening(spec: PodStopSpec<'_>, supervisor: &s
         && !spec.lifecycle
         && !spec.shared_process_namespace
         && !spec.host_pid
-        && spec.init_containers_safe
+        && init_containers_allow_shortening(spec.init_containers)
         && match spec.grace_seconds {
             Some(seconds) => seconds > RETIRE_GRACE_SECONDS as u64,
             None => false,

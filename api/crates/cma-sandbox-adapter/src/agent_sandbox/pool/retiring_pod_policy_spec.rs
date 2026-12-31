@@ -20,17 +20,31 @@ pub open spec fn retiring_init_container_rule(
     !result <==> lifecycle || (restart_policy is Some && restart_policy->Some_0@ == "Always"@)
 }
 
+pub open spec fn retiring_init_container_safe(container: InitContainer<'_>) -> bool {
+    retiring_init_container_rule(container.restart_policy, container.lifecycle, true)
+}
+
+pub open spec fn retiring_init_containers_rule(containers: Seq<InitContainer<'_>>, result: bool) -> bool {
+    let all_safe = forall |i: int| 0 <= i < containers.len()
+        ==> retiring_init_container_safe(#[trigger] containers[i]);
+    result == all_safe
+}
+
 pub open spec fn retiring_pod_spec_rule(spec: PodStopSpec<'_>, supervisor: &str, result: bool) -> bool {
-    result <==> {
+    let runtime_eligible = {
         &&& spec.container_count == 1
         &&& spec.runtime_name is Some
         &&& spec.runtime_name->Some_0@ == "runtime"@
         &&& spec.command is Some
         &&& spec.command->Some_0@ == supervisor@
         &&& !(spec.lifecycle || spec.shared_process_namespace || spec.host_pid)
-        &&& spec.init_containers_safe
         &&& spec.grace_seconds is Some
         &&& spec.grace_seconds->Some_0 > 15
+    };
+    if runtime_eligible {
+        retiring_init_containers_rule(spec.init_containers@, result)
+    } else {
+        !result
     }
 }
 

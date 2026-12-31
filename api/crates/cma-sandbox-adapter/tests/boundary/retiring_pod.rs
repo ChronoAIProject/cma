@@ -40,7 +40,7 @@ fn retiring_pod_pod_spec_requires_exact_observations() {
         lifecycle: false,
         shared_process_namespace: false,
         host_pid: false,
-        init_containers_safe: true,
+        init_containers: &[],
         grace_seconds: Some(16),
     };
     let too_short = PodStopSpec {
@@ -120,6 +120,10 @@ async fn retiring_stop_only_deletes_the_eligible_pod_with_observed_fences() {
         "foreign-owner",
         "ambiguous-owner",
         "init-sidecar",
+        "empty-init",
+        "two-safe-init",
+        "late-init-sidecar",
+        "late-init-hook",
         "short-grace",
         "conflict",
     ] {
@@ -137,6 +141,21 @@ async fn retiring_stop_only_deletes_the_eligible_pod_with_observed_fences() {
             }
             "init-sidecar" => {
                 observed["spec"]["initContainers"] = json!([{"restartPolicy":"Always"}])
+            }
+            "empty-init" => observed["spec"]["initContainers"] = json!([]),
+            "two-safe-init" => {
+                observed["spec"]["initContainers"] =
+                    json!([{"name": "first"}, {"name": "second", "restartPolicy": "Never"}])
+            }
+            "late-init-sidecar" => {
+                observed["spec"]["initContainers"] =
+                    json!([{"name": "first"}, {"name": "second", "restartPolicy": "Always"}])
+            }
+            "late-init-hook" => {
+                observed["spec"]["initContainers"] = json!([
+                    {"name": "first"},
+                    {"name": "second", "lifecycle": {"preStop": {"exec": {"command": ["true"]}}}}
+                ])
             }
             "short-grace" => {
                 observed["metadata"]["deletionTimestamp"] = json!("2099-01-01T00:00:00Z");
@@ -189,7 +208,10 @@ async fn retiring_stop_only_deletes_the_eligible_pod_with_observed_fences() {
         let result = stop_retiring_pod(&pods, "native", "sandbox", "retained-sandbox").await;
         let calls = calls.lock().unwrap();
         assert_eq!(calls.first().unwrap().0, Method::GET, "{case}");
-        if matches!(case, "standard" | "conflict") {
+        if matches!(
+            case,
+            "standard" | "empty-init" | "two-safe-init" | "conflict"
+        ) {
             assert_eq!(calls.len(), 2, "{case}");
             assert_eq!(calls[1].0, Method::DELETE, "{case}");
             assert_eq!(
