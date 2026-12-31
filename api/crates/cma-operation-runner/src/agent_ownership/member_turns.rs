@@ -192,6 +192,12 @@ pub fn member_is_local(member: &str, admitted: Option<&str>) -> bool {
     }
 }
 
+/// Rule — An admission gets a timing record only while the subscriber takes debug records of member writes.
+#[cfg_attr(verus_keep_ghost, verus_spec(recorded => ensures timing_recorded_result(enabled, recorded)))]
+pub fn timing_is_recorded(enabled: bool) -> bool {
+    enabled
+}
+
 /// Rule — An acquired admission was released. One that was never acquired reached its deadline or was cancelled before it.
 #[cfg_attr(verus_keep_ghost, verus_spec(end => ensures admission_end_result(acquired_after_ns, remaining_ns, end)))]
 pub fn admission_end(acquired_after_ns: Option<u128>, remaining_ns: i128) -> AdmissionEnd {

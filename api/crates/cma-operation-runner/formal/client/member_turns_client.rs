@@ -1,6 +1,6 @@
 use cma_operation_runner::agent_ownership::member_turns::{
     admission_end, departure_wakes_next, lane_is_kept, lanes_are_full, member_is_free,
-    member_is_local, member_is_named, member_needs_permit, next_ticket, turn_is_available,
+    member_is_local, member_is_named, member_needs_permit, next_ticket, timing_is_recorded, turn_is_available,
     turn_state_after, uses_heartbeat_lane, waiter_is_live, write_priority, AdmissionEnd, Priority,
     TurnState, WaitingTickets, ticket_after,
 };
@@ -46,6 +46,9 @@ pub fn check_member_departure() {
     let busy = departure_wakes_next(true, 0, Some(7), 7);
     let queued = departure_wakes_next(false, 5, Some(8), 7);
     assert(selected && expired && !busy && !queued); // checks departure_wakes_result with check_member_departure in member_turns::a_departure_wakes_only_when_the_turn_was_its_own
+    let recorded = timing_is_recorded(true);
+    let silent = timing_is_recorded(false);
+    assert(recorded && !silent); // checks timing_recorded_result with check_member_departure in member_turns::an_admission_is_recorded_only_while_its_debug_target_is_on
     let released = admission_end(Some(3), 0);
     let deadline = admission_end(None, 0);
     let cancelled = admission_end(None, 1);

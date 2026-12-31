@@ -1,6 +1,6 @@
 //! Debug records for writes to the Manager member document and their admission.
 
-use super::member_turns::{admission_end, AdmissionEnd};
+use super::member_turns::{admission_end, timing_is_recorded, AdmissionEnd};
 use super::remaining_ns;
 use sha2::{Digest, Sha256};
 use std::time::Duration;
@@ -40,14 +40,17 @@ pub struct AdmissionTiming {
 }
 
 impl AdmissionTiming {
-    // formal: blocked — Start one record only while tracing enables the debug target. | member_turns::an_admission_is_recorded_only_while_its_debug_target_is_on
+    // formal: core — Start one record only if timing_is_recorded accepts the subscriber's switch. | tracing | The switch is read once, before the record exists. | agent_ownership::member_turns::timing_is_recorded
     pub fn start(
         member: &str,
         operation: &'static str,
         enqueued: Instant,
         deadline: Instant,
     ) -> Option<Self> {
-        enabled().then(|| Self {
+        if !timing_is_recorded(enabled()) {
+            return None;
+        }
+        Some(Self {
             id: next_id(),
             member: hash(member),
             operation,
