@@ -1,9 +1,5 @@
 verus! {
 
-pub open spec fn rollback_phase_result(phase: OpExecPhase, result: bool) -> bool {
-    result <==> phase is FencingRollback
-}
-
 pub open spec fn initialization_request_result(
     status: WorkspaceStatus, kind: MajorOpKind, admitted: bool,
 ) -> bool {
