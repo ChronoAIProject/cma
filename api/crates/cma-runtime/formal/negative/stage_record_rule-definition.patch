@@ -1,0 +1,7 @@
+--- a/src/skill_custody_spec.rs
++++ b/src/skill_custody_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn stage_record_rule(regular: bool, links: u64, length: u64, result: bool) -> bool {
+-    result <==> (length < 1025 && links == 1 && regular)
++    result ==> (length < 1025 && links == 1 && regular)
+ }

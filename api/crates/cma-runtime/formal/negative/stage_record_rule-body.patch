@@ -1,0 +1,7 @@
+--- a/src/skill_custody.rs
++++ b/src/skill_custody.rs
+@@ -70,3 +70,3 @@
+ pub fn stage_record(regular: bool, links: u64, length: u64) -> bool {
+-    regular && links == 1 && length <= 1024
++    regular && links == 1 && length < 1024
+ }

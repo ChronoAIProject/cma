@@ -1,0 +1,7 @@
+--- a/src/skill_custody_spec.rs
++++ b/src/skill_custody_spec.rs
+@@ -25,3 +25,3 @@
+     &&& result.0 == record.is_some()
+-    &&& result.1 == if record is Some && !record->Some_0.0 { record->Some_0.1 } else { None }
++    &&& !result.0 ==> result.1 is None
+ }

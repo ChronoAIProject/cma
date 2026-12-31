@@ -1,0 +1,7 @@
+--- a/src/skill_custody_spec.rs
++++ b/src/skill_custody_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn missing_entry_rule(code: &str, result: bool) -> bool {
+-    result <==> code@ == "file_not_found"@
++    result ==> code@ == "file_not_found"@
+ }

@@ -1,0 +1,7 @@
+--- a/src/skill_custody_spec.rs
++++ b/src/skill_custody_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn isolation_intact_rule(observed: Option<(u64,u64)>, original: (u64,u64), result: bool) -> bool {
+-    result <==> observed == Some(original)
++    result ==> observed == Some(original)
+ }

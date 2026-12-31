@@ -1,0 +1,7 @@
+--- a/src/skill_custody_spec.rs
++++ b/src/skill_custody_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn allocation_name_rule(saved: &str, requested: &str, result: bool) -> bool {
+-    result <==> saved@ == requested@
++    result ==> saved@ == requested@
+ }

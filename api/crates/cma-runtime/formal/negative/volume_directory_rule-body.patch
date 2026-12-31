@@ -1,0 +1,7 @@
+--- a/src/skill_custody.rs
++++ b/src/skill_custody.rs
+@@ -13,3 +13,3 @@
+ pub fn volume_directory(root_dir: bool, entry_dir: bool, root_dev: u64, entry_dev: u64) -> bool {
+-    root_dir && entry_dir && root_dev == entry_dev
++    entry_dir && root_dev == entry_dev
+ }

@@ -1,0 +1,7 @@
+--- a/src/skill_custody_spec.rs
++++ b/src/skill_custody_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn held_directory_rule(current: (u64,u64), held: (u64,u64), result: bool) -> bool {
+-    result <==> current == held
++    result ==> current == held
+ }

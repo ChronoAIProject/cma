@@ -1,0 +1,7 @@
+--- a/src/skill_custody_spec.rs
++++ b/src/skill_custody_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn receipt_read_rule(length: usize, result: bool) -> bool {
+-    result <==> length < 4097
++    result ==> length < 4097
+ }

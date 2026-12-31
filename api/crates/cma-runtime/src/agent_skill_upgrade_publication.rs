@@ -5,6 +5,7 @@ use crate::{
     agent_skill_install::{rejected, replace_record},
     failure::Result,
 };
+use cma_runtime::skill_custody::{exchange_owned, missing_entry, pending_displacement};
 use serde::{Deserialize, Serialize};
 use std::{fs::File, path::Path};
 
@@ -44,6 +45,7 @@ impl Stage {
         )
     }
 
+    // formal: core — Decode the private record and validate parent custody before target custody on the current volume. | skill_custody::recorded_inode
     fn read_publication(
         home: &Path,
         evidence: &Path,
@@ -55,7 +57,7 @@ impl Stage {
         let bytes = match fd::read_regular(&state, path_name(&record)?, 256) {
             Ok(bytes) => bytes,
             // Retained pre-custody receipts have no private publication record.
-            Err(error) if error.code == "file_not_found" => return Ok(None),
+            Err(error) if missing_entry(&error.code) => return Ok(None),
             Err(error) => return Err(error),
         };
         let identity: PublicationIdentity =
@@ -66,25 +68,29 @@ impl Stage {
         Ok(Some(identity))
     }
 
+    // formal: core — Read publication evidence and return the pending displacement selected by its confirmation flag. | skill_custody::pending_displacement
     pub(crate) fn verify_publication(
         home: &Path,
         evidence: &Path,
         parent: &File,
         target: &File,
     ) -> Result<(bool, Option<DirectoryIdentity>)> {
-        match Self::read_publication(home, evidence, parent, target)? {
-            Some(identity) => Ok((
-                true,
-                if identity.confirmed {
-                    None
-                } else {
-                    identity.displaced
-                },
-            )),
-            None => Ok((false, None)),
-        }
+        let publication = Self::read_publication(home, evidence, parent, target)?.map(|record| {
+            (
+                record.confirmed,
+                record
+                    .displaced
+                    .map(|DirectoryIdentity(device, inode)| (device, inode)),
+            )
+        });
+        let (present, displaced) = pending_displacement(publication);
+        Ok((
+            present,
+            displaced.map(|(device, inode)| DirectoryIdentity(device, inode)),
+        ))
     }
 
+    // formal: core — Read the current inode only for recorded displacements and persist confirmation after matching. | skill_custody::exchange_owned
     pub(in crate::agent_skill_upgrade) fn confirm_exchange(
         home: &Path,
         evidence: &Path,
@@ -94,12 +100,13 @@ impl Stage {
     ) -> Result<()> {
         let mut record = Self::read_publication(home, evidence, parent, target)?
             .ok_or_else(|| rejected("skill exchange record is absent"))?;
-        if !record
+        let observation = record
             .displaced
-            .map(|saved| saved.matches(home, displaced))
-            .transpose()?
-            .unwrap_or(false)
-        {
+            .map(|saved| {
+                DirectoryIdentity::on_volume(home, displaced).map(|current| (saved.1, current.1))
+            })
+            .transpose()?;
+        if !exchange_owned(observation) {
             return Err(rejected("skill displaced directory changed"));
         }
         record.confirmed = true;
