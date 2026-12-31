@@ -68,6 +68,32 @@ pub open spec fn retry_is_confirmed(observed: Confirmed<()>, emit: bool) -> bool
     emit <==> !(observed is StaleFence || observed is Superseded)
 }
 
+pub open spec fn rollback_fence_cause_result(
+    observed: Confirmed<RollbackCause>, result: Result<RollbackCause, Outcome>,
+) -> bool {
+    &&& (result is Ok <==> observed is Applied || observed is Replayed)
+    &&& (observed matches Confirmed::Applied(cause) ==> result == Ok(cause))
+    &&& (observed matches Confirmed::Replayed(cause) ==> result == Ok(cause))
+    &&& (result == Err(Outcome::StaleFence) <==> observed is StaleFence)
+    &&& (result == Err(Outcome::Superseded) <==> observed is Superseded)
+}
+
+pub open spec fn refreshed_timeout_custody_result<C>(
+    observed: Option<C>, result: Result<C, Outcome>,
+) -> bool {
+    &&& (result == Err(Outcome::Superseded) <==> observed is None)
+    &&& (result is Ok <==> observed is Some)
+    &&& (observed is Some ==> result == Ok(observed->Some_0))
+}
+
+pub open spec fn rollback_finality_read_result<P>(
+    observed: Option<P>, result: Result<P, Outcome>,
+) -> bool {
+    &&& (result == Err(Outcome::AwaitingQuiescence) <==> observed is None)
+    &&& (result is Ok <==> observed is Some)
+    &&& (observed is Some ==> result == Ok(observed->Some_0))
+}
+
 pub open spec fn confirmed_outcome(observed: Confirmed<()>, success: Outcome, result: Outcome) -> bool {
     &&& (observed is StaleFence ==> result == Outcome::StaleFence)
     &&& (observed is Superseded ==> result == Outcome::Superseded)

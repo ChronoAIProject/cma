@@ -256,6 +256,34 @@ impl RollbackCause {
     }
 }
 
+/// Rule — Only a durable rollback fence authorizes finality checks. Keep the cause returned by that fence, including on replay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures rollback_fence_cause_result(observed, result)))]
+pub fn rollback_fence_cause(observed: Confirmed<RollbackCause>) -> Result<RollbackCause, Outcome> {
+    match observed {
+        Confirmed::Applied(cause) | Confirmed::Replayed(cause) => Ok(cause),
+        Confirmed::StaleFence => Err(Outcome::StaleFence),
+        Confirmed::Superseded => Err(Outcome::Superseded),
+    }
+}
+
+/// Rule — Advance with the exact refreshed custody or report that the attempt was superseded.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refreshed_timeout_custody_result(observed, result)))]
+pub fn refreshed_timeout_custody<C>(observed: Option<C>) -> Result<C, Outcome> {
+    match observed {
+        Some(current) => Ok(current),
+        None => Err(Outcome::Superseded),
+    }
+}
+
+/// Rule — Forward the exact observed finality proof for a custody reread. An absent proof keeps rollback pending.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures rollback_finality_read_result(observed, result)))]
+pub fn rollback_finality_read<P>(observed: Option<P>) -> Result<P, Outcome> {
+    match observed {
+        Some(proof) => Ok(proof),
+        None => Err(Outcome::AwaitingQuiescence),
+    }
+}
+
 type PhaseBError = super::PhaseBError<Duration, Instant>;
 
 /// A transaction result after commit or authoritative readback.
@@ -433,8 +461,10 @@ impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
                         (at, class)
                     }
                 };
-            let Some(current) = self.persistence.refresh_incarnation(ctx).await? else {
-                return Ok(Outcome::Superseded);
+            let observed = self.persistence.refresh_incarnation(ctx).await?;
+            let current = match refreshed_timeout_custody(observed) {
+                Ok(current) => current,
+                Err(outcome) => return Ok(outcome),
             };
             let scheduled = self.persistence.schedule_retry(&current, ready_at).await?;
             if scheduled.confirms_retry() {
@@ -446,17 +476,18 @@ impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
             }
             return Ok(scheduled.resolve(Outcome::RetryScheduled));
         };
-        let Some(current) = self.persistence.refresh_incarnation(ctx).await? else {
-            return Ok(Outcome::Superseded);
+        let observed = self.persistence.refresh_incarnation(ctx).await?;
+        let current = match refreshed_timeout_custody(observed) {
+            Ok(current) => current,
+            Err(outcome) => return Ok(outcome),
         };
-        let cause = match self
+        let fence = self
             .persistence
             .mark_fencing_rollback(&current, cause)
-            .await?
-        {
-            Confirmed::Applied(cause) | Confirmed::Replayed(cause) => cause,
-            Confirmed::StaleFence => return Ok(Outcome::StaleFence),
-            Confirmed::Superseded => return Ok(Outcome::Superseded),
+            .await?;
+        let cause = match rollback_fence_cause(fence) {
+            Ok(cause) => cause,
+            Err(outcome) => return Ok(outcome),
         };
         let mut rollback = current;
         rollback.lease.phase = OpExecPhase::FencingRollback;
@@ -469,12 +500,18 @@ impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
             ?cause,
             "Rollback fence confirmed"
         );
-        let Some(confirmed) = constructed(|| fence_and_confirm(&rollback)).await? else {
-            tracing::debug!(target: "cma::sandbox::worker::fenced_timeout", action_key = %action.as_str(), "Rollback awaits quiescence");
-            return Ok(Outcome::AwaitingQuiescence);
+        let finality = constructed(|| fence_and_confirm(&rollback)).await?;
+        let confirmed = match rollback_finality_read(finality) {
+            Ok(confirmed) => confirmed,
+            Err(outcome) => {
+                tracing::debug!(target: "cma::sandbox::worker::fenced_timeout", action_key = %action.as_str(), "Rollback awaits quiescence");
+                return Ok(outcome);
+            }
         };
-        let Some(current) = self.persistence.refresh_incarnation(&rollback).await? else {
-            return Ok(Outcome::Superseded);
+        let observed = self.persistence.refresh_incarnation(&rollback).await?;
+        let current = match refreshed_timeout_custody(observed) {
+            Ok(current) => current,
+            Err(outcome) => return Ok(outcome),
         };
         if !confirmed.matches(&current) {
             return Err(ExecError::MismatchedProof);
