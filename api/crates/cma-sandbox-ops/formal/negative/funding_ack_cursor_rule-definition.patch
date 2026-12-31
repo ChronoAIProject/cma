@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -299,3 +299,3 @@
+     || (exists|position: int| 0 <= position < intervals@.len()
+-        && (#[trigger] intervals@[position]).1 <= limit && result == intervals@[position].0
++        && (#[trigger] intervals@[position]).1 <= limit && (result == intervals@[position].0 || result == previous)
+         && (forall|later: int| position < later < intervals@.len() ==> (#[trigger] intervals@[later]).1 > limit))

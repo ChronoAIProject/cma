@@ -276,12 +276,9 @@ pub(super) fn allocation_coordinates(value: &Allocation) -> (bool, u32, u32, u32
     )
 }
 
-// formal: core — Project exact CPU, memory and disk values from legacy Allocation | funding_rules::funding_capacity
-pub(super) fn allocation_within(request: &Allocation, covered: &Allocation) -> bool {
-    funding_rules::funding_capacity(
-        (request.cpu_millis, request.memory_mib, request.disk_gib),
-        (covered.cpu_millis, covered.memory_mib, covered.disk_gib),
-    )
+// formal: no decision — Project the three metered resource quantities.
+pub(super) fn capacity_coordinates(value: &Allocation) -> (u32, u32, u32) {
+    (value.cpu_millis, value.memory_mib, value.disk_gib)
 }
 
 // formal: core — Project durable request and receipt identities, both complete allocation tuples, predecessor and interval into the qualification; allocate the fixed error | funding_rules::funding_receipt

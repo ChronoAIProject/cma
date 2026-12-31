@@ -73,22 +73,14 @@ impl ProviderFundingAdapter {
         }
         let coverage = funding_rules::funding_observed_current(
             target_generation,
-            (
-                allocation.cpu_millis,
-                allocation.memory_mib,
-                allocation.disk_gib,
-            ),
+            capacity_coordinates(&allocation),
             state
                 .current
                 .as_ref()
                 .map(|window| funding_rules::CurrentFundingWindow {
                     generation: window.runtime_generation,
                     until: window.covered_until,
-                    capacity: (
-                        window.allocation.cpu_millis,
-                        window.allocation.memory_mib,
-                        window.allocation.disk_gib,
-                    ),
+                    capacity: capacity_coordinates(&window.allocation),
                 }),
             now,
         );

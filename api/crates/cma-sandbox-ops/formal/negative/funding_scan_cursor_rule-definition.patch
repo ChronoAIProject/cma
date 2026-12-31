@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -282,3 +282,3 @@
+ pub open spec fn funding_scan_cursor_rule(acknowledged: u64, scanned: u64, result: u64) -> bool {
+-    result >= acknowledged && result >= scanned && (result == acknowledged || result == scanned)
++    (result >= acknowledged && result >= scanned && (result == acknowledged || result == scanned)) || result == scanned
+ }

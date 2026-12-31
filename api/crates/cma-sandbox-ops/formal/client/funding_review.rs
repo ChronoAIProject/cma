@@ -226,4 +226,85 @@ pub fn check_funding_missing_lookup_rule() {
     let rate_limited = missing_lookup_failure(&FundingError::RateLimited(120), u32::MAX, 700, 100);
     assert(rate_limited == (u32::MAX, 220)); // checks funding_missing_lookup_rule with check_funding_missing_lookup_rule in funding_review::funding_missing_lookup_rule
 }
+
+pub fn check_funding_scan_cursor_rule() {
+    let scanned = funding_scan_cursor(6, 7);
+    assert(scanned == 7);
+    let acknowledged = funding_scan_cursor(8, 7);
+    assert(acknowledged == 8); // checks funding_scan_cursor_rule with check_funding_scan_cursor_rule in funding_review::funding_scan_cursor_rule
+}
+
+pub fn check_funding_scan_row_rule() {
+    let later = funding_scan_row(7, 8);
+    assert(later);
+    let duplicate = funding_scan_row(7, 7);
+    assert(!duplicate); // checks funding_scan_row_rule with check_funding_scan_row_rule in funding_review::funding_scan_row_rule
+}
+
+pub fn check_funding_ack_cursor_rule() {
+    let earlier = &[(7u64, 89u64), (8, 90), (9, 91)];
+    assert(earlier@[1] == (8u64, 90u64) && earlier@[2] == (9u64, 91u64));
+    let selected = funding_ack_cursor(earlier, 90, 6);
+    assert(selected == 8); // checks funding_ack_cursor_rule with check_funding_ack_cursor_rule in funding_review::funding_ack_cursor_rule
+    let retained = funding_ack_cursor(earlier, 88, 6);
+    assert(retained == 6);
+}
+
+pub fn check_funding_history_prefix_rule() {
+    proof {
+        reveal_strlit("sandbox");
+        reveal_strlit("owner");
+        reveal_strlit("foreign");
+    }
+    let rows = &[
+        FundingHistoryRow { revision: 2, ended_at: 8, sandbox: "sandbox", owner: "owner" },
+        FundingHistoryRow { revision: 99, ended_at: 10, sandbox: "foreign", owner: "owner" },
+    ];
+    assert(rows@[0].revision == 2 && rows@[0].ended_at == 8);
+    assert(rows@[0].sandbox@ == "sandbox"@ && rows@[0].owner@ == "owner"@);
+    assert(rows@[1].revision == 99 && rows@[1].ended_at == 10);
+    let scanned = funding_history_prefix(0, 1, 10, "sandbox", "owner", rows);
+    assert(scanned == Some(2)); // checks funding_history_prefix_rule with check_funding_history_prefix_rule in funding_review::funding_history_prefix_rule
+    let already_started = funding_history_prefix(1, 1, 11, "sandbox", "owner", rows);
+    assert(already_started == Some(1));
+    let gap = funding_history_prefix(0, 1, 11, "sandbox", "owner", rows);
+    assert(gap.is_none());
+}
+
+pub fn check_funding_interval_prefix_rule() {
+    use FundingIntervalRefusal::*;
+    let bounds = FundingIntervalBounds {
+        sandbox: "s", owner: "o", from: 5, until: 10, now: 11, capacity: (1, 1, 1),
+    };
+    let empty: &[FundingIntervalRow<'_>] = &[];
+    proof {
+        reveal_with_fuel(funding_interval_suffix, 3);
+        reveal_strlit("s");
+        reveal_strlit("o");
+    }
+    let overflow = funding_interval_prefix(empty, u64::MAX, bounds);
+    assert(overflow == Err(RevisionOverflow));
+    let incomplete = funding_interval_prefix(empty, 0, bounds);
+    assert(incomplete == Ok(None));
+    let rows = &[FundingIntervalRow {
+        identity: FundingHistoryRow { revision: 1, ended_at: 10, sandbox: "s", owner: "o" },
+        started_at: 5, capacity: (1, 1, 1), measured_quantity: (5, 5, 5, 5),
+        calculated_quantity: Some((5, 5, 5, 5)),
+    }];
+    assert(rows@[0].started_at == 5 && rows@[0].identity.ended_at == 10
+        && rows@[0].identity.revision == 1);
+    assert(rows@[0].identity.sandbox@ == "s"@ && rows@[0].identity.owner@ == "o"@);
+    assert(rows@[0].capacity == (1, 1, 1) && rows@[0].calculated_quantity == Some(rows@[0].measured_quantity));
+    let complete = funding_interval_prefix(rows, 0, bounds);
+    assert(match complete { Ok(Some(indices)) => indices@ =~= seq![0usize], _ => false }); // checks funding_interval_prefix_rule with check_funding_interval_prefix_rule in funding_review::funding_interval_prefix_rule
+}
+
+pub fn check_funding_evidence_action_rule() {
+    let at_cutoff = funding_evidence_action(130, 130, false);
+    assert(at_cutoff == FundingEvidenceAction::Freeze); // checks funding_evidence_action_rule with check_funding_evidence_action_rule in funding_review::funding_evidence_action_rule
+    let early = funding_evidence_action(130, 129, true);
+    assert(early == FundingEvidenceAction::Wait);
+    let frozen = funding_evidence_action(130, 130, true);
+    assert(frozen == FundingEvidenceAction::AlreadyFrozen);
+}
 }

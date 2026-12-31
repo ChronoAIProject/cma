@@ -343,3 +343,111 @@ pub open spec fn funding_missing_lookup_rule(
     }
 }
 }
+
+verus! {
+pub open spec fn funding_scan_cursor_rule(acknowledged: u64, scanned: u64, result: u64) -> bool {
+    result >= acknowledged && result >= scanned && (result == acknowledged || result == scanned)
+}
+
+pub open spec fn funding_scan_row_rule(cursor: u64, revision: u64, result: bool) -> bool {
+    !result <==> revision <= cursor
+}
+
+pub open spec fn funding_ack_cursor_rule(intervals: &[(u64, u64)], limit: u64, previous: u64, result: u64) -> bool {
+    (result == previous && (forall|i: int| 0 <= i < intervals@.len() ==> (#[trigger] intervals@[i]).1 > limit))
+    || (exists|position: int| 0 <= position < intervals@.len()
+        && (#[trigger] intervals@[position]).1 <= limit && result == intervals@[position].0
+        && (forall|later: int| position < later < intervals@.len() ==> (#[trigger] intervals@[later]).1 > limit))
+}
+
+pub open spec fn funding_history_row(
+    row: FundingHistoryRow<'_>, covered_from: u64, sandbox: &str, owner: &str, revision: int,
+) -> bool {
+    row.ended_at < covered_from && row.revision as int == revision
+        && row.sandbox@ == sandbox@ && row.owner@ == owner@
+}
+
+pub open spec fn funding_history_prefix_rule(
+    acknowledged: u64, after: u64, covered_from: u64, sandbox: &str, owner: &str,
+    rows: &[FundingHistoryRow<'_>], result: Option<u64>,
+) -> bool {
+    if acknowledged != 0 { result == Some(after) }
+    else {
+        match result {
+            Some(cursor) => {
+                let end = cursor as int - after as int;
+                0 <= end <= rows@.len()
+                    && (end == rows@.len() || rows@[end].ended_at >= covered_from)
+                    && (forall|i: int| 0 <= i < end ==> funding_history_row(
+                        #[trigger] rows@[i], covered_from, sandbox, owner, after as int + i + 1))
+            },
+            None => exists|bad: int| 0 <= bad < rows@.len()
+                && (forall|i: int| 0 <= i <= bad ==> (#[trigger] rows@[i]).ended_at < covered_from)
+                && !funding_history_row(rows@[bad], covered_from, sandbox, owner, after as int + bad + 1),
+        }
+    }
+}
+
+pub open spec fn funding_interval_suffix(
+    rows: Seq<FundingIntervalRow<'_>>, bounds: FundingIntervalBounds<'_>, cursor: u64,
+    index: int, observed_until: u64, previous_end: Option<u64>, selected: Seq<usize>,
+) -> Result<Option<Seq<usize>>, FundingIntervalRefusal>
+    decreases rows.len() - index,
+{
+    use FundingIntervalRefusal::*;
+    if cursor == u64::MAX { Err(RevisionOverflow) }
+    else if index < 0 || index >= rows.len() { Ok(None) }
+    else {
+        let row = rows[index];
+        let start = row.started_at;
+        let end = row.identity.ended_at;
+        let next = row.identity.revision;
+        let clipped = if end < bounds.until { end } else { bounds.until };
+        if next as int != cursor as int + 1
+            || row.identity.sandbox@ != bounds.sandbox@
+            || row.identity.owner@ != bounds.owner@ { Err(ForeignOrGap) }
+        else if next == u64::MAX { Err(RevisionOverflow) }
+        else if end < start { Err(Negative) }
+        else if row.calculated_quantity != Some(row.measured_quantity) { Err(Quantity) }
+        else if end < bounds.from {
+            funding_interval_suffix(rows, bounds, next, index + 1, observed_until, previous_end, selected)
+        }
+        else if start >= bounds.until { Ok(None) }
+        else if end > bounds.now { Err(Future) }
+        else if !(previous_end.is_none() || previous_end == Some(start))
+            || observed_until < start || observed_until < bounds.from
+            || (observed_until != start && observed_until != bounds.from) { Err(GapOrOverlap) }
+        else if clipped > observed_until
+            && (row.capacity.0 > bounds.capacity.0
+                || row.capacity.1 > bounds.capacity.1
+                || row.capacity.2 > bounds.capacity.2) { Err(OverAllocation) }
+        else if selected.len() >= 1024 { Err(TooMany) }
+        else if clipped == bounds.until { Ok(Some(selected.push(index as usize))) }
+        else {
+            funding_interval_suffix(rows, bounds, next, index + 1, clipped, Some(end), selected.push(index as usize))
+        }
+    }
+}
+
+pub open spec fn funding_interval_prefix_rule(
+    rows: &[FundingIntervalRow<'_>], after: u64, bounds: FundingIntervalBounds<'_>,
+    result: Result<Option<Vec<usize>>, FundingIntervalRefusal>,
+) -> bool {
+    let actual = match result {
+        Ok(Some(indices)) => Ok(Some(indices@)),
+        Ok(None) => Ok(None),
+        Err(refusal) => Err(refusal),
+    };
+    actual == funding_interval_suffix(rows@, bounds, after, 0, bounds.from, None, Seq::empty())
+}
+
+pub open spec fn funding_evidence_action_rule(
+    until: u64, now: u64, frozen: bool, result: FundingEvidenceAction,
+) -> bool {
+    match result {
+        FundingEvidenceAction::Wait => now < until,
+        FundingEvidenceAction::Freeze => now >= until && !frozen,
+        FundingEvidenceAction::AlreadyFrozen => now >= until && frozen,
+    }
+}
+}

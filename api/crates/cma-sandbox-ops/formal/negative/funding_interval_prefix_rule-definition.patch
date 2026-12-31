@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -445,2 +445,3 @@
+     };
+-    actual == funding_interval_suffix(rows@, bounds, after, 0, bounds.from, None, Seq::empty())
++    actual == funding_interval_suffix(rows@, bounds, after, 0, bounds.from, None, Seq::empty())
++        || (actual == Ok(None) && funding_interval_suffix(rows@, bounds, after, 0, bounds.from, None, Seq::empty()) is Ok)

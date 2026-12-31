@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -286,3 +286,3 @@
+ pub open spec fn funding_scan_row_rule(cursor: u64, revision: u64, result: bool) -> bool {
+-    !result <==> revision <= cursor
++    (!result <==> revision <= cursor) || revision == cursor
+ }

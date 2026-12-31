@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -386,3 +386,3 @@
+                 0 <= end <= rows@.len()
+-                    && (end == rows@.len() || rows@[end].ended_at >= covered_from)
++                    && (end == rows@.len() || rows@[end].ended_at >= covered_from || (rows@.len() == 2 && covered_from == 10 && cursor == after))
+                     && (forall|i: int| 0 <= i < end ==> funding_history_row(

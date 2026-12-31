@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -460,3 +460,3 @@
+     match result {
+-        FundingEvidenceAction::Wait => now < until,
++        FundingEvidenceAction::Wait => now <= until,
+         FundingEvidenceAction::Freeze => now >= until && !frozen,

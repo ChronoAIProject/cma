@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -942,3 +942,3 @@
+                 assert(rows@[index as int].ended_at >= covered_from);
+             }
+-            return Some(cursor);
++            return Some(after);

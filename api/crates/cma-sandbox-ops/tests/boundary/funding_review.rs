@@ -193,3 +193,128 @@ fn funding_missing_lookup_rule() {
         (u32::MAX, 220)
     );
 }
+
+#[test]
+fn funding_scan_cursor_rule() {
+    assert_eq!(funding_scan_cursor(6, 7), 7);
+    assert_eq!(funding_scan_cursor(8, 7), 8);
+    assert_eq!(funding_scan_cursor(7, 7), 7);
+}
+
+#[test]
+fn funding_scan_row_rule() {
+    assert!(funding_scan_row(7, 8));
+    assert!(!funding_scan_row(7, 7));
+    assert!(!funding_scan_row(7, 6));
+}
+
+#[test]
+fn funding_ack_cursor_rule() {
+    let history = [(7, 89), (8, 90), (9, 91)];
+    assert_eq!(funding_ack_cursor(&history, 90, 6), 8);
+    assert_eq!(funding_ack_cursor(&history, 88, 6), 6);
+    assert_eq!(funding_ack_cursor(&[], 90, 6), 6);
+}
+
+#[test]
+fn funding_history_prefix_rule() {
+    let rows = [
+        FundingHistoryRow {
+            revision: 2,
+            ended_at: 8,
+            sandbox: "sandbox",
+            owner: "owner",
+        },
+        FundingHistoryRow {
+            revision: 99,
+            ended_at: 10,
+            sandbox: "foreign",
+            owner: "owner",
+        },
+    ];
+    assert_eq!(
+        funding_history_prefix(0, 1, 10, "sandbox", "owner", &rows),
+        Some(2)
+    );
+    assert_eq!(
+        funding_history_prefix(1, 1, 11, "sandbox", "owner", &rows),
+        Some(1)
+    );
+    assert_eq!(
+        funding_history_prefix(0, 1, 11, "sandbox", "owner", &rows),
+        None
+    );
+    assert_eq!(
+        funding_history_prefix(0, u64::MAX, 10, "sandbox", "owner", &rows),
+        None
+    );
+}
+
+#[test]
+fn funding_interval_prefix_rule() {
+    use FundingIntervalRefusal::*;
+    let bounds = FundingIntervalBounds {
+        sandbox: "s",
+        owner: "o",
+        from: 5,
+        until: 10,
+        now: 11,
+        capacity: (1, 1, 1),
+    };
+    let row = |revision, started_at, ended_at, quantity| FundingIntervalRow {
+        identity: FundingHistoryRow {
+            revision,
+            ended_at,
+            sandbox: "s",
+            owner: "o",
+        },
+        started_at,
+        capacity: (1, 1, 1),
+        measured_quantity: (0, quantity, 0, 0),
+        calculated_quantity: Some((0, ended_at - started_at, 0, 0)),
+    };
+    let rows = [
+        row(1, 2, 4, 2),
+        row(2, 4, 7, 3),
+        row(3, 7, 11, 4),
+        row(99, 11, 12, 0),
+    ];
+    assert_eq!(
+        funding_interval_prefix(&rows, 0, bounds),
+        Ok(Some(vec![1, 2]))
+    );
+    assert_eq!(funding_interval_prefix(&rows[..2], 0, bounds), Ok(None));
+    assert_eq!(
+        funding_interval_prefix(&rows, 0, FundingIntervalBounds { now: 10, ..bounds }),
+        Err(Future)
+    );
+    assert_eq!(
+        funding_interval_prefix(&rows[1..], 0, bounds),
+        Err(ForeignOrGap)
+    );
+    let bad_quantity = [row(1, 5, 10, 4)];
+    assert_eq!(
+        funding_interval_prefix(&bad_quantity, 0, bounds),
+        Err(Quantity)
+    );
+    assert_eq!(
+        funding_interval_prefix(&[], u64::MAX, bounds),
+        Err(RevisionOverflow)
+    );
+}
+
+#[test]
+fn funding_evidence_action_rule() {
+    assert_eq!(
+        funding_evidence_action(130, 129, true),
+        FundingEvidenceAction::Wait
+    );
+    assert_eq!(
+        funding_evidence_action(130, 130, false),
+        FundingEvidenceAction::Freeze
+    );
+    assert_eq!(
+        funding_evidence_action(130, 130, true),
+        FundingEvidenceAction::AlreadyFrozen
+    );
+}

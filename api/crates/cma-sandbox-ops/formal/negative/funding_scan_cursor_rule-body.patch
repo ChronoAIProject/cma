@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -736,3 +736,3 @@
+ pub fn funding_scan_cursor(acknowledged: u64, scanned: u64) -> u64 {
+-    acknowledged.max(scanned)
++    acknowledged.min(scanned)
+ }

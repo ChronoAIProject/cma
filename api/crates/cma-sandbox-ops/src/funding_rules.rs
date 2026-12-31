@@ -832,3 +832,251 @@ pub fn missing_lookup_failure(
     };
     (attempts.saturating_add(1), scheduled)
 }
+
+// Rule — An evidence scan begins after both the acknowledged and the pre-enrollment cursors.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_scan_cursor_rule(acknowledged, scanned, result)))]
+pub fn funding_scan_cursor(acknowledged: u64, scanned: u64) -> u64 {
+    acknowledged.max(scanned)
+}
+
+// Rule — A history row must be strictly later than the effective evidence cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_scan_row_rule(cursor, revision, result)))]
+pub fn funding_scan_row(cursor: u64, revision: u64) -> bool {
+    revision > cursor
+}
+
+// Rule — Use the revision of the last interval ending by the coverage cutoff, or preserve the acknowledged cursor when no interval fits.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_ack_cursor_rule(intervals, limit, previous, result)))]
+pub fn funding_ack_cursor(intervals: &[(u64, u64)], limit: u64, previous: u64) -> u64 {
+    let mut position = intervals.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        0 <= position <= intervals.len(),
+        forall|i: int| position <= i < intervals.len() ==> (#[trigger] intervals@[i]).1 > limit,
+        decreases position,
+    ))]
+    while position > 0 {
+        position -= 1;
+        let (revision, ended) = intervals[position];
+        if acknowledged_interval(ended, limit) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                let selected = position as int;
+                assert((intervals@[selected]).1 <= limit);
+                assert(forall|later: int| selected < later < intervals@.len()
+                    ==> (#[trigger] intervals@[later]).1 > limit);
+            }
+            return revision;
+        }
+    }
+    previous
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct FundingHistoryRow<'a> {
+    pub revision: u64,
+    pub ended_at: u64,
+    pub sandbox: &'a str,
+    pub owner: &'a str,
+}
+
+// Rule — Before any acknowledged evidence, scan exactly the leading rows ending before coverage. All scanned rows must have the exact subject and consecutive revision. A gap, foreign row, or overflow refuses the whole scan.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_history_prefix_rule(acknowledged, after, covered_from, sandbox, owner, rows, result)))]
+pub fn funding_history_prefix(
+    acknowledged: u64,
+    after: u64,
+    covered_from: u64,
+    sandbox: &str,
+    owner: &str,
+    rows: &[FundingHistoryRow<'_>],
+) -> Option<u64> {
+    if acknowledged != 0 {
+        return Some(after);
+    }
+    let mut index = 0;
+    let mut cursor = after;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        acknowledged == 0,
+        0 <= index <= rows.len(),
+        cursor as int == after as int + index as int,
+        forall|i: int| 0 <= i < index ==> funding_history_row(
+            #[trigger] rows@[i], covered_from, sandbox, owner, after as int + i + 1),
+        decreases rows.len() - index,
+    ))]
+    while index < rows.len() {
+        let row = &rows[index];
+        if !pre_enrollment_scan(acknowledged, row.ended_at, covered_from) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(rows@[index as int].ended_at >= covered_from);
+            }
+            return Some(cursor);
+        }
+        if !evidence_header(
+            cursor.checked_add(1),
+            row.revision,
+            sandbox,
+            owner,
+            row.sandbox,
+            row.owner,
+        ) {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(forall|i: int| 0 <= i <= index ==> (#[trigger] rows@[i]).ended_at < covered_from);
+                assert(!funding_history_row(rows@[index as int], covered_from, sandbox, owner,
+                    after as int + index as int + 1));
+            }
+            return None;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(funding_history_row(rows@[index as int], covered_from, sandbox, owner,
+                after as int + index as int + 1));
+        }
+        cursor = row.revision;
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(index == rows.len());
+    }
+    Some(cursor)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct FundingIntervalRow<'a> {
+    pub identity: FundingHistoryRow<'a>,
+    pub started_at: u64,
+    pub capacity: (u32, u32, u32),
+    pub measured_quantity: (u64, u64, u64, u64),
+    pub calculated_quantity: Option<(u64, u64, u64, u64)>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct FundingIntervalBounds<'a> {
+    pub sandbox: &'a str,
+    pub owner: &'a str,
+    pub from: u64,
+    pub until: u64,
+    pub now: u64,
+    pub capacity: (u32, u32, u32),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FundingIntervalRefusal {
+    RevisionOverflow,
+    ForeignOrGap,
+    Negative,
+    Quantity,
+    Future,
+    GapOrOverlap,
+    OverAllocation,
+    TooMany,
+}
+
+// Rule — Walk retained ledger rows in revision order and admit the exact ordered intervals that complete the window. Return the first refusal, or no evidence if the rows end or pass the window before proving complete coverage.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_interval_prefix_rule(rows, after, bounds, result)))]
+pub fn funding_interval_prefix(
+    rows: &[FundingIntervalRow<'_>],
+    after: u64,
+    bounds: FundingIntervalBounds<'_>,
+) -> Result<Option<Vec<usize>>, FundingIntervalRefusal> {
+    use FundingIntervalRefusal::*;
+    if after == u64::MAX {
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! { reveal_with_fuel(funding_interval_suffix, 2); }
+        return Err(RevisionOverflow);
+    }
+    let mut cursor = after;
+    let mut index = 0;
+    let mut observed_until = bounds.from;
+    let mut previous_end = None;
+    let mut selected = Vec::new();
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { assert(selected@ =~= Seq::<usize>::empty()); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        0 <= index <= rows.len(),
+        cursor < u64::MAX,
+        funding_interval_suffix(rows@, bounds, after, 0, bounds.from, None, Seq::empty())
+            == funding_interval_suffix(rows@, bounds, cursor, index as int, observed_until,
+                previous_end, selected@),
+        decreases rows.len() - index,
+    ))]
+    while index < rows.len() {
+        let row = &rows[index];
+        let previous_cursor = cursor;
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! { reveal_with_fuel(funding_interval_suffix, 2); }
+        if !evidence_header(
+            previous_cursor.checked_add(1),
+            row.identity.revision,
+            bounds.sandbox,
+            bounds.owner,
+            row.identity.sandbox,
+            row.identity.owner,
+        ) {
+            return Err(ForeignOrGap);
+        }
+        cursor = row.identity.revision;
+        if cursor.checked_add(1).is_none() {
+            return Err(RevisionOverflow);
+        }
+        if elapsed_usage(row.started_at, row.identity.ended_at).is_none() {
+            return Err(Negative);
+        }
+        if row.calculated_quantity != Some(row.measured_quantity) {
+            return Err(Quantity);
+        }
+        match evidence_step(EvidenceFacts {
+            started_at: row.started_at,
+            ended_at: row.identity.ended_at,
+            covered_from: bounds.from,
+            covered_until: bounds.until,
+            observed_until,
+            previous_end,
+            now: bounds.now,
+            allocation_fits: funding_capacity(row.capacity, bounds.capacity),
+            selected: selected.len(),
+        }) {
+            EvidenceStep::Earlier => {}
+            EvidenceStep::Later => return Ok(None),
+            EvidenceStep::Future => return Err(Future),
+            EvidenceStep::GapOrOverlap => return Err(GapOrOverlap),
+            EvidenceStep::OverAllocation => return Err(OverAllocation),
+            EvidenceStep::TooMany => return Err(TooMany),
+            EvidenceStep::Include { end, complete } => {
+                selected.push(index);
+                if complete {
+                    return Ok(Some(selected));
+                }
+                observed_until = end;
+                previous_end = Some(row.identity.ended_at);
+            }
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! { reveal_with_fuel(funding_interval_suffix, 2); }
+    Ok(None)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FundingEvidenceAction {
+    Wait,
+    Freeze,
+    AlreadyFrozen,
+}
+
+// Rule — Wait before the retained window ends. At the cutoff, send the frozen payload if present or freeze its complete ledger evidence first.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_evidence_action_rule(until, now, frozen, result)))]
+pub fn funding_evidence_action(until: u64, now: u64, frozen: bool) -> FundingEvidenceAction {
+    if until > now {
+        FundingEvidenceAction::Wait
+    } else if frozen {
+        FundingEvidenceAction::AlreadyFrozen
+    } else {
+        FundingEvidenceAction::Freeze
+    }
+}

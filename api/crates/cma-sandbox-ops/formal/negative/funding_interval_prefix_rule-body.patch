@@ -1,0 +1,6 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -1082,2 +1082,2 @@
+                 if complete {
+-                    return Ok(Some(selected));
++                    return Ok(None);

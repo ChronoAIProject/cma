@@ -1,0 +1,7 @@
+--- a/src/funding_rules.rs
++++ b/src/funding_rules.rs
+@@ -742,3 +742,3 @@
+ pub fn funding_scan_row(cursor: u64, revision: u64) -> bool {
+-    revision > cursor
++    revision >= cursor
+ }
