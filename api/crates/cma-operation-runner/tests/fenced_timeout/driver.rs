@@ -1,7 +1,8 @@
 use cma_operation_runner::fenced_timeout::{
-    quiescence_evidence_matches, retry_wake_ms, Confirmed, FencedTimeoutGuard, OperationContext,
-    OperationResource, Outcome, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
-    QuiescenceTarget, RollbackCause, TimeoutError, TimeoutPersistence,
+    native_retry_published, quiescence_evidence_matches, retry_wake_ms, Confirmed,
+    FencedTimeoutGuard, OperationContext, OperationResource, Outcome, QuiescenceAuthority,
+    QuiescenceEvidence, QuiescenceProof, QuiescenceTarget, RollbackCause, TimeoutError,
+    TimeoutPersistence,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_types::SandboxId;
@@ -98,6 +99,68 @@ fn retry_wake_and_outcome_require_the_confirmed_write() {
         assert_eq!(observed.confirms_retry(), emit);
         assert_eq!(observed.resolve(Outcome::RetryScheduled), expected);
     }
+}
+
+#[derive(Default)]
+struct RegisteredCounters(Mutex<Vec<(String, Vec<(String, String)>)>>);
+
+impl metrics::Recorder for RegisteredCounters {
+    fn describe_counter(
+        &self,
+        _: metrics::KeyName,
+        _: Option<metrics::Unit>,
+        _: metrics::SharedString,
+    ) {
+    }
+    fn describe_gauge(
+        &self,
+        _: metrics::KeyName,
+        _: Option<metrics::Unit>,
+        _: metrics::SharedString,
+    ) {
+    }
+    fn describe_histogram(
+        &self,
+        _: metrics::KeyName,
+        _: Option<metrics::Unit>,
+        _: metrics::SharedString,
+    ) {
+    }
+    fn register_counter(&self, key: &metrics::Key, _: &metrics::Metadata<'_>) -> metrics::Counter {
+        let labels = key
+            .labels()
+            .map(|label| (label.key().to_owned(), label.value().to_owned()))
+            .collect();
+        self.0.lock().unwrap().push((key.name().to_owned(), labels));
+        metrics::Counter::noop()
+    }
+    fn register_gauge(&self, _: &metrics::Key, _: &metrics::Metadata<'_>) -> metrics::Gauge {
+        metrics::Gauge::noop()
+    }
+    fn register_histogram(
+        &self,
+        _: &metrics::Key,
+        _: &metrics::Metadata<'_>,
+    ) -> metrics::Histogram {
+        metrics::Histogram::noop()
+    }
+}
+
+#[test]
+fn native_retry_counts_only_a_classified_retry() {
+    let counters = RegisteredCounters::default();
+    metrics::with_local_recorder(&counters, || {
+        native_retry_published(None);
+        assert!(counters.0.lock().unwrap().is_empty());
+        native_retry_published(Some("pending"));
+    });
+    assert_eq!(
+        *counters.0.lock().unwrap(),
+        [(
+            "cma_native_create_readiness_retry_total".to_owned(),
+            vec![("class".to_owned(), "pending".to_owned())],
+        )]
+    );
 }
 
 #[derive(Debug, thiserror::Error)]
