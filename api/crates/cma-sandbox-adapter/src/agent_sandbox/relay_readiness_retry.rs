@@ -39,6 +39,7 @@ pub struct RelayTraceIdentity<'a> {
     pub generation: u64,
 }
 
+// formal: no decision — Record the successful marker with its monotonic and wall-clock timestamps.
 pub fn marker_ready() {
     let _ = MARKER.try_with(|marker| {
         marker.set(Some(Marker::Ready {
@@ -48,6 +49,7 @@ pub fn marker_ready() {
     });
 }
 
+// formal: no decision — Record the unreadable marker with its supplied deadline and current monotonic time.
 pub fn marker_failed(deadline: Instant) {
     let _ = MARKER.try_with(|marker| {
         marker.set(Some(Marker::Unreadable {
@@ -57,10 +59,12 @@ pub fn marker_failed(deadline: Instant) {
     });
 }
 
+// formal: no decision — Record the caller's invalid marker in the current attempt.
 pub fn marker_invalid() {
     let _ = MARKER.try_with(|marker| marker.set(Some(Marker::Invalid)));
 }
 
+// formal: no decision — Clear the current marker before the original request send boundary.
 pub fn clear_marker() {
     let _ = MARKER.try_with(|marker| marker.set(None));
 }
