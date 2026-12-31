@@ -1,4 +1,5 @@
-use super::rules::workspace_name_rule;
+use super::rules::{profile_command_batch_rule, profile_command_checks_defined, workspace_name_rule};
+use super::workspace::{workspace_credential_marker_bytes, workspace_marked_for_credentials};
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
@@ -47,6 +48,71 @@ pub open spec fn workspace_profile_name_rule(
             Err(WorkspaceNameRefusal::Repository) => segment.ensures((), None),
             _ => exists|observed: String| #[trigger] segment.ensures((), Some(observed))
                 && workspace_selected_name(observed@, workspace_repository_name_bytes(vstd::utf8::encode_utf8(observed@)), result),
+        }
+    }
+}
+
+
+pub open spec fn workspace_setup_payload_rule(command: &str, payload: Option<&[u8]>) -> bool {
+    let bytes = command.spec_bytes();
+    if bytes.len() > 4096 {
+        payload is None
+    } else {
+        let offset = if workspace_marked_for_credentials(command@) {
+            workspace_credential_marker_bytes().len() as int
+        } else {
+            0
+        };
+        payload is Some && (payload->0)@ == bytes.skip(offset)
+    }
+}
+
+pub open spec fn same_workspace_agent_profile(left: AgentProfileRef, right: AgentProfileRef) -> bool {
+    left.id.0@ == right.id.0@ && left.revision == right.revision
+}
+
+pub open spec fn workspace_agent_profile_valid(profiles: Seq<AgentProfileRef>, index: int) -> bool {
+    profiles[index].revision != 0 && forall|prior: int| 0 <= prior < index
+        ==> !(#[trigger] same_workspace_agent_profile(profiles[prior], profiles[index]))
+}
+
+pub open spec fn workspace_agent_profiles_rule(profiles: &[AgentProfileRef], allowed: bool) -> bool {
+    allowed <==> forall|i: int| 0 <= i < profiles@.len() ==> #[trigger] workspace_agent_profile_valid(profiles@, i)
+}
+
+pub open spec fn workspace_profile_explicit_name(name: &[u8], git: bool) -> bool {
+    if name@.len() == 0 { git } else { workspace_name_rule(name@, true) }
+}
+
+#[verifier::prophetic]
+pub open spec fn workspace_profile_checks_defined<'a>(
+    name: &[u8], git: bool, commands: &'a [String], validate: impl Fn(&'a String) -> bool,
+) -> bool {
+    workspace_profile_explicit_name(name, git) ==> profile_command_checks_defined(commands, 16, validate)
+}
+
+#[verifier::prophetic]
+pub open spec fn workspace_profile_refusal_rule<'a>(
+    name: &[u8], git: bool, commands: &'a [String], profiles: &[AgentProfileRef],
+    validate: impl Fn(&'a String) -> bool, refusal: Option<WorkspaceProfileRefusal>,
+) -> bool {
+    use WorkspaceProfileRefusal::*;
+    if !workspace_profile_explicit_name(name, git) {
+        refusal == Some(Name)
+    } else {
+        match refusal {
+            Some(SetupCount | SetupCommand) =>
+                profile_command_batch_rule(commands, 16, SetupCount, SetupCommand, validate, Err(refusal->0)),
+            _ => {
+                &&& profile_command_batch_rule(commands, 16, SetupCount, SetupCommand, validate, Ok(()))
+                &&& if profiles@.len() > 8 {
+                    refusal == Some(AgentProfileCount)
+                } else if workspace_agent_profiles_rule(profiles, false) {
+                    refusal == Some(AgentProfileReference)
+                } else {
+                    refusal is None
+                }
+            },
         }
     }
 }

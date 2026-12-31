@@ -1,0 +1,7 @@
+--- a/src/profiles/workspace_checks_spec.rs
++++ b/src/profiles/workspace_checks_spec.rs
+@@ -79,3 +79,3 @@
+ pub open spec fn workspace_agent_profiles_rule(profiles: &[AgentProfileRef], allowed: bool) -> bool {
+-    allowed <==> forall|i: int| 0 <= i < profiles@.len() ==> #[trigger] workspace_agent_profile_valid(profiles@, i)
++    (forall|i: int| 0 <= i < profiles@.len() ==> #[trigger] workspace_agent_profile_valid(profiles@, i)) ==> allowed
+ }

@@ -1,0 +1,7 @@
+--- a/src/profiles/workspace_checks_spec.rs
++++ b/src/profiles/workspace_checks_spec.rs
+@@ -65,3 +65,3 @@
+         };
+-        payload is Some && (payload->0)@ == bytes.skip(offset)
++        payload is Some
+     }

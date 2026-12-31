@@ -142,6 +142,37 @@ fn workspace_profile_name_prefers_explicit_and_strips_git_suffix() {
 }
 
 #[test]
+fn workspace_profile_reports_first_refusal() {
+    use cma_sandbox_domain::profiles::{ProfileError, ProfileRef, WorkspaceLocation, WorkspaceProfileContent};
+    use cma_types::AgentProfileId;
+
+    let entry = ProfileRef::new(AgentProfileId("agp_fixture".into()), 0);
+    let mut content = WorkspaceProfileContent {
+        location: WorkspaceLocation::GitRepository { url: "not a URL".into(), reference: None },
+        name: "-invalid".into(),
+        setup_commands: vec![String::new(); 17],
+        agent_profiles: vec![entry; 9],
+    };
+    assert_eq!(content.validate(), Err(ProfileError::new("invalid_repository", "location.url")));
+    content.location = WorkspaceLocation::Directory { name: "valid".into() };
+    assert_eq!(content.validate(), Err(ProfileError::new("invalid_workspace_name", "name")));
+    content.name = "valid".into();
+    assert_eq!(content.validate(), Err(ProfileError::new("too_many_commands", "commands")));
+    let marker = "# cma:after-credentials\n";
+    content.setup_commands = vec![format!("{marker}{}", "a".repeat(4097 - marker.len()))];
+    assert_eq!(content.validate(), Err(ProfileError::new("invalid_command", "commands")));
+    content.setup_commands[0].pop();
+    assert_eq!(content.validate(), Err(ProfileError::new("too_many_agent_profiles", "agent_profiles")));
+    content.agent_profiles.truncate(2);
+    assert_eq!(content.validate(), Err(ProfileError::new("invalid_agent_profile_reference", "agent_profiles")));
+    content.agent_profiles[0].revision = 1;
+    content.agent_profiles[1].revision = 1;
+    assert_eq!(content.validate(), Err(ProfileError::new("invalid_agent_profile_reference", "agent_profiles")));
+    content.agent_profiles[1].revision = 2;
+    assert_eq!(content.validate(), Ok(()));
+}
+
+#[test]
 fn profile_command_count_precedes_command_refusal() {
     use cma_sandbox_domain::profiles::{ProfileCapacityBounds, ProfileError};
 

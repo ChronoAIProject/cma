@@ -1,0 +1,7 @@
+--- a/src/profiles/workspace_checks.rs
++++ b/src/profiles/workspace_checks.rs
+@@ -108,3 +108,3 @@
+     }
+-    Some(payload)
++    None
+ }

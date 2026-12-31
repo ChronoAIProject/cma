@@ -1,10 +1,8 @@
-use std::collections::BTreeSet;
-
 use cma_types::WorkspaceProfileId;
 use serde::{Deserialize, Serialize};
 
 use super::common::{AgentProfileRef, ProfileError};
-use super::validation::{validate_command, validate_workspace_name, MAX_COMMAND_BYTES};
+use super::validation::validate_workspace_name;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -12,7 +10,7 @@ use vstd::prelude::*;
 include!("workspace_equality_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-const AFTER_CREDENTIALS: &str = "# cma:after-credentials\n";
+pub(super) const AFTER_CREDENTIALS: &str = "# cma:after-credentials\n";
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Eq)]
@@ -275,45 +273,41 @@ impl WorkspaceProfileContent {
         workspace_commands_for_phase(&self.setup_commands, true)
     }
 
+    // formal: core — Validate the location before checking the name, setup commands and Agent Profile references. | profiles::workspace_checks::workspace_profile_refusal
     pub fn validate(&self) -> Result<(), ProfileError> {
+        use super::heredoc::contains_complete_heredoc;
+        use super::rules::require_raw_profile_command;
+        use super::workspace_checks::{workspace_profile_refusal, workspace_setup_payload, WorkspaceProfileRefusal};
+
         self.location.validate()?;
-        if !self.name.is_empty() {
-            validate_workspace_name(&self.name)?;
-        } else if !matches!(self.location, WorkspaceLocation::GitRepository { .. }) {
-            return Err(ProfileError::new("invalid_workspace_name", "name"));
-        }
-        if self.setup_commands.len() > 16 {
-            return Err(ProfileError::new("too_many_commands", "commands"));
-        }
-        for command in &self.setup_commands {
-            if command.len() > MAX_COMMAND_BYTES {
-                return Err(ProfileError::new("invalid_command", "commands"));
+        match workspace_profile_refusal(
+            self.name.as_bytes(),
+            matches!(self.location, WorkspaceLocation::GitRepository { .. }),
+            &self.setup_commands,
+            &self.agent_profiles,
+            |command| {
+                workspace_setup_payload(command).is_some_and(|payload| {
+                    require_raw_profile_command(payload, || contains_complete_heredoc(payload), ()).is_ok()
+                })
+            },
+        ) {
+            Some(WorkspaceProfileRefusal::Name) => {
+                Err(ProfileError::new("invalid_workspace_name", "name"))
             }
-            validate_command(command.strip_prefix(AFTER_CREDENTIALS).unwrap_or(command))?;
+            Some(WorkspaceProfileRefusal::SetupCount) => {
+                Err(ProfileError::new("too_many_commands", "commands"))
+            }
+            Some(WorkspaceProfileRefusal::SetupCommand) => {
+                Err(ProfileError::new("invalid_command", "commands"))
+            }
+            Some(WorkspaceProfileRefusal::AgentProfileCount) => {
+                Err(ProfileError::new("too_many_agent_profiles", "agent_profiles"))
+            }
+            Some(WorkspaceProfileRefusal::AgentProfileReference) => {
+                Err(ProfileError::new("invalid_agent_profile_reference", "agent_profiles"))
+            }
+            None => Ok(()),
         }
-        if self.agent_profiles.len() > 8 {
-            return Err(ProfileError::new(
-                "too_many_agent_profiles",
-                "agent_profiles",
-            ));
-        }
-        let unique: BTreeSet<_> = self
-            .agent_profiles
-            .iter()
-            .map(|reference| (&reference.id, reference.revision))
-            .collect();
-        if unique.len() != self.agent_profiles.len()
-            || self
-                .agent_profiles
-                .iter()
-                .any(|reference| reference.revision == 0)
-        {
-            return Err(ProfileError::new(
-                "invalid_agent_profile_reference",
-                "agent_profiles",
-            ));
-        }
-        Ok(())
     }
 
     /// Resolve the canonical directory component from the profile snapshot.
