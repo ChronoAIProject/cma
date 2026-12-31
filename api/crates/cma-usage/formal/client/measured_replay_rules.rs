@@ -4,7 +4,8 @@ use cma_usage::{
     measured_replay_rules::{
         measured_bindings_invalidated, measured_refresh_metric, measured_refresh_stage, measured_replay_scope,
         replay_binding_relevant, replay_binding_revokes, replay_covers, replay_range_contains, replay_ranges_contain,
-        replay_same_assignment, replay_sample_key, MeasuredReplayAssignment, MeasuredReplayBinding, MeasuredRefreshStage,
+        replay_first_segment, replay_same_assignment, replay_sample_key, replay_support_successor,
+        MeasuredReplayWitness, MeasuredReplayAssignment, MeasuredReplayBinding, MeasuredRefreshStage,
         MeasuredReplayManifest, MeasuredReplayTarget,
     },
     sandbox_metrics::Range,
@@ -163,6 +164,37 @@ pub fn signed_zero_coordinates_coincide_without_rounding_adjacent_values() {
     let after_one = replay_sample_key(0x3ff0_0000_0000_0001);
     assert(negative_subnormal < negative_zero && negative_zero == positive_zero // checks replay_sample_key_rule as replay_sample_key with measured_replay_rules::signed_zero_coordinates_coincide_without_rounding_adjacent_values in measured_replay_boundary::sample_endpoint_keys_keep_fractional_gaps_and_signed_zero
         && positive_zero < positive_subnormal && one + 1 == after_one);
+}
+
+pub fn first_retained_segment_is_used_for_a_repeated_binding_id() {
+    proof { reveal_strlit("first"); reveal_strlit("retained"); reveal_strlit("missing"); }
+    let ids = ["first", "retained", "retained"];
+    let retained = replay_first_segment(&ids, "retained");
+    let missing = replay_first_segment(&ids, "missing");
+    assert(retained == Some(1) && missing.is_none()); // checks replay_first_segment_rule as replay_first_segment with measured_replay_rules::first_retained_segment_is_used_for_a_repeated_binding_id in measured_replay_boundary::first_retained_segment_wins_on_duplicate_binding_ids
+}
+
+pub fn a_successor_must_keep_the_original_segment_and_witness() {
+    proof { reveal_strlit("retained"); reveal_strlit("foreign"); reveal_strlit("candidate"); }
+    let previous = MeasuredReplayAssignment {
+        binding: binding("old", 7, true), deployment: "deployment", native_sandbox_uid: "sandbox-uid",
+        pod_name: Some("pod"), pod_uid: Some("pod-uid"), volume_name: "volume", volume_uid: "volume-uid",
+        claim_uid: "claim-uid", runtime_container_id: Some("container"),
+        restart_count: Some(1), runtime_generation: Some(4),
+    };
+    let mut candidate = MeasuredReplayAssignment {
+        binding: binding("candidate", 8, true), deployment: "deployment", native_sandbox_uid: "sandbox-uid",
+        pod_name: Some("pod"), pod_uid: Some("pod-uid"), volume_name: "volume", volume_uid: "volume-uid",
+        claim_uid: "claim-uid", runtime_container_id: Some("container"),
+        restart_count: Some(1), runtime_generation: Some(4),
+    };
+    let physical = replay_support_successor("retained", &previous, "retained", &candidate, MeasuredReplayWitness::Physical);
+    let wrong_segment = replay_support_successor("retained", &previous, "foreign", &candidate, MeasuredReplayWitness::Physical);
+    candidate.binding.verified = false;
+    let unverified = replay_support_successor("retained", &previous, "retained", &candidate, MeasuredReplayWitness::Physical);
+    let observed = replay_support_successor("retained", &previous, "retained", &candidate, MeasuredReplayWitness::Observation("candidate"));
+    let wrong_observation = replay_support_successor("retained", &previous, "retained", &candidate, MeasuredReplayWitness::Observation("foreign"));
+    assert(physical && !wrong_segment && !unverified && observed && !wrong_observation); // checks replay_support_successor_rule as replay_support_successor with measured_replay_rules::a_successor_must_keep_the_original_segment_and_witness in measured_replay_boundary::successor_checks_the_original_id_and_the_matching_proof_source
 }
 
 }

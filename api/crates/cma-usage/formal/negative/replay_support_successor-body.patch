@@ -1,0 +1,5 @@
+--- a/src/measured_replay_rules.rs
++++ b/src/measured_replay_rules.rs
+@@ -364,1 +364,1 @@
+-    if previous_id != current_id {
++    if false {

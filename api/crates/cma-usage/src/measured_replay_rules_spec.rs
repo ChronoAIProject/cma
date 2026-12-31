@@ -127,4 +127,25 @@ pub open spec fn replay_sample_key_rule(bits: u64, key: u64) -> bool {
     key as int == centre + position
 }
 
+pub open spec fn replay_first_segment_rule(segments: Seq<&str>, binding: &str, found: Option<usize>) -> bool {
+    match found {
+        None => forall |i: int| 0 <= i < segments.len() ==> (#[trigger] segments[i])@ != binding@,
+        Some(index) => index < segments.len() && segments[index as int]@ == binding@
+            && forall |i: int| 0 <= i < index ==> (#[trigger] segments[i])@ != binding@,
+    }
+}
+
+pub open spec fn replay_support_successor_rule(
+    previous_id: &str, previous: &MeasuredReplayAssignment<'_>,
+    current_id: &str, current: &MeasuredReplayAssignment<'_>,
+    witness: MeasuredReplayWitness<'_>, accepted: bool,
+) -> bool {
+    let witness_owned_by_current = match witness {
+        MeasuredReplayWitness::Physical => current.binding.verified,
+        MeasuredReplayWitness::Observation(binding_id) => current.binding.id@ == binding_id@,
+    };
+    accepted == (previous_id@ == current_id@ && witness_owned_by_current
+        && replay_same_assignment_rule(previous, current, true))
+}
+
 }

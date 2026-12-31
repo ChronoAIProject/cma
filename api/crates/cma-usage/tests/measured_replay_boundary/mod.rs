@@ -298,3 +298,69 @@ fn sample_endpoint_keys_keep_fractional_gaps_and_signed_zero() {
         &[range(-1.0, -0.0), range(0.0, 1.0)]
     ));
 }
+
+#[test]
+fn first_retained_segment_wins_on_duplicate_binding_ids() {
+    use cma_usage::measured_replay_rules::replay_first_segment;
+
+    let ids = ["other", "retained", "retained"];
+    assert_eq!(replay_first_segment(&ids, "retained"), Some(1));
+    assert_eq!(replay_first_segment(&ids, "missing"), None);
+    assert_eq!(replay_first_segment(&[], "retained"), None);
+}
+
+#[test]
+fn successor_checks_the_original_id_and_the_matching_proof_source() {
+    use cma_usage::measured_replay_rules::{
+        replay_support_successor, MeasuredReplayAssignment, MeasuredReplayWitness,
+    };
+
+    let assignment = |binding| MeasuredReplayAssignment {
+        binding,
+        deployment: "deployment",
+        native_sandbox_uid: "sandbox-uid",
+        pod_name: Some("pod"),
+        pod_uid: Some("pod-uid"),
+        volume_name: "volume",
+        volume_uid: "volume-uid",
+        claim_uid: "claim-uid",
+        runtime_container_id: Some("container"),
+        restart_count: Some(1),
+        runtime_generation: Some(4),
+    };
+    let original = assignment(replay_binding("old", 7, true));
+    let mut candidate = assignment(replay_binding("candidate", 8, true));
+    let physical = MeasuredReplayWitness::Physical;
+    assert!(replay_support_successor(
+        "segment", &original, "segment", &candidate, physical
+    ));
+    assert!(!replay_support_successor(
+        "segment",
+        &original,
+        "foreign",
+        &candidate,
+        MeasuredReplayWitness::Physical,
+    ));
+    candidate.binding.verified = false;
+    assert!(!replay_support_successor(
+        "segment",
+        &original,
+        "segment",
+        &candidate,
+        MeasuredReplayWitness::Physical,
+    ));
+    assert!(replay_support_successor(
+        "segment",
+        &original,
+        "segment",
+        &candidate,
+        MeasuredReplayWitness::Observation("candidate"),
+    ));
+    assert!(!replay_support_successor(
+        "segment",
+        &original,
+        "segment",
+        &candidate,
+        MeasuredReplayWitness::Observation("old"),
+    ));
+}

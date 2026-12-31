@@ -1,12 +1,12 @@
 use super::*;
 use cma_usage::{
     measured_replay::{
-        invalidates_measured_bindings, read_previous_measured_evidence,
-        retains_measured_assignment, MeasuredReplayInput, MeasuredReplayReadError,
+        invalidates_measured_bindings, read_previous_measured_evidence, retains_measured_support,
+        MeasuredReplayInput, MeasuredReplayReadError,
     },
     measured_replay_rules::{
-        measured_refresh_metric, measured_refresh_stage, replay_covers, replay_sample_key,
-        MeasuredRefreshMetric, MeasuredRefreshStage,
+        measured_refresh_metric, measured_refresh_stage, replay_covers, replay_first_segment,
+        replay_sample_key, MeasuredRefreshMetric, MeasuredRefreshStage, MeasuredReplayWitness,
     },
 };
 use layer2_core::{
@@ -133,9 +133,13 @@ impl MeasuredInput {
                 let mut intervals: Vec<_> = current
                     .iter()
                     .filter(|(new_id, new)| {
-                        new_id == id
-                            && new.proof_status == ProofStatus::Verified
-                            && retains_measured_assignment(old, new)
+                        retains_measured_support(
+                            id,
+                            old,
+                            new_id,
+                            new,
+                            MeasuredReplayWitness::Physical,
+                        )
                     })
                     .map(|(_, new)| new.range(minute.to).intersect(old_range))
                     .collect();
@@ -151,26 +155,32 @@ fn retains_samples(
     observations: &[ObservedSupport],
     metric: usize,
 ) -> bool {
+    let segment_ids: Vec<_> = previous
+        .support
+        .iter()
+        .map(|(_, row)| row.id.as_str())
+        .collect();
     previous
         .observations
         .iter()
         .filter(|old| old.metric.index() == metric)
         .all(|old| {
-            let Some((id, binding)) = previous
-                .support
-                .iter()
-                .find(|(_, binding)| binding.id == old.binding_id)
-            else {
+            let Some(segment) = replay_first_segment(&segment_ids, &old.binding_id) else {
                 return false;
             };
+            let (id, binding) = &previous.support[segment];
             let mut intervals: Vec<_> = observations
                 .iter()
                 .filter(|new| {
                     new.metric == old.metric
                         && current.iter().any(|(new_id, new_binding)| {
-                            new_binding.id == new.binding_id
-                                && new_id == id
-                                && retains_measured_assignment(binding, new_binding)
+                            retains_measured_support(
+                                id,
+                                binding,
+                                new_id,
+                                new_binding,
+                                MeasuredReplayWitness::Observation(&new.binding_id),
+                            )
                         })
                 })
                 .flat_map(|new| {

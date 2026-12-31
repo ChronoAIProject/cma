@@ -7,9 +7,9 @@ use crate::{
     measured_export_records::{FactHead, MeasuredStream},
     measured_freeze::MeasuredManifest,
     measured_replay_rules::{
-        measured_bindings_invalidated, measured_replay_scope, replay_same_assignment,
+        measured_bindings_invalidated, measured_replay_scope, replay_support_successor,
         MeasuredReplayAssignment, MeasuredReplayBinding, MeasuredReplayManifest,
-        MeasuredReplayTarget,
+        MeasuredReplayTarget, MeasuredReplayWitness,
     },
     sandbox_metrics::{Binding, BindingKind, ProofStatus},
     sandbox_usage_evidence::{MeasuredMinute, ObservedSupport},
@@ -183,10 +183,19 @@ fn project_replay_assignment(binding: &Binding) -> MeasuredReplayAssignment<'_> 
     }
 }
 
-// formal: core — Preserve the actual previous and candidate assignments and their revision order. | measured_replay_rules::replay_same_assignment
-pub fn retains_measured_assignment(previous: &Binding, current: &Binding) -> bool {
-    replay_same_assignment(
+// formal: core — Compare the actual original segment IDs, assignment fields and proof source. | measured_replay_rules::replay_support_successor
+pub fn retains_measured_support(
+    previous_id: &str,
+    previous: &Binding,
+    current_id: &str,
+    current: &Binding,
+    witness: MeasuredReplayWitness<'_>,
+) -> bool {
+    replay_support_successor(
+        previous_id,
         &project_replay_assignment(previous),
+        current_id,
         &project_replay_assignment(current),
+        witness,
     )
 }

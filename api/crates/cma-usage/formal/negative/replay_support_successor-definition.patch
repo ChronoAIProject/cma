@@ -1,0 +1,5 @@
+--- a/src/measured_replay_rules_spec.rs
++++ b/src/measured_replay_rules_spec.rs
+@@ -147,1 +147,1 @@
+-    accepted == (previous_id@ == current_id@ && witness_owned_by_current
++    accepted == (witness_owned_by_current

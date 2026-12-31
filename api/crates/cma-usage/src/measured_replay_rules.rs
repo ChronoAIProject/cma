@@ -324,3 +324,49 @@ pub fn replay_sample_key(bits: u64) -> u64 {
         sign + bits
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(found =>
+    ensures replay_first_segment_rule(segments@, binding, found)
+))]
+pub fn replay_first_segment(segments: &[&str], binding: &str) -> Option<usize> {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= segments.len(),
+            forall |j: int| 0 <= j < i ==> (#[trigger] segments@[j])@ != binding@,
+        decreases segments.len() - i
+    ))]
+    while i < segments.len() {
+        if segments[i] == binding {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum MeasuredReplayWitness<'a> {
+    Physical,
+    Observation(&'a str),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures replay_support_successor_rule(previous_id, previous, current_id, current, witness, accepted)
+))]
+pub fn replay_support_successor(
+    previous_id: &str,
+    previous: &MeasuredReplayAssignment<'_>,
+    current_id: &str,
+    current: &MeasuredReplayAssignment<'_>,
+    witness: MeasuredReplayWitness<'_>,
+) -> bool {
+    if previous_id != current_id {
+        return false;
+    }
+    let matches_witness = match witness {
+        MeasuredReplayWitness::Physical => current.binding.verified,
+        MeasuredReplayWitness::Observation(binding_id) => current.binding.id == binding_id,
+    };
+    matches_witness && replay_same_assignment(previous, current)
+}
