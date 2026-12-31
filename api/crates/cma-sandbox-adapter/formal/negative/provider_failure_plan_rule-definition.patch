@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_provider_failure_policy_spec.rs
++++ b/src/hosted/acp_provider_failure_policy_spec.rs
+@@ -86,3 +86,3 @@
+     match credit {
+-        Some(original) => plan == ProviderFailurePlan::Credit(original),
++        Some(_) => plan is Credit,
+         None => exists |status: Option<u16>, class: ProviderTransportClass|

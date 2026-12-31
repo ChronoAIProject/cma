@@ -1,0 +1,9 @@
+--- a/src/hosted/acp_provider_failure_policy_spec.rs
++++ b/src/hosted/acp_provider_failure_policy_spec.rs
+@@ -64,4 +64,4 @@
+         None => !reported,
+-        Some(text) => reported <==> (exists |i: int|
+-            0 <= i < text@.len() && !(#[trigger] text@[i]).is_whitespace()),
++        Some(text) => (exists |i: int|
++            0 <= i < text@.len() && !(#[trigger] text@[i]).is_whitespace()) ==> reported,
+     }

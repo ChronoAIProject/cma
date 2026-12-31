@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_provider_failure_policy_spec.rs
++++ b/src/hosted/acp_provider_failure_policy_spec.rs
+@@ -69,3 +69,3 @@
+             && text.summary@ == "The provider reported an error while processing this Turn. The underlying cause is unknown."@,
+-        ProviderFailurePlan::Unknown => text.capability@ == "agent_turn_failed"@
++        ProviderFailurePlan::Unknown => (text.capability@ == "agent_turn_failed"@ || text.capability@ == "provider_turn_failed"@)
+             && text.summary@ == "The Agent run failed."@,

@@ -1738,3 +1738,24 @@ items = [
     "hosted_acp_ingress_components::conversation_pool_storage_bytes",
     "hosted_acp_ingress_components::covers_conversation_pool_storage",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify bounded ACP provider diagnostics and emit the fixed safe failure message."
+items = [
+    "acp_provider_failure", "acp_provider_failure::normalize", "acp_provider_failure::unknown",
+    "acp_provider_status", "acp_provider_status::provider_status",
+    "acp_provider_failure_policy", "acp_provider_failure_policy::provider_diagnostic_fallback",
+    "acp_provider_failure_policy::provider_transport_class", "acp_provider_failure_policy::provider_failure_plan",
+    "acp_provider_failure_policy::provider_failure_text", "acp_provider_failure_policy::ProviderFailureText",
+    "acp_provider_failure_policy::ProviderFailureText::capability",
+    "acp_provider_failure_policy::ProviderFailureText::summary",
+    "acp_provider_failure_policy::ProviderFailureText::append_continuation",
+    "acp_provider_failure_policy::ProviderTransportClass", "acp_provider_failure_policy::ProviderTransportClass::Timeout",
+    "acp_provider_failure_policy::ProviderTransportClass::Unavailable", "acp_provider_failure_policy::ProviderTransportClass::RateLimited",
+    "acp_provider_failure_policy::ProviderTransportClass::Unclassified",
+    "acp_provider_failure_policy::ProviderFailurePlan", "acp_provider_failure_policy::ProviderFailurePlan::Credit",
+    "acp_provider_failure_policy::ProviderFailurePlan::Timeout", "acp_provider_failure_policy::ProviderFailurePlan::Unavailable",
+    "acp_provider_failure_policy::ProviderFailurePlan::RateLimited", "acp_provider_failure_policy::ProviderFailurePlan::Diagnostic",
+    "acp_provider_failure_policy::ProviderFailurePlan::Unknown",
+]

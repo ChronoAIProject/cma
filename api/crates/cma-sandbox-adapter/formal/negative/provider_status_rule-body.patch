@@ -1,0 +1,6 @@
+--- a/src/acp_provider_status.rs
++++ b/src/acp_provider_status.rs
+@@ -208,2 +208,2 @@
+-    Some(u16::from(first - b'0') * 100 + u16::from(second - b'0') * 10 + u16::from(third - b'0'))
++    Some(u16::from(first - b'0') * 10 + u16::from(second - b'0') * 10 + u16::from(third - b'0'))
+ }

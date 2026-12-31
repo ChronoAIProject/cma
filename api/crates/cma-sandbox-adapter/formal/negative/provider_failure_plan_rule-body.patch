@@ -1,0 +1,9 @@
+--- a/src/hosted/acp_provider_failure_policy.rs
++++ b/src/hosted/acp_provider_failure_policy.rs
+@@ -182,4 +182,4 @@
+ ) -> ProviderFailurePlan<Credit> {
+-    if let Some(credit) = credit {
+-        return ProviderFailurePlan::Credit(credit);
++    if let Some(_credit) = credit {
++        return ProviderFailurePlan::Unknown;
+     }

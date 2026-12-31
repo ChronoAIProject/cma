@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_provider_failure_policy.rs
++++ b/src/hosted/acp_provider_failure_policy.rs
+@@ -146,3 +146,3 @@
+         ),
+-        ProviderFailurePlan::Unknown => ("agent_turn_failed", "The Agent run failed."),
++        ProviderFailurePlan::Unknown => ("provider_turn_failed", "The Agent run failed."),
+     };

@@ -1,7 +1,9 @@
-use super::*;
+use super::Outcome;
 use crate::hosted::acp_turn::{scoped_turn_outcome, turn_outcome_with_policy};
 use crate::{allocation_probe::AllocationProbe, ConversationUpdate, PromptIdentity};
 use serde_json::{json, Value};
+
+const CONTINUATION: &str = "The failed turn will not be replayed automatically. Earlier work may have completed; review the conversation before sending a new message to continue.";
 
 fn check(frame: &Value, bounded: bool, class: &str, summary: &str) {
     let Outcome::Failed {

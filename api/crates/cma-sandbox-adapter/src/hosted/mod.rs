@@ -86,3 +86,5 @@ pub mod sign_in_retention;
 pub mod hosted_handshake_errors;
 
 pub mod acp_ingress_components;
+pub mod acp_provider_failure;
+pub mod acp_provider_failure_policy;

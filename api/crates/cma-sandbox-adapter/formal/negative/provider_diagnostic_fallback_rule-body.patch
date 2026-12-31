@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_provider_failure_policy.rs
++++ b/src/hosted/acp_provider_failure_policy.rs
+@@ -137,3 +137,3 @@
+     match diagnostic {
+-        Some(text) => cma_runtime_wire::has_non_whitespace(text),
++        Some(text) => !text.is_empty(),
+         None => false,

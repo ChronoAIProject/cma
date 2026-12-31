@@ -1,0 +1,9 @@
+--- a/src/hosted/acp_provider_failure_policy_spec.rs
++++ b/src/hosted/acp_provider_failure_policy_spec.rs
+@@ -57,4 +57,4 @@
+     &&& (result is Unavailable <==> server && !timeout)
+-    &&& (result is RateLimited <==> throttled)
+-    &&& (result is Unclassified <==> !timeout && !server && !throttled)
++    &&& (result is RateLimited ==> throttled)
++    &&& (result is Unclassified ==> !timeout && !server)
+ }

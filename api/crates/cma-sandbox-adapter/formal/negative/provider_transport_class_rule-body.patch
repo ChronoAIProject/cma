@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_provider_failure_policy.rs
++++ b/src/hosted/acp_provider_failure_policy.rs
+@@ -126,3 +126,3 @@
+         Some(SERVER_ERROR_START..=SERVER_ERROR_END) => ProviderTransportClass::Unavailable,
+-        Some(TOO_MANY_REQUESTS) => ProviderTransportClass::RateLimited,
++        Some(TOO_MANY_REQUESTS) => ProviderTransportClass::Unclassified,
+         _ => ProviderTransportClass::Unclassified,

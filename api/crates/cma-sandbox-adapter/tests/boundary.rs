@@ -955,3 +955,9 @@ mod acp_handshake_settings;
 
 #[path = "boundary/protected_setup.rs"]
 mod protected_setup;
+
+#[path = "boundary/acp_provider_status.rs"]
+mod acp_provider_status;
+
+#[path = "boundary/acp_provider_failure.rs"]
+mod acp_provider_failure;

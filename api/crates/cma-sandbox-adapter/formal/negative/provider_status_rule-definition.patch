@@ -1,0 +1,8 @@
+--- a/src/acp_provider_status_spec.rs
++++ b/src/acp_provider_status_spec.rs
+@@ -62,4 +62,3 @@
+     match result {
+-        Some(code) => exists |start: int| #[trigger] status_at(bytes, start)
+-            && code as int == status_decimal(bytes, start + status_prefix().len()),
++        Some(_code) => exists |start: int| status_at(bytes, start),
+         None => forall |start: int| !(#[trigger] status_at(bytes, start)),

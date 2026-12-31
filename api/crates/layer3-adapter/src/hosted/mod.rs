@@ -20,6 +20,7 @@ mod acp_observations;
 mod acp_open_completion;
 mod acp_open_reply_loss;
 mod acp_permission;
+#[path = "acp_provider_failure_bridge.rs"]
 mod acp_provider_failure;
 mod acp_session_identity {
     use crate::ingress_budget::diagnostic::text;
