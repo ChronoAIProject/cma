@@ -62,3 +62,30 @@ fn writer_floor_retention_keeps_the_same_session_read_plan() {
         WriterFloor::ManagedMachineOrigin
     ));
 }
+
+#[test]
+fn the_startup_check_stays_send_inside_a_boxed_future() {
+    use cma_core_store::work_schema::writer_floor::verify;
+    use futures_util::future::BoxFuture;
+    use layer2_core::StoreError;
+    use mongodb::{bson::Document, Database};
+
+    async fn witness(
+        database: &Database,
+        collection: &str,
+        filter: Document,
+    ) -> Result<bool, StoreError> {
+        let rows = database.collection::<Document>(collection);
+        let row = rows.find_one(filter).await;
+        Ok(row.is_ok_and(|row| row.is_some()))
+    }
+    async fn start(database: &Database) -> Result<(), StoreError> {
+        verify(database, 3, 5, 6, 7, |collection, filter| {
+            Box::pin(witness(database, collection, filter))
+        })
+        .await
+    }
+    // The application starts its store below boxed Send futures. This must compile.
+    let _: fn(&Database) -> BoxFuture<'_, Result<(), StoreError>> =
+        |database| Box::pin(async move { start(database).await });
+}

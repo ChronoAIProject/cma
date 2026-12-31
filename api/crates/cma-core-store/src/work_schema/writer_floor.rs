@@ -1,4 +1,5 @@
 //! Persistent rollback floor, independent of aggregate and custody cleanup.
+use futures_util::future::BoxFuture;
 use layer2_core::StoreError;
 use mongodb::{
     bson::{doc, Document},
@@ -15,13 +16,13 @@ use rules::{
 
 /// Verify the four supported floors in startup order using the caller's version index.
 // formal: core — Refuse malformed floors and check protected work only for absent floors. | BSON and MongoDB driver | Preserve the indexed witness, short circuit order and exact per-floor refusals. | rules::writer_floor_record, rules::startup_floor
-pub async fn verify(
-    database: &mongodb::Database,
+pub async fn verify<'a>(
+    database: &'a mongodb::Database,
     renewed_version: i64,
     migration_version: i64,
     image_origin_version: i64,
     machine_origin_version: i64,
-    any_version: impl AsyncFn(&'static str, Document) -> Result<bool, StoreError>,
+    any_version: impl Fn(&'static str, Document) -> BoxFuture<'a, Result<bool, StoreError>>,
 ) -> Result<(), StoreError> {
     use WriterFloor::{ManagedMachineOrigin, Ordinary, RuntimeImageOrigin, RuntimeMigration};
 
@@ -100,8 +101,8 @@ pub async fn verify(
 }
 
 // formal: no decision — Pass the literal version selector to the caller’s indexed witness.
-async fn has_version(
-    any_version: &impl AsyncFn(&'static str, Document) -> Result<bool, StoreError>,
+async fn has_version<'a>(
+    any_version: &impl Fn(&'static str, Document) -> BoxFuture<'a, Result<bool, StoreError>>,
     collection: &'static str,
     version: i64,
 ) -> Result<bool, StoreError> {
@@ -109,8 +110,8 @@ async fn has_version(
 }
 
 // formal: core — Distinguish an exact BSON row, malformed row and absent row. | BSON and MongoDB driver | Read the protected Sandbox version only when this floor is absent. | rules::writer_floor_record, rules::startup_floor
-async fn verify_image_floor(
-    any_version: &impl AsyncFn(&'static str, Document) -> Result<bool, StoreError>,
+async fn verify_image_floor<'a>(
+    any_version: &impl Fn(&'static str, Document) -> BoxFuture<'a, Result<bool, StoreError>>,
     rows: &Collection<Document>,
     floor: WriterFloor,
     envelope: i64,

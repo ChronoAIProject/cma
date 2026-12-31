@@ -18,8 +18,13 @@ pub(in crate::store) async fn verify(database: &Database) -> Result<(), StoreErr
         super::RUNTIME_MIGRATION_VERSION,
         super::RUNTIME_IMAGE_ORIGIN_VERSION,
         super::MANAGED_MACHINE_ORIGIN_VERSION,
-        async |collection, filter| {
-            floor_indexes::any(database, collection, filter, Index::Versions).await
+        |collection, filter| {
+            Box::pin(floor_indexes::any(
+                database,
+                collection,
+                filter,
+                Index::Versions,
+            ))
         },
     )
     .await
