@@ -751,3 +751,5 @@ mod turn_timeout_purge_client;
 mod operation_claims_client;
 
 mod turn_timeout_publication_client;
+
+mod restart_acceptance_receipt_client;
