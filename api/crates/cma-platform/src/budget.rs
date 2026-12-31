@@ -39,7 +39,7 @@ pub struct BudgetPolicy {
 }
 
 impl BudgetPolicy {
-    // formal: core — Check the proved limits before resolving the configured timezone. | budget::BudgetPolicy::validate_limits, rules::budget_timezone_name_allowed
+    // formal: core — Check the proved limits before resolving the timezone with the name-length rule. | budget::BudgetPolicy::validate_limits
     pub fn validate(&self) -> Result<(), BudgetError> {
         self.validate_limits()?;
         timezone::resolve(&self.day_timezone).ok_or(BudgetError::InvalidPolicy)?;
@@ -68,7 +68,7 @@ impl BudgetPolicy {
     }
 
     /// The start of the next accounting day, as seconds since the Unix epoch.
-    // formal: core — Apply the reset plan to Jiff's exact midnight timestamp and offset kind. | rules::budget_reset_plan, cma_kit_mongo::integer::unsigned_value
+    // formal: core — Apply the reset plan to Jiff's exact midnight and check conversion of the resulting seconds with unsigned_value. | rules::budget_reset_plan
     pub fn next_reset_at(&self, now: u64) -> Result<u64, BudgetError> {
         let current = self.zoned(now)?;
         let zone = current.time_zone();
@@ -91,7 +91,7 @@ impl BudgetPolicy {
         unsigned_value(reset.as_second()).ok_or(BudgetError::Unavailable)
     }
 
-    // formal: core — Resolve the configured timezone, then pass checked signed seconds to Jiff. | rules::budget_timezone_name_allowed, cma_kit_mongo::integer::signed_value
+    // formal: core — Resolve the configured timezone under the name-length rule, then pass seconds checked by signed_value to Jiff. | rules::budget_timezone_name_allowed
     fn zoned(&self, now: u64) -> Result<jiff::Zoned, BudgetError> {
         let zone = timezone::resolve(&self.day_timezone).ok_or(BudgetError::Unavailable)?;
         Ok(
@@ -301,7 +301,7 @@ impl BudgetSettings {
         )
     }
 
-    // formal: core — Apply the collection gates and policy validations to the original settings in order. | rules::budget_policy_entry_allowed, rules::budget_has_required_policies, rules::budget_model_count_allowed, rules::budget_owner_count_allowed
+    // formal: core — Apply the model and owner count gates, the required-policy check and the policy entry rule in their original order. | rules::budget_policy_entry_allowed
     pub fn validate(&self) -> Result<(), BudgetError> {
         use crate::rules::{
             budget_has_required_policies, budget_model_count_allowed, budget_owner_count_allowed,
@@ -348,7 +348,7 @@ impl BudgetSettings {
         Ok(())
     }
 
-    // formal: core — Index the original policy roster with the first exact owner match, then apply the proved default or disable decision. | rules::configured_owner_index, budget::values::select_owner_budget
+    // formal: core — Index the roster with the first exact owner match, then use select_owner_budget for the default or disabled case. | rules::configured_owner_index
     pub fn for_owner(&self, owner: &SubjectId) -> Option<&BudgetPolicy> {
         let selected = if self.enabled {
             let owners = self

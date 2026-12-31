@@ -62,7 +62,7 @@ impl RequestModelPolicy {
         )
     }
 
-    // formal: core — Validate the model, resolve the owner policy only on model success, and value only after admission. | budget::request_model::RequestModelPolicy::validate, rules::admitted_budget_quote, budget::request_model::quote_validated
+    // formal: core — Validate the model, resolve the owner policy only on model success and call quote_validated after admission. | rules::admitted_budget_quote
     pub fn quote(&self, policy: &BudgetPolicy, request: &ModelRequest) -> Result<u64, BudgetError> {
         let model = self.validate();
         let owner = match model {
