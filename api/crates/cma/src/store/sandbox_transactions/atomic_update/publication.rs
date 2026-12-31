@@ -261,7 +261,7 @@ impl MongoSandboxStore {
             FenceCheck::StaleFence => {
                 let replay = recovery_pause_replay(ctx, &publication, None)?;
                 let confirmed = scope
-                    .find_projected(&self.sandboxes, replay, doc! {"_id": 1})
+                    .find_projected(&self.sandboxes, replay.into_predicate(), doc! {"_id": 1})
                     .await
                     .map_err(ApplyError::Driver)?
                     .is_some();
@@ -460,7 +460,7 @@ impl MongoSandboxStore {
                 },
                 Some(admitted_at_ms),
             ).await?;
-            write.replace_replay(pause_replay.ok_or_else(conflict)?);
+            write.hand_to_pause(pause_replay.ok_or_else(conflict)?);
         }
         Ok((published, Some(write)))
     }

@@ -246,3 +246,99 @@ pub(in crate::store::sandbox_transactions) async fn apply_lost_create_issuance_r
         .write_rollback_marker(ctx, session, ready, RollbackCause::EffectRefused, None)
         .await
 }
+
+/// Confirm the singleton D1 compensation row for an unpublished Revive mint.
+/// The caller retains the successor Sandbox write in this same session.
+pub(in crate::store) async fn settled_revive_mint(
+    database: &mongodb::Database,
+    session: &mut mongodb::ClientSession,
+    intent: &crate::sandbox::CredentialIssuance,
+) -> Result<bool, ApplyError> {
+    use crate::sandbox::IssuanceIdentity;
+    use crate::store::outbox_debts::CredentialTarget;
+    use layer2_core::{CompensationDebtKind, DeterministicKeyTree, OutboxStatus};
+
+    let IssuanceIdentity::Prepared {
+        provider_identity,
+        request_digest,
+    } = &intent.identity
+    else {
+        return Ok(false);
+    };
+    let invalid = |error: &dyn std::fmt::Display| {
+        ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
+    };
+    let sandbox = intent.sandbox_id.as_str();
+    let fence = i64::try_from(intent.original_fence).map_err(|error| invalid(&error))?;
+    let kind = CompensationDebtKind::CredentialRevoke;
+    let key = cma_service_migrations::atomic_lifecycle::debt_key(
+        sandbox,
+        kind.as_str(),
+        intent.original_fence,
+    );
+    let target = bson::serialize_to_document(&CredentialTarget::Mint {
+        mint_op_id: intent.operation_id.clone(),
+        provider_identity: provider_identity.clone(),
+        request_digest: request_digest.clone(),
+    })
+    .map_err(|error| invalid(&error))?;
+    let Some(row) = database
+        .collection::<Document>(cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS)
+        .find_one(doc! { "_id": &key })
+        .session(session)
+        .await
+        .map_err(ApplyError::Driver)?
+    else {
+        return Ok(false);
+    };
+    let identity = [
+        ("_id", key.as_str()),
+        ("debt_key", key.as_str()),
+        ("kind", kind.as_str()),
+        ("sandbox_id", sandbox),
+        ("resource_kind", "sandbox"),
+        ("resource_id", sandbox),
+        ("owner_id", intent.owner.as_str()),
+        ("status", OutboxStatus::Settled.as_str()),
+    ];
+    let integer = |name| match row.get(name) {
+        Some(bson::Bson::Int32(value)) => Some(i64::from(*value)),
+        Some(bson::Bson::Int64(value)) => Some(*value),
+        _ => None,
+    };
+    let payload = doc! { "targets": [target] };
+    let required_absent = [
+        "guard_resolution",
+        "prepared",
+        "retirement_successor",
+        "claim",
+    ];
+    if identity
+        .iter()
+        .any(|(field, expected)| row.get_str(field).ok() != Some(*expected))
+        || integer("op_fence") != Some(fence)
+        || integer("shard_id") != Some(i64::from(layer2_core::sandbox_shard_id(sandbox)))
+        || row.get_document("payload").ok() != Some(&payload)
+        || row.get("source_guard") != Some(&bson::Bson::Null)
+        || required_absent.iter().any(|field| row.contains_key(field))
+    {
+        return Ok(false);
+    }
+    let Some(op_id) = row.get_str("op_id").ok().filter(|id| !id.is_empty()) else {
+        return Ok(false);
+    };
+    let derived =
+        DeterministicKeyTree::new(sandbox, op_id, intent.original_fence).credential_issuance_key();
+    let valid_settlement = row.get_document("settlement").is_ok_and(|settlement| {
+        settlement.len() == 2
+            && settlement.get_i64("at_ms").is_ok_and(|at| at > 0)
+            && settlement
+                .get_str("evidence_id")
+                .is_ok_and(|id| !id.trim().is_empty() && id.len() <= 256)
+    });
+    Ok(derived.as_str() == intent.operation_id
+        && integer("attempts").is_some_and(|attempts| attempts > 0)
+        && integer("created_at_ms").is_some_and(|at| at > 0)
+        && integer("next_attempt_at_ms").is_some_and(|at| at > 0)
+        && valid_settlement)
+}

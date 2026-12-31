@@ -5,9 +5,8 @@ use super::sandbox_events::{
     TransactionEventError,
 };
 use super::sandbox_mongo::{
-    commit_transaction, is_duplicate_key, is_transient, signed, start_transaction, unsigned,
-    wait_for_reconciliation, CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
-    TRANSACTION_ATTEMPTS,
+    commit_transaction, is_duplicate_key, is_transient, signed, unsigned, wait_for_reconciliation,
+    CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
 };
 use super::sandboxes::{read_sandbox, sandbox_origin_fields, sandbox_replacement_fields};
 use super::workspaces::{read_workspace, workspace_replacement_fields};
@@ -41,8 +40,8 @@ mod sandbox_save;
 pub(crate) use cma_core_store::sandbox_transactions::operation_claims::{
     LostIssuance, OwnedLeaseRenewal,
 };
+pub(in crate::store) use cma_core_store::sandbox_transactions::operation_completion::SandboxTerminalWrite;
 pub(in crate::store) use cma_core_store::sandbox_transactions::phase_write::abort_attempt;
-pub(in crate::store) use commit::operation_completion::SandboxTerminalWrite;
 pub(in crate::store) use commit::settled_revive_mint;
 pub(in crate::store) use phase_store::MongoSandboxPhases;
 

@@ -21,6 +21,9 @@ pub mod lost_revive_rules;
 #[doc(hidden)]
 pub mod operation_claim_rules;
 pub mod operation_claims;
+pub mod operation_completion;
+#[doc(hidden)]
+pub mod operation_completion_rules;
 pub mod operation_phase;
 #[doc(hidden)]
 pub mod operation_phase_rules;
@@ -38,6 +41,7 @@ pub mod phase_write_rules;
 pub mod receiver_incarnation;
 #[doc(hidden)]
 pub mod receiver_incarnation_rules;
+pub mod recovery_pause;
 pub mod revive_command_settlement;
 #[doc(hidden)]
 pub mod revive_command_settlement_rules;

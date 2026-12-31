@@ -22,8 +22,9 @@ use serde::{Deserialize, Serialize};
 mod validation;
 use validation::{dispatch_phase_matches, validate_dispatch};
 
-pub(super) const TARGET_DISPATCH: &str = "op_image_update_target_dispatch";
-pub(super) const ANCHOR_DISPATCH: &str = "op_image_update_anchor_dispatch";
+pub(super) use cma_core_store::sandbox_transactions::recovery_pause::{
+    ANCHOR_DISPATCH, TARGET_DISPATCH,
+};
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

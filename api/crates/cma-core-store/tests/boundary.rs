@@ -1308,6 +1308,8 @@ mod phase_write;
 mod receiver_incarnation;
 #[path = "boundary/sandbox_operation_claims.rs"]
 mod sandbox_operation_claims;
+#[path = "boundary/sandbox_operation_completion.rs"]
+mod sandbox_operation_completion;
 
 #[path = "boundary/delete_offline_path.rs"]
 mod delete_offline_path;

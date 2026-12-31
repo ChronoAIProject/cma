@@ -1,7 +1,6 @@
 use super::*;
 
-pub(super) mod operation_completion;
-pub(in crate::store) use operation_completion::settled_revive_mint;
+pub(in crate::store) use takeover_guards::settled_revive_mint;
 
 pub(super) mod launch_grant_repair {
     use super::*;
@@ -153,6 +152,8 @@ pub(super) mod launch_grant_repair {
 }
 
 pub(super) mod takeover_guards;
+#[cfg(test)]
+mod terminal_fixtures;
 
 use super::abort_attempt;
 use crate::telemetry::work::lifecycle::{
