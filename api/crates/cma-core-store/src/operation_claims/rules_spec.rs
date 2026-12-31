@@ -1,4 +1,21 @@
 verus! {
+    pub open spec fn reservation_attempts_rule(attempts: &Range<usize>) -> bool {
+        attempts.start == 0 && attempts.end == 3
+    }
+
+    pub open spec fn reservation_reply_rule(
+        original: Result<(OperationReservation, bool), StoreError>,
+        reply: Result<OperationReservation, StoreError>,
+    ) -> bool {
+        &&& (reply is Ok) <==> original is Ok
+        &&& (original is Ok) ==> reply->Ok_0 == original->Ok_0.0
+        &&& (original is Err) ==> reply->Err_0 == original->Err_0
+    }
+
+    pub open spec fn folded_command_claim_rule(enabled: bool) -> bool {
+        enabled
+    }
+
     pub open spec fn outcome_bytes_rule(left: &[u8], right: &[u8], equal: bool) -> bool {
         equal == (left@ == right@)
     }
