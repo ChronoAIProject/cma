@@ -1803,6 +1803,237 @@ items = [
     "task_progress::task_in_sandbox",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the retained record of a cancelled queued message."
+items = [
+    "cancellation_record",
+    "cancellation_record::CANCELLATION_VERSION",
+    "cancellation_record::CancellationRecord",
+    "cancellation_record::CancellationRecord::completed_unstarted",
+    "cancellation_record::CancellationRecord::dated",
+    "cancellation_record::CancellationRecord::has_output",
+    "cancellation_record::CancellationRecord::interrupt",
+    "cancellation_record::CancellationRecord::other_target",
+    "cancellation_record::CancellationRecord::own_command",
+    "cancellation_record::CancellationRecord::same_request",
+    "cancellation_record::CancellationRecord::version",
+    "cancellation_record::valid_cancellation_identity",
+    "cancellation_record::valid_cancellation_record",
+    "cancellation_record::valid_cancellation_revision",
+    "cancellation_record::valid_cancelled_response",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether two log rows prove which command produced the output of a turn."
+items = [
+    "output_binding",
+    "output_binding::row_proves_dispatch",
+    "output_binding::row_proves_turn",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which view of an Agent a reader gets and when a held view is still the same one."
+items = [
+    "read_authority",
+    "read_authority::HeldTarget",
+    "read_authority::HeldTarget::agent",
+    "read_authority::HeldTarget::conversation",
+    "read_authority::HeldTarget::sandbox",
+    "read_authority::HeldTarget::workspace",
+    "read_authority::HeldTarget::worktree",
+    "read_authority::ResponseAudience",
+    "read_authority::ResponseAudience::Binding",
+    "read_authority::ResponseAudience::Personal",
+    "read_authority::ResponseAudience::Shared",
+    "read_authority::held_stream_serves",
+    "read_authority::held_target_is_current",
+    "read_authority::read_is_personal",
+    "read_authority::response_audience",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which controls a reader sees for a response."
+items = [
+    "response_control",
+    "response_control::ControlKind",
+    "response_control::ControlKind::Approval",
+    "response_control::ControlKind::Interrupt",
+    "response_control::ControlKind::Message",
+    "response_control::ControlKind::Steer",
+    "response_control::MAX_REVIEW_ROWS",
+    "response_control::SendNowState",
+    "response_control::SendNowState::cancel",
+    "response_control::SendNowState::interruptible",
+    "response_control::SendNowState::own_session",
+    "response_control::SendNowState::permitted",
+    "response_control::SendNowState::stored",
+    "response_control::SendNowState::unfunded",
+    "response_control::control_target_is_active",
+    "response_control::shows_send_now",
+    "response_control::supports_control",
+    "response_control::valid_review_page",
+    "response_control::waits_for_review",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide what the log rows after a dispatch prove about the delivery and the outcome of a command."
+items = [
+    "delivery_evidence",
+    "delivery_evidence::DeliveryEffect",
+    "delivery_evidence::DeliveryEffect::Completes",
+    "delivery_evidence::DeliveryEffect::Fails",
+    "delivery_evidence::DeliveryEffect::Nothing",
+    "delivery_evidence::DeliveryEffect::Resumes",
+    "delivery_evidence::DeliveryEffect::WaitsForAction",
+    "delivery_evidence::DeliveryStage",
+    "delivery_evidence::DeliveryStage::Fenced",
+    "delivery_evidence::DeliveryStage::NotWritten",
+    "delivery_evidence::DeliveryStage::Observed",
+    "delivery_evidence::DeliveryStage::RuntimeLost",
+    "delivery_evidence::DeliveryStage::Uncertain",
+    "delivery_evidence::DeliveryStage::Written",
+    "delivery_evidence::EndedInterrupt",
+    "delivery_evidence::EndedInterrupt::agent_idle",
+    "delivery_evidence::EndedInterrupt::command_open",
+    "delivery_evidence::EndedInterrupt::outcome_open",
+    "delivery_evidence::EndedInterrupt::own_lease",
+    "delivery_evidence::EndedInterrupt::same_delivery",
+    "delivery_evidence::EndedInterrupt::same_operation",
+    "delivery_evidence::EvidentOutcome",
+    "delivery_evidence::EvidentOutcome::Cancelled",
+    "delivery_evidence::EvidentOutcome::Completed",
+    "delivery_evidence::EvidentOutcome::Failed",
+    "delivery_evidence::EvidentOutcome::Open",
+    "delivery_evidence::OutcomeStep",
+    "delivery_evidence::OutcomeStep::Keep",
+    "delivery_evidence::OutcomeStep::Refuse",
+    "delivery_evidence::OutcomeStep::Take",
+    "delivery_evidence::delivery_effect",
+    "delivery_evidence::delivery_may_become",
+    "delivery_evidence::dispatch_runtime_is_lost",
+    "delivery_evidence::evident_turn",
+    "delivery_evidence::expired_interrupt_ended",
+    "delivery_evidence::interrupt_missed_turn",
+    "delivery_evidence::outcome_step",
+    "delivery_evidence::proves_missed_interrupt",
+    "delivery_evidence::releases_command_lease",
+    "delivery_evidence::source_was_deferred",
+    "delivery_evidence::valid_evident_fence",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide when a turn without progress may be ended from the seal of its producer."
+items = [
+    "stale_settlement",
+    "stale_settlement::StaleTurn",
+    "stale_settlement::StaleTurn::agent_working",
+    "stale_settlement::StaleTurn::blocked",
+    "stale_settlement::StaleTurn::checkpoint",
+    "stale_settlement::StaleTurn::open_message",
+    "stale_settlement::StaleTurn::owned",
+    "stale_settlement::StaleTurn::parent_active",
+    "stale_settlement::StaleTurn::probe",
+    "stale_settlement::StaleTurn::same_dispatch",
+    "stale_settlement::accepts_turn_seal",
+    "stale_settlement::delivery_is_settleable",
+    "stale_settlement::seal_proves_prompt",
+    "stale_settlement::seal_proves_unwritten",
+    "stale_settlement::stale_turn_is_settleable",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide what the last approval row of a turn proves about an approval that is still open."
+items = [
+    "certified_approvals",
+    "certified_approvals::ApprovalWait",
+    "certified_approvals::ApprovalWait::Clear",
+    "certified_approvals::ApprovalWait::Refuse",
+    "certified_approvals::ApprovalWait::Waits",
+    "certified_approvals::LastApproval",
+    "certified_approvals::LastApproval::requested",
+    "certified_approvals::LastApproval::same_approval",
+    "certified_approvals::LastApproval::sequence",
+    "certified_approvals::approval_wait",
+    "certified_approvals::refutes_open_approval",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide what a full replay of an Agent log checks before it accepts a row."
+items = [
+    "log_replay",
+    "log_replay::LogOrigin",
+    "log_replay::LogOrigin::Accept",
+    "log_replay::LogOrigin::Foreign",
+    "log_replay::LogOrigin::Missing",
+    "log_replay::TurnStart",
+    "log_replay::TurnStart::Accept",
+    "log_replay::TurnStart::InvalidModel",
+    "log_replay::TurnStart::Misplaced",
+    "log_replay::TurnStart::Nested",
+    "log_replay::TurnStart::NoConversation",
+    "log_replay::log_origin",
+    "log_replay::queued_row_agrees",
+    "log_replay::turn_start",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide what an accepted runtime output changes besides its checkpoint."
+items = [
+    "output_commit",
+    "output_commit::RestartEffect",
+    "output_commit::RestartEffect::Keep",
+    "output_commit::RestartEffect::ReceiptOnly",
+    "output_commit::RestartEffect::Refuse",
+    "output_commit::RestartUpdate",
+    "output_commit::RestartUpdate::Bookkeeping",
+    "output_commit::RestartUpdate::History",
+    "output_commit::RestartUpdate::LiveOutput",
+    "output_commit::RestartUpdate::UnpromptedOutput",
+    "output_commit::prompt_is_finished",
+    "output_commit::proves_prompt_origin",
+    "output_commit::publishes_head",
+    "output_commit::restart_effect",
+    "output_commit::retires_queued_message",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which metadata of a running conversation an Agent keeps."
+items = [
+    "observed_metadata",
+    "observed_metadata::DescriptionOrigin",
+    "observed_metadata::DescriptionOrigin::Preview",
+    "observed_metadata::DescriptionOrigin::Title",
+    "observed_metadata::DescriptionOrigin::Unknown",
+    "observed_metadata::PreviewedPrompt",
+    "observed_metadata::PreviewedPrompt::current",
+    "observed_metadata::PreviewedPrompt::same_text",
+    "observed_metadata::is_setup_preview",
+    "observed_metadata::replaces_description",
+    "observed_metadata::valid_observed_description",
+    "observed_metadata::valid_observed_directory",
+    "observed_metadata::valid_observed_turn",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which queued owner messages a log projection still holds."
+items = [
+    "projected_queue",
+    "projected_queue::queue_is_projected",
+    "projected_queue::queued_origin_is_open",
+    "projected_queue::queued_source_is_certified",
+]
+
 [[package.metadata.cma.does_not]]
 check = "clippy"
 text = "Keep ambient observations and operations outside the conversation decisions."
