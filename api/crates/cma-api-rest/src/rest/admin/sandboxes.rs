@@ -214,6 +214,7 @@ pub(super) fn routes() -> Router<Arc<AdminState>> {
 )]
 /// Approve or revoke Always on with a revision check and a configure activity
 /// containing the actor, Sandbox id, new value and resulting revision.
+// formal: core — Apply the operator refusal to the exact original revision-fenced command. | admin_permission_rules::collection_operator
 pub(crate) async fn always_on(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -285,6 +286,7 @@ pub(crate) struct SandboxOverviewView {
 /// All current, non-retired Sandboxes. Only active Sandboxes count as running.
 #[utoipa::path(get, path = "/api/v1/admin/sandboxes/overview", tag = "administration",
     responses((status = 200, body = SandboxOverviewView), (status = 403, body = crate::rest::ProblemDocument)))]
+// formal: core — Apply the original operator observation authority and checked refusal. | admin_permission_rules::collection_operator
 pub(crate) async fn overview(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -301,6 +303,7 @@ pub(crate) async fn overview(
 }
 
 #[utoipa::path(get, path = "/api/v1/admin/sandboxes/{id}", tag = "administration", params(("id" = String, Path)), responses((status = 200, body = SandboxDetailView), (status = 404, body = crate::rest::ProblemDocument)))]
+// formal: core — Apply the checked hidden-resource refusal before returning the cross-owner detail. | admin_permission_rules::protected_operator
 pub(crate) async fn read(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
@@ -393,6 +396,7 @@ async fn retire_reviewed(
         .map_err(ProtectedProblem::sandbox)
 }
 
+// formal: core — Retain the original receipt identity and apply the checked hidden-resource refusal. | admin_permission_rules::protected_operator
 async fn reviewed_retirement_receipt(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,

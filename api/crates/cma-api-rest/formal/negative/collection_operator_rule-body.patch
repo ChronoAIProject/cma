@@ -1,0 +1,5 @@
+--- a/src/admin_permission_rules.rs
++++ b/src/admin_permission_rules.rs
+@@ -54,1 +54,1 @@
+-        OperatorFailure::Forbidden => CollectionFailure::NotAnOperator,
++        OperatorFailure::Forbidden => CollectionFailure::Gone,

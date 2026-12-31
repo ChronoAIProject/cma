@@ -1,0 +1,5 @@
+--- a/src/admin_permission_rules_spec.rs
++++ b/src/admin_permission_rules_spec.rs
+@@ -162,1 +162,1 @@
+-    result <==> name.spec_bytes().len() <= 200 && forall|i:int| 0 <= i < name@.len() ==> !binding_control(#[trigger] name@[i])
++    result ==> forall|i:int| 0 <= i < name@.len() ==> !binding_control(#[trigger] name@[i])

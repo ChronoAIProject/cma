@@ -21,6 +21,11 @@ use crate::{
     admin_money_failure_rules::{
         admission_failure, AdminCoreFailure, AdmissionReply, AdmissionSurface,
     },
+    admin_permission_rules::{
+        collection_core, collection_operator, collection_response, protected_operator,
+        protected_response, CollectionFailure, CollectionReply, OperatorFailure, ProtectedFailure,
+        ProtectedResourceKind,
+    },
     operator_rules::{operator_service, OperatorServiceError},
     AuthenticatedCaller,
 };
@@ -267,95 +272,77 @@ pub(crate) enum CollectionProblem {
     Gone,
 }
 
-impl From<CoreError> for CollectionProblem {
-    fn from(error: CoreError) -> Self {
-        match error {
-            CoreError::AdmissionPaused => Self::AdmissionPaused,
-            CoreError::AdmissionControlWritesUnavailable => Self::AdmissionWritesUnavailable,
-            CoreError::Forbidden => Self::NotAnOperator,
-            CoreError::InvalidRequest(_) | CoreError::InvalidPressurePolicy(_) => {
-                Self::InvalidRequest
-            }
-            CoreError::InvalidState(_) => Self::Conflict,
-            CoreError::AdmissionCeilingsWritesUnavailable
-            | CoreError::AdmissionCapacity(_)
-            | CoreError::ModelBudgetWritesUnavailable
-            | CoreError::RuntimeUnavailable(_)
-            | CoreError::RuntimeRefused(_)
-            | CoreError::ServiceCatalogUnavailable(_)
-            | CoreError::SkillCatalogUnavailable(_) => Self::Unavailable,
-            CoreError::ServiceNotGranted(_) => Self::InvalidRequest,
+impl CollectionProblem {
+    // formal: no decision — Convert the checked collection refusal to the corresponding route problem.
+    fn from_rule(reason: CollectionFailure) -> Self {
+        match reason {
+            CollectionFailure::AdmissionPaused => Self::AdmissionPaused,
+            CollectionFailure::AdmissionWritesUnavailable => Self::AdmissionWritesUnavailable,
+            CollectionFailure::NotAnOperator => Self::NotAnOperator,
+            CollectionFailure::InvalidRequest => Self::InvalidRequest,
+            CollectionFailure::Conflict => Self::Conflict,
+            CollectionFailure::WarmPoolAmbiguous => Self::WarmPoolAmbiguous,
+            CollectionFailure::NotFound => Self::NotFound,
+            CollectionFailure::Unavailable => Self::Unavailable,
+            CollectionFailure::IdempotencyKeyReused => Self::IdempotencyKeyReused,
+            CollectionFailure::Gone => Self::Gone,
         }
+    }
+}
+
+impl From<CoreError> for CollectionProblem {
+    // formal: core — Apply the checked collection refusal to the actual domain error. | admin_permission_rules::collection_core
+    fn from(error: CoreError) -> Self {
+        Self::from_rule(collection_core(admin_core_failure(error)))
+    }
+}
+
+// formal: no decision — Project each domain operator error to its exact variant.
+fn operator_failure(error: OperatorError) -> OperatorFailure {
+    match error {
+        OperatorError::Forbidden => OperatorFailure::Forbidden,
+        OperatorError::NotFound => OperatorFailure::NotFound,
+        OperatorError::InvalidRequest(_) => OperatorFailure::InvalidRequest,
+        OperatorError::InvalidState(_) => OperatorFailure::InvalidState,
+        OperatorError::ProtectedProfile => OperatorFailure::ProtectedProfile,
+        OperatorError::Unavailable(_) => OperatorFailure::Unavailable,
     }
 }
 
 impl From<OperatorError> for CollectionProblem {
+    // formal: core — Apply the checked operator-to-collection refusal. | admin_permission_rules::collection_operator
     fn from(error: OperatorError) -> Self {
-        match error {
-            OperatorError::Forbidden => Self::NotAnOperator,
-            OperatorError::NotFound => Self::NotFound,
-            OperatorError::InvalidRequest(_) => Self::InvalidRequest,
-            OperatorError::InvalidState(_) | OperatorError::ProtectedProfile => Self::Conflict,
-            OperatorError::Unavailable(_) => Self::Unavailable,
-        }
+        Self::from_rule(collection_operator(operator_failure(error)))
     }
 }
 
 impl IntoResponse for CollectionProblem {
+    // formal: core — Render the exact public refusal or its original common projection. | admin_permission_rules::collection_response
     fn into_response(self) -> Response {
-        if matches!(self, Self::NotAnOperator) {
-            return NotAnOperator.into_response();
-        }
-        let (status, slug, detail, code) = match self {
-            Self::AdmissionPaused => return super::admission_problem::paused(),
-            Self::AdmissionWritesUnavailable => {
-                return super::admission_problem::writes_unavailable()
-            }
-            Self::InvalidRequest => (
-                StatusCode::BAD_REQUEST,
-                "invalid-admin-request",
-                "The operator request parameters are not valid.",
-                "invalid_admin_request",
-            ),
-            Self::WarmPoolAmbiguous => (
-                StatusCode::CONFLICT,
-                "warm-pool-ambiguous",
-                "Disable the conflicting legacy pool before selecting a default.",
-                "warm_pool_ambiguous",
-            ),
-            Self::Conflict => (
-                StatusCode::CONFLICT,
-                "operator-conflict",
-                "The operator action conflicts with current resource state.",
-                "operator_conflict",
-            ),
-            Self::NotFound => (
-                StatusCode::NOT_FOUND,
-                "operator-resource-not-found",
-                "No operator resource matches this request.",
-                "operator_resource_not_found",
-            ),
-            Self::Unavailable => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "operator-service-unavailable",
-                "An operator dependency could not complete this request.",
-                "operator_service_unavailable",
-            ),
-            Self::IdempotencyKeyReused => (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "idempotency-key-reused",
-                "This Idempotency-Key was already used with a different request.",
-                "idempotency_key_reused",
-            ),
-            Self::Gone => (
-                StatusCode::GONE,
-                "warm-pool-gone",
-                "This warm pool was retired and accepts no further changes.",
-                "warm_pool_gone",
-            ),
-            Self::NotAnOperator => unreachable!("handled above"),
+        let reason = match self {
+            Self::AdmissionPaused => CollectionFailure::AdmissionPaused,
+            Self::AdmissionWritesUnavailable => CollectionFailure::AdmissionWritesUnavailable,
+            Self::NotAnOperator => CollectionFailure::NotAnOperator,
+            Self::InvalidRequest => CollectionFailure::InvalidRequest,
+            Self::Conflict => CollectionFailure::Conflict,
+            Self::WarmPoolAmbiguous => CollectionFailure::WarmPoolAmbiguous,
+            Self::NotFound => CollectionFailure::NotFound,
+            Self::Unavailable => CollectionFailure::Unavailable,
+            Self::IdempotencyKeyReused => CollectionFailure::IdempotencyKeyReused,
+            Self::Gone => CollectionFailure::Gone,
         };
-        problem_response(status, problem_document(status, slug, detail, code))
+        match collection_response(reason) {
+            CollectionReply::NotAnOperator => NotAnOperator.into_response(),
+            CollectionReply::AdmissionPaused => super::admission_problem::paused(),
+            CollectionReply::AdmissionWritesUnavailable => {
+                super::admission_problem::writes_unavailable()
+            }
+            CollectionReply::Problem((status, slug, detail, code)) => {
+                let status =
+                    StatusCode::from_u16(status).expect("reviewed collection refusal status");
+                problem_response(status, problem_document(status, slug, detail, code))
+            }
+        }
     }
 }
 
@@ -382,57 +369,44 @@ impl ProtectedProblem {
         Self::from_operator(error, ProtectedKind::Profile)
     }
 
+    // formal: core — Hide forbidden or absent resources without changing the requested resource kind. | admin_permission_rules::protected_operator
     fn from_operator(error: OperatorError, kind: ProtectedKind) -> Self {
-        match error {
-            OperatorError::Forbidden | OperatorError::NotFound => Self::Hidden(kind),
-            OperatorError::InvalidRequest(_) => Self::InvalidRequest,
-            OperatorError::InvalidState(_) => Self::Conflict,
-            OperatorError::ProtectedProfile => Self::ProtectedProfile,
-            OperatorError::Unavailable(_) => Self::Unavailable,
+        let kind = match kind {
+            ProtectedKind::Sandbox => ProtectedResourceKind::Sandbox,
+            ProtectedKind::Profile => ProtectedResourceKind::Profile,
+        };
+        match protected_operator(operator_failure(error), kind) {
+            ProtectedFailure::Hidden(ProtectedResourceKind::Sandbox) => {
+                Self::Hidden(ProtectedKind::Sandbox)
+            }
+            ProtectedFailure::Hidden(ProtectedResourceKind::Profile) => {
+                Self::Hidden(ProtectedKind::Profile)
+            }
+            ProtectedFailure::InvalidRequest => Self::InvalidRequest,
+            ProtectedFailure::Conflict => Self::Conflict,
+            ProtectedFailure::ProtectedProfile => Self::ProtectedProfile,
+            ProtectedFailure::Unavailable => Self::Unavailable,
         }
     }
 }
 
 impl IntoResponse for ProtectedProblem {
+    // formal: core — Preserve the hidden-resource response and exact other refusal metadata. | admin_permission_rules::protected_response
     fn into_response(self) -> Response {
-        let (status, slug, detail, code) = match self {
-            Self::Hidden(ProtectedKind::Sandbox) => (
-                StatusCode::NOT_FOUND,
-                "sandbox-not-found",
-                "No sandbox matches this request.",
-                "sandbox_not_found",
-            ),
-            Self::Hidden(ProtectedKind::Profile) => (
-                StatusCode::NOT_FOUND,
-                "profile-not-found",
-                "No profile matches this request.",
-                "profile_not_found",
-            ),
-            Self::InvalidRequest => (
-                StatusCode::BAD_REQUEST,
-                "invalid-admin-request",
-                "The operator request parameters are not valid.",
-                "invalid_admin_request",
-            ),
-            Self::Conflict => (
-                StatusCode::CONFLICT,
-                "operator-conflict",
-                "The operator action conflicts with current resource state.",
-                "operator_conflict",
-            ),
-            Self::ProtectedProfile => (
-                StatusCode::CONFLICT,
-                "profile-protected",
-                "Deployment-owned profiles cannot be retired.",
-                "profile_protected",
-            ),
-            Self::Unavailable => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "operator-service-unavailable",
-                "An operator dependency could not complete this request.",
-                "operator_service_unavailable",
-            ),
+        let failure = match self {
+            Self::Hidden(ProtectedKind::Sandbox) => {
+                ProtectedFailure::Hidden(ProtectedResourceKind::Sandbox)
+            }
+            Self::Hidden(ProtectedKind::Profile) => {
+                ProtectedFailure::Hidden(ProtectedResourceKind::Profile)
+            }
+            Self::InvalidRequest => ProtectedFailure::InvalidRequest,
+            Self::Conflict => ProtectedFailure::Conflict,
+            Self::ProtectedProfile => ProtectedFailure::ProtectedProfile,
+            Self::Unavailable => ProtectedFailure::Unavailable,
         };
+        let (status, slug, detail, code) = protected_response(failure);
+        let status = StatusCode::from_u16(status).expect("reviewed protected refusal status");
         problem_response(status, problem_document(status, slug, detail, code))
     }
 }

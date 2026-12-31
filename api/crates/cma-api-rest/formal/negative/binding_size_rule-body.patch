@@ -1,0 +1,5 @@
+--- a/src/admin_permission_rules.rs
++++ b/src/admin_permission_rules.rs
+@@ -369,1 +369,1 @@
+-    length <= 512 * 1024
++    length < 512 * 1024

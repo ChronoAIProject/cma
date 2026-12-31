@@ -1,0 +1,5 @@
+--- a/src/admin_permission_rules.rs
++++ b/src/admin_permission_rules.rs
+@@ -279,1 +279,1 @@
+-        MigrationFailure::Forbidden => MigrationReply::Forbidden,
++        MigrationFailure::Forbidden => MigrationReply::SandboxNotFound,

@@ -2,6 +2,7 @@
 use super::AdminState;
 use crate::{
     admin_access_rules::{command_admission, runtime_observer, CommandAdmissionError},
+    admin_permission_rules::{migration_problem, MigrationFailure, MigrationReply},
     rest::{instances_openapi_shapes::SandboxView, instances_problem::HierarchyProblem},
     AuthenticatedCaller,
 };
@@ -130,13 +131,18 @@ pub(crate) async fn observe(
     Ok(Json(status))
 }
 
+// formal: core — Preserve the exact migration refusal and conflict guidance. | admin_permission_rules::migration_problem
 fn problem(error: RuntimeMigrationError) -> HierarchyProblem {
-    match error {
-        RuntimeMigrationError::Forbidden => HierarchyProblem::Forbidden,
-        RuntimeMigrationError::NotFound => HierarchyProblem::SandboxNotFound,
-        RuntimeMigrationError::NotAdmitted => {
-            HierarchyProblem::Conflict("runtime_migration_not_admitted")
-        }
-        RuntimeMigrationError::Unavailable => HierarchyProblem::Unavailable,
+    let reason = match error {
+        RuntimeMigrationError::Forbidden => MigrationFailure::Forbidden,
+        RuntimeMigrationError::NotFound => MigrationFailure::NotFound,
+        RuntimeMigrationError::NotAdmitted => MigrationFailure::NotAdmitted,
+        RuntimeMigrationError::Unavailable => MigrationFailure::Unavailable,
+    };
+    match migration_problem(reason) {
+        MigrationReply::Forbidden => HierarchyProblem::Forbidden,
+        MigrationReply::SandboxNotFound => HierarchyProblem::SandboxNotFound,
+        MigrationReply::Conflict(code) => HierarchyProblem::Conflict(code),
+        MigrationReply::Unavailable => HierarchyProblem::Unavailable,
     }
 }

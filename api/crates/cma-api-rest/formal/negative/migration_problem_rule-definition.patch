@@ -1,0 +1,7 @@
+--- a/src/admin_permission_rules_spec.rs
++++ b/src/admin_permission_rules_spec.rs
+@@ -103,2 +103,2 @@
+-    &&& (reason is Forbidden <==> result == MigrationReply::Forbidden)
+-    &&& (reason is NotFound <==> result == MigrationReply::SandboxNotFound)
++    &&& (result == MigrationReply::Forbidden ==> reason is Forbidden)
++    &&& (!(reason is Forbidden) ==> (reason is NotFound <==> result == MigrationReply::SandboxNotFound))

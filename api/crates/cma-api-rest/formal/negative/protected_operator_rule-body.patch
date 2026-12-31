@@ -1,0 +1,5 @@
+--- a/src/admin_permission_rules.rs
++++ b/src/admin_permission_rules.rs
+@@ -151,1 +151,1 @@
+-        OperatorFailure::Forbidden | OperatorFailure::NotFound => ProtectedFailure::Hidden(kind),
++        OperatorFailure::Forbidden | OperatorFailure::NotFound => ProtectedFailure::Hidden(ProtectedResourceKind::Sandbox),

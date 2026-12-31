@@ -1,0 +1,5 @@
+--- a/src/admin_permission_rules_spec.rs
++++ b/src/admin_permission_rules_spec.rs
+@@ -96,1 +96,1 @@
+-    result <==> path == projection
++    result ==> path == projection

@@ -2,6 +2,7 @@
 use super::AdminState;
 use crate::{
     admin_money_failure_rules::AdmissionSurface,
+    admin_permission_rules::{operator_observation_source, OperatorObservationSource},
     money_rules::{spend_admission, SpendAdmissionError},
     AuthenticatedCaller,
 };
@@ -145,16 +146,17 @@ pub(super) struct CeilingsReadView {
     ceilings_history: Vec<CeilingsChangeView>,
 }
 
+// formal: core — Read the exact configured ceilings source or preserve its explicit unavailable observation. | admin_permission_rules::operator_observation_source
 pub(super) async fn read_view(
     state: &AdminState,
     caller: &layer2_core::Caller,
 ) -> Result<CeilingsReadView, CoreError> {
-    let (read, writes) = match state.admission_ceilings.as_ref() {
-        Some(service) => (
+    let (read, writes) = match operator_observation_source(state.admission_ceilings.as_ref()) {
+        OperatorObservationSource::Available(service) => (
             service.read_with_history(caller).await?,
             service.writes_enabled(),
         ),
-        None => (
+        OperatorObservationSource::Unavailable => (
             AdmissionCeilingsRead {
                 counts: AdmissionCapacityCounts {
                     pending_homes: PendingHomesObservation::Unavailable,

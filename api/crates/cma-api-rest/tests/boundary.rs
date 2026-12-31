@@ -3626,3 +3626,172 @@ async fn money_and_admission_routes_keep_body_precedence_and_retry_headers() {
         assert_eq!(value["code"], code);
     }
 }
+
+#[test]
+fn admin_permission_failures_keep_hidden_resources_and_route_boundaries() {
+    use cma_api_rest::admin_money_failure_rules::AdminCoreFailure;
+    use cma_api_rest::admin_permission_rules::*;
+    assert_eq!(
+        collection_core(AdminCoreFailure::<u8>::Forbidden),
+        CollectionFailure::NotAnOperator
+    );
+    assert_eq!(
+        collection_core(AdminCoreFailure::InvalidRequest("invalid")),
+        CollectionFailure::InvalidRequest
+    );
+    assert_eq!(
+        collection_operator(OperatorFailure::ProtectedProfile),
+        CollectionFailure::Conflict
+    );
+    assert_eq!(
+        collection_operator(OperatorFailure::NotFound),
+        CollectionFailure::NotFound
+    );
+    assert_eq!(
+        collection_response(CollectionFailure::NotAnOperator),
+        CollectionReply::NotAnOperator
+    );
+    assert_eq!(
+        collection_response(CollectionFailure::Gone),
+        CollectionReply::Problem((
+            410,
+            "warm-pool-gone",
+            "This warm pool was retired and accepts no further changes.",
+            "warm_pool_gone"
+        ))
+    );
+    for (kind, slug, detail, code) in [
+        (
+            ProtectedResourceKind::Sandbox,
+            "sandbox-not-found",
+            "No sandbox matches this request.",
+            "sandbox_not_found",
+        ),
+        (
+            ProtectedResourceKind::Profile,
+            "profile-not-found",
+            "No profile matches this request.",
+            "profile_not_found",
+        ),
+    ] {
+        for reason in [OperatorFailure::Forbidden, OperatorFailure::NotFound] {
+            let hidden = protected_operator(reason, kind);
+            assert_eq!(hidden, ProtectedFailure::Hidden(kind));
+            assert_eq!(protected_response(hidden), (404, slug, detail, code));
+        }
+    }
+    assert_eq!(
+        warm_pool_failure(WarmPoolFailure::Ambiguous),
+        CollectionFailure::WarmPoolAmbiguous
+    );
+    assert_eq!(
+        warm_pool_failure(WarmPoolFailure::ProviderConfigurationDrift),
+        CollectionFailure::Unavailable
+    );
+    assert_eq!(
+        warm_pool_write(WarmPoolWriteFailure::IdempotencyKeyReused),
+        CollectionFailure::IdempotencyKeyReused
+    );
+    assert_eq!(
+        warm_pool_write(WarmPoolWriteFailure::Gone),
+        CollectionFailure::Gone
+    );
+    assert_eq!(
+        migration_problem(MigrationFailure::NotAdmitted),
+        MigrationReply::Conflict("runtime_migration_not_admitted")
+    );
+    assert_eq!(
+        migration_problem(MigrationFailure::Forbidden),
+        MigrationReply::Forbidden
+    );
+    assert_eq!(
+        switch_failure(SwitchFailure::Unknown(17)),
+        (503, "runtime_switch_outcome_unknown", None, Some(17))
+    );
+    assert_eq!(
+        switch_failure(SwitchFailure::<u8>::Forbidden),
+        (403, "runtime_switch_forbidden", None, None)
+    );
+    assert_eq!(
+        binding_observation(Ok::<_, u8>(Ok::<_, BindingFailure>("bytes"))),
+        BindingObservation::Completed("bytes")
+    );
+    assert_eq!(
+        binding_observation(Ok::<_, u8>(Err::<u8, _>(BindingFailure::Forbidden))),
+        BindingObservation::Forbidden
+    );
+    assert_eq!(
+        binding_observation(Err::<Result<u8, BindingFailure>, _>("deadline")),
+        BindingObservation::Unavailable
+    );
+    assert!(binding_size_allowed(524288));
+    assert!(!binding_size_allowed(524289));
+    assert!(binding_name_allowed(&"é".repeat(100)));
+    assert!(!binding_name_allowed(&"é".repeat(101)));
+    assert!(!binding_name_allowed("name\u{0085}"));
+    assert_eq!(
+        operator_observation_source(Some(7)),
+        OperatorObservationSource::Available(7)
+    );
+    assert_eq!(
+        operator_observation_source::<u8>(None),
+        OperatorObservationSource::Unavailable
+    );
+    assert!(switch_route_path(
+        b"/projection",
+        b"/settings",
+        b"/projection"
+    ));
+    assert!(!switch_route_path(
+        b"/settings-more",
+        b"/settings",
+        b"/projection"
+    ));
+
+    use cma_api_rest::rest::admin::runtime_switches::matches_path;
+    for (path, expected) in [
+        ("/api/v1/admin/settings/runtime-switches", true),
+        ("/api/v1/admin/settings/runtime-switches/changes", true),
+        ("/api/v1/admin/settings/runtime-switches-extra", false),
+        ("/api/v1/cmaeg/platform-runtime-switches", true),
+        ("/api/v1/cmaeg/platform-runtime-switches/extra", false),
+    ] {
+        assert_eq!(matches_path(path), expected, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn protected_operator_routes_keep_the_confidential_not_found_response() {
+    use axum::http::Method;
+    use layer2_core::Capability;
+    let (router, _) = admin_money::fixture(false);
+    for (method, path, capability, expected) in [
+        (
+            Method::GET,
+            "/api/v1/admin/sandboxes/sb_fixture",
+            Capability::ReadAllSandboxes,
+            "sandbox_not_found",
+        ),
+        (
+            Method::GET,
+            "/api/v1/admin/sandboxes/sb_fixture/retire-reviewed/batch/member",
+            Capability::ControlAnySandbox,
+            "sandbox_not_found",
+        ),
+        (
+            Method::POST,
+            "/api/v1/admin/profiles/unknown/profile/retire",
+            Capability::ControlAnySandbox,
+            "profile_not_found",
+        ),
+    ] {
+        let (status, body) =
+            admin_money::request_with_capabilities(&router, method.clone(), path, [], None).await;
+        assert_eq!(status, 404);
+        assert_eq!(body["code"], expected);
+        let (status, body) =
+            admin_money::request_with_capabilities(&router, method, path, [capability], None).await;
+        assert_eq!(status, 404);
+        assert_eq!(body["code"], expected);
+    }
+}

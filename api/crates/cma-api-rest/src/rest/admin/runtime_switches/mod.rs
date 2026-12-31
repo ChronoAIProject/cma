@@ -27,6 +27,9 @@ use crate::{
         runtime_switch_caller, runtime_switch_reader, switch_oversize, switch_receipt_id,
         RuntimeSwitchSource,
     },
+    admin_permission_rules::{
+        switch_failure, switch_route_path, SwitchFailure as SwitchProjectionFailure,
+    },
     operator_rules::{operator_body, OperatorBodyError},
     rest::{problem_document, problem_response},
     AuthenticatedCaller,
@@ -40,12 +43,13 @@ pub const SETTINGS_PATH: &str = "/api/v1/admin/settings/runtime-switches";
 pub const PROJECTION_PATH: &str = "/api/v1/cmaeg/platform-runtime-switches";
 pub const READ_PERMISSION: &str = "platform-runtime:read";
 
+// formal: core — Match the exact gateway or operator switch path and slash-bounded settings descendants. | admin_permission_rules::switch_route_path
 pub fn matches_path(path: &str) -> bool {
-    path == PROJECTION_PATH
-        || path == SETTINGS_PATH
-        || path
-            .strip_prefix(SETTINGS_PATH)
-            .is_some_and(|suffix| suffix.starts_with('/'))
+    switch_route_path(
+        path.as_bytes(),
+        SETTINGS_PATH.as_bytes(),
+        PROJECTION_PATH.as_bytes(),
+    )
 }
 
 #[derive(Clone)]
@@ -270,76 +274,37 @@ impl From<SwitchFailure> for ApiFailure {
 }
 
 impl IntoResponse for ApiFailure {
+    // formal: core — Preserve the exact switch refusal and original receipt identity. | admin_permission_rules::switch_failure
     fn into_response(self) -> Response {
-        use StatusCode as Status;
-        let (status, code, detail, id) = match self {
-            Self::Unauthenticated => (
-                Status::UNAUTHORIZED,
-                "runtime_switch_auth_required",
-                "Gateway service authentication is required.",
-                None,
-            ),
-            Self::Oversize => (
-                Status::PAYLOAD_TOO_LARGE,
-                "runtime_switch_request_too_large",
-                "The request exceeds 4096 bytes.",
-                None,
-            ),
-            Self::Missing(id) => (
-                Status::NOT_FOUND,
-                "runtime_switch_receipt_unconfirmed",
-                "No confirmed receipt is visible for this operation.",
-                Some(id),
-            ),
+        let (reason, domain_detail) = match self {
+            Self::Unauthenticated => (SwitchProjectionFailure::Unauthenticated, None),
+            Self::Oversize => (SwitchProjectionFailure::Oversize, None),
+            Self::Missing(id) => (SwitchProjectionFailure::Missing(id), None),
             Self::Domain(error) => {
-                let (status, code, id) = match error {
-                    SwitchFailure::Forbidden => {
-                        (Status::FORBIDDEN, "runtime_switch_forbidden", None)
-                    }
-                    SwitchFailure::InvalidChange => (
-                        Status::UNPROCESSABLE_ENTITY,
-                        "runtime_switch_invalid_change",
-                        None,
-                    ),
-                    SwitchFailure::WritesDisabled => (
-                        Status::SERVICE_UNAVAILABLE,
-                        "runtime_switch_writes_disabled",
-                        None,
-                    ),
-                    SwitchFailure::Uninitialized => (
-                        Status::SERVICE_UNAVAILABLE,
-                        "runtime_switch_uninitialized",
-                        None,
-                    ),
-                    SwitchFailure::Malformed => (
-                        Status::SERVICE_UNAVAILABLE,
-                        "runtime_switch_incompatible",
-                        None,
-                    ),
-                    SwitchFailure::Unavailable => (
-                        Status::SERVICE_UNAVAILABLE,
-                        "runtime_switch_unavailable",
-                        None,
-                    ),
-                    SwitchFailure::VersionConflict => {
-                        (Status::CONFLICT, "runtime_switch_version_conflict", None)
-                    }
-                    SwitchFailure::OperationConflict => {
-                        (Status::CONFLICT, "runtime_switch_operation_conflict", None)
-                    }
-                    SwitchFailure::Unknown(id) => (
-                        Status::SERVICE_UNAVAILABLE,
-                        "runtime_switch_outcome_unknown",
-                        Some(id),
-                    ),
+                let reason = match &error {
+                    SwitchFailure::Forbidden => SwitchProjectionFailure::Forbidden,
+                    SwitchFailure::InvalidChange => SwitchProjectionFailure::InvalidChange,
+                    SwitchFailure::WritesDisabled => SwitchProjectionFailure::WritesDisabled,
+                    SwitchFailure::Uninitialized => SwitchProjectionFailure::Uninitialized,
+                    SwitchFailure::Malformed => SwitchProjectionFailure::Malformed,
+                    SwitchFailure::Unavailable => SwitchProjectionFailure::Unavailable,
+                    SwitchFailure::VersionConflict => SwitchProjectionFailure::VersionConflict,
+                    SwitchFailure::OperationConflict => SwitchProjectionFailure::OperationConflict,
+                    SwitchFailure::Unknown(id) => SwitchProjectionFailure::Unknown(*id),
                 };
-                return respond(status, code, &error.to_string(), id);
+                (reason, Some(error.to_string()))
             }
         };
+        let (status, code, detail, id) = switch_failure(reason);
+        let status = StatusCode::from_u16(status).expect("reviewed switch refusal status");
+        let detail = detail
+            .or(domain_detail.as_deref())
+            .expect("switch refusal detail");
         respond(status, code, detail, id)
     }
 }
 
+// formal: no decision — Format the checked switch problem and attach both original identity coordinates when present.
 fn respond(status: StatusCode, code: &str, detail: &str, id: Option<ChangeId>) -> Response {
     let mut problem = problem_document(status, &code.replace('_', "-"), detail, code);
     if let Some(id) = id {

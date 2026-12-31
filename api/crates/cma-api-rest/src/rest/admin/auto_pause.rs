@@ -13,6 +13,7 @@ use utoipa::ToSchema;
 use super::{AdminState, CollectionProblem};
 use crate::{
     admin_access_rules::{pause_command, PauseCommandError},
+    admin_permission_rules::{operator_observation_source, OperatorObservationSource},
     AuthenticatedCaller,
 };
 
@@ -83,15 +84,17 @@ pub(super) fn routes() -> Router<Arc<AdminState>> {
     ("cursor" = Option<String>, Query, description = "Exclusive cursor; empty retries the first candidate"),
     ("limit" = Option<u16>, Query, description = "Batch size, 1 through 100; default 25")
 ), responses((status = 200, body = AutoPausePreviewView), (status = 400), (status = 403), (status = 503)))]
+// formal: core — Require the original maintenance service before converting the preview query. | admin_permission_rules::operator_observation_source
 pub(crate) async fn preview(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Query(params): Query<AutoPausePage>,
 ) -> Result<Json<AutoPausePreviewView>, CollectionProblem> {
-    let batch = state
-        .auto_pause
-        .as_ref()
-        .ok_or(CollectionProblem::Unavailable)?
+    let service = match operator_observation_source(state.auto_pause.as_ref()) {
+        OperatorObservationSource::Available(service) => service,
+        OperatorObservationSource::Unavailable => return Err(CollectionProblem::Unavailable),
+    };
+    let batch = service
         .batch(&caller, page(params.limit, params.cursor)?, false)
         .await
         .map_err(CollectionProblem::from)?;

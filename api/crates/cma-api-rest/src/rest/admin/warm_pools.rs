@@ -14,6 +14,9 @@ use utoipa::ToSchema;
 
 use super::{AdminState, CollectionProblem};
 use crate::{
+    admin_permission_rules::{
+        warm_pool_failure, warm_pool_write, WarmPoolFailure, WarmPoolWriteFailure,
+    },
     operator_rules::{
         operator_keyed, operator_service, operator_write_status, optional_operator_key,
         OperatorKeyedError, OperatorServiceError,
@@ -213,12 +216,14 @@ impl From<WarmPoolError> for AdminWriteError {
 }
 
 impl From<AdminWriteError> for CollectionProblem {
+    // formal: core — Retain the exact operation-key conflict, retirement or pool failure. | admin_permission_rules::warm_pool_write
     fn from(error: AdminWriteError) -> Self {
-        match error {
-            AdminWriteError::Pool(error) => error.into(),
-            AdminWriteError::IdempotencyKeyReused => Self::IdempotencyKeyReused,
-            AdminWriteError::Gone => Self::Gone,
-        }
+        let reason = match error {
+            AdminWriteError::Pool(error) => WarmPoolWriteFailure::Pool(pool_failure(error)),
+            AdminWriteError::IdempotencyKeyReused => WarmPoolWriteFailure::IdempotencyKeyReused,
+            AdminWriteError::Gone => WarmPoolWriteFailure::Gone,
+        };
+        Self::from_rule(warm_pool_write(reason))
     }
 }
 
@@ -233,18 +238,23 @@ pub enum WarmPoolError {
     ProviderConfigurationDrift,
 }
 
+// formal: no decision — Project the exact observed warm-pool error variant.
+fn pool_failure(error: WarmPoolError) -> WarmPoolFailure {
+    match error {
+        WarmPoolError::Forbidden => WarmPoolFailure::Forbidden,
+        WarmPoolError::Invalid => WarmPoolFailure::Invalid,
+        WarmPoolError::Conflict => WarmPoolFailure::Conflict,
+        WarmPoolError::Ambiguous => WarmPoolFailure::Ambiguous,
+        WarmPoolError::NotFound => WarmPoolFailure::NotFound,
+        WarmPoolError::Unavailable => WarmPoolFailure::Unavailable,
+        WarmPoolError::ProviderConfigurationDrift => WarmPoolFailure::ProviderConfigurationDrift,
+    }
+}
+
 impl From<WarmPoolError> for CollectionProblem {
+    // formal: core — Preserve the checked pool refusal, including ambiguous selection and unavailable configuration. | admin_permission_rules::warm_pool_failure
     fn from(error: WarmPoolError) -> Self {
-        match error {
-            WarmPoolError::Forbidden => Self::NotAnOperator,
-            WarmPoolError::Invalid => Self::InvalidRequest,
-            WarmPoolError::Conflict => Self::Conflict,
-            WarmPoolError::Ambiguous => Self::WarmPoolAmbiguous,
-            WarmPoolError::NotFound => Self::NotFound,
-            WarmPoolError::Unavailable | WarmPoolError::ProviderConfigurationDrift => {
-                Self::Unavailable
-            }
-        }
+        Self::from_rule(warm_pool_failure(pool_failure(error)))
     }
 }
 

@@ -1,0 +1,7 @@
+--- a/src/admin_permission_rules_spec.rs
++++ b/src/admin_permission_rules_spec.rs
+@@ -142,2 +142,2 @@
+-    &&& (result == BindingObservation::Forbidden <==> observed is Ok && observed->Ok_0 == Err(BindingFailure::Forbidden))
+-    &&& (result == BindingObservation::Unavailable <==> observed is Err || observed is Ok && observed->Ok_0 == Err(BindingFailure::Unavailable))
++    &&& (result == BindingObservation::Forbidden ==> observed is Ok && observed->Ok_0 == Err(BindingFailure::Forbidden))
++    &&& (observed is Err || observed is Ok && observed->Ok_0 == Err(BindingFailure::Unavailable) ==> result == BindingObservation::Unavailable)
