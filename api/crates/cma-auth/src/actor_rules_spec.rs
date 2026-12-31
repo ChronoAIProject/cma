@@ -95,6 +95,24 @@ pub open spec fn actor_confirmation_action_rule(
     }
 }
 
+pub open spec fn actor_sender_field_shape(value: &str, max_bytes: usize) -> bool {
+    &&& 0 < value.spec_bytes().len() <= max_bytes
+    &&& forall |i: int| 0 <= i < value@.len() ==>
+        crate::actor_wakeup_rules::wakeup_scalar_allowed(#[trigger] value@[i])
+}
+
+pub open spec fn actor_sender_field_rule(value: &str, max_bytes: usize, allowed: bool) -> bool {
+    allowed <==> actor_sender_field_shape(value, max_bytes)
+}
+
+pub open spec fn actor_sender_identity_rule(identity: &ActorIdentity, allowed: bool) -> bool {
+    allowed <==> actor_sender_field_shape(identity.binding, 512)
+        && actor_sender_field_shape(identity.channel, 512)
+        && actor_sender_field_shape(identity.conversation, 512)
+        && actor_sender_field_shape(identity.actor, 512)
+        && actor_sender_field_shape(identity.platform, 32)
+}
+
 pub open spec fn actor_link_fields_rule(facts: &ActorLinkFacts, result: Result<(), StoreError>) -> bool {
     let authority = facts.authority;
     let active_evidence = (authority.activation is LegacyChatProof && facts.confirmation_digest is Some)
@@ -132,6 +150,14 @@ pub open spec fn actor_wakeup_rule(origin: bool, notification_id: &str, result: 
     }
 }
 
+
+pub open spec fn actor_origin_source_rule<E>(
+    facts: &ActorOriginFacts, source: Result<(), E>, result: Result<(), StoreError>,
+) -> bool {
+    &&& (source is Err ==> (result matches Err(StoreError::Unavailable(detail))
+        && detail@ == "actor link store is unavailable"@))
+    &&& source is Ok ==> actor_origin_rule(facts, result)
+}
 
 pub open spec fn actor_origin_rule(facts: &ActorOriginFacts, result: Result<(), StoreError>) -> bool {
     let valid = facts.binding_generation > 0

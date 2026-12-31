@@ -322,3 +322,50 @@ fn actor_confirmation_preserves_custody_and_writes_once() {
         RecordFailure { revision: (i64::MAX as u64) + 1, failures: 1 }
     );
 }
+
+#[test]
+fn actor_sender_limits_are_utf8_bytes_and_refuse_controls() {
+    use cma_auth::actor_rules::actor_sender_field_allowed;
+
+    assert!(actor_sender_field_allowed("é", 2));
+    assert!(!actor_sender_field_allowed("é", 1));
+    assert!(!actor_sender_field_allowed("", 2));
+    assert!(actor_sender_field_allowed(" ", 1));
+    assert!(!actor_sender_field_allowed("\u{85}", 2));
+}
+
+#[test]
+fn actor_sender_uses_all_fields_and_the_platform_limit() {
+    use cma_auth::actor_rules::actor_sender_identity_allowed;
+
+    let valid = actor("widget");
+    assert!(actor_sender_identity_allowed(&valid));
+    let platform = "é".repeat(16);
+    let longer_platform = "é".repeat(17);
+    assert!(actor_sender_identity_allowed(&actor(&platform)));
+    assert!(!actor_sender_identity_allowed(&actor(&longer_platform)));
+    assert!(!actor_sender_identity_allowed(&ActorIdentity { conversation: "", ..valid }));
+    let binding = "é".repeat(256);
+    let too_long = "é".repeat(257);
+    assert!(actor_sender_identity_allowed(&ActorIdentity { binding: &binding, ..valid }));
+    assert!(!actor_sender_identity_allowed(&ActorIdentity { binding: &too_long, ..valid }));
+}
+
+#[test]
+fn actor_origin_preserves_source_refusal_priority() {
+    use cma_auth::actor_rules::ActorOriginFacts;
+    use cma_types::StoreError;
+
+    let mut facts = ActorOriginFacts {
+        binding_generation: 0, provider_conversation: "provider", sandbox_agent: "agent",
+        worktree: "worktree", event_channel: "channel", actor_channel: "channel",
+        event_conversation: "conversation", actor_conversation: "conversation",
+        event_provider_conversation: Some("provider"), reply_ref: "ref", reply_expires_at: 9,
+    };
+    assert!(matches!(facts.validate_after_source(Err(7)), Err(StoreError::Unavailable(detail))
+        if detail == "actor link store is unavailable"));
+    assert!(matches!(facts.validate_after_source(Ok::<(), u64>(())), Err(StoreError::Malformed(detail))
+        if detail == "actor link origin is invalid"));
+    facts.binding_generation = 1;
+    assert!(facts.validate_after_source(Ok::<(), u64>(())).is_ok());
+}

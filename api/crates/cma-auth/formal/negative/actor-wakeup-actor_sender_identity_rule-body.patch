@@ -1,0 +1,7 @@
+--- a/src/actor_rules.rs
++++ b/src/actor_rules.rs
+@@ -226,3 +226,3 @@
+         && actor_sender_field_allowed(identity.actor, 512)
+-        && actor_sender_field_allowed(identity.platform, 32)
++        && actor_sender_field_allowed(identity.platform, 512)
+ }

@@ -1,0 +1,7 @@
+--- a/src/actor_rules.rs
++++ b/src/actor_rules.rs
+@@ -356,3 +356,3 @@
+     pub fn validate_after_source<E>(&self, source: Result<(), E>) -> Result<(), StoreError> {
+-        if source.is_err() {
++        if source.is_ok() {
+             return Err(StoreError::Unavailable("actor link store is unavailable".to_string()));

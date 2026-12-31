@@ -32,22 +32,11 @@ impl EventActor {
         }
     }
 
+    // formal: core — Validate the five original sender fields before the existing JSON and digest codec. | actor_rules::actor_sender_identity_allowed
     pub fn key(&self) -> Result<String, StoreError> {
-        // These values are copied from CMAEG's verified event context.  Its
-        // public identifier types allow 1..=512 bytes, including sealed
-        // channel pointers (the Bot Father channel is commonly 278 bytes).
-        // Keep the platform bound specific to the small, enumerated wire
-        // value instead of imposing the old 256-byte limit on every field.
-        for (value, max_bytes) in [
-            (&self.binding_id, 512),
-            (&self.channel_id, 512),
-            (&self.conversation_id, 512),
-            (&self.actor_id, 512),
-            (&self.platform, 32),
-        ] {
-            if value.is_empty() || value.len() > max_bytes || value.chars().any(char::is_control) {
-                return Err(StoreError::Malformed("event actor is invalid".into()));
-            }
+        // The verified CMAEG sender identifiers can include sealed references; the platform tag has its own local bound.
+        if !actor_rules::actor_sender_identity_allowed(&self.wakeup_identity()) {
+            return Err(StoreError::Malformed("event actor is invalid".into()));
         }
         let value = serde_json::to_string(self).map_err(|_| unavailable())?;
         Ok(digest("event-actor-link", &value))
@@ -98,9 +87,10 @@ impl ActorLinkOrigin {
         }
     }
 
-    // formal: open — Validate the source event before checking its normalized retained origin. | validate_actor_origin
+    // ExternalEventContext::validate calls the Conversation Types field and payload contract.
+    // formal: core — Retain the result of source validation and require the normalized origin custody only on success. | actor_rules::ActorOriginFacts::validate_after_source
     pub fn validate(&self, actor: &EventActor) -> Result<(), StoreError> {
-        self.source_event.validate().map_err(|_| unavailable())?;
+        let source = self.source_event.validate();
         ActorOriginFacts {
             binding_generation: self.binding_generation,
             provider_conversation: &self.provider_conversation_id,
@@ -114,7 +104,7 @@ impl ActorLinkOrigin {
             reply_ref: &self.reply_target_ref,
             reply_expires_at: self.reply_expires_at,
         }
-        .validate()
+        .validate_after_source(source)
     }
 }
 

@@ -1,4 +1,4 @@
-use cma_auth::{actor_rules::{actor_confirmation_action, actor_confirmation_entry, actor_confirmation_window, ActorActivation, ActorAuthority, ActorConfirmationAction, ActorConfirmationEntry, ActorGrantScope}, actor_wakeup_rules::*};
+use cma_auth::{actor_rules::{actor_sender_field_allowed, actor_sender_identity_allowed, ActorOriginFacts, actor_confirmation_action, actor_confirmation_entry, actor_confirmation_window, ActorActivation, ActorAuthority, ActorConfirmationAction, ActorConfirmationEntry, ActorGrantScope}, actor_wakeup_rules::*};
 use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
 
 verus! {
@@ -168,6 +168,50 @@ pub fn check_actor_confirmation_action() {
     let activated = actor_confirmation_action(CheckPendingExpiry, Some("one"), Some("one"), 9, 4);
     let spent = actor_confirmation_action(CheckPendingExpiry, None, None, 9, 4);
     assert(reused is ReuseAfterCustody && refused is Refuse && activated == ActorConfirmationAction::ActivateAfterCustody { revision: 10 } && spent == ActorConfirmationAction::RecordFailure { revision: 10, failures: 5 }); // checks actor_confirmation_action_rule as actor-wakeup-actor_confirmation_action_rule with check_actor_confirmation_action in actor_wakeup::actor_confirmation_preserves_custody_and_writes_once
+}
+
+pub fn check_actor_sender_field(value: &str, limit: usize) {
+    let actual = actor_sender_field_allowed(value, limit);
+    let fit = actor_sender_field_allowed("actor", 5);
+    let oversized = actor_sender_field_allowed("actor", 4);
+    let control = actor_sender_field_allowed("a\n", 5);
+    proof {
+        reveal_strlit("actor");
+        reveal_strlit("a\n");
+        assert("actor".spec_bytes().len() == 5) by (compute);
+        assert forall |i: int| 0 <= i < "actor"@.len()
+            implies !(("actor"@[i] as u32) < 32 || 127 <= ("actor"@[i] as u32) <= 159) by {
+            assert(i == 0 || i == 1 || i == 2 || i == 3 || i == 4);
+        }
+        assert("a\n"@[1] == '\n');
+    }
+    assert((actual ==> 0 < value.spec_bytes().len() <= limit) && fit && !oversized && !control); // checks actor_sender_field_rule as actor-wakeup-actor_sender_field_rule with check_actor_sender_field in actor_wakeup::actor_sender_limits_are_utf8_bytes_and_refuse_controls
+}
+
+pub fn check_actor_sender_identity(base: &ActorIdentity) {
+    let complete = ActorIdentity { binding: "id", channel: "id", conversation: "id", actor: "id", platform: "id" };
+    let no_platform = ActorIdentity { platform: "", ..complete };
+    let accepted = actor_sender_identity_allowed(&complete);
+    let refused = actor_sender_identity_allowed(&no_platform);
+    let observed = actor_sender_identity_allowed(base);
+    proof {
+        reveal_strlit("id");
+        reveal_strlit("");
+        assert("id".spec_bytes().len() == 2) by (compute);
+        assert("".spec_bytes().len() == 0) by (compute);
+        assert forall |i: int| 0 <= i < "id"@.len()
+            implies !(("id"@[i] as u32) < 32 || 127 <= ("id"@[i] as u32) <= 159) by {
+            assert(i == 0 || i == 1);
+        }
+    }
+    assert(accepted && !refused && (observed ==> base.platform.spec_bytes().len() <= 32)); // checks actor_sender_identity_rule as actor-wakeup-actor_sender_identity_rule with check_actor_sender_identity in actor_wakeup::actor_sender_uses_all_fields_and_the_platform_limit
+}
+
+pub fn check_actor_origin_source(facts: &ActorOriginFacts) {
+    use cma_types::StoreError;
+    let refused = facts.validate_after_source(Err(7u64));
+    let accepted = facts.validate_after_source(Ok::<(), u64>(()));
+    assert((refused matches Err(StoreError::Unavailable(message)) && message@ == "actor link store is unavailable"@) && (accepted is Ok ==> facts.binding_generation > 0)); // checks actor_origin_source_rule as actor-wakeup-actor_origin_source_rule with check_actor_origin_source in actor_wakeup::actor_origin_preserves_source_refusal_priority
 }
 
 }

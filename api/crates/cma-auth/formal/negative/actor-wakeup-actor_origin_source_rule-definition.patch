@@ -1,0 +1,7 @@
+--- a/src/actor_rules_spec.rs
++++ b/src/actor_rules_spec.rs
+@@ -153,3 +153,3 @@
+     &&& (source is Err ==> (result matches Err(StoreError::Unavailable(detail))
+-        && detail@ == "actor link store is unavailable"@))
++        && (detail@ == "actor link store is unavailable"@ || detail@ == "unavailable"@)))
+     &&& source is Ok ==> actor_origin_rule(facts, result)

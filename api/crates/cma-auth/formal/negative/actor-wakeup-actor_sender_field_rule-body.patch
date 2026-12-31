@@ -1,0 +1,7 @@
+--- a/src/actor_rules.rs
++++ b/src/actor_rules.rs
+@@ -235,3 +235,3 @@
+     let bytes = value.as_bytes();
+-    !bytes.is_empty() && bytes.len() <= max_bytes
++    !bytes.is_empty() && bytes.len() < max_bytes
+         && value.chars().all(

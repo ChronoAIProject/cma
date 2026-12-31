@@ -215,6 +215,32 @@ pub fn actor_confirmation_action(
     }
 }
 
+// Rule — Check the actual sender fields with their byte limits before serializing an actor key.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures actor_sender_identity_rule(identity, allowed),
+))]
+pub fn actor_sender_identity_allowed(identity: &ActorIdentity<'_>) -> bool {
+    actor_sender_field_allowed(identity.binding, 512)
+        && actor_sender_field_allowed(identity.channel, 512)
+        && actor_sender_field_allowed(identity.conversation, 512)
+        && actor_sender_field_allowed(identity.actor, 512)
+        && actor_sender_field_allowed(identity.platform, 32)
+}
+
+// Rule — Accept a nonempty field within its UTF-8 byte limit with no control scalars.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    ensures actor_sender_field_rule(value, max_bytes, allowed),
+))]
+pub fn actor_sender_field_allowed(value: &str, max_bytes: usize) -> bool {
+    let bytes = value.as_bytes();
+    !bytes.is_empty() && bytes.len() <= max_bytes
+        && value.chars().all(
+            #[cfg_attr(verus_keep_ghost, verus_spec(allowed: bool =>
+                ensures allowed == crate::actor_wakeup_rules::wakeup_scalar_allowed(scalar)))]
+            |scalar: char| !matches!(scalar, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}'),
+        )
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ActorLinkFacts<'a> {
     pub actor_key_matches: bool,
@@ -323,6 +349,17 @@ pub struct ActorOriginFacts<'a> {
 }
 
 impl ActorOriginFacts<'_> {
+    // Rule — A failed source validation always gives the original unavailable error before origin custody checks.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result =>
+        ensures actor_origin_source_rule(self, source, result),
+    ))]
+    pub fn validate_after_source<E>(&self, source: Result<(), E>) -> Result<(), StoreError> {
+        if source.is_err() {
+            return Err(StoreError::Unavailable("actor link store is unavailable".to_string()));
+        }
+        self.validate()
+    }
+
     // Rule — Keep reply custody bound to its checked actor, provider conversation and resource identifiers.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures actor_origin_rule(self, result)))]
     pub fn validate(&self) -> Result<(), StoreError> {
