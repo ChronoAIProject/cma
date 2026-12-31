@@ -7,7 +7,6 @@ use mongodb::bson::{doc, Document};
 use mongodb::{ClientSession, Collection, Database};
 
 use crate::agent_admission_protocol_rules::selected_trigger_launch;
-use crate::launch_store_documents::read_launch;
 
 #[derive(Debug)]
 pub enum ProtocolReadError {
@@ -22,6 +21,7 @@ pub async fn selected(
     bindings: impl FnOnce() -> Collection<Document>,
     origin: &AgentOrigin,
     session: &mut ClientSession,
+    decode_launch: fn(&Document) -> Result<Launch, LaunchStoreError>,
     require_input: impl FnOnce(&Launch, Option<Document>) -> Result<(), LaunchStoreError>,
     require_binding: impl FnOnce(&Launch, Option<&Document>) -> Result<(), SandboxStoreError>,
 ) -> Result<Option<Launch>, ProtocolReadError> {
@@ -56,9 +56,9 @@ pub async fn selected(
     else {
         return Ok(None);
     };
-    let launch = read_launch(&document)
-        .map_err(|error| ProtocolReadError::Domain(SandboxStoreError::Corrupt(error.to_string())))?
-        .launch;
+    let launch = decode_launch(&document).map_err(|error| {
+        ProtocolReadError::Domain(SandboxStoreError::Corrupt(error.to_string()))
+    })?;
     require_input(&launch, receipt).map_err(|error| {
         ProtocolReadError::Domain(SandboxStoreError::Corrupt(error.to_string()))
     })?;

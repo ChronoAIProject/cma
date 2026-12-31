@@ -45,6 +45,7 @@ pub(in crate::store) mod trigger_protocol {
             || crate::store::trigger_first_messages::collection(store),
             &admission.origin,
             session,
+            crate::store::trigger_definitions::decode_launch_aggregate,
             crate::store::trigger_definitions::require_input_protocol_document,
             |launch, binding| {
                 crate::store::trigger_first_messages::require_launch_binding(launch, binding)
