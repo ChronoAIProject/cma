@@ -14,6 +14,8 @@ use std::time::Duration;
 use mongodb::options::ClientOptions;
 use mongodb::{Client, ClientSession};
 
+use super::isolated_pool_rules::{retirement_access, rotation_plan, RetirementAccess};
+
 /// Caps pending retired clients awaiting background shutdown so sustained
 /// outages cannot grow memory unboundedly.
 const MAX_PENDING_RETIRED_CLIENTS: usize = 128;
@@ -281,8 +283,12 @@ impl IsolatedClientPool {
 
     /// Atomically detach `failed` from `current` and replace it with a fresh
     /// isolated `Client` if `failed` is still the active epoch.
+    // formal: core — Mark only the failed owned epoch and replace it only if it is still current. | MongoDB client and mutex | Apply retirement_access before marking and use the locked rotation plan before dropping the detached epoch. | transaction_terminal::isolated_pool_rules::rotation_plan
     pub fn retire_epoch(&self, failed: &IsolatedClientEpoch) -> bool {
-        if !failed.owns_client() {
+        if matches!(
+            retirement_access(failed.owns_client()),
+            RetirementAccess::LeaveFallback
+        ) {
             return false;
         }
         failed.mark_retired();
@@ -291,17 +297,16 @@ impl IsolatedClientPool {
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let is_current = crate::rules::failed_epoch_is_current(
+            let Some(rotation) = rotation_plan(
                 state.current.as_ref().map(|epoch| epoch.epoch),
                 failed.epoch,
-            );
-            if !is_current {
+                state.next_epoch,
+            ) else {
                 return false;
-            }
+            };
             let old = state.current.take();
-            let next_epoch = state.next_epoch;
-            state.next_epoch = state.next_epoch.saturating_add(1);
-            match self.build_epoch(next_epoch) {
+            state.next_epoch = rotation.next;
+            match self.build_epoch(rotation.replacement) {
                 Ok(fresh) => {
                     state.current = Some(fresh);
                 }

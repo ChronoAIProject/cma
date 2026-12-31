@@ -856,3 +856,33 @@ mod active_certificate_prepare;
 
 #[path = "boundary/lane_settlement.rs"]
 mod lane_settlement;
+
+#[tokio::test]
+async fn isolated_epoch_rotation_requires_live_owned_epoch() {
+    use cma_core_store::transaction_terminal::isolated_pool::IsolatedClientPool;
+    use mongodb::{options::ClientOptions, Client};
+
+    let options = ClientOptions::parse("mongodb://127.0.0.1:1").await.unwrap();
+    let fallback = IsolatedClientPool::fallback(Client::with_options(options.clone()).unwrap());
+    let shared = fallback.checkout().unwrap();
+    assert!(!shared.owns_client());
+    assert!(!fallback.retire_epoch(&shared));
+    assert_eq!(fallback.current_epoch(), Some(1));
+    assert_eq!(fallback.rotations(), 0);
+
+    let isolated = IsolatedClientPool::from_options(options);
+    let first = isolated.checkout().unwrap();
+    assert!(first.owns_client());
+    assert_eq!(first.epoch(), 1);
+    assert!(isolated.retire_epoch(&first));
+    assert_eq!(isolated.current_epoch(), Some(2));
+    assert_eq!(isolated.rotations(), 1);
+    assert!(!isolated.retire_epoch(&first));
+    assert_eq!(isolated.current_epoch(), Some(2));
+    assert_eq!(isolated.rotations(), 1);
+    let second = isolated.checkout().unwrap();
+    assert_eq!(second.epoch(), 2);
+    assert!(isolated.retire_epoch(&second));
+    assert_eq!(isolated.current_epoch(), Some(3));
+    assert_eq!(isolated.rotations(), 2);
+}
