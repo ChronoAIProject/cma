@@ -1,6 +1,6 @@
 //! Public relay admission and refusal policy.
 
-use cma_types::resource_access::ResourceCapability;
+use cma_types::resource_access::{AccessError, MembershipError, ResourceCapability};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -165,4 +165,93 @@ pub fn relay_browser_match_order(
     observe_peer: impl FnOnce() -> Option<bool>,
 ) -> bool {
     relay_browser_matches(browser) && relay_browser_matches(observe_peer())
+}
+
+// RFC 9110, section 15.6.4.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const HTTP_SERVICE_UNAVAILABLE: u16 = 503;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RelayAccessStoreFailure {
+    ShareRecipientUnavailable,
+    NotFound,
+    Conflict,
+    Corrupt,
+    AgentSandboxAbsent,
+    Unavailable,
+    UnsafeInteractiveShare,
+    Capacity,
+    Invalid,
+    IdempotencyConflict,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RelayAccessFailure {
+    AccountDeletionInProgress,
+    OwnerAgentSandboxMissing,
+    Access(AccessError),
+    Store(RelayAccessStoreFailure),
+    Membership(MembershipError),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RelayReadFailure {
+    Access(RelayAccessFailure),
+    Forbidden,
+    NotFound,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RelayPublicFailure {
+    AccountDeletionInProgress,
+    Status(u16),
+}
+
+// Rule — Preserve each public access refusal family and the distinct account-deletion response.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures relay_access_failure_rule(&failure, &result)))]
+pub fn relay_access_failure(failure: RelayAccessFailure) -> RelayPublicFailure {
+    use RelayAccessFailure::*;
+    use RelayAccessStoreFailure as StoreFailure;
+
+    let status = match failure {
+        AccountDeletionInProgress => return RelayPublicFailure::AccountDeletionInProgress,
+        Store(StoreFailure::ShareRecipientUnavailable | StoreFailure::NotFound)
+        | Access(AccessError::NotFound) => HTTP_NOT_FOUND,
+        Access(AccessError::Forbidden) | Membership(MembershipError::NotMember) => HTTP_FORBIDDEN,
+        Access(AccessError::UnsafeInteractiveShare)
+        | Store(
+            StoreFailure::UnsafeInteractiveShare
+            | StoreFailure::Conflict
+            | StoreFailure::IdempotencyConflict,
+        ) => HTTP_CONFLICT,
+        Store(StoreFailure::Invalid) => HTTP_BAD_REQUEST,
+        Store(StoreFailure::Capacity) => HTTP_TOO_MANY_REQUESTS,
+        Access(AccessError::RevalidationRequired)
+        | Membership(_)
+        | OwnerAgentSandboxMissing
+        | Store(
+            StoreFailure::Unavailable | StoreFailure::Corrupt | StoreFailure::AgentSandboxAbsent,
+        ) => HTTP_SERVICE_UNAVAILABLE,
+    };
+    RelayPublicFailure::Status(status)
+}
+
+// Rule — Agent read failures keep their own status mapping and preserve the nested account-deletion response.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures relay_read_failure_rule(&failure, &result)))]
+pub fn relay_read_failure(failure: RelayReadFailure) -> RelayPublicFailure {
+    match failure {
+        RelayReadFailure::Access(RelayAccessFailure::AccountDeletionInProgress) => {
+            RelayPublicFailure::AccountDeletionInProgress
+        }
+        RelayReadFailure::NotFound => RelayPublicFailure::Status(HTTP_NOT_FOUND),
+        RelayReadFailure::Forbidden => RelayPublicFailure::Status(HTTP_FORBIDDEN),
+        RelayReadFailure::Access(_) | RelayReadFailure::Other => {
+            RelayPublicFailure::Status(HTTP_SERVICE_UNAVAILABLE)
+        }
+    }
 }

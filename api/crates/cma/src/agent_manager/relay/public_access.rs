@@ -6,9 +6,11 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use cma_conversation_service::relay_public_access_policy::{
-    relay_browser_match_order, relay_browser_query_key, relay_browser_read, relay_public_entry,
-    relay_public_route, RelayPublicEntryRefusal, RelayPublicOperation as Operation,
-    RelayPublicRefusal as RouteRefusal, RelayPublicRoute,
+    relay_access_failure, relay_browser_match_order, relay_browser_query_key, relay_browser_read,
+    relay_public_entry, relay_public_route, relay_read_failure, RelayAccessFailure,
+    RelayAccessStoreFailure, RelayPublicEntryRefusal, RelayPublicFailure,
+    RelayPublicOperation as Operation, RelayPublicRefusal as RouteRefusal, RelayPublicRoute,
+    RelayReadFailure,
 };
 use layer2_core::{
     resource_access::{
@@ -325,36 +327,43 @@ fn operation(method: &Method, uri: &Uri) -> Result<Operation, StatusCode> {
 }
 
 fn access_error(error: layer2_core::resource_access::ResourceAccessError) -> PublicRefusal {
+    public_failure(relay_access_failure(access_failure(error)))
+}
+
+fn access_failure(error: layer2_core::resource_access::ResourceAccessError) -> RelayAccessFailure {
     use layer2_core::resource_access::{
-        AccessError, MembershipError, ResourceAccessError::*, ResourceAccessStoreError,
+        ResourceAccessError::{self, *},
+        ResourceAccessStoreError as NativeStore,
     };
-    let status = match error {
-        AccountDeletionInProgress => return PublicRefusal::AccountDeletionInProgress,
-        Store(ResourceAccessStoreError::ShareRecipientUnavailable) => StatusCode::NOT_FOUND,
-        Access(AccessError::NotFound) | Store(ResourceAccessStoreError::NotFound) => {
-            StatusCode::NOT_FOUND
-        }
-        Access(AccessError::Forbidden) | Membership(MembershipError::NotMember) => {
-            StatusCode::FORBIDDEN
-        }
-        Access(AccessError::UnsafeInteractiveShare)
-        | Store(
-            ResourceAccessStoreError::UnsafeInteractiveShare
-            | ResourceAccessStoreError::Conflict
-            | ResourceAccessStoreError::IdempotencyConflict,
-        ) => StatusCode::CONFLICT,
-        Store(ResourceAccessStoreError::Invalid) => StatusCode::BAD_REQUEST,
-        Store(ResourceAccessStoreError::Capacity) => StatusCode::TOO_MANY_REQUESTS,
-        Access(AccessError::RevalidationRequired)
-        | Membership(_)
-        | OwnerAgentSandboxMissing
-        | Store(
-            ResourceAccessStoreError::Unavailable
-            | ResourceAccessStoreError::Corrupt
-            | ResourceAccessStoreError::AgentSandboxAbsent(_),
-        ) => StatusCode::SERVICE_UNAVAILABLE,
-    };
-    status.into()
+    use RelayAccessStoreFailure as StoreFailure;
+
+    match error {
+        AccountDeletionInProgress => RelayAccessFailure::AccountDeletionInProgress,
+        OwnerAgentSandboxMissing => RelayAccessFailure::OwnerAgentSandboxMissing,
+        Access(error) => RelayAccessFailure::Access(error),
+        Membership(error) => RelayAccessFailure::Membership(error),
+        ResourceAccessError::Store(error) => RelayAccessFailure::Store(match error {
+            NativeStore::ShareRecipientUnavailable => StoreFailure::ShareRecipientUnavailable,
+            NativeStore::NotFound => StoreFailure::NotFound,
+            NativeStore::Conflict => StoreFailure::Conflict,
+            NativeStore::Corrupt => StoreFailure::Corrupt,
+            NativeStore::AgentSandboxAbsent(_) => StoreFailure::AgentSandboxAbsent,
+            NativeStore::Unavailable => StoreFailure::Unavailable,
+            NativeStore::UnsafeInteractiveShare => StoreFailure::UnsafeInteractiveShare,
+            NativeStore::Capacity => StoreFailure::Capacity,
+            NativeStore::Invalid => StoreFailure::Invalid,
+            NativeStore::IdempotencyConflict => StoreFailure::IdempotencyConflict,
+        }),
+    }
+}
+
+fn public_failure(failure: RelayPublicFailure) -> PublicRefusal {
+    match failure {
+        RelayPublicFailure::AccountDeletionInProgress => PublicRefusal::AccountDeletionInProgress,
+        RelayPublicFailure::Status(status) => StatusCode::from_u16(status)
+            .expect("checked public relay error status")
+            .into(),
+    }
 }
 
 pub(super) fn refusal(error: PublicRefusal) -> axum::response::Response {
@@ -383,15 +392,13 @@ pub(super) fn refusal(error: PublicRefusal) -> axum::response::Response {
 
 fn read_error(error: layer2_core::sandbox::AgentReadError) -> PublicRefusal {
     use layer2_core::sandbox::AgentReadError;
-    let status = match error {
-        AgentReadError::Access(
-            layer2_core::resource_access::ResourceAccessError::AccountDeletionInProgress,
-        ) => return PublicRefusal::AccountDeletionInProgress,
-        AgentReadError::NotFound => StatusCode::NOT_FOUND,
-        AgentReadError::Forbidden => StatusCode::FORBIDDEN,
-        _ => StatusCode::SERVICE_UNAVAILABLE,
+    let source = match error {
+        AgentReadError::Access(error) => RelayReadFailure::Access(access_failure(error)),
+        AgentReadError::NotFound => RelayReadFailure::NotFound,
+        AgentReadError::Forbidden => RelayReadFailure::Forbidden,
+        _ => RelayReadFailure::Other,
     };
-    status.into()
+    public_failure(relay_read_failure(source))
 }
 
 #[cfg(test)]

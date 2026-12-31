@@ -84,4 +84,42 @@ pub open spec fn relay_browser_matches_rule(observed: Option<bool>, allowed: boo
     allowed <==> observed != Some(false)
 }
 
+
+pub open spec fn relay_access_failure_rule(failure: &RelayAccessFailure, result: &RelayPublicFailure) -> bool {
+    use RelayAccessFailure::*;
+    use RelayAccessStoreFailure as StoreFailure;
+    match result {
+        RelayPublicFailure::AccountDeletionInProgress => failure is AccountDeletionInProgress,
+        RelayPublicFailure::Status(code) => match *code {
+            400 => failure matches Store(StoreFailure::Invalid),
+            403 => failure matches Access(AccessError::Forbidden) || failure matches Membership(MembershipError::NotMember),
+            404 => failure matches Access(AccessError::NotFound)
+                || failure matches Store(StoreFailure::NotFound)
+                || failure matches Store(StoreFailure::ShareRecipientUnavailable),
+            409 => failure matches Access(AccessError::UnsafeInteractiveShare)
+                || failure matches Store(StoreFailure::UnsafeInteractiveShare)
+                || failure matches Store(StoreFailure::Conflict)
+                || failure matches Store(StoreFailure::IdempotencyConflict),
+            429 => failure matches Store(StoreFailure::Capacity),
+            503 => failure is OwnerAgentSandboxMissing
+                || failure matches Access(AccessError::RevalidationRequired)
+                || failure matches Membership(MembershipError::InvalidEvidence)
+                || failure matches Membership(MembershipError::Unavailable)
+                || failure matches Store(StoreFailure::Corrupt)
+                || failure matches Store(StoreFailure::Unavailable)
+                || failure matches Store(StoreFailure::AgentSandboxAbsent),
+            _ => false,
+        },
+    }
+}
+
+pub open spec fn relay_read_failure_rule(failure: &RelayReadFailure, result: &RelayPublicFailure) -> bool {
+    match failure {
+        RelayReadFailure::Access(RelayAccessFailure::AccountDeletionInProgress) => *result == RelayPublicFailure::AccountDeletionInProgress,
+        RelayReadFailure::Forbidden => *result == RelayPublicFailure::Status(403),
+        RelayReadFailure::NotFound => *result == RelayPublicFailure::Status(404),
+        _ => *result == RelayPublicFailure::Status(503),
+    }
+}
+
 }

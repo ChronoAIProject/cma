@@ -1,9 +1,11 @@
 use cma_conversation_service::relay_public_access_policy::{
-    relay_browser_matches, relay_browser_query_key, relay_browser_read, relay_public_entry,
-    relay_public_refusal_code, relay_public_route, relay_public_route_is, RelayPublicEntryRefusal,
-    RelayPublicOperation, RelayPublicRefusal, RelayPublicRoute,
+    relay_access_failure, relay_browser_matches, relay_browser_query_key, relay_browser_read,
+    relay_public_entry, relay_public_refusal_code, relay_public_route, relay_public_route_is,
+    relay_read_failure, RelayAccessFailure, RelayAccessStoreFailure, RelayPublicEntryRefusal,
+    RelayPublicFailure, RelayPublicOperation, RelayPublicRefusal, RelayPublicRoute,
+    RelayReadFailure,
 };
-use cma_types::resource_access::ResourceCapability;
+use cma_types::resource_access::{AccessError, MembershipError, ResourceCapability};
 use vstd::prelude::*;
 
 verus! {
@@ -76,6 +78,21 @@ pub fn check_relay_browser_matches(observed: Option<bool>) {
     assert(absent && exact && !mismatch); // checks relay_browser_matches_rule with check_relay_browser_matches in relay_public_access_policy::keeps_the_first_mismatched_browser_proof
     let actual = relay_browser_matches(observed);
     assert(actual <==> observed != Some(false));
+}
+
+
+pub fn check_relay_access_failure() {
+    let gone = relay_access_failure(RelayAccessFailure::Store(RelayAccessStoreFailure::ShareRecipientUnavailable));
+    let deleted = relay_access_failure(RelayAccessFailure::AccountDeletionInProgress);
+    let standing = relay_access_failure(RelayAccessFailure::Membership(MembershipError::NotMember));
+    assert(gone == RelayPublicFailure::Status(404) && deleted == RelayPublicFailure::AccountDeletionInProgress && standing == RelayPublicFailure::Status(403)); // checks relay_access_failure_rule with check_relay_access_failure in relay_public_access_policy::keeps_the_exact_access_error_http_families
+}
+
+pub fn check_relay_read_failure() {
+    let access = relay_read_failure(RelayReadFailure::Access(RelayAccessFailure::Access(AccessError::NotFound)));
+    let direct = relay_read_failure(RelayReadFailure::NotFound);
+    let deleted = relay_read_failure(RelayReadFailure::Access(RelayAccessFailure::AccountDeletionInProgress));
+    assert(access == RelayPublicFailure::Status(503) && direct == RelayPublicFailure::Status(404) && deleted == RelayPublicFailure::AccountDeletionInProgress); // checks relay_read_failure_rule with check_relay_read_failure in relay_public_access_policy::keeps_nested_and_direct_read_errors_distinct
 }
 
 }

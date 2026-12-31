@@ -1,9 +1,11 @@
 use cma_conversation_service::relay_public_access_policy::{
-    relay_browser_match_order, relay_browser_matches, relay_browser_query_key, relay_browser_read,
-    relay_public_entry, relay_public_refusal_code, relay_public_route, RelayPublicEntryRefusal,
-    RelayPublicOperation, RelayPublicRefusal, RelayPublicRoute,
+    relay_access_failure, relay_browser_match_order, relay_browser_matches,
+    relay_browser_query_key, relay_browser_read, relay_public_entry, relay_public_refusal_code,
+    relay_public_route, relay_read_failure, RelayAccessFailure, RelayAccessStoreFailure,
+    RelayPublicEntryRefusal, RelayPublicFailure, RelayPublicOperation, RelayPublicRefusal,
+    RelayPublicRoute, RelayReadFailure,
 };
-use cma_types::resource_access::ResourceCapability;
+use cma_types::resource_access::{AccessError, MembershipError, ResourceCapability};
 
 #[test]
 fn preserves_the_literal_problem_code_for_each_status() {
@@ -117,4 +119,70 @@ fn keeps_the_first_mismatched_browser_proof() {
     assert!(!relay_browser_match_order(None, || Some(false)));
     assert!(relay_browser_match_order(Some(true), || Some(true)));
     assert!(relay_browser_match_order(None, || None));
+}
+
+#[test]
+fn keeps_the_exact_access_error_http_families() {
+    use RelayAccessFailure::{
+        Access, AccountDeletionInProgress, Membership, OwnerAgentSandboxMissing, Store,
+    };
+    use RelayAccessStoreFailure as StoreError;
+
+    for (failure, status) in [
+        (Store(StoreError::ShareRecipientUnavailable), 404),
+        (Store(StoreError::NotFound), 404),
+        (Access(AccessError::NotFound), 404),
+        (Access(AccessError::Forbidden), 403),
+        (Membership(MembershipError::NotMember), 403),
+        (Access(AccessError::UnsafeInteractiveShare), 409),
+        (Store(StoreError::UnsafeInteractiveShare), 409),
+        (Store(StoreError::Conflict), 409),
+        (Store(StoreError::IdempotencyConflict), 409),
+        (Store(StoreError::Invalid), 400),
+        (Store(StoreError::Capacity), 429),
+        (Access(AccessError::RevalidationRequired), 503),
+        (Membership(MembershipError::Unavailable), 503),
+        (Membership(MembershipError::InvalidEvidence), 503),
+        (OwnerAgentSandboxMissing, 503),
+        (Store(StoreError::Unavailable), 503),
+        (Store(StoreError::Corrupt), 503),
+        (Store(StoreError::AgentSandboxAbsent), 503),
+    ] {
+        assert_eq!(
+            relay_access_failure(failure),
+            RelayPublicFailure::Status(status)
+        );
+    }
+    assert_eq!(
+        relay_access_failure(AccountDeletionInProgress),
+        RelayPublicFailure::AccountDeletionInProgress
+    );
+}
+
+#[test]
+fn keeps_nested_and_direct_read_errors_distinct() {
+    assert_eq!(
+        relay_read_failure(RelayReadFailure::Access(RelayAccessFailure::Access(
+            AccessError::NotFound
+        ))),
+        RelayPublicFailure::Status(503)
+    );
+    assert_eq!(
+        relay_read_failure(RelayReadFailure::Access(
+            RelayAccessFailure::AccountDeletionInProgress
+        )),
+        RelayPublicFailure::AccountDeletionInProgress
+    );
+    assert_eq!(
+        relay_read_failure(RelayReadFailure::NotFound),
+        RelayPublicFailure::Status(404)
+    );
+    assert_eq!(
+        relay_read_failure(RelayReadFailure::Forbidden),
+        RelayPublicFailure::Status(403)
+    );
+    assert_eq!(
+        relay_read_failure(RelayReadFailure::Other),
+        RelayPublicFailure::Status(503)
+    );
 }

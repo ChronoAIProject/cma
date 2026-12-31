@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy_spec.rs
++++ b/src/relay_public_access_policy_spec.rs
+@@ -119,3 +119,3 @@
+         RelayReadFailure::Forbidden => *result == RelayPublicFailure::Status(403),
+-        RelayReadFailure::NotFound => *result == RelayPublicFailure::Status(404),
++        RelayReadFailure::NotFound => true,
+         _ => *result == RelayPublicFailure::Status(503),
