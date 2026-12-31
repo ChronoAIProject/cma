@@ -1,6 +1,7 @@
 //! Exact selected connection, repository and provider-key material qualification.
 use crate::credential_material::IssuanceIdentity;
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
+use layer3_adapter::{GithubRepositoryScopeNeed, PlatformServiceRoute};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -100,15 +101,15 @@ pub struct ImageCredentialIdentity<'a> {
     pub authority: CredentialAuthorityIdentity<'a>,
 }
 
-// Rule — An image reopen uses material only from the same Sandbox, owner, complete credential source and exact admitted authority.
-#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures image_credential_identity_rule(observed, admitted, matched)))]
-pub fn image_credential_identity_matches(
-    observed: ImageCredentialIdentity<'_>,
-    admitted: ImageCredentialIdentity<'_>,
+// Rule — Credential sources match only when their variants and all recorded fields agree.
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures credential_source_identity_matches_rule(observed, admitted, matched)))]
+pub fn credential_source_identity_matches(
+    observed: CredentialSourceIdentity<'_>,
+    admitted: CredentialSourceIdentity<'_>,
 ) -> bool {
     use CredentialSourceIdentity::{Binding, Managed, ManagedConnection, Provided};
 
-    let source_matches = match (observed.source, admitted.source) {
+    match (observed, admitted) {
         (Managed, Managed) => true,
         (
             ManagedConnection {
@@ -150,21 +151,33 @@ pub fn image_credential_identity_matches(
                 }
         }
         _ => false,
-    };
-    let material = observed.authority;
-    let authorized = admitted.authority;
-    material_owner(
-        observed.sandbox,
-        admitted.sandbox,
-        observed.owner,
-        admitted.owner,
-        source_matches,
-    ) && material.generation == authorized.generation
-        && material.provider_key_id == authorized.provider_key_id
-        && material.provider_state_version == authorized.provider_state_version
-        && material.issued_at == authorized.issued_at
-        && material.expires_at == authorized.expires_at
-        && material.grant_fingerprint == authorized.grant_fingerprint
+    }
+}
+
+// Rule — Credential authorities match only when all six recorded fields agree.
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures credential_authority_identity_matches_rule(observed, admitted, matched)))]
+pub fn credential_authority_identity_matches(
+    observed: CredentialAuthorityIdentity<'_>,
+    admitted: CredentialAuthorityIdentity<'_>,
+) -> bool {
+    observed.generation == admitted.generation
+        && observed.provider_key_id == admitted.provider_key_id
+        && observed.provider_state_version == admitted.provider_state_version
+        && observed.issued_at == admitted.issued_at
+        && observed.expires_at == admitted.expires_at
+        && observed.grant_fingerprint == admitted.grant_fingerprint
+}
+
+// Rule — An image reopen uses material only from the same Sandbox, owner, complete credential source and exact admitted authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures image_credential_identity_rule(observed, admitted, matched)))]
+pub fn image_credential_identity_matches(
+    observed: ImageCredentialIdentity<'_>,
+    admitted: ImageCredentialIdentity<'_>,
+) -> bool {
+    observed.sandbox == admitted.sandbox
+        && observed.owner == admitted.owner
+        && credential_source_identity_matches(observed.source, admitted.source)
+        && credential_authority_identity_matches(observed.authority, admitted.authority)
 }
 
 // Rule — A recovered prepared issuance belongs to its exact immutable origin, generation and issued timestamp and has not expired.
@@ -345,17 +358,113 @@ pub fn mint_write_disposition<E>(write: &Result<bool, E>) -> MintWriteDispositio
     }
 }
 
-// Rule — A persisted result reconciles the mint only if its owner, source, authority, route and secret value all agree.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mint_result_matches_rule(observed_owner, owner, source, authority, route, material, result)))]
-pub fn mint_result_matches(
-    observed_owner: &str,
-    owner: &str,
-    source: bool,
-    authority: bool,
-    route: bool,
-    material: bool,
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MintRepositoryIdentity<'a> {
+    pub repository: &'a str,
+    pub required_scope: GithubRepositoryScopeNeed,
+    pub manage_url: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MintRouteIdentity<'a> {
+    pub service: &'a str,
+    pub catalog: &'a str,
+    pub alternatives: &'a [PlatformServiceRoute],
+    pub repository: Option<MintRepositoryIdentity<'a>>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MintMaterialIdentity<'a> {
+    pub owner: &'a str,
+    pub source: CredentialSourceIdentity<'a>,
+    pub authority: CredentialAuthorityIdentity<'a>,
+    pub route: Option<MintRouteIdentity<'a>>,
+    pub value: &'a str,
+}
+
+// Rule — Mint routes match only when their primary selectors, repository scope, and ordered alternatives agree exactly.
+#[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures mint_route_identity_matches_rule(&observed, &admitted, matched)))]
+pub fn mint_route_identity_matches(
+    observed: Option<MintRouteIdentity<'_>>,
+    admitted: Option<MintRouteIdentity<'_>>,
 ) -> bool {
-    observed_owner == owner && source && authority && route && material
+    use GithubRepositoryScopeNeed::{PublicRepo, Repo};
+
+    let (left, right) = match (&observed, &admitted) {
+        (None, None) => return true,
+        (Some(left), Some(right)) => (left, right),
+        _ => return false,
+    };
+    let same_repository = match (&left.repository, &right.repository) {
+        (None, None) => true,
+        (Some(left), Some(right)) => {
+            left.repository == right.repository
+                && matches!(
+                    (left.required_scope, right.required_scope),
+                    (PublicRepo, PublicRepo) | (Repo, Repo)
+                )
+                && left.manage_url == right.manage_url
+        }
+        _ => false,
+    };
+    if left.service != right.service
+        || left.catalog != right.catalog
+        || !same_repository
+        || left.alternatives.len() != right.alternatives.len()
+    {
+        return false;
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            left.alternatives@.len() == right.alternatives@.len(),
+            mint_route_identity_matches_rule(&observed, &admitted, true)
+                == mint_alternative_lists_match(left.alternatives, right.alternatives),
+            forall |i: int| 0 <= i < index ==>
+                #[trigger] mint_alternative_facts(&left.alternatives@[i])
+                    == mint_alternative_facts(&right.alternatives@[i]),
+    ))]
+    for index in 0..left.alternatives.len() {
+        let left_service = &left.alternatives[index];
+        let right_service = &right.alternatives[index];
+        let same_catalog = match (&left_service.catalog_id, &right_service.catalog_id) {
+            (None, None) => true,
+            (Some(left), Some(right)) => left.as_str() == right.as_str(),
+            _ => false,
+        };
+        if left_service.service_id.as_str() != right_service.service_id.as_str()
+            || left_service.slug.as_str() != right_service.slug.as_str()
+            || !same_catalog
+        {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                let differing = index as int;
+                assert(0 <= differing < left.alternatives@.len());
+                assert(!mint_alternative_lists_match(left.alternatives, right.alternatives)) by {
+                    if mint_alternative_lists_match(left.alternatives, right.alternatives) {
+                        assert(mint_alternative_facts(&left.alternatives@[differing])
+                            == mint_alternative_facts(&right.alternatives@[differing]));
+                        assert(false);
+                    }
+                }
+            }
+            return false;
+        }
+    }
+    true
+}
+
+// Rule — A persisted result reconciles the mint only if its owner, source, authority, route and secret value all agree.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mint_result_matches_rule(observed, admitted, result)))]
+pub fn mint_result_matches(
+    observed: MintMaterialIdentity<'_>,
+    admitted: MintMaterialIdentity<'_>,
+) -> bool {
+    observed.owner == admitted.owner
+        && credential_source_identity_matches(observed.source, admitted.source)
+        && credential_authority_identity_matches(observed.authority, admitted.authority)
+        && mint_route_identity_matches(observed.route, admitted.route)
+        && observed.value == admitted.value
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

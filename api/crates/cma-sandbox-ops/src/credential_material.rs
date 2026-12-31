@@ -1,6 +1,7 @@
 //! Non-secret authority evidence and redacted material shared by Sandbox credential operations.
 use crate::credential_material_rules::{
     self, CredentialAuthorityIdentity, CredentialSourceIdentity, ImageCredentialIdentity,
+    MintMaterialIdentity, MintRepositoryIdentity, MintRouteIdentity,
 };
 use cma_auth::SecretValue;
 use layer2_core::{
@@ -44,6 +45,37 @@ pub struct CredentialMaterial {
 }
 
 impl CredentialMaterial {
+    // formal: core — Compare the recorded owner, source, authority, route and key value of custody and this mint. | credential_material_rules::mint_result_matches
+    pub fn matches_mint(&self, minted: &Self) -> bool {
+        credential_material_rules::mint_result_matches(
+            self.mint_material_identity(),
+            minted.mint_material_identity(),
+        )
+    }
+
+    // formal: no decision — Borrow the exact persisted fields used for mint reconciliation.
+    fn mint_material_identity(&self) -> MintMaterialIdentity<'_> {
+        MintMaterialIdentity {
+            owner: self.owner.as_str(),
+            source: credential_source_identity(&self.source),
+            authority: credential_authority_identity(&self.authority),
+            route: self.github_route.as_ref().map(|route| MintRouteIdentity {
+                service: &route.service_id,
+                catalog: &route.catalog_id,
+                alternatives: &route.other_services,
+                repository: route
+                    .repository_scope
+                    .as_ref()
+                    .map(|scope| MintRepositoryIdentity {
+                        repository: &scope.repository,
+                        required_scope: scope.required_scope,
+                        manage_url: &scope.manage_url,
+                    }),
+            }),
+            value: self.value.expose(),
+        }
+    }
+
     // formal: core — Compare both full identity projections before the existing source and connection validators. | credential_material::image_credential_matches_exact_custody
     pub fn qualifies_image_reopen(
         &self,

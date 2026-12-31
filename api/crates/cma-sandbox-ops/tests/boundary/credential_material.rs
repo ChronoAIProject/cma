@@ -1,6 +1,7 @@
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use cma_sandbox_ops::credential_material::IssuanceIdentity;
 use cma_sandbox_ops::credential_material_rules::*;
+use layer3_adapter::{GithubRepositoryScopeNeed, PlatformServiceRoute};
 
 #[test]
 fn github_connection_matches_rule() {
@@ -393,21 +394,213 @@ fn mint_write_disposition_rule() {
 
 #[test]
 fn mint_result_matches_rule() {
-    assert!(mint_result_matches(
-        "owner", "owner", true, true, true, true
+    let alternatives = [];
+    let admitted = || MintMaterialIdentity {
+        owner: "owner",
+        source: CredentialSourceIdentity::Managed,
+        authority: CredentialAuthorityIdentity {
+            generation: 3,
+            provider_key_id: "provider",
+            provider_state_version: 2,
+            issued_at: "created",
+            expires_at: "expires",
+            grant_fingerprint: "grant",
+        },
+        route: Some(MintRouteIdentity {
+            service: "github",
+            catalog: "catalog",
+            alternatives: &alternatives,
+            repository: None,
+        }),
+        value: "fixture-value",
+    };
+    assert!(mint_result_matches(admitted(), admitted()));
+    assert!(!mint_result_matches(
+        MintMaterialIdentity {
+            owner: "foreign",
+            ..admitted()
+        },
+        admitted(),
+    ));
+    let mut changed = admitted();
+    changed.authority.generation = 4;
+    assert!(!mint_result_matches(changed, admitted()));
+    assert!(!mint_result_matches(
+        MintMaterialIdentity {
+            route: None,
+            ..admitted()
+        },
+        admitted(),
     ));
     assert!(!mint_result_matches(
-        "foreign", "owner", true, true, true, true
+        MintMaterialIdentity {
+            value: "other-value",
+            ..admitted()
+        },
+        admitted(),
     ));
     assert!(!mint_result_matches(
-        "owner", "owner", true, false, true, true
+        MintMaterialIdentity {
+            source: CredentialSourceIdentity::Provided { digest: "supplied" },
+            ..admitted()
+        },
+        admitted(),
     ));
-    assert!(!mint_result_matches(
-        "owner", "owner", true, true, false, true
+}
+
+#[test]
+fn credential_source_identity_matches_rule() {
+    use CredentialSourceIdentity::{Binding, Managed, ManagedConnection, Provided};
+
+    assert!(credential_source_identity_matches(Managed, Managed));
+    assert!(!credential_source_identity_matches(
+        Managed,
+        Provided { digest: "one" }
     ));
-    assert!(!mint_result_matches(
-        "owner", "owner", true, true, true, false
+    assert!(!credential_source_identity_matches(
+        Provided { digest: "one" },
+        Provided { digest: "two" },
     ));
+    assert!(!credential_source_identity_matches(
+        Binding {
+            id: "binding",
+            endpoint: Some("first")
+        },
+        Binding {
+            id: "binding",
+            endpoint: Some("second")
+        },
+    ));
+    assert!(!credential_source_identity_matches(
+        Binding {
+            id: "binding",
+            endpoint: None
+        },
+        Binding {
+            id: "binding",
+            endpoint: Some("")
+        },
+    ));
+    assert!(!credential_source_identity_matches(
+        ManagedConnection {
+            service: "github",
+            connection: "id",
+            repository: "one",
+            public_repository: true
+        },
+        ManagedConnection {
+            service: "github",
+            connection: "id",
+            repository: "one",
+            public_repository: false
+        },
+    ));
+}
+
+#[test]
+fn credential_authority_identity_matches_rule() {
+    let admitted = CredentialAuthorityIdentity {
+        generation: 3,
+        provider_key_id: "provider",
+        provider_state_version: 2,
+        issued_at: "created",
+        expires_at: "expires",
+        grant_fingerprint: "grant",
+    };
+    assert!(credential_authority_identity_matches(admitted, admitted));
+    for observed in [
+        CredentialAuthorityIdentity {
+            generation: 4,
+            ..admitted
+        },
+        CredentialAuthorityIdentity {
+            provider_key_id: "other",
+            ..admitted
+        },
+        CredentialAuthorityIdentity {
+            provider_state_version: 1,
+            ..admitted
+        },
+        CredentialAuthorityIdentity {
+            issued_at: "earlier",
+            ..admitted
+        },
+        CredentialAuthorityIdentity {
+            expires_at: "later",
+            ..admitted
+        },
+        CredentialAuthorityIdentity {
+            grant_fingerprint: "other",
+            ..admitted
+        },
+    ] {
+        assert!(!credential_authority_identity_matches(observed, admitted));
+    }
+}
+
+#[test]
+fn mint_route_identity_matches_rule() {
+    let first = PlatformServiceRoute {
+        service_id: "first".into(),
+        slug: "service-one".into(),
+        catalog_id: None,
+    };
+    let second = PlatformServiceRoute {
+        service_id: "second".into(),
+        slug: "service-two".into(),
+        catalog_id: Some("second-catalog".into()),
+    };
+    let alternatives = [first.clone(), second.clone()];
+    let reversed = [second, first];
+    let route = || MintRouteIdentity {
+        service: "github",
+        catalog: "github-catalog",
+        alternatives: &alternatives,
+        repository: Some(MintRepositoryIdentity {
+            repository: "owner/repository",
+            required_scope: GithubRepositoryScopeNeed::Repo,
+            manage_url: "https://example.test/manage",
+        }),
+    };
+    assert!(mint_route_identity_matches(None, None));
+    assert!(mint_route_identity_matches(Some(route()), Some(route())));
+    assert!(!mint_route_identity_matches(
+        Some(MintRouteIdentity {
+            catalog: "other-catalog",
+            ..route()
+        }),
+        Some(route()),
+    ));
+    assert!(!mint_route_identity_matches(
+        Some(MintRouteIdentity {
+            alternatives: &reversed,
+            ..route()
+        }),
+        Some(route()),
+    ));
+    assert!(!mint_route_identity_matches(
+        Some(MintRouteIdentity {
+            alternatives: &alternatives[..1],
+            ..route()
+        }),
+        Some(route()),
+    ));
+    assert!(!mint_route_identity_matches(
+        Some(MintRouteIdentity {
+            repository: None,
+            ..route()
+        }),
+        Some(route()),
+    ));
+    let mut wrong_scope = route();
+    wrong_scope.repository.as_mut().unwrap().required_scope = GithubRepositoryScopeNeed::PublicRepo;
+    assert!(!mint_route_identity_matches(
+        Some(wrong_scope),
+        Some(route())
+    ));
+    let mut wrong_url = route();
+    wrong_url.repository.as_mut().unwrap().manage_url = "https://example.test/other";
+    assert!(!mint_route_identity_matches(Some(wrong_url), Some(route())));
 }
 
 #[test]
