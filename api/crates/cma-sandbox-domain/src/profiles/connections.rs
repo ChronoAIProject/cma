@@ -22,13 +22,14 @@ impl SandboxProfileContent {
 
     /// A stable sequence lets the browser finish service integrations first,
     /// then connect the selected model provider before resource assignment.
+    // formal: core — Append the requirement selected by the actual model access and provider. | profiles::connection_rules::append_profile_model_requirement
     pub fn connection_services(&self) -> Vec<ServiceId> {
-        let provider = self.agent_provider.connection_services();
         let mut services = self.integration_connection_services();
-        services.push(ServiceId::new(match self.model_access {
-            ModelAccess::ChronoaiManaged => provider.managed,
-            ModelAccess::OwnCredentials => provider.subscription,
-        }));
+        super::connection_rules::append_profile_model_requirement(
+            &mut services,
+            self.model_access,
+            self.agent_provider.connection_services(),
+        );
         services
     }
 
