@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -284,3 +284,3 @@
+ ) -> bool {
+-    &&& (hold matches Some(wake) ==> result == StartupRetryAdmission::Hold(wake))
++    &&& (hold is Some ==> result is Hold)
+     &&& (hold is None && ready_at_ms <= deadline_ms ==> result == StartupRetryAdmission::Schedule(ready_at_ms))

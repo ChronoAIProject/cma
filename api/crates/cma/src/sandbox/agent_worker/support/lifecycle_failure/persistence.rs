@@ -3,11 +3,11 @@ use cma_am_mongo_primitives::transactions::commit_with;
 use cma_operation_runner::fenced_timeout::{
     startup_confirm_rollback_cause, startup_fence_allows_effect, startup_lease_phase,
     startup_open_origin, startup_read_completion, startup_retained_rollback,
-    startup_retry_attempt, startup_retry_within_deadline, startup_rollback_admission,
+    startup_retry_admission, startup_retry_attempt, startup_rollback_admission,
     startup_rollback_custody_refusal,
     startup_rollback_failure_evidence, startup_rollback_lease_in_scope, startup_snapshot_action,
     startup_write_completion, startup_write_witness, StartupOpenOrigin, StartupReadCompletion,
-    StartupRollbackAdmission, StartupRollbackFailureEvidence, StartupSnapshotAction,
+    StartupRetryAdmission, StartupRollbackAdmission, StartupRollbackFailureEvidence, StartupSnapshotAction,
     StartupWriteCompletion,
 };
 use mongodb::bson::serialize_to_bson;
@@ -388,7 +388,7 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
         }
     }
 
-    // formal: blocked — Apply startup_retry_within_deadline before BSON conversion and startup_write_completion after the guarded Store transaction. | fenced_timeout::driver::startup_retry_accepts_deadline_equality_without_overflow
+    // formal: blocked — Apply startup_retry_admission and startup_retry_attempt before the guarded Store write, then startup_write_completion to its result. | fenced_timeout::driver::startup_hold_takes_priority_over_the_ordinary_retry_deadline
     async fn schedule_retry(
         &self,
         context: &OperationContext,
@@ -397,23 +397,19 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
         if !(self.scope_is_current)() {
             return Ok(Confirmed::Superseded);
         }
-        if let Some(retry_not_before_ms) = self.startup_hold.get() {
-            return self
-                .writes
-                .custody
-                .schedule_startup_hold(
-                    self.claim,
-                    context,
-                    *retry_not_before_ms,
-                    self.scope_is_current,
-                )
-                .await;
-        }
-        if !startup_retry_within_deadline(ready_at_ms, context.lease.deadline_at_ms) {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "Agent retry exceeds deadline",
-            ));
-        }
+        let ready_at_ms = match startup_retry_admission(
+            self.startup_hold.get().copied(), ready_at_ms, context.lease.deadline_at_ms,
+        ) {
+            StartupRetryAdmission::Hold(retry_not_before_ms) => {
+                return self.writes.custody.schedule_startup_hold(
+                    self.claim, context, retry_not_before_ms, self.scope_is_current,
+                ).await;
+            }
+            StartupRetryAdmission::Schedule(ready_at_ms) => ready_at_ms,
+            StartupRetryAdmission::BeyondDeadline => {
+                return Err(SandboxStoreError::InvalidTransaction("Agent retry exceeds deadline"));
+            }
+        };
         let ready_at = mongodb::bson::DateTime::from_millis(ready_at_ms)
             .try_to_rfc3339_string()
             .map_err(|_| SandboxStoreError::InvalidTransaction("Invalid Agent retry date"))?;

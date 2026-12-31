@@ -636,6 +636,31 @@ pub fn startup_retry_within_deadline(ready_at_ms: i64, deadline_ms: i64) -> bool
     ready_at_ms <= deadline_ms
 }
 
+/// The Store path selected for a startup retry after the current scope check.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupRetryAdmission {
+    Hold(i64),
+    Schedule(i64),
+    BeyondDeadline,
+}
+
+/// Rule — A recorded startup hold takes priority. An ordinary retry may run at or before the deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_retry_admission_result(hold, ready_at_ms, deadline_ms, result)))]
+pub fn startup_retry_admission(
+    hold: Option<i64>,
+    ready_at_ms: i64,
+    deadline_ms: i64,
+) -> StartupRetryAdmission {
+    match hold {
+        Some(not_before_ms) => StartupRetryAdmission::Hold(not_before_ms),
+        None if startup_retry_within_deadline(ready_at_ms, deadline_ms) => {
+            StartupRetryAdmission::Schedule(ready_at_ms)
+        }
+        None => StartupRetryAdmission::BeyondDeadline,
+    }
+}
+
 /// Attempt values for the retry predicate, update and readback witness.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]

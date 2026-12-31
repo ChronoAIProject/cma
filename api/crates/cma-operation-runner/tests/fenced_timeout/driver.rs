@@ -221,6 +221,21 @@ fn startup_retry_increments_the_exact_attempt_without_wrapping() {
 }
 
 #[test]
+fn startup_hold_takes_priority_over_the_ordinary_retry_deadline() {
+    use cma_operation_runner::fenced_timeout::{startup_retry_admission, StartupRetryAdmission};
+
+    for (hold, ready, deadline, expected) in [
+        (Some(9), 30, 29, StartupRetryAdmission::Hold(9)),
+        (Some(i64::MAX), i64::MIN, 0, StartupRetryAdmission::Hold(i64::MAX)),
+        (None, 29, 29, StartupRetryAdmission::Schedule(29)),
+        (None, i64::MIN, 29, StartupRetryAdmission::Schedule(i64::MIN)),
+        (None, 30, 29, StartupRetryAdmission::BeyondDeadline),
+    ] {
+        assert_eq!(startup_retry_admission(hold, ready, deadline), expected);
+    }
+}
+
+#[test]
 fn startup_open_pin_only_reads_back_an_unknown_write_with_a_witness() {
     let witness = String::from("exact Open witness");
     for (attempt, expected) in [
