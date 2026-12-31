@@ -68,7 +68,7 @@ pub(crate) use shell_settings::{BackendFreeConfig, StartupConfig};
 use cma_agent_manager::config::feature_switches;
 pub(crate) use cma_agent_manager::config::migration::{migration_flag, migration_lookup};
 mod features;
-pub(crate) mod task_audit;
+pub(crate) use cma_core_store::task_audit;
 use cma_agent_manager::config::bot_father;
 use cma_agent_manager::config::browser_session;
 use cma_agent_manager::config::task_experience;
