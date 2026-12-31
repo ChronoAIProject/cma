@@ -1,3 +1,4 @@
+use crate::work_lease_renewal::rules::choose_time;
 verus! {
 
 pub open spec fn retain_work_step_rule(

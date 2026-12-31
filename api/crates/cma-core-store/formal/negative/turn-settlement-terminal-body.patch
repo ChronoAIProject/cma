@@ -1,6 +1,6 @@
 --- a/src/stale_turns/settlement/rules.rs
 +++ b/src/stale_turns/settlement/rules.rs
-@@ -151,3 +151,3 @@
+@@ -149,3 +149,3 @@
          TurnEnd::Failed(ended) => !interrupted && ended == turn,
 -        TurnEnd::Interrupted(ended) => interrupted && ended == turn,
 +        TurnEnd::Interrupted(ended) => ended == turn,

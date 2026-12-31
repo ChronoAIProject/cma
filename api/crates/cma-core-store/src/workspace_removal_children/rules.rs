@@ -1,8 +1,6 @@
 //! Decide lineage and finality over the exact Workspace removal victims.
 
 #[cfg(verus_keep_ghost)]
-use crate::workspaces::rules::{cell_matches, StoredCell};
-#[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");

@@ -66,7 +66,7 @@ pub fn slot_is_available(reserved: Option<u64>, maximum: u64) -> bool {
 }
 
 // Rule — Every value except null is stored. `null` is absent for a missing field.
-#[cfg_attr(verus_keep_ghost, verus_spec(field => ensures stored_field_rule(null, field)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(field => ensures prepare_field_rule(null, field)))]
 pub fn stored_field(null: Option<bool>) -> StoredField {
     match null {
         None => StoredField::Missing,

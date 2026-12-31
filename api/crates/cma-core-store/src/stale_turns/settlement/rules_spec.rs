@@ -1,3 +1,4 @@
+use crate::workspaces::rules::{cell_matches, StoredCell};
 verus! {
 
 pub open spec fn settlement_owner_rule(owner: SettlementOwner<'_>, current: bool) -> bool {

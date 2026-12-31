@@ -1,6 +1,6 @@
 --- a/src/stale_turns/settlement/rules_spec.rs
 +++ b/src/stale_turns/settlement/rules_spec.rs
-@@ -60,3 +60,3 @@
+@@ -61,3 +61,3 @@
  pub open spec fn settlement_receipt_rule(receipt: StoredReceipt<'_>, proof: &str, terminal: u64, key: &str, same: bool) -> bool {
 -    same <==> {
 +    same ==> {

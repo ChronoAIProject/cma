@@ -1,6 +1,6 @@
 --- a/src/work_schema/active_receiver/rules.rs
 +++ b/src/work_schema/active_receiver/rules.rs
-@@ -92,3 +92,2 @@
+@@ -93,3 +93,2 @@
          && !evidence.member.is_empty()
 -        && evidence.shard_is_owned
          && generation > 0

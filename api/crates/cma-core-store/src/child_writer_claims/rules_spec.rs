@@ -1,3 +1,4 @@
+use crate::workspaces::rules::{cell_matches, StoredCell};
 verus! {
 
 pub open spec fn claim_revision_rule(observed: u64, claimed: u64, next: bool) -> bool {

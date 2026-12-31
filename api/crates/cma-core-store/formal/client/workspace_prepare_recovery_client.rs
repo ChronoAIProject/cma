@@ -45,7 +45,7 @@ verus! {
         let missing = stored_field(None);
         let null = stored_field(Some(true));
         let stored = stored_field(Some(false));
-        assert(missing is Missing && null is Null && stored is Stored); // checks stored_field_rule as prepare-recovery-field with workspace_prepare_recovery_client::a_null_field_is_not_stored in workspace_prepare_recovery::recovery_rules_open_only_a_discarded_or_failed_preparation
+        assert(missing is Missing && null is Null && stored is Stored); // checks prepare_field_rule as prepare-recovery-field with workspace_prepare_recovery_client::a_null_field_is_not_stored in workspace_prepare_recovery::recovery_rules_open_only_a_discarded_or_failed_preparation
     }
 
     pub fn only_a_stored_removal_counts_slots() {

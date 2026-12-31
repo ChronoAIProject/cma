@@ -1,3 +1,4 @@
+use crate::workspaces::rules::{cell_matches, StoredCell};
 verus! {
 
 pub open spec fn names_each_other(agent: VictimAgent<'_>, worktree: VictimWorktree<'_>) -> bool {

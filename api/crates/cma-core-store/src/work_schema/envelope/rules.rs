@@ -263,7 +263,7 @@ pub fn lease_identity_is_complete(
 }
 
 // Rule — An absent text stays absent. A text is kept, and a blank one only where the field allows it.
-#[cfg_attr(verus_keep_ghost, verus_spec(kept => ensures stored_text_rule(stored, blank_allowed, kept)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(kept => ensures envelope_text_rule(stored, blank_allowed, kept)))]
 pub fn stored_text_is_kept(stored: StoredText, blank_allowed: bool) -> Option<bool> {
     match stored {
         StoredText::Absent => Some(false),

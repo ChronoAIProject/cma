@@ -1,6 +1,6 @@
 --- a/src/workspace_removal_preparation/rules_spec.rs
 +++ b/src/workspace_removal_preparation/rules_spec.rs
-@@ -29,3 +29,3 @@
+@@ -30,3 +30,3 @@
  pub open spec fn removal_children_rule(request: RemovalRequest, matches_admitted: bool, kept: bool) -> bool {
 -    kept <==> (request is Continues ==> matches_admitted)
 +    kept ==> (request is Continues ==> matches_admitted)

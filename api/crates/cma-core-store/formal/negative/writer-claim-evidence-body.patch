@@ -1,6 +1,6 @@
 --- a/src/child_writer_claims/rules.rs
 +++ b/src/child_writer_claims/rules.rs
-@@ -122,3 +122,3 @@
+@@ -120,3 +120,3 @@
          Some(same) => same,
 -        None => false,
 +        None => true,

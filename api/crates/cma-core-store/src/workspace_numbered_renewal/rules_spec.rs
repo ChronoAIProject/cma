@@ -1,3 +1,8 @@
+use crate::work_claim_authority::rules::{
+    above, at_least, or_default, same_value, server_time_passes, server_time_rule, ServerTimeTest,
+    StoredValue,
+};
+use crate::work_lease_renewal::rules::choose_time;
 verus! {
 
 pub open spec fn numbered_claim_fence_rule(fields: ClaimFenceFields) -> bool {

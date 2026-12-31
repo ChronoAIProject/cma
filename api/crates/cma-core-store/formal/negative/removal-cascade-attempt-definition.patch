@@ -1,6 +1,6 @@
 --- a/src/workspace_removal_cascade/rules_spec.rs
 +++ b/src/workspace_removal_cascade/rules_spec.rs
-@@ -124,3 +124,3 @@
+@@ -125,3 +125,3 @@
  pub open spec fn cascade_attempt_rule(failure: AttemptFailure, again: bool) -> bool {
 -    again <==> (failure matches AttemptFailure::Driver { transient } && transient)
 +    again ==> (failure matches AttemptFailure::Driver { transient } && transient)

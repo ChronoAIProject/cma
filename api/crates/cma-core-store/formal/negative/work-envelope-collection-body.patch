@@ -3,5 +3,6 @@
 @@ -294,3 +294,3 @@
  pub fn collection_has_envelope(collection: &str) -> bool {
 -    collection == "sandboxes" || collection == "workspaces"
+-}
 +    collection == "sandboxes"
- }
++}

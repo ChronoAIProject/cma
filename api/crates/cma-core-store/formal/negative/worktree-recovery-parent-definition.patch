@@ -1,6 +1,6 @@
 --- a/src/agent_worktree_recovery/rules_spec.rs
 +++ b/src/agent_worktree_recovery/rules_spec.rs
-@@ -85,3 +85,3 @@
+@@ -86,3 +86,3 @@
      forall |row: StoredRow, read: spec_fn(LockTerm) -> int|
 -        #[trigger] five_selected(terms, row, read) <==> {
 +        #[trigger] five_selected(terms, row, read) ==> {

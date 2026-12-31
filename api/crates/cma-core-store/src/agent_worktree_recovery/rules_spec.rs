@@ -1,3 +1,4 @@
+use crate::workspaces::rules::{cell_matches, StoredCell};
 verus! {
 
 pub open spec fn recovery_caller_rule(caller: RecoveryCaller<'_>, visible: bool) -> bool {

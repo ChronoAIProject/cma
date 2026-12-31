@@ -4,8 +4,6 @@ use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
 
 #[cfg(verus_keep_ghost)]
-use crate::workspaces::rules::{cell_matches, StoredCell};
-#[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");

@@ -1,6 +1,6 @@
 --- a/src/agent_worktree_recovery/rules.rs
 +++ b/src/agent_worktree_recovery/rules.rs
-@@ -256,3 +256,3 @@
+@@ -254,3 +254,3 @@
          && (agent.revision > agent.written_revision
 -            || (agent.revision == agent.written_revision && agent.same_lease))
 -}

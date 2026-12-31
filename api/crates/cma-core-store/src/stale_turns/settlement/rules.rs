@@ -1,8 +1,6 @@
 //! Decide who may settle a stale turn, what its transaction locks and what confirms its receipt.
 
 #[cfg(verus_keep_ghost)]
-use crate::workspaces::rules::{cell_matches, StoredCell};
-#[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");

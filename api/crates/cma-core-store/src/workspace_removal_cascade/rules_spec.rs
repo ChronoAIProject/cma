@@ -1,3 +1,4 @@
+use crate::workspaces::rules::{cell_matches, StoredCell};
 verus! {
 
 pub open spec fn cascade_parent_rule(parent: CascadeParent<'_>, allowed: bool) -> bool {

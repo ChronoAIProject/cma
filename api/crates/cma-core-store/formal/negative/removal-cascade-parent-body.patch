@@ -1,6 +1,6 @@
 --- a/src/workspace_removal_cascade/rules.rs
 +++ b/src/workspace_removal_cascade/rules.rs
-@@ -30,3 +30,2 @@
+@@ -28,3 +28,2 @@
          && parent.sandbox == parent.claimed_sandbox
 -        && parent.owner == parent.claimed_owner
  }

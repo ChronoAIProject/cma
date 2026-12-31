@@ -1,6 +1,6 @@
 --- a/src/child_writer_claims/rules_spec.rs
 +++ b/src/child_writer_claims/rules_spec.rs
-@@ -17,3 +17,3 @@
+@@ -18,3 +18,3 @@
  pub open spec fn claim_inspection_rule(marker: InspectionMarker<'_>, held: bool) -> bool {
 -    held <==> {
 +    held ==> {

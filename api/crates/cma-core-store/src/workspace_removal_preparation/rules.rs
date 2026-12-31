@@ -1,7 +1,5 @@
 //! Decide whether a Workspace removal may start or go on and who settles it.
 
-#[cfg(verus_keep_ghost)]
-use crate::workspaces::rules::{cell_matches, StoredCell};
 use cma_sandbox_domain::lease::OpExecPhase;
 use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus};
 #[cfg(verus_keep_ghost)]

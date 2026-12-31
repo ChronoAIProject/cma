@@ -29,7 +29,7 @@ pub open spec fn recovery_slot_rule(reserved: Option<u64>, maximum: u64, availab
     }
 }
 
-pub open spec fn stored_field_rule(null: Option<bool>, field: StoredField) -> bool {
+pub open spec fn prepare_field_rule(null: Option<bool>, field: StoredField) -> bool {
     &&& (field is Missing <==> null is None)
     &&& (field is Stored <==> null == Some(false))
 }

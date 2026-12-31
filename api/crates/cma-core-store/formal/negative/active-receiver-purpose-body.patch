@@ -1,6 +1,6 @@
 --- a/src/work_schema/active_receiver/rules.rs
 +++ b/src/work_schema/active_receiver/rules.rs
-@@ -115,3 +115,3 @@
+@@ -116,3 +116,3 @@
  pub fn requires_due_delivery(purpose: ActiveReceiverPurpose) -> bool {
 -    matches!(purpose, ActiveReceiverPurpose::CredentialDelivery)
 +    matches!(purpose, ActiveReceiverPurpose::Workspace)

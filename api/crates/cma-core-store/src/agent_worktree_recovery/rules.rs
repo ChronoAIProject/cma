@@ -1,8 +1,6 @@
 //! Decide who may recover the Worktree of a failed Agent, what the recovery locks and what proves it.
 
 #[cfg(verus_keep_ghost)]
-use crate::workspaces::rules::{cell_matches, StoredCell};
-#[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");

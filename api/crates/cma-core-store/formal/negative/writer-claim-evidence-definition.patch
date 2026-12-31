@@ -1,6 +1,6 @@
 --- a/src/child_writer_claims/rules_spec.rs
 +++ b/src/child_writer_claims/rules_spec.rs
-@@ -35,3 +35,3 @@
+@@ -36,3 +36,3 @@
  pub open spec fn claim_evidence_rule(same: Option<bool>, proved: bool) -> bool {
 -    proved <==> same == Some(true)
 +    proved ==> same == Some(true)

@@ -97,7 +97,7 @@ verus! {
         let text = stored_text_is_kept(StoredText::Text, blank_allowed);
         let absent = stored_text_is_kept(StoredText::Absent, blank_allowed);
         let foreign = stored_text_is_kept(StoredText::Other, blank_allowed);
-        assert((blank is Some <==> blank_allowed) && (text matches Some(kept) && kept) && (absent matches Some(kept) && !kept) && foreign is None); // checks stored_text_rule as work-envelope-text with work_envelope_client::a_blank_text_is_kept_only_where_allowed in work_envelope::envelope_rules_keep_every_version_marker_and_field
+        assert((blank is Some <==> blank_allowed) && (text matches Some(kept) && kept) && (absent matches Some(kept) && !kept) && foreign is None); // checks envelope_text_rule as work-envelope-text with work_envelope_client::a_blank_text_is_kept_only_where_allowed in work_envelope::envelope_rules_keep_every_version_marker_and_field
     }
 
     pub fn a_missing_flag_reads_as_false(value: bool) {

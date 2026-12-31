@@ -1,11 +1,7 @@
 //! Classify the observed Workspace parent and bound the deferral revision.
 
-#[cfg(verus_keep_ghost)]
-use crate::work_claim_authority::rules::time_is;
 use crate::work_claim_authority::rules::StoredTime;
 use crate::workspace_numbered_renewal::rules::claim_labels;
-#[cfg(verus_keep_ghost)]
-use crate::workspace_numbered_renewal::rules::numbered_claim_labels_rule;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]

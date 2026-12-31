@@ -1,3 +1,5 @@
+use crate::work_claim_authority::rules::time_is;
+use crate::workspace_numbered_renewal::rules::numbered_claim_labels_rule;
 verus! {
 
 pub open spec fn orphan_parent_rule(owner: &str, observed_owner: Option<&str>, result: OrphanParent) -> bool {

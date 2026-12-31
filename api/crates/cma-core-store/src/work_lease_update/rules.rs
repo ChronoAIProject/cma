@@ -1,8 +1,6 @@
 //! Select compatibility clauses for a submitted work replacement.
 
 #[cfg(verus_keep_ghost)]
-use crate::work_lease_renewal::rules::choose_time;
-#[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");

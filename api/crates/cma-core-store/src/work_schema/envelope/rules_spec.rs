@@ -81,7 +81,7 @@ pub open spec fn lease_identity_rule(
     complete <==> operation@.len() > 0 && owner@.len() > 0 && 1 <= originating <= fence
 }
 
-pub open spec fn stored_text_rule(stored: StoredText, blank_allowed: bool, kept: Option<bool>) -> bool {
+pub open spec fn envelope_text_rule(stored: StoredText, blank_allowed: bool, kept: Option<bool>) -> bool {
     &&& (kept is None <==> stored is Other || (stored is Blank && !blank_allowed))
     &&& (kept matches Some(text) ==> (text <==> !(stored is Absent)))
 }

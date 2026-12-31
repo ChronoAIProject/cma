@@ -1,6 +1,6 @@
 --- a/src/workspace_removal_cascade/rules_spec.rs
 +++ b/src/workspace_removal_cascade/rules_spec.rs
-@@ -13,3 +13,3 @@
+@@ -14,3 +14,3 @@
      match phase {
 -        OpExecPhase::Executing => proof.stored@ == "executing"@ && proof.guard is DeadlineIsAhead,
 +        OpExecPhase::Executing => proof.stored@ == "executing"@,

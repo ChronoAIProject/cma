@@ -1,6 +1,6 @@
 --- a/src/workspace_numbered_renewal/rules.rs
 +++ b/src/workspace_numbered_renewal/rules.rs
-@@ -39,3 +39,3 @@
+@@ -40,3 +40,3 @@
          removing: ("removing", "remove_workspace"),
 -        phases: ["executing", "fencing_rollback"],
 +        phases: ["executing", "effect_pending"],

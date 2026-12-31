@@ -1,3 +1,7 @@
+use crate::work_claim_authority::rules::{
+    above, at_least, is_nullish, or_default, server_time_passes, server_time_rule, ServerTimeTest,
+    StoredValue,
+};
 verus! {
 
 pub open spec fn row_shard_rule(stored: Option<i64>, expected: u16, current: bool) -> bool {

@@ -1,6 +1,6 @@
 --- a/src/workspace_orphan_deferral/rules.rs
 +++ b/src/workspace_orphan_deferral/rules.rs
-@@ -63,3 +63,3 @@
+@@ -59,3 +59,3 @@
              DeferredOperation::SameEnded {
 -                lease: StoredTime::Due,
 +                lease: StoredTime::Held,
