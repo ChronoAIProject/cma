@@ -34,7 +34,7 @@ pub fn visit_span(
 }
 
 /// Positions start at one and end at the captured head.
-#[cfg_attr(verus_keep_ghost, verus_spec(inside => ensures log_position_rule(sequence, head, inside)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(inside => ensures requested_position_rule(sequence, head, inside)))]
 pub fn position_in_log(sequence: u64, head: u64) -> bool {
     sequence != 0 && sequence <= head
 }

@@ -11,7 +11,7 @@ pub open spec fn log_visit_span_rule(after: u64, through: u64, limit: u16, prede
     }
 }
 
-pub open spec fn log_position_rule(sequence: u64, head: u64, inside: bool) -> bool {
+pub open spec fn requested_position_rule(sequence: u64, head: u64, inside: bool) -> bool {
     inside == (0 < sequence <= head)
 }
 

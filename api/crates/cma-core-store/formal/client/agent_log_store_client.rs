@@ -20,7 +20,7 @@ pub fn a_position_is_inside_the_captured_log() {
     let first = position_in_log(1, 4);
     let last = position_in_log(4, 4);
     let later = position_in_log(5, 4);
-    assert(!zero && first && last && !later); // checks log_position_rule with agent_log_store_client::a_position_is_inside_the_captured_log in agent_log_store::a_point_is_read_only_inside_the_captured_log
+    assert(!zero && first && last && !later); // checks requested_position_rule with agent_log_store_client::a_position_is_inside_the_captured_log in agent_log_store::a_point_is_read_only_inside_the_captured_log
 }
 
 pub fn a_command_owns_one_operation_and_one_turn(agent: &str, other: &str, found: u8)
