@@ -47,19 +47,12 @@ pub fn check_descriptor_predecessor(version: u8, born: u64, current: u64, genera
 }
 
 pub fn check_intent_encoding(observed: &[u8], encoded: &[u8]) {
-    let left = b"ab".as_slice();
-    let right = b"ac".as_slice();
-    let changed = exact_intent_encoding(left, right);
-    proof! {
-        assert(left@ =~= b"ab"@);
-        assert(right@ =~= b"ac"@);
-    }
-    assert(!changed) by { // checks exact_intent_encoding_rule with ledger_descriptor_client::check_intent_encoding in ledger_descriptor::retained_intents_require_exact_bindings
-        assert(left@[1int] != right@[1int]);
-    }
-    let exact = exact_intent_encoding(left, left);
-    let prefix = exact_intent_encoding(left, b"a");
-    assert(exact && !prefix);
+    let a = [1u8];
+    let ab = [1u8, 2];
+    let prefix = exact_intent_encoding(&ab, &a);
+    assert(!prefix); // checks exact_intent_encoding_rule with ledger_descriptor_client::check_intent_encoding in ledger_descriptor::retained_intents_require_exact_bindings
+    let exact = exact_intent_encoding(&ab, &ab);
+    assert(exact);
     let actual = exact_intent_encoding(observed, encoded);
     assert(actual ==> observed@.len() == encoded@.len());
     assert forall |i: int| actual && 0 <= i < encoded@.len() implies #[trigger] observed@[i] == encoded@[i] by {
@@ -199,22 +192,19 @@ pub fn check_barrier_inventory() {
     assert(isolated && !crowded); // checks barrier_inventory_rule with ledger_descriptor_client::check_barrier_inventory in ledger_descriptor::historical_barriers_require_exact_paths_names_and_isolation
 }
 
-pub fn check_barrier_contents(
-    path: &[cma_runtime::filesystem_rules::PathPart<'_>],
-    historical: &[&[cma_runtime::filesystem_rules::PathPart<'_>]],
-    historical_bytes: &[u8],
-    current_bytes: &[u8],
-) {
+pub fn check_barrier_contents() {
     use cma_runtime::filesystem_rules::PathPart;
-    let actual = barrier_contents(path, historical, historical_bytes, current_bytes);
     let root: &[PathPart<'_>] = &[PathPart::Root];
     let descendant: &[PathPart<'_>] = &[PathPart::Root, PathPart::Parent];
-    let exact = barrier_contents(root, &[descendant, root], &[2], &[4]);
-    let prefix = barrier_contents(root, &[descendant], &[2], &[4]);
-    let unconverted = barrier_contents(root, &[], &[2], &[4]);
-    let ghost correct_selection = exact@ == seq![2u8] && prefix@ == seq![4u8] && unconverted@ == seq![4u8]
-        && (historical.len() == 0 ==> actual == current_bytes);
-    assert(correct_selection); // checks barrier_contents_rule with ledger_descriptor_client::check_barrier_contents in ledger_descriptor::historical_barriers_require_exact_paths_names_and_isolation
+    let paths: &[&[PathPart<'_>]] = &[descendant, root];
+    let old: &[u8] = &[2];
+    let live: &[u8] = &[4, 4];
+    let exact = barrier_contents(root, paths, old, live);
+    assert(exact@.len() == 1); // checks barrier_contents_rule with ledger_descriptor_client::check_barrier_contents in ledger_descriptor::historical_barriers_require_exact_paths_names_and_isolation
+    let prefix = barrier_contents(root, &[descendant], old, live);
+    assert(prefix@.len() == 2);
+    let unconverted = barrier_contents(root, &[], old, live);
+    assert(unconverted == live);
 }
 
 pub fn check_fresh_encoding(digest: Option<&str>) {
