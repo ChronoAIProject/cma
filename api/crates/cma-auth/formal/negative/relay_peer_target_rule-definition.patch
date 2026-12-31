@@ -1,12 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -237,5 +237,5 @@
+@@ -237,3 +237,3 @@
  ) -> bool {
 -    accepted <==> method@ =~= "GET"@ && relay_target_matches_rule(bound, method, digest, true)
--}
--
--}
 +    accepted ==> method@ =~= "GET"@ && relay_target_matches_rule(bound, method, digest, true)
-+}
-+
-+}
+ }
