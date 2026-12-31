@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/execution/rules.rs
++++ b/src/trigger_first_messages/execution/rules.rs
+@@ -68,3 +68,3 @@
+     };
+-    proof.same_claim && !proof.has_ended && lives
++    proof.same_claim && !proof.has_ended
+ }

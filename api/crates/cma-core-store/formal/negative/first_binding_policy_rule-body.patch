@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/rules.rs
++++ b/src/trigger_first_messages/rules.rs
+@@ -58,3 +58,3 @@
+         Some(revision) => revision,
+-        None => 0,
++        None => 1,
+     }

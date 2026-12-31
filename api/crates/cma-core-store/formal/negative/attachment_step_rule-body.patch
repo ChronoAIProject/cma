@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/attachment/rules.rs
++++ b/src/trigger_first_messages/attachment/rules.rs
+@@ -22,3 +22,3 @@
+         AttachmentStep::Nothing
+-    } else if is_bound {
++    } else if !is_bound {
+         AttachmentStep::Prove

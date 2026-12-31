@@ -1,0 +1,9 @@
+--- a/src/trigger_first_messages/execution/rules.rs
++++ b/src/trigger_first_messages/execution/rules.rs
+@@ -91,4 +91,5 @@
+     match status {
+-        SandboxStatus::Failed | SandboxStatus::Retiring | SandboxStatus::Retired => false,
++        SandboxStatus::Failed | SandboxStatus::Retired => false,
+         SandboxStatus::Provisioning
++        | SandboxStatus::Retiring
+         | SandboxStatus::Active

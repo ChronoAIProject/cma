@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/execution/rules_spec.rs
++++ b/src/trigger_first_messages/execution/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn execution_agent_rule(is_live: bool, is_stopping: bool, executes: bool) -> bool {
+-    executes <==> is_live && !is_stopping
++    executes ==> is_live
+ }

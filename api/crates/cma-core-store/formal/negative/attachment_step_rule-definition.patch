@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/attachment/rules_spec.rs
++++ b/src/trigger_first_messages/attachment/rules_spec.rs
+@@ -6,3 +6,3 @@
+         AttachmentStep::Prove => has_message && is_bound,
+-        AttachmentStep::Bind => has_message && !is_bound,
++        AttachmentStep::Bind => has_message,
+     }

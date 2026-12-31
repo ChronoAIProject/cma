@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/execution/rules_spec.rs
++++ b/src/trigger_first_messages/execution/rules_spec.rs
+@@ -31,3 +31,3 @@
+ pub open spec fn execution_parent_rule(status: SandboxStatus, executes: bool) -> bool {
+-    !executes <==> status is Failed || status is Retiring || status is Retired
++    status is Failed || status is Retired ==> !executes
+ }

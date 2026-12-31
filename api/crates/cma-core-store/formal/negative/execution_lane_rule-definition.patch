@@ -1,0 +1,7 @@
+--- a/src/trigger_first_messages/execution/rules_spec.rs
++++ b/src/trigger_first_messages/execution/rules_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn execution_lane_rule(proof: LaneProof, free: bool) -> bool {
+-    free <==> {
++    free ==> {
+         &&& !proof.is_leased
