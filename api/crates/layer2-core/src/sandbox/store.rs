@@ -132,7 +132,6 @@ pub use agent_work_prepared_open_ready::{
 mod agent_work_identity;
 mod agent_work_transition_validation;
 mod agent_work_validation;
-mod agent_worktree_validation;
 mod missing_runtime_stop {
     use super::AgentRuntimeLineage;
     use crate::sandbox::{Agent, Sandbox};

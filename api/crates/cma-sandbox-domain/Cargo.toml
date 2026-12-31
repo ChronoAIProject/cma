@@ -5256,3 +5256,23 @@ items = [
     "sandbox::store::memory::agent_lifecycle::startup::interruption::MemoryStartupInterruption::cutoff_seq",
     "sandbox::store::memory::agent_lifecycle::startup::interruption::MemoryStartupInterruption::matches",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the exact Worktree delta under the existing Agent publication."
+items = [
+    "sandbox::store::agent_worktree_validation",
+    "sandbox::store::agent_worktree_validation::VersionedWorktree",
+    "sandbox::store::agent_worktree_validation::VersionedWorktree::expected_revision",
+    "sandbox::store::agent_worktree_validation::VersionedWorktree::worktree",
+    "sandbox::store::agent_worktree_validation::validate_worktree_delta",
+    "sandbox::store::agent_worktree_validation::PublicationKind",
+    "sandbox::store::agent_worktree_validation::PublicationKind::Intent",
+    "sandbox::store::agent_worktree_validation::PublicationKind::StartupNotice",
+    "sandbox::store::agent_worktree_validation::PublicationKind::Retry",
+    "sandbox::store::agent_worktree_validation::PublicationKind::WorkspaceBound",
+    "sandbox::store::agent_worktree_validation::PublicationKind::Advance",
+    "sandbox::store::agent_worktree_validation::PublicationKind::StartupFailure",
+    "sandbox::store::agent_worktree_validation::PublicationKind::Stop",
+    "sandbox::store::agent_worktree_validation::PublicationKind::Delete",
+]

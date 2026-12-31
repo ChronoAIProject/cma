@@ -9,7 +9,7 @@ use super::agent_work_evidence_validation::{
 use super::agent_work_transition_validation::{
     classify_publication, validate_position, PublicationKind,
 };
-use super::agent_worktree_validation::validate_worktree_delta;
+use cma_sandbox_domain::sandbox::store::agent_worktree_validation::validate_worktree_delta;
 use super::retired_cleanup::{
     retired_sandbox_cleanup_is_absent, validate_retired_initial_worktree_cleanup,
 };
@@ -194,7 +194,7 @@ fn validate_mutation(
     let kind = classify_publication(current, current_worktree, mutation, retired_process_absent)?;
     validate_agent_delta(current, &mutation.agent, mutation, kind)?;
     validate_work_delta(current, mutation, kind)?;
-    validate_worktree_delta(current_worktree, mutation, kind)?;
+    validate_worktree_delta(current_worktree, mutation.worktree.as_ref(), kind)?;
     validate_evidence(current, mutation, kind)
 }
 

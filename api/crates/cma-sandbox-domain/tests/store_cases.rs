@@ -1735,3 +1735,60 @@ fn startup_interruption_keeps_fence_sequence_and_same_fence_identity() {
     agent.hydrate_operation_lease(Some(successor));
     assert!(interruption.matches(&agent));
 }
+
+#[test]
+fn worktree_publication_keeps_exact_identity_and_commit() {
+    use cma_sandbox_domain::sandbox::store::agent_worktree_validation::{
+        validate_worktree_delta, PublicationKind, VersionedWorktree,
+    };
+    use cma_sandbox_domain::status::WorktreeStatus;
+    use cma_sandbox_domain::worktree::Worktree;
+    use cma_types::{AgentId, SubjectId, WorkspaceId, WorktreeId};
+
+    let current = Worktree {
+        id: WorktreeId("worktree".into()),
+        workspace_id: WorkspaceId("workspace".into()),
+        sandbox_id: SandboxId("sandbox".into()),
+        owner: SubjectId("owner".into()),
+        name: "primary".into(),
+        path: "/home/cma/primary".into(),
+        branch: "agent/topic".into(),
+        base_commit: String::new(),
+        status: WorktreeStatus::Creating,
+        agent_id: Some(AgentId("agent".into())),
+        revision: 9,
+    };
+    let mut bound = VersionedWorktree {
+        expected_revision: 9,
+        worktree: current.clone(),
+    };
+    bound.worktree.revision = 10;
+    let conflict = Err(SandboxStoreError::Conflict);
+    for len in [40, 64] {
+        bound.worktree.base_commit = "A".repeat(len);
+        assert_eq!(validate_worktree_delta(&current, Some(&bound), PublicationKind::WorkspaceBound), Ok(()));
+    }
+    let mut wrong = bound.clone();
+    wrong.worktree.branch = "agent/other".into();
+    assert_eq!(validate_worktree_delta(&current, Some(&wrong), PublicationKind::WorkspaceBound), conflict);
+    wrong = bound.clone();
+    wrong.worktree.base_commit = "g".repeat(40);
+    assert_eq!(validate_worktree_delta(&current, Some(&wrong), PublicationKind::WorkspaceBound), conflict);
+    wrong = bound.clone();
+    wrong.expected_revision -= 1;
+    assert_eq!(validate_worktree_delta(&current, Some(&wrong), PublicationKind::WorkspaceBound), conflict);
+    assert_eq!(validate_worktree_delta(&current, None, PublicationKind::WorkspaceBound), conflict);
+
+    let mut failed = VersionedWorktree { expected_revision: 9, worktree: current.clone() };
+    failed.worktree.status = WorktreeStatus::Failed;
+    failed.worktree.revision = 10;
+    assert_eq!(validate_worktree_delta(&current, Some(&failed), PublicationKind::StartupFailure), Ok(()));
+    assert_eq!(validate_worktree_delta(&current, None, PublicationKind::StartupFailure), conflict);
+    assert_eq!(validate_worktree_delta(&current, None, PublicationKind::Advance), Ok(()));
+    assert_eq!(validate_worktree_delta(&current, Some(&failed), PublicationKind::Advance), conflict);
+
+    let exhausted = Worktree { revision: u64::MAX, ..current };
+    failed.expected_revision = u64::MAX;
+    failed.worktree.revision = 0;
+    assert_eq!(validate_worktree_delta(&exhausted, Some(&failed), PublicationKind::StartupFailure), Ok(()));
+}

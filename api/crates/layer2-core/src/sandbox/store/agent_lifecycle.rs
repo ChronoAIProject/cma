@@ -13,11 +13,7 @@ pub use cma_sandbox_domain::store::agent_work_discovery::{
     AgentWorkDiscovery, PendingAgentWork, StartupWorkFilter,
 };
 
-#[derive(Debug, Clone)]
-pub struct VersionedWorktree {
-    pub expected_revision: u64,
-    pub worktree: Worktree,
-}
+pub use cma_sandbox_domain::sandbox::store::agent_worktree_validation::VersionedWorktree;
 
 /// One fenced, all-or-nothing agent lifecycle mutation.
 #[derive(Debug, Clone)]
