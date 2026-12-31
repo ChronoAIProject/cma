@@ -9,11 +9,16 @@ use cma_operation_runner::fenced_timeout::{
     PhaseBError,
 };
 use layer2_core::sandbox::{store::SandboxStoreError, RuntimeBinding};
-use layer3_adapter::{AdapterError, RuntimeAdoptionRequest, RuntimeTransitionPermit};
+use layer3_adapter::{
+    AdapterError, RuntimeAdoptionRequest, RuntimeTransitionPermit, SandboxAdapter,
+};
 
+use crate::native_image_boot::{image_launch_permit_view, ImageBootPermit};
 use crate::worker::lifecycle::{
     image_stopped_source::image_runtime_request,
-    image_update_admission::image_suspend_replay_confirmed,
+    image_update_admission::{
+        image_launch_permit_current, image_suspend_replay_confirmed, ImageLaunchPermitRead,
+    },
     image_update_refusal::{image_update_provider_error, image_update_store_error},
 };
 
@@ -39,6 +44,39 @@ pub struct ImageAnchorEffects<Clock, Reopen, Close, Verify, Park, Suspend> {
     pub verify: Verify,
     pub park: Park,
     pub suspend: Suspend,
+}
+
+// formal: blocked — Fence the exact stored launch under the original scoped replay and placement. | Store permit and provider futures | image_launch_permit_current | native_image_boot::rollback_closes_only_the_retained_launch_permit
+pub async fn close_image_launch<Permit>(
+    source: &RuntimeAdoptionRequest,
+    adapter: &dyn SandboxAdapter,
+    held: impl Future<Output = Result<Option<Permit>, AnchorError>>,
+    replay: impl FnOnce() -> Result<Option<Permit>, AnchorError>,
+    view: fn(&Permit) -> ImageBootPermit<'_>,
+    placement: impl FnOnce() -> Result<(), AnchorError>,
+) -> Result<Option<RuntimeTransitionPermit>, AnchorError> {
+    let held = held.await?;
+    let admitted = held.as_ref().map(view);
+    if !image_launch_permit_current(
+        admitted.map(image_launch_permit_view),
+        ImageLaunchPermitRead::Replay(
+            replay()?
+                .as_ref()
+                .map(|permit| image_launch_permit_view(view(permit))),
+        ),
+    ) {
+        return Err(PhaseBError::CustodyLost);
+    }
+    let Some(permit) = admitted else {
+        return Ok(None);
+    };
+    placement()?;
+    let transition = permit.transition;
+    adapter
+        .fence_runtime_transition(source, transition)
+        .await
+        .map_err(|error| image_update_provider_error(&error))?;
+    Ok(Some(transition.clone()))
 }
 
 // formal: blocked — Observe the exact reserved anchor under its deadline, then retain its reopen receipt or complete provider suspension. | Store clock, Tokio timeout and provider futures | anchor_budget_ms, anchor_after_attempt, image_suspend_replay_confirmed, anchor_park_source | native_image_anchor::anchor_reopen_and_stop_keep_the_original_call_order

@@ -5,11 +5,11 @@ use cma_operation_runner::fenced_timeout::image_update::{
 };
 
 use cma_sandbox_ops::native_image_anchor::{
-    recover_image_anchor, ImageAnchor, ImageAnchorEffects, ImageAnchorResult,
+    close_image_launch, recover_image_anchor, ImageAnchor, ImageAnchorEffects, ImageAnchorResult,
 };
 
 use super::{
-    adapter_error, confirmed_image_update_value, confirmed_permit, launch_permit_identity,
+    adapter_error, boot_ports::image_boot_permit, confirmed_image_update_value, confirmed_permit,
     store_error, ImageUpdateBoot, ImageUpdateRollbackReceipt, NativeImageUpdate,
 };
 use crate::sandbox::runtime_attachment::recovery_runtime_request;
@@ -25,9 +25,8 @@ use cma_sandbox_ops::worker::lifecycle::image_stopped_source::{
     image_runtime_request, prove_stopped_image_source, StoppedImageTarget,
 };
 use cma_sandbox_ops::worker::lifecycle::image_update_admission::{
-    image_anchor_source, image_launch_permit_current, image_rollback_finality_current,
-    image_update_leg_admitted, ImageLaunchPermitRead, ImageRollbackIdentity, ImageStoppedRollback,
-    ImageUpdateLeg,
+    image_anchor_source, image_rollback_finality_current, image_update_leg_admitted,
+    ImageRollbackIdentity, ImageStoppedRollback, ImageUpdateLeg,
 };
 use layer2_core::sandbox::RuntimeBinding;
 use layer3_adapter::{
@@ -307,36 +306,28 @@ impl NativeImageUpdate {
         }
     }
 
+    // formal: core — Use the original confirmed Store permit, replay and placement checks. | close_image_launch
     async fn close_launch(
         &self,
         ctx: &OperationContext,
         source: &RuntimeAdoptionRequest,
         effect: ImageUpdateEffect,
     ) -> Result<Option<RuntimeTransitionPermit>, PhaseBError> {
-        let permit = self
-            .store
-            .image_update_launch_permit_for_rollback(ctx, effect)
-            .await
-            .map_err(store_error)
-            .and_then(confirmed_permit)?;
-        if !image_launch_permit_current(
-            permit.as_ref().map(launch_permit_identity),
-            ImageLaunchPermitRead::Replay(
-                crate::sandbox::worker::image_update_replay_permit(ctx, effect)?
-                    .as_ref()
-                    .map(launch_permit_identity),
-            ),
-        ) {
-            return Err(PhaseBError::CustodyLost);
-        }
-        if let Some(permit) = &permit {
-            crate::sandbox::worker::require_sandbox_provider_placement(ctx)?;
-            self.adapter
-                .fence_runtime_transition(source, &permit.transition)
-                .await
-                .map_err(adapter_error)?;
-        }
-        Ok(permit.map(|permit| permit.transition))
+        close_image_launch(
+            source,
+            self.adapter.as_ref(),
+            async {
+                self.store
+                    .image_update_launch_permit_for_rollback(ctx, effect)
+                    .await
+                    .map_err(store_error)
+                    .and_then(confirmed_permit)
+            },
+            || crate::sandbox::worker::image_update_replay_permit(ctx, effect),
+            image_boot_permit,
+            || crate::sandbox::worker::require_sandbox_provider_placement(ctx),
+        )
+        .await
     }
 
     async fn ensure_suspended(

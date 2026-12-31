@@ -11,6 +11,7 @@ use cma_operation_runner::fenced_timeout::{
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 use cma_sandbox_ops::{
     funding::{FundingError, SandboxFundingAdapter},
+    native_image_anchor::close_image_launch,
     native_image_boot::{
         boot_image_update, image_launch_permit_view, ImageBootPermit, ImageBootPorts,
         ImageBootRequest,
@@ -227,6 +228,21 @@ impl SandboxAdapter for RecordedBoot {
         Some(self)
     }
 
+    async fn fence_runtime_transition(
+        &self,
+        request: &RuntimeAdoptionRequest,
+        permit: &RuntimeTransitionPermit,
+    ) -> layer3_adapter::Result<()> {
+        self.calls.lock().unwrap().push("fence");
+        assert_eq!(request.handle, permit.runtime);
+        assert_eq!(request.generation, permit.generation);
+        assert_eq!(permit.controller_uid, "controller");
+        assert_eq!(permit.resource_version, "held-version");
+        assert_eq!(permit.operation_id, "start-image");
+        assert_eq!(permit.action, RuntimeTransitionAction::Resume);
+        Ok(())
+    }
+
     async fn runtime_status(
         &self,
         handle: &RuntimeHandle,
@@ -258,6 +274,113 @@ impl SandboxAdapter for RecordedBoot {
 
     async fn teardown(&self, _: &RuntimeHandle) -> layer3_adapter::Result<()> {
         panic!("a boot retains the runtime")
+    }
+}
+
+#[tokio::test]
+async fn rollback_closes_only_the_retained_launch_permit() {
+    let (sandbox, status) = super::runtime_authority_fixture();
+    let original = RuntimeAdoptionRequest::new(
+        1,
+        RuntimeHandle::new("runtime-old"),
+        SandboxSpec {
+            sandbox_id: sandbox.id.to_string(),
+            ..SandboxSpec::default()
+        },
+    );
+    let held = RuntimeTransitionPermit {
+        runtime: original.handle.clone(),
+        generation: 1,
+        controller_uid: "controller".into(),
+        resource_version: "held-version".into(),
+        operation_id: "start-image".into(),
+        action: RuntimeTransitionAction::Resume,
+    };
+    let different = RuntimeTransitionPermit {
+        resource_version: "replacement".into(),
+        ..held.clone()
+    };
+    let adapter = RecordedBoot {
+        calls: Mutex::new(Vec::new()),
+        status,
+        returned_handle: "runtime-old",
+        funding_fails: false,
+    };
+    for (durable, replay, placement, expected, events) in [
+        (
+            Err(PhaseBError::Fatal),
+            Ok(None),
+            Ok(()),
+            Err(PhaseBError::Fatal),
+            &["store"][..],
+        ),
+        (
+            Ok(Some(held.clone())),
+            Err(PhaseBError::CustodyLost),
+            Ok(()),
+            Err(PhaseBError::CustodyLost),
+            &["store", "replay"],
+        ),
+        (Ok(None), Ok(None), Ok(()), Ok(None), &["store", "replay"]),
+        (
+            Ok(None),
+            Ok(Some(held.clone())),
+            Ok(()),
+            Err(PhaseBError::CustodyLost),
+            &["store", "replay"],
+        ),
+        (
+            Ok(Some(held.clone())),
+            Ok(Some(different)),
+            Ok(()),
+            Err(PhaseBError::CustodyLost),
+            &["store", "replay"],
+        ),
+        (
+            Ok(Some(held.clone())),
+            Ok(Some(held.clone())),
+            Err(PhaseBError::CustodyLost),
+            Err(PhaseBError::CustodyLost),
+            &["store", "replay", "placement"],
+        ),
+        (
+            Ok(Some(held.clone())),
+            Ok(Some(held.clone())),
+            Ok(()),
+            Ok(Some(held.clone())),
+            &["store", "replay", "placement", "fence"],
+        ),
+        (
+            Ok(Some(held.clone())),
+            Ok(None),
+            Ok(()),
+            Ok(Some(held.clone())),
+            &["store", "replay", "placement", "fence"],
+        ),
+    ] {
+        let result = close_image_launch(
+            &original,
+            &adapter,
+            async {
+                adapter.calls.lock().unwrap().push("store");
+                durable
+            },
+            || {
+                adapter.calls.lock().unwrap().push("replay");
+                replay
+            },
+            |permit| ImageBootPermit {
+                transition: permit,
+                predecessor: None,
+            },
+            || {
+                adapter.calls.lock().unwrap().push("placement");
+                placement
+            },
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(std::mem::take(&mut *adapter.calls.lock().unwrap()), events);
     }
 }
 

@@ -12,8 +12,7 @@ use cma_operation_runner::fenced_timeout::image_update::{
 use cma_sandbox_ops::worker::lifecycle::{
     image_update_admission::{
         image_resume_scope_matches, image_resume_transition_matches, image_update_confirmed,
-        image_update_leg_admitted, ImageLaunchPermit,
-        ImagePermitPreparation, ImageUpdateConfirmation, ImageUpdateLeg,
+        image_update_leg_admitted, ImagePermitPreparation, ImageUpdateConfirmation, ImageUpdateLeg,
     },
     image_update_refusal::{
         confirm_image_suspend_replay, image_update_phase_refusal as phase_b_refusal,
@@ -467,11 +466,6 @@ fn confirmed_image_update_value<T>(confirmation: Confirmed<T>) -> Option<T> {
         Confirmed::StaleFence => ImageUpdateConfirmation::StaleFence,
         Confirmed::Superseded => ImageUpdateConfirmation::Superseded,
     })
-}
-
-// formal: no decision — Forward the original store permit fields to the shared view.
-fn launch_permit_identity(permit: &ImageUpdatePermit) -> ImageLaunchPermit<'_> {
-    boot_ports::image_launch_permit_view(boot_ports::image_boot_permit(permit))
 }
 
 fn confirmed_permit(

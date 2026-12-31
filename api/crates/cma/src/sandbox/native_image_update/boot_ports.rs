@@ -6,7 +6,6 @@ use layer3_adapter::{RuntimeAdoptionRequest, RuntimeHandle, RuntimeStatus};
 
 use super::{NativeImageUpdate, OperationContext, PhaseBError};
 use crate::store::{receiver_incarnation::ReceiverIncarnationTarget, ImageUpdatePermit};
-pub(super) use native_image_boot::image_launch_permit_view;
 
 // formal: no decision — Borrow the original Store transition and optional provider predecessor.
 pub(super) fn image_boot_permit(permit: &ImageUpdatePermit) -> ImageBootPermit<'_> {

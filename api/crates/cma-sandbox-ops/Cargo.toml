@@ -6219,6 +6219,7 @@ check = "exports"
 text = "Reopen the reserved rollback anchor under its deadline or confirm the exact stopped runtime."
 items = [
     "native_image_anchor",
+    "native_image_anchor::close_image_launch",
     "native_image_anchor::recover_image_anchor",
     "native_image_anchor::ImageAnchor",
     "native_image_anchor::ImageAnchor::original",
