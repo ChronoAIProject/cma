@@ -145,24 +145,23 @@ impl ActiveProof {
     }
 }
 
-// formal: open — Bind the encoded head, signed Agent revision and leaves to the checksum input.
+// formal: core — Bind the encoded head, signed Agent revision and leaves to the checksum input. | BSON and SHA-256 | Stream the proved frame with the original counted head and leaf fields. | active_proof::frame::active_certificate_frame_rule
 fn checksum(
     head: &Head,
     agent_revision: i64,
     leaves: &Binary,
 ) -> Result<Binary, SandboxStoreError> {
+    let head = bson::serialize_to_vec(head).map_err(|_| corrupt())?;
+    let frame = frame::checksum_frame(&head, agent_revision, &leaves.bytes);
     let mut hash = Sha256::new();
-    hash.update(b"cma.agent-log.active-proof.v1\0");
-    digest::field(
-        &mut hash,
-        &bson::serialize_to_vec(head).map_err(|_| corrupt())?,
-    );
-    hash.update(agent_revision.to_be_bytes());
-    digest::field(&mut hash, &leaves.bytes);
+    hash.update(frame.domain);
+    digest::field(&mut hash, frame.encoded_head);
+    hash.update(frame.signed_revision);
+    digest::field(&mut hash, frame.leaves);
     Ok(digest::binary(hash.finalize().to_vec()))
 }
 
-// formal: open — Bind canonical BSON and exact certificate identity to the existing active_proof_state rule.
+// formal: core — Bind canonical BSON and exact certificate identity to the existing readback rule. | BSON | Check the signed revision, canonical document and certificate before projecting original Head fields and returning the classified leaves. | active_proof::readback::active_certificate_head_readback_rule, agent_log_reader_rules::active_proof_position
 pub fn decode_optional(
     row: Option<Document>,
     head: &Head,
@@ -177,11 +176,16 @@ pub fn decode_optional(
         return Err(corrupt().into());
     }
     proof.validate()?;
+    let (same_scope, same_head) = readback::compare_heads(
+        &proof.id,
+        head_readback(&proof.head),
+        head_readback(head),
+    );
     match active_proof_state(
         (proof.head.revision, proof.agent_revision),
         (head.revision, agent_revision),
-        proof.id == head.agent_id && proof.head.incarnation == head.incarnation,
-        proof.head == *head,
+        same_scope,
+        same_head,
     ) {
         ActiveProofState::Corrupt => Err(corrupt().into()),
         ActiveProofState::Stale => Ok(None),
@@ -189,6 +193,45 @@ pub fn decode_optional(
     }
 }
 
+// formal: core — Project the stored Head into its readback view. | BSON | Carry the exact coordinates and project the original predecessor tag and bytes into the Head comparison. | active_proof::readback::active_certificate_head_readback_rule
+fn head_readback(head: &Head) -> readback::HeadReadback<'_> {
+    use mongodb::bson::spec::BinarySubtype;
+    use readback::Predecessor;
+
+    let predecessor = match &head.previous_seal {
+        None => Predecessor::Absent,
+        Some(binary) => {
+            let user_defined = matches!(binary.subtype, BinarySubtype::UserDefined(_));
+            let reserved = matches!(binary.subtype, BinarySubtype::Reserved(_));
+            let family = u8::from(user_defined) | (u8::from(reserved) << 1);
+            Predecessor::Tagged(family, binary.subtype.into(), &binary.bytes)
+        }
+    };
+    readback::HeadReadback {
+        owner: &head.agent_id,
+        incarnation: &head.incarnation,
+        evidence_generation: &head.evidence_generation,
+        migration_id: &head.migration_id,
+        required_reader: &head.required_reader,
+        coordinates: [
+            head.format_version,
+            head.revision,
+            head.active_ordinal,
+            head.active_start_seq,
+            head.last_seq,
+            head.active_count,
+            head.active_bytes,
+            head.lifetime_count,
+            head.lifetime_bytes,
+            head.projection_format,
+            head.projection_through,
+        ],
+        predecessor,
+    }
+}
+
+pub mod frame;
 pub mod prepare;
+pub mod readback;
 pub mod rules;
 pub mod successor;
