@@ -2160,3 +2160,32 @@ fn resolved_marketplace_name_uses_the_original_revision_address() {
         }
     );
 }
+
+#[test]
+fn marketplace_use_counter_write_keeps_the_exact_mirror_and_limit() {
+    use cma_platform::profiles::mongo_marketplace::marketplace_use_counter_write;
+
+    let (filter, update) = marketplace_use_counter_write("agp_fixture", 19);
+    assert_eq!(
+        filter,
+        doc! {
+            "_id": "agp_fixture",
+            "document_schema_version": 19_i64,
+            "uses_count": { "$type": "long", "$gte": 0_i64 },
+            "record.uses_count": { "$type": "long", "$gte": 0_i64 },
+            "$expr": { "$eq": ["$uses_count", "$record.uses_count"] },
+        }
+    );
+    let expression = doc! { "$cond": [
+        { "$lt": ["$uses_count", i64::MAX] },
+        { "$add": ["$uses_count", 1_i64] },
+        "$uses_count",
+    ] };
+    assert_eq!(
+        update,
+        [doc! { "$set": {
+            "uses_count": &expression,
+            "record.uses_count": &expression,
+        } }]
+    );
+}

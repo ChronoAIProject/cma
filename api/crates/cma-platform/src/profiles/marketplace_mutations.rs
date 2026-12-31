@@ -2,6 +2,7 @@ use cma_types::{AgentProfileId, SandboxProfileId, SubjectId, WorkspaceProfileId}
 
 use crate::rules::{
     marketplace_fork_dispatch, marketplace_fork_guard_values, marketplace_fork_initial_values,
+    marketplace_use_counter_plan, retirement_write_matched,
 };
 use mongodb::{
     bson::{doc, Bson, Document},
@@ -230,41 +231,44 @@ pub fn marketplace_fork_guards(id: &str, revision: u32, schema: i64) -> (Documen
     (aggregate, revision)
 }
 
-fn saturating_increment() -> Bson {
-    Bson::Document(doc! {
+/// Encode the existing atomic increment of both retained Profile use counters.
+// formal: core — Apply the verified signed bounds and exact mirror fields in one MongoDB update. | rules::marketplace_use_counter_plan
+pub fn marketplace_use_counter_write(id: &str, schema: i64) -> (Document, Vec<Document>) {
+    let plan = marketplace_use_counter_plan(id, schema);
+    let filter = doc! {
+        "_id": plan.id,
+        "document_schema_version": plan.schema,
+        (plan.count_field): { "$type": plan.storage_type, "$gte": plan.initial },
+        (plan.mirror_field): { "$type": plan.storage_type, "$gte": plan.initial },
+        "$expr": { "$eq": [plan.count_expression, plan.mirror_expression] },
+    };
+    let increment = doc! {
         "$cond": [
-            { "$lt": ["$uses_count", i64::MAX] },
-            { "$add": ["$uses_count", 1_i64] },
-            "$uses_count",
+            { "$lt": [plan.count_expression, plan.limit] },
+            { "$add": [plan.count_expression, plan.increment] },
+            plan.count_expression,
         ]
-    })
+    };
+    let fields = doc! {
+        (plan.count_field): &increment,
+        (plan.mirror_field): &increment,
+    };
+    (filter, vec![doc! { "$set": fields }])
 }
 
+// formal: core — Apply the exact mirrored update and treat only one matched Profile as success. | rules::retirement_write_matched
 pub(super) async fn record_profile_use<B: MarketplaceReadBackend>(
     store: &B,
     locator: &MarketplaceLocator,
 ) -> Result<(), ProfileStoreError> {
     let target = collections_for_locator(store, locator);
+    let (filter, update) = marketplace_use_counter_write(locator.as_str(), B::SCHEMA_VERSION);
     let result = target
         .profiles
-        .update_one(
-            doc! {
-                "_id": locator.as_str(),
-                "document_schema_version": B::SCHEMA_VERSION,
-                "uses_count": { "$type": "long", "$gte": 0_i64 },
-                "record.uses_count": { "$type": "long", "$gte": 0_i64 },
-                "$expr": { "$eq": ["$uses_count", "$record.uses_count"] },
-            },
-            vec![doc! {
-                "$set": {
-                    "uses_count": saturating_increment(),
-                    "record.uses_count": saturating_increment(),
-                }
-            }],
-        )
+        .update_one(filter, update)
         .await
         .map_err(|error| ProfileStoreError::Unavailable(error.to_string()))?;
-    if result.matched_count == 1 {
+    if retirement_write_matched(result.matched_count) {
         return Ok(());
     }
     let Some(document) = target

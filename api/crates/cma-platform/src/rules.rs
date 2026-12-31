@@ -2979,3 +2979,42 @@ pub fn marketplace_revision_address(
         }
     }
 }
+
+/// Coordinates and signed write operands for the original Marketplace counter.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MarketplaceUseCounterPlan<'a> {
+    pub id: &'a str,
+    pub schema: i64,
+    pub count_field: &'static str,
+    pub mirror_field: &'static str,
+    pub count_expression: &'static str,
+    pub mirror_expression: &'static str,
+    pub storage_type: &'static str,
+    pub initial: i64,
+    pub increment: i64,
+    pub limit: i64,
+}
+
+/// Apply one signed increment to the matching mirror pair, up to the largest BSON long.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_use_counter_plan_rule(id, schema, &result)))]
+pub fn marketplace_use_counter_plan(id: &str, schema: i64) -> MarketplaceUseCounterPlan<'_> {
+    proof! {
+        reveal_strlit("uses_count");
+        reveal_strlit("record.uses_count");
+        reveal_strlit("$uses_count");
+        reveal_strlit("$record.uses_count");
+        reveal_strlit("long");
+    }
+    MarketplaceUseCounterPlan {
+        id,
+        schema,
+        count_field: "uses_count",
+        mirror_field: "record.uses_count",
+        count_expression: "$uses_count",
+        mirror_expression: "$record.uses_count",
+        storage_type: "long",
+        initial: 0,
+        increment: 1,
+        limit: i64::MAX,
+    }
+}

@@ -7,7 +7,9 @@ use super::{
 };
 use cma_types::SubjectId;
 
-pub use super::marketplace_mutations::{marketplace_fork_guards, ForkInsert, MarketplaceWriteBackend};
+pub use super::marketplace_mutations::{
+    marketplace_fork_guards, marketplace_use_counter_write, ForkInsert, MarketplaceWriteBackend,
+};
 pub use super::marketplace_support::{MarketplaceCollections, MarketplaceReadBackend};
 
 /// Use the backend's collection, codec and transaction bindings for Marketplace operations.
@@ -58,6 +60,7 @@ impl<B: MarketplaceWriteBackend> MarketplaceStore for MongoMarketplace<'_, B> {
         .await
     }
 
+    // formal: core — Delegate the same requester, locator, immutable revision and time to the fork path. | rules::marketplace_fork_dispatch
     async fn fork_profile(
         &self,
         owner: &SubjectId,
@@ -72,6 +75,7 @@ impl<B: MarketplaceWriteBackend> MarketplaceStore for MongoMarketplace<'_, B> {
 
 #[async_trait::async_trait]
 impl<B: MarketplaceWriteBackend> ProfileUseRecorder for MongoMarketplace<'_, B> {
+    // formal: core — Use the delegated exact one-match decision on the original Profile locator. | rules::retirement_write_matched
     async fn record_profile_use(
         &self,
         locator: &MarketplaceLocator,

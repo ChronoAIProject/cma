@@ -2564,4 +2564,23 @@ pub fn check_marketplace_revision_address(address: MarketplaceRevisionAddress) {
 
 }
 
+pub fn check_marketplace_use_counter_plan(id: &str, schema: i64) {
+    proof {
+        reveal_strlit("uses_count");
+        reveal_strlit("record.uses_count");
+        reveal_strlit("$uses_count");
+        reveal_strlit("$record.uses_count");
+        reveal_strlit("long");
+        reveal_strlit("agp_fixture");
+    }
+    let plan = marketplace_use_counter_plan(id, schema);
+    assert(plan.increment == 1); // checks marketplace_use_counter_plan_rule with check_marketplace_use_counter_plan in marketplace_use_counter_write_keeps_the_exact_mirror_and_limit
+    assert(plan.id@ == id@ && plan.schema == schema);
+    assert(plan.initial == 0 && plan.limit == i64::MAX && plan.increment != 2);
+    assert(plan.count_field@ == "uses_count"@ && plan.mirror_field@ == "record.uses_count"@);
+    assert(plan.count_expression@ == "$uses_count"@ && plan.mirror_expression@ == "$record.uses_count"@);
+    let literal = marketplace_use_counter_plan("agp_fixture", 19);
+    assert(literal.id@ == "agp_fixture"@ && literal.schema == 19 && literal.storage_type@ == "long"@);
+}
+
 }

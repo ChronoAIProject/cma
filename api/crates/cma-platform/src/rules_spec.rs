@@ -1621,4 +1621,19 @@ pub open spec fn marketplace_revision_address_rule(
     &&& result.3@ == published_at
 }
 
+pub open spec fn marketplace_use_counter_plan_rule(
+    id: &str, schema: i64, plan: &MarketplaceUseCounterPlan,
+) -> bool {
+    &&& plan.id@ == id@
+    &&& plan.schema == schema
+    &&& plan.count_field@ == "uses_count"@
+    &&& plan.mirror_field@ == "record.uses_count"@
+    &&& plan.count_expression@ == "$uses_count"@
+    &&& plan.mirror_expression@ == "$record.uses_count"@
+    &&& plan.storage_type@ == "long"@
+    &&& plan.initial == 0
+    &&& plan.increment == 1
+    &&& plan.limit == i64::MAX
+}
+
 }

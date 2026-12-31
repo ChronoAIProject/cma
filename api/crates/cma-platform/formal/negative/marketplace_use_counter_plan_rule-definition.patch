@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1634,3 +1634,3 @@
+     &&& plan.initial == 0
+-    &&& plan.increment == 1
++    &&& true
+     &&& plan.limit == i64::MAX
