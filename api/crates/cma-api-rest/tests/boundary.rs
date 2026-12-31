@@ -1325,3 +1325,150 @@ fn notification_withdrawal_contract_requires_item_and_command_key() {
     );
     assert!(withdraw.get("requestBody").is_none());
 }
+
+#[test]
+fn notification_wire_preserves_targets_and_timestamp() {
+    use cma_api_rest::notifications::{
+        notification_audience, notification_link, notification_timestamp, AudienceBody, LinkBody,
+    };
+    use cma_notifications::service::{AdminAudience, NotificationLink, SendError};
+    use cma_types::{AgentId, SandboxId};
+
+    assert_eq!(
+        notification_audience(AudienceBody::Direct("recipient".into())),
+        AdminAudience::Direct("recipient".into())
+    );
+    assert_eq!(
+        notification_audience(AudienceBody::Broadcast),
+        AdminAudience::Broadcast
+    );
+    assert_eq!(
+        notification_link(LinkBody::Sandbox("sandbox-7".into())),
+        NotificationLink::Sandbox(SandboxId("sandbox-7".into()))
+    );
+    assert_eq!(
+        notification_link(LinkBody::Agent("agent-7".into())),
+        NotificationLink::Agent(AgentId("agent-7".into()))
+    );
+    assert_eq!(
+        notification_link(LinkBody::PlatformSettings),
+        NotificationLink::PlatformSettings
+    );
+    assert_eq!(notification_timestamp(Some(i64::MAX as u128)), Ok(i64::MAX));
+    assert_eq!(
+        notification_timestamp(Some(i64::MAX as u128 + 1)),
+        Err(SendError::Unavailable)
+    );
+    assert_eq!(notification_timestamp(None), Err(SendError::Unavailable));
+}
+
+#[tokio::test]
+async fn notification_withdrawal_route_projects_store_outcomes() {
+    use std::sync::Arc;
+
+    use axum::{
+        body::{to_bytes, Body},
+        http::{header, Request},
+    };
+    use cma_api_rest::{
+        notifications::{admin_router, AdminNotificationStore},
+        AuthenticatedSubject,
+    };
+    use cma_notifications::service::{AdminAudience, AdminMessage, AdminPreview, SendError};
+    use cma_types::{Caller, SubjectId};
+    use serde_json::{json, Value};
+    use tower::ServiceExt;
+
+    struct Store(Result<Option<&'static str>, SendError>);
+
+    #[async_trait::async_trait]
+    impl AdminNotificationStore for Store {
+        async fn preview(
+            &self,
+            _: &Caller,
+            _: AdminAudience,
+            _: i64,
+        ) -> Result<AdminPreview, SendError> {
+            panic!("withdraw dispatched a preview")
+        }
+
+        async fn send(
+            &self,
+            _: &Caller,
+            _: &str,
+            _: &str,
+            _: &AdminMessage,
+            _: i64,
+        ) -> Result<String, SendError> {
+            panic!("withdraw dispatched a send")
+        }
+
+        async fn withdraw(
+            &self,
+            caller: &Caller,
+            key: &str,
+            id: &str,
+            now: i64,
+        ) -> Result<Option<String>, SendError> {
+            assert_eq!(caller.subject.as_str(), "administrator");
+            assert_eq!((key, id), ("withdraw-7", "item-7"));
+            assert!(now > 0);
+            self.0.map(|id| id.map(str::to_owned))
+        }
+    }
+
+    for (outcome, status, code, detail) in [
+        (Ok(Some("item-7")), 200, "", ""),
+        (
+            Err(SendError::Forbidden),
+            403,
+            "forbidden",
+            "This caller cannot withdraw notifications.",
+        ),
+        (
+            Ok(None),
+            404,
+            "notification_not_found",
+            "The notification was not found.",
+        ),
+        (
+            Err(SendError::Conflict),
+            409,
+            "idempotency_key_reused",
+            "This request key was used for a different notification.",
+        ),
+        (
+            Err(SendError::Unavailable),
+            503,
+            "notification_unavailable",
+            "Notifications are temporarily unavailable.",
+        ),
+    ] {
+        let request = Request::post("/api/v1/admin/notifications/item-7/withdraw")
+            .header("Idempotency-Key", "withdraw-7")
+            .extension(AuthenticatedSubject(SubjectId::new("administrator")))
+            .body(Body::empty())
+            .unwrap();
+        let response = admin_router(Arc::new(Store(outcome)))
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), status);
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "private, no-store"
+        );
+        let content_type = response.headers()[header::CONTENT_TYPE].clone();
+        let body = to_bytes(response.into_body(), 4096).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        if status == 200 {
+            assert_eq!(content_type, "application/json");
+            assert_eq!(body, json!({"id": "item-7"}));
+        } else {
+            assert_eq!(content_type, "application/problem+json");
+            assert_eq!(body["status"], status);
+            assert_eq!(body["code"], code);
+            assert_eq!(body["detail"], detail);
+        }
+    }
+}

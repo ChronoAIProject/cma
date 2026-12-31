@@ -50,6 +50,7 @@ impl<'de> Deserialize<'de> for AdminAudience {
 }
 
 /// Navigation uses known application destinations. The target still requires access.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "id", rename_all = "snake_case")]
 pub enum NotificationLink {

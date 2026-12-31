@@ -16,8 +16,13 @@ use cma_notifications::{
     service::{AdminAudience, AdminMessage, NotificationLink, SendError},
     store::MongoNotifications,
 };
-use cma_types::{AgentId, SandboxId};
+use cma_types::{AgentId, Caller, SandboxId};
 use serde::{Deserialize, Serialize};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("notifications_spec.rs");
 use utoipa::ToSchema;
 
 use crate::AuthenticatedCaller;
@@ -33,17 +38,17 @@ use crate::rest::{
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-enum AudienceBody {
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[doc(hidden)]
+pub enum AudienceBody {
     Direct(String),
     Broadcast,
 }
 
 impl From<AudienceBody> for AdminAudience {
+    // formal: core — Preserve the target tag and exact direct subject. | notifications::notification_audience
     fn from(value: AudienceBody) -> Self {
-        match value {
-            AudienceBody::Direct(subject) => Self::Direct(subject),
-            AudienceBody::Broadcast => Self::Broadcast,
-        }
+        notification_audience(value)
     }
 }
 
@@ -54,19 +59,18 @@ impl From<AudienceBody> for AdminAudience {
     rename_all = "snake_case",
     deny_unknown_fields
 )]
-enum LinkBody {
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[doc(hidden)]
+pub enum LinkBody {
     Sandbox(String),
     Agent(String),
     PlatformSettings,
 }
 
 impl From<LinkBody> for NotificationLink {
+    // formal: core — Wrap the exact navigation target. | notifications::notification_link
     fn from(value: LinkBody) -> Self {
-        match value {
-            LinkBody::Sandbox(id) => Self::Sandbox(SandboxId(id)),
-            LinkBody::Agent(id) => Self::Agent(AgentId(id)),
-            LinkBody::PlatformSettings => Self::PlatformSettings,
-        }
+        notification_link(value)
     }
 }
 
@@ -98,8 +102,71 @@ struct SendResponse {
     id: String,
 }
 
+/// Executable operations behind the administrator routes.
+#[async_trait::async_trait]
+pub trait AdminNotificationStore: Send + Sync {
+    async fn preview(
+        &self,
+        caller: &Caller,
+        target: AdminAudience,
+        now: i64,
+    ) -> Result<cma_notifications::service::AdminPreview, SendError>;
+    async fn send(
+        &self,
+        caller: &Caller,
+        key: &str,
+        preview: &str,
+        message: &AdminMessage,
+        now: i64,
+    ) -> Result<String, SendError>;
+    async fn withdraw(
+        &self,
+        caller: &Caller,
+        key: &str,
+        id: &str,
+        now: i64,
+    ) -> Result<Option<String>, SendError>;
+}
+
+#[async_trait::async_trait]
+impl AdminNotificationStore for MongoNotifications {
+    // formal: no decision — Forward the extracted preview request to its store.
+    async fn preview(
+        &self,
+        caller: &Caller,
+        target: AdminAudience,
+        now: i64,
+    ) -> Result<cma_notifications::service::AdminPreview, SendError> {
+        self.preview_admin(caller, target, now).await
+    }
+
+    // formal: no decision — Forward the extracted send request to its store.
+    async fn send(
+        &self,
+        caller: &Caller,
+        key: &str,
+        preview: &str,
+        message: &AdminMessage,
+        now: i64,
+    ) -> Result<String, SendError> {
+        self.send_admin(caller, key, preview, message, now).await
+    }
+
+    // formal: no decision — Forward the extracted withdrawal request to its store.
+    async fn withdraw(
+        &self,
+        caller: &Caller,
+        key: &str,
+        id: &str,
+        now: i64,
+    ) -> Result<Option<String>, SendError> {
+        self.withdraw_admin(caller, key, id, now).await
+    }
+}
+
 /// Mount administrator notification commands behind the normal REST authentication.
-pub fn admin_router(store: Arc<MongoNotifications>) -> Router {
+// formal: no decision — Register the administrator routes, extractors and cache policy.
+pub fn admin_router(store: Arc<dyn AdminNotificationStore>) -> Router {
     Router::new()
         .route("/api/v1/admin/notifications/preview", post(preview))
         .route("/api/v1/admin/notifications", post(send))
@@ -114,27 +181,31 @@ pub fn admin_router(store: Arc<MongoNotifications>) -> Router {
     responses((status = 200, body = PreviewResponse), (status = 400, body = ProblemDocument),
         (status = 401, body = ProblemDocument), (status = 403, body = ProblemDocument),
         (status = 503, body = ProblemDocument)))]
-async fn preview(
-    State(store): State<Arc<MongoNotifications>>,
+// formal: core — Forward the extracted preview and encode the observed result. | notifications::notification_timestamp
+fn preview(
+    State(store): State<Arc<dyn AdminNotificationStore>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     body: Result<Json<PreviewRequest>, JsonRejection>,
-) -> Response {
-    let Json(body) = match body {
-        Ok(body) => body,
-        Err(error) => return BodyProblem::from(error).into_response(),
-    };
-    let now = match now_seconds() {
-        Ok(now) => now,
-        Err(error) => return failure(error),
-    };
-    match store.preview_admin(&caller, body.target.into(), now).await {
-        Ok(preview) => Json(PreviewResponse {
-            id: preview.id,
-            recipients: preview.recipients,
-            expires_at: preview.expires_at,
-        })
-        .into_response(),
-        Err(error) => failure(error),
+) -> impl std::future::Future<Output = Response> + Send {
+    let clock = now_seconds(body.is_ok());
+    async move {
+        let Json(body) = match body {
+            Ok(body) => body,
+            Err(error) => return BodyProblem::from(error).into_response(),
+        };
+        let now = match clock {
+            Ok(now) => now,
+            Err(error) => return failure(error),
+        };
+        match store.preview(&caller, body.target.into(), now).await {
+            Ok(preview) => Json(PreviewResponse {
+                id: preview.id,
+                recipients: preview.recipients,
+                expires_at: preview.expires_at,
+            })
+            .into_response(),
+            Err(error) => failure(error),
+        }
     }
 }
 
@@ -144,35 +215,40 @@ async fn preview(
         (status = 401, body = ProblemDocument), (status = 403, body = ProblemDocument),
         (status = 409, body = ProblemDocument), (status = 429, body = ProblemDocument),
         (status = 503, body = ProblemDocument)))]
-async fn send(
-    State(store): State<Arc<MongoNotifications>>,
+// formal: core — Forward the extracted send and encode the observed result. | notifications::notification_timestamp
+fn send(
+    State(store): State<Arc<dyn AdminNotificationStore>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     key: IdempotencyKey,
     body: Result<Json<SendRequest>, JsonRejection>,
-) -> Response {
-    let key = match key.into_required_value() {
-        Ok(key) => key,
-        Err(error) => return error.into_response(),
-    };
-    let Json(body) = match body {
-        Ok(body) => body,
-        Err(error) => return BodyProblem::from(error).into_response(),
-    };
-    let now = match now_seconds() {
-        Ok(now) => now,
-        Err(error) => return failure(error),
-    };
-    let message = AdminMessage {
-        target: body.target.into(),
-        text: body.text,
-        link: body.link.map(Into::into),
-    };
-    match store
-        .send_admin(&caller, &key, &body.preview_id, &message, now)
-        .await
-    {
-        Ok(id) => (StatusCode::CREATED, Json(SendResponse { id })).into_response(),
-        Err(error) => failure(error),
+) -> impl std::future::Future<Output = Response> + Send {
+    let key = key.into_required_value();
+    let clock = now_seconds(key.is_ok() && body.is_ok());
+    async move {
+        let key = match key {
+            Ok(key) => key,
+            Err(error) => return error.into_response(),
+        };
+        let Json(body) = match body {
+            Ok(body) => body,
+            Err(error) => return BodyProblem::from(error).into_response(),
+        };
+        let now = match clock {
+            Ok(now) => now,
+            Err(error) => return failure(error),
+        };
+        let message = AdminMessage {
+            target: body.target.into(),
+            text: body.text,
+            link: body.link.map(Into::into),
+        };
+        match store
+            .send(&caller, &key, &body.preview_id, &message, now)
+            .await
+        {
+            Ok(id) => (StatusCode::CREATED, Json(SendResponse { id })).into_response(),
+            Err(error) => failure(error),
+        }
     }
 }
 
@@ -182,54 +258,45 @@ async fn send(
         (status = 401, body = ProblemDocument), (status = 403, body = ProblemDocument),
         (status = 404, body = ProblemDocument), (status = 409, body = ProblemDocument),
         (status = 503, body = ProblemDocument)))]
-// formal: blocked — Axum extracts request authority and the clock supplies server time. The MongoDB transaction uses the verified withdrawal plan and returns its observed outcome for HTTP encoding. | notification_withdrawal_contract_requires_item_and_command_key
-async fn withdraw(
-    State(store): State<Arc<MongoNotifications>>,
+// formal: core — Apply the clock check and project the observed withdrawal response. | notifications::notification_timestamp
+fn withdraw(
+    State(store): State<Arc<dyn AdminNotificationStore>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
     key: IdempotencyKey,
-) -> Response {
-    let key = match key.into_required_value() {
-        Ok(key) => key,
-        Err(error) => return error.into_response(),
-    };
-    let Ok(now_millis) = SystemTime::now().duration_since(UNIX_EPOCH) else {
-        return failure(SendError::Unavailable);
-    };
-    let Ok(now_millis) = i64::try_from(now_millis.as_millis()) else {
-        return failure(SendError::Unavailable);
-    };
-    match store.withdraw_admin(&caller, &key, &id, now_millis).await {
-        Ok(Some(id)) => Json(SendResponse { id }).into_response(),
-        Ok(None) => problem_response(
-            StatusCode::NOT_FOUND,
-            problem_document(
-                StatusCode::NOT_FOUND,
-                "notification-not-found",
-                "The notification was not found.",
-                "notification_not_found",
-            ),
-        ),
-        Err(SendError::Forbidden) => problem_response(
-            StatusCode::FORBIDDEN,
-            problem_document(
-                StatusCode::FORBIDDEN,
-                "forbidden",
-                "This caller cannot withdraw notifications.",
-                "forbidden",
-            ),
-        ),
-        Err(error) => failure(error),
+) -> impl std::future::Future<Output = Response> + Send {
+    let key = key.into_required_value();
+    let observed_clock = key.as_ref().ok().and_then(|_| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .map(|time| time.as_millis())
+    });
+    let now = notification_timestamp(observed_clock);
+    async move {
+        let key = match key {
+            Ok(key) => key,
+            Err(error) => return error.into_response(),
+        };
+        let now = match now {
+            Ok(now) => now,
+            Err(error) => return failure(error),
+        };
+        render_withdrawal(store.withdraw(&caller, &key, &id, now).await)
     }
 }
 
-fn now_seconds() -> Result<i64, SendError> {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| SendError::Unavailable)?;
-    i64::try_from(elapsed.as_secs()).map_err(|_| SendError::Unavailable)
+// formal: core — Supply the observed whole seconds to the notification clock rule. | notifications::notification_timestamp
+fn now_seconds(read_clock: bool) -> Result<i64, SendError> {
+    let observed = read_clock.then(SystemTime::now).and_then(|time| {
+        time.duration_since(UNIX_EPOCH)
+            .ok()
+            .map(|elapsed| u128::from(elapsed.as_secs()))
+    });
+    notification_timestamp(observed)
 }
 
+// formal: no decision — Set the private cache policy on every response.
 async fn private_no_store(mut response: Response) -> Response {
     response.headers_mut().insert(
         header::CACHE_CONTROL,
@@ -238,52 +305,132 @@ async fn private_no_store(mut response: Response) -> Response {
     response
 }
 
-fn failure(error: SendError) -> Response {
-    let (status, slug, detail, code) = match error {
+/// HTTP status, problem slug, detail and machine code.
+pub type NotificationProblem = (u16, &'static str, &'static str, &'static str);
+
+/// Project the notification service refusal to its existing public problem.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures notification_failure_result(error, result)))]
+pub fn notification_failure(error: SendError) -> NotificationProblem {
+    match error {
         SendError::Forbidden => (
-            StatusCode::FORBIDDEN,
+            403,
             "forbidden",
             "This caller cannot send notifications to this audience.",
             "forbidden",
         ),
         SendError::Invalid => (
-            StatusCode::BAD_REQUEST,
+            400,
             "invalid-notification",
             "The notification request is invalid.",
             "invalid_notification",
         ),
         SendError::Reconfirm => (
-            StatusCode::CONFLICT,
+            409,
             "notification-preview-changed",
             "Preview the audience again before sending.",
             "notification_preview_changed",
         ),
         SendError::NoRecipients => (
-            StatusCode::CONFLICT,
+            409,
             "notification-no-recipients",
             "No registered users match this audience.",
             "notification_no_recipients",
         ),
         SendError::Conflict => (
-            StatusCode::CONFLICT,
+            409,
             "idempotency-key-reused",
             "This request key was used for a different notification.",
             "idempotency_key_reused",
         ),
         SendError::Capacity => (
-            StatusCode::TOO_MANY_REQUESTS,
+            429,
             "notification-capacity",
             "This audience has reached its notification limit.",
             "notification_capacity",
         ),
         SendError::Unavailable | SendError::Corrupt => (
-            StatusCode::SERVICE_UNAVAILABLE,
+            503,
             "notification-unavailable",
             "Notifications are temporarily unavailable.",
             "notification_unavailable",
         ),
-    };
+    }
+}
+
+/// A successful withdrawal retains the original item ID.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WithdrawalResponse<Id> {
+    Item(Id),
+    Problem(NotificationProblem),
+}
+
+/// Encode a withdrawn item or the exact refusal selected by the service.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures withdrawal_response_result(observed, result)))]
+pub fn withdrawal_response<Id>(observed: Result<Option<Id>, SendError>) -> WithdrawalResponse<Id> {
+    match observed {
+        Ok(Some(id)) => WithdrawalResponse::Item(id),
+        Ok(None) => WithdrawalResponse::Problem((
+            404,
+            "notification-not-found",
+            "The notification was not found.",
+            "notification_not_found",
+        )),
+        Err(SendError::Forbidden) => WithdrawalResponse::Problem((
+            403,
+            "forbidden",
+            "This caller cannot withdraw notifications.",
+            "forbidden",
+        )),
+        Err(error) => WithdrawalResponse::Problem(notification_failure(error)),
+    }
+}
+
+/// An unavailable clock or an instant outside the signed timestamp range refuses the request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures notification_timestamp_result(observed, result)))]
+pub fn notification_timestamp(observed: Option<u128>) -> Result<i64, SendError> {
+    match observed {
+        Some(value) if value <= i64::MAX as u128 => Ok(value as i64),
+        _ => Err(SendError::Unavailable),
+    }
+}
+
+// formal: core — Render the proved notification problem without changing its fields. | notifications::notification_failure
+fn failure(error: SendError) -> Response {
+    render_problem(notification_failure(error))
+}
+
+// formal: no decision — Encode the supplied status, slug, detail and code as problem JSON.
+fn render_problem((status, slug, detail, code): NotificationProblem) -> Response {
+    let status = StatusCode::from_u16(status).expect("reviewed notification status");
     problem_response(status, problem_document(status, slug, detail, code))
+}
+
+// formal: core — Apply the withdrawal projection and encode the selected response. | notifications::withdrawal_response
+fn render_withdrawal(observed: Result<Option<String>, SendError>) -> Response {
+    match withdrawal_response(observed) {
+        WithdrawalResponse::Item(id) => Json(SendResponse { id }).into_response(),
+        WithdrawalResponse::Problem(problem) => render_problem(problem),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures notification_audience_result(value, result)))]
+#[doc(hidden)]
+pub fn notification_audience(value: AudienceBody) -> AdminAudience {
+    match value {
+        AudienceBody::Direct(subject) => AdminAudience::Direct(subject),
+        AudienceBody::Broadcast => AdminAudience::Broadcast,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures notification_link_result(value, result)))]
+#[doc(hidden)]
+pub fn notification_link(value: LinkBody) -> NotificationLink {
+    match value {
+        LinkBody::Sandbox(id) => NotificationLink::Sandbox(SandboxId(id)),
+        LinkBody::Agent(id) => NotificationLink::Agent(AgentId(id)),
+        LinkBody::PlatformSettings => NotificationLink::PlatformSettings,
+    }
 }
 
 #[derive(utoipa::OpenApi)]
@@ -301,6 +448,7 @@ fn failure(error: SendError) -> Response {
 )]
 struct AdminNotificationsApi;
 
+// formal: no decision — Return the derived OpenAPI fragment.
 pub fn document() -> utoipa::openapi::OpenApi {
     use utoipa::OpenApi as _;
     AdminNotificationsApi::openapi()
