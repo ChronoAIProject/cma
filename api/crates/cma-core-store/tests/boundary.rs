@@ -12,6 +12,8 @@ mod agent_access_owner_authority;
 mod legacy_work_step;
 #[path = "boundary/checkpoint_capture.rs"]
 mod checkpoint_capture;
+#[path = "boundary/initial_worktree_claim.rs"]
+mod initial_worktree_claim;
 #[path = "boundary/agent_access_worker.rs"]
 mod agent_access_worker;
 #[path = "boundary/agent_log_capture_rules.rs"]
