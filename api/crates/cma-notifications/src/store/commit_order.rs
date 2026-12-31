@@ -33,7 +33,7 @@ pub struct NotificationCommitOrder {
 
 impl NotificationCommitOrder {
     /// Bind the source stream and its checkpoint to the existing notice collections.
-    // formal: core — Bind Mongo handles to the notification schema. | crate::rules::notification_schema
+    // formal: core — Bind Mongo handles to the notification schema. | rules::notification_schema
     pub fn new(database: &Database) -> Self {
         let schema = notification_schema();
         Self {
@@ -44,7 +44,7 @@ impl NotificationCommitOrder {
     }
 
     /// Set the start boundary before the application enables notification producers.
-    // formal: core — Retain the first source boundary or use the original checkpoint. | crate::inbox::plan_commit_order
+    // formal: core — Retain the first source boundary or use the original checkpoint. | inbox::plan_commit_checkpoint
     pub async fn prepare(&self) -> mongodb::error::Result<()> {
         if self.checkpoint().await?.is_some() {
             return Ok(());
@@ -58,15 +58,18 @@ impl NotificationCommitOrder {
             ], ORDER_FIELD: { "$exists": false } })
             .session(&mut session)
             .await?;
-        if unpublished.is_some() && self.checkpoint().await?.is_none() {
-            return Err(mongodb::error::Error::custom(
-                "notification commit history has no retained start boundary",
-            ));
-        }
+        let existing = if unpublished.is_some() {
+            self.checkpoint().await?.is_some()
+        } else {
+            false
+        };
         // MongoDB assigns operationTime to the committed majority read.
-        let initial = session.operation_time().ok_or_else(|| {
-            mongodb::error::Error::custom("MongoDB did not return a notification start time")
-        })?;
+        let initial = crate::inbox::plan_commit_checkpoint(
+            unpublished.is_some(),
+            existing,
+            session.operation_time(),
+        )
+        .map_err(mongodb::error::Error::custom)?;
         self.checkpoints
             .clone_with_type::<Document>()
             .update_one(
@@ -83,7 +86,7 @@ impl NotificationCommitOrder {
         self.checkpoints.find_one(doc! { "_id": CHECKPOINT }).await
     }
 
-    // formal: core — Watch only the actual inserts of personal and administrator notifications. | crate::inbox::plan_commit_order
+    // formal: core — Watch inserts and choose the source boundary from the retained checkpoint. | inbox::plan_commit_stream_start
     async fn stream(
         &self,
         checkpoint: &Checkpoint,
@@ -99,14 +102,19 @@ impl NotificationCommitOrder {
                 ],
             }}])
             .max_await_time(Duration::from_secs(2));
-        match &checkpoint.token {
-            Some(token) => watch.resume_after(token.clone()).await,
-            None => watch.start_at_operation_time(checkpoint.initial).await,
+        match crate::inbox::plan_commit_stream_start(checkpoint.initial, checkpoint.token.as_ref())
+        {
+            crate::inbox::CommitStreamStart::Resume(token) => {
+                watch.resume_after(token.clone()).await
+            }
+            crate::inbox::CommitStreamStart::From(initial) => {
+                watch.start_at_operation_time(initial).await
+            }
         }
     }
 
     /// Process one bounded batch. An empty source batch advances the resume checkpoint.
-    // formal: core — Apply MongoDB's committed insert timestamp and move the durable checkpoint with it. | crate::inbox::plan_commit_order
+    // formal: core — Apply MongoDB's committed insert timestamp and move the durable checkpoint with it. | inbox::plan_commit_order
     pub async fn index_batch(&self) -> mongodb::error::Result<()> {
         let mut checkpoint = self.checkpoint().await?.ok_or_else(|| {
             mongodb::error::Error::custom("notification commit order has no checkpoint")
@@ -143,7 +151,7 @@ impl NotificationCommitOrder {
         Ok(())
     }
 
-    // formal: core — Save the exact insert stamp and its successor resume token atomically. | crate::inbox::plan_commit_order
+    // formal: core — Save the exact insert stamp and its successor resume token atomically. | rules::expiry_millis
     async fn advance(
         &self,
         checkpoint: &Checkpoint,

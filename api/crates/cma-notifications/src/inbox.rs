@@ -1,5 +1,7 @@
 //! Authorization and read-state rules for the authenticated inbox.
 
+use cma_types::content_digest::order::compare;
+
 use crate::rules::{
     advance_read_through, is_unread, visible, CredentialClass, InboxWatermark, Registration,
     Visibility,
@@ -276,5 +278,111 @@ pub fn plan_commit_order<Id>(
             increment,
         }),
         _ => None,
+    }
+}
+
+
+/// A row continues the page only when its full descending sort key is lower.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inbox_continuation_result(row, cursor, result)))]
+pub fn falls_after(
+    row: &NoticeCommitOrder<&[u8]>,
+    cursor: &NoticeCommitOrder<&[u8]>,
+) -> bool {
+    if row.seconds != cursor.seconds {
+        return row.seconds < cursor.seconds;
+    }
+    if row.increment != cursor.increment {
+        return row.increment < cursor.increment;
+    }
+    match compare(row.id, cursor.id) {
+        std::cmp::Ordering::Less => true,
+        std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => false,
+    }
+}
+
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observed_inbox_position_result(observed, result)))]
+pub fn observed_inbox_position(observed: Option<i64>) -> Option<u64> {
+    match observed {
+        None => Some(0),
+        Some(value) if value >= 0 => Some(value as u64),
+        Some(_) => None,
+    }
+}
+
+/// Check the encoded token's outer length before decoding or verifying it.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inbox_token_length_result(bytes, result)))]
+pub fn inbox_token_length_allowed(bytes: usize) -> bool {
+    bytes <= 4096
+}
+
+
+/// Bind the complete page token data before serializing it.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PageTokenFields<'a, Boundary> {
+    pub subject: &'a str,
+    pub administrator: u64,
+    pub personal: u64,
+    pub before: Boundary,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inbox_page_token_fields_result(snapshot, before, result)))]
+pub fn plan_page_token_fields<Boundary>(
+    snapshot: InboxSnapshot<'_>,
+    before: Boundary,
+) -> PageTokenFields<'_, Boundary> {
+    PageTokenFields {
+        subject: snapshot.subject,
+        administrator: snapshot.positions.administrator,
+        personal: snapshot.positions.personal,
+        before,
+    }
+}
+
+/// Bound the encoded BSON key and preserve the canonical public identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures automatic_inbox_id_result(encoded_len, supplied, canonical, result)))]
+pub fn automatic_inbox_id_allowed(
+    encoded_len: usize,
+    supplied: &str,
+    canonical: Option<&str>,
+) -> bool {
+    encoded_len <= 2048 && match canonical {
+        Some(canonical) => supplied == canonical,
+        None => true,
+    }
+}
+
+
+/// Observe a new change-stream start only if no item needs unavailable history.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures commit_checkpoint_result(unpublished, checkpoint_exists, time, result)))]
+pub fn plan_commit_checkpoint<Time>(
+    unpublished: bool,
+    checkpoint_exists: bool,
+    time: Option<Time>,
+) -> Result<Time, &'static str> {
+    if unpublished && !checkpoint_exists {
+        return Err("notification commit history has no retained start boundary");
+    }
+    match time {
+        Some(time) => Ok(time),
+        None => Err("MongoDB did not return a notification start time"),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CommitStreamStart<Time, Token> {
+    From(Time),
+    Resume(Token),
+}
+
+/// Resume after the exact saved token when present, including after an empty batch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures commit_stream_start_result(initial, token, result)))]
+pub fn plan_commit_stream_start<Time, Token>(
+    initial: Time,
+    token: Option<Token>,
+) -> CommitStreamStart<Time, Token> {
+    match token {
+        Some(token) => CommitStreamStart::Resume(token),
+        None => CommitStreamStart::From(initial),
     }
 }

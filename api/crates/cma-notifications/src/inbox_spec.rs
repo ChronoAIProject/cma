@@ -172,4 +172,69 @@ pub open spec fn notice_commit_order_result<Id>(
     }
 }
 
+
+/// Compare the first field on which the total keys differ.
+pub open spec fn inbox_continuation_result(
+    row: &NoticeCommitOrder<&[u8]>, cursor: &NoticeCommitOrder<&[u8]>, result: bool,
+) -> bool {
+    let id_is_lower = cma_types::content_digest::order::lex_less(row.id@, cursor.id@);
+    result == (
+        row.seconds < cursor.seconds
+        || (row.seconds == cursor.seconds && row.increment < cursor.increment)
+        || (row.seconds == cursor.seconds && row.increment == cursor.increment && id_is_lower)
+    )
+}
+
+pub open spec fn observed_inbox_position_result(observed: Option<i64>, result: Option<u64>) -> bool {
+    match observed {
+        None => result == Some(0),
+        Some(value) if value >= 0 => result is Some && result->Some_0 as int == value as int,
+        _ => result is None,
+    }
+}
+
+pub open spec fn inbox_token_length_result(bytes: usize, result: bool) -> bool {
+    result == (bytes <= 4096)
+}
+
+pub open spec fn inbox_page_token_fields_result<Boundary>(
+    snapshot: InboxSnapshot<'_>, before: Boundary, result: PageTokenFields<'_, Boundary>,
+) -> bool {
+    &&& result.subject@ == snapshot.subject@
+    &&& result.administrator == snapshot.positions.administrator
+    &&& result.personal == snapshot.positions.personal
+    &&& result.before == before
+}
+
+pub open spec fn automatic_inbox_id_result(
+    encoded_len: usize, supplied: &str, canonical: Option<&str>, result: bool,
+) -> bool {
+    result == (encoded_len <= 2048 && match canonical {
+        Some(id) => id@ == supplied@,
+        None => true,
+    })
+}
+
+pub open spec fn commit_checkpoint_result<Time>(
+    unpublished: bool, checkpoint_exists: bool, time: Option<Time>, result: Result<Time, &'static str>,
+) -> bool {
+    if unpublished && !checkpoint_exists {
+        result is Err && result->Err_0@ == "notification commit history has no retained start boundary"@
+    } else {
+        match time {
+            Some(time) => result == Ok(time),
+            None => result is Err && result->Err_0@ == "MongoDB did not return a notification start time"@,
+        }
+    }
+}
+
+pub open spec fn commit_stream_start_result<Time, Token>(
+    initial: Time, token: Option<Token>, result: CommitStreamStart<Time, Token>,
+) -> bool {
+    match token {
+        Some(token) => result == CommitStreamStart::Resume(token),
+        None => result == CommitStreamStart::From(initial),
+    }
+}
+
 }

@@ -8,7 +8,8 @@ use cma_kit_mongo::{
 };
 use cma_types::SubjectId;
 use mongodb::{
-    bson::{self, doc, Bson, DateTime, Document, Timestamp},
+    bson::{self, doc, Bson, DateTime, Document},
+    options::Collation,
     ClientSession, Database,
 };
 use serde::Serialize;
@@ -20,9 +21,10 @@ use super::{
 };
 use crate::{
     inbox::{
-        inbox_unread, plan_inbox_item, plan_inbox_page_snapshot, plan_inbox_read_all,
-        plan_inbox_read_all_write, plan_inbox_selection, InboxItem, InboxPositions, InboxSelection,
-        InboxSnapshot, InboxSubject,
+        automatic_inbox_id_allowed, falls_after, inbox_unread, plan_inbox_item,
+        plan_inbox_page_snapshot, plan_inbox_read_all, plan_inbox_read_all_write,
+        plan_inbox_selection, InboxItem, InboxPositions, InboxSelection, InboxSnapshot,
+        InboxSubject, NoticeCommitOrder,
     },
     rules::{
         plan_admin_presentation_write, retained_item_audience, Audience, Registration, Visibility,
@@ -53,7 +55,7 @@ pub struct InboxPage {
 }
 
 impl MongoInbox {
-    // formal: core — Bind the same directory and account authority to the owned notification handles. | super::MongoNotifications::new
+    // formal: core — Bind the same directory and account authority to the owned notification handles. | rules::notification_schema
     pub fn new(database: &Database, authority: Arc<dyn InboxAuthority>, key: &[u8; 32]) -> Self {
         Self {
             store: MongoNotifications::new(database, authority.clone()),
@@ -62,7 +64,7 @@ impl MongoInbox {
         }
     }
 
-    // formal: core — Read the authorized snapshot, execute the inbox selection and project exact read state. | crate::inbox::plan_inbox_selection
+    // formal: core — Read the authorized snapshot, execute the inbox selection and project exact read state. | service::send_error
     pub fn list<'a>(
         &'a self,
         owner: InboxSubject<'a>,
@@ -83,7 +85,7 @@ impl MongoInbox {
         }
     }
 
-    // formal: core — Apply one retained subject, registration and read boundary to all three Mongo queries. | crate::inbox::plan_inbox_selection
+    // formal: core — Apply one retained subject, registration and read boundary to all three Mongo queries. | MongoDB snapshot | Apply the exact retained subject, both caps and the strict cursor to the original snapshot rows. | inbox::falls_after
     fn list_in_session<'a>(
         &'a self,
         owner: InboxSubject<'a>,
@@ -132,10 +134,11 @@ impl MongoInbox {
                 return Err(SendError::Unavailable.into());
             }
             let prior = self.read_through(subject, session).await?;
-            let marked = self.marked_after(subject, prior, session).await?;
+            let marked = self.marked_after(&owner, prior, session).await?;
             let mut rows = items
                 .find(scoped)
                 .sort(doc! { ORDER_FIELD: -1, ORDER_ID: -1 })
+                .collation(Collation::builder().locale("simple").build())
                 .session(&mut *session)
                 .await?;
             let mut page = Vec::with_capacity(PAGE_SIZE);
@@ -160,7 +163,20 @@ impl MongoInbox {
                 if !entry.read {
                     unread_count = unread_count.checked_add(1).ok_or(SendError::Corrupt)?;
                 }
-                if before.is_some_and(|before| !falls_after(&order_id, stamp, before)) {
+                if before.is_some_and(|before| {
+                    !falls_after(
+                        &NoticeCommitOrder {
+                            seconds: stamp.time,
+                            increment: stamp.increment,
+                            id: order_id.as_bytes(),
+                        },
+                        &NoticeCommitOrder {
+                            seconds: before.seconds,
+                            increment: before.increment,
+                            id: before.id.as_bytes(),
+                        },
+                    )
+                }) {
                     continue;
                 }
                 if page.len() < PAGE_SIZE {
@@ -196,7 +212,7 @@ impl MongoInbox {
         }
     }
 
-    // formal: core — Resolve the exact visible item in the current owner's snapshot. | crate::inbox::plan_inbox_item
+    // formal: core — Resolve the exact visible item in the current owner's snapshot. | service::notification_write_admission
     pub fn open<'a>(
         &'a self,
         owner: InboxSubject<'a>,
@@ -215,7 +231,7 @@ impl MongoInbox {
                         return Ok(None);
                     };
                     let prior = self.read_through(&subject, &mut session).await?;
-                    let marks = self.marked_after(&subject, prior, &mut session).await?;
+                    let marks = self.marked_after(&owner, prior, &mut session).await?;
                     return self
                         .project_row(
                             owner,
@@ -235,7 +251,7 @@ impl MongoInbox {
                     return Ok(None);
                 };
                 let prior = self.read_through(&subject, &mut session).await?;
-                let marked = self.marked_after(&subject, prior, &mut session).await?;
+                let marked = self.marked_after(&owner, prior, &mut session).await?;
                 Ok(Some(entry(row, prior.administrator, &marked)))
             }
             .await;
@@ -244,7 +260,7 @@ impl MongoInbox {
         }
     }
 
-    // formal: core — Use the selected row and authenticated owner, sharing the withdrawal and deletion fences. | crate::inbox::plan_inbox_item
+    // formal: core — Use the selected row and authenticated owner, sharing the withdrawal and deletion fences. | service::presentation_claim
     pub fn mark_read<'a>(
         &'a self,
         owner: InboxSubject<'a>,
@@ -306,7 +322,7 @@ impl MongoInbox {
         }
     }
 
-    // formal: core — Retry only a confirmed abort with the same authenticated owner and exact original token. | crate::service::send_continuation
+    // formal: core — Retry only a confirmed abort with the same authenticated owner and exact original token. | service::send_continuation
     pub fn mark_all_read<'a>(
         &'a self,
         owner: InboxSubject<'a>,
@@ -344,7 +360,7 @@ impl MongoInbox {
         }
     }
 
-    // formal: core — Apply the owner-bound paired maximum and prune the covered sparse marks in the same transaction. | crate::inbox::plan_inbox_read_all_write
+    // formal: core — Apply the owner-bound paired maximum and prune the covered sparse marks in the same transaction. | inbox::plan_inbox_read_all_write
     async fn mark_all_in_session(
         &self,
         owner: InboxSubject<'_>,
@@ -382,7 +398,7 @@ impl MongoInbox {
         Ok(())
     }
 
-    // formal: core — Route the exact authenticated class to its independent presentation slot. | super::MongoNotifications::present_admin_item
+    // formal: core — Route the exact authenticated class to its independent presentation slot. | inbox::InboxSubject::class
     pub fn present<'a>(
         &'a self,
         owner: InboxSubject<'a>,
@@ -399,7 +415,7 @@ impl MongoInbox {
         }
     }
 
-    // formal: core — Record the first presentation of the live automatic cause for the verified class. | crate::rules::plan_admin_presentation_write
+    // formal: core — Record the first presentation of the live automatic cause for the verified class. | rules::plan_admin_presentation_write
     async fn present_automatic(
         &self,
         owner: InboxSubject<'_>,
@@ -483,7 +499,7 @@ impl MongoInbox {
         Ok(session)
     }
 
-    // formal: core — Verify exact item identity and live audience against the observed directory record. | crate::inbox::plan_inbox_item
+    // formal: core — Verify exact item identity and live audience against the observed directory record. | inbox::plan_inbox_item
     fn visible_row<'a>(
         &'a self,
         owner: InboxSubject<'a>,
@@ -536,7 +552,7 @@ impl MongoInbox {
         }
     }
 
-    // formal: core — Observe both committed allocator values in the same inbox snapshot. | crate::inbox::plan_inbox_page_snapshot
+    // formal: core — Observe both committed allocator values in the same inbox snapshot. | service::plan_notification_position
     async fn committed_positions(
         &self,
         subject: &SubjectId,
@@ -561,7 +577,7 @@ impl MongoInbox {
         })
     }
 
-    // formal: core — Read both retained marks from the same authenticated owner row. | crate::inbox::plan_inbox_read_all
+    // formal: core — Read both retained marks from the same authenticated owner row. | MongoDB codec | The primary key binds the subject and the position decoder preserves both stored integers. | inbox::observed_inbox_position
     async fn read_through(
         &self,
         subject: &SubjectId,
@@ -583,7 +599,7 @@ impl MongoInbox {
         })
     }
 
-    // formal: core — Select the exact composite ID within the current owner's personal stream. | crate::inbox::plan_inbox_item
+    // formal: core — Select the exact BSON key and recipient in the borrowed session. | MongoDB query | The query uses the authenticated recipient and the original composite key and requires the stored order field. | inbox::InboxSubject::subject
     async fn automatic_row(
         &self,
         owner: InboxSubject<'_>,
@@ -601,22 +617,23 @@ impl MongoInbox {
             .await?)
     }
 
-    // formal: core — Read the original owner's sparse marks in the two position ranges. | crate::inbox::plan_inbox_read_all
+    // formal: core — Read the original owner's sparse marks in the two position ranges. | inbox::plan_inbox_read_all_write
     async fn marked_after(
         &self,
-        subject: &SubjectId,
+        owner: &InboxSubject<'_>,
         prior: InboxPositions,
         session: &mut ClientSession,
     ) -> Result<Vec<Bson>, StoreFailure> {
+        let write = plan_inbox_read_all_write(*owner, prior).ok_or(SendError::Corrupt)?;
+        let sparse = write.streams.map(|stream| {
+            doc! { (stream.sparse_field): { "$gt": stream.through } }
+        });
         let mut rows = self
             .store
             .read_state
             .find(doc! {
-                "subject": subject.as_str(), "item": { "$exists": true },
-                "$or": [
-                    { "position": { "$gt": prior.administrator as i64 } },
-                    { "personal_number": { "$gt": prior.personal as i64 } },
-                ],
+                "subject": write.subject, "item": { "$exists": true },
+                "$or": sparse.to_vec(),
             })
             .projection(doc! { "item": 1 })
             .session(&mut *session)
@@ -628,7 +645,7 @@ impl MongoInbox {
         Ok(marks)
     }
 
-    // formal: core — Project a retained item using the read boundary for its actual stream. | crate::inbox::inbox_unread
+    // formal: core — Project a retained item using the read boundary for its actual stream. | inbox::inbox_unread
     async fn project_row(
         &self,
         owner: InboxSubject<'_>,
@@ -669,13 +686,13 @@ impl MongoInbox {
     }
 }
 
-// formal: core — Decode a retained nonnegative sequence or the initial empty value. | crate::inbox::plan_inbox_read_all
+// formal: core — Decode the BSON sequence before converting it to the proved unsigned position. | inbox::observed_inbox_position
 fn read_position(row: Option<&Document>, field: &str) -> Result<u64, SendError> {
-    let value = row
+    let observed = row
         .map(|row| row.get_i64(field))
         .transpose()
         .map_err(|_| SendError::Corrupt)?;
-    u64::try_from(value.unwrap_or(0)).map_err(|_| SendError::Corrupt)
+    crate::inbox::observed_inbox_position(observed).ok_or(SendError::Corrupt)
 }
 
 // formal: no decision — Borrow the retained directory observation.
@@ -686,7 +703,7 @@ fn observed_registration(value: &Option<(String, i64)>) -> Option<Registration<'
     })
 }
 
-// formal: core — Encode the exact authenticated audience branches and logical expiry in the query. | crate::inbox::plan_inbox_selection
+// formal: core — Encode the exact authenticated audience branches and logical expiry in the query. | inbox::plan_inbox_selection
 fn selection_filter(selection: InboxSelection<'_>) -> Document {
     let mut audience =
         vec![doc! { "audience.kind": "direct", "audience.value": selection.subject }];
@@ -698,7 +715,7 @@ fn selection_filter(selection: InboxSelection<'_>) -> Document {
     "position": { "$gt": 0_i64 } }
 }
 
-// formal: core — Derive read state from the retained position and its exact sparse mark. | crate::inbox::inbox_unread
+// formal: core — Derive read state from the retained position and its exact sparse mark. | inbox::inbox_unread
 fn entry(row: AdminItem, read_through: u64, marked: &[Bson]) -> InboxEntry {
     let read = !inbox_unread(
         read_through,
@@ -713,7 +730,7 @@ fn entry(row: AdminItem, read_through: u64, marked: &[Bson]) -> InboxEntry {
     }
 }
 
-// formal: core — Commit only an observed write result and preserve the driver's confirmed outcome. | super::service::plan_presentation_completion
+// formal: core — Commit only an observed write result and preserve the driver's confirmed outcome. | cma_kit_mongo::transactions::commit_with
 async fn finish<T>(
     mut session: ClientSession,
     result: Result<Option<T>, StoreFailure>,
@@ -730,11 +747,6 @@ async fn finish<T>(
     }
 }
 
-// formal: core — Apply MongoDB descending timestamp and mixed ID order to the signed continuation. | crate::inbox::plan_commit_order
-fn falls_after(id: &str, stamp: Timestamp, before: &PageBoundary) -> bool {
-    (stamp.time, stamp.increment, id) < (before.seconds, before.increment, before.id.as_str())
-}
-
 struct AutomaticItem<'a> {
     kind: &'a str,
     object: &'a str,
@@ -743,7 +755,7 @@ struct AutomaticItem<'a> {
     visibility: Visibility<'a>,
 }
 
-// formal: core — Require the same stored recipient and positive personal number. | crate::inbox::plan_inbox_item
+// formal: core — Require the same stored recipient and positive personal number. | inbox::plan_inbox_item
 fn automatic_item<'a>(
     owner: InboxSubject<'_>,
     key: &'a Document,
@@ -787,28 +799,29 @@ fn automatic_item<'a>(
     }))
 }
 
-// formal: core — Encode the exact composite item key with a distinct public namespace. | crate::inbox::plan_inbox_item
+// formal: core — Encode the exact composite item key with a distinct public namespace. | BSON and Base64 codec | Borrow the original composite key and use the library encoders without rewriting its fields. | inbox::automatic_inbox_id_allowed
 pub(super) fn automatic_id(key: &Document) -> Result<String, SendError> {
     let bytes = bson::serialize_to_vec(key).map_err(|_| SendError::Corrupt)?;
-    Ok(format!(
-        "{AUTOMATIC_PREFIX}{}",
-        URL_SAFE_NO_PAD.encode(bytes)
-    ))
+    let encoded = URL_SAFE_NO_PAD.encode(bytes);
+    if !automatic_inbox_id_allowed(encoded.len(), &encoded, None) {
+        return Err(SendError::Corrupt);
+    }
+    Ok(format!("{AUTOMATIC_PREFIX}{encoded}"))
 }
 
-// formal: core — Scope a canonical automatic selection to its typed composite MongoDB key. | crate::inbox::plan_inbox_item
+// formal: core — Decode the canonical public ID into its original BSON key. | BSON and Base64 codec | Compare the original wire value with the exact round trip after bounded decoding. | inbox::automatic_inbox_id_allowed
 fn decode_automatic_id(id: &str) -> Result<Option<Document>, SendError> {
     let Some(encoded) = id.strip_prefix(AUTOMATIC_PREFIX) else {
         return Ok(None);
     };
-    if encoded.len() > 2048 {
+    if !automatic_inbox_id_allowed(encoded.len(), id, None) {
         return Err(SendError::Invalid);
     }
     let value = URL_SAFE_NO_PAD
         .decode(encoded)
         .map_err(|_| SendError::Invalid)?;
     let key: Document = bson::deserialize_from_slice(&value).map_err(|_| SendError::Invalid)?;
-    if automatic_id(&key)? != id {
+    if !automatic_inbox_id_allowed(encoded.len(), id, Some(&automatic_id(&key)?)) {
         return Err(SendError::Invalid);
     }
     Ok(Some(key))
