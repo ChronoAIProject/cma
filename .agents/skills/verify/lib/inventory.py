@@ -13,7 +13,7 @@ import tempfile
 from audit import TRIVIA, balanced_end, require
 from refusals import Refusal
 from inventory_decisions import (
-    call_sites, mir_evidence, nested_bodies, resolve_choices, unit_patterns, unit_variants,
+    async_function_body, call_sites, mir_evidence, nested_bodies, resolve_choices, unit_patterns, unit_variants,
 )
 from tool_pins import RUST, RUSTDOC_JSON
 from vocabulary import syntax_tree, tokens
@@ -125,8 +125,8 @@ IMPL_METHOD = re.compile(r"(?:.+::)?\{impl#\d+\}::((?:r#)?\w+)")
 DERIVE_EXPANSION = re.compile(r"^(crate\d+::\{\{expn\d+\}\}): .* kind: Macro\(Derive, ", re.MULTILINE)
 SYNTAX_CONTEXT = re.compile(r"^#(\d+): parent: #\d+, outer_mark: \((crate\d+::\{\{expn\d+\}\}), \w+\)$",
                             re.MULTILINE)
-CHOICE = re.compile(r"^ +(?:kind: (?:If|Loop)\(|node: (?:Lt|Gt|Ge|Le|Eq|Ne|And|Or),)$", re.MULTILINE)
-MATCH = re.compile(r"^ +kind: Match\($", re.MULTILINE)
+CHOICE = re.compile(r"^( +)(?:kind: (If|Loop)\(|node: (Lt|Gt|Ge|Le|Eq|Ne|And|Or),)$", re.MULTILINE)
+MATCH = re.compile(r"^( +)kind: Match\($", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -163,6 +163,8 @@ class HirItem:
     spans: list[HirSpan | None] = field(default_factory=list)
     has_body: bool = False
     nested_bodies: tuple[str, ...] = ()
+    is_async: bool = False
+    async_body: str = ""
     choice: bool = False
     declaration: bool = False
     free: bool = False
@@ -219,6 +221,37 @@ def parameter_bindings(lines, node_lines):
     return ()
 
 
+@cache
+def hir_kind_close(indent):
+    return re.compile(rf"^ {{{indent}}}\),$", re.MULTILINE)
+
+
+def is_await_match(node, match):
+    indent = match[1]
+    close = hir_kind_close(len(indent)).search(node, match.end())
+    tag = f"{indent}    AwaitDesugar,\n"
+    return close is not None and node.endswith(tag, match.end(), close.start())
+
+
+def is_await_poll_loop(node, loop):
+    # The pinned compiler prints the poll loop as Loop. Its role comes from
+    # being the direct arm body of the enclosing AwaitDesugar match.
+    indent = loop[1]
+    if len(indent) < 16:
+        return False
+    close = hir_kind_close(len(indent)).search(node, loop.end())
+    if close is None:
+        return False
+    span, *tail = node[close.end() + 1:].split("\n", 6)
+    return span.startswith(f"{indent}span: ") and tail[:5] == [
+        f"{indent[:-4]}}},",
+        f"{indent[:-8]}}},",
+        f"{indent[:-12]}],",
+        f"{indent[:-12]}AwaitDesugar,",
+        f"{indent[:-16]}),",
+    ]
+
+
 def hir_items(stream):
     items = {}
     item = None
@@ -231,14 +264,17 @@ def hir_items(stream):
             node = "".join(node_lines)
             if item.kind == "Fn":
                 item.nested_bodies = nested_bodies(node)
-                if found := CHOICE.search(node):
+                item.async_body = async_function_body(node, body_id)
+                choices = (found for found in CHOICE.finditer(node)
+                           if found[2] != "Loop" or not is_await_poll_loop(node, found))
+                if found := next(choices, None):
                     item.choice = True
-                    construct = found[0].split()[-1].rstrip("(,")
+                    construct = found[2] or found[3]
                     item.decision = {"If": "if branch", "Loop": "loop", "And": "short-circuit and",
                                      "Or": "short-circuit or"}.get(construct, "comparison")
                 item.call_sites = call_sites(node)
                 if not item.choice:
-                    item.matches = len(MATCH.findall(node))
+                    item.matches = sum(not is_await_match(node, match) for match in MATCH.finditer(node))
                     if item.matches == 1:
                         item.patterns = unit_patterns(node)
             elif item.kind == "Enum":
@@ -269,6 +305,8 @@ def hir_items(stream):
             node_lines.append(line)
             if line == "                impl_kind: Inherent {\n":
                 item.inherent = True
+            if line.lstrip() == "asyncness: Async(\n":
+                item.is_async = True
             if line.startswith(("                    BodyId {", "                    body: BodyId {",
                                 "                    Provided(")):
                 item.has_body = True
