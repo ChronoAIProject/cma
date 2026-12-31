@@ -252,19 +252,12 @@ pub enum Settlement<'a> {
     Recover(&'a str),
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy)]
-pub enum ActiveWork {
-    Working(Option<u64>),
-    Other,
-}
-
 // Rule — A reply settles only the same payload and recovery generation. A pre-write failure clears only its own active turn.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_message_settlement_rule(current, expected, work, send, result)))]
 pub fn first_message_settlement<'a>(
     current: Option<Dispatch<'_>>,
     expected: Dispatch<'_>,
-    work: ActiveWork,
+    work: (AgentStatus, Option<u64>),
     send: SendResult<'a>,
 ) -> Settlement<'a> {
     let Some(record) = current else {
@@ -286,10 +279,8 @@ pub fn first_message_settlement<'a>(
             SendResult::Confirmed => Settlement::ConfirmWrite,
             SendResult::Ambiguous(detail) => Settlement::Recover(detail),
             SendResult::PreWrite => Settlement::Retry {
-                reset_turn: match work {
-                    ActiveWork::Working(active) => active == record.turn_sequence,
-                    ActiveWork::Other => false,
-                },
+                reset_turn: matches!(work.0, AgentStatus::Working)
+                    && work.1 == record.turn_sequence,
             },
         },
     }

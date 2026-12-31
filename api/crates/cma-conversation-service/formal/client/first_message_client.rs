@@ -3,7 +3,7 @@ use vstd::prelude::*;
 use cma_conversation_service::first_message::rules::{trigger_delivery, TriggerFence, TriggerOperation, TriggerProjection};
 use cma_conversation_service::first_message::rules::{
     first_message_fence, first_message_route, first_message_sequence, first_message_settlement,
-    first_message_refusal, first_message_worker, first_message_write_admission, ActiveWork, Dispatch, DispatchPlan,
+    first_message_refusal, first_message_worker, first_message_write_admission, Dispatch, DispatchPlan,
     FirstMessageDelivery, FirstMessageRefusal, FirstMessageWriteAdmission, Lease, MajorOpKind, OpExecPhase, SendResult,
     SequencePlan, Settlement, Worker,
 };
@@ -149,13 +149,18 @@ pub fn check_first_message_sequence(last: u64, previous: Option<u64>) {
     }
 }
 
-pub fn check_first_message_settlement(current: Option<Dispatch<'_>>, expected: Dispatch<'_>, work: ActiveWork, send: SendResult<'_>) {
+pub fn check_first_message_settlement(current: Option<Dispatch<'_>>, expected: Dispatch<'_>, work: (AgentStatus, Option<u64>), send: SendResult<'_>) {
     let original = Dispatch { state: FirstMessageDelivery::DispatchFenced, payload: "same", attempt: 1,
         recovery_generation: 2, fence_sequence: 3, dispatch_generation: 4, turn_sequence: Some(6) };
-    let denied = first_message_settlement(Some(original), original, ActiveWork::Working(Some(7)), SendResult::PreWrite);
+    let denied = first_message_settlement(Some(original), original, (AgentStatus::Working, Some(7)), SendResult::PreWrite);
     assert(denied == Settlement::Retry { reset_turn: false }); // checks first_message_settlement_rule with first_message_client::check_first_message_settlement in first_message::first_message_settles_only_the_current_turn
-    let accepted = first_message_settlement(Some(original), original, ActiveWork::Working(Some(6)), SendResult::PreWrite);
+    let accepted = first_message_settlement(Some(original), original, (AgentStatus::Working, Some(6)), SendResult::PreWrite);
     assert(accepted == Settlement::Retry { reset_turn: true });
+    let paused = first_message_settlement(Some(original), original, (AgentStatus::Paused, Some(6)), SendResult::PreWrite);
+    assert(paused == Settlement::Retry { reset_turn: false });
+    let no_turn = Dispatch { turn_sequence: None, ..original };
+    let both_absent = first_message_settlement(Some(no_turn), no_turn, (AgentStatus::Working, None), SendResult::PreWrite);
+    assert(both_absent == Settlement::Retry { reset_turn: true });
     let result = first_message_settlement(current, expected, work, send);
     assert(result is ConfirmWrite ==> current is Some && current->Some_0.state is DispatchFenced && send is Confirmed);
     assert(result is Retry ==> current is Some && current->Some_0.payload@ == expected.payload@ && send is PreWrite);

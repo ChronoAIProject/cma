@@ -15,10 +15,10 @@ use super::first_message_service::{
 use layer2_core::sandbox::store::AgentStore;
 use super::{
     Agent, AgentLogKind, AgentOperationError, AgentOperationService, AgentRuntimeTarget,
-    AgentStatus, FirstMessageDelivery, FirstMessageRecord,
+    AgentStatus, FirstMessageRecord,
 };
 use crate::first_message::rules::{
-    first_message_fence, first_message_settlement, ActiveWork, SendResult, Settlement,
+    first_message_fence, first_message_settlement, SendResult, Settlement,
 };
 
 pub(super) struct PreparedFirstMessage {
@@ -81,6 +81,7 @@ impl AgentOperationService {
         self.settle_first_message(prepared, classification).await
     }
 
+    // formal: core — Settle the retained send and release an active turn only when the checked reply authorizes it. | first_message::rules::first_message_settlement
     async fn settle_first_message(
         &self,
         prepared: PreparedFirstMessage,
@@ -92,10 +93,6 @@ impl AgentOperationService {
                 .map_err(outcome_error)?
                 .ok_or(AgentOperationError::NotFound)?;
             let record = current.conversation.first_message.as_ref();
-            let work = match current.status {
-                AgentStatus::Working => ActiveWork::Working(current.conversation.active_turn),
-                _ => ActiveWork::Other,
-            };
             let send = match &classification {
                 FirstMessageSend::Confirmed => SendResult::Confirmed,
                 FirstMessageSend::PreWrite => SendResult::PreWrite,
@@ -104,7 +101,7 @@ impl AgentOperationService {
             let settlement = first_message_settlement(
                 record.map(observed_dispatch),
                 observed_dispatch(&prepared.record),
-                work,
+                (current.status, current.conversation.active_turn),
                 send,
             );
             match settlement {
@@ -191,6 +188,7 @@ impl AgentOperationService {
     }
 }
 
+// formal: core — Require the original persisted dispatch fence immediately before sending. | first_message::rules::first_message_fence
 fn require_exact_first_message_fence(
     agent: &Agent,
     expected: &FirstMessageRecord,

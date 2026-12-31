@@ -95,7 +95,7 @@ pub open spec fn first_message_sequence_rule(last: u64, previous: Option<u64>, r
 }
 
 pub open spec fn first_message_settlement_rule<'a>(
-    current: Option<Dispatch<'_>>, expected: Dispatch<'_>, work: ActiveWork,
+    current: Option<Dispatch<'_>>, expected: Dispatch<'_>, work: (AgentStatus, Option<u64>),
     send: SendResult<'a>, result: Settlement<'a>,
 ) -> bool {
     let record = current->Some_0;
@@ -110,7 +110,7 @@ pub open spec fn first_message_settlement_rule<'a>(
         Settlement::AlreadyQueued => current is Some && same && record.state is Queued,
         Settlement::ConfirmWrite => pending && send is Confirmed,
         Settlement::Retry { reset_turn } => pending && send is PreWrite &&
-            reset_turn == (match work { ActiveWork::Working(active) => active == record.turn_sequence, _ => false }),
+            reset_turn == (work.0 is Working && work.1 == record.turn_sequence),
         Settlement::Recover(detail) => pending && send == SendResult::Ambiguous(detail),
     }
 }

@@ -228,9 +228,11 @@ fn first_message_requires_exact_current_authority() {
 #[test]
 fn first_message_settles_only_the_current_turn() {
     use cma_conversation_service::first_message::rules::{
-        first_message_sequence, first_message_settlement, ActiveWork, Dispatch,
+        first_message_sequence, first_message_settlement, Dispatch,
         FirstMessageDelivery, SendResult, SequencePlan, Settlement,
     };
+    use cma_sandbox_domain::status::AgentStatus;
+
     assert!(first_message_sequence(u64::MAX, None) == SequencePlan::SequenceOverflow);
     assert!(first_message_sequence(u64::MAX - 1, Some(6)) == SequencePlan::TurnOverflow);
     assert!(
@@ -251,39 +253,53 @@ fn first_message_settles_only_the_current_turn() {
         turn_sequence: Some(6),
     };
     let settle = |current, work, send| first_message_settlement(current, original, work, send);
-    assert!(settle(None, ActiveWork::Other, SendResult::Confirmed) == Settlement::Missing);
+    assert!(settle(None, (AgentStatus::Ready, None), SendResult::Confirmed) == Settlement::Missing);
     assert!(
         settle(
             Some(Dispatch {
                 recovery_generation: 3,
                 ..original
             }),
-            ActiveWork::Other,
+            (AgentStatus::Ready, None),
             SendResult::Confirmed
         ) == Settlement::Changed
     );
     assert!(
         settle(
             Some(original),
-            ActiveWork::Working(Some(7)),
+            (AgentStatus::Working, Some(7)),
             SendResult::PreWrite
         ) == Settlement::Retry { reset_turn: false }
     );
     assert!(
         settle(
             Some(original),
-            ActiveWork::Working(Some(6)),
+            (AgentStatus::Working, Some(6)),
             SendResult::PreWrite
         ) == Settlement::Retry { reset_turn: true }
     );
     assert!(
-        settle(Some(original), ActiveWork::Other, SendResult::Confirmed)
+        settle(
+            Some(original),
+            (AgentStatus::Paused, Some(6)),
+            SendResult::PreWrite
+        ) == Settlement::Retry { reset_turn: false }
+    );
+    assert!(
+        settle(
+            Some(Dispatch { turn_sequence: None, ..original }),
+            (AgentStatus::Working, None),
+            SendResult::PreWrite
+        ) == Settlement::Retry { reset_turn: true }
+    );
+    assert!(
+        settle(Some(original), (AgentStatus::Ready, None), SendResult::Confirmed)
             == Settlement::ConfirmWrite
     );
     assert!(
         settle(
             Some(original),
-            ActiveWork::Other,
+            (AgentStatus::Ready, None),
             SendResult::Ambiguous("unknown")
         ) == Settlement::Recover("unknown")
     );
@@ -293,7 +309,7 @@ fn first_message_settles_only_the_current_turn() {
                 state: FirstMessageDelivery::Queued,
                 ..original
             }),
-            ActiveWork::Other,
+            (AgentStatus::Ready, None),
             SendResult::Confirmed
         ) == Settlement::AlreadyQueued
     );
@@ -303,7 +319,7 @@ fn first_message_settles_only_the_current_turn() {
                 state: FirstMessageDelivery::Completed,
                 ..original
             }),
-            ActiveWork::Other,
+            (AgentStatus::Ready, None),
             SendResult::PreWrite
         ) == Settlement::AlreadyAccepted
     );
@@ -313,7 +329,7 @@ fn first_message_settles_only_the_current_turn() {
                 state: FirstMessageDelivery::RecoveryRequired,
                 ..original
             }),
-            ActiveWork::Other,
+            (AgentStatus::Ready, None),
             SendResult::Confirmed
         ) == Settlement::AlreadyRecovering
     );
