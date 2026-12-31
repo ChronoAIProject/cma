@@ -997,7 +997,7 @@ version = "0.1.0"
 dependencies = [
  "cma-runtime-wire",
  "http",
- "sha2",
+ "sha2 0.10.9",
  "tracing",
 ]
 
