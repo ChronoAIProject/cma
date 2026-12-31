@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/result_rules.rs
++++ b/src/agent_capacity_recovery/result_rules.rs
+@@ -49,3 +49,3 @@
+     facts.revision > 0
+-        && facts.revision <= i64::MAX as u64
++        && facts.revision <= i64::MAX as u64 + 1
+         && facts.through >= failure_seq

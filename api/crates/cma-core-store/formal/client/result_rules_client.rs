@@ -1,0 +1,75 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+use cma_core_store::agent_capacity_recovery::result_rules::*;
+use vstd::prelude::*;
+
+verus! {
+    fn identity(agent: RecoveryIdentity, requested: RecoveryIdentity) {
+        if recovery_identity_matches(agent, requested) {
+            assert(agent.agent@ == requested.agent@);
+            assert(agent.key@ == requested.key@);
+        }
+        let requested = RecoveryIdentity { agent: "agent", key: "original", fingerprint: "a" };
+        let same = recovery_identity_matches(requested, requested);
+        assert(same);
+        proof { reveal_strlit("a"); reveal_strlit("b"); }
+        let changed = RecoveryIdentity { fingerprint: "b", ..requested };
+        let other = recovery_identity_matches(changed, requested);
+        assert(!other); // checks recovery_identity_result with result_rules_client::identity in recovery_result::recovery_result_keeps_the_original_creation_and_bounds
+    }
+
+    fn bounds(facts: RecoveryResultFacts, failure_seq: u64, published_at: &str)
+        requires published_at.spec_bytes().len() <= 64,
+    {
+        if recovery_result_bounds_match(facts, failure_seq) {
+            assert(facts.revision > 0);
+            assert(facts.through >= failure_seq);
+        }
+        let facts = RecoveryResultFacts { revision: 12, through: 40, published_at };
+        let valid = recovery_result_bounds_match(facts, 40);
+        assert(valid);
+        let overflow = RecoveryResultFacts { revision: i64::MAX as u64 + 1, ..facts };
+        let beyond_signed_revision = recovery_result_bounds_match(overflow, 40);
+        assert(!beyond_signed_revision); // checks recovery_result_bounds_result with result_rules_client::bounds in recovery_result::recovery_result_keeps_the_original_creation_and_bounds
+    }
+
+    fn completion() {
+        proof { reveal_strlit("published"); reveal_strlit("different"); }
+        let exact = recovery_result_completion_matches("published", ResultPhase::Completed, Some("published"));
+        let missing = recovery_result_completion_matches("published", ResultPhase::Completed, None);
+        let other = recovery_result_completion_matches("published", ResultPhase::Completed, Some("different"));
+        let admitted = recovery_result_completion_matches("published", ResultPhase::Admitted, None);
+        let attaching = recovery_result_completion_matches("published", ResultPhase::Attaching, None);
+        let superseded = recovery_result_completion_matches("published", ResultPhase::Superseded, None);
+        assert(exact && !other && admitted && attaching && superseded);
+        assert(!missing); // checks recovery_result_completion_time_result with result_rules_client::completion in recovery_result::recovery_result_requires_the_exact_completion_time
+    }
+
+    fn publication(facts: RecoveryResultFacts, recorded: RecoveryPublication) {
+        if recovery_result_publication_matches(facts, recorded, ResultPhase::Completed) {
+            assert(recorded.result_revision as int == facts.revision as int);
+            assert(recorded.last_seq as int == facts.through as int);
+        }
+        let facts = RecoveryResultFacts { revision: 12, through: 40, published_at: "published" };
+        let recorded = RecoveryPublication { expected_revision: 11, result_revision: 12,
+            expected_seq: 39, last_seq: 40, appended_at: "published" };
+        let exact = recovery_result_publication_matches(facts, recorded, ResultPhase::Completed);
+        assert(exact);
+        let without_append = recovery_result_publication_matches(facts, RecoveryPublication {
+            expected_seq: 40, ..recorded
+        }, ResultPhase::Completed);
+        assert(!without_append); // checks recovery_result_publication_result with result_rules_client::publication in recovery_result::recovery_result_checks_the_exact_immutable_publication
+    }
+
+    fn log(facts: RecoveryResultFacts, agent: &str, logs: RecoveryLogBatch) {
+        if recovery_result_log_matches(facts, ResultPhase::Completed, agent, Some(3), logs) {
+            assert(logs matches RecoveryLogBatch::OneStatus(log) && log.agent@ == agent@);
+        }
+        let facts = RecoveryResultFacts { revision: 12, through: 40, published_at: "published" };
+        let log = RecoveryLog { agent: "agent", sequence: 40, appended_at: "published", from: "failed", to: "ready" };
+        let idle = recovery_result_log_matches(facts, ResultPhase::Completed, "agent", None, RecoveryLogBatch::OneStatus(log));
+        assert(idle);
+        proof { reveal_strlit("ready"); reveal_strlit("working"); reveal_strlit("waiting_approval"); }
+        let mismatched_turn = recovery_result_log_matches(facts, ResultPhase::Completed, "agent", Some(3), RecoveryLogBatch::OneStatus(log));
+        assert(!mismatched_turn); // checks recovery_result_log_result with result_rules_client::log in recovery_result::recovery_result_checks_the_exact_completion_log
+    }
+}
