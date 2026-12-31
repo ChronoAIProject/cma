@@ -1463,6 +1463,8 @@ mod agent_startup_attempt;
 mod agent_startup_claim;
 #[path = "boundary/agent_startup_failure_class.rs"]
 mod agent_startup_failure_class;
+#[path = "boundary/agent_startup_lineage.rs"]
+mod agent_startup_lineage;
 #[path = "boundary/agent_startup_notice.rs"]
 mod agent_startup_notice;
 #[path = "boundary/agent_startup_projection.rs"]

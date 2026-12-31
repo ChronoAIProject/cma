@@ -277,6 +277,15 @@ async fn a_commit_without_an_answer_stays_unknown() {
     assert!(commands.iter().filter(|name| *name == "update").count() == 5);
 }
 
+#[test]
+fn a_commit_without_a_read_back_needs_an_answer() {
+    let end = |commit| -> Result<bool, u8> { final_commit(commit) };
+    assert_eq!(end(CommitResolution::Committed), Ok(true));
+    assert_eq!(end(CommitResolution::Retry(3)), Ok(false));
+    assert_eq!(end(CommitResolution::Unknown(4)), Err(4));
+    assert_eq!(end(CommitResolution::Failed(5)), Err(5));
+}
+
 #[tokio::test]
 async fn only_a_stored_write_ends_a_read_with_a_commit() {
     type End = ReadEnd<u8, u8, u8>;

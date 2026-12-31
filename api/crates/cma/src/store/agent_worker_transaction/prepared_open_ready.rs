@@ -15,6 +15,9 @@ use layer2_core::sandbox::{SandboxStatus, WorkspaceStatus, WorktreeStatus};
 mod title_history;
 
 pub(in crate::store) use cma_core_store::agent_log_segments::startup_failure::claim::StartupHierarchy;
+pub(in crate::store) use cma_core_store::agent_log_segments::startup_failure::lineage::{
+    same_startup_operation, same_startup_parent_identity, startup_write_filter,
+};
 
 pub(in crate::store) async fn startup_hierarchy(
     store: &MongoSandboxStore,
@@ -405,62 +408,10 @@ pub(in crate::store) async fn verify_startup_source(
     })))
 }
 
-/// Renewal may extend the deadline of the lease, while the admitted effect
-/// identity and hard operation deadline remain immutable.
-pub(in crate::store) fn same_startup_operation(
-    persisted: &ActiveOpLease,
-    claimed: &ActiveOpLease,
-) -> bool {
-    persisted.op_id == claimed.op_id
-        && persisted.op_kind == claimed.op_kind
-        && persisted.op_fence == claimed.op_fence
-        && persisted.originating_fence() == claimed.originating_fence()
-        && persisted.owner_member == claimed.owner_member
-        && persisted.phase == claimed.phase
-        && persisted.deadline_at_ms == claimed.deadline_at_ms
-}
-
 pub(in crate::store) fn same_startup_parents(
     hierarchy: &StartupHierarchy,
     claim: &AgentStartupClaim,
 ) -> bool {
     same_startup_parent_identity(hierarchy, claim)
         && hierarchy.workspace.resolved_commit == claim.workspace.resolved_commit
-}
-
-pub(in crate::store) fn same_startup_parent_identity(
-    hierarchy: &StartupHierarchy,
-    claim: &AgentStartupClaim,
-) -> bool {
-    let sandbox = &hierarchy.sandbox;
-    let workspace = &hierarchy.workspace;
-    sandbox.id == claim.sandbox.id
-        && sandbox.created_at == claim.sandbox.created_at
-        && sandbox.runtime.is_some()
-        && sandbox.runtime == claim.sandbox.runtime
-        && sandbox.lifecycle.home == claim.sandbox.lifecycle.home
-        && sandbox.lifecycle.runtime_generation_high_water
-            == claim.sandbox.lifecycle.runtime_generation_high_water
-        && workspace.id == claim.workspace.id
-        && workspace.name == claim.workspace.name
-        && workspace.created_at == claim.workspace.created_at
-        && hierarchy.sandbox_fence == claim.sandbox_fence
-        && hierarchy.workspace_fence == claim.workspace_fence
-}
-
-pub(in crate::store) fn startup_write_filter(
-    row: &Document,
-    claim: &AgentStartupClaim,
-) -> Result<Document, GuardedWriteError> {
-    Ok(doc! {
-        "_id": claim.agent.id.as_str(),
-        "status": "starting",
-        "revision": row.get("revision").ok_or_else(|| invalid("missing Agent revision"))?,
-        "op_lease": row.get_document("op_lease").map_err(invalid)?,
-        "startup_receiver_epoch": record_bson(&claim.receiver_epoch).map_err(invalid)?,
-        "$expr": {"$and": [
-            {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.lease_until_ms"]},
-            {"$lt": [{"$toLong": "$$NOW"}, "$op_lease.deadline_at_ms"]},
-        ]},
-    })
 }

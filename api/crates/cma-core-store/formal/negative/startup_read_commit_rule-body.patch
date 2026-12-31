@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/startup_failure/attempt/rules.rs
 +++ b/src/agent_log_segments/startup_failure/attempt/rules.rs
-@@ -141,3 +141,3 @@
+@@ -153,3 +153,3 @@
              | CommitResolution::Failed(error),
 -        ) => Seen::Unconfirmed(Some(error)),
 +        ) => Seen::Stored(stored),

@@ -4,7 +4,7 @@ use cma_operation_runner::fenced_timeout::{Confirmed, QuiescenceTarget};
 use layer2_core::{
     profiles::content_digest,
     sandbox::{
-        store::{SandboxStoreError, AGENT_RUNTIME_STARTUP_HOLD, AGENT_RUNTIME_STARTUP_HOLD_DETAIL},
+        store::{AGENT_RUNTIME_STARTUP_HOLD, AGENT_RUNTIME_STARTUP_HOLD_DETAIL},
         Agent, AgentLogEntry, AgentLogKind, AgentStatus, TypedFailure,
     },
 };

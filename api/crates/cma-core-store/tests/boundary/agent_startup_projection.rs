@@ -51,7 +51,9 @@ use futures_util::future::BoxFuture;
 use layer2_core::{
     profiles::SkillRef,
     sandbox::{
-        agent_io::{AdmissionReceipt, CommandFailure, TriggerFirstMessageBinding},
+        agent_io::{
+            AdmissionReceipt, CommandFailure, CommandFailureCode, TriggerFirstMessageBinding,
+        },
         store::{AgentStartupClaim, SandboxStoreError},
         Agent, AgentLogEntry, AgentLogKind, AgentStatus, FirstMessageRecord, ResolvedAgentSkill,
         SandboxEvent, SandboxEventKind,
@@ -69,8 +71,8 @@ use std::{
 };
 use tokio::time::Instant;
 
-const AT: &str = "2026-09-05T00:00:09Z";
-const SETTLED: &str = "settled_by";
+pub(super) const AT: &str = "2026-09-05T00:00:09Z";
+pub(super) const SETTLED: &str = "settled_by";
 
 /// Decode the real Agent row. The repairs of its application are left out.
 pub(super) struct AgentRows;
@@ -116,7 +118,11 @@ pub(super) struct StartedStore {
     pub(super) admission: Duration,
     binding: Option<TriggerFirstMessageBinding>,
     /// The durable first command, and whether it holds the failure of this startup.
-    command: Option<(AdmissionReceipt, bool)>,
+    pub(super) command: Option<(AdmissionReceipt, bool)>,
+    /// The first command still waits for its Agent.
+    pub(super) pending: bool,
+    /// The receiver and the parents are still those that the startup claimed.
+    pub(super) held: (bool, bool),
 }
 
 impl StartedStore {
@@ -133,6 +139,8 @@ impl StartedStore {
             admission: Duration::ZERO,
             binding: None,
             command: None,
+            pending: false,
+            held: (true, true),
         }
     }
 }
@@ -294,6 +302,14 @@ impl StartupStore for StartedStore {
         self.base.effect("parents");
         Ok(self.parents.lock().unwrap().pop())
     }
+    async fn found_hierarchy<'a>(
+        &'a self,
+        _: &'a Agent,
+        _: &'a mut ClientSession,
+    ) -> Result<Option<StartupHierarchy>, GuardedWriteError> {
+        self.base.effect("found parents");
+        Ok(self.parents.lock().unwrap().pop())
+    }
     async fn fence_startup_receiver<'a>(
         &'a self,
         _: &'a AgentId,
@@ -302,7 +318,7 @@ impl StartupStore for StartedStore {
         _: &'a mut ClientSession,
     ) -> Result<bool, GuardedWriteError> {
         self.base.effect("fence");
-        Ok(true)
+        Ok(self.held.0)
     }
     async fn pin_startup_hierarchy<'a>(
         &'a self,
@@ -310,7 +326,7 @@ impl StartupStore for StartedStore {
         _: &'a mut ClientSession,
     ) -> Result<bool, GuardedWriteError> {
         self.base.effect("pin");
-        Ok(true)
+        Ok(self.held.1)
     }
     async fn startup_command<'a>(
         &'a self,
@@ -321,18 +337,23 @@ impl StartupStore for StartedStore {
         Ok(StartupCommandWitness {
             receipt: self.command.as_ref().map(|(receipt, _)| receipt.clone()),
             hold: None,
-            pending: false,
+            pending: self.pending,
         })
     }
     async fn settle_startup_failure<'a>(
         &'a self,
         _: &'a mut ClientSession,
-        _: u64,
-        _: &'a AdmissionReceipt,
-        _: Option<&'a str>,
-        _: &'a CommandFailure,
+        fence: u64,
+        command: &'a AdmissionReceipt,
+        hold: Option<&'a str>,
+        failure: &'a CommandFailure,
     ) -> Result<(), CommandApplyError> {
-        unreachable!("only the end itself settles its command")
+        let (receipt, _) = self.command.as_ref().expect("a claimed command");
+        assert_eq!((fence, command, hold), (1, receipt, None));
+        assert_eq!(failure.code, CommandFailureCode::AgentUnavailable);
+        assert_eq!(failure.at, AT);
+        self.base.effect("settle");
+        Ok(())
     }
 }
 
@@ -352,6 +373,8 @@ impl StartupSessions for StartedStore {
             admission: self.admission,
             binding: self.binding.clone(),
             command: self.command.clone(),
+            pending: self.pending,
+            held: self.held,
         }
     }
     async fn admitted_session<'a>(

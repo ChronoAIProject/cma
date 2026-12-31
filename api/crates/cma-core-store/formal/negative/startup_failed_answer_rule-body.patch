@@ -1,6 +1,6 @@
 --- a/src/agent_log_segments/startup_failure/attempt/rules.rs
 +++ b/src/agent_log_segments/startup_failure/attempt/rules.rs
-@@ -162,5 +162,2 @@
+@@ -174,5 +174,2 @@
          Settled::Lapsed => FailedAnswer::Known(Confirmed::Superseded),
 -        Settled::Known(Confirmed::Superseded) => FailedAnswer::ReadBack {
 -            commit_unknown: false,

@@ -4,6 +4,7 @@ pub mod attempt;
 pub mod claim;
 #[doc(hidden)]
 pub mod claim_rules;
+pub mod lineage;
 pub mod notice;
 pub mod projection;
 pub mod reservation;

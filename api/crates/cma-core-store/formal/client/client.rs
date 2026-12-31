@@ -741,6 +741,7 @@ mod writer_evidence_key_client;
 mod agent_startup_attempt_client;
 mod agent_startup_claim_client;
 mod agent_startup_failure_class_client;
+mod agent_startup_lineage_client;
 mod agent_startup_notice_client;
 mod agent_startup_projection_client;
 mod agent_startup_refusal_client;

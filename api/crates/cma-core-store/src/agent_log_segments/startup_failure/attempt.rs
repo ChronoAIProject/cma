@@ -87,10 +87,7 @@ impl Writer<'_> {
         P: StartupStep<S, Output = Confirmed<T>>,
     {
         for attempt in 0..TRANSACTION_ATTEMPTS {
-            let waited = timeout_at(self.deadline, contention_backoff(attempt)).await;
-            if waited.is_err() || Instant::now() >= self.deadline {
-                return Err(SandboxStoreError::Conflict);
-            }
+            await_attempt(self.deadline, attempt).await?;
             if let Some(settled) = self.attempt(store, step, &current).await? {
                 return Ok(settled);
             }
@@ -170,6 +167,18 @@ impl Writer<'_> {
             QuarantinedSession::with_admission(session.disarm(), epoch, slot, admission);
         Ok((session, isolated, quarantine))
     }
+}
+
+// formal: blocked — Wait for the turn of an attempt. | tokio clock and Mongo kit backoff | A deadline that ends the wait is a conflict. | agent_startup_attempt::a_write_is_repeated_until_its_attempts_or_its_deadline_end
+pub(super) async fn await_attempt(
+    deadline: Instant,
+    attempt: usize,
+) -> Result<(), SandboxStoreError> {
+    let waited = timeout_at(deadline, contention_backoff(attempt)).await;
+    if waited.is_err() || Instant::now() >= deadline {
+        return Err(SandboxStoreError::Conflict);
+    }
+    Ok(())
 }
 
 // formal: core — Read a write back in its own transaction and commit that read. | tokio clock and MongoDB driver | The commit names its own rule, read_commit. A deadline that ends the read before its commit leaves it expired. | agent_log_segments::startup_failure::attempt::rules::read_end

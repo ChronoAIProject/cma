@@ -102,6 +102,13 @@ pub trait StartupStore: LegacyProofStore {
         session: &'a mut ClientSession,
     ) -> impl Future<Output = Result<Option<StartupHierarchy>, GuardedWriteError>> + Send + 'a;
 
+    /// Read the parents of this Agent, also below a Workspace of another owner.
+    fn found_hierarchy<'a>(
+        &'a self,
+        agent: &'a Agent,
+        session: &'a mut ClientSession,
+    ) -> impl Future<Output = Result<Option<StartupHierarchy>, GuardedWriteError>> + Send + 'a;
+
     /// Keep the receiver of this Agent with its member until the transaction ends.
     fn fence_startup_receiver<'a>(
         &'a self,

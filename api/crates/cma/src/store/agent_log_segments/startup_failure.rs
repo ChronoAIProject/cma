@@ -25,6 +25,7 @@ use crate::store::agent_log_integrity::{
 };
 use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
+use crate::store::agent_worker_transaction::prepared_open_ready::read_startup_hierarchy;
 use crate::store::agent_worker_transaction::{
     fence_startup_receiver, pin_startup_hierarchy, startup_hierarchy,
 };
@@ -48,10 +49,8 @@ use cma_core_store::agent_log_segments::startup_failure::worktree_refusal::Faile
 use cma_core_store::guarded::GuardedWriteError;
 use tokio::time::Instant;
 
-mod lineage;
 mod notice;
 mod parent;
-pub(in crate::store) use lineage::reject_lineage;
 pub(crate) use notice::startup_revision_filter;
 pub(in crate::store) use notice::{matches_startup_record, record_startup_sign_in_complete};
 #[cfg(test)]
@@ -186,6 +185,14 @@ impl StartupStore for MongoSandboxStore {
         session: &'a mut mongodb::ClientSession,
     ) -> Result<Option<StartupHierarchy>, GuardedWriteError> {
         startup_hierarchy(self, agent, session).await
+    }
+
+    async fn found_hierarchy<'a>(
+        &'a self,
+        agent: &'a Agent,
+        session: &'a mut mongodb::ClientSession,
+    ) -> Result<Option<StartupHierarchy>, GuardedWriteError> {
+        read_startup_hierarchy(self, agent, session).await
     }
 
     async fn fence_startup_receiver<'a>(
