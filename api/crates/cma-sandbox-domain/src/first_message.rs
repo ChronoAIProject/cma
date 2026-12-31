@@ -1,7 +1,7 @@
 use crate::first_message_shape::{
-    valid_first_message_format, valid_first_message_shape, valid_first_message_text,
-    valid_initial_first_message, FirstMessageFailureShape, FirstMessageFormat,
-    FirstMessageRecordView, FirstMessageShape, MAX_FIRST_MESSAGE_ORIGIN_KEY_BYTES,
+    same_first_message_failure, valid_first_message_format, valid_first_message_shape,
+    valid_first_message_text, valid_initial_first_message, FirstMessageFailureShape,
+    FirstMessageFormat, FirstMessageRecordView, FirstMessageShape, MAX_FIRST_MESSAGE_ORIGIN_KEY_BYTES,
 };
 use serde::{Deserialize, Serialize};
 
@@ -16,13 +16,20 @@ mod startup;
 
 pub use crate::first_message_shape::{FirstMessageDelivery, MAX_FIRST_MESSAGE_BYTES};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FirstMessageFailure {
     pub code: String,
     pub detail: String,
     pub retryable: bool,
     pub occurred_at: String,
+}
+
+impl PartialEq for FirstMessageFailure {
+    // formal: core — Compare the exact borrowed fields of the retained failure. | first_message_shape::same_first_message_failure
+    fn eq(&self, other: &Self) -> bool {
+        same_first_message_failure(&self.validation_view(), &other.validation_view())
+    }
 }
 
 impl FirstMessageFailure {

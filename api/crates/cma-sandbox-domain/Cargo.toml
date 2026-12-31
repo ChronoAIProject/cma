@@ -1089,6 +1089,7 @@ items = [
     "first_message_shape::valid_first_message_format",
     "first_message_shape::valid_first_message_shape",
     "first_message_shape::valid_initial_first_message",
+    "first_message_shape::same_first_message_failure",
 ]
 
 [[package.metadata.cma.does]]
@@ -1334,6 +1335,7 @@ items = [
     "queued_message::MAX_QUEUED_AGENT_MESSAGES",
     "queued_message::QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS",
     "queued_message::QueuedAgentMessage",
+    "queued_message::same_queued_agent_message",
     "queued_message::QueuedAgentMessage::admitted_at",
     "queued_message::QueuedAgentMessage::content",
     "queued_message::QueuedAgentMessage::dispatch_fenced_at",
@@ -2289,6 +2291,7 @@ text = "Own the retained Agent preference and runtime settings records used by t
 items = [
     "agent_preference_record",
     "agent_preference_record::AgentPreferences",
+    "agent_preference_record::same_agent_preferences",
     "agent_preference_record::AgentPreferences::title",
     "agent_preference_record::AgentPreferences::revision",
     "agent_preference_record::AgentPreferences::is_empty",
@@ -2296,6 +2299,7 @@ items = [
     "agent_preference_record::valid_title",
     "agent_setting_record",
     "agent_setting_record::AgentSettings",
+    "agent_setting_record::same_agent_settings",
     "agent_setting_record::AgentSettings::model",
     "agent_setting_record::AgentSettings::permission_mode",
     "agent_setting_record::AgentSettings::reasoning_effort",

@@ -31,6 +31,18 @@ pub struct FirstMessageFailureShape<'a> {
     pub occurred_at: &'a str,
 }
 
+// Rule — Match a retained failure's code, detail, retryability and exact recorded occurrence time.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures retained_first_message_failure_rule(left, right, equal)))]
+pub fn same_first_message_failure(
+    left: &FirstMessageFailureShape<'_>,
+    right: &FirstMessageFailureShape<'_>,
+) -> bool {
+    left.code == right.code
+        && left.detail == right.detail
+        && left.retryable == right.retryable
+        && left.occurred_at == right.occurred_at
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct FirstMessageShape<'a> {
     pub state: FirstMessageDelivery,

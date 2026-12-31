@@ -90,7 +90,7 @@ pub fn queued_message_digest_matches(stored: &str, computed: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct QueuedAgentMessage {
@@ -104,6 +104,28 @@ pub struct QueuedAgentMessage {
         serde(default, skip_serializing_if = "Option::is_none")
     )]
     pub dispatch_fenced_at: Option<String>,
+}
+
+impl PartialEq for QueuedAgentMessage {
+    // formal: core — Compare the exact retained message with its observed dispatch timestamp. | queued_message::same_queued_agent_message
+    fn eq(&self, other: &Self) -> bool {
+        same_queued_agent_message(self, other)
+    }
+}
+
+// Rule — Match every retained queue field, including the payload alongside its stored digest and the optional dispatch timestamp.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures retained_queued_agent_message_rule(left, right, equal)))]
+pub fn same_queued_agent_message(left: &QueuedAgentMessage, right: &QueuedAgentMessage) -> bool {
+    left.sequence == right.sequence
+        && left.content.as_str() == right.content.as_str()
+        && left.payload_sha256.as_str() == right.payload_sha256.as_str()
+        && left.admitted_at.as_str() == right.admitted_at.as_str()
+        && left.state as u8 == right.state as u8
+        && match (&left.dispatch_fenced_at, &right.dispatch_fenced_at) {
+            (None, None) => true,
+            (Some(left), Some(right)) => left.as_str() == right.as_str(),
+            _ => false,
+        }
 }
 
 fn hex_sha256(value: &[u8]) -> String {

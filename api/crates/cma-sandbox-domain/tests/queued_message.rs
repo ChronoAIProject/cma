@@ -86,3 +86,40 @@ fn queued_transition_preserves_the_exact_dispatch_fence() {
     assert_eq!(invalid_clock.state, DispatchFenced);
     assert_eq!(invalid_clock.dispatch_fenced_at.as_deref(), Some("invalid"));
 }
+
+#[test]
+fn queue_equality_preserves_payload_and_dispatch_custody() {
+    let original =
+        QueuedAgentMessage::new(2, "original".into(), "2026-09-05T00:00:00Z".into()).unwrap();
+    assert_eq!(original, original.clone());
+    let changed_text = QueuedAgentMessage {
+        content: "replacement".into(),
+        ..original.clone()
+    };
+    assert_ne!(original, changed_text);
+    let changed_state = QueuedAgentMessage {
+        state: QueuedMessageState::RecoveryRequired,
+        ..original.clone()
+    };
+    assert_ne!(original, changed_state);
+    let changed_fence = QueuedAgentMessage {
+        dispatch_fenced_at: Some("2026-09-05T00:00:01Z".into()),
+        ..original.clone()
+    };
+    assert_ne!(original, changed_fence);
+    let reordered = QueuedAgentMessage {
+        sequence: 3,
+        ..original.clone()
+    };
+    assert_ne!([&original, &reordered], [&reordered, &original]);
+    let encoded = serde_json::to_value(&original).unwrap();
+    assert_eq!(encoded["state"], "queued");
+    assert!(!encoded
+        .as_object()
+        .unwrap()
+        .contains_key("dispatch_fenced_at"));
+    assert_eq!(
+        original,
+        serde_json::from_value::<QueuedAgentMessage>(encoded).unwrap()
+    );
+}

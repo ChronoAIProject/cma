@@ -1,3 +1,5 @@
+mod queued_message_equality_client;
+mod agent_conversation_settings_client;
 mod workspace_bootstrap_client;
 mod agent_preference_record_client;
 mod connection_scope_client;

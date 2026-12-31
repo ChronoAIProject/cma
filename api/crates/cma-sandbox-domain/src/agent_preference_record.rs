@@ -9,13 +9,36 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("agent_preference_record_spec.rs");
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Default, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentPreferences {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub title: Option<String>,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub revision: u64,
+}
+
+impl PartialEq for AgentPreferences {
+    // formal: core — Compare the retained preferences through same_agent_preferences. | agent_preference_record::same_agent_preferences
+    fn eq(&self, other: &Self) -> bool {
+        same_agent_preferences(self, other)
+    }
+}
+
+// Rule — The retained preference title, including whether one exists, and its revision must both match.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures retained_agent_preferences_rule(left, right, equal)))]
+pub fn same_agent_preferences(left: &AgentPreferences, right: &AgentPreferences) -> bool {
+    left.revision == right.revision
+        && match (&left.title, &right.title) {
+            (None, None) => true,
+            (Some(left), Some(right)) => left.as_str() == right.as_str(),
+            _ => false,
+        }
 }
 
 impl AgentPreferences {

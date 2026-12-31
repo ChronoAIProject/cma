@@ -1,6 +1,16 @@
+use crate::profiles::agent::retained_optional_text;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+
+pub open spec fn retained_queued_agent_message_rule(
+    left: &QueuedAgentMessage, right: &QueuedAgentMessage, equal: bool,
+) -> bool {
+    equal == ((left.sequence, left.content@, left.payload_sha256@, left.admitted_at@,
+        left.state, retained_optional_text(&left.dispatch_fenced_at))
+        == (right.sequence, right.content@, right.payload_sha256@, right.admitted_at@,
+            right.state, retained_optional_text(&right.dispatch_fenced_at)))
+}
 
 pub open spec fn queued_message_transition_rule(
     state: QueuedMessageState,

@@ -4,14 +4,44 @@ use crate::profiles::{PermissionLevel, ThinkingEffort};
 
 use crate::SandboxModelError;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("agent_setting_record_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentSettings {
     pub model: String,
     pub reasoning_effort: ThinkingEffort,
     pub permission_mode: PermissionLevel,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub system_prompt: Option<String>,
+}
+
+impl PartialEq for AgentSettings {
+    // formal: core — Compare the actual saved settings through same_agent_settings. | agent_setting_record::same_agent_settings
+    fn eq(&self, other: &Self) -> bool {
+        same_agent_settings(self, other)
+    }
+}
+
+// Rule — A retained settings record matches exactly when its model, reasoning, permission and optional system prompt agree.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures retained_agent_settings_rule(left, right, equal)))]
+pub fn same_agent_settings(left: &AgentSettings, right: &AgentSettings) -> bool {
+    left.model.as_str() == right.model.as_str()
+        && left.reasoning_effort as u8 == right.reasoning_effort as u8
+        && left.permission_mode as u8 == right.permission_mode as u8
+        && match (&left.system_prompt, &right.system_prompt) {
+            (None, None) => true,
+            (Some(left), Some(right)) => left.as_str() == right.as_str(),
+            _ => false,
+        }
 }
 
 impl AgentSettings {

@@ -3,6 +3,13 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub open spec fn retained_first_message_failure_rule(
+    left: &FirstMessageFailureShape<'_>, right: &FirstMessageFailureShape<'_>, equal: bool,
+) -> bool {
+    equal == ((left.code@, left.detail@, left.retryable, left.occurred_at@)
+        == (right.code@, right.detail@, right.retryable, right.occurred_at@))
+}
+
 pub open spec fn first_message_dispatch_is_empty(row: &FirstMessageShape<'_>) -> bool {
     row.dispatch_generation == 0 && row.dispatch_fenced_at is None
         && row.write_confirmed_at is None && row.execution_observed_at is None

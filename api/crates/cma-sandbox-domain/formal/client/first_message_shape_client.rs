@@ -1,11 +1,32 @@
 use cma_sandbox_domain::first_message_shape::{
-    valid_first_message_format, valid_first_message_shape, FirstMessageFormat,
+    same_first_message_failure, valid_first_message_format, valid_first_message_shape, FirstMessageFormat,
     valid_first_message_text, FirstMessageDelivery, FirstMessageFailureShape, FirstMessageRecordView,
     FirstMessageShape,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_retained_first_message_failure_rule(
+    left: &FirstMessageFailureShape<'_>,
+    right: &FirstMessageFailureShape<'_>,
+) {
+    let equal = same_first_message_failure(left, right);
+    assert(equal ==> left.occurred_at@ == right.occurred_at@); // checks retained_first_message_failure_rule with first_message_shape_client::check_retained_first_message_failure_rule in first_message_shape::retained_failure_equality_keeps_all_evidence
+
+    assert(equal == (left.code@ == right.code@ && left.detail@ == right.detail@
+        && left.retryable == right.retryable && left.occurred_at@ == right.occurred_at@));
+    proof { reveal_strlit("before"); reveal_strlit("after"); }
+    let original = FirstMessageFailureShape {
+        code: "runtime_lost", detail: "lost", retryable: false, occurred_at: "before",
+    };
+    let changed = FirstMessageFailureShape {
+        code: "runtime_lost", detail: "lost", retryable: false, occurred_at: "after",
+    };
+    let replay = same_first_message_failure(&original, &original);
+    let refused = same_first_message_failure(&original, &changed);
+    assert(replay && !refused);
+}
 
 fn failed_before_dispatch<'a>(code: &'a str, failed_at: &'a str, occurred_at: &'a str) -> (row: FirstMessageShape<'a>)
     ensures

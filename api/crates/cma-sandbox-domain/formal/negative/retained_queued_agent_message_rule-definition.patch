@@ -1,0 +1,7 @@
+--- a/src/queued_message_spec.rs
++++ b/src/queued_message_spec.rs
+@@ -8,3 +8,3 @@
+ ) -> bool {
+-    equal == ((left.sequence, left.content@, left.payload_sha256@, left.admitted_at@,
++    equal == ((left.sequence, right.content@, left.payload_sha256@, left.admitted_at@,
+         left.state, retained_optional_text(&left.dispatch_fenced_at))

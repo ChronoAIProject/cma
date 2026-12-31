@@ -1,6 +1,40 @@
+use cma_sandbox_domain::first_message::{FirstMessageFailure, FirstMessageRecord};
 use cma_sandbox_domain::first_message_shape::{
     valid_first_message_shape, FirstMessageDelivery, FirstMessageFailureShape, FirstMessageShape,
 };
+
+#[test]
+fn retained_failure_equality_keeps_all_evidence() {
+    let occurrence = "2026-09-01T00:00:00Z";
+    let failure = FirstMessageFailure::new("runtime_lost", "lost", false, occurrence).unwrap();
+    let mut original = FirstMessageRecord::new("origin", "message", occurrence).unwrap();
+    original.fail_runtime_loss(occurrence.to_owned()).unwrap();
+    original.failure = Some(failure.clone());
+
+    assert_eq!(original, original.clone());
+    for changed in [
+        FirstMessageFailure {
+            code: "turn_lost".to_owned(),
+            ..failure.clone()
+        },
+        FirstMessageFailure {
+            detail: "different".to_owned(),
+            ..failure.clone()
+        },
+        FirstMessageFailure {
+            retryable: true,
+            ..failure.clone()
+        },
+        FirstMessageFailure {
+            occurred_at: "2026-09-01T00:00:00+00:00".to_owned(),
+            ..failure
+        },
+    ] {
+        let mut observed = original.clone();
+        observed.failure = Some(changed);
+        assert_ne!(original, observed);
+    }
+}
 
 #[test]
 fn first_message_delivery_shape_checks_undispatched_failures() {
