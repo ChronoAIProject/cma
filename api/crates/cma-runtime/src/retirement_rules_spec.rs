@@ -1,5 +1,5 @@
 verus! {
-    use crate::enforcement::{lowercase_hex, same_bytes};
+    use crate::enforcement::lowercase_hex;
 
     pub open spec fn transfer_version_rule(version: Version, allowed: bool) -> bool {
         allowed <==> (version is Legacy || version is Indexed)
@@ -43,7 +43,7 @@ verus! {
     }
 
     pub open spec fn scope_change_rule(current: Option<&[u8]>, next: Seq<u8>, changed: bool) -> bool {
-        changed <==> current is Some && !same_bytes(current.unwrap()@, next)
+        changed <==> current is Some && current.unwrap()@ != next
     }
 
     pub open spec fn scope_total_rule(reported: Option<i64>, observed: i64, matches: bool) -> bool {

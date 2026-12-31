@@ -11,12 +11,23 @@ verus! {
             reveal_byteslit(b"/ledger.sqlite3-wal");
             reveal_byteslit(b"/ledger.sqlite3-shm");
         }
+        assert(b"ledger.sqlite3-journal"@[0] != b"/ledger.sqlite3"@[0]);
+        assert(b"ledger.sqlite3-journal"@[0] != b"/ledger.sqlite3-journal"@[0]);
+        assert(b"ledger.sqlite3-journal"@[0] != b"/ledger.sqlite3-wal"@[0]);
+        assert(b"ledger.sqlite3-journal"@[0] != b"/ledger.sqlite3-shm"@[0]);
+        assert(b"/ledger.sqlite3-journal/"@.len() == 24);
+        assert(b"/ledger.sqlite3"@.len() == 15);
+        assert(b"/ledger.sqlite3-journal"@.len() == 23);
+        assert(b"/ledger.sqlite3-wal"@.len() == 19);
+        assert(b"/ledger.sqlite3-shm"@.len() == 19);
         let journal = ledger_component(Some(b"/ledger.sqlite3-journal"));
         assert(journal == Some(LedgerComponent::Journal)); // checks vfs_component_rule as held-vfs-component with held_import_rules_client::check_component in held_import_rules::vfs_paths_contract
         let missing = ledger_component(None);
         let relative = ledger_component(Some(b"ledger.sqlite3-journal"));
         let extra = ledger_component(Some(b"/ledger.sqlite3-journal/"));
-        assert(missing is None && relative is None && extra is None);
+        assert(missing is None);
+        assert(relative is None);
+        assert(extra is None);
     }
 
     pub fn check_name() {

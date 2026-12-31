@@ -1,5 +1,5 @@
 --- a/src/retirement_rules.rs
 +++ b/src/retirement_rules.rs
-@@ -187,1 +187,1 @@
+@@ -193,1 +193,1 @@
 -    let covered = !present && existing == Some(true);
 +    let covered = !present && existing == Some(false);
