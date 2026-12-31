@@ -58,7 +58,7 @@ pub fn receipt_header(
     };
     let ordering = compare(fingerprint, expected_fingerprint);
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         use cma_types::content_digest::order::{first_difference, symbol};
         match ordering {
             Ordering::Equal => assert(fingerprint@ =~= expected_fingerprint@),
