@@ -11,6 +11,8 @@ mod agent_operation_service;
 mod agent_operation_tests;
 mod agent_operation_settlement;
 mod agent_preferences;
+#[cfg(test)]
+mod agent_reads_tests;
 mod agent_settings;
 mod agent_settings_recovery;
 mod first_message_dispatch;

@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::model_credit::tests::BeginReply;
+use layer2_core::sandbox::model_credit::test_support::BeginReply;
 
 #[tokio::test]
 async fn model_credit_uncertain_begin_retains_the_operation_and_command_for_recovery() {
@@ -33,8 +33,8 @@ async fn model_credit_uncertain_begin_retains_the_operation_and_command_for_reco
             .claim_next_command(CommandClaimRequest {
                 agent_id: agent.id.clone(),
                 holder: "worker".into(),
-                now: crate::rfc3339_at(now),
-                expires_at: crate::rfc3339_at(now + Duration::from_secs(30)),
+                now: layer2_core::rfc3339_at(now),
+                expires_at: layer2_core::rfc3339_at(now + Duration::from_secs(30)),
             })
             .await
             .unwrap()

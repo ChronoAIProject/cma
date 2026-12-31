@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_ownership::{
+use layer2_core::agent_ownership::{
     test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, OwnershipStore,
     DEFAULT_MAX_OWNED_AGENTS, PROTOCOL_VERSION,
 };
@@ -36,7 +36,7 @@ impl Form {
         self,
         service: &AgentCommandService,
         request: TargetedControlSubmission,
-    ) -> impl std::future::Future<Output = Result<crate::ids::AgentCommandId, String>> + '_ {
+    ) -> impl std::future::Future<Output = Result<layer2_core::ids::AgentCommandId, String>> + '_ {
         Box::pin(self.admit_selected(service, request))
     }
 
@@ -44,7 +44,7 @@ impl Form {
         self,
         service: &AgentCommandService,
         request: TargetedControlSubmission,
-    ) -> Result<crate::ids::AgentCommandId, String> {
+    ) -> Result<layer2_core::ids::AgentCommandId, String> {
         let caller = context("owner");
         let credential = "selected-credential";
         let source = CommandSubmissionSource::Api;
@@ -84,7 +84,7 @@ impl Form {
                         &caller,
                         credential,
                         source,
-                        crate::sandbox::agent_io::InterruptingMessageSubmission {
+                        layer2_core::sandbox::agent_io::InterruptingMessageSubmission {
                             agent_id: request.agent_id,
                             target: request.target,
                             expected_agent_revision: request.expected_agent_revision,
@@ -202,14 +202,14 @@ impl AgentCommandStore for RefuseReservation {
 
     async fn get_command(
         &self,
-        id: &crate::ids::AgentCommandId,
+        id: &layer2_core::ids::AgentCommandId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
         self.store.get_command(id).await
     }
 
     async fn get_response_command(
         &self,
-        id: &crate::ids::AgentResponseId,
+        id: &layer2_core::ids::AgentResponseId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
         self.store.get_response_command(id).await
     }

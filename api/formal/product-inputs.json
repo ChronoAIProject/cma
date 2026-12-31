@@ -40,6 +40,7 @@
     "api/crates/cma-api-tools/src",
     "api/crates/cma-platform/src/platform_service.rs",
     "api/crates/layer1-public/src/rest",
+    "api/crates/layer2-core/src/sandbox/agent_reads_tests/resource_access_tests/service_tests/reads/response_observation_fixture.rs",
     "api/crates/layer1-public/tests/fixtures",
     "api/crates/cmaeg/tests/support",
     "api/crates/cmaeg/tests/fixtures",

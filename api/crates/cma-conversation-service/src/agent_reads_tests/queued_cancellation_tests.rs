@@ -1,5 +1,5 @@
 use super::*;
-use crate::ids::{AgentCommandId, AgentResponseId};
+use layer2_core::ids::{AgentCommandId, AgentResponseId};
 
 struct ChangePolicyAfterCommit(Arc<InMemorySandboxStore>);
 #[async_trait]
@@ -71,7 +71,7 @@ async fn queued_cancellation_post_commit_policy_change_hides_effect_and_refusal_
                     &request.target.source_command_id,
                     1,
                     CommandFailureCode::AgentUnavailable,
-                    crate::now_rfc3339(),
+                    layer2_core::now_rfc3339(),
                 )
                 .await
                 .unwrap();

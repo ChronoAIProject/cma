@@ -1,6 +1,6 @@
 use super::*;
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use crate::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::store::{SandboxAdmission, SandboxAdmissionName, SandboxAdmissionStore};
 
 #[path = "command_bootstrap_retry_results_tests.rs"]
 mod retry_results;
@@ -139,9 +139,9 @@ impl AgentCommandAdmissionAuthority for ProgressingAuthority {
                         .await
                         .unwrap()
                         .unwrap();
-                    let result = crate::sandbox::conversation_observation_fold::usage(
+                    let result = layer2_core::sandbox::agent_operation_test_support::usage(
                         &agent,
-                        &crate::sandbox::AgentMessageAssembly::default(),
+                        &layer2_core::sandbox::AgentMessageAssembly::default(),
                         &layer3_adapter::ConversationUsage {
                             turn_id: "active-provider-turn".into(),
                             input_tokens: 200,
@@ -155,7 +155,7 @@ impl AgentCommandAdmissionAuthority for ProgressingAuthority {
                         NOW,
                     )
                     .unwrap();
-                    let crate::sandbox::conversation_fold::FoldedConversationUpdate::Changed(
+                    let layer2_core::sandbox::agent_operation_test_support::FoldedConversationUpdate::Changed(
                         change,
                     ) = result
                     else {
@@ -389,11 +389,11 @@ async fn bootstrap_fixture() -> (Arc<InMemorySandboxStore>, Arc<Authority>, Agen
         format!("create:{}", parent.id),
         MajorOpKind::ProvisionSandbox,
     )));
-    parent.profile.content.workspace_profiles = vec![crate::profiles::WorkspaceProfileRef::new(
+    parent.profile.content.workspace_profiles = vec![layer2_core::profiles::WorkspaceProfileRef::new(
         workspace.profile.id.clone(),
         workspace.profile.revision,
     )];
-    parent.profile.digest = crate::profiles::content_digest(&parent.profile.content).unwrap();
+    parent.profile.digest = layer2_core::profiles::content_digest(&parent.profile.content).unwrap();
     store
         .admit_sandbox(
             SandboxAdmission::new(
@@ -431,7 +431,7 @@ fn fixture_lease(id: String, kind: MajorOpKind) -> ActiveOpLease {
         id,
         kind,
         "fixture-member".into(),
-        i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
+        i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1000,
     )
     .unwrap()
 }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::ids::AgentCommandId;
+use layer2_core::ids::AgentCommandId;
 
 struct RevokeAfterCommit(Arc<InMemorySandboxStore>);
 #[async_trait]
@@ -35,7 +35,7 @@ impl AgentCommandStore for RevokeAfterCommit {
     }
     async fn get_response_command(
         &self,
-        id: &crate::ids::AgentResponseId,
+        id: &layer2_core::ids::AgentResponseId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
         self.0.get_response_command(id).await
     }

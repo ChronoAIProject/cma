@@ -1,5 +1,5 @@
 use super::*;
-use crate::ids::{AgentCommandId, AgentResponseId};
+use layer2_core::ids::{AgentCommandId, AgentResponseId};
 use std::collections::VecDeque;
 
 struct FailingSnapshots {
@@ -13,7 +13,7 @@ impl ResourceAccessStore for FailingSnapshots {
     async fn organization_sandboxes(
         &self,
         _: &SubjectId,
-        _: &crate::sandbox::OwnerSandboxQuery,
+        _: &layer2_core::sandbox::OwnerSandboxQuery,
     ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
         unreachable!("response fence does not list Sandboxes")
     }
@@ -22,7 +22,7 @@ impl ResourceAccessStore for FailingSnapshots {
         &self,
         _: &SubjectId,
         _: &[SubjectId],
-        _: &crate::sandbox::OwnerSandboxQuery,
+        _: &layer2_core::sandbox::OwnerSandboxQuery,
     ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
         unreachable!("response fence does not list Sandbox shares")
     }
@@ -30,7 +30,7 @@ impl ResourceAccessStore for FailingSnapshots {
     async fn organization_agents(
         &self,
         _: &SubjectId,
-        _: &crate::sandbox::AgentListQuery,
+        _: &layer2_core::sandbox::AgentListQuery,
         _: &PageRequest,
     ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
         unreachable!("response fence does not list Agents")

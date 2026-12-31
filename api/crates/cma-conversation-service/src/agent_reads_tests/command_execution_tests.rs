@@ -1,6 +1,6 @@
 use super::*;
-use crate::ids::{AgentCommandId, AgentResponseId};
-use crate::sandbox::store::SandboxMutationGuard;
+use layer2_core::ids::{AgentCommandId, AgentResponseId};
+use layer2_core::sandbox::store::SandboxMutationGuard;
 use layer3_adapter::{ConversationInput, ConversationInputSender};
 
 #[path = "command_revival_tests.rs"]
@@ -45,7 +45,7 @@ pub(super) async fn grant(store: &InMemorySandboxStore, mode: ShareMode) -> Reso
             expected_share_revision: None,
             policy_fence: snapshot.fence(),
             proposed_id: "execution-share".into(),
-            at: crate::now_rfc3339(),
+            at: layer2_core::now_rfc3339(),
         })
         .await
         .unwrap()
@@ -59,8 +59,8 @@ async fn claim(store: &InMemorySandboxStore, agent: &Agent, actor: &str) -> Admi
         .claim_next_command(CommandClaimRequest {
             agent_id: agent.id.clone(),
             holder: "worker".into(),
-            now: crate::rfc3339_at(now),
-            expires_at: crate::rfc3339_at(now + Duration::from_secs(30)),
+            now: layer2_core::rfc3339_at(now),
+            expires_at: layer2_core::rfc3339_at(now + Duration::from_secs(30)),
         })
         .await
         .unwrap()
@@ -69,7 +69,7 @@ async fn claim(store: &InMemorySandboxStore, agent: &Agent, actor: &str) -> Admi
 
 #[tokio::test(start_paused = true)]
 async fn busy_lane_does_not_reauthorize_revival_of_an_active_parent() {
-    use crate::sandbox::agent_io::*;
+    use layer2_core::sandbox::agent_io::*;
     struct Checked(CommandExecutionAuthorization, AtomicUsize);
     #[async_trait]
     impl AgentCommandExecution for Checked {
@@ -394,7 +394,7 @@ async fn organization_owned_execution_keeps_runtime_credentials_with_resource_ow
             issuer: "https://identity.test".into(),
             organization: parent.owner.clone(),
             admitted_by: context("admin").actor,
-            verified_at: crate::now_rfc3339(),
+            verified_at: layer2_core::now_rfc3339(),
         }),
     });
     let command = claim(&store, &agent, "admin").await;

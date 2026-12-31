@@ -119,7 +119,7 @@ async fn rejects_superseded_answer(reject_newer: bool) {
                 &newer.receipt.command_id,
                 1,
                 CommandFailureCode::AgentUnavailable,
-                crate::now_rfc3339(),
+                layer2_core::now_rfc3339(),
             )
             .await
             .unwrap();

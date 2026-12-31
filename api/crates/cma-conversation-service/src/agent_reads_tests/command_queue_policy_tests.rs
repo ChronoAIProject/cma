@@ -36,9 +36,9 @@ async fn followups_wait_for_the_active_turn_and_keep_admission_order() {
                 .unwrap(),
         );
     }
-    let start = crate::seconds_from_rfc3339(&admitted[0].receipt.admitted_at).unwrap();
+    let start = layer2_core::seconds_from_rfc3339(&admitted[0].receipt.admitted_at).unwrap();
     let at =
-        |elapsed| crate::rfc3339_at(SystemTime::UNIX_EPOCH + Duration::from_secs(start + elapsed));
+        |elapsed| layer2_core::rfc3339_at(SystemTime::UNIX_EPOCH + Duration::from_secs(start + elapsed));
     let claim = |elapsed, holder: &str| CommandClaimRequest {
         agent_id: agent.id.clone(),
         holder: holder.into(),
@@ -94,8 +94,8 @@ async fn direct_and_authorized_admission_use_the_same_active_turn_deadline() {
         actor: caller.actor,
         source_kind: AgentSourceKind::Api,
         agent_id: agent.id.clone(),
-        command_id: crate::ids::AgentCommandId::generate(),
-        response_id: Some(crate::ids::AgentResponseId::generate()),
+        command_id: layer2_core::ids::AgentCommandId::generate(),
+        response_id: Some(layer2_core::ids::AgentResponseId::generate()),
         request_fingerprint: message.fingerprint().unwrap(),
         command: message,
         authorization: authority.answer.lock().unwrap().clone().unwrap(),
@@ -104,7 +104,7 @@ async fn direct_and_authorized_admission_use_the_same_active_turn_deadline() {
         queue_deadline: "2026-01-01T00:05:00Z".into(),
         queue_capacity: MAX_COMMAND_QUEUE_CAPACITY,
         authority_deadline: None,
-        claim: crate::OperationClaim::new(
+        claim: layer2_core::OperationClaim::new(
             agent.owner.clone(),
             "message",
             "cold-direct",
@@ -162,10 +162,10 @@ async fn direct_and_authorized_admission_use_the_same_active_turn_deadline() {
         .await
         .unwrap();
     assert_eq!(
-        crate::seconds_from_rfc3339(&direct_default).unwrap()
-            - crate::seconds_from_rfc3339(&direct.admitted_at).unwrap(),
-        crate::seconds_from_rfc3339(&authorized.queue_deadline).unwrap()
-            - crate::seconds_from_rfc3339(&authorized.receipt.admitted_at).unwrap()
+        layer2_core::seconds_from_rfc3339(&direct_default).unwrap()
+            - layer2_core::seconds_from_rfc3339(&direct.admitted_at).unwrap(),
+        layer2_core::seconds_from_rfc3339(&authorized.queue_deadline).unwrap()
+            - layer2_core::seconds_from_rfc3339(&authorized.receipt.admitted_at).unwrap()
     );
     direct.authorization.authority_id = format!("agent-startup:{}", "a".repeat(64));
     assert_eq!(active_deadline(&direct, &working), direct.queue_deadline);
@@ -212,9 +212,9 @@ async fn ordinary_api_and_user_interface_messages_keep_the_five_minute_queue_def
             .await
             .unwrap()
             .unwrap();
-        let start = crate::seconds_from_rfc3339(&command.receipt.admitted_at).unwrap();
+        let start = layer2_core::seconds_from_rfc3339(&command.receipt.admitted_at).unwrap();
         let at = |elapsed| {
-            crate::rfc3339_at(SystemTime::UNIX_EPOCH + Duration::from_secs(start + elapsed))
+            layer2_core::rfc3339_at(SystemTime::UNIX_EPOCH + Duration::from_secs(start + elapsed))
         };
         assert!(!command.queue_expired(&at(299)));
         assert!(command.queue_expired(&at(300)));

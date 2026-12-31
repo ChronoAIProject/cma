@@ -1,5 +1,5 @@
 use super::*;
-use crate::ids::{AgentCommandId, AgentResponseId};
+use layer2_core::ids::{AgentCommandId, AgentResponseId};
 
 async fn fixture(prepared: bool) -> (Arc<InMemorySandboxStore>, Arc<Authority>, Agent) {
     if prepared {
@@ -230,7 +230,7 @@ async fn bootstrap_refresh_does_not_retry_generic_starting_agents_or_controls() 
 }
 
 pub(super) async fn ordinary_fixture() -> (Arc<InMemorySandboxStore>, Arc<Authority>, Agent) {
-    use crate::sandbox::SandboxHome;
+    use layer2_core::sandbox::SandboxHome;
     use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 
     let (store, _, authority, mut agent) = setup(Authority::new()).await;
@@ -377,7 +377,7 @@ async fn ordinary_ready_refresh_keeps_explicit_revision_and_refuses_changed_stop
 
 #[tokio::test]
 async fn funded_ready_refresh_keeps_the_original_reservation_until_a_definitive_outcome() {
-    use crate::sandbox::model_credit::{PhaseId, PhaseState, ReservationAuthority};
+    use layer2_core::sandbox::model_credit::{PhaseId, PhaseState, ReservationAuthority};
     use sha2::{Digest, Sha256};
 
     for (progress, should_admit) in [(Progress::Agent, true), (Progress::Stop, false)] {
@@ -432,7 +432,7 @@ async fn funded_ready_refresh_keeps_the_original_reservation_until_a_definitive_
             assert_eq!(requests.len(), 1);
             assert!(matches!(
                 ledger.read(&phase).await,
-                Err(crate::sandbox::model_credit::FundingError::NoReservation)
+                Err(layer2_core::sandbox::model_credit::FundingError::NoReservation)
             ));
             assert_eq!(*ledger.lock().unwrap().available(&payer), 5);
         }

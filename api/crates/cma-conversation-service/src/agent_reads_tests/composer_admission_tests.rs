@@ -1,20 +1,20 @@
 //! A retained browser observation never grants runtime input authority (#1801).
 use super::*;
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 
 async fn change_parent(store: &InMemorySandboxStore, agent: &Agent, state: &str) {
     let mut parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     let revision = parent.revision;
-    parent.runtime = crate::sandbox::lifecycle_test_support::sandbox().runtime;
+    parent.runtime = layer2_core::sandbox::agent_operation_test_support::sandbox().runtime;
     parent.runtime.as_mut().unwrap().provision_generation = Some(1);
     parent.lifecycle.runtime_generation_high_water = 1;
     if state == "lifecycle" {
-        use crate::sandbox::lifecycle_test_support::retained_launch_home;
+        use layer2_core::sandbox::agent_operation_test_support::retained_launch_home;
         parent.lifecycle.home = Some(Box::new(retained_launch_home(&parent.id)));
     }
     parent.revision += 1;
     store.save_sandbox(revision, parent.clone()).await.unwrap();
-    let at = crate::now_rfc3339();
+    let at = layer2_core::now_rfc3339();
     let mut next = parent.clone();
     match state {
         "checkpoint" => {
@@ -24,7 +24,7 @@ async fn change_parent(store: &InMemorySandboxStore, agent: &Agent, state: &str)
             return;
         }
         "lifecycle" => {
-            let now_ms = i64::try_from(crate::seconds_from_rfc3339(&at).unwrap()).unwrap() * 1_000;
+            let now_ms = i64::try_from(layer2_core::seconds_from_rfc3339(&at).unwrap()).unwrap() * 1_000;
             let lease = ActiveOpLease::successor(
                 next.operation_lease(),
                 format!("pause:{}", next.id),

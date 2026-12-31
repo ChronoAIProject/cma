@@ -1,7 +1,7 @@
 use super::*;
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use crate::sandbox::lifecycle_test_support::{checkpoint, retained_launch_home};
-use crate::sandbox::store::{
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::agent_operation_test_support::{checkpoint, retained_launch_home};
+use layer2_core::sandbox::store::{
     CommandRevivalStore, SandboxEventStore, SandboxLifecycleCommandResult, SandboxTransaction,
     SandboxTransactionStore,
 };
@@ -19,7 +19,7 @@ async fn pending() -> (
     store
         .release_command_claim(
             &claimed.work.lease.as_ref().unwrap().claim,
-            crate::now_rfc3339(),
+            layer2_core::now_rfc3339(),
         )
         .await
         .unwrap();
@@ -66,9 +66,9 @@ async fn transaction(
         parent
     );
     let expected_revision = parent.revision;
-    let event_at = crate::now_rfc3339();
+    let event_at = layer2_core::now_rfc3339();
     let from = parent.status;
-    let now_ms = i64::try_from(crate::seconds_from_rfc3339(&event_at).unwrap()).unwrap() * 1_000;
+    let now_ms = i64::try_from(layer2_core::seconds_from_rfc3339(&event_at).unwrap()).unwrap() * 1_000;
     let lease = ActiveOpLease::successor(
         parent.operation_lease(),
         format!("{}:revision:{}", parent.id, parent.revision),
@@ -126,9 +126,9 @@ async fn cold_revival_keeps_new_interactive_messages_alive_without_resetting_old
             .await
             .unwrap()
             .unwrap();
-        let start = crate::seconds_from_rfc3339(&saved.receipt.admitted_at).unwrap();
+        let start = layer2_core::seconds_from_rfc3339(&saved.receipt.admitted_at).unwrap();
         let at = |elapsed| {
-            crate::rfc3339_at(SystemTime::UNIX_EPOCH + Duration::from_secs(start + elapsed))
+            layer2_core::rfc3339_at(SystemTime::UNIX_EPOCH + Duration::from_secs(start + elapsed))
         };
         assert!(!saved.queue_expired(&at(313)));
         assert!(!saved.queue_expired(&at(539)));
@@ -150,7 +150,7 @@ async fn shared_revival_preserves_command_and_conversation_and_uses_owner_connec
     let checked = Arc::new(Mutex::new(Vec::new()));
     let service = SandboxService::new(
         store.clone(),
-        Arc::new(crate::profiles::InMemoryProfileStore::default()),
+        Arc::new(layer2_core::profiles::InMemoryProfileStore::default()),
         SandboxPolicy::default(),
         Arc::new(OwnerConnections(checked.clone())),
     );
@@ -184,7 +184,7 @@ async fn shared_revival_preserves_command_and_conversation_and_uses_owner_connec
     let audits = store
         .command_authorization_audits(
             &command.receipt.envelope.command_id,
-            &crate::sandbox::store::PageRequest::new(20, None).unwrap(),
+            &layer2_core::sandbox::store::PageRequest::new(20, None).unwrap(),
         )
         .await
         .unwrap();
@@ -259,7 +259,7 @@ async fn revival_transaction_refuses_changed_policy_command_and_transition() {
                     &command.receipt.envelope.command_id,
                     command.revision,
                     CommandFailureCode::AuthorityRevoked,
-                    crate::now_rfc3339(),
+                    layer2_core::now_rfc3339(),
                 )
                 .await
                 .unwrap(),
@@ -410,7 +410,7 @@ impl SandboxCredentialPrerequisite for ChangedConnections {
             .profile
             .content
             .service_scopes
-            .push(crate::ServiceId::new("changed-fixture-service"));
+            .push(layer2_core::ServiceId::new("changed-fixture-service"));
         parent.revision += 1;
         self.0.save_sandbox(revision, parent).await.unwrap();
         Ok(())
@@ -422,7 +422,7 @@ async fn changed_parent_configuration_during_connections_cannot_revive_on_stale_
     let (store, access, _, agent, command) = pending().await;
     let service = SandboxService::new(
         store.clone(),
-        Arc::new(crate::profiles::InMemoryProfileStore::default()),
+        Arc::new(layer2_core::profiles::InMemoryProfileStore::default()),
         SandboxPolicy::default(),
         Arc::new(ChangedConnections(store.clone())),
     );
@@ -450,17 +450,17 @@ async fn command_revival_preserves_existing_pause_cancellation_protocol() {
     let mut parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     let revision = parent.revision;
     parent.status = SandboxStatus::Active;
-    parent.runtime = crate::sandbox::lifecycle_test_support::sandbox().runtime;
+    parent.runtime = layer2_core::sandbox::agent_operation_test_support::sandbox().runtime;
     parent.lifecycle.home = Some(Box::new(
-        crate::sandbox::lifecycle_test_support::retained_launch_home(&parent.id),
+        layer2_core::sandbox::agent_operation_test_support::retained_launch_home(&parent.id),
     ));
     parent.lifecycle.runtime_generation_high_water =
         parent.lifecycle.runtime_generation_high_water.max(1);
     let binding = parent.runtime.as_mut().unwrap();
     binding.provision_generation = Some(parent.lifecycle.runtime_generation_high_water);
     binding.boot_id = Some("a".repeat(32));
-    let at = crate::now_rfc3339();
-    let now_ms = i64::try_from(crate::seconds_from_rfc3339(&at).unwrap()).unwrap() * 1000;
+    let at = layer2_core::now_rfc3339();
+    let now_ms = i64::try_from(layer2_core::seconds_from_rfc3339(&at).unwrap()).unwrap() * 1000;
     let lease = ActiveOpLease::successor(
         parent.operation_lease(),
         format!("pause:{}", parent.id),
@@ -484,11 +484,11 @@ async fn command_revival_preserves_existing_pause_cancellation_protocol() {
     assert_eq!(rollback.originating_fence(), authority.originating_fence());
     assert_eq!(
         rollback.op_kind,
-        crate::sandbox::lifecycle::MajorOpKind::PauseSandbox
+        layer2_core::sandbox::lifecycle::MajorOpKind::PauseSandbox
     );
     assert_eq!(
         rollback.phase,
-        crate::sandbox::lifecycle::OpExecPhase::FencingRollback
+        layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback
     );
     assert_eq!(
         store
@@ -502,7 +502,7 @@ async fn command_revival_preserves_existing_pause_cancellation_protocol() {
 #[tokio::test]
 async fn queue_deadline_shortens_revival_authority_and_controls_cannot_request_it() {
     let (_, access, _, _, mut command) = pending().await;
-    command.queue_deadline = crate::rfc3339_at(SystemTime::now() + Duration::from_secs(2));
+    command.queue_deadline = layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(2));
     let authorization = proof(&access, &command).await;
     tokio::time::pause();
     tokio::time::advance(Duration::from_secs(3)).await;

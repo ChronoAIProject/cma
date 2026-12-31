@@ -1,6 +1,6 @@
 use super::*;
-use crate::ids::{AgentCommandId, AgentResponseId};
-use crate::sandbox::AgentOperationError;
+use layer2_core::ids::{AgentCommandId, AgentResponseId};
+use layer2_core::sandbox::AgentOperationError;
 
 #[tokio::test]
 async fn model_credit_refusal_never_reserves_a_new_key_and_preserves_exact_replay() {

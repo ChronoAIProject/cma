@@ -1,5 +1,5 @@
 use super::*;
-use crate::ids::{AgentCommandId, AgentResponseId};
+use layer2_core::ids::{AgentCommandId, AgentResponseId};
 
 async fn queued_edit_fixture() -> (
     Arc<InMemorySandboxStore>,
@@ -262,9 +262,9 @@ struct EditDeadlineAuthority {
 impl OrganizationAuthority for EditDeadlineAuthority {
     async fn organization_context(
         &self,
-        caller: &crate::Caller,
+        caller: &layer2_core::Caller,
         credential: &str,
-        organization: &crate::SubjectId,
+        organization: &layer2_core::SubjectId,
     ) -> Result<CallerContext, MembershipError> {
         assert_eq!(credential, "selected-credential");
         let lifetime = match self.memberships.fetch_add(1, Ordering::SeqCst) {
@@ -286,7 +286,7 @@ impl OrganizationAuthority for EditDeadlineAuthority {
 
     async fn organization_choices(
         &self,
-        _: &crate::Caller,
+        _: &layer2_core::Caller,
         _: &str,
     ) -> Result<Vec<OrganizationChoice>, MembershipError> {
         unreachable!()

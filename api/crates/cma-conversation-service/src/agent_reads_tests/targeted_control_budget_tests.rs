@@ -1,5 +1,5 @@
 use super::*;
-use crate::ids::AgentCommandId;
+use layer2_core::ids::AgentCommandId;
 
 struct BudgetObservation {
     inner: Arc<InMemorySandboxStore>,
@@ -85,7 +85,7 @@ impl AgentCommandStore for BudgetObservation {
 
     async fn get_response_command(
         &self,
-        id: &crate::ids::AgentResponseId,
+        id: &layer2_core::ids::AgentResponseId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
         assert!(!self.direct, "the transaction reads the exact response");
         self.inner.get_response_command(id).await
@@ -159,7 +159,7 @@ async fn exact_interrupts_reserve_once_without_separate_inspection_or_source_rea
             .map(|accepted| accepted.control)
         };
         let mut wrong = submission.clone();
-        wrong.target.response_id = crate::ids::AgentResponseId::generate();
+        wrong.target.response_id = layer2_core::ids::AgentResponseId::generate();
         assert!(matches!(
             submit(wrong).await,
             Err(TargetedControlError::Admission(

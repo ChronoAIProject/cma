@@ -1,6 +1,6 @@
 use super::*;
-use crate::sandbox::lifecycle_test_support::{retained_launch_home, sandbox as lifecycle_sandbox};
-use crate::sandbox::store::{
+use layer2_core::sandbox::agent_operation_test_support::{retained_launch_home, sandbox as lifecycle_sandbox};
+use layer2_core::sandbox::store::{
     SandboxInactivityPauseRequest, SandboxMaintenanceOutcome, SandboxMaintenanceStore,
 };
 
@@ -104,11 +104,11 @@ async fn unused_followup_budget_is_returned_once() {
                         )
                         .await
                         .is_err());
-                    crate::now_rfc3339()
+                    layer2_core::now_rfc3339()
                 } else {
-                    let start = crate::seconds_from_rfc3339(&command.receipt.admitted_at).unwrap();
+                    let start = layer2_core::seconds_from_rfc3339(&command.receipt.admitted_at).unwrap();
                     let at = |elapsed| {
-                        crate::rfc3339_at(
+                        layer2_core::rfc3339_at(
                             SystemTime::UNIX_EPOCH + Duration::from_secs(start + elapsed),
                         )
                     };

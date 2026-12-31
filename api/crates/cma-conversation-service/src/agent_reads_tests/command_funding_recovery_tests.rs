@@ -113,7 +113,7 @@ async fn terminal_authority_refusal_replays_despite_reservation_conflict() {
             &accepted.receipt.command_id,
             record.revision,
             CommandFailureCode::AuthorityRevoked,
-            crate::now_rfc3339(),
+            layer2_core::now_rfc3339(),
         )
         .await
         .unwrap();

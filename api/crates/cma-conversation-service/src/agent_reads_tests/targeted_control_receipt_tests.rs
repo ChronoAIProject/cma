@@ -1,5 +1,5 @@
 use super::*;
-use crate::ids::AgentCommandId;
+use layer2_core::ids::AgentCommandId;
 use tokio::time::Instant;
 
 struct ReceiptRead {
@@ -42,7 +42,7 @@ impl AgentCommandStore for ReceiptRead {
 
     async fn get_response_command(
         &self,
-        _: &crate::ids::AgentResponseId,
+        _: &layer2_core::ids::AgentResponseId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
         panic!("source validation must use the immutable command binding");
     }

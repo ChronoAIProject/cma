@@ -78,8 +78,8 @@ async fn start_response() -> Fixture {
         .claim_next_command(CommandClaimRequest {
             agent_id: agent.id.clone(),
             holder: "targeted-worker".into(),
-            now: crate::rfc3339_at(now),
-            expires_at: crate::rfc3339_at(now + Duration::from_secs(30)),
+            now: layer2_core::rfc3339_at(now),
+            expires_at: layer2_core::rfc3339_at(now + Duration::from_secs(30)),
         })
         .await
         .unwrap()
@@ -114,15 +114,15 @@ async fn start_response() -> Fixture {
 async fn claimed_interrupt_binds_before_slow_duplicate_standing_read_and_rechecks_at_writer() {
     struct Standing {
         store: Arc<InMemorySandboxStore>,
-        command: crate::ids::AgentCommandId,
+        command: layer2_core::ids::AgentCommandId,
         writer_checks: AtomicUsize,
     }
     #[async_trait]
-    impl crate::account_deletion::AccountStanding for Standing {
+    impl layer2_core::account_deletion::AccountStanding for Standing {
         async fn erasing(
             &self,
             _: &SubjectId,
-        ) -> Result<bool, crate::account_deletion::AccountDeletionError> {
+        ) -> Result<bool, layer2_core::account_deletion::AccountDeletionError> {
             let command = self
                 .store
                 .get_command(&self.command)
@@ -176,8 +176,8 @@ async fn claimed_interrupt_binds_before_slow_duplicate_standing_read_and_recheck
         .claim_next_command(CommandClaimRequest {
             agent_id: request.agent_id,
             holder: "control-worker".into(),
-            now: crate::rfc3339_at(now),
-            expires_at: crate::rfc3339_at(now + Duration::from_secs(30)),
+            now: layer2_core::rfc3339_at(now),
+            expires_at: layer2_core::rfc3339_at(now + Duration::from_secs(30)),
         })
         .await
         .unwrap()

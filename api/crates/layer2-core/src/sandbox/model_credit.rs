@@ -404,6 +404,11 @@ fn require_transition(
     Ok(())
 }
 
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+#[path = "model_credit_test_authority.rs"]
+pub mod test_support;
+
 #[cfg(test)]
 #[path = "model_credit_tests.rs"]
 pub(in crate::sandbox) mod tests;

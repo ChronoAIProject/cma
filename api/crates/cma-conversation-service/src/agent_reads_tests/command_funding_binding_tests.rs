@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::model_credit::FundedAgentMessage;
+use layer2_core::sandbox::model_credit::FundedAgentMessage;
 
 #[derive(Clone, Copy, Debug)]
 enum CredentialChange {
@@ -105,8 +105,8 @@ async fn model_credit_in_flight_work_survives_credential_changes_before_dispatch
             .claim_next_command(CommandClaimRequest {
                 agent_id: agent.id.clone(),
                 holder: "worker".into(),
-                now: crate::rfc3339_at(now),
-                expires_at: crate::rfc3339_at(now + Duration::from_secs(30)),
+                now: layer2_core::rfc3339_at(now),
+                expires_at: layer2_core::rfc3339_at(now + Duration::from_secs(30)),
             })
             .await
             .unwrap()

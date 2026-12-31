@@ -1,5 +1,5 @@
 use super::*;
-use crate::ids::AgentCommandId;
+use layer2_core::ids::AgentCommandId;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Race {
@@ -116,7 +116,7 @@ impl AgentCommandStore for AdvanceOnReserve {
 
     async fn get_response_command(
         &self,
-        id: &crate::ids::AgentResponseId,
+        id: &layer2_core::ids::AgentResponseId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
         self.inner.get_response_command(id).await
     }

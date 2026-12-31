@@ -1,14 +1,14 @@
 use super::*;
-use crate::sandbox::agent_io::{
+use layer2_core::sandbox::agent_io::{
     AgentCommandExecution, AgentCommandWorker, CommandAttempt, CommandFailureCode,
     CommandPreparationError, CommandReadiness,
 };
-use crate::sandbox::model_credit::{
-    tests::{credential, payer, units, Ledger},
+use layer2_core::sandbox::model_credit::{
+    test_support::{credential, payer, units, Ledger},
     AgentModelGateway, AgentTurnFunding, Checkpoint, CredentialBinding, CredentialSource, Effect,
     FundedModelGateway, FundingError, ModelPhaseRequest, PayerBinding, PhaseState,
 };
-use crate::sandbox::{AgentMessageAssembly, DurableAgentUpdateRecorder};
+use layer2_core::sandbox::{AgentMessageAssembly, DurableAgentUpdateRecorder};
 use sha2::{Digest, Sha256};
 use std::num::NonZeroU64;
 use std::sync::atomic::AtomicBool;
@@ -103,7 +103,7 @@ fn gateway(lose_reply: bool) -> Arc<Gateway> {
     })
 }
 
-pub(in crate::sandbox::agent_reads_tests::command_admission_tests) fn funded_admission_fixture(
+pub(in crate::agent_reads_tests::command_admission_tests) fn funded_admission_fixture(
 ) -> (Arc<AgentTurnFunding>, Arc<Ledger>, PayerBinding) {
     let payer = payer(credential(CredentialSource::Managed));
     let ledger = Arc::new(Ledger::default());
@@ -179,8 +179,8 @@ async fn model_credit_application_dispatch_and_recovery_share_the_admitted_phase
             .claim_next_command(CommandClaimRequest {
                 agent_id: agent.id.clone(),
                 holder: "worker".into(),
-                now: crate::rfc3339_at(now),
-                expires_at: crate::rfc3339_at(now + Duration::from_secs(30)),
+                now: layer2_core::rfc3339_at(now),
+                expires_at: layer2_core::rfc3339_at(now + Duration::from_secs(30)),
             })
             .await
             .unwrap()
@@ -205,7 +205,7 @@ async fn model_credit_application_dispatch_and_recovery_share_the_admitted_phase
         } else {
             assert!(matches!(
                 dispatched,
-                Ok(crate::sandbox::AgentMessageOutcome::Dispatched(_))
+                Ok(crate::AgentMessageOutcome::Dispatched(_))
             ));
         }
         let successor = AgentCommandWorker::new(
@@ -232,7 +232,7 @@ async fn model_credit_application_dispatch_and_recovery_share_the_admitted_phase
                                 layer3_adapter::TurnStopReason::EndTurn,
                             ),
                         ),
-                        crate::now_rfc3339(),
+                        layer2_core::now_rfc3339(),
                     )
                     .await
                     .unwrap();

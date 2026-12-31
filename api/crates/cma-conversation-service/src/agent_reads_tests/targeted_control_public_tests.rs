@@ -1,6 +1,6 @@
 use super::*;
 
-#[path = "resource_access_tests/service_tests/reads/response_observation_fixture.rs"]
+#[path = "../../../layer2-core/src/sandbox/agent_reads_tests/resource_access_tests/service_tests/reads/response_observation_fixture.rs"]
 mod snapshots;
 
 #[tokio::test(start_paused = true)]
@@ -122,7 +122,7 @@ async fn paired_interruption_verifies_one_current_custody_per_request() {
 
 #[tokio::test]
 async fn response_control_rejects_standing_for_another_subject_or_source() {
-    use crate::account_deletion::{AccountDeletionError, AccountStanding, AvailableAccounts};
+    use layer2_core::account_deletion::{AccountDeletionError, AccountStanding, AvailableAccounts};
     struct FrozenOwner;
     #[async_trait]
     impl AccountStanding for FrozenOwner {
@@ -181,11 +181,11 @@ async fn response_control_rejects_standing_for_another_subject_or_source() {
 async fn paired_interruption_checks_standing_once_per_opening_and_once_on_release() {
     struct Standing(AtomicUsize);
     #[async_trait]
-    impl crate::account_deletion::AccountStanding for Standing {
+    impl layer2_core::account_deletion::AccountStanding for Standing {
         async fn erasing(
             &self,
             subject: &SubjectId,
-        ) -> Result<bool, crate::account_deletion::AccountDeletionError> {
+        ) -> Result<bool, layer2_core::account_deletion::AccountDeletionError> {
             assert_eq!(subject, &SubjectId::new("owner"));
             // Freeze at the first closing fence, after the pair committed.
             Ok(self.0.fetch_add(1, Ordering::SeqCst) == 2)
@@ -237,11 +237,11 @@ async fn paired_interruption_checks_standing_once_per_opening_and_once_on_releas
 async fn paired_interruption_rejects_a_closed_second_policy_and_an_expired_credential() {
     struct CloseSecondOpening(AtomicUsize);
     #[async_trait]
-    impl crate::account_deletion::AccountStanding for CloseSecondOpening {
+    impl layer2_core::account_deletion::AccountStanding for CloseSecondOpening {
         async fn erasing(
             &self,
             _: &SubjectId,
-        ) -> Result<bool, crate::account_deletion::AccountDeletionError> {
+        ) -> Result<bool, layer2_core::account_deletion::AccountDeletionError> {
             Ok(self.0.fetch_add(1, Ordering::SeqCst) == 1)
         }
     }
@@ -310,11 +310,11 @@ struct SecondOpening {
 }
 
 #[async_trait]
-impl crate::account_deletion::AccountStanding for SecondOpening {
+impl layer2_core::account_deletion::AccountStanding for SecondOpening {
     async fn erasing(
         &self,
         _: &SubjectId,
-    ) -> Result<bool, crate::account_deletion::AccountDeletionError> {
+    ) -> Result<bool, layer2_core::account_deletion::AccountDeletionError> {
         if self.calls.fetch_add(1, Ordering::SeqCst) == 1 {
             self.entered.notify_one();
             self.release.notified().await;
@@ -617,7 +617,7 @@ async fn interrupt_readiness_is_scoped_to_the_selected_command_before_claim() {
     );
     assert_eq!(agent.sandbox_id, parent.id);
     let mut other = control.receipt.envelope.clone();
-    other.command_id = crate::ids::AgentCommandId::generate();
+    other.command_id = layer2_core::ids::AgentCommandId::generate();
     assert!(proof.interrupt_readiness_target(&other).is_none());
     assert!(access
         .authorize_personal_command_execution(&caller.caller, &replacement.receipt.envelope)
@@ -630,7 +630,7 @@ async fn interrupt_readiness_is_scoped_to_the_selected_command_before_claim() {
     assert!(proof.current_snapshot().await.is_err());
 }
 
-use crate::account_deletion::{AccountDeletionError, AccountStanding};
+use layer2_core::account_deletion::{AccountDeletionError, AccountStanding};
 struct DeniedStanding;
 
 #[async_trait::async_trait]
@@ -642,11 +642,11 @@ impl AccountStanding for DeniedStanding {
 
 #[tokio::test]
 async fn deferred_denial_precedes_missing_binding_and_claim_is_one_use() {
-    use crate::resource_access::{
+    use layer2_core::resource_access::{
         AccessPurpose, CredentialContext, CredentialSource, ResourceAccessStoreError,
         ResourceActor, ResourceCapability, ResourceTarget,
     };
-    use crate::Capability;
+    use layer2_core::Capability;
     use std::sync::OnceLock;
     let (store, _, organizations, _) = fixture().await;
     let subject = SubjectId::new("owner");
@@ -669,7 +669,7 @@ async fn deferred_denial_precedes_missing_binding_and_claim_is_one_use() {
     };
     let service = ResourceAccessService::new(store, organizations);
     let target = ResourceTarget::Agent {
-        agent_id: crate::AgentId("agt_example".into()),
+        agent_id: layer2_core::AgentId("agt_example".into()),
     };
     let published = Arc::new(OnceLock::new());
     let ((), standing) = ResourceAccessService::scope_deferred_opening_standing(

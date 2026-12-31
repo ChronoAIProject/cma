@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::AgentSettings;
+use layer2_core::sandbox::AgentSettings;
 
 #[tokio::test]
 async fn explicit_model_admission_uses_selected_settings_and_preserves_profile() {

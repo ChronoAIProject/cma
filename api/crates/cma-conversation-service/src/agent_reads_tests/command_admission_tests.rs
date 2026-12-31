@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime};
 
-use crate::resource_access::*;
-use crate::sandbox::agent_io::*;
+use layer2_core::resource_access::*;
+use layer2_core::sandbox::agent_io::*;
 use tokio::sync::Notify;
 
 use super::*;
@@ -82,7 +82,7 @@ async fn share(store: &InMemorySandboxStore, previous: Option<ResourceShare>) ->
             expected_share_revision: previous.as_ref().map(|share| share.revision),
             policy_fence: snapshot.fence(),
             proposed_id: "share".into(),
-            at: crate::now_rfc3339(),
+            at: layer2_core::now_rfc3339(),
         })
         .await
         .unwrap()

@@ -22,6 +22,7 @@ use super::*;
 
 pub use super::agent_reads_fold::{fold_agent_log, AgentLogProjection};
 pub use super::conversation_fold::{fold_update, ConversationChange, FoldedConversationUpdate};
+pub use super::conversation_observation_fold::usage;
 pub use super::lifecycle_test_support::{checkpoint, lease, retained_launch_home, sandbox};
 pub use super::runtime_recovery_agents::recover_agent;
 pub use super::runtime_update_test_support::{image, native};
@@ -471,3 +472,36 @@ impl SandboxLifecycleExecutionStore for RejectingConversationStore {
 
 #[path = "agent_operation_test_support_store.rs"]
 mod conversation_store;
+
+#[derive(Clone)]
+pub struct StubResources {
+    pub response: Arc<Mutex<Result<SandboxResourceReading, SandboxResourceReadError>>>,
+    pub seen: Arc<Mutex<Vec<SandboxId>>>,
+}
+
+impl StubResources {
+    pub fn reporting(reading: SandboxResourceReading) -> Self {
+        Self {
+            response: Arc::new(Mutex::new(Ok(reading))),
+            seen: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+}
+
+#[async_trait]
+impl SandboxResourceReader for StubResources {
+    async fn sandbox_resources(
+        &self,
+        sandbox: &Sandbox,
+    ) -> Result<SandboxResourceReading, SandboxResourceReadError> {
+        self.seen.lock().unwrap().push(sandbox.id.clone());
+        self.response.lock().unwrap().clone()
+    }
+}
+
+pub fn read_service(store: Arc<InMemorySandboxStore>) -> Arc<AgentReadService> {
+    AgentReadService::new(
+        store,
+        Arc::new(StubResources::reporting(SandboxResourceReading::default())),
+    )
+}

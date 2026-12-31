@@ -1,13 +1,13 @@
 use super::*;
-use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use crate::sandbox::lifecycle_test_support::{retained_launch_home, sandbox as lifecycle_sandbox};
-use crate::sandbox::store::{validate_agent_conversation_admission, AgentConversationMutation};
-use crate::sandbox::{SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use layer2_core::sandbox::agent_operation_test_support::{retained_launch_home, sandbox as lifecycle_sandbox};
+use layer2_core::sandbox::store::{validate_agent_conversation_admission, AgentConversationMutation};
+use layer2_core::sandbox::{SandboxRuntimeUpdateRequest, SandboxRuntimeUpdateState};
 
 async fn publishing_parent(store: &InMemorySandboxStore, agent: &Agent, rotation: bool) -> Sandbox {
     let mut parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
     let revision = parent.revision;
-    let stamp = crate::now_rfc3339();
+    let stamp = layer2_core::now_rfc3339();
     let generation = agent.conversation.runtime_generation.unwrap();
     let mut runtime = lifecycle_sandbox().runtime.unwrap();
     runtime.provision_generation = Some(generation);
@@ -37,7 +37,7 @@ async fn publishing_parent(store: &InMemorySandboxStore, agent: &Agent, rotation
     } else {
         (SandboxStatus::Reviving, MajorOpKind::ReviveSandbox)
     };
-    let now_ms = i64::try_from(crate::seconds_from_rfc3339(&stamp).unwrap()).unwrap() * 1_000;
+    let now_ms = i64::try_from(layer2_core::seconds_from_rfc3339(&stamp).unwrap()).unwrap() * 1_000;
     let lease = ActiveOpLease::successor(
         None,
         "prepared-parent".into(),
@@ -95,7 +95,7 @@ async fn claimed_message_waits_for_published_active_before_fencing_or_starting_a
         let revision = parent.revision;
         let operation = parent.operation_lease().unwrap();
         assert_eq!(operation.op_fence, 1);
-        let published_at = crate::now_rfc3339();
+        let published_at = layer2_core::now_rfc3339();
         if let Some(update) = &mut parent.lifecycle.runtime_update {
             update.request.as_mut().unwrap().completed_at = Some(published_at.clone());
             parent.lifecycle.rollback_image = None;
@@ -137,14 +137,14 @@ async fn transaction_refuses_claimed_input_before_active_publication() {
             expected_last_seq: agent.conversation.last_seq,
             runtime_generation: agent.conversation.runtime_generation.unwrap(),
             agent: agent.clone(),
-            appended_at: crate::now_rfc3339(),
+            appended_at: layer2_core::now_rfc3339(),
             agent_logs: vec![AgentLogKind::OwnerMessage {
                 content: "retained input".into(),
             }],
         };
         assert_eq!(
             validate_agent_conversation_admission(&agent, Some(&parent), &mutation),
-            Err(crate::sandbox::store::SandboxStoreError::Conflict)
+            Err(layer2_core::sandbox::store::SandboxStoreError::Conflict)
         );
     }
 }
@@ -181,9 +181,9 @@ async fn verify_followup_dispatch(elapsed: u64) {
     let accepted = admit().await.unwrap();
     let id = &accepted.receipt.command_id;
     let original = store.get_command(id).await.unwrap().unwrap();
-    let start = crate::seconds_from_rfc3339(&original.receipt.admitted_at).unwrap();
+    let start = layer2_core::seconds_from_rfc3339(&original.receipt.admitted_at).unwrap();
     let at =
-        |elapsed| crate::rfc3339_at(SystemTime::UNIX_EPOCH + Duration::from_secs(start + elapsed));
+        |elapsed| layer2_core::rfc3339_at(SystemTime::UNIX_EPOCH + Duration::from_secs(start + elapsed));
     assert_eq!(original.status, AgentResponseStatus::Queued);
     assert!(!command_ready_for_claim(&original, Some(&agent), &at(300)));
 

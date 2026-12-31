@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::store::PageRequest;
+use layer2_core::sandbox::store::PageRequest;
 
 #[tokio::test]
 async fn persisted_audit_rejects_malformed_replay_principals() {
@@ -73,8 +73,8 @@ async fn admission_and_dispatch_keep_separate_policy_evidence_and_retries_do_not
         .claim_next_command(CommandClaimRequest {
             agent_id: agent.id.clone(),
             holder: "audit-worker".into(),
-            now: crate::rfc3339_at(now),
-            expires_at: crate::rfc3339_at(now + Duration::from_secs(30)),
+            now: layer2_core::rfc3339_at(now),
+            expires_at: layer2_core::rfc3339_at(now + Duration::from_secs(30)),
         })
         .await
         .unwrap()

@@ -1,5 +1,5 @@
 use super::*;
-use crate::ids::AgentCommandId;
+use layer2_core::ids::AgentCommandId;
 
 const FOLLOWUP_KEY: &str = "queued-followup";
 
@@ -49,8 +49,8 @@ async fn send_now(
 }
 
 fn lifetime(command: &CommandStatusView) -> u64 {
-    crate::seconds_from_rfc3339(&command.queue_deadline).unwrap()
-        - crate::seconds_from_rfc3339(&command.receipt.admitted_at).unwrap()
+    layer2_core::seconds_from_rfc3339(&command.queue_deadline).unwrap()
+        - layer2_core::seconds_from_rfc3339(&command.receipt.admitted_at).unwrap()
 }
 
 struct BlockedStop(CommandReadiness);
@@ -82,7 +82,7 @@ async fn long_followup(
     admitted: &CommandStatusView,
     age: u64,
 ) -> AdmittedAgentCommand {
-    let admission = crate::seconds_from_rfc3339(&admitted.receipt.admitted_at).unwrap();
+    let admission = layer2_core::seconds_from_rfc3339(&admitted.receipt.admitted_at).unwrap();
     store.set_queued_command_times_for_test(
         &admitted.receipt.command_id,
         at(admission - age),
@@ -92,12 +92,12 @@ async fn long_followup(
 }
 
 fn at(second: u64) -> String {
-    crate::rfc3339_at(SystemTime::UNIX_EPOCH + Duration::from_secs(second))
+    layer2_core::rfc3339_at(SystemTime::UNIX_EPOCH + Duration::from_secs(second))
 }
 
 fn age_queued_command(store: &InMemorySandboxStore, receipt: &CommandStatusView, seconds: u64) {
-    let admitted = crate::seconds_from_rfc3339(&receipt.receipt.admitted_at).unwrap();
-    let deadline = crate::seconds_from_rfc3339(&receipt.queue_deadline).unwrap();
+    let admitted = layer2_core::seconds_from_rfc3339(&receipt.receipt.admitted_at).unwrap();
+    let deadline = layer2_core::seconds_from_rfc3339(&receipt.queue_deadline).unwrap();
     store.set_queued_command_times_for_test(
         &receipt.receipt.command_id,
         at(admitted - seconds),
@@ -173,7 +173,7 @@ async fn verify_stop_outcome(readiness: CommandReadiness, stop_failure: CommandF
             &layer3_adapter::ConversationUpdate::TurnEnded(layer3_adapter::PromptResponse::new(
                 layer3_adapter::TurnStopReason::EndTurn,
             )),
-            crate::now_rfc3339(),
+            layer2_core::now_rfc3339(),
         )
         .await
         .unwrap();
@@ -182,8 +182,8 @@ async fn verify_stop_outcome(readiness: CommandReadiness, stop_failure: CommandF
     let request = CommandClaimRequest {
         agent_id: target.agent_id,
         holder: "followup-worker".into(),
-        now: crate::rfc3339_at(now),
-        expires_at: crate::rfc3339_at(now + Duration::from_secs(30)),
+        now: layer2_core::rfc3339_at(now),
+        expires_at: layer2_core::rfc3339_at(now + Duration::from_secs(30)),
     };
     let claimed = store
         .claim_next_command(request.clone())

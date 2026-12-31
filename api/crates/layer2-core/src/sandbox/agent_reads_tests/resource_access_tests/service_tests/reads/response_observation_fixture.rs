@@ -10,17 +10,17 @@ pub(super) struct CountedAccess {
 impl ResourceAccessStore for CountedAccess {
     async fn organization_sandboxes(
         &self,
-        organization: &crate::SubjectId,
-        query: &crate::sandbox::OwnerSandboxQuery,
+        organization: &SubjectId,
+        query: &OwnerSandboxQuery,
     ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
         self.inner.organization_sandboxes(organization, query).await
     }
 
     async fn shared_sandboxes(
         &self,
-        recipient: &crate::SubjectId,
-        organizations: &[crate::SubjectId],
-        query: &crate::sandbox::OwnerSandboxQuery,
+        recipient: &SubjectId,
+        organizations: &[SubjectId],
+        query: &OwnerSandboxQuery,
     ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
         self.inner
             .shared_sandboxes(recipient, organizations, query)

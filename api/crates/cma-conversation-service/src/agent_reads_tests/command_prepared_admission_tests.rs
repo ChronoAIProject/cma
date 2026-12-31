@@ -1,18 +1,18 @@
 use super::*;
 
 pub(super) async fn replace_workspace_profile(store: &InMemorySandboxStore) {
-    let id = crate::WorkspaceId("workspace".into());
+    let id = layer2_core::WorkspaceId("workspace".into());
     let mut workspace = store.get_workspace(&id).await.unwrap().unwrap();
     let revision = workspace.revision;
     workspace.revision += 1;
     workspace.profile.content.setup_commands = vec!["printf fixture".into()];
-    workspace.profile.digest = crate::profiles::content_digest(&workspace.profile.content).unwrap();
+    workspace.profile.digest = layer2_core::profiles::content_digest(&workspace.profile.content).unwrap();
     store.save_workspace(revision, workspace).await.unwrap();
 }
 
 pub(super) async fn complete_then_change_model(store: &InMemorySandboxStore) {
-    use crate::sandbox::agent_operation_dispatch::{new_operation, operation_log, runtime_target};
-    use crate::sandbox::store::{
+    use crate::agent_operation_dispatch::{new_operation, operation_log, runtime_target};
+    use layer2_core::sandbox::store::{
         AgentConversationMutation, AgentConversationStore, SandboxMutationGuard,
     };
 
@@ -114,7 +114,7 @@ pub(super) async fn fixture() -> (Arc<InMemorySandboxStore>, Arc<Authority>, Age
 
 #[tokio::test]
 async fn authorization_reads_the_admitted_start_agent_lease() {
-    use crate::sandbox::store::{AgentAdmission, AgentAdmissionStore};
+    use layer2_core::sandbox::store::{AgentAdmission, AgentAdmissionStore};
 
     let store = Arc::new(InMemorySandboxStore::default());
     let parent = sandbox("sandbox", "owner");
@@ -291,12 +291,12 @@ async fn prepared_refresh_excludes_generic_agents_mismatched_lifecycle_and_contr
                 }
             }
             3 => {
-                agent.hydrate_operation_lease(crate::sandbox::lifecycle::ActiveOpLease::successor(
+                agent.hydrate_operation_lease(layer2_core::sandbox::lifecycle::ActiveOpLease::successor(
                     agent.operation_lease(),
                     format!("stop:{}", agent.id),
-                    crate::sandbox::lifecycle::MajorOpKind::StopAgent,
+                    layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent,
                     "fixture-member".into(),
-                    i64::try_from(crate::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000,
+                    i64::try_from(layer2_core::seconds_from_rfc3339(NOW).unwrap()).unwrap() * 1_000,
                 ))
             }
             4 => {}

@@ -5,7 +5,7 @@ use std::sync::Mutex;
 type Balances = HashMap<(String, String), u64>;
 
 #[derive(Clone, Copy, Debug)]
-pub(in crate::sandbox) enum BeginReply {
+pub enum BeginReply {
     Error(FundingError),
     UnchangedVersion,
     ChangedReservation,
@@ -13,7 +13,7 @@ pub(in crate::sandbox) enum BeginReply {
 }
 
 #[derive(Default)]
-pub(in crate::sandbox) struct LedgerState {
+pub struct LedgerState {
     balances: Balances,
     active: HashMap<String, u32>,
     checkpoints: HashMap<PhaseId, Checkpoint>,
@@ -21,24 +21,24 @@ pub(in crate::sandbox) struct LedgerState {
     refused_versions: HashMap<PhaseId, NonZeroU64>,
     admissions: HashMap<PhaseId, HashSet<NonZeroU64>>,
     last_participant: u64,
-    pub(in crate::sandbox) begin_reply: Option<BeginReply>,
-    pub(in crate::sandbox) begin_barrier: Option<std::sync::Arc<tokio::sync::Barrier>>,
-    pub(in crate::sandbox) settle_barrier: Option<std::sync::Arc<tokio::sync::Barrier>>,
-    pub(in crate::sandbox) read_unavailable: bool,
+    pub begin_reply: Option<BeginReply>,
+    pub begin_barrier: Option<std::sync::Arc<tokio::sync::Barrier>>,
+    pub settle_barrier: Option<std::sync::Arc<tokio::sync::Barrier>>,
+    pub read_unavailable: bool,
 }
 
-pub(in crate::sandbox) type Ledger = Mutex<LedgerState>;
+pub type Ledger = Mutex<LedgerState>;
 
 impl LedgerState {
-    pub(super) fn expire(&mut self, id: PhaseId) {
+    pub fn expire(&mut self, id: PhaseId) {
         self.expired.insert(id);
     }
 
-    pub(in crate::sandbox) fn add(&mut self, binding: &PayerBinding, amount: u64) {
+    pub fn add(&mut self, binding: &PayerBinding, amount: u64) {
         *self.available(binding) += amount;
     }
 
-    pub(in crate::sandbox) fn available(&mut self, binding: &PayerBinding) -> &mut u64 {
+    pub fn available(&mut self, binding: &PayerBinding) -> &mut u64 {
         self.balances
             .entry((binding.payer.clone(), binding.pool.clone()))
             .or_default()
@@ -298,5 +298,29 @@ impl ReservationAuthority for Ledger {
         let mut state = self.lock().unwrap();
         let revision = state.next(expected, PhaseState::Reserved)?.version;
         state.hold(next, revision)
+    }
+}
+
+pub fn units(value: u64) -> NonZeroU64 {
+    NonZeroU64::new(value).unwrap()
+}
+
+pub fn payer(selected: CredentialBinding) -> PayerBinding {
+    let name = match selected.source {
+        CredentialSource::Managed => "managed",
+        CredentialSource::Own => "own",
+    };
+    PayerBinding {
+        credential: selected,
+        payer: name.into(),
+        pool: "shared-pool".into(),
+    }
+}
+
+pub fn credential(source: CredentialSource) -> CredentialBinding {
+    CredentialBinding {
+        source,
+        generation: units(1),
+        route: "synthetic-model".into(),
     }
 }
