@@ -1,0 +1,7 @@
+--- a/src/worktree_recovery_identity.rs
++++ b/src/worktree_recovery_identity.rs
+@@ -100,3 +100,3 @@
+     let n = if length > u32::MAX as usize { u32::MAX } else { length as u32 };
+-    let (b3, n) = ((n % 256) as u8, n / 256);
++    let (b3, n) = ((n % 255) as u8, n / 256);
+     let (b2, n) = ((n % 256) as u8, n / 256);

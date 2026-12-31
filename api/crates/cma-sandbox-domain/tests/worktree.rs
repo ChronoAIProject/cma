@@ -96,6 +96,48 @@ fn worktree_add_evidence_requires_the_original_effect() {
 }
 
 #[test]
+fn worktree_recovery_matches_exact_path_and_receipt() {
+    use cma_sandbox_domain::agent_work::AgentCleanupDebt;
+    use cma_sandbox_domain::worktree_recovery_identity::worktree_digest_length;
+    use cma_sandbox_domain::worktree_recovery_records::{
+        worktree_add_digest, WorktreeAddFailureEvidence,
+    };
+
+    let mut worktree = retained();
+    let name = "wörk:space";
+    worktree.path = "/home/cma/wörk:space/.worktrees/wt-3".into();
+    let original = "5e104a75438e2c5d0cc108ae9509fd703459cf610b658bc6b3512587526859e1";
+    assert_eq!(worktree_add_digest(name, &worktree), original);
+    let evidence = |operation: &str, digest: &str| {
+        WorktreeAddFailureEvidence::from_debt(&AgentCleanupDebt::worktree(
+            operation.into(),
+            digest.into(),
+        ))
+        .unwrap()
+    };
+    let valid = evidence("worktree:wörk:space:wt-3:add:v1", original);
+    assert!(valid.matches(&worktree, name));
+    assert!(valid.matches_recorded_worktree(&worktree));
+    assert!(!evidence("worktree:wörk:space:wt-3:add:v2", original).matches(&worktree, name));
+    assert!(!evidence("worktree:wörk:space:wt-3:add:v1", "changed").matches(&worktree, name));
+    worktree.base_commit = "changed".into();
+    assert!(!valid.matches_recorded_worktree(&worktree));
+    worktree.base_commit = "recorded".into();
+    for path in [
+        "/other/wörk:space/.worktrees/wt-3",
+        "/home/cma//.worktrees/wt-3",
+        "/home/cma/wörk:space/worktrees/wt-3",
+        "/home/cma/wörk:space/.worktrees/wt-30",
+    ] {
+        worktree.path = path.into();
+        assert!(!valid.matches_recorded_worktree(&worktree), "{path}");
+    }
+    assert_eq!(worktree_digest_length(0), [0, 0, 0, 0]);
+    assert_eq!(worktree_digest_length(258), [0, 0, 1, 2]);
+    assert_eq!(worktree_digest_length(usize::MAX), [255; 4]);
+}
+
+#[test]
 fn creation_worktree_keeps_the_first_retained_original() {
     use cma_sandbox_domain::agent_work::AgentCleanupDebt;
     use cma_sandbox_domain::typed_failure::TypedFailure;

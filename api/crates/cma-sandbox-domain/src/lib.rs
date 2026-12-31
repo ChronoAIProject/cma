@@ -127,6 +127,7 @@ pub mod workspace_prepare_observations;
 pub mod workspace_prepare_recovery;
 pub mod workspace_work;
 pub mod worktree;
+pub mod worktree_recovery_identity;
 pub mod worktree_recovery_records;
 
 pub use access_services::validate_access_services;

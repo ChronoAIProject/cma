@@ -1,0 +1,7 @@
+--- a/src/worktree_recovery_identity.rs
++++ b/src/worktree_recovery_identity.rs
+@@ -116,3 +116,3 @@
+     let base = base.as_bytes();
+-    let workspace_frame = (worktree_digest_length(workspace.len()), workspace);
++    let workspace_frame = (worktree_digest_length(worktree.len()), worktree);
+     let worktree_frame = (worktree_digest_length(worktree.len()), worktree);

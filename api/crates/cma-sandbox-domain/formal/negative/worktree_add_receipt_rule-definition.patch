@@ -1,0 +1,7 @@
+--- a/src/worktree_recovery_identity_spec.rs
++++ b/src/worktree_recovery_identity_spec.rs
+@@ -20,3 +20,3 @@
+     if stored@ != worktree_add_operation_text(workspace@, worktree@) {
+-        !matches
++        true
+     } else {

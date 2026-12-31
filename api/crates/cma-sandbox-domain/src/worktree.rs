@@ -32,6 +32,7 @@ pub struct Worktree {
     pub revision: u64,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const SANDBOX_HOME: &str = "/home/cma/";
 
 /// Borrow the retained Workspace fields needed by Worktree validation.

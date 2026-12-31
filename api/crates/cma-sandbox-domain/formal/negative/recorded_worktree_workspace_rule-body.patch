@@ -1,0 +1,7 @@
+--- a/src/worktree_recovery_identity.rs
++++ b/src/worktree_recovery_identity.rs
+@@ -63,3 +63,3 @@
+     if !path.starts_with(home) {
+-        return None;
++        return Some(path);
+     }
