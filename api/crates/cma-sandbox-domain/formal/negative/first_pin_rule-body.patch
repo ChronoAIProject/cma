@@ -1,0 +1,9 @@
+--- a/src/profile_roster.rs
++++ b/src/profile_roster.rs
+@@ -64,5 +64,5 @@
+     while prior < at {
+         if pins[prior].id == pins[at].id && pins[prior].revision == pins[at].revision {
+-            return false;
++            return true;
+         }
+         prior += 1;

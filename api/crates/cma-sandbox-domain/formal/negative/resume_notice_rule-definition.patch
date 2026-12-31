@@ -1,0 +1,7 @@
+--- a/src/home_recovery_spec.rs
++++ b/src/home_recovery_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn resume_notice_rule(notice: Option<&str>, valid: bool) -> bool {
+-    valid <==> match notice {
++    valid <== match notice {
+         None => true,

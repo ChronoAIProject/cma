@@ -693,6 +693,35 @@ items = [
     "runtime_binding::RuntimeBinding::runtime_version",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the original attachment, retained generation and optional pause notice."
+items = ["home_recovery", "home_recovery::home_recovery_valid", "home_recovery::resume_notice_valid"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which pinned Agent profiles of a Ready Workspace still wait for an Agent."
+items = [
+    "profile_roster",
+    "profile_roster::ProfileAdmission",
+    "profile_roster::ProfileAdmission::Other",
+    "profile_roster::ProfileAdmission::Position",
+    "profile_roster::ProfileAdmission::Position::index",
+    "profile_roster::ProfileAdmission::Position::key",
+    "profile_roster::ProfileAdmission::Trigger",
+    "profile_roster::ProfileAgent",
+    "profile_roster::ProfileAgent::admission",
+    "profile_roster::ProfileAgent::creation_key",
+    "profile_roster::ProfileAgent::profile",
+    "profile_roster::ProfileAgent::workspace",
+    "profile_roster::ProfilePin",
+    "profile_roster::ProfilePin::id",
+    "profile_roster::ProfilePin::revision",
+    "profile_roster::first_profile_pin",
+    "profile_roster::profile_pin_filled",
+    "profile_roster::profile_pins_pending",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Use only supplied domain values. Membership selection, clock sampling, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."

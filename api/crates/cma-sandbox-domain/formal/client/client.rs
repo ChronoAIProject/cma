@@ -1,4 +1,6 @@
 mod connection_scope_client;
+mod home_recovery_client;
+mod profile_roster_client;
 mod runtime_binding_client;
 use cma_sandbox_domain::{status::*, SandboxModelError};
 use vstd::prelude::*;
