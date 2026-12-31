@@ -1,0 +1,5 @@
+--- a/src/measured_freeze_rules.rs
++++ b/src/measured_freeze_rules.rs
+@@ -69,1 +69,1 @@
+-        Err(MeasuredError::Attribution) => MeasuredFreezeEvidence::RejectedAttribution,
++        Err(MeasuredError::Attribution) => MeasuredFreezeEvidence::Invalid,

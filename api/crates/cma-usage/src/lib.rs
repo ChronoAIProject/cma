@@ -69,6 +69,7 @@ pub mod completeness_delivery_storage;
 pub mod completeness_prefix;
 pub mod completeness_publication_rules;
 pub mod measured_completeness_rules;
+pub mod measured_freeze_rules;
 #[path = "completeness/completeness_outcome_plan.rs"]
 pub mod completeness_outcomes;
 #[path = "completeness/retry_keys.rs"]
@@ -111,6 +112,7 @@ mod store {
     pub mod measured_bridge;
     pub mod measured_export_keys;
     pub mod measured_export_records;
+    pub mod measured_freeze;
     pub mod mongo;
     pub mod billing_authority_format;
     pub mod budget_parent;
@@ -163,7 +165,8 @@ pub mod usage_rollups;
 
 #[cfg(feature = "reporting")]
 pub use store::{
-    allocation_buckets, measured_export_keys, measured_export_records, mongo::ReportingStore,
+    allocation_buckets, measured_export_keys, measured_export_records, measured_freeze,
+    mongo::ReportingStore,
     transaction_scope,
 };
 

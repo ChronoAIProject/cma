@@ -4,7 +4,8 @@ mod cli;
 mod completeness_ports;
 mod delivery_sources;
 mod discovery_sources;
-mod freeze;
+mod freeze_ports;
+use self::freeze_ports as freeze;
 mod keys {
     use super::{corrupt, unavailable, Document, SandboxStoreError};
     use cma_usage::measured_export_keys::{self, KeyError};

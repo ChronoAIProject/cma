@@ -1,0 +1,5 @@
+--- a/src/measured_freeze_rules.rs
++++ b/src/measured_freeze_rules.rs
+@@ -152,1 +152,1 @@
+-            None => return None,
++            None => return Some(Vec::new()),

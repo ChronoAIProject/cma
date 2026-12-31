@@ -1,0 +1,4 @@
+--- a/src/measured_freeze_rules_spec.rs
++++ b/src/measured_freeze_rules_spec.rs
+@@ -53,1 +52,0 @@
+-    &&& forall |i: int| 0 <= i < 16 ==> #[trigger] encoded[i] == measured_sample_digit(bits, i as u32)

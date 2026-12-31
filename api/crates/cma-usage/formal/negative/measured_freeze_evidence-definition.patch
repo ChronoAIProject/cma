@@ -1,0 +1,5 @@
+--- a/src/measured_freeze_rules_spec.rs
++++ b/src/measured_freeze_rules_spec.rs
+@@ -38,1 +38,1 @@
+-        MeasuredFreezeEvidence::Invalid => observed.is_err() && observed != Err(MeasuredError::Attribution),
++        MeasuredFreezeEvidence::Invalid => observed.is_err(),

@@ -18,6 +18,7 @@ mod controlled_report_update;
 mod completeness_contract;
 mod measured_payload;
 mod measured_rebuild_boundary;
+mod measured_freeze_boundary;
 #[cfg(feature = "reporting")]
 mod measured_records;
 mod report_admission;
