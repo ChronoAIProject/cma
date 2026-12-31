@@ -179,6 +179,7 @@ async fn relay_rejects_bad_protocol_batches_destination_overrides_and_large_requ
         r#"[{"jsonrpc":"2.0","method":"tools/list"}]"#,
         r#"{"jsonrpc":"2.0","method":"initialize","method":"tools/call"}"#,
         r#"{"jsonrpc":"2.0","method":"arbitrary"}"#,
+        r#"{"jsonrpc":"2.0","method":"tools/list","unexpected":true}"#,
     ] {
         assert_eq!(
             app.clone().oneshot(request(body)).await.unwrap().status(),

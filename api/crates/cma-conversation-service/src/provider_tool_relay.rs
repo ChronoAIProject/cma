@@ -135,18 +135,19 @@ async fn accept<S: AuthoritySource>(state: Arc<RelayState<S>>, request: Request)
     .await
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Rpc {
+    jsonrpc: String,
+    method: String,
+    #[serde(default)]
+    id: Option<serde_json::Value>,
+    #[serde(default)]
+    params: serde_json::Value,
+}
+
 // formal: core — Decode the RPC envelope and apply the exact revision and method rule. | provider_tool_policy::provider_tool_setup
 fn setup_request(body: &[u8]) -> Option<bool> {
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Rpc {
-        jsonrpc: String,
-        method: String,
-        #[serde(default)]
-        id: Option<serde_json::Value>,
-        #[serde(default)]
-        params: serde_json::Value,
-    }
     let rpc: Rpc = recovery_response(serde_json::from_slice(body))?;
     let _ = (rpc.id, rpc.params);
     provider_tool_setup(&rpc.jsonrpc, &rpc.method)
