@@ -1,6 +1,8 @@
+use cma_operation_runner::fenced_timeout::revive_rules::ForwardPublication as MemoryTerminal;
 use cma_sandbox_domain::status::{AgentStatus as CohortAgentStatus, SandboxStatus as CohortSandboxStatus};
 use layer2_core::sandbox::store::pause_fences::{pause_cohort_agent, pause_cohort_starts, PauseCohortAgent};
 use layer2_core::sandbox::store::pause_fences::{advance_pause_fences, pause_parking_guard, pause_parking_status, PauseParkingGuard};
+use layer2_core::sandbox::store::pause_fences::{memory_lifecycle_publication, MemoryLifecycleWriteMode};
 
 verus! {
 
@@ -62,6 +64,25 @@ pub fn check_pause_parking_status(prior: CohortAgentStatus) {
     let working = pause_parking_status(CohortAgentStatus::Working);
     let ready = pause_parking_status(CohortAgentStatus::Ready);
     assert(actual.0 == prior && actual.1 is Paused && working == (CohortAgentStatus::Working, CohortAgentStatus::Paused) && ready == (CohortAgentStatus::Ready, CohortAgentStatus::Paused)); // checks pause_parking_status_rule with check_pause_parking_status in pause_parking_status_preserves_the_original_status
+}
+
+pub fn check_memory_lifecycle_publication(
+    mode: MemoryLifecycleWriteMode, admitted: bool, terminal: Option<MemoryTerminal>,
+) {
+    let ghost pause_requested = match &terminal { Some(MemoryTerminal::Pause) => true, _ => false };
+    let ghost revive_requested = match &terminal { Some(MemoryTerminal::Revive) => true, _ => false };
+    let actual = memory_lifecycle_publication(mode, admitted, terminal);
+    let historical = memory_lifecycle_publication(MemoryLifecycleWriteMode::Ordinary, false, Some(MemoryTerminal::Pause));
+    let admitted_pause = memory_lifecycle_publication(MemoryLifecycleWriteMode::Ordinary, true, Some(MemoryTerminal::Pause));
+    let numbered_revive = memory_lifecycle_publication(MemoryLifecycleWriteMode::Numbered, false, Some(MemoryTerminal::Revive));
+    let ordinary_revive = memory_lifecycle_publication(MemoryLifecycleWriteMode::Ordinary, true, Some(MemoryTerminal::Revive));
+    let ghost exact = match actual {
+        Some(MemoryTerminal::Pause) => pause_requested && (mode is Numbered || admitted),
+        Some(MemoryTerminal::Revive) => revive_requested && mode is Numbered,
+        None => !(pause_requested && (mode is Numbered || admitted))
+            && !(revive_requested && mode is Numbered),
+    };
+    assert(exact && historical is None && admitted_pause->Some_0 is Pause && numbered_revive->Some_0 is Revive && ordinary_revive is None && admitted_pause is Some && numbered_revive is Some); // checks memory_lifecycle_publication_rule with check_memory_lifecycle_publication in memory_publication_keeps_admitted_pause_custody
 }
 
 } // verus!

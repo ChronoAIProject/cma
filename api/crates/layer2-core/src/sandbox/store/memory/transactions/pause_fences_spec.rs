@@ -26,6 +26,16 @@ pub open spec fn pause_parking_status_rule(prior: AgentStatus, result: (AgentSta
     result == (prior, AgentStatus::Paused)
 }
 
+pub open spec fn memory_lifecycle_publication_rule(
+    mode: MemoryLifecycleWriteMode, admitted_pause: bool,
+    publication: Option<ForwardPublication>, result: Option<ForwardPublication>,
+) -> bool {
+    ((result matches Some(step) && step is Pause) <==>
+        (publication matches Some(step) && step is Pause) && (mode is Numbered || admitted_pause))
+    && ((result matches Some(step) && step is Revive) <==>
+        (publication matches Some(step) && step is Revive) && mode is Numbered)
+}
+
 pub open spec fn pause_cohort_starts_rule(prior: SandboxStatus, proposed: SandboxStatus, result: bool) -> bool {
     result == ((prior, proposed) == (SandboxStatus::Active, SandboxStatus::Pausing))
 }

@@ -178,3 +178,24 @@ fn pause_parking_status_preserves_the_original_status() {
     assert_eq!(pause_parking_status(Working), (Working, Paused));
     assert_eq!(pause_parking_status(Ready), (Ready, Paused));
 }
+
+#[test]
+fn memory_publication_keeps_admitted_pause_custody() {
+    use cma_operation_runner::fenced_timeout::revive_rules::ForwardPublication::{Pause, Revive};
+    use layer2_core::sandbox::store::pause_fences::{
+        memory_lifecycle_publication,
+        MemoryLifecycleWriteMode::{Numbered, Ordinary},
+    };
+
+    assert!(memory_lifecycle_publication(Ordinary, false, Some(Pause)).is_none());
+    assert!(matches!(
+        memory_lifecycle_publication(Ordinary, true, Some(Pause)),
+        Some(Pause)
+    ));
+    assert!(matches!(
+        memory_lifecycle_publication(Numbered, false, Some(Revive)),
+        Some(Revive)
+    ));
+    assert!(memory_lifecycle_publication(Ordinary, true, Some(Revive)).is_none());
+    assert!(memory_lifecycle_publication(Numbered, true, None).is_none());
+}

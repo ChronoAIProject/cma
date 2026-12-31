@@ -1,3 +1,4 @@
+use super::super::pause_fences::MemoryLifecycleWriteMode;
 use super::*;
 use crate::sandbox::store::{
     validate_checkpoint_mutation, validate_lifecycle_mutation, SandboxCheckpointMutation,
@@ -12,12 +13,6 @@ use cma_operation_runner::{
     },
     receiver::receiver_operation_expiry,
 };
-
-#[derive(Clone, Copy)]
-enum LifecycleWriteMode {
-    Ordinary,
-    Numbered,
-}
 
 #[async_trait]
 impl SandboxLifecycleExecutionStore for InMemorySandboxStore {
@@ -95,7 +90,7 @@ impl SandboxLifecycleExecutionStore for InMemorySandboxStore {
         &self,
         mutation: SandboxLifecycleMutation,
     ) -> Result<(), SandboxStoreError> {
-        self.commit_lifecycle(mutation, None, LifecycleWriteMode::Ordinary)
+        self.commit_lifecycle(mutation, None, MemoryLifecycleWriteMode::Ordinary)
     }
 
     async fn reopen_refusal_snapshot(
@@ -110,7 +105,7 @@ impl SandboxLifecycleExecutionStore for InMemorySandboxStore {
         mutation: SandboxLifecycleMutation,
         fence: crate::sandbox::store::ReopenRefusalFence,
     ) -> Result<(), SandboxStoreError> {
-        self.commit_lifecycle(mutation, Some(fence), LifecycleWriteMode::Ordinary)
+        self.commit_lifecycle(mutation, Some(fence), MemoryLifecycleWriteMode::Ordinary)
     }
 }
 
@@ -286,14 +281,14 @@ impl InMemorySandboxStore {
         &self,
         mutation: SandboxLifecycleMutation,
     ) -> Result<(), SandboxStoreError> {
-        self.commit_lifecycle(mutation, None, LifecycleWriteMode::Numbered)
+        self.commit_lifecycle(mutation, None, MemoryLifecycleWriteMode::Numbered)
     }
 
     fn commit_lifecycle(
         &self,
         mutation: SandboxLifecycleMutation,
         refusal: Option<crate::sandbox::store::ReopenRefusalFence>,
-        mode: LifecycleWriteMode,
+        mode: MemoryLifecycleWriteMode,
     ) -> Result<(), SandboxStoreError> {
         let mut state = self.lock();
         let current = state
@@ -344,23 +339,18 @@ impl InMemorySandboxStore {
             )?;
         }
         use super::super::pause_fences::{
-            pause_cohort_agent, pause_cohort_starts, PauseCohortAgent,
+            memory_lifecycle_publication, pause_cohort_agent, pause_cohort_starts, PauseCohortAgent,
         };
 
-        let numbered = matches!(mode, LifecycleWriteMode::Numbered);
+        let numbered = matches!(mode, MemoryLifecycleWriteMode::Numbered);
         let mut parking = (numbered
             && pause_cohort_starts(current.status, mutation.sandbox.status))
         .then(Vec::new);
-        let publication = match forward_publication(current.status, mutation.sandbox.status) {
-            // The ordinary entry point cannot bypass custody for an admitted numbered Pause.
-            publication @ Some(ForwardPublication::Pause)
-                if numbered || state.pause_parking.contains_key(&current.id) =>
-            {
-                publication
-            }
-            publication @ Some(ForwardPublication::Revive) if numbered => publication,
-            _ => None,
-        };
+        let publication = memory_lifecycle_publication(
+            mode,
+            state.pause_parking.contains_key(&current.id),
+            forward_publication(current.status, mutation.sandbox.status),
+        );
         let mut candidate = state.clone();
         save_record!(
             candidate,

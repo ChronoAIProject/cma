@@ -1,3 +1,4 @@
+use cma_operation_runner::fenced_timeout::revive_rules::ForwardPublication;
 use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
 
 use super::pause_logs::pause_log_tail;
@@ -50,6 +51,30 @@ pub fn pause_parking_guard(
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_parking_status_rule(prior, result)))]
 pub fn pause_parking_status(prior: AgentStatus) -> (AgentStatus, AgentStatus) {
     (prior, AgentStatus::Paused)
+}
+
+/// Select the legacy mutation path or the numbered operation path.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemoryLifecycleWriteMode {
+    Ordinary,
+    Numbered,
+}
+
+/// A numbered admission keeps custody even at the ordinary mutation entry point.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures memory_lifecycle_publication_rule(mode, admitted_pause, publication, result)))]
+pub fn memory_lifecycle_publication(
+    mode: MemoryLifecycleWriteMode,
+    admitted_pause: bool,
+    publication: Option<ForwardPublication>,
+) -> Option<ForwardPublication> {
+    if matches!(mode, MemoryLifecycleWriteMode::Numbered) {
+        return publication;
+    }
+    match publication {
+        Some(ForwardPublication::Pause) if admitted_pause => Some(ForwardPublication::Pause),
+        _ => None,
+    }
 }
 
 /// Rule — Only an Active Sandbox entering Pausing creates a new parked cohort.
