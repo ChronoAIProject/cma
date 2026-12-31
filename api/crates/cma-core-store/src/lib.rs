@@ -58,6 +58,7 @@ pub mod retirement_archive;
 pub mod rules;
 pub mod sandbox_colors;
 pub mod sandbox_control_storage;
+pub mod sandbox_quarantine;
 pub mod sandbox_storage;
 pub mod sandbox_transaction_validation;
 pub mod sandbox_summary_projection;
