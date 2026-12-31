@@ -15,7 +15,7 @@ use utoipa::ToSchema;
 use super::{AdminState, CollectionProblem};
 use crate::{
     admin_permission_rules::{
-        warm_pool_failure, warm_pool_write, WarmPoolFailure, WarmPoolWriteFailure,
+        warm_pool_failure, warm_pool_write, WarmPoolFailure as PoolFailureKind, WarmPoolWriteFailure,
     },
     operator_rules::{
         operator_keyed, operator_service, operator_write_status, optional_operator_key,
@@ -239,15 +239,15 @@ pub enum WarmPoolError {
 }
 
 // formal: no decision — Project the exact observed warm-pool error variant.
-fn pool_failure(error: WarmPoolError) -> WarmPoolFailure {
+fn pool_failure(error: WarmPoolError) -> PoolFailureKind {
     match error {
-        WarmPoolError::Forbidden => WarmPoolFailure::Forbidden,
-        WarmPoolError::Invalid => WarmPoolFailure::Invalid,
-        WarmPoolError::Conflict => WarmPoolFailure::Conflict,
-        WarmPoolError::Ambiguous => WarmPoolFailure::Ambiguous,
-        WarmPoolError::NotFound => WarmPoolFailure::NotFound,
-        WarmPoolError::Unavailable => WarmPoolFailure::Unavailable,
-        WarmPoolError::ProviderConfigurationDrift => WarmPoolFailure::ProviderConfigurationDrift,
+        WarmPoolError::Forbidden => PoolFailureKind::Forbidden,
+        WarmPoolError::Invalid => PoolFailureKind::Invalid,
+        WarmPoolError::Conflict => PoolFailureKind::Conflict,
+        WarmPoolError::Ambiguous => PoolFailureKind::Ambiguous,
+        WarmPoolError::NotFound => PoolFailureKind::NotFound,
+        WarmPoolError::Unavailable => PoolFailureKind::Unavailable,
+        WarmPoolError::ProviderConfigurationDrift => PoolFailureKind::ProviderConfigurationDrift,
     }
 }
 
