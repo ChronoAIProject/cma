@@ -1,8 +1,5 @@
 --- a/src/creation_key.rs
 +++ b/src/creation_key.rs
-@@ -394,3 +394,3 @@
- pub fn lower_hex(value: &str, length: usize) -> bool {
+@@ -395,1 +395,1 @@
 -    lower_hex_bytes(value.as_bytes(), length)
--}
 +    lower_hex_bytes(value.as_bytes(), 0)
-+}
