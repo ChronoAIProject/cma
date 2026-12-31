@@ -1,0 +1,5 @@
+--- a/src/output_commit.rs
++++ b/src/output_commit.rs
+@@ -42,1 +42,1 @@
+-        RestartUpdate::LiveOutput => RestartEffect::Refuse,
++        RestartUpdate::LiveOutput => RestartEffect::ReceiptOnly,

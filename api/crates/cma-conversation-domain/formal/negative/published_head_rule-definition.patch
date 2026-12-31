@@ -1,0 +1,5 @@
+--- a/src/output_commit_spec.rs
++++ b/src/output_commit_spec.rs
+@@ -9,1 +9,1 @@
+-    !publishes <==> appended == 0 && !turn_closed
++    !publishes ==> appended == 0 && !turn_closed

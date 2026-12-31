@@ -1,0 +1,5 @@
+--- a/src/log_replay.rs
++++ b/src/log_replay.rs
+@@ -53,1 +53,1 @@
+-    } else if open {
++    } else if open && model {

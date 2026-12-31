@@ -1,0 +1,5 @@
+--- a/src/output_commit.rs
++++ b/src/output_commit.rs
+@@ -65,1 +65,1 @@
+-    operation_turn == turn && matches!(stage, DeliveryStage::Observed) && completes && delivered
++    operation_turn == turn && matches!(stage, DeliveryStage::Observed | DeliveryStage::Written) && completes && delivered

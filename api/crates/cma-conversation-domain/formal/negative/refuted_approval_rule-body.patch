@@ -1,0 +1,5 @@
+--- a/src/certified_approvals.rs
++++ b/src/certified_approvals.rs
+@@ -33,1 +33,1 @@
+-        Some(last) => last.same_approval && (!last.requested || last.sequence != open),
++        Some(last) => last.same_approval && !last.requested,

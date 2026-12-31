@@ -1,0 +1,5 @@
+--- a/src/output_commit_spec.rs
++++ b/src/output_commit_spec.rs
+@@ -25,1 +25,1 @@
+-    !retires <==> !delivered || !same_payload || !same_dispatch || origin != message
++    !retires ==> !delivered || !same_payload || !same_dispatch || origin != message

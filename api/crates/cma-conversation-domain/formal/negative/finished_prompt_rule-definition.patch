@@ -1,0 +1,5 @@
+--- a/src/output_commit_spec.rs
++++ b/src/output_commit_spec.rs
+@@ -15,1 +15,1 @@
+-    finished <==> stage is Observed && turn == operation_turn && delivered && completes
++    finished ==> stage is Observed && turn == operation_turn && delivered && completes

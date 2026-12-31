@@ -1,0 +1,5 @@
+--- a/src/output_commit.rs
++++ b/src/output_commit.rs
+@@ -79,1 +79,1 @@
+-    same_agent && row == turn && named == turn && same_time
++    same_agent && row == turn && named == turn

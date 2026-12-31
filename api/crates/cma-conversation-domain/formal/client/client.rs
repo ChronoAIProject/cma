@@ -120,3 +120,5 @@ include!("progress_client.rs");
 include!("control_client.rs");
 
 include!("delivery_client.rs");
+
+include!("replay_client.rs");

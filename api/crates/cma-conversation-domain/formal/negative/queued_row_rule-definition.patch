@@ -1,0 +1,5 @@
+--- a/src/log_replay_spec.rs
++++ b/src/log_replay_spec.rs
+@@ -22,1 +22,1 @@
+-    agrees <==> held || gone
++    agrees ==> held || gone

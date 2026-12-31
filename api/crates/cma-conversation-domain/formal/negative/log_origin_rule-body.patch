@@ -1,0 +1,5 @@
+--- a/src/log_replay.rs
++++ b/src/log_replay.rs
+@@ -39,1 +39,1 @@
+-        Some(false) => LogOrigin::Foreign,
++        Some(false) => LogOrigin::Accept,

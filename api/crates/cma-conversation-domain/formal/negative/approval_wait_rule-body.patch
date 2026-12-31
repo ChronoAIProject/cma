@@ -1,0 +1,5 @@
+--- a/src/certified_approvals.rs
++++ b/src/certified_approvals.rs
+@@ -45,1 +45,1 @@
+-    } else if last_requested && !closed {
++    } else if last_requested {

@@ -1,0 +1,5 @@
+--- a/src/log_replay.rs
++++ b/src/log_replay.rs
+@@ -69,1 +69,1 @@
+-        (Some(consumed), None) => consumed,
++        (Some(_), None) => true,
