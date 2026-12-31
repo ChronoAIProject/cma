@@ -381,7 +381,7 @@ async fn an_empty_owner_page_ends_the_lane_without_the_server() {
         .await
         .unwrap();
     assert!(page.eof && page.rows.is_empty());
-    let agents = [layer2_core::AgentId::from("agt_a".to_owned())];
+    let agents = [layer2_core::ids::AgentId::generate()];
     let read = store.owned_page(&agents, &position, Lane::InProgress).await;
     assert!(matches!(read, Err(ScanError::Mongo(_))));
     assert!(matches!(store.claim().await, Err(ScanError::Mongo(_))));

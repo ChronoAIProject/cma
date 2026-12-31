@@ -1,10 +1,15 @@
 use cma_core_store::home_backups::codec::{
     backup_document, read_backup, read_schedule, schedule_document, signed,
 };
-use cma_core_store::home_backups::codec_rules::home_backup_envelope_matches;
+use cma_core_store::home_backups::codec_rules::{
+    backup_failure_name, backup_state_name, home_backup_envelope_matches, retention_class_name,
+    schedule_state_name, stored_backup_failure, stored_backup_state, stored_retention_class,
+    stored_schedule_state,
+};
 use cma_sandbox_domain::home_backup::*;
 use cma_types::StoreError;
-use mongodb::bson::Bson;
+use mongodb::bson::{self, doc, Bson};
+use serde::{de::DeserializeOwned, Serialize};
 
 fn schedule() -> HomeBackupSchedule {
     HomeBackupSchedule {
@@ -205,4 +210,242 @@ fn wire_records_keep_original_state_and_optional_tags() {
         "fixture-erasure"
     );
     assert_eq!(read_backup(row).unwrap(), deleted);
+}
+
+/// The derived enums that stored these names before.
+mod derived {
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum HomeBackupScheduleState {
+        Active,
+        Retiring,
+        Erasing,
+        Restoring,
+        Closed,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum HomeBackupState {
+        Requested,
+        Creating,
+        Ready,
+        Failed,
+        Expiring,
+        Deleted,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum HomeBackupFailure {
+        SourceChanged,
+        CopyTimedOut,
+        SourceUnavailable,
+        CopyUnavailable,
+        CopyMissing,
+        CaptureCancelled,
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    pub enum HomeBackupRetentionClass {
+        Short,
+        Hourly,
+        Daily,
+    }
+}
+
+fn old_name<T: Serialize>(value: T) -> String {
+    match bson::serialize_to_bson(&value).unwrap() {
+        Bson::String(name) => name,
+        other => panic!("{other}"),
+    }
+}
+
+#[test]
+fn stored_names_are_written_as_before() {
+    for (new, old) in [
+        (
+            HomeBackupScheduleState::Active,
+            derived::HomeBackupScheduleState::Active,
+        ),
+        (
+            HomeBackupScheduleState::Retiring,
+            derived::HomeBackupScheduleState::Retiring,
+        ),
+        (
+            HomeBackupScheduleState::Erasing,
+            derived::HomeBackupScheduleState::Erasing,
+        ),
+        (
+            HomeBackupScheduleState::Restoring,
+            derived::HomeBackupScheduleState::Restoring,
+        ),
+        (
+            HomeBackupScheduleState::Closed,
+            derived::HomeBackupScheduleState::Closed,
+        ),
+    ] {
+        let mut value = schedule();
+        value.state = new;
+        if let Ok(row) = schedule_document(&value) {
+            assert_eq!(row.get_str("state").unwrap(), old_name(old));
+        }
+        assert_eq!(schedule_state_name(new), old_name(old));
+        assert_eq!(stored_schedule_state(&old_name(old)), Some(new));
+    }
+    for (new, old) in [
+        (
+            HomeBackupState::Requested,
+            derived::HomeBackupState::Requested,
+        ),
+        (
+            HomeBackupState::Creating,
+            derived::HomeBackupState::Creating,
+        ),
+        (HomeBackupState::Ready, derived::HomeBackupState::Ready),
+        (HomeBackupState::Failed, derived::HomeBackupState::Failed),
+        (
+            HomeBackupState::Expiring,
+            derived::HomeBackupState::Expiring,
+        ),
+        (HomeBackupState::Deleted, derived::HomeBackupState::Deleted),
+    ] {
+        assert_eq!(backup_state_name(new), old_name(old));
+        assert_eq!(stored_backup_state(&old_name(old)), Some(new));
+    }
+    for (new, old) in [
+        (
+            HomeBackupFailure::SourceChanged,
+            derived::HomeBackupFailure::SourceChanged,
+        ),
+        (
+            HomeBackupFailure::CopyTimedOut,
+            derived::HomeBackupFailure::CopyTimedOut,
+        ),
+        (
+            HomeBackupFailure::SourceUnavailable,
+            derived::HomeBackupFailure::SourceUnavailable,
+        ),
+        (
+            HomeBackupFailure::CopyUnavailable,
+            derived::HomeBackupFailure::CopyUnavailable,
+        ),
+        (
+            HomeBackupFailure::CopyMissing,
+            derived::HomeBackupFailure::CopyMissing,
+        ),
+        (
+            HomeBackupFailure::CaptureCancelled,
+            derived::HomeBackupFailure::CaptureCancelled,
+        ),
+    ] {
+        assert_eq!(backup_failure_name(new), old_name(old));
+        assert_eq!(stored_backup_failure(&old_name(old)), Some(new));
+    }
+    for (new, old) in [
+        (
+            HomeBackupRetentionClass::Short,
+            derived::HomeBackupRetentionClass::Short,
+        ),
+        (
+            HomeBackupRetentionClass::Hourly,
+            derived::HomeBackupRetentionClass::Hourly,
+        ),
+        (
+            HomeBackupRetentionClass::Daily,
+            derived::HomeBackupRetentionClass::Daily,
+        ),
+    ] {
+        assert_eq!(retention_class_name(new), old_name(old));
+        assert_eq!(stored_retention_class(&old_name(old)), Some(new));
+    }
+}
+
+/// The names that the derived reader accepted, and its refusal of every other form.
+fn old_read<T: DeserializeOwned>(form: &Bson) -> Result<T, String> {
+    #[derive(serde::Deserialize)]
+    struct Row<T> {
+        state: T,
+    }
+    bson::deserialize_from_document::<Row<T>>(doc! {"state": form.clone()})
+        .map(|row| row.state)
+        .map_err(|error| error.to_string())
+}
+
+/// The refusal text without the field path in front of it.
+fn unknown(error: &str) -> Option<&str> {
+    error.find("unknown variant").map(|at| &error[at..])
+}
+
+#[test]
+fn stored_names_keep_both_forms_of_the_derived_reader() {
+    let schedule_row = schedule_document(&schedule()).unwrap();
+    let mut failed = backup();
+    failed.state = HomeBackupState::Failed;
+    failed.failure = Some(HomeBackupFailure::CopyMissing);
+    let backup_row = backup_document(&failed).unwrap();
+    let mut refused = 0;
+    for name in [
+        "active",
+        "closed",
+        "failed",
+        "copy_missing",
+        "daily",
+        "Active",
+        "other",
+        "",
+    ] {
+        for form in [
+            Bson::from(name),
+            doc! {name: null}.into(),
+            doc! {name: 1}.into(),
+            Bson::Null,
+        ] {
+            let as_document = form.as_document().is_some();
+            let mut row = schedule_row.clone();
+            row.insert("state", form.clone());
+            let old = old_read::<derived::HomeBackupScheduleState>(&form);
+            let new = read_schedule(row);
+            if old.is_ok() && as_document {
+                // The reader takes the document form, then the strict record check refuses it.
+                assert!(matches!(&new, Err(StoreError::Malformed(reason))
+                    if reason == "home backup envelope disagrees with strict record"));
+                refused += 1;
+            } else {
+                assert_eq!(new.is_ok(), old.is_ok(), "{form}");
+            }
+            if let (Err(StoreError::Malformed(new)), Err(old)) = (&new, &old) {
+                assert_eq!(unknown(new), unknown(old), "{form}");
+            }
+            for (field, old) in [
+                ("state", old_read::<derived::HomeBackupState>(&form).is_ok()),
+                (
+                    "failure",
+                    form == Bson::Null || old_read::<derived::HomeBackupFailure>(&form).is_ok(),
+                ),
+                (
+                    "class",
+                    old_read::<derived::HomeBackupRetentionClass>(&form).is_ok(),
+                ),
+            ] {
+                let mut row = backup_row.clone();
+                if field == "class" {
+                    row.get_document_mut("retention")
+                        .unwrap()
+                        .insert(field, form.clone());
+                } else {
+                    row.insert(field, form.clone());
+                }
+                let decoded = !matches!(read_backup(row), Err(StoreError::Malformed(reason))
+                    if reason != "home backup envelope disagrees with strict record"
+                        && !reason.starts_with("invalid home backup"));
+                assert_eq!(decoded, old, "{field} {form}");
+            }
+        }
+    }
+    // Two known names, each with two contents.
+    assert_eq!(refused, 4);
 }

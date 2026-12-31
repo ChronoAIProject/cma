@@ -4,9 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::rules::MAX_PROFILE_NAME_BYTES;
 use crate::rules::{profile_metadata_refusal, ProfileMetadataRefusal};
-pub use cma_sandbox_domain::profiles::{
-    AgentProfileRef, ProfileRef, SandboxProfileRef, WorkspaceProfileRef,
-};
+pub use cma_sandbox_domain::profiles::{AgentProfileRef, SandboxProfileRef, WorkspaceProfileRef};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

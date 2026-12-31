@@ -3,77 +3,107 @@ use cma_kit_mongo::integer::{signed_value, unsigned_value};
 use cma_sandbox_domain::home_backup::*;
 use cma_types::StoreError;
 use mongodb::bson::{deserialize_from_document, serialize_to_document, Document};
-use serde::{Deserialize, Serialize};
+use serde::{de::Error, Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::home_backups::codec_rules::{
-    home_backup_envelope_matches, home_backup_id_matches, home_backup_restore_pins,
+    self, home_backup_envelope_matches, home_backup_id_matches, home_backup_restore_pins,
     home_backup_version_matches, HOME_BACKUP_SCHEMA_VERSION,
 };
+use crate::stored_enum::variant_name;
 
-// The persisted tags and fields retain their original Serde representation
-// when the corresponding Domain types are imported as Verus exports.
-#[derive(Serialize, Deserialize)]
-#[serde(remote = "HomeBackupScheduleState", rename_all = "snake_case")]
-enum ScheduleStateWire {
-    Active,
-    Retiring,
-    Erasing,
-    Restoring,
-    Closed,
+// formal: core — Write the stored name of the schedule state. | Serde | Write one text value. | home_backups::codec_rules::schedule_state_name
+fn write_schedule_state<S: Serializer>(
+    value: &HomeBackupScheduleState,
+    target: S,
+) -> Result<S::Ok, S::Error> {
+    target.serialize_str(codec_rules::schedule_state_name(*value))
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(remote = "HomeBackupState", rename_all = "snake_case")]
-enum BackupStateWire {
-    Requested,
-    Creating,
-    Ready,
-    Failed,
-    Expiring,
-    Deleted,
+// formal: core — Read a schedule state only from its exact stored name. | Serde | Any other name is the decode error of the derived reader. | home_backups::codec_rules::stored_schedule_state
+fn read_schedule_state<'de, D: Deserializer<'de>>(
+    source: D,
+) -> Result<HomeBackupScheduleState, D::Error> {
+    let name = variant_name(source)?;
+    codec_rules::stored_schedule_state(&name)
+        .ok_or_else(|| D::Error::unknown_variant(&name, codec_rules::SCHEDULE_STATE_NAMES))
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(remote = "HomeBackupFailure", rename_all = "snake_case")]
-enum BackupFailureWire {
-    SourceChanged,
-    CopyTimedOut,
-    SourceUnavailable,
-    CopyUnavailable,
-    CopyMissing,
-    CaptureCancelled,
+// formal: core — Write the stored name of the backup state. | Serde | Write one text value. | home_backups::codec_rules::backup_state_name
+fn write_backup_state<S: Serializer>(
+    value: &HomeBackupState,
+    target: S,
+) -> Result<S::Ok, S::Error> {
+    target.serialize_str(codec_rules::backup_state_name(*value))
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(remote = "HomeBackupRetentionClass", rename_all = "snake_case")]
-enum RetentionClassWire {
-    Short,
-    Hourly,
-    Daily,
+// formal: core — Read a backup state only from its exact stored name. | Serde | Any other name is the decode error of the derived reader. | home_backups::codec_rules::stored_backup_state
+fn read_backup_state<'de, D: Deserializer<'de>>(source: D) -> Result<HomeBackupState, D::Error> {
+    let name = variant_name(source)?;
+    codec_rules::stored_backup_state(&name)
+        .ok_or_else(|| D::Error::unknown_variant(&name, codec_rules::BACKUP_STATE_NAMES))
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(remote = "HomeBackupRetention", deny_unknown_fields)]
-struct RetentionWire {
-    #[serde(with = "RetentionClassWire")]
+// formal: core — Write the stored name of the backup failure. | Serde | Write one text value. | home_backups::codec_rules::backup_failure_name
+fn write_backup_failure<S: Serializer>(
+    value: &HomeBackupFailure,
+    target: S,
+) -> Result<S::Ok, S::Error> {
+    target.serialize_str(codec_rules::backup_failure_name(*value))
+}
+
+// formal: core — Read a backup failure only from its exact stored name. | Serde | Any other name is the decode error of the derived reader. | home_backups::codec_rules::stored_backup_failure
+fn read_backup_failure<'de, D: Deserializer<'de>>(
+    source: D,
+) -> Result<HomeBackupFailure, D::Error> {
+    let name = variant_name(source)?;
+    codec_rules::stored_backup_failure(&name)
+        .ok_or_else(|| D::Error::unknown_variant(&name, codec_rules::BACKUP_FAILURE_NAMES))
+}
+
+// formal: core — Write the stored name of the retention class. | Serde | Write one text value. | home_backups::codec_rules::retention_class_name
+fn write_retention_class<S: Serializer>(
+    value: &HomeBackupRetentionClass,
+    target: S,
+) -> Result<S::Ok, S::Error> {
+    target.serialize_str(codec_rules::retention_class_name(*value))
+}
+
+// formal: core — Read a retention class only from its exact stored name. | Serde | Any other name is the decode error of the derived reader. | home_backups::codec_rules::stored_retention_class
+fn read_retention_class<'de, D: Deserializer<'de>>(
+    source: D,
+) -> Result<HomeBackupRetentionClass, D::Error> {
+    let name = variant_name(source)?;
+    codec_rules::stored_retention_class(&name)
+        .ok_or_else(|| D::Error::unknown_variant(&name, codec_rules::RETENTION_CLASS_NAMES))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredRetention {
+    #[serde(
+        serialize_with = "write_retention_class",
+        deserialize_with = "read_retention_class"
+    )]
     class: HomeBackupRetentionClass,
     expires_at: String,
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(remote = "HomeBackupErasure", deny_unknown_fields)]
-struct ErasureWire {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredErasure {
     erased_at: String,
     receipt: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(transparent)]
-struct StoredFailure(#[serde(with = "BackupFailureWire")] HomeBackupFailure);
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(transparent)]
-struct StoredErasure(#[serde(with = "ErasureWire")] HomeBackupErasure);
+struct StoredFailure(
+    #[serde(
+        serialize_with = "write_backup_failure",
+        deserialize_with = "read_backup_failure"
+    )]
+    HomeBackupFailure,
+);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -109,7 +139,10 @@ impl StoredLease {
 struct StoredSchedule {
     id: String,
     home: StoredHome,
-    #[serde(with = "ScheduleStateWire")]
+    #[serde(
+        serialize_with = "write_schedule_state",
+        deserialize_with = "read_schedule_state"
+    )]
     state: HomeBackupScheduleState,
     next_due_at: String,
     last_ready_at: Option<String>,
@@ -137,9 +170,11 @@ struct StoredBackup {
     cut: StoredCut,
     storage: StoredStorage,
     custody: StoredCustody,
-    #[serde(with = "RetentionWire")]
-    retention: HomeBackupRetention,
-    #[serde(with = "BackupStateWire")]
+    retention: StoredRetention,
+    #[serde(
+        serialize_with = "write_backup_state",
+        deserialize_with = "read_backup_state"
+    )]
     state: HomeBackupState,
     restore_pins: i64,
     lease: Option<StoredLease>,
@@ -234,14 +269,20 @@ pub fn backup_document(value: &HomeBackup) -> Result<Document, StoreError> {
             cmek_key_version_id: value.custody.encryption_key_version_id.clone(),
             auth_key_ids: value.custody.auth_key_ids.clone(),
         },
-        retention: value.retention.clone(),
+        retention: StoredRetention {
+            class: value.retention.class,
+            expires_at: value.retention.expires_at.clone(),
+        },
         state: value.state,
         restore_pins: i64::from(value.restore_pins),
         lease: value.lease.as_ref().map(StoredLease::encode).transpose()?,
         next_fence: signed(value.next_fence)?,
         revision: signed(value.revision)?,
         failure: value.failure.map(StoredFailure),
-        erasure: value.erasure.clone().map(StoredErasure),
+        erasure: value.erasure.as_ref().map(|erasure| StoredErasure {
+            erased_at: erasure.erased_at.clone(),
+            receipt: erasure.receipt.clone(),
+        }),
     };
     let mut document = serialize_to_document(&stored).map_err(corrupt)?;
     document.insert("_id", value.id.clone());
@@ -331,7 +372,10 @@ pub fn read_backup(mut document: Document) -> Result<HomeBackup, StoreError> {
             encryption_key_version_id: stored.custody.cmek_key_version_id,
             auth_key_ids: stored.custody.auth_key_ids,
         },
-        retention: stored.retention,
+        retention: HomeBackupRetention {
+            class: stored.retention.class,
+            expires_at: stored.retention.expires_at,
+        },
         state: stored.state,
         restore_pins: home_backup_restore_pins(stored.restore_pins)
             .ok_or_else(stored_counter_out_of_range)?,
@@ -339,7 +383,10 @@ pub fn read_backup(mut document: Document) -> Result<HomeBackup, StoreError> {
         next_fence: unsigned(stored.next_fence)?,
         revision: unsigned(stored.revision)?,
         failure: stored.failure.map(|value| value.0),
-        erasure: stored.erasure.map(|value| value.0),
+        erasure: stored.erasure.map(|erasure| HomeBackupErasure {
+            erased_at: erasure.erased_at,
+            receipt: erasure.receipt,
+        }),
     };
     if !home_backup_id_matches(&value.id, &id) {
         return Err(corrupt("backup id disagrees with _id"));
