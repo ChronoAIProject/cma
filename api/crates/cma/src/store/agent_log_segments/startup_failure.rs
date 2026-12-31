@@ -1,9 +1,7 @@
 //! Publish a failed Agent startup from exact receiver evidence.
 use std::sync::Arc;
 
-use cma_core_store::guarded::{
-    check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
-};
+use cma_core_store::guarded::{transition_with_fence_where, FenceCheck, TransitionOutcome};
 use layer2_core::profiles::SkillRef;
 use layer2_core::sandbox::agent_io::{
     AdmissionReceipt, CommandFailure, TriggerFirstMessageBinding,

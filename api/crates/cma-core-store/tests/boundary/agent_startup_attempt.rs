@@ -5,14 +5,11 @@ use super::{
     scripted_server::{accepted, failure, found, matched, names, server, Commands, UNANSWERED},
 };
 use cma_core_store::{
-    agent_log_segments::{
-        log_store::SegmentLogStore,
-        startup_failure::{
-            attempt::rules::*,
-            claim::StartupCustody,
-            reservation::{ReservedPurge, STARTUP_HOLD},
-            settlement::reconcile_hold,
-        },
+    agent_log_segments::startup_failure::{
+        attempt::rules::*,
+        claim::StartupCustody,
+        reservation::{ReservedPurge, STARTUP_HOLD},
+        settlement::reconcile_hold,
     },
     transaction_terminal::{join_cleanup, QuarantineCapacity},
 };
