@@ -202,9 +202,8 @@ pub(crate) fn recover(config: &RuntimeConfig) -> Result<RecoveryState> {
         InstallRecord::Started { request, .. } => InstallRecoveryInput::Started(request),
         InstallRecord::Completed { .. } => InstallRecoveryInput::Completed,
         InstallRecord::Inherited { receipt, .. } => InstallRecoveryInput::Inherited(receipt),
-        InstallRecord::Failed { .. } | InstallRecord::Indeterminate { .. } => {
-            InstallRecoveryInput::Terminal
-        }
+        InstallRecord::Failed { .. } => InstallRecoveryInput::Failed,
+        InstallRecord::Indeterminate { .. } => InstallRecoveryInput::Indeterminate,
     });
     match install_recovery(record) {
         InstallRecovery::Absent => Ok(RecoveryState::Absent),

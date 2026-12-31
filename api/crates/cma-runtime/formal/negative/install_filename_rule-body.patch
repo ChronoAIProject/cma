@@ -1,5 +1,5 @@
 --- a/src/install_state_rules.rs
 +++ b/src/install_state_rules.rs
-@@ -31 +31 @@
+@@ -31,1 +31,1 @@
 -        return Some(InstallFile::Canonical);
 +        return Some(InstallFile::Temporary);

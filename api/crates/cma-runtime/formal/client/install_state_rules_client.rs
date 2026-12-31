@@ -66,7 +66,9 @@ pub fn check_install_terminal(phase: InstallPhase) {
 pub fn check_install_recovery(request: u64) {
     let started = install_recovery::<u64, u64>(Some(InstallRecoveryInput::Started(7)));
     let absent = install_recovery::<u64, u64>(None);
-    assert(started == InstallRecovery::MarkIndeterminate(7u64) && absent is Absent); // checks install_recovery_rule with install_state_rules_client::check_install_recovery in install_state_rules::install_phases_contract
+    let failed = install_recovery::<u64, u64>(Some(InstallRecoveryInput::Failed));
+    let indeterminate = install_recovery::<u64, u64>(Some(InstallRecoveryInput::Indeterminate));
+    assert(started == InstallRecovery::MarkIndeterminate(7u64) && absent is Absent && failed is Terminal && indeterminate is Terminal); // checks install_recovery_rule with install_state_rules_client::check_install_recovery in install_state_rules::install_phases_contract
     let result = install_recovery::<u64, u64>(Some(InstallRecoveryInput::Started(request)));
     assert(result == InstallRecovery::MarkIndeterminate(request));
 }

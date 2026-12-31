@@ -48,7 +48,8 @@ verus! {
     ) -> bool {
         &&& (result is Absent <==> record.is_none())
         &&& (result is Completed <==> record == Some(InstallRecoveryInput::Completed))
-        &&& (result is Terminal <==> record == Some(InstallRecoveryInput::Terminal))
+        &&& (result is Terminal <==> record == Some(InstallRecoveryInput::Failed)
+            || record == Some(InstallRecoveryInput::Indeterminate))
         &&& (forall |request: R| result == InstallRecovery::MarkIndeterminate(request)
             <==> record == Some(InstallRecoveryInput::Started(request)))
         &&& (forall |receipt: I| result == InstallRecovery::Inherited(receipt)

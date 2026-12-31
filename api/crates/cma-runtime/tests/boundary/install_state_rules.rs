@@ -89,7 +89,11 @@ fn install_phases_contract() {
         InstallRecovery::Completed,
     ));
     assert!(matches!(
-        install_recovery::<&str, &str>(Some(InstallRecoveryInput::Terminal)),
+        install_recovery::<&str, &str>(Some(InstallRecoveryInput::Failed)),
+        InstallRecovery::Terminal,
+    ));
+    assert!(matches!(
+        install_recovery::<&str, &str>(Some(InstallRecoveryInput::Indeterminate)),
         InstallRecovery::Terminal,
     ));
 }
