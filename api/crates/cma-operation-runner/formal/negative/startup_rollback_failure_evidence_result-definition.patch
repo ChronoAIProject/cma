@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -226,3 +226,3 @@
+     match result {
+-        StartupRollbackFailureEvidence::Worktree(refusal) => worktree == Some(refusal),
++        StartupRollbackFailureEvidence::Worktree(_) => worktree is Some,
+         StartupRollbackFailureEvidence::Skill(failure) => worktree is None && skill == Some(failure),

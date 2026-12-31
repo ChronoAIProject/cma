@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -570,3 +570,3 @@
+     if scope_current {
+-        (Confirmed::Applied(previous), true)
++        (Confirmed::Applied(RollbackCause::Deadline), true)
+     } else {

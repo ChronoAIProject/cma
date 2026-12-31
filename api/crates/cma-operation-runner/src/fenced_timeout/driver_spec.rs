@@ -163,7 +163,7 @@ pub open spec fn startup_store_owner_result(
     result <==> (owner.agent_id@, owner.instance_id@, Some(owner.epoch)) == (agent@, claim.owner@, claim_epoch)
 }
 
-pub open spec fn startup_open_transition_witness_result<W>(
+pub open spec fn startup_write_witness_result<W>(
     confirmation: Confirmed<()>, witness: W, result: ((Confirmed<()>, Option<W>), bool),
 ) -> bool {
     &&& result.0.0 == confirmation
@@ -172,9 +172,9 @@ pub open spec fn startup_open_transition_witness_result<W>(
     &&& (result.0.1 is Some ==> result.0.1 == Some(witness))
 }
 
-pub open spec fn startup_write_completion_result<W, E>(
-    attempt: StartupTransactionOutcome<(Confirmed<()>, Option<W>), E>,
-    result: StartupWriteCompletion<W, E>,
+pub open spec fn startup_write_completion_result<T, W, E>(
+    attempt: StartupTransactionOutcome<(Confirmed<T>, Option<W>), E>,
+    result: StartupWriteCompletion<T, W, E>,
 ) -> bool {
     match result {
         StartupWriteCompletion::Confirmed(confirmed) =>
@@ -186,6 +186,67 @@ pub open spec fn startup_write_completion_result<W, E>(
                 || (attempt matches StartupTransactionOutcome::Unknown((_, None), saved) && error == saved),
         StartupWriteCompletion::Deadline => attempt is Deadline,
     }
+}
+
+pub open spec fn startup_confirm_rollback_cause_result(
+    observed: Confirmed<()>, cause: RollbackCause, result: Confirmed<RollbackCause>,
+) -> bool {
+    match result {
+        Confirmed::Applied(actual) => observed is Applied && actual == cause,
+        Confirmed::Replayed(actual) => observed is Replayed && actual == cause,
+        Confirmed::StaleFence => observed is StaleFence,
+        Confirmed::Superseded => observed is Superseded,
+    }
+}
+
+pub open spec fn startup_rollback_admission_result(
+    requested: Option<RollbackCause>, result: StartupRollbackAdmission,
+) -> bool {
+    match result {
+        StartupRollbackAdmission::Superseded => requested is None,
+        StartupRollbackAdmission::Conflict => requested == Some(RollbackCause::CreateCredentialExpiry),
+        StartupRollbackAdmission::Write { cause, timing, retain_failure_evidence } => {
+            &&& requested == Some(cause)
+            &&& (cause is Deadline || cause is EffectRefused)
+            &&& (timing is ExecutionExpired <==> cause is Deadline)
+            &&& (timing is Executing <==> cause is EffectRefused)
+            &&& (retain_failure_evidence <==> cause is EffectRefused)
+        }
+    }
+}
+
+pub open spec fn startup_lease_phase_result(timing: StartupLeaseTiming, result: OpExecPhase) -> bool {
+    (result is FencingRollback <==> timing is RollingBack)
+        && (result is Executing <==> !(timing is RollingBack))
+}
+
+pub open spec fn startup_rollback_failure_evidence_result<W, S>(
+    worktree: Option<W>, skill: Option<S>, result: StartupRollbackFailureEvidence<W, S>,
+) -> bool {
+    match result {
+        StartupRollbackFailureEvidence::Worktree(refusal) => worktree == Some(refusal),
+        StartupRollbackFailureEvidence::Skill(failure) => worktree is None && skill == Some(failure),
+        StartupRollbackFailureEvidence::None => worktree is None && skill is None,
+    }
+}
+
+pub open spec fn startup_rollback_custody_refusal_result(
+    observed: Confirmed<()>, result: Option<Confirmed<RollbackCause>>,
+) -> bool {
+    match result {
+        None => observed is Applied || observed is Replayed,
+        Some(Confirmed::StaleFence) => observed is StaleFence,
+        Some(Confirmed::Superseded) => observed is Superseded,
+        Some(Confirmed::Applied(_)) | Some(Confirmed::Replayed(_)) => false,
+    }
+}
+
+pub open spec fn startup_retained_rollback_result(
+    previous: RollbackCause, scope_current: bool, result: (Confirmed<RollbackCause>, bool),
+) -> bool {
+    &&& (result.1 <==> scope_current)
+    &&& (result.1 ==> result.0 == Confirmed::Applied(previous))
+    &&& (!result.1 ==> result.0 is Superseded)
 }
 
 pub open spec fn startup_retry_within_deadline_result(

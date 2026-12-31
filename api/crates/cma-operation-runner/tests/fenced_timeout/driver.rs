@@ -1,7 +1,7 @@
 use cma_operation_runner::fenced_timeout::{
     agent_reply_slot, quiescence_evidence_matches, require_startup_open_material,
     require_startup_open_pin, retry_wake_ms, startup_agent_slot, startup_notice_action,
-    startup_open_origin, startup_write_completion, startup_open_transition_witness,
+    startup_confirm_rollback_cause, startup_open_origin, startup_write_completion, startup_write_witness,
     startup_purge_action, startup_purge_custody, startup_purge_reservation, startup_readback_confirmation,
     startup_receipt_to_attach, startup_receipt_to_record, startup_snapshot_action,
     startup_store_context_matches, startup_store_owner_matches,
@@ -18,6 +18,101 @@ use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use cma_types::SandboxId;
 use std::{collections::VecDeque, sync::Mutex};
 use tokio::time::Instant;
+
+#[test]
+fn startup_retained_rollback_preserves_scope_and_custody() {
+    use cma_operation_runner::fenced_timeout::{
+        startup_retained_rollback, startup_rollback_custody_refusal,
+    };
+
+    for (observation, refusal) in [
+        (Confirmed::Applied(()), None),
+        (Confirmed::Replayed(()), None),
+        (Confirmed::StaleFence, Some(Confirmed::StaleFence)),
+        (Confirmed::Superseded, Some(Confirmed::Superseded)),
+    ] {
+        assert_eq!(startup_rollback_custody_refusal(observation), refusal);
+    }
+    for cause in [RollbackCause::Deadline, RollbackCause::EffectRefused, RollbackCause::CreateCredentialExpiry] {
+        assert_eq!(startup_retained_rollback(cause, true), (Confirmed::Applied(cause), true));
+        assert_eq!(startup_retained_rollback(cause, false), (Confirmed::Superseded, false));
+    }
+}
+
+#[test]
+fn startup_rollback_keeps_the_first_failure_evidence() {
+    use cma_operation_runner::fenced_timeout::{
+        startup_rollback_failure_evidence, StartupRollbackFailureEvidence,
+    };
+
+    let worktree = String::from("original Worktree evidence");
+    let skill = String::from("original skill evidence");
+    for (first, second, expected) in [
+        (Some(&worktree), Some(&skill), StartupRollbackFailureEvidence::Worktree(&worktree)),
+        (Some(&worktree), None, StartupRollbackFailureEvidence::Worktree(&worktree)),
+        (None, Some(&skill), StartupRollbackFailureEvidence::Skill(&skill)),
+        (None, None, StartupRollbackFailureEvidence::None),
+    ] {
+        assert_eq!(startup_rollback_failure_evidence(first, second), expected);
+    }
+}
+
+#[test]
+fn startup_rollback_admission_keeps_exact_timing_and_refusals() {
+    use cma_operation_runner::fenced_timeout::{
+        startup_lease_phase, startup_rollback_admission, StartupLeaseTiming, StartupRollbackAdmission,
+    };
+
+    for (requested, expected) in [
+        (None, StartupRollbackAdmission::Superseded),
+        (Some(RollbackCause::CreateCredentialExpiry), StartupRollbackAdmission::Conflict),
+        (
+            Some(RollbackCause::Deadline),
+            StartupRollbackAdmission::Write {
+                cause: RollbackCause::Deadline,
+                timing: StartupLeaseTiming::ExecutionExpired,
+                retain_failure_evidence: false,
+            },
+        ),
+        (
+            Some(RollbackCause::EffectRefused),
+            StartupRollbackAdmission::Write {
+                cause: RollbackCause::EffectRefused,
+                timing: StartupLeaseTiming::Executing,
+                retain_failure_evidence: true,
+            },
+        ),
+    ] {
+        assert_eq!(startup_rollback_admission(requested), expected);
+    }
+    assert!(matches!(startup_lease_phase(StartupLeaseTiming::Executing), OpExecPhase::Executing));
+    assert!(matches!(startup_lease_phase(StartupLeaseTiming::ExecutionExpired), OpExecPhase::Executing));
+    assert!(matches!(startup_lease_phase(StartupLeaseTiming::RollingBack), OpExecPhase::FencingRollback));
+}
+
+#[test]
+fn startup_rollback_cause_survives_confirmation_and_readback() {
+    let cause = RollbackCause::EffectRefused;
+    for (observed, expected) in [
+        (Confirmed::Applied(()), Confirmed::Applied(cause)),
+        (Confirmed::Replayed(()), Confirmed::Replayed(cause)),
+        (Confirmed::StaleFence, Confirmed::StaleFence),
+        (Confirmed::Superseded, Confirmed::Superseded),
+    ] {
+        assert_eq!(startup_confirm_rollback_cause(observed, cause), expected);
+    }
+
+    let marker = (cause, String::from("rollback witness"));
+    let ((transition, witness), commit) = startup_write_witness(Confirmed::Applied(()), marker.clone());
+    assert!(commit);
+    let applied = startup_confirm_rollback_cause(transition, cause);
+    let unknown = StartupTransactionOutcome::Unknown((applied, witness), "lost acknowledgement");
+    assert_eq!(startup_write_completion(unknown), StartupWriteCompletion::Readback(marker));
+
+    let settled: StartupTransactionOutcome<(Confirmed<RollbackCause>, Option<()>), ()> =
+        StartupTransactionOutcome::Settled((Confirmed::Replayed(cause), None));
+    assert_eq!(startup_write_completion(settled), StartupWriteCompletion::Confirmed(Confirmed::Replayed(cause)));
+}
 
 #[test]
 fn startup_retry_accepts_deadline_equality_without_overflow() {
@@ -73,7 +168,7 @@ fn startup_open_transition_only_commits_an_applied_write() {
         let witness = String::from("original Open witness");
         let expected = should_commit.then(|| witness.clone());
         assert_eq!(
-            startup_open_transition_witness(confirmation, witness),
+            startup_write_witness(confirmation, witness),
             ((confirmation, expected), should_commit),
         );
     }

@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -526,3 +526,4 @@
+     match timing {
+-        StartupLeaseTiming::Executing | StartupLeaseTiming::ExecutionExpired => OpExecPhase::Executing,
++        StartupLeaseTiming::Executing => OpExecPhase::Executing,
++        StartupLeaseTiming::ExecutionExpired => OpExecPhase::FencingRollback,
+         StartupLeaseTiming::RollingBack => OpExecPhase::FencingRollback,

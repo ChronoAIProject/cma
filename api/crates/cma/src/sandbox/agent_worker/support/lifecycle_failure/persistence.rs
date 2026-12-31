@@ -1,8 +1,12 @@
 use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
 use cma_am_mongo_primitives::transactions::commit_with;
 use cma_operation_runner::fenced_timeout::{
-    startup_open_origin, startup_retry_within_deadline, startup_snapshot_action,
-    startup_write_completion, StartupOpenOrigin, StartupSnapshotAction, StartupWriteCompletion,
+    startup_confirm_rollback_cause, startup_lease_phase, startup_open_origin,
+    startup_retained_rollback, startup_retry_within_deadline, startup_rollback_admission,
+    startup_rollback_custody_refusal, startup_rollback_failure_evidence,
+    startup_snapshot_action,
+    startup_write_completion, startup_write_witness, StartupOpenOrigin, StartupRollbackAdmission,
+    StartupRollbackFailureEvidence, StartupSnapshotAction, StartupWriteCompletion,
 };
 use mongodb::bson::serialize_to_bson;
 
@@ -11,15 +15,12 @@ use crate::store::agent_worker_transaction::startup_transaction::{self, Outcome}
 
 impl ScopedTimeout<'_> {
     pub(super) fn filter(&self, timing: StartupTiming) -> Result<Document, SandboxStoreError> {
-        let phase = match timing {
-            StartupTiming::Executing | StartupTiming::ExecutionExpired => OpExecPhase::Executing,
-            StartupTiming::RollingBack => OpExecPhase::FencingRollback,
-        };
+        let phase = startup_lease_phase(timing);
         let phase = serialize_to_bson(&phase)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let mut predicate = self.identity_filter()?;
         predicate.insert("op_lease.phase", phase);
-        predicate.extend(timing.clock_filter());
+        predicate.extend(startup_clock_filter(timing));
         Ok(predicate)
     }
 
@@ -268,6 +269,7 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
 impl TimeoutPersistence for ScopedTimeout<'_> {
     type Error = SandboxStoreError;
 
+    // formal: blocked — Apply startup_rollback_custody_refusal, startup_retained_rollback and startup_rollback_admission around the guarded Store read, write and scope samples. | fenced_timeout::driver::startup_retained_rollback_preserves_scope_and_custody
     async fn mark_fencing_rollback(
         &self,
         context: &OperationContext,
@@ -285,10 +287,9 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
             |&(persistence, context, cause), transaction| {
                 Box::pin(async move {
                     let session = transaction.release();
-                    match persistence.check_typed(context, session).await? {
-                        Confirmed::StaleFence => return Ok(((Confirmed::StaleFence, None), false)),
-                        Confirmed::Superseded => return Ok(((Confirmed::Superseded, None), false)),
-                        Confirmed::Applied(()) | Confirmed::Replayed(()) => {}
+                    let checked = persistence.check_typed(context, session).await?;
+                    if let Some(refusal) = startup_rollback_custody_refusal(checked) {
+                        return Ok(((refusal, None), false));
                     }
                     if let Some(row) = persistence
                         .writes
@@ -303,41 +304,48 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
                         let previous: RollbackCause =
                             mongodb::bson::deserialize_from_bson(previous)
                                 .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
-                        let commit = (persistence.scope_is_current)();
-                        let outcome = if commit {
-                            Confirmed::Applied(previous)
-                        } else {
-                            Confirmed::Superseded
-                        };
+                        let (outcome, commit) =
+                            startup_retained_rollback(previous, (persistence.scope_is_current)());
                         return Ok(((outcome, None), commit));
                     }
-                    let Some(cause) = cause else {
-                        return Ok(((Confirmed::Superseded, None), false));
-                    };
-                    let timing = match cause {
-                        RollbackCause::Deadline => StartupTiming::ExecutionExpired,
-                        RollbackCause::EffectRefused => StartupTiming::Executing,
-                        RollbackCause::CreateCredentialExpiry => {
+                    let (cause, timing, retain_failure_evidence) = match startup_rollback_admission(cause) {
+                        StartupRollbackAdmission::Superseded => {
+                            return Ok(((Confirmed::Superseded, None), false));
+                        }
+                        StartupRollbackAdmission::Conflict => {
                             return Err(SandboxStoreError::Conflict.into())
+                        }
+                        StartupRollbackAdmission::Write { cause, timing, retain_failure_evidence } => {
+                            (cause, timing, retain_failure_evidence)
                         }
                     };
                     let encoded = serialize_to_bson(&cause)
                         .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
                     let mut marker =
                         doc! {"op_lease.phase": "fencing_rollback", "op_rollback_cause": encoded};
-                    if cause == RollbackCause::EffectRefused {
-                        if let Some(refusal) = persistence.worktree_refusal.get() {
-                            marker.insert(
-                                WORKTREE_REFUSAL,
-                                serialize_to_bson(refusal)
-                                    .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?,
-                            );
-                        } else if let Some(failure) = persistence.startup_skill_failure.get() {
-                            marker.insert(
-                                SKILL_FAILURE,
-                                serialize_to_bson(failure)
-                                    .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?,
-                            );
+                    if retain_failure_evidence {
+                        let worktree = persistence.worktree_refusal.get();
+                        let skill = if worktree.is_none() {
+                            persistence.startup_skill_failure.get()
+                        } else {
+                            None
+                        };
+                        match startup_rollback_failure_evidence(worktree, skill) {
+                            StartupRollbackFailureEvidence::Worktree(refusal) => {
+                                marker.insert(
+                                    WORKTREE_REFUSAL,
+                                    serialize_to_bson(refusal)
+                                        .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?,
+                                );
+                            }
+                            StartupRollbackFailureEvidence::Skill(failure) => {
+                                marker.insert(
+                                    SKILL_FAILURE,
+                                    serialize_to_bson(failure)
+                                        .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?,
+                                );
+                            }
+                            StartupRollbackFailureEvidence::None => {}
                         }
                     }
                     if !(persistence.scope_is_current)() {
@@ -353,32 +361,23 @@ impl TimeoutPersistence for ScopedTimeout<'_> {
                         doc! {"$set": &marker},
                     )
                     .await?;
-                    let confirmed = Confirmed::from(transition);
-                    let commit = confirmed == Confirmed::Applied(());
-                    let mapped = match confirmed {
-                        Confirmed::Applied(()) => Confirmed::Applied(cause),
-                        Confirmed::Replayed(()) => Confirmed::Replayed(cause),
-                        Confirmed::StaleFence => Confirmed::StaleFence,
-                        Confirmed::Superseded => Confirmed::Superseded,
-                    };
-                    Ok(((mapped, commit.then_some((cause, marker))), commit))
+                    let ((confirmed, witness), commit) =
+                        startup_write_witness(Confirmed::from(transition), (cause, marker));
+                    Ok(((startup_confirm_rollback_cause(confirmed, cause), witness), commit))
                 })
             },
         )
         .await?;
-        match attempt {
-            Outcome::Settled((confirmed, _)) => Ok(confirmed),
-            Outcome::Deadline => Err(startup_transaction::deadline_error()),
-            Outcome::Exhausted(error) => Err(startup_transaction::driver_error(error)),
-            Outcome::Unknown((_, Some((cause, marker))), _) => {
-                Ok(match self.reconcile_update(context, marker).await? {
-                    Confirmed::Applied(()) => Confirmed::Applied(cause),
-                    Confirmed::Replayed(()) => Confirmed::Replayed(cause),
-                    Confirmed::StaleFence => Confirmed::StaleFence,
-                    Confirmed::Superseded => Confirmed::Superseded,
-                })
+        match startup_write_completion(attempt) {
+            StartupWriteCompletion::Confirmed(confirmed) => Ok(confirmed),
+            StartupWriteCompletion::Deadline => Err(startup_transaction::deadline_error()),
+            StartupWriteCompletion::DriverError(error) => {
+                Err(startup_transaction::driver_error(error))
             }
-            Outcome::Unknown((_, None), error) => Err(startup_transaction::driver_error(error)),
+            StartupWriteCompletion::Readback((cause, marker)) => {
+                let confirmed = self.reconcile_update(context, marker).await?;
+                Ok(startup_confirm_rollback_cause(confirmed, cause))
+            }
         }
     }
 

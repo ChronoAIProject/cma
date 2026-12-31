@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -511,3 +511,3 @@
+             cause: RollbackCause::Deadline,
+-            timing: StartupLeaseTiming::ExecutionExpired,
++            timing: StartupLeaseTiming::Executing,
+             retain_failure_evidence: false,

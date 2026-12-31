@@ -1,7 +1,7 @@
 //! Prepare and publish the original outcome of one failed lifecycle step.
 use cma_operation_runner::fenced_timeout::{
     startup_agent_slot, startup_purge_custody, startup_purge_reservation, startup_readback_confirmation,
-    StartupAgentSlot, StartupPurgeCustody, StartupPurgeReservation,
+    StartupAgentSlot, StartupLeaseTiming as StartupTiming, StartupPurgeCustody, StartupPurgeReservation,
 };
 use super::effects::{AgentOperationClaim, AgentPurgePlan};
 use super::*;
@@ -256,29 +256,21 @@ pub(in crate::sandbox) struct StartupOpenMaterial {
     pub(in crate::sandbox) payload: Option<OpenAgentCompletePayload>,
 }
 
-#[derive(Clone, Copy)]
-pub(in crate::sandbox) enum StartupTiming {
-    Executing,
-    ExecutionExpired,
-    RollingBack,
-}
-
-impl StartupTiming {
-    pub(in crate::sandbox) fn clock_filter(self) -> Document {
-        let now = doc! {"$toLong": "$$NOW"};
-        let mut clock = vec![doc! {"$gt": ["$op_lease.lease_until_ms", &now]}];
-        match self {
-            Self::Executing => clock.push(doc! {"$lt": [&now, "$op_lease.deadline_at_ms"]}),
-            Self::ExecutionExpired => clock.push(doc! {
-                "$gte": [
-                    &now,
-                    {"$subtract": ["$op_lease.deadline_at_ms", START_AGENT_ROLLBACK_HEADROOM_MS]}
-                ]
-            }),
-            Self::RollingBack => {}
-        }
-        doc! {"$expr": {"$and": clock}}
+// formal: blocked — Encode the startup timing selected by startup_rollback_admission using MongoDB server time. | fenced_timeout::driver::startup_rollback_admission_keeps_exact_timing_and_refusals
+fn startup_clock_filter(timing: StartupTiming) -> Document {
+    let now = doc! {"$toLong": "$$NOW"};
+    let mut clock = vec![doc! {"$gt": ["$op_lease.lease_until_ms", &now]}];
+    match timing {
+        StartupTiming::Executing => clock.push(doc! {"$lt": [&now, "$op_lease.deadline_at_ms"]}),
+        StartupTiming::ExecutionExpired => clock.push(doc! {
+            "$gte": [
+                &now,
+                {"$subtract": ["$op_lease.deadline_at_ms", START_AGENT_ROLLBACK_HEADROOM_MS]}
+            ]
+        }),
+        StartupTiming::RollingBack => {}
     }
+    doc! {"$expr": {"$and": clock}}
 }
 
 pub(in crate::sandbox) fn startup_origin_predicate(

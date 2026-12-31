@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -195,3 +195,3 @@
+         Confirmed::Applied(actual) => observed is Applied && actual == cause,
+-        Confirmed::Replayed(actual) => observed is Replayed && actual == cause,
++        Confirmed::Replayed(_) => observed is Replayed,
+         Confirmed::StaleFence => observed is StaleFence,

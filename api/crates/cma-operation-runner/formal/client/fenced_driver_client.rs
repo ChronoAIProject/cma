@@ -1,8 +1,10 @@
 use cma_operation_runner::fenced_timeout::{
     refreshed_timeout_custody, require_startup_open_material, require_startup_open_pin,
     rollback_fence_cause, rollback_finality_read,
-    startup_agent_slot, startup_notice_action, startup_open_origin,
-    startup_open_transition_witness,
+    startup_agent_slot, startup_confirm_rollback_cause, startup_lease_phase, startup_notice_action,
+    startup_open_origin, startup_retained_rollback, startup_rollback_admission,
+    startup_rollback_custody_refusal, startup_rollback_failure_evidence,
+    startup_write_witness,
     startup_purge_action, startup_purge_custody,
     startup_purge_reservation, startup_readback_confirmation, startup_retry_within_deadline,
     startup_snapshot_action,
@@ -12,9 +14,9 @@ use cma_operation_runner::fenced_timeout::{
     startup_worktree_rollback_scope, startup_write_completion,
     startup_receipt_to_attach, startup_receipt_to_record, Outcome as TimeoutOutcome,
     Confirmed as StartupReadbackConfirmed, RollbackCause, StartupNoticeAction, StartupOpenMaterialRefusal,
-    StartupOpenOrigin, StartupOpenPinRefusal, StartupPurgeAction,
+    StartupLeaseTiming, StartupOpenOrigin, StartupOpenPinRefusal, StartupPurgeAction,
     StartupPurgeCustody, StartupPurgeReservation, StartupSnapshotAction, StartupTransactionOutcome,
-    StartupWriteCompletion,
+    StartupRollbackAdmission, StartupRollbackFailureEvidence, StartupWriteCompletion,
 };
 use cma_operation_runner::ownership::OwnerIdentity as StartupStoreOwnerIdentity;
 
@@ -23,6 +25,69 @@ use cma_kit_mongo::transactions::CommitResolution as StartupCommitResolution;
 
 verus! {
 
+pub fn check_startup_rollback_custody_refusal(observed: StartupReadbackConfirmed<()>) {
+    let refused = startup_rollback_custody_refusal(observed);
+    let stale = startup_rollback_custody_refusal(StartupReadbackConfirmed::StaleFence);
+    let replaced = startup_rollback_custody_refusal(StartupReadbackConfirmed::Superseded);
+    let replayed = startup_rollback_custody_refusal(StartupReadbackConfirmed::Replayed(()));
+    let ghost allowed = refused is None <==> observed is Applied || observed is Replayed;
+    assert(allowed && stale == Some(StartupReadbackConfirmed::StaleFence) && replaced == Some(StartupReadbackConfirmed::Superseded) && replayed is None); // checks startup_rollback_custody_refusal_result with check_startup_rollback_custody_refusal in fenced_timeout::driver::startup_retained_rollback_preserves_scope_and_custody
+}
+
+pub fn check_startup_retained_rollback(previous: RollbackCause, scope_current: bool) {
+    let action = startup_retained_rollback(previous, scope_current);
+    let confirmed = startup_retained_rollback(RollbackCause::EffectRefused, true);
+    let replaced = startup_retained_rollback(RollbackCause::Deadline, false);
+    let ghost exact = (action.1 <==> scope_current) && (action.1 ==> action.0 == StartupReadbackConfirmed::Applied(previous));
+    assert(exact && confirmed == (StartupReadbackConfirmed::Applied(RollbackCause::EffectRefused), true) && replaced == (StartupReadbackConfirmed::Superseded, false)); // checks startup_retained_rollback_result with check_startup_retained_rollback in fenced_timeout::driver::startup_retained_rollback_preserves_scope_and_custody
+}
+
+pub fn check_startup_rollback_failure_evidence<W, S>(worktree: Option<W>, skill: Option<S>) {
+    let ghost observed = worktree;
+    let selected = startup_rollback_failure_evidence(worktree, skill);
+    let ghost evidence = selected;
+    let both = startup_rollback_failure_evidence(Some(31u8), Some(61u8));
+    let skill_only = startup_rollback_failure_evidence(None::<u8>, Some(61u8));
+    let empty = startup_rollback_failure_evidence(None::<u8>, None::<u8>);
+    let ghost exact = evidence matches StartupRollbackFailureEvidence::Worktree(refusal) ==> observed == Some(refusal);
+    assert(exact && both == StartupRollbackFailureEvidence::Worktree(31u8) && skill_only == StartupRollbackFailureEvidence::Skill(61u8) && empty is None); // checks startup_rollback_failure_evidence_result with check_startup_rollback_failure_evidence in fenced_timeout::driver::startup_rollback_keeps_the_first_failure_evidence
+}
+
+pub fn check_startup_rollback_admission(requested: Option<RollbackCause>) {
+    let plan = startup_rollback_admission(requested);
+    let deadline = startup_rollback_admission(Some(RollbackCause::Deadline));
+    let refused = startup_rollback_admission(Some(RollbackCause::EffectRefused));
+    let conflict = startup_rollback_admission(Some(RollbackCause::CreateCredentialExpiry));
+    let missing = startup_rollback_admission(None);
+    let ghost exact_timing = (deadline matches StartupRollbackAdmission::Write { cause, timing, retain_failure_evidence }
+        && cause is Deadline && timing is ExecutionExpired && !retain_failure_evidence)
+        && (refused matches StartupRollbackAdmission::Write { cause, timing, retain_failure_evidence }
+        && cause is EffectRefused && timing is Executing && retain_failure_evidence)
+        && (plan matches StartupRollbackAdmission::Write { cause, .. } ==> requested == Some(cause));
+    assert(exact_timing && conflict is Conflict && missing is Superseded); // checks startup_rollback_admission_result with check_startup_rollback_admission in fenced_timeout::driver::startup_rollback_admission_keeps_exact_timing_and_refusals
+}
+
+pub fn check_startup_lease_phase(timing: StartupLeaseTiming) {
+    let phase = startup_lease_phase(timing);
+    let expired = startup_lease_phase(StartupLeaseTiming::ExecutionExpired);
+    let rollback = startup_lease_phase(StartupLeaseTiming::RollingBack);
+    assert(expired is Executing && rollback is FencingRollback && (phase is FencingRollback <==> timing is RollingBack)); // checks startup_lease_phase_result with check_startup_lease_phase in fenced_timeout::driver::startup_rollback_admission_keeps_exact_timing_and_refusals
+}
+
+pub fn check_startup_confirm_rollback_cause(observed: StartupReadbackConfirmed<()>, cause: RollbackCause) {
+    let outcome = startup_confirm_rollback_cause(observed, cause);
+    let applied = startup_confirm_rollback_cause(StartupReadbackConfirmed::Applied(()), RollbackCause::Deadline);
+    let replayed = startup_confirm_rollback_cause(StartupReadbackConfirmed::Replayed(()), RollbackCause::EffectRefused);
+    let stale = startup_confirm_rollback_cause(StartupReadbackConfirmed::StaleFence, RollbackCause::Deadline);
+    let replaced = startup_confirm_rollback_cause(StartupReadbackConfirmed::Superseded, RollbackCause::EffectRefused);
+    let ghost exact_confirmation = applied == StartupReadbackConfirmed::Applied(RollbackCause::Deadline)
+        && replayed == StartupReadbackConfirmed::Replayed(RollbackCause::EffectRefused)
+        && stale is StaleFence && replaced is Superseded
+        && (outcome is Replayed <==> observed is Replayed)
+        && (outcome is Replayed ==> outcome == StartupReadbackConfirmed::Replayed(cause));
+    assert(exact_confirmation); // checks startup_confirm_rollback_cause_result with check_startup_confirm_rollback_cause in fenced_timeout::driver::startup_rollback_cause_survives_confirmation_and_readback
+}
+
 pub fn check_startup_retry_within_deadline(ready_at_ms: i64, deadline_ms: i64) {
     let recorded = startup_retry_within_deadline(ready_at_ms, deadline_ms);
     let at_deadline = startup_retry_within_deadline(300, 300);
@@ -30,8 +95,8 @@ pub fn check_startup_retry_within_deadline(ready_at_ms: i64, deadline_ms: i64) {
     assert(at_deadline && !too_late && (recorded <==> ready_at_ms <= deadline_ms)); // checks startup_retry_within_deadline_result with check_startup_retry_within_deadline in fenced_timeout::driver::startup_retry_accepts_deadline_equality_without_overflow
 }
 
-pub fn check_startup_write_completion<W, E>(
-    attempt: StartupTransactionOutcome<(StartupReadbackConfirmed<()>, Option<W>), E>,
+pub fn check_startup_write_completion<T, W, E>(
+    attempt: StartupTransactionOutcome<(StartupReadbackConfirmed<T>, Option<W>), E>,
 ) {
     let ghost original = attempt;
     let actual = startup_write_completion(attempt);
@@ -39,8 +104,8 @@ pub fn check_startup_write_completion<W, E>(
     let known = startup_write_completion(StartupTransactionOutcome::<_, u8>::Settled((StartupReadbackConfirmed::Replayed(()), Some(27u8))));
     let witnessed = startup_write_completion(StartupTransactionOutcome::Unknown((StartupReadbackConfirmed::Applied(()), Some(29u8)), 8u8));
     let unproven = startup_write_completion(StartupTransactionOutcome::<(StartupReadbackConfirmed<()>, Option<u8>), u8>::Unknown((StartupReadbackConfirmed::Applied(()), None), 9u8));
-    let exhausted = startup_write_completion::<u8, u8>(StartupTransactionOutcome::Exhausted(11u8));
-    let late = startup_write_completion::<u8, u8>(StartupTransactionOutcome::Deadline);
+    let exhausted = startup_write_completion::<(), u8, u8>(StartupTransactionOutcome::Exhausted(11u8));
+    let late = startup_write_completion::<(), u8, u8>(StartupTransactionOutcome::Deadline);
     let ghost original_witness = (action matches StartupWriteCompletion::Readback(witness) ==>
         original matches StartupTransactionOutcome::Unknown((_, Some(saved)), _) && witness == saved)
         && (action is Readback <==> original matches StartupTransactionOutcome::Unknown((_, Some(_)), _));
@@ -51,18 +116,18 @@ pub fn check_startup_write_completion<W, E>(
     assert(original_witness && examples); // checks startup_write_completion_result with check_startup_write_completion in fenced_timeout::driver::startup_open_pin_only_reads_back_an_unknown_write_with_a_witness
 }
 
-pub fn check_startup_open_transition_witness<W>(observed: StartupReadbackConfirmed<()>, witness: W) {
+pub fn check_startup_write_witness<W>(observed: StartupReadbackConfirmed<()>, witness: W) {
     let ghost original = witness;
-    let wrote = startup_open_transition_witness(observed, witness);
+    let wrote = startup_write_witness(observed, witness);
     let ghost result = wrote;
-    let applied = startup_open_transition_witness(StartupReadbackConfirmed::Applied(()), 23u8);
-    let replay = startup_open_transition_witness(StartupReadbackConfirmed::Replayed(()), 23u8);
-    let stale = startup_open_transition_witness(StartupReadbackConfirmed::StaleFence, 23u8);
-    let superseded = startup_open_transition_witness(StartupReadbackConfirmed::Superseded, 23u8);
+    let applied = startup_write_witness(StartupReadbackConfirmed::Applied(()), 23u8);
+    let replay = startup_write_witness(StartupReadbackConfirmed::Replayed(()), 23u8);
+    let stale = startup_write_witness(StartupReadbackConfirmed::StaleFence, 23u8);
+    let superseded = startup_write_witness(StartupReadbackConfirmed::Superseded, 23u8);
     let ghost exact = result.0.0 == observed && (result.1 <==> observed is Applied)
         && (result.0.1 == Some(original) <==> observed is Applied)
         && (result.0.1 is None <==> !(observed is Applied));
-    assert(exact && applied == ((StartupReadbackConfirmed::Applied(()), Some(23u8)), true) && replay == ((StartupReadbackConfirmed::Replayed(()), None), false) && stale == ((StartupReadbackConfirmed::StaleFence, None), false) && superseded == ((StartupReadbackConfirmed::Superseded, None), false)); // checks startup_open_transition_witness_result with check_startup_open_transition_witness in fenced_timeout::driver::startup_open_transition_only_commits_an_applied_write
+    assert(exact && applied == ((StartupReadbackConfirmed::Applied(()), Some(23u8)), true) && replay == ((StartupReadbackConfirmed::Replayed(()), None), false) && stale == ((StartupReadbackConfirmed::StaleFence, None), false) && superseded == ((StartupReadbackConfirmed::Superseded, None), false)); // checks startup_write_witness_result with check_startup_write_witness in fenced_timeout::driver::startup_open_transition_only_commits_an_applied_write
 }
 
 pub fn check_startup_store_context_matches(

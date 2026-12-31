@@ -6,7 +6,7 @@ use crate::store::startup_open::{
 };
 use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
 use cma_operation_runner::fenced_timeout::{
-    startup_write_completion, startup_open_transition_witness, startup_store_context_matches,
+    startup_write_completion, startup_write_witness, startup_store_context_matches,
     startup_store_owner_matches, StartupWriteCompletion,
 };
 use cma_operation_runner::ownership::OwnerIdentity;
@@ -198,6 +198,6 @@ impl ScopedTimeout<'_> {
             doc! {"$set": pin},
         )
         .await?;
-        Ok(startup_open_transition_witness(Confirmed::from(transition), witness))
+        Ok(startup_write_witness(Confirmed::from(transition), witness))
     }
 }

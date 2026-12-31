@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -475,3 +475,3 @@
+         Confirmed::Applied(()) => Confirmed::Applied(cause),
+-        Confirmed::Replayed(()) => Confirmed::Replayed(cause),
++        Confirmed::Replayed(()) => Confirmed::Replayed(RollbackCause::Deadline),
+         Confirmed::StaleFence => Confirmed::StaleFence,

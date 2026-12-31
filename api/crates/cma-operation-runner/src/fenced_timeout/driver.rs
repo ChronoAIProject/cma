@@ -413,9 +413,9 @@ pub fn startup_store_owner_matches(
     startup_receiver_owner_matches(owner, agent, claim_epoch) && owner.instance_id == claim.owner
 }
 
-/// Rule — Only an applied transition may commit with the exact Open witness.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_open_transition_witness_result(confirmation, witness, result)))]
-pub fn startup_open_transition_witness<W>(
+/// Rule — Only an applied startup transition may commit with its exact witness.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_write_witness_result(confirmation, witness, result)))]
+pub fn startup_write_witness<W>(
     confirmation: Confirmed<()>,
     witness: W,
 ) -> ((Confirmed<()>, Option<W>), bool) {
@@ -438,8 +438,8 @@ pub enum StartupTransactionOutcome<T, E> {
 /// The effect that follows an attempted startup write.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
-pub enum StartupWriteCompletion<W, E> {
-    Confirmed(Confirmed<()>),
+pub enum StartupWriteCompletion<T, W, E> {
+    Confirmed(Confirmed<T>),
     Readback(W),
     DriverError(E),
     Deadline,
@@ -447,9 +447,9 @@ pub enum StartupWriteCompletion<W, E> {
 
 /// Rule — An unknown startup commit can request readback only with its exact witness.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_write_completion_result(attempt, result)))]
-pub fn startup_write_completion<W, E>(
-    attempt: StartupTransactionOutcome<(Confirmed<()>, Option<W>), E>,
-) -> StartupWriteCompletion<W, E> {
+pub fn startup_write_completion<T, W, E>(
+    attempt: StartupTransactionOutcome<(Confirmed<T>, Option<W>), E>,
+) -> StartupWriteCompletion<T, W, E> {
     match attempt {
         StartupTransactionOutcome::Settled((confirmation, _)) => {
             StartupWriteCompletion::Confirmed(confirmation)
@@ -462,6 +462,115 @@ pub fn startup_write_completion<W, E>(
             StartupWriteCompletion::DriverError(error)
         }
         StartupTransactionOutcome::Deadline => StartupWriteCompletion::Deadline,
+    }
+}
+
+/// Rule — Preserve the fence confirmation and attach the exact rollback cause only to apply or replay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_confirm_rollback_cause_result(observed, cause, result)))]
+pub fn startup_confirm_rollback_cause(
+    observed: Confirmed<()>,
+    cause: RollbackCause,
+) -> Confirmed<RollbackCause> {
+    match observed {
+        Confirmed::Applied(()) => Confirmed::Applied(cause),
+        Confirmed::Replayed(()) => Confirmed::Replayed(cause),
+        Confirmed::StaleFence => Confirmed::StaleFence,
+        Confirmed::Superseded => Confirmed::Superseded,
+    }
+}
+
+/// Clock predicate for the fenced startup row.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartupLeaseTiming {
+    Executing,
+    ExecutionExpired,
+    RollingBack,
+}
+
+/// Existing startup fence admission and the exact data for a new rollback marker.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupRollbackAdmission {
+    Superseded,
+    Conflict,
+    Write {
+        cause: RollbackCause,
+        timing: StartupLeaseTiming,
+        retain_failure_evidence: bool,
+    },
+}
+
+/// Rule — A startup fence uses expiry only for a deadline, and retains failure evidence only for an effect refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_rollback_admission_result(requested, result)))]
+pub fn startup_rollback_admission(requested: Option<RollbackCause>) -> StartupRollbackAdmission {
+    match requested {
+        None => StartupRollbackAdmission::Superseded,
+        Some(RollbackCause::CreateCredentialExpiry) => StartupRollbackAdmission::Conflict,
+        Some(RollbackCause::Deadline) => StartupRollbackAdmission::Write {
+            cause: RollbackCause::Deadline,
+            timing: StartupLeaseTiming::ExecutionExpired,
+            retain_failure_evidence: false,
+        },
+        Some(RollbackCause::EffectRefused) => StartupRollbackAdmission::Write {
+            cause: RollbackCause::EffectRefused,
+            timing: StartupLeaseTiming::Executing,
+            retain_failure_evidence: true,
+        },
+    }
+}
+
+/// Rule — A rolling-back startup filter addresses the rollback phase. Both execution filters address execution.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_lease_phase_result(timing, result)))]
+pub fn startup_lease_phase(timing: StartupLeaseTiming) -> OpExecPhase {
+    match timing {
+        StartupLeaseTiming::Executing | StartupLeaseTiming::ExecutionExpired => OpExecPhase::Executing,
+        StartupLeaseTiming::RollingBack => OpExecPhase::FencingRollback,
+    }
+}
+
+/// The retained failure evidence selected for a startup rollback marker.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupRollbackFailureEvidence<W, S> {
+    Worktree(W),
+    Skill(S),
+    None,
+}
+
+/// Rule — Retain the exact Worktree refusal if present, otherwise retain the exact skill failure if present.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_rollback_failure_evidence_result(worktree, skill, result)))]
+pub fn startup_rollback_failure_evidence<W, S>(
+    worktree: Option<W>,
+    skill: Option<S>,
+) -> StartupRollbackFailureEvidence<W, S> {
+    match (worktree, skill) {
+        (Some(refusal), _) => StartupRollbackFailureEvidence::Worktree(refusal),
+        (None, Some(failure)) => StartupRollbackFailureEvidence::Skill(failure),
+        (None, None) => StartupRollbackFailureEvidence::None,
+    }
+}
+
+/// Rule — Only a current or replayed startup fence may read the stored rollback state.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_rollback_custody_refusal_result(observed, result)))]
+pub fn startup_rollback_custody_refusal(observed: Confirmed<()>) -> Option<Confirmed<RollbackCause>> {
+    match observed {
+        Confirmed::StaleFence => Some(Confirmed::StaleFence),
+        Confirmed::Superseded => Some(Confirmed::Superseded),
+        Confirmed::Applied(()) | Confirmed::Replayed(()) => None,
+    }
+}
+
+/// Rule — Return the original retained rollback cause and commit only under current scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_retained_rollback_result(previous, scope_current, result)))]
+pub fn startup_retained_rollback(
+    previous: RollbackCause,
+    scope_current: bool,
+) -> (Confirmed<RollbackCause>, bool) {
+    if scope_current {
+        (Confirmed::Applied(previous), true)
+    } else {
+        (Confirmed::Superseded, false)
     }
 }
 

@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -210,4 +210,3 @@
+             &&& (cause is Deadline || cause is EffectRefused)
+-            &&& (timing is ExecutionExpired <==> cause is Deadline)
+-            &&& (timing is Executing <==> cause is EffectRefused)
++            &&& (cause is EffectRefused ==> timing is Executing)
+             &&& (retain_failure_evidence <==> cause is EffectRefused)
