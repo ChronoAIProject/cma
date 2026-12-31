@@ -1299,8 +1299,16 @@ pub fn check_binding_diagnostic_owner_rule(owner: &str) {
     let result = binding_diagnostic_owner(owner);
     let bytes = owner.as_bytes().len();
     assert(result ==> bytes <= 512); // checks binding_diagnostic_owner_rule with check_binding_diagnostic_owner_rule in binding_hold_transition::diagnostic_owner_preserves_exact_length_and_control_policy
-    proof { reveal_strlit("own"); reveal_strlit(""); reveal_strlit("x\u{85}"); }
-    let accepted = binding_diagnostic_owner("own");
+    proof {
+        reveal_strlit("x");
+        reveal_strlit("");
+        reveal_strlit("x\u{85}");
+        vstd::string::is_ascii_spec_bytes("x");
+        vstd::string::is_ascii_spec_bytes("");
+        assert("x"@ =~= seq!['x']);
+        assert("x\u{85}"@[1] == '\u{85}');
+    }
+    let accepted = binding_diagnostic_owner("x");
     let omitted = binding_diagnostic_owner("");
     let control = binding_diagnostic_owner("x\u{85}");
     assert(accepted && !omitted && !control);
