@@ -20,6 +20,7 @@ pub mod pause_source;
 pub mod revive_command_settlement;
 #[doc(hidden)]
 pub mod revive_command_settlement_rules;
+pub mod launch_repair_readback;
 #[doc(hidden)]
 pub mod stop_settlement;
 #[doc(hidden)]

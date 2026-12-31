@@ -1281,3 +1281,5 @@ mod delete_offline_path;
 
 #[path = "boundary/delete_checkout_identity.rs"]
 mod delete_checkout_identity;
+#[path = "boundary/launch_repair_readback.rs"]
+mod launch_repair_readback;

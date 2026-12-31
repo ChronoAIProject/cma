@@ -101,7 +101,7 @@ pub(super) mod launch_grant_repair {
         if &expected != next {
             return Err(conflict());
         }
-        let epoch = super::super::readback::launch_repair_epoch(
+        let epoch = cma_core_store::sandbox_transactions::launch_repair_readback::launch_repair_epoch(
             row.get("owner_epoch"),
             current.operation_lease().is_some(),
         )?;
@@ -110,7 +110,7 @@ pub(super) mod launch_grant_repair {
             "runtime_generation",
         )
         .map_err(SandboxStoreError::Corrupt)?;
-        let target = super::super::readback::launch_repair_target(row, current)?;
+        let target = cma_core_store::sandbox_transactions::launch_repair_readback::launch_repair_target(row, current)?;
         let serialize = |error: bson::error::Error| SandboxStoreError::Corrupt(error.to_string());
         fields.insert(
             "op_lease",

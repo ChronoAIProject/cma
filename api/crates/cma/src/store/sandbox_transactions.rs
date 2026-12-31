@@ -33,16 +33,155 @@ use cma_core_store::sandbox_transactions::launch_repair_receipt::{
     GuardRead, LaunchRepairReceipt as RepairReceipt,
 };
 type LaunchRepairReceipt = RepairReceipt<crate::store::outbox_debts::GuardRef>;
-mod readback;
+#[cfg(test)]
+#[path = "sandbox_transactions/readback/launch_repair_tests.rs"]
+mod launch_repair_tests;
 pub(crate) mod receiver_incarnation;
 pub(in crate::store) mod repository_failure;
-use readback::reconcile;
 mod sandbox_save;
 pub(in crate::store) use commit::operation_completion::SandboxTerminalWrite;
 pub(in crate::store) use commit::settled_revive_mint;
 pub(crate) use commit::{LostIssuance, OwnedLeaseRenewal};
 pub(in crate::store) use sandbox_save::operation_phase::abort_attempt;
 pub(in crate::store) use sandbox_save::operation_phase::MongoSandboxPhases;
+
+// formal: open — Keep cross-owner reconciliation in CMA with the existing snapshot and receipt-specific decisions.
+async fn reconcile(
+    store: &MongoSandboxStore,
+    transaction: &SandboxTransaction,
+    receipt: &Receipt,
+    snapshot_time: Timestamp,
+    retirement_wake: &mut Option<RetirementReceipt>,
+) -> Result<bool, SandboxStoreError> {
+    let mut session = store
+        .client
+        .start_session()
+        .snapshot(true)
+        .snapshot_time(snapshot_time)
+        .await
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+    match (transaction, receipt) {
+        (
+            SandboxTransaction::CreateWorktreeAndAgent {
+                worktree, agent, ..
+            },
+            Receipt::Create(event),
+        ) => {
+            let stored_worktree = store
+                .worktrees
+                .find_one(doc! { "_id": worktree.id.as_str() })
+                .read_concern(ReadConcern::snapshot())
+                .session(&mut session)
+                .await
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+                .as_ref()
+                .map(read_worktree)
+                .transpose()?;
+            let stored_agent = store
+                .agents
+                .find_one(doc! { "_id": agent.id.as_str() })
+                .read_concern(ReadConcern::snapshot())
+                .session(&mut session)
+                .await
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+                .as_ref()
+                .map(read_agent)
+                .transpose()?;
+            Ok(stored_worktree.as_ref() == Some(worktree.as_ref())
+                && stored_agent.as_ref() == Some(agent.as_ref())
+                && reconcile_event_with_snapshot_session(store, event, &mut session)
+                    .await?
+                    .is_some())
+        }
+        (
+            SandboxTransaction::SaveSandboxAndAppend { sandbox, .. },
+            Receipt::SaveSandbox(event, revival, repair),
+        ) => {
+            let row = store
+                .sandboxes
+                .find_one(doc! { "_id": sandbox.id.as_str() })
+                .read_concern(ReadConcern::snapshot())
+                .session(&mut session)
+                .await
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+            if let Some(repair) = repair {
+                if !repair
+                    .matches(
+                        &mut session,
+                        row.as_ref(),
+                        &sandbox.credential.source,
+                        |session, guard| launch_guard_read(store, session, guard),
+                    )
+                    .await?
+                {
+                    return Ok(false);
+                }
+            }
+            let stored = row.as_ref().map(read_sandbox).transpose()?;
+            Ok(
+                command_revival::matches(store, &mut session, revival.as_ref()).await?
+                    && crate::store::work_lease_update::sandbox_matches(stored.as_ref(), sandbox)
+                    && reconcile_event_with_snapshot_session(store, event, &mut session)
+                        .await?
+                        .is_some(),
+            )
+        }
+        (
+            SandboxTransaction::SaveWorkspaceAndAppend { workspace, .. },
+            Receipt::SaveWorkspace(event, retirement),
+        ) => {
+            let stored = store
+                .workspaces
+                .find_one(doc! { "_id": workspace.id.as_str() })
+                .read_concern(ReadConcern::snapshot())
+                .session(&mut session)
+                .await
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+                .as_ref()
+                .map(read_workspace)
+                .transpose()?;
+            if !crate::store::work_lease_update::workspace_matches(stored.as_ref(), workspace)
+                || reconcile_event_with_snapshot_session(store, event, &mut session)
+                    .await?
+                    .is_none()
+            {
+                return Ok(false);
+            }
+            let Some(retirement) = retirement else {
+                return Ok(true);
+            };
+            let receipt = retirement.receipt();
+            let filter = doc! {
+                "_id": receipt.sandbox_id.as_str(),
+                "owner": receipt.owner.as_str(),
+                "status": { "$in": ["retiring", "retired"] },
+                "owner_slot_released": true,
+                "retirement_seal.receipt": mongodb::bson::serialize_to_document(receipt)
+                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?,
+            };
+            let row = store
+                .sandboxes
+                .find_one(filter)
+                .read_concern(ReadConcern::snapshot())
+                .session(&mut session)
+                .await
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+            let Some(row) = row else {
+                return Ok(false);
+            };
+            if matches!(
+                repository_failure::qualify_retirement_snapshot(&row, retirement.clone())?,
+                RetirementOutcome::Retired { .. }
+            ) {
+                *retirement_wake = None;
+            }
+            Ok(true)
+        }
+        _ => Err(SandboxStoreError::Corrupt(
+            "transaction receipt kind does not match its command".into(),
+        )),
+    }
+}
 
 impl MongoSandboxStore {
     async fn put_launch_repair_mint_guard(

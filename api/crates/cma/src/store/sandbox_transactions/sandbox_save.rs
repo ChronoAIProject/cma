@@ -169,13 +169,20 @@ pub(super) async fn apply(
     use super::LaunchRepairReceipt;
     use cma_core_store::sandbox_transactions::launch_repair_receipt::CLEARED_FIELDS;
     let repair_receipt = if repair.is_some() {
-        super::readback::qualify_launch_workspace(
+        cma_core_store::sandbox_transactions::launch_repair_readback::qualify_launch_workspace(
             store,
+            &store.workspaces,
             session,
             &aggregate,
             &current,
             sandbox,
             &mut fields,
+            |store, session, reference| {
+                Box::pin(crate::store::sandboxes::read_admitted_workspace_profile(
+                    store, session, reference,
+                ))
+            },
+            crate::store::sandboxes::valid_admitted_workspace_profile,
         )
         .await?;
         Some(LaunchRepairReceipt::capture(&fields).map_err(ApplyError::Domain)?)

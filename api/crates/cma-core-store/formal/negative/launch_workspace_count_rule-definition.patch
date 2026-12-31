@@ -1,0 +1,11 @@
+--- a/src/sandbox_transactions/launch_repair_readback/rules_spec.rs
++++ b/src/sandbox_transactions/launch_repair_readback/rules_spec.rs
+@@ -38,7 +38,7 @@
+     pub open spec fn launch_workspace_count_rule(
+         stored: Option<usize>, requested: usize, valid: bool,
+     ) -> bool {
+-        !valid <==> (stored matches Some(count) && count != requested)
++        !valid ==> (stored matches Some(count) && count != requested)
+     }
+
+     pub open spec fn launch_workspace_action_rule(index: u16, action: LaunchWorkspaceAction) -> bool {

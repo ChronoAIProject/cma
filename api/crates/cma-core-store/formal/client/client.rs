@@ -895,3 +895,5 @@ mod image_update_admission_client;
 mod delete_offline_path_client;
 
 mod delete_checkout_identity_client;
+mod launch_repair_readback_client;
+mod launch_repair_provider_client;

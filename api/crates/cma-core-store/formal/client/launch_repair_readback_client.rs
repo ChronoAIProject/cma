@@ -1,0 +1,69 @@
+use cma_core_store::sandbox_transactions::launch_repair_readback::rules::{
+    launch_default_pin, launch_epoch, launch_lineage, launch_workspace_action, launch_workspace_count_matches, launch_workspace_pin_matches, LaunchEpochError, LaunchEpochField, LaunchLineage, LaunchPinSource, LaunchWorkspaceAction,
+};
+use vstd::prelude::*;
+
+verus! {
+    pub fn receiver_epoch_uses_original_presence() {
+        let first = launch_epoch(LaunchEpochField::Absent, false);
+        let missing = launch_epoch(LaunchEpochField::Absent, true);
+        let good = launch_epoch(LaunchEpochField::Integer(7), true);
+        let max = launch_epoch(LaunchEpochField::Integer(i64::MAX), true);
+        let zero = launch_epoch(LaunchEpochField::Integer(0), false);
+        let ghost exact = first == Ok(1) && missing is Err && good == Ok(8)
+            && (max matches Err(LaunchEpochError::Exhausted))
+            && (zero matches Err(LaunchEpochError::Invalid));
+        assert(exact); // checks launch_epoch_rule with launch_repair_readback_client::receiver_epoch_uses_original_presence in launch_repair_readback::epoch_errors_distinguish_missing_invalid_and_exhausted
+    }
+
+    pub fn pins_only_the_original_workspace_lineage() {
+        let original = ("create:sbx", 1);
+        let later = ("replace:sbx", 5);
+        let original_predecessor = launch_lineage(original, None, Some(original));
+        let different_predecessor = launch_lineage(original, None, Some(later));
+        let retained = launch_lineage(original, Some(original), Some(later));
+        let wrong_fence = launch_lineage(original, Some(("create:sbx", 2)), Some(later));
+        let missing_predecessor = launch_lineage(original, Some(original), None);
+        proof { reveal_strlit("create:sbx"); reveal_strlit("replace:sbx"); }
+        let ghost exact = original_predecessor is Reconstruct && different_predecessor is StoredPinOnly
+            && retained is Reconstruct && wrong_fence is Refused
+            && missing_predecessor is Refused;
+        assert(exact); // checks launch_lineage_rule with launch_repair_readback_client::pins_only_the_original_workspace_lineage in launch_repair_readback::workspace_pin_requires_matching_lineage
+    }
+
+    pub fn checks_the_exact_workspace_index_and_id() {
+        let current = launch_workspace_pin_matches((2, "new"), 2, "new", "old");
+        let historical = launch_workspace_pin_matches((2, "old"), 2, "new", "old");
+        let foreign = launch_workspace_pin_matches((2, "other"), 2, "new", "old");
+        let wrong_index = launch_workspace_pin_matches((1, "new"), 2, "new", "old");
+        proof { reveal_strlit("new"); reveal_strlit("old"); reveal_strlit("other"); }
+        assert(current && historical && !foreign && !wrong_index); // checks launch_workspace_pin_rule with launch_repair_readback_client::checks_the_exact_workspace_index_and_id in launch_repair_readback::workspace_pins_preserve_id_index_and_count
+    }
+
+    pub fn reconciles_the_exact_profile_count() {
+        let absent = launch_workspace_count_matches(None, 2);
+        let exact = launch_workspace_count_matches(Some(2), 2);
+        let removed = launch_workspace_count_matches(Some(2), 1);
+        let added = launch_workspace_count_matches(Some(2), 3);
+        assert(absent && exact && !removed && !added); // checks launch_workspace_count_rule with launch_repair_readback_client::reconciles_the_exact_profile_count in launch_repair_readback::workspace_pins_preserve_id_index_and_count
+    }
+
+    pub fn selects_the_exact_workspace_action() {
+        let default = launch_workspace_action(0);
+        let indexed = launch_workspace_action(4);
+        let ghost exact = default is Default
+            && (indexed matches LaunchWorkspaceAction::Profile(index) && index == 4);
+        assert(exact); // checks launch_workspace_action_rule with launch_repair_readback_client::selects_the_exact_workspace_action in launch_repair_readback::default_workspace_uses_the_exact_pin_source
+    }
+
+    pub fn default_pin_chooses_the_original_row_or_reference() {
+        let retained = launch_default_pin(LaunchLineage::Reconstruct, Some(&9u64), Some(&17u64));
+        let reconstructed = launch_default_pin::<u64, u64>(LaunchLineage::Reconstruct, None, Some(&17u64));
+        let missing = launch_default_pin::<u64, u64>(LaunchLineage::StoredPinOnly, None, Some(&17u64));
+        let refused = launch_default_pin(LaunchLineage::Refused, Some(&9u64), Some(&17u64));
+        let ghost exact = (retained matches LaunchPinSource::Stored(row) && *row == 9)
+            && (reconstructed matches LaunchPinSource::Reconstruct(reference) && *reference == 17)
+            && missing is Refused && refused is Refused;
+        assert(exact); // checks launch_default_pin_rule with launch_repair_readback_client::default_pin_chooses_the_original_row_or_reference in launch_repair_readback::default_workspace_uses_the_exact_pin_source
+    }
+}
