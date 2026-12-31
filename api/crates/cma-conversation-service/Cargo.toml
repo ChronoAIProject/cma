@@ -47,6 +47,29 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Publish an exact live Agent attachment through the caller's locked registry operations."
+items = [
+    "live_publication",
+    "live_publication::PublicationState",
+    "live_publication::PublicationState::Attachment",
+    "live_publication::PublicationState::Entry",
+    "live_publication::PublicationState::Activation",
+    "live_publication::PublicationState::ActivationError",
+    "live_publication::PublicationState::published_writer_open",
+    "live_publication::PublicationState::take_exact_staged",
+    "live_publication::PublicationState::input_closed",
+    "live_publication::PublicationState::task_finished",
+    "live_publication::PublicationState::take_activation",
+    "live_publication::PublicationState::activate",
+    "live_publication::PublicationState::insert_published",
+    "live_publication::PublicationState::abort",
+    "live_publication::publish",
+    "live_publication::recover_lost_publication",
+    "live_publication::loss_handler",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Serve the fixed provider-tool relay with authority supplied by Agent Manager."
 items = [
     "provider_tool_relay",

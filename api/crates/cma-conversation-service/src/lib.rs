@@ -68,6 +68,8 @@ pub mod observation_control;
 #[doc(hidden)]
 pub mod ownership;
 #[doc(hidden)]
+pub mod live_publication;
+#[doc(hidden)]
 pub mod live_recovery_selection;
 mod preparation;
 mod production;
