@@ -3,8 +3,6 @@ import { expect, type Page, type TestInfo } from '@playwright/test';
 const anchorNames = [
   'phase x',
   'phase y',
-  'elapsed clock x',
-  'elapsed clock y',
   'View activity x',
   'View activity y',
   'composer y',
@@ -15,10 +13,9 @@ export async function activityAnchors(page: Page) {
   return page.evaluate(() => {
     const bounds = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
     const status = bounds('.thinking [role="status"]');
-    const clock = bounds('.thinking__elapsed');
     const toggle = bounds('.thinking button[aria-expanded]');
     const composer = bounds('.agent-composer');
-    return [status.x, status.y, clock.x, clock.y, toggle.x, toggle.y, composer.y, composer.height];
+    return [status.x, status.y, toggle.x, toggle.y, composer.y, composer.height];
   });
 }
 

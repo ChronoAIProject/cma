@@ -5,14 +5,17 @@ import {
   type ExternalApprovalReviewPolicy,
 } from './externalApproval';
 import './ApprovalCard.css';
+import activityStyles from './Thinking.module.css';
 
 export function ExternalApprovalCard({
   approval,
+  reviewId,
   policy,
   active,
   readOnly,
   hideCharacter,
 }: {
+  readonly reviewId?: string;
   readonly approval: ExternalApprovalRequest;
   readonly policy?: ExternalApprovalReviewPolicy;
   readonly active: boolean;
@@ -24,7 +27,7 @@ export function ExternalApprovalCard({
     waiting && !readOnly && approval.canReview
       ? approvalReviewUrl(approval.reviewUrl, policy)
       : undefined;
-  const heading = `approval-${approval.id}`;
+  const heading = reviewId ?? `approval-${approval.id}`;
   return (
     <section className="approval" aria-labelledby={heading}>
       <div className="approval__head">
@@ -37,7 +40,13 @@ export function ExternalApprovalCard({
         ) : null}
         <div className="approval__request">
           <span className="approval__eyebrow">Approval</span>
-          <h2 id={heading}>{waiting ? 'Waiting for your approval' : 'Approval request'}</h2>
+          <h2
+            className={reviewId ? activityStyles.reviewTarget : undefined}
+            id={heading}
+            tabIndex={reviewId ? -1 : undefined}
+          >
+            {waiting ? 'Waiting for your approval' : 'Approval request'}
+          </h2>
           {waiting ? (
             <>
               <p className="approval__detail">This turn is waiting for approval in NyxID.</p>

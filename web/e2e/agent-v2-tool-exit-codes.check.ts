@@ -46,20 +46,22 @@ for (const width of [390, 1600]) {
         for (const visit of ['initial', 'reload']) {
           if (visit === 'reload') await page.reload();
           await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
-          await page.getByRole('button', { name: /Ran 3 commands/ }).click();
-          for (const { title, code } of commands) {
-            const tool = page.getByRole('article', { name: `Tool call: ${title}`, exact: true });
-            await expect(tool.getByRole('img', { name: 'Failed', exact: true })).toBeVisible();
-            const details = tool.getByRole('button', { name: new RegExp(title) });
-            await details.click();
-            const dialog = page.getByRole('dialog', { name: 'Tool details', exact: true });
-            await expect(dialog.getByLabel('Recorded output')).toHaveText(output);
-            if (code === undefined) await expect(dialog.getByText(/Exit code/)).toHaveCount(0);
-            else await expect(dialog.getByText(`Exit code ${code}`, { exact: true })).toBeVisible();
-            await page.keyboard.press('Escape');
-            await expect(dialog).toHaveCount(0);
+          await page.getByRole('button', { name: 'View activity' }).click();
+          const dialog = page.getByRole('dialog', { name: 'Activity', exact: true });
+          for (const [index, { title, code }] of commands.entries()) {
+            const tool = dialog.getByRole('article', { name: `Command ${index + 1}`, exact: true });
+            const details = tool.getByRole('button', { name: /Failed$/ });
+            await expect(details).toBeVisible();
+            await details.press('Enter');
+            await expect(tool.getByText(title, { exact: true })).toBeVisible();
+            await expect(tool.getByLabel('Recorded output')).toHaveText(output);
+            if (code === undefined) await expect(tool.getByText(/Exit code/)).toHaveCount(0);
+            else await expect(tool.getByText(`Exit code ${code}`, { exact: true })).toBeVisible();
+            await details.press('Enter');
+            await expect(tool.getByLabel('Recorded output')).toHaveCount(0);
             await expect(details).toBeFocused();
           }
+          await page.keyboard.press('Escape');
           await page.getByRole('button', { name: 'Terminal output', exact: true }).click();
           const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
           await computer.getByRole('tab', { name: 'Operations', exact: true }).click();
@@ -127,10 +129,8 @@ for (const width of [1440, 390]) {
       const plan = page.getByRole('region', { name: 'Plan', exact: true });
       const progress = plan.getByRole('progressbar', { name: 'Reported plan progress' });
       const disclosure = plan.getByRole('button', { name: 'Hide plan', exact: true });
-      const summary = page.getByRole('button', { name: /^Ran 2 commands/ });
-      await expect(summary).toHaveAccessibleName('Ran 2 commands · 1 failed');
+      const summary = page.getByRole('button', { name: 'View activity' });
       await expect(summary).toHaveAttribute('aria-expanded', 'false');
-      await expect(summary).toHaveCSS('height', width === 390 ? '62px' : '46px');
       await expect(progress).toHaveAttribute('aria-valuenow', '1');
       await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
       await expect(plan).toBeInViewport();
@@ -141,50 +141,20 @@ for (const width of [1440, 390]) {
         null,
         '2026-11-05T14:33:01.200Z',
       );
-      await expect(summary).toHaveAccessibleName('Ran 2 commands 1.2s · 1/2 timed · 1 failed');
-      await expect
-        .poll(async () => Math.abs((await planTop()) - collapsedTop))
-        .toBeLessThanOrEqual(1);
-
-      await summary.click();
-      const row = page.getByRole('article', { name: 'Tool call: Second example', exact: true });
-      const details = row.getByRole('button', { name: /Second example/ });
+      await expect.poll(planTop).toBe(collapsedTop);
+      await summary.press('Enter');
+      const dialog = page.getByRole('dialog', { name: 'Activity', exact: true });
+      await expect(dialog.getByRole('button', { name: /^Command 1/ })).toContainText('1.2s');
+      const row = dialog.getByRole('article', { name: 'Command 2', exact: true });
+      const details = row.getByRole('button', { name: 'Command 2 Failed' });
       await details.focus();
       await page.keyboard.press('Shift+Tab');
       await page.keyboard.press('Tab');
       await expect(details).toBeFocused();
       await expect(details).not.toHaveCSS('box-shadow', 'none');
-      const minimumHeight = width === 390 ? 44 : 40;
-      expect((await details.boundingBox())!.height).toBeGreaterThanOrEqual(minimumHeight);
-      if (width === 390) {
-        const operations = row.getByRole('button', { name: 'View in Operations' });
-        expect((await operations.boundingBox())!.height).toBeGreaterThanOrEqual(44);
-      }
-      const roles = await row.evaluate((element) => {
-        const failure = element.querySelector('[role="img"]')!;
-        const label = element.querySelector('[title="Second example"]')!;
-        const expected = document.createElement('span');
-        expected.style.color = 'var(--dsw-alias-state-error-primary)';
-        expected.style.borderTopColor = 'var(--dsw-alias-border-l1)';
-        expected.style.font = 'var(--dsw-alias-workspace-tool-font)';
-        element.append(expected);
-        const expectedStyle = getComputedStyle(expected);
-        const labelStyle = getComputedStyle(label);
-        const actual = {
-          failure: getComputedStyle(failure).color === expectedStyle.color,
-          border: getComputedStyle(element).borderTopColor === expectedStyle.borderTopColor,
-          font:
-            labelStyle.fontFamily === expectedStyle.fontFamily &&
-            labelStyle.fontSize === expectedStyle.fontSize,
-        };
-        expected.remove();
-        return actual;
-      });
-      expect(roles).toEqual({ failure: true, border: true, font: true });
-      const expandedTop = await planTop();
+      expect((await details.boundingBox())!.height).toBe(48);
+      const panel = await dialog.boundingBox();
       await details.press('Enter');
-      const dialog = page.getByRole('dialog', { name: 'Tool details', exact: true });
-      await expect(dialog).toBeVisible();
       const output = 'Checking the example\n'.repeat(100) + 'Check failed';
       fixture.append({
         type: 'tool_output_reported',
@@ -195,18 +165,18 @@ for (const width of [1440, 390]) {
       await expect(dialog.getByLabel('Recorded output')).toContainText('Check failed');
       await expect(dialog.getByText('Output truncated', { exact: true })).toBeVisible();
       await expect(dialog.getByText('Exit code 7', { exact: true })).toBeVisible();
+      expect(await dialog.boundingBox()).toEqual(panel);
+      await expect(details).toBeFocused();
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
-      await expect(details).toBeFocused();
-      await expect(row).not.toContainText('Check failed');
+      await expect(summary).toBeFocused();
+      await expect(page.getByText('Check failed')).toHaveCount(0);
       await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
       await expect(progress).toHaveAttribute('aria-valuenow', '1');
       await expect(
         plan.getByText('Current step 2: Check the examples', { exact: true }),
       ).toBeVisible();
-      await expect
-        .poll(async () => Math.abs((await planTop()) - expandedTop))
-        .toBeLessThanOrEqual(1);
+      await expect.poll(planTop).toBe(collapsedTop);
       expect(fixture.writes).toEqual([]);
     } finally {
       await fixture.close(page);

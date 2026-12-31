@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ActiveThinking } from './ActiveThinking';
 import { conversationFromTranscript, foldAgentEvent, foldLiveEvent } from './conversation';
@@ -20,7 +20,9 @@ it('shows elapsed time without claiming an old turn stalled before this page ope
   const before = structuredClone(state);
   const view = render(<ActiveThinking conversation={state} />);
   expect(screen.getByText('Working')).toBeVisible();
-  expect(view.container.querySelector('.thinking__elapsed')).toHaveAttribute('aria-live', 'off');
+  fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
+  expect(screen.getByText('1h 23m')).toHaveAttribute('aria-live', 'off');
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
   expect(view.container.querySelector('time')).toBeNull();
   expect(document.body).not.toHaveTextContent(/still waiting|approval|timed out|has ended|stuck/i);
   act(() => vi.advanceTimersByTime(600_000));
@@ -39,10 +41,10 @@ it('shows elapsed time without claiming an old turn stalled before this page ope
 it.each([undefined, 'invalid'])(
   'does not manufacture a missing start time %#',
   (activeRunStartedAt) => {
-    const view = render(<ActiveThinking conversation={{ ...waiting(), activeRunStartedAt }} />);
+    render(<ActiveThinking conversation={{ ...waiting(), activeRunStartedAt }} />);
     expect(screen.getByText('Working')).toBeVisible();
-    expect(view.container.querySelector('.thinking__elapsed')).toBeNull();
-    expect(view.container.querySelector('time')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
+    expect(screen.queryByText('Elapsed')).not.toBeInTheDocument();
   },
 );
 

@@ -26,6 +26,14 @@ export function stopStatusText(stop: StopDisplay | undefined, activeConfirmed: b
   }
 }
 
+export function stopNeedsAttention(stop: StopDisplay | undefined) {
+  return (
+    stop?.phase === 'needs-recovery' ||
+    stop?.phase === 'overdue' ||
+    stop?.phase === 'delivery-failed'
+  );
+}
+
 const monotonicNow = () => performance.now();
 
 export function stopPresentation(delivery: StopDelivery, overdue: boolean) {

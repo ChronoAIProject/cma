@@ -1,16 +1,26 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
+import { isFocusAvailable, recoverFocus } from '../ui/plate';
 import { useRetainedOutput, type RetainedOutputAccess } from './useRetainedOutput';
-import { Fragment, useContext, useId, useMemo, useRef, useState } from 'react';
-import type { ReactNode, Ref } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import type { FocusEvent, ReactNode, Ref } from 'react';
 import type { TaskAcceptance } from '@cma/client';
 import type { ApprovalDecision } from './controller';
 import type { ConversationState } from './conversation';
 import { StreamEntry, type ReplyFooterMode } from './StreamEntry';
 import { createStreamTimeline, messageStreamKey, optimisticStreamKey } from './streamTimeline';
 import { OptimisticMessageRow } from './OptimisticMessageRow';
-import { LiveCommandRow, ToolCallDialog, ToolCallGroup } from './ToolCallRows';
-import type { ToolCall } from './model';
-import { toolOutcome } from './toolStatus';
+import { ActivityDialog } from './ActivityDialog';
+import { activityReturnFocus, activityReview, visibleActivityTrigger } from './activityReview';
+import { ActivityTrigger } from './Thinking';
 import type { OptimisticMessage } from './optimisticMessages';
 import type { AgentViewPosition } from './viewPosition';
 import { useConversationScroll } from './useConversationScroll';
@@ -30,7 +40,7 @@ import { acceptanceForTurn } from './taskAcceptance';
 import { currentExternalApproval } from './externalApproval';
 import { TurnRetryAction } from './TurnRetryAction';
 import { turnStatus, type TurnAvailability } from './turnPresentation';
-import type { StopDisplay } from './transport/stopPresentation';
+import { stopNeedsAttention, type StopDisplay } from './transport/stopPresentation';
 import { AccessConversation, AccessNotifications } from './AgentAccessRequests';
 import { AccessOutcome } from './AccessRequestPresentation';
 import { AccessReceipt, AccessSuccessNotice } from './AccessConversationNotice';
@@ -54,6 +64,7 @@ interface MessageStreamProps {
   readonly pendingInput?: boolean;
   readonly viewPosition?: AgentViewPosition;
   readonly historyLoading?: boolean;
+  /** Supplied by the owner view, which also renders the turn clock. */
   readonly showLiveCommands?: boolean;
   readonly user?: MessageUser;
   readonly unknownUserName?: string;
@@ -84,7 +95,7 @@ export function MessageStream({
   pendingInput = false,
   viewPosition,
   historyLoading = false,
-  showLiveCommands = false,
+  showLiveCommands,
   user,
   unknownUserName,
   arrivalsEnabled = true,
@@ -123,36 +134,107 @@ export function MessageStream({
         : undefined,
     [deliveryAgent, viewerId, deliveryClient, authority, sourceId],
   );
-  const [{ project: projectTimeline, keepLiveCommand }] = useState(createStreamTimeline);
+  const [{ project: projectTimeline }] = useState(createStreamTimeline);
   const retained = useRetainedOutput(retainedOutput, conversation);
-  const [selectedTool, setSelectedTool] = useState<Pick<ToolCall, 'id' | 'runId'>>();
-  const detailsTriggerId = useId();
-  const detailsReturnTarget = useRef<HTMLElement | null>(null);
-  const detailsTool = selectedTool
-    ? retained.conversation.toolCalls.find(
-        (tool) =>
-          tool.id === selectedTool.id &&
-          tool.runId === selectedTool.runId &&
-          toolOutcome(tool, activeRunId) !== 'running',
-      )
-    : undefined;
-  if (selectedTool && !detailsTool) setSelectedTool(undefined);
-  const toolDetails = useMemo(
-    () => ({
-      selectedId: detailsTool?.id,
-      triggerId: detailsTriggerId,
-      onOpen: (tool: ToolCall) => {
-        detailsReturnTarget.current = null;
-        setSelectedTool({ id: tool.id, runId: tool.runId });
-      },
-    }),
-    [detailsTool?.id, detailsTriggerId],
-  );
-  const { items, continued, tail } = projectTimeline(
+  const activityId = useId();
+  const [selectedActivity, setSelectedActivity] = useState<{
+    runId?: string;
+    incarnation?: string;
+  }>();
+  const { items, continued, tail, toolCallsByTurn } = projectTimeline(
     retained.conversation,
-    showLiveCommands && !historyOnly,
     historyOnly ? undefined : optimisticMessages,
   );
+  const activityStatus = turnStatus(
+    conversation,
+    turnAvailability,
+    stopping || stopPresentation !== undefined,
+  );
+  const liveActivityRun = activityStatus === 'covered' ? undefined : activeRunId;
+  const triggerId = (runId: string | undefined) =>
+    `${activityId}-${encodeURIComponent(runId ?? '')}`;
+  const endRef = useConversationScroll(viewPosition, historyLoading);
+  const getActivityHeader = useCallback(
+    () => endRef.current?.closest('.agent-surface')?.querySelector('.agent-toolbar__status'),
+    [endRef],
+  );
+  const activityFallback = useCallback(() => {
+    const end = endRef.current;
+    const composer = end
+      ?.closest('.agent-surface')
+      ?.querySelector<HTMLTextAreaElement>('#agent-message');
+    return composer && !composer.readOnly && isFocusAvailable(composer)
+      ? composer
+      : (end?.closest<HTMLElement>('.agent-surface__conversation') ?? null);
+  }, [endRef]);
+  const pendingReviewFocus = useRef<string | undefined>(undefined);
+  const focusedLiveActivity = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    const focused = focusedLiveActivity.current;
+    if (focused !== undefined && focused !== liveActivityRun) {
+      focusedLiveActivity.current = undefined;
+      const active = document.activeElement;
+      const trigger = document.getElementById(`${activityId}-${encodeURIComponent(focused)}`);
+      if (
+        active instanceof HTMLElement &&
+        active !== document.body &&
+        active !== trigger &&
+        isFocusAvailable(active)
+      )
+        return;
+      recoverFocus(visibleActivityTrigger(trigger) ?? activityFallback(), { preventScroll: true });
+    }
+  }, [activityId, activityFallback, liveActivityRun]);
+  const rememberActivityFocus = useCallback(() => {
+    focusedLiveActivity.current = liveActivityRun;
+  }, [liveActivityRun]);
+  const forgetActivityFocus = useCallback((event: FocusEvent) => {
+    if (event.relatedTarget && event.relatedTarget !== document.body)
+      focusedLiveActivity.current = undefined;
+  }, []);
+  const activityTrigger = (runId: string | undefined, live = false) => (
+    <ActivityTrigger
+      id={triggerId(runId)}
+      open={selectedActivity !== undefined && selectedActivity.runId === runId}
+      onOpen={() => {
+        pendingReviewFocus.current = undefined;
+        setSelectedActivity({ runId, incarnation: conversation.agentIncarnation });
+      }}
+      onFocus={live ? rememberActivityFocus : undefined}
+      onBlur={live ? forgetActivityFocus : undefined}
+    />
+  );
+  const turnReview =
+    selectedActivity && !historyOnly
+      ? activityReview(conversation, selectedActivity.runId)
+      : undefined;
+  const stopReviewKey =
+    liveActivityRun !== undefined && stopNeedsAttention(stopPresentation)
+      ? `stop:${liveActivityRun}`
+      : undefined;
+  const review =
+    selectedActivity &&
+    stopReviewKey &&
+    liveActivityRun !== selectedActivity.runId &&
+    turnReview?.runId !== liveActivityRun
+      ? {
+          key: stopReviewKey,
+          message:
+            stopPresentation?.phase === 'delivery-failed'
+              ? 'Current turn: Stop failed'
+              : 'Current turn: Stop pending',
+        }
+      : turnReview;
+  const reviewId = (key: string) => `${activityId}-review-${encodeURIComponent(key)}`;
+  const selectedTools = selectedActivity && toolCallsByTurn.get(selectedActivity.runId);
+  const selectedActivityIsLive =
+    liveActivityRun !== undefined && liveActivityRun === selectedActivity?.runId;
+  if (
+    selectedActivity &&
+    (selectedActivity.incarnation !== conversation.agentIncarnation ||
+      (!selectedTools && !selectedActivityIsLive && !review))
+  )
+    setSelectedActivity(undefined);
   const pendingStopRun = stopping || stopPresentation !== undefined ? activeRunId : undefined;
   const interruptedReplies = new Map<string, string>();
   for (const entry of items) {
@@ -197,7 +279,6 @@ export function MessageStream({
   );
   const streamRef = useMessageArrival(conversation, optimisticMessages, arrivalsEnabled);
   const author = messageAuthor('user', user, unknownUserName);
-  const endRef = useConversationScroll(viewPosition, historyLoading);
 
   return (
     <MessageResources media={mediaAccess} deliverables={deliveryAccess}>
@@ -220,29 +301,12 @@ export function MessageStream({
                 message={entry.item}
                 notice={accessRows.get(entry.item.id)}
               />
-            ) : entry.kind === 'command' ? (
-              <LiveCommandRow
-                key={messageStreamKey(entry)}
-                tool={entry.item}
-                activeRunId={activeRunId}
-                onInteract={keepLiveCommand}
-              />
-            ) : entry.kind === 'tools' || entry.kind === 'tool' ? (
-              <ToolCallGroup
-                key={entry.kind === 'tools' ? entry.id : `tools:${entry.item.id}`}
-                group={
-                  entry.kind === 'tools'
-                    ? entry
-                    : {
-                        kind: 'tools',
-                        id: `tools:${entry.item.id}`,
-                        items: [entry.item],
-                        failed: entry.item.status === 'failed',
-                      }
-                }
-                activeRunId={activeRunId}
-                details={toolDetails}
-              />
+            ) : entry.kind === 'tool' ? (
+              <Fragment key={messageStreamKey(entry)}>
+                {liveActivityRun !== undefined && entry.item.runId === liveActivityRun
+                  ? null
+                  : activityTrigger(entry.item.runId)}
+              </Fragment>
             ) : entry.kind === 'recovery' &&
               isIncompleteReplyNotice(entry.item) &&
               entry.item.runId !== undefined &&
@@ -252,6 +316,11 @@ export function MessageStream({
                 <StreamEntry
                   retained={historyOnly}
                   entry={entry}
+                  reviewId={
+                    entry.kind === 'approval' || entry.kind === 'recovery'
+                      ? reviewId(messageStreamKey(entry))
+                      : undefined
+                  }
                   approvalBusy={approvalBusy}
                   approvalReadOnly={
                     approvalReadOnly ||
@@ -350,25 +419,48 @@ export function MessageStream({
         ) : null}
         <div ref={endRef} />
       </Transcript>
-      {detailsTool ? (
-        <ToolCallDialog
-          tool={detailsTool}
-          onClose={() => {
-            detailsReturnTarget.current = document.getElementById(detailsTriggerId);
-            setSelectedTool(undefined);
-          }}
-          getReturnFocus={() => detailsReturnTarget.current}
+      {selectedActivity ? (
+        <ActivityDialog
+          tools={selectedTools ?? []}
+          conversation={retained.conversation}
+          activeRunId={activeRunId === selectedActivity.runId ? activeRunId : undefined}
+          getActivityHeader={showLiveCommands === undefined ? undefined : getActivityHeader}
+          stopPresentation={
+            activeRunId !== undefined && activeRunId === selectedActivity.runId
+              ? stopPresentation
+              : undefined
+          }
+          stopConfirmed={activityStatus === 'stopping'}
+          review={
+            review && {
+              key: review.key,
+              message: review.message,
+              onReview: () => {
+                pendingReviewFocus.current = reviewId(review.key);
+                setSelectedActivity(undefined);
+              },
+            }
+          }
+          onClose={() => setSelectedActivity(undefined)}
+          getActivityTrigger={() => document.getElementById(triggerId(selectedActivity.runId))}
+          getReturnFocus={() =>
+            activityReturnFocus(
+              triggerId(selectedActivity.runId),
+              pendingReviewFocus.current,
+              activityFallback,
+            )
+          }
         />
       ) : null}
       {historyOnly ? null : (
         <ActiveThinking
           conversation={conversation}
-          status={turnStatus(
-            conversation,
-            turnAvailability,
-            stopping || stopPresentation !== undefined,
-          )}
+          status={activityStatus}
           stopPresentation={stopPresentation}
+          stopReviewId={stopReviewKey ? reviewId(stopReviewKey) : undefined}
+          activityTrigger={
+            liveActivityRun === undefined ? undefined : activityTrigger(liveActivityRun, true)
+          }
         />
       )}
       {!historyOnly && turnCompleted ? (
@@ -400,7 +492,9 @@ function Transcript({
   return historyOnly ? (
     messages
   ) : (
-    <div className={`agent-surface__conversation ${timeline.history}`}>{messages}</div>
+    <div className={`agent-surface__conversation ${timeline.history}`} tabIndex={-1}>
+      {messages}
+    </div>
   );
 }
 

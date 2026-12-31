@@ -153,7 +153,7 @@ for (const theme of ['light', 'dark']) {
       await page.goto('/agents/agt_contract');
       const toggle = page.getByRole('button', { name: 'View activity', exact: true });
       const elapsed = async () => {
-        const text = await page.locator('.thinking__elapsed').innerText();
+        const text = await page.locator('[data-tone=active] time').innerText();
         expect(text).toMatch(/^\d+[dhms](?: \d+[hms])?$/);
         const seconds = { d: 86400, h: 3600, m: 60, s: 1 };
         return [...text.matchAll(/(\d+)([dhms])/g)].reduce(
@@ -166,16 +166,16 @@ for (const theme of ['light', 'dark']) {
       expect(boundary.unexpected).toEqual([]);
       await expect.poll(() => stream !== undefined && !stream.destroyed).toBe(true);
       expect(await elapsed()).toBeGreaterThanOrEqual(120);
-      await toggle.focus();
-      await page.keyboard.press('Enter');
-      await expect(toggle).toBeFocused();
-      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-      await expect(page.locator('.thinking__activity')).toHaveCount(2);
-      const command = page.getByRole('article', { name: 'Tool call: Run tests', exact: true });
-      await expect(page.locator('.agent-event--tool')).toHaveCount(1);
-      await expect(command.getByRole('img', { name: 'In progress' })).toBeVisible();
+      await toggle.press('Enter');
+      const panel = page.getByRole('dialog', { name: 'Activity' });
+      const command = panel.getByRole('article', { name: 'Command 1' });
+      await expect(panel.getByRole('button', { name: 'Close' })).toBeFocused();
+      await expect(panel.getByRole('article')).toHaveCount(2);
+      await expect(command.getByText('Running', { exact: true })).toBeVisible();
       emit('REASONING_MESSAGE_CONTENT', { messageId: 'reason', delta: 'Inspecting dependencies' });
-      await expect(page.locator('.thinking__reasoning')).toHaveText('Inspecting dependencies');
+      await expect(panel.getByText('Inspecting dependencies')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(toggle).toBeFocused();
       const beforeGrowth = await activityAnchors(page);
       const text = 'Live progress remains readable.\n\n'.repeat(70);
       const messageSeq = append({ type: 'agent_message', content: text });
@@ -198,20 +198,19 @@ for (const theme of ['light', 'dark']) {
         { toolCallId: 'fast', 'cma:status': 'completed' },
         append({ type: 'tool_call_updated', call_id: 'fast', status: 'completed' }),
       );
-      await expect(page.locator('.thinking__activity')).toHaveCount(1);
       await expectStableActivity(page, toolAnchors);
-      await page.locator('.tool-calls__toggle[aria-expanded="false"]').click();
-      await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);
-      await expect(command.getByRole('img', { name: 'In progress' })).toBeVisible();
+      await toggle.press('Enter');
+      await expect(panel.getByRole('button', { name: 'Step 2 Completed' })).toBeVisible();
+      await expect(command.getByText('Running', { exact: true })).toBeVisible();
       emit(
         'TOOL_CALL_END',
         { toolCallId: 'slow', 'cma:status': 'failed' },
         append({ type: 'tool_call_updated', call_id: 'slow', status: 'failed' }),
       );
-      await expect(page.locator('.thinking__activity')).toHaveCount(0);
+      await expect(command.getByText('Failed', { exact: true })).toBeVisible();
       await expectStableActivity(page, toolAnchors);
+      await page.keyboard.press('Escape');
       await checkShifts();
-      await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);
       const beforeNavigation = await elapsed();
       await page.locator('.sidebar').getByRole('link', { name: 'CMA home', exact: true }).click();
       await expect(toggle).toHaveCount(0);
@@ -219,13 +218,15 @@ for (const theme of ['light', 'dark']) {
       await page.goBack();
       await expect(toggle).toBeVisible();
       expect(await elapsed()).toBeGreaterThanOrEqual(beforeNavigation);
-      await page.locator('.tool-calls__toggle[aria-expanded="false"]').click();
-      await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);
+      await toggle.press('Enter');
+      await expect(command.getByText('Failed', { exact: true })).toBeVisible();
+      await page.keyboard.press('Escape');
       await page.reload();
       await expect(toggle).toBeVisible();
       expect(await elapsed()).toBeGreaterThanOrEqual(beforeNavigation);
-      await page.locator('.tool-calls__toggle[aria-expanded="false"]').click();
-      await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);
+      await toggle.press('Enter');
+      await expect(command.getByText('Failed', { exact: true })).toBeVisible();
+      await page.keyboard.press('Escape');
       await expect.poll(() => stream !== undefined && !stream.destroyed).toBe(true);
       completed = true;
       emit(
@@ -233,8 +234,11 @@ for (const theme of ['light', 'dark']) {
         { outcome: { type: 'complete' } },
         append({ type: 'turn_completed', turn_sequence: 1 }),
       );
-      await expect(toggle).toHaveCount(0);
-      await expect(page.locator('.agent-event--tool')).toHaveCount(2);
+      await expect(
+        page.getByRole('region', { name: 'What the agent is working through' }),
+      ).toHaveCount(0);
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(page.locator('.agent-event--tool')).toHaveCount(0);
       expect(boundary.writes).toEqual([]);
       expect(boundary.unexpected).toEqual([]);
       expect(boundary.errors).toEqual([]);

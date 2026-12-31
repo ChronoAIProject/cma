@@ -54,21 +54,19 @@ test('LOCAL completed-turn recovery agrees across task, header and tools after r
     const progress = page.locator('.active-thinking');
     await expect(progress.getByText('Running a tool', { exact: true })).toBeVisible();
     await page.getByRole('button', { name: 'View activity', exact: true }).click();
-    await expect(page.locator('.thinking__activity')).toContainText(
-      'Inspect synthetic file - running',
-    );
+    const panel = page.getByRole('dialog', { name: 'Activity' });
+    await expect(panel.getByRole('button', { name: /Step 1 Running/ })).toBeVisible();
     fixture.gap(1);
     await expect(
       conversationStatus(page, 'Live reply may be incomplete. Waiting for recorded output.'),
     ).toHaveCount(1);
     complete(fixture);
     await expect(page.getByText('Synthetic final answer', { exact: true })).toBeVisible();
-    await page.locator('.tool-calls__toggle').click();
-    await expect(
-      page
-        .getByRole('article', { name: 'Tool call: Inspect synthetic file' })
-        .getByRole('img', { name: 'Completed', exact: true }),
-    ).toBeVisible();
+    const result = panel.getByRole('button', { name: /Step 1 Completed/ });
+    await expect(result).toBeVisible();
+    await result.click();
+    await expect(panel.getByText('Inspect synthetic file', { exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
     await expect(task(page)).toHaveAccessibleName(/Turn ended/);
     await expect(headerStatus(page, 'Ready')).toBeVisible();
     await expect(progress.getByText('Turn ended', { exact: true })).toHaveCount(0);
@@ -144,10 +142,8 @@ test('LOCAL running reload shows loading until activity is known, then agrees wi
     await expect(headerStatus(page, 'Working')).toBeVisible();
     const activity = page.getByRole('button', { name: 'View activity', exact: true });
     await activity.click();
-    await expect(activity).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.locator('.thinking__activity')).toContainText(
-      'Inspect synthetic file - running',
-    );
+    const panel = page.getByRole('dialog', { name: 'Activity' });
+    await expect(panel.getByRole('button', { name: /Step 1 Running/ })).toBeVisible();
     fixture.holdSnapshot = true;
     await page.reload();
     await expect.poll(() => fixture.snapshots).toBe(4);

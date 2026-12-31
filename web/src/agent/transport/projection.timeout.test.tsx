@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import fixture from '../../test/agentTurnTimeout.fixture.json';
 import {
@@ -43,13 +43,17 @@ it('decodes the public fixture and keeps partial activity nonterminal regardless
   expect(screen.getByText('Synthetic retained partial output.')).toBeVisible();
   expect(screen.getByRole('button', { name: 'View activity' })).toBeVisible();
   expect(view.container.querySelector('.thinking time')).toBeNull();
-  expect(view.container.querySelector('.thinking__elapsed')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
+  expect(screen.getByText('Elapsed')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
   act(() => vi.advanceTimersByTime(86_400_000));
   expect(screen.getByText('No new activity seen here')).toBeVisible();
   view.unmount();
   const remount = render(<MessageStream conversation={snapshot()} onApproval={vi.fn()} />);
   expect(remount.container.querySelector('.thinking time')).toBeNull();
-  expect(remount.container.querySelector('.thinking__elapsed')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
+  expect(screen.getByText('Elapsed')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
   expect(screen.queryByText('No new activity seen here')).toBeNull();
   expect(screen.queryByText(/has ended|Waiting for your approval/)).toBeNull();
   expect(state).toEqual(before);

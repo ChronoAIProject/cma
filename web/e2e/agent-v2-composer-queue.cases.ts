@@ -171,7 +171,8 @@ for (const theme of ['light', 'dark']) {
         status: 'running',
         output: { text: 'Recorded command output', truncated: false },
       });
-      await expect(page.getByLabel('Latest recorded output')).toHaveText('Recorded command output');
+      await expect(page.getByLabel('Latest recorded output')).toHaveCount(0);
+      await expect(page.getByText('Running a tool', { exact: true })).toBeVisible();
       const activity = page.getByRole('button', { name: 'View activity', exact: true });
       await page.setViewportSize({ width: 195, height: 422 });
       const transcript = page.locator('.agent-surface__conversation');
@@ -189,21 +190,18 @@ for (const theme of ['light', 'dark']) {
           ),
       );
       await page.getByRole('button', { name: 'More Agent actions' }).focus();
-      for (const control of [
-        transcript.getByRole('button', { name: /Continue original work/ }),
-        transcript.getByRole('button', { name: 'View in Operations' }),
-        activity,
-      ]) {
-        await page.keyboard.press('Tab');
-        await expect(control).toBeFocused();
-        await expect(control).toBeInViewport({ ratio: 1 });
-      }
+      await page.keyboard.press('Tab');
+      await expect(activity).toBeFocused();
+      await expect(activity).toBeInViewport({ ratio: 1 });
       const remove = page.getByRole('button', { name: 'Remove queued message 1', exact: true });
       await remove.focus();
       await expect(remove).toBeInViewport({ ratio: 1 });
       await page.setViewportSize({ width: 390, height: 844 });
       await activity.click();
-      await expect(page.locator('.thinking__activity')).toContainText('Continue original work');
+      const panel = page.getByRole('dialog', { name: 'Activity' });
+      await panel.getByRole('button', { name: /Command 1 Running/ }).click();
+      await expect(panel.getByLabel('Recorded output')).toHaveText('Recorded command output');
+      await page.keyboard.press('Escape');
       await field.fill('Keep this next draft');
       await page.getByRole('button', { name: 'Remove queued message 1', exact: true }).click();
       await expect(
@@ -222,15 +220,16 @@ for (const theme of ['light', 'dark']) {
       fixture.append({ type: 'message', role: 'assistant', content: 'The command failed.' });
       fixture.append({ type: 'turn_completed', turn_sequence: 1 });
       await page.setViewportSize({ width: 195, height: 422 });
-      const failedCommand = transcript.getByRole('article', {
-        name: 'Tool call: Continue original work',
-      });
-      await expect(failedCommand.getByRole('img', { name: 'Failed' })).toBeVisible();
-      const failedSummary = failedCommand.getByRole('button', { name: /Continue original work/ });
-      await failedSummary.focus();
-      await expect(failedSummary).toBeFocused();
-      await failedSummary.scrollIntoViewIfNeeded();
-      await expect(failedSummary).toBeInViewport({ ratio: 1 });
+      const failedActivity = transcript.getByRole('button', { name: 'View activity' });
+      await failedActivity.scrollIntoViewIfNeeded();
+      await expect(failedActivity).toBeInViewport({ ratio: 1 });
+      await failedActivity.press('Enter');
+      const failedStep = panel.getByRole('button', { name: 'Command 1 Failed' });
+      await expect(failedStep).toBeVisible();
+      await failedStep.press('Enter');
+      await expect(panel.getByLabel('Recorded output')).toHaveText('Recorded command output');
+      await page.keyboard.press('Escape');
+      await expect(failedActivity).toBeFocused();
 
       const actions = transcript.getByRole('group', { name: 'Message actions', exact: true });
       const copy = actions.getByRole('button', { name: 'Copy content', exact: true });
@@ -247,7 +246,7 @@ for (const theme of ['light', 'dark']) {
         .poll(() => transcript.evaluate((element) => element.scrollWidth - element.clientWidth))
         .toBe(0);
       await expect(improve).toBeInViewport({ ratio: 1 });
-      for (const control of [improve, helpful, copy, failedSummary]) {
+      for (const control of [improve, helpful, copy, failedActivity]) {
         await control.focus();
         await control.scrollIntoViewIfNeeded();
         await expect(control).toHaveCSS('outline-width', '2px');
@@ -268,19 +267,16 @@ for (const theme of ['light', 'dark']) {
         ).toBe(true);
       }
       expect(
-        await failedSummary.evaluate((button) => {
+        await failedActivity.evaluate((button) => {
           const bounds = button.getBoundingClientRect();
           const inset = -parseFloat(getComputedStyle(button).outlineOffset);
           const range = document.createRange();
-          const labels = button.querySelectorAll(':scope > span:not([aria-hidden])');
-          return Array.from(labels, (label) => {
-            range.selectNodeContents(label);
-            return Array.from(range.getClientRects()).every(
-              (line) => line.left >= bounds.left + inset && line.right <= bounds.right - inset,
-            );
-          });
+          range.selectNodeContents(button);
+          return Array.from(range.getClientRects()).every(
+            (line) => line.left >= bounds.left + inset && line.right <= bounds.right - inset,
+          );
         }),
-      ).toEqual([true, true, true]);
+      ).toBe(true);
       await page.screenshot({ path: info.outputPath('failed-summary-focus.png') });
     } finally {
       await fixture.close(page);

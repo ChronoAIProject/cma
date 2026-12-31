@@ -28,6 +28,7 @@ test('LOCAL a transcript commit during a pointer click preserves the tool disclo
   });
   fixture.append({ type: 'tool_updated', call_id: 'read', status: 'completed', title: null });
   fixture.append({ type: 'message', role: 'assistant', content: `${paragraph}\n\n`.repeat(70) });
+  fixture.append({ type: 'turn_completed', turn_sequence: 1 });
 
   try {
     await fixture.route(page, baseURL);
@@ -35,7 +36,7 @@ test('LOCAL a transcript commit during a pointer click preserves the tool disclo
     await expect.poll(() => fixture.streams.size).toBe(1);
     const scroller = page.locator('.agent-surface__conversation');
     await expect.poll(() => distanceFromEnd(scroller)).toBeLessThanOrEqual(2);
-    const group = page.getByRole('button', { name: /^Read 1 file\b/ });
+    const group = page.getByRole('button', { name: 'View activity' });
     await expect(group).toHaveAttribute('aria-expanded', 'false');
 
     // Suppress scroll delivery so the layout commit observes the new offset first.
@@ -56,7 +57,11 @@ test('LOCAL a transcript commit during a pointer click preserves the tool disclo
     await page.mouse.up();
 
     await expect(group).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByRole('article', { name: 'Tool call: Read package' })).toBeInViewport();
+    await expect(
+      page
+        .getByRole('dialog', { name: 'Activity' })
+        .getByRole('button', { name: 'Step 1 Completed' }),
+    ).toBeInViewport();
     expect(fixture.errors).toEqual([]);
     expect(fixture.boundary.errors).toEqual([]);
   } finally {

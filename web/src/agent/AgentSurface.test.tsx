@@ -402,12 +402,12 @@ it('names the full lineage and exposes messages, approvals, tools, reasoning, us
   expect(screen.queryByRole('navigation', { name: 'Breadcrumb' })).not.toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Agent one' })).toBeInTheDocument();
   expect(screen.getByText('The repository is ready.')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'View activity' })).not.toBeInTheDocument();
-  await actor.click(screen.getByRole('button', { name: 'Typecheck' }));
-  const tool = screen.getByRole('article', { name: 'Tool call: Typecheck' });
-  expect(within(tool).getByRole('img', { name: 'Completed' })).toBeInTheDocument();
-  await actor.click(within(tool).getByRole('button', { name: /Typecheck/ }));
-  const details = screen.getByRole('dialog', { name: 'Tool details' });
+  const activity = screen.getByRole('button', { name: 'View activity' });
+  expect(activity).toHaveAttribute('aria-expanded', 'false');
+  await actor.click(activity);
+  const details = screen.getByRole('dialog', { name: 'Activity' });
+  const tool = within(details).getByRole('article', { name: 'Step 1' });
+  await actor.click(within(tool).getByRole('button', { name: 'Step 1 Completed' }));
   expect(within(details).getByText('Typecheck', { selector: 'pre' })).toBeVisible();
   expect(within(tool).queryByTitle('Recorded tool interval')).not.toBeInTheDocument();
   await actor.keyboard('{Escape}');

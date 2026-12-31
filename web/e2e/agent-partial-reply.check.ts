@@ -104,8 +104,11 @@ for (const theme of ['light', 'dark'] as const) {
       await fixture.route(page, baseURL!);
       await page.goto('/agents/agt_contract');
       await expect.poll(() => fixture.streams.size).toBe(1);
-      const command = page.getByRole('article', { name: 'Tool call: Check sample', exact: true });
-      const details = command.getByRole('button', { name: /Check sample/ });
+      const entry = page.getByRole('button', { name: 'View activity' });
+      await entry.click();
+      const panel = page.getByRole('dialog', { name: 'Activity' });
+      const command = panel.getByRole('article', { name: 'Command 1' });
+      const details = command.getByRole('button', { name: /^Command 1 / });
       await details.click();
       await expect(details).toHaveAttribute('aria-expanded', 'true');
 
@@ -128,7 +131,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.screenshot({ path: info.outputPath('01-command-open.png') });
 
       fixture.append({ type: 'tool_updated', call_id: 'review', title: null, status: 'completed' });
-      await expect(command.getByRole('img', { name: 'Completed' })).toBeVisible();
+      await expect(command.getByText('Completed', { exact: true })).toBeVisible();
       await expect(details).toHaveAttribute('aria-expanded', 'true');
       await expect(details).toBeFocused();
       await expect(command.getByLabel('Recorded output')).toHaveText('Sample checked.');
@@ -145,6 +148,8 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByText('The sample is ready.', { exact: true })).toBeVisible();
       await expect(warning).toHaveCount(0);
       await expect(details).toHaveAttribute('aria-expanded', 'true');
+      await page.keyboard.press('Escape');
+      await expect(entry).toBeFocused();
       await page.screenshot({ path: info.outputPath('04-recorded.png') });
     } finally {
       await fixture.close(page);

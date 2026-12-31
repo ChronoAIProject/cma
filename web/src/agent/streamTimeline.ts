@@ -1,20 +1,13 @@
 import type { ConversationMessage, ConversationState, ToolCall } from './model';
-import {
-  groupToolCalls,
-  type Entry,
-  type OptimisticEntry,
-  type TimelineEntry,
-  type TimelineItem,
-} from './timeline';
+import type { Entry, OptimisticEntry, TimelineEntry } from './timeline';
 import type { OptimisticMessage } from './optimisticMessages';
-import { isPendingTool, toolOutcome } from './toolStatus';
 
 const entryCache = new WeakMap<Entry['item'], Entry>();
 const emptyTail: readonly OptimisticMessage[] = [];
 
 /** React identity follows a turn across its live and durable message ids. */
-export function messageStreamKey(item: TimelineItem): string {
-  if (item.kind === 'tools') return item.id;
+export function messageStreamKey(item: TimelineEntry): string {
+  if (item.kind === 'tool') return `activity:${JSON.stringify(item.item.runId ?? null)}`;
   if (item.kind === 'optimistic') return optimisticStreamKey(item.item);
   if (item.kind === 'message') {
     const message = item.item;
@@ -144,31 +137,30 @@ function layout(entries: readonly Entry[], bound: readonly OptimisticEntry[]) {
     if (message.role === previousRole) continued.add(message.id);
     previousRole = message.role;
   }
-  const items = groupToolCalls(ordered);
+  const items = ordered;
   const positions = new Map<string, number>();
   items.forEach((item, index) => {
-    if (item.kind === 'tools')
-      for (const tool of item.items) positions.set(`tool:${tool.id}`, index);
-    else if (item.kind === 'optimistic') positions.set(messageStreamKey(item), index);
-    else positions.set(`${item.kind}:${item.item.id}`, index);
+    positions.set(
+      item.kind === 'optimistic' ? messageStreamKey(item) : `${item.kind}:${item.item.id}`,
+      index,
+    );
   });
   return { items, positions, finalReply, continued, tail: emptyTail };
 }
 
 export function createStreamTimeline() {
-  const liveCommands = new Map<string, { order: number | undefined; interacted: boolean }>();
+  let toolCallsByTurn = new Map<string | undefined, ToolCall[]>();
+  let toolMarkers: readonly Entry[] = [];
   let previous:
     | {
         conversation: ConversationState;
-        showLiveCommands: boolean;
         entries: readonly Entry[];
         bound: readonly OptimisticEntry[];
-        projection: ReturnType<typeof layout>;
+        result: ReturnType<typeof layout> & { toolCallsByTurn: typeof toolCallsByTurn };
       }
     | undefined;
   const project = (
     conversation: ConversationState,
-    showLiveCommands = false,
     optimistic: readonly OptimisticMessage[] = [],
   ) => {
     const before = previous?.conversation;
@@ -188,23 +180,15 @@ export function createStreamTimeline() {
       : bound.filter(
           (entry, index) => !sameOptimisticPresentation(previous!.bound[index]!.item, entry.item),
         );
-    if (before?.agentIncarnation !== conversation.agentIncarnation) liveCommands.clear();
-    const activeRunId = conversation.activeRunId;
-    for (const tool of conversation.toolCalls) {
-      if (
-        showLiveCommands &&
-        tool.kind === 'execute' &&
-        toolOutcome(tool, activeRunId) === 'running' &&
-        !liveCommands.has(tool.id)
-      )
-        liveCommands.set(tool.id, { order: tool.order, interacted: false });
+    if (before?.toolCalls !== conversation.toolCalls) {
+      toolCallsByTurn = new Map();
+      for (const tool of conversation.toolCalls) {
+        const calls = toolCallsByTurn.get(tool.runId);
+        if (calls) calls.push(tool);
+        else toolCallsByTurn.set(tool.runId, [tool]);
+      }
+      toolMarkers = [...toolCallsByTurn.values()].map(([first]) => entry('tool', first!));
     }
-    const liveCommand = (tool: ToolCall) => {
-      if (!showLiveCommands) return;
-      const seen = liveCommands.get(tool.id);
-      if (seen?.interacted || (activeRunId !== undefined && tool.runId === activeRunId))
-        return seen;
-    };
     if (
       before !== undefined &&
       before.agentIncarnation === conversation.agentIncarnation &&
@@ -213,12 +197,10 @@ export function createStreamTimeline() {
       before.approvals === conversation.approvals &&
       before.plans === conversation.plans &&
       before.recovery === conversation.recovery &&
-      before.activeRunId === conversation.activeRunId &&
-      previous?.showLiveCommands === showLiveCommands &&
       !boundMoved &&
       updatedBound.length === 0
     )
-      return tail.length === 0 ? previous!.projection : { ...previous!.projection, tail };
+      return tail.length === 0 ? previous!.result : { ...previous!.result, tail };
     const entries: Entry[] = [
       ...conversation.messages
         .filter(
@@ -231,13 +213,7 @@ export function createStreamTimeline() {
             ),
         )
         .map((item) => entry('message', item)),
-      ...conversation.toolCalls.flatMap((item) => {
-        const command = liveCommand(item);
-        if (command) return [entry('command', { ...item, order: command.order })];
-        if (activeRunId !== undefined && item.runId === activeRunId && isPendingTool(item))
-          return [];
-        return [entry('tool', item)];
-      }),
+      ...toolMarkers,
       ...conversation.approvals.map((item) => entry('approval', item)),
       ...conversation.plans
         .filter((item) => item.entries.length > 0 || item.incomplete)
@@ -255,21 +231,13 @@ export function createStreamTimeline() {
     ) {
       projection = layout(entries, bound);
     } else {
-      projection = previous.projection;
-      let items: TimelineItem[] | undefined;
+      projection = previous.result;
+      let items: TimelineEntry[] | undefined;
       entries.forEach((item, index) => {
         if (item === previous!.entries[index]) return;
         items ??= [...projection.items];
         const position = projection.positions.get(`${item.kind}:${item.item.id}`)!;
-        const current = items[position]!;
-        if (current.kind === 'tools' && item.kind === 'tool') {
-          const tools = current.items.map((tool) => (tool.id === item.item.id ? item.item : tool));
-          items[position] = {
-            ...current,
-            items: tools,
-            failed: tools.some((tool) => toolOutcome(tool, undefined) === 'failed'),
-          };
-        } else items[position] = item;
+        items[position] = item;
       });
       for (const item of updatedBound) {
         const position = projection.positions.get(messageStreamKey(item));
@@ -279,14 +247,9 @@ export function createStreamTimeline() {
       }
       if (items !== undefined) projection = { ...projection, items };
     }
-    previous = { conversation, showLiveCommands, entries, bound, projection };
-    return tail.length === 0 ? projection : { ...projection, tail };
+    const result = { ...projection, toolCallsByTurn };
+    previous = { conversation, entries, bound, result };
+    return tail.length === 0 ? result : { ...result, tail };
   };
-  return {
-    project,
-    keepLiveCommand(id: string) {
-      const command = liveCommands.get(id);
-      if (command) command.interacted = true;
-    },
-  };
+  return { project };
 }
