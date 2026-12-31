@@ -1412,13 +1412,12 @@ pub fn check_creation_submission_receipt(
     };
     assert(linked && exact == CreationSubmissionReceipt::LinkedAgent(id)); // checks creation_submission_receipt_rule with check_creation_submission_receipt in creation_submission_reuses_only_receipts_for_its_operation
     assert(closed is Conflict);
-    match receipt {
-        CreationBegin::Acquired(fence) =>
-            assert(selected == CreationSubmissionReceipt::Acquired(fence)),
-        CreationBegin::Existing { operation_id: None, .. } =>
-            assert(selected is Conflict),
-        _ => {},
-    }
+    let ghost other = match receipt {
+        CreationBegin::Acquired(fence) => selected == CreationSubmissionReceipt::Acquired(fence),
+        CreationBegin::Existing { operation_id: None, .. } => selected is Conflict,
+        _ => true,
+    };
+    assert(other);
 }
 
 
