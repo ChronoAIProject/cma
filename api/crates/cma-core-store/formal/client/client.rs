@@ -857,3 +857,4 @@ mod sealed_retirement_discovery_client;
 mod snapshot_agent_projection_client;
 mod work_lease_parent_client;
 mod work_lease_update_client;
+mod sandbox_summary_projection_client;

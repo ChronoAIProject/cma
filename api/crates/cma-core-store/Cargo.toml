@@ -1473,3 +1473,33 @@ items = [
     "work_lease_update::rules::retain_work_step",
     "work_lease_update::rules::acquisition_is_short",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read bounded personal Sandbox summaries with exact indexed and aggregate evidence."
+items = [
+    "sandbox_summary_projection",
+    "sandbox_summary_projection::inventory_policy_projection",
+    "sandbox_summary_projection::root_projection_stage",
+    "sandbox_summary_projection::projected_root_document",
+    "sandbox_summary_projection::read_summary_sandbox",
+    "sandbox_summary_projection::rules",
+    "sandbox_summary_projection::rules::summary_uses_full_root",
+    "sandbox_summary_projection::rules::summary_shape_allowed",
+    "sandbox_summary_projection::rules::summary_nullable_matches",
+    "sandbox_summary_projection::rules::summary_pending_matches",
+    "sandbox_summary_projection::rules::SummaryMirror",
+    "sandbox_summary_projection::rules::SummaryMirror::Null",
+    "sandbox_summary_projection::rules::SummaryMirror::Text",
+    "sandbox_summary_projection::rules::SummaryMirror::Unusable",
+    "sandbox_summary_projection::rules::SummaryShape",
+    "sandbox_summary_projection::rules::SummaryShape::revision",
+    "sandbox_summary_projection::rules::SummaryShape::name_bytes",
+    "sandbox_summary_projection::rules::SummaryShape::has_name",
+    "sandbox_summary_projection::rules::SummaryShape::max_workspaces",
+    "sandbox_summary_projection::rules::SummaryShape::max_agents",
+    "sandbox_summary_projection::rules::SummaryShape::status",
+    "sandbox_summary_projection::rules::SummaryShape::has_failure",
+    "sandbox_summary_projection::rules::SummaryShape::has_runtime",
+    "sandbox_summary_projection::rules::SummaryShape::has_retired_at",
+]

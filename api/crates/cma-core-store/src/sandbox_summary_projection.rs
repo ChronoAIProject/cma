@@ -23,12 +23,22 @@ use layer2_core::sandbox::{
 use mongodb::bson::{doc, Bson, Document};
 use serde::Deserialize;
 
-use crate::sandbox_storage::{i64_field_matches, nullable, signed, string_field_matches};
+use crate::sandbox_storage::signed;
+use crate::snapshot_agent_projection::rules::{
+    projection_revision_matches, projection_text_matches,
+};
+
+pub mod rules;
+use rules::{
+    summary_nullable_matches, summary_pending_matches, summary_shape_allowed,
+    summary_uses_full_root, SummaryMirror, SummaryShape,
+};
 
 const FULL_ROOT_FLAG: &str = "summary_full_root";
 
 /// Minimal projection for the `resource_policies` `$lookup` needed by
 /// `validate_inventory_policy` (`records::read_policy`).
+// formal: no decision — Return the literal resource-policy inventory projection.
 pub fn inventory_policy_projection() -> Document {
     doc! {
         "_id": 1,
@@ -45,6 +55,7 @@ pub fn inventory_policy_projection() -> Document {
 /// parked image-update rollbacks (where `retirement_admissible` runs full
 /// `Sandbox::validate()`), or historical checkpoint captures retain the full
 /// root document.
+// formal: no decision — Encode the literal MongoDB projection and full-root fallback.
 pub fn root_projection_stage() -> Document {
     doc! {
         "$replaceWith": {
@@ -57,6 +68,7 @@ pub fn root_projection_stage() -> Document {
     }
 }
 
+// formal: no decision — Return the literal server expression for the original full-root conditions.
 fn needs_full_root() -> Document {
     doc! {
         "$or": [
@@ -70,6 +82,7 @@ fn needs_full_root() -> Document {
     }
 }
 
+// formal: no decision — Render the declared BSON projection and retain other types.
 fn project_object(path: &str, fields: Document) -> Document {
     doc! {
         "$cond": [
@@ -80,6 +93,7 @@ fn project_object(path: &str, fields: Document) -> Document {
     }
 }
 
+// formal: no decision — Return the original summary field projections.
 fn projected_record_document() -> Document {
     let profile = project_object(
         "$record.profile",
@@ -132,6 +146,7 @@ fn projected_record_document() -> Document {
     )
 }
 
+// formal: no decision — Return the original bounded root document.
 pub fn projected_root_document() -> Document {
     doc! {
         "_id": "$_id",
@@ -217,6 +232,7 @@ struct ProjectedSandboxRecord {
     revision: u64,
 }
 
+// formal: core — Select the original full or projected reader. | BSON flag and caller decoder | Consume the exact BSON boolean marker before dispatch. | rules::summary_uses_full_root
 pub fn read_summary_sandbox(
     row: &mut Document,
     read_sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
@@ -224,7 +240,7 @@ pub fn read_summary_sandbox(
     require_work_schema: fn(&Document) -> Result<(), String>,
     hydrate_sandbox_operation: fn(&mut Sandbox, &Document) -> Result<(), SandboxStoreError>,
 ) -> Result<Sandbox, SandboxStoreError> {
-    if row.remove(FULL_ROOT_FLAG) == Some(Bson::Boolean(true)) {
+    if summary_uses_full_root(row.remove(FULL_ROOT_FLAG).as_ref().and_then(Bson::as_bool)) {
         return read_sandbox(row);
     }
     read_projected_sandbox(
@@ -235,6 +251,7 @@ pub fn read_summary_sandbox(
     )
 }
 
+// formal: core — Keep the projected Sandbox fields and their indexed mirrors exact. | BSON, Work Schema, credential and runtime metadata | Preserve quarantine, schema and operation hydration refusals, then check shape and each mirror. | rules::summary_shape_allowed, rules::summary_nullable_matches, rules::summary_pending_matches, projection_text_matches, projection_revision_matches
 fn read_projected_sandbox(
     document: &Document,
     quarantined: fn(&Document) -> bool,
@@ -311,48 +328,81 @@ fn read_projected_sandbox(
     };
     hydrate_sandbox_operation(&mut sandbox, document)?;
 
-    let revision =
-        signed(sandbox.revision, "sandbox revision").map_err(SandboxStoreError::Corrupt)?;
-    let runtime_version = nullable(
-        sandbox
-            .runtime
-            .as_ref()
-            .map(|runtime| &runtime.runtime_version),
-    );
-    if sandbox.revision == 0
-        || sandbox.name.trim().is_empty()
-        || sandbox.name.len() > 64
-        || !(1..=16).contains(&sandbox.limits.max_workspaces)
-        || !(1..=16).contains(&sandbox.limits.max_agents_per_workspace)
-        || (sandbox.status == SandboxStatus::Failed) != sandbox.failure.is_some()
-        || (sandbox.status == SandboxStatus::Paused && sandbox.runtime.is_some())
-        || (sandbox.status == SandboxStatus::Retired) != sandbox.retired_at.is_some()
-        || !sandbox.credential.validate()
+    signed(sandbox.revision, "sandbox revision").map_err(SandboxStoreError::Corrupt)?;
+    let runtime_version = sandbox
+        .runtime
+        .as_ref()
+        .map(|runtime| runtime.runtime_version.as_str());
+    let lease_expiry = sandbox
+        .work
+        .lease
+        .as_ref()
+        .map(|lease| lease.expires_at.as_str());
+    if !summary_shape_allowed(SummaryShape {
+        revision: sandbox.revision,
+        name_bytes: sandbox.name.len(),
+        has_name: !sandbox.name.trim().is_empty(),
+        max_workspaces: sandbox.limits.max_workspaces,
+        max_agents: sandbox.limits.max_agents_per_workspace,
+        status: sandbox.status,
+        has_failure: sandbox.failure.is_some(),
+        has_runtime: sandbox.runtime.is_some(),
+        has_retired_at: sandbox.retired_at.is_some(),
+    }) || !sandbox.credential.validate()
         || layer2_core::seconds_from_rfc3339(&sandbox.created_at).is_none()
         || sandbox.status == SandboxStatus::Rotating
         || runtime_update_parked(&sandbox)
-        || !string_field_matches(document, "_id", sandbox.id.as_str())
-        || !string_field_matches(document, "owner", sandbox.owner.as_str())
-        || !string_field_matches(document, "name", &sandbox.name)
-        || !string_field_matches(document, "status", sandbox.status.name())
-        || document.get("runtime_version") != Some(&runtime_version)
-        || !string_field_matches(document, "updated_at", &sandbox.updated_at)
-        || !i64_field_matches(document, "revision", revision)
-        || document.get("retired_at") != Some(&nullable(sandbox.retired_at.as_ref()))
-        || !document
-            .get_bool("work_pending")
-            .is_ok_and(|pending| pending || sandbox.work.lease.is_none())
-        || !string_field_matches(document, "work_ready_at", &sandbox.work.ready_at)
-        || document.get("work_lease_expires_at")
-            != Some(&nullable(
-                sandbox.work.lease.as_ref().map(|lease| &lease.expires_at),
-            ))
+        || !projection_text_matches(
+            [
+                sandbox.id.as_str(),
+                sandbox.owner.as_str(),
+                sandbox.name.as_str(),
+                sandbox.status.name(),
+                sandbox.updated_at.as_str(),
+                sandbox.work.ready_at.as_str(),
+            ],
+            [
+                document.get_str("_id").ok(),
+                document.get_str("owner").ok(),
+                document.get_str("name").ok(),
+                document.get_str("status").ok(),
+                document.get_str("updated_at").ok(),
+                document.get_str("work_ready_at").ok(),
+            ],
+        )
+        || !summary_nullable_matches(
+            summary_mirror(document.get("runtime_version")),
+            runtime_version,
+        )
+        || !projection_revision_matches(sandbox.revision, document.get_i64("revision").ok())
+        || !summary_nullable_matches(
+            summary_mirror(document.get("retired_at")),
+            sandbox.retired_at.as_deref(),
+        )
+        || !summary_pending_matches(
+            document.get_bool("work_pending").ok(),
+            lease_expiry.is_some(),
+        )
+        || !summary_nullable_matches(
+            summary_mirror(document.get("work_lease_expires_at")),
+            lease_expiry,
+        )
     {
         return Err(corrupt());
     }
     Ok(sandbox)
 }
 
+// formal: no decision — Render the existing projected Sandbox corruption.
 fn corrupt() -> SandboxStoreError {
     SandboxStoreError::Corrupt("invalid projected Sandbox summary row".into())
+}
+
+// formal: no decision — Project BSON null, string and unsupported-or-missing fields for the mirror rule.
+fn summary_mirror(raw: Option<&Bson>) -> SummaryMirror<'_> {
+    match raw {
+        Some(Bson::Null) => SummaryMirror::Null,
+        Some(Bson::String(value)) => SummaryMirror::Text(value),
+        _ => SummaryMirror::Unusable,
+    }
 }

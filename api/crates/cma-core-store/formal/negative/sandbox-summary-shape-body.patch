@@ -1,0 +1,7 @@
+--- a/src/sandbox_summary_projection/rules.rs
++++ b/src/sandbox_summary_projection/rules.rs
+@@ -32,3 +32,3 @@
+         && shape.has_name
+-        && shape.name_bytes <= 64
++        && shape.name_bytes < 64
+         && (1..=16).contains(&shape.max_workspaces)

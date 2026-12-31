@@ -1225,3 +1225,5 @@ mod snapshot_agent_projection;
 mod work_lease_parent;
 #[path = "boundary/work_lease_update.rs"]
 mod work_lease_update;
+#[path = "boundary/sandbox_summary_projection.rs"]
+mod sandbox_summary_projection;
