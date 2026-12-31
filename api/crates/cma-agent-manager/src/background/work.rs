@@ -188,10 +188,10 @@ impl BackgroundWork {
 
     // formal: core — Reserve one dedicated slot before constructing the new work handle. | background_reservation::reservation_plan
     pub fn reserve_startup_attempt(&self) -> Option<Self> {
-        Some(Self {
-            budget: self.budget.reserve(1)?,
-            ..self.clone()
-        })
+        let budget = BackgroundBudget::reserve(&self.budget, 1)?;
+        let mut work = self.clone();
+        work.budget = budget;
+        Some(work)
     }
 
     // formal: core — Apply the due state, startup or shared permit selection, and proved deferral delay. | background_work_decision::select_work_permit
