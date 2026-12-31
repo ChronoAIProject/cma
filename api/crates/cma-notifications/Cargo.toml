@@ -169,7 +169,9 @@ check = "exports"
 text = "Select authorized automatic notifications and stage the durable record in the cause's transaction."
 items = [
     "triggers",
-    "store::MongoNotifications::stage_automatic_notice",
+    "store::AutomaticNotifications",
+    "store::AutomaticNotifications::new",
+    "store::AutomaticNotifications::stage_automatic_notice",
     "triggers::PauseOrigin",
     "triggers::PauseOrigin::Inactivity",
     "triggers::PauseOrigin::Credit",
@@ -257,6 +259,13 @@ items = [
     "triggers::TextPart::Text",
     "triggers::TextPart::DeletionDate",
     "triggers::automatic_text_parts",
+    "triggers::ResourceObservation", "triggers::ResourceObservation::id",
+    "triggers::ResourceObservation::owner", "triggers::ResourceObservation::status",
+    "triggers::PublishedCause", "triggers::PublishedCause::SandboxPause",
+    "triggers::PublishedCause::RuntimeUpdate", "triggers::PublishedCause::PendingApproval",
+    "triggers::ActionablePublication", "triggers::ActionablePublication::owner",
+    "triggers::ActionablePublication::trigger", "triggers::ActionablePublication::action",
+    "triggers::plan_published_notice",
 ]
 
 [[package.metadata.cma.does_not]]

@@ -1460,11 +1460,13 @@ fn automatic_notices_preserve_the_cause_and_destination() {
     assert_eq!(
         plan_automatic_notice(AutomaticTrigger::CreditUsedUp {
             issuer: "issuer",
+            service: "cma",
             episode: "e1"
         }),
         Some(AutomaticNotice {
             cause: AutomaticCause::ExhaustedCredit {
                 issuer: "issuer",
+                service: "cma",
                 episode: "e1"
             },
             destination: AutomaticDestination::Usage,
@@ -1585,12 +1587,14 @@ fn automatic_upsert_is_insert_only_and_scoped_to_the_cause() {
     for owner in ["first", "second"] {
         let credit = AutomaticTrigger::CreditUsedUp {
             issuer: "nyx",
+            service: "cma",
             episode: "1",
         };
         let evidence = AvailableAction {
             subject: owner,
             cause: AutomaticCause::ExhaustedCredit {
                 issuer: "nyx",
+                service: "cma",
                 episode: "1",
             },
             action: AutomaticAction::AddCredit,
@@ -1600,7 +1604,11 @@ fn automatic_upsert_is_insert_only_and_scoped_to_the_cause() {
                 .unwrap()
                 .key
                 .cause,
-            CauseIdentity::BillingEpisode { owner, id: "1" }
+            CauseIdentity::BillingEpisode {
+                owner,
+                service: "cma",
+                id: "1"
+            }
         );
     }
 }
@@ -1704,5 +1712,140 @@ fn automatic_text_parts_use_name_date_and_retained_version() {
             TextPart::Text("v1"),
             TextPart::Text(" and is paused."),
         ]
+    );
+}
+
+#[test]
+fn automatic_publication_uses_only_actionable_post_images() {
+    use cma_notifications::triggers::*;
+
+    let before = ResourceObservation {
+        id: "s1",
+        owner: "owner",
+        status: "pausing",
+    };
+    let paused = ResourceObservation {
+        status: "paused",
+        ..before
+    };
+    for origin in [
+        None,
+        Some("manual"),
+        Some("spend_stop"),
+        Some("prepaid_funding"),
+    ] {
+        assert_eq!(
+            plan_published_notice(
+                before,
+                paused,
+                PublishedCause::SandboxPause {
+                    operation: "op",
+                    retained_origin: origin
+                }
+            ),
+            None
+        );
+    }
+    let pause = PublishedCause::SandboxPause {
+        operation: "op",
+        retained_origin: Some("inactivity"),
+    };
+    assert_eq!(
+        plan_published_notice(before, paused, pause)
+            .unwrap()
+            .trigger,
+        AutomaticTrigger::SandboxPaused {
+            sandbox: "s1",
+            operation: "op",
+            origin: PauseOrigin::Inactivity
+        }
+    );
+    assert_eq!(
+        plan_published_notice(
+            before,
+            ResourceObservation {
+                owner: "other",
+                ..paused
+            },
+            pause
+        ),
+        None
+    );
+    assert_eq!(
+        plan_published_notice(before, ResourceObservation { id: "s2", ..paused }, pause),
+        None
+    );
+
+    let rotating = ResourceObservation {
+        status: "rotating",
+        ..before
+    };
+    let active = ResourceObservation {
+        status: "active",
+        ..paused
+    };
+    let success = PublishedCause::RuntimeUpdate {
+        operation: "up",
+        rollback: false,
+    };
+    let failure = PublishedCause::RuntimeUpdate {
+        operation: "up",
+        rollback: true,
+    };
+    assert_eq!(
+        plan_published_notice(rotating, active, success)
+            .unwrap()
+            .trigger,
+        AutomaticTrigger::RuntimeUpdateFinished {
+            sandbox: "s1",
+            operation: "up"
+        }
+    );
+    assert_eq!(plan_published_notice(rotating, paused, success), None);
+    for after in [paused, active] {
+        assert_eq!(
+            plan_published_notice(rotating, after, failure)
+                .unwrap()
+                .trigger,
+            AutomaticTrigger::RuntimeUpdateFailed {
+                sandbox: "s1",
+                operation: "up"
+            }
+        );
+    }
+
+    let agent = ResourceObservation {
+        id: "a1",
+        owner: "owner",
+        status: "working",
+    };
+    let waiting = ResourceObservation {
+        status: "waiting_approval",
+        ..agent
+    };
+    let request = PublishedCause::PendingApproval {
+        agent: "a1",
+        request: "r1",
+    };
+    assert_eq!(
+        plan_published_notice(agent, waiting, request)
+            .unwrap()
+            .trigger,
+        AutomaticTrigger::AgentApproval {
+            agent: "a1",
+            request: "r1"
+        }
+    );
+    assert_eq!(plan_published_notice(agent, agent, request), None);
+    assert_eq!(
+        plan_published_notice(
+            agent,
+            waiting,
+            PublishedCause::PendingApproval {
+                agent: "a2",
+                request: "r1"
+            }
+        ),
+        None
     );
 }

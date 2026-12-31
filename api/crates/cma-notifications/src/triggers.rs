@@ -68,6 +68,7 @@ pub enum AutomaticTrigger<'a> {
     },
     CreditUsedUp {
         issuer: &'a str,
+        service: &'a str,
         episode: &'a str,
     },
 }
@@ -95,6 +96,7 @@ pub enum AutomaticCause<'a> {
     },
     ExhaustedCredit {
         issuer: &'a str,
+        service: &'a str,
         episode: &'a str,
     },
 }
@@ -210,8 +212,16 @@ pub fn plan_automatic_notice(trigger: AutomaticTrigger<'_>) -> Option<AutomaticN
             kind: AutomaticKind::RuntimeUpdateFailed,
             action: AutomaticAction::ReviewFailedUpdate,
         },
-        AutomaticTrigger::CreditUsedUp { issuer, episode } => AutomaticNotice {
-            cause: AutomaticCause::ExhaustedCredit { issuer, episode },
+        AutomaticTrigger::CreditUsedUp {
+            issuer,
+            service,
+            episode,
+        } => AutomaticNotice {
+            cause: AutomaticCause::ExhaustedCredit {
+                issuer,
+                service,
+                episode,
+            },
             destination: AutomaticDestination::Usage,
             kind: AutomaticKind::CreditUsedUp,
             action: AutomaticAction::AddCredit,
@@ -296,15 +306,22 @@ pub fn prepare_automatic_notice<'a>(
                 && operation == retained
         }
         (
-            AutomaticCause::ExhaustedCredit { issuer, episode },
+            AutomaticCause::ExhaustedCredit {
+                issuer,
+                service,
+                episode,
+            },
             AutomaticCause::ExhaustedCredit {
                 issuer: actual,
+                service: actual_service,
                 episode: retained,
             },
         ) => {
             valid_direct_subject(issuer)
+                && valid_direct_subject(service)
                 && valid_direct_subject(episode)
                 && issuer == actual
+                && service == actual_service
                 && episode == retained
         }
         _ => false,
@@ -339,7 +356,11 @@ pub fn prepare_automatic_notice<'a>(
 pub enum CauseIdentity<'a> {
     Sequence(u64),
     Id(&'a str),
-    BillingEpisode { owner: &'a str, id: &'a str },
+    BillingEpisode {
+        owner: &'a str,
+        service: &'a str,
+        id: &'a str,
+    },
 }
 
 /// The store encodes this key as an ordered BSON document.
@@ -386,10 +407,15 @@ pub fn plan_automatic_upsert<'a>(
         AutomaticCause::RuntimeUpdate { sandbox, operation } => {
             (sandbox, CauseIdentity::Id(operation))
         }
-        AutomaticCause::ExhaustedCredit { issuer, episode } => (
+        AutomaticCause::ExhaustedCredit {
+            issuer,
+            service,
+            episode,
+        } => (
             issuer,
             CauseIdentity::BillingEpisode {
                 owner: recipient,
+                service,
                 id: episode,
             },
         ),
@@ -523,4 +549,130 @@ pub fn automatic_text_parts<'a>(copy: AutomaticCopy<'a>, name: &'a str) -> [Text
             TextPart::Text(""),
         ],
     }
+}
+
+/// One of the guarded producer's resource records, before or after publication.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ResourceObservation<'a> {
+    pub id: &'a str,
+    pub owner: &'a str,
+    pub status: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PublishedCause<'a> {
+    SandboxPause {
+        operation: &'a str,
+        retained_origin: Option<&'a str>,
+    },
+    RuntimeUpdate {
+        operation: &'a str,
+        rollback: bool,
+    },
+    PendingApproval {
+        agent: &'a str,
+        request: &'a str,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ActionablePublication<'a> {
+    pub owner: &'a str,
+    pub trigger: AutomaticTrigger<'a>,
+    pub action: AvailableAction<'a>,
+}
+
+/// Bind an actionable post-image to the actual resource and owner of its cause.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures published_notice_result(before, after, cause, result)))]
+pub fn plan_published_notice<'a>(
+    before: ResourceObservation<'a>,
+    after: ResourceObservation<'a>,
+    cause: PublishedCause<'a>,
+) -> Option<ActionablePublication<'a>> {
+    if before.id != after.id || before.owner != after.owner {
+        return None;
+    }
+    let object = after.id;
+    let (trigger, cause, action) = match cause {
+        PublishedCause::SandboxPause {
+            operation,
+            retained_origin,
+        } if before.status == "pausing"
+            && after.status == "paused"
+            && matches!(retained_origin, Some(origin) if origin == "inactivity") =>
+        {
+            (
+                AutomaticTrigger::SandboxPaused {
+                    sandbox: object,
+                    operation,
+                    origin: PauseOrigin::Inactivity,
+                },
+                AutomaticCause::Pause {
+                    sandbox: object,
+                    operation,
+                },
+                AutomaticAction::Resume,
+            )
+        }
+        PublishedCause::RuntimeUpdate {
+            operation,
+            rollback: false,
+        } if before.status == "rotating" && after.status == "active" => (
+            AutomaticTrigger::RuntimeUpdateFinished {
+                sandbox: object,
+                operation,
+            },
+            AutomaticCause::RuntimeUpdate {
+                sandbox: object,
+                operation,
+            },
+            AutomaticAction::OpenUpdatedSandbox,
+        ),
+        PublishedCause::RuntimeUpdate {
+            operation,
+            rollback: true,
+        } if before.status == "rotating"
+            && (after.status == "active" || after.status == "paused") =>
+        {
+            (
+                AutomaticTrigger::RuntimeUpdateFailed {
+                    sandbox: object,
+                    operation,
+                },
+                AutomaticCause::RuntimeUpdate {
+                    sandbox: object,
+                    operation,
+                },
+                AutomaticAction::ReviewFailedUpdate,
+            )
+        }
+        PublishedCause::PendingApproval { agent, request }
+            if agent == object && after.status == "waiting_approval" =>
+        {
+            (
+                AutomaticTrigger::AgentApproval {
+                    agent: object,
+                    request,
+                },
+                AutomaticCause::Approval {
+                    agent: object,
+                    request,
+                },
+                AutomaticAction::ReviewApproval,
+            )
+        }
+        _ => return None,
+    };
+    Some(ActionablePublication {
+        owner: after.owner,
+        trigger,
+        action: AvailableAction {
+            subject: after.owner,
+            cause,
+            action,
+        },
+    })
 }

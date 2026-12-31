@@ -1,13 +1,23 @@
+use cma_kit_mongo::majority_collection;
 use mongodb::{
-    bson::{doc, Bson},
-    ClientSession, Collection,
+    bson::{doc, Bson, Document},
+    ClientSession, Collection, Database,
 };
 
 use crate::triggers::{plan_automatic_upsert, AutomaticTrigger, AvailableAction, CauseIdentity};
 
-use super::MongoNotifications;
+pub struct AutomaticNotifications {
+    items: Collection<Document>,
+}
 
-impl MongoNotifications {
+impl AutomaticNotifications {
+    // formal: core — Bind the notification collection name to the majority handle. | rules::notification_schema
+    pub fn new(database: &Database) -> Self {
+        Self {
+            items: majority_collection(database, crate::rules::notification_schema().items),
+        }
+    }
+
     /// Stage an automatic notice inside the transaction that publishes its cause.
     ///
     /// The producer supplies ownership and action evidence from that transaction
@@ -26,12 +36,11 @@ impl MongoNotifications {
                 let cause = match write.key.cause {
                     CauseIdentity::Sequence(sequence) => Bson::String(sequence.to_string()),
                     CauseIdentity::Id(id) => Bson::String(id.to_owned()),
-                    CauseIdentity::BillingEpisode { owner, id } => {
-                        Bson::Document(doc! { "owner": owner, "id": id })
+                    CauseIdentity::BillingEpisode { owner, service, id } => {
+                        Bson::Document(doc! { "owner": owner, "service": service, "id": id })
                     }
                 };
-                let collection: Collection<mongodb::bson::Document> = self.items.clone_with_type();
-                collection
+                self.items
                     .update_one(
                         doc! { "_id": {
                             "kind": write.key.kind,

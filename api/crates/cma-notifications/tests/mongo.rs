@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use cma_notifications::{
     rules::{Audience, CredentialClass},
     service::{AdminAudience, AdminMessage, NotificationLink, RecipientStanding, SendError},
-    store::{notification_indexes, AdminAuthority, MongoNotifications},
+    store::{notification_indexes, AdminAuthority, AutomaticNotifications, MongoNotifications},
 };
 use cma_types::{Authorization, Caller, Capability, SubjectId};
 use mongodb::{
@@ -1273,7 +1273,7 @@ async fn admin_withdrawal_fences_presentation_and_replays_after_pruning() {
     database.drop().await.unwrap();
 }
 
-async fn automatic_notice_fixture() -> (Client, Database, MongoNotifications) {
+async fn automatic_notice_fixture() -> (Client, Database, AutomaticNotifications) {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").expect("disposable MongoDB fixture URI");
     let database_name = format!("notification_trigger_{}", uuid::Uuid::new_v4().simple());
     let mut options = ClientOptions::parse(&uri).await.unwrap();
@@ -1282,22 +1282,12 @@ async fn automatic_notice_fixture() -> (Client, Database, MongoNotifications) {
     let database = client.database(&database_name);
     prepare_collection_indexes(&database).await;
     database.create_collection("cause_fixture").await.unwrap();
-    let store = MongoNotifications::new(
-        &database,
-        Arc::new(Authority {
-            recipients: AtomicU64::new(1),
-            last_broadcast_cutoff: AtomicI64::new(0),
-            recipient_erasing: AtomicBool::new(false),
-            recipient_fence_unavailable: AtomicBool::new(false),
-            directory_unavailable: AtomicBool::new(false),
-            sender_fences: AtomicU64::new(0),
-        }),
-    );
+    let store = AutomaticNotifications::new(&database);
     (client, database, store)
 }
 
 async fn write_approval_notice(
-    store: &MongoNotifications,
+    store: &AutomaticNotifications,
     session: &mut ClientSession,
     owner: &str,
 ) -> mongodb::error::Result<()> {

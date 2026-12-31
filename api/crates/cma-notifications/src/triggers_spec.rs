@@ -37,8 +37,8 @@ pub open spec fn planned_notice(trigger: AutomaticTrigger<'_>) -> Option<Automat
             kind: AutomaticKind::RuntimeUpdateFailed,
             action: AutomaticAction::ReviewFailedUpdate,
         }),
-        AutomaticTrigger::CreditUsedUp { issuer, episode } => Some(AutomaticNotice {
-            cause: AutomaticCause::ExhaustedCredit { issuer, episode },
+        AutomaticTrigger::CreditUsedUp { issuer, service, episode } => Some(AutomaticNotice {
+            cause: AutomaticCause::ExhaustedCredit { issuer, service, episode },
             destination: AutomaticDestination::Usage,
             kind: AutomaticKind::CreditUsedUp,
             action: AutomaticAction::AddCredit,
@@ -56,7 +56,7 @@ pub open spec fn same_automatic_cause(expected: AutomaticCause<'_>, observed: Au
         (AutomaticCause::Reminder { sandbox, cycle, number }, AutomaticCause::Reminder { sandbox: id, cycle: seq, number: ordinal }) => sandbox@ == id@ && cycle == seq && number == ordinal,
         (AutomaticCause::Approval { agent, request }, AutomaticCause::Approval { agent: id, request: key }) => agent@ == id@ && request@ == key@,
         (AutomaticCause::RuntimeUpdate { sandbox, operation }, AutomaticCause::RuntimeUpdate { sandbox: id, operation: key }) => sandbox@ == id@ && operation@ == key@,
-        (AutomaticCause::ExhaustedCredit { issuer, episode }, AutomaticCause::ExhaustedCredit { issuer: authority, episode: key }) => issuer@ == authority@ && episode@ == key@,
+        (AutomaticCause::ExhaustedCredit { issuer, service, episode }, AutomaticCause::ExhaustedCredit { issuer: authority, service: observed_service, episode: key }) => issuer@ == authority@ && service@ == observed_service@ && episode@ == key@,
         _ => false,
     }
 }
@@ -69,8 +69,8 @@ pub open spec fn valid_automatic_cause(cause: AutomaticCause<'_>) -> bool {
             direct_subject_result(agent, true) && direct_subject_result(request, true),
         AutomaticCause::Pause { sandbox, operation } | AutomaticCause::RuntimeUpdate { sandbox, operation } =>
             direct_subject_result(sandbox, true) && direct_subject_result(operation, true),
-        AutomaticCause::ExhaustedCredit { issuer, episode } =>
-            direct_subject_result(issuer, true) && direct_subject_result(episode, true),
+        AutomaticCause::ExhaustedCredit { issuer, service, episode } =>
+            direct_subject_result(issuer, true) && direct_subject_result(service, true) && direct_subject_result(episode, true),
     }
 }
 
@@ -113,7 +113,7 @@ pub open spec fn automatic_upsert_result(
                     AutomaticCause::Reminder { sandbox, cycle, .. } => (sandbox, CauseIdentity::Sequence(cycle)),
                     AutomaticCause::Approval { agent, request } => (agent, CauseIdentity::Id(request)),
                     AutomaticCause::RuntimeUpdate { sandbox, operation } => (sandbox, CauseIdentity::Id(operation)),
-                    AutomaticCause::ExhaustedCredit { issuer, episode } => (issuer, CauseIdentity::BillingEpisode { owner: write.recipient, id: episode }),
+                    AutomaticCause::ExhaustedCredit { issuer, service, episode } => (issuer, CauseIdentity::BillingEpisode { owner: write.recipient, service, id: episode }),
                 };
                 &&& automatic_recipient_result(owner, trigger, evidence, Some((write.recipient, notice)))
                 &&& write.key.kind@ == kind@
@@ -165,6 +165,52 @@ pub open spec fn automatic_text_result(copy: AutomaticCopy<'_>, name: &str, resu
         AutomaticCopy::RuntimeUpdateFailedPaused { version } => seq![TextPart::Text("The runtime update for Sandbox "), TextPart::Text(name), TextPart::Text(" failed. It is now on "), TextPart::Text(version), TextPart::Text(" and is paused.")],
         AutomaticCopy::CreditUsedUp => seq![TextPart::Text("Credit is used up. You can still view your history. Add credit to use your Sandboxes and Agents again."), TextPart::Text(""), TextPart::Text(""), TextPart::Text(""), TextPart::Text("")],
     })
+}
+
+pub open spec fn publication_is(
+    owner: &str, trigger: AutomaticTrigger<'_>, cause: AutomaticCause<'_>, action: AutomaticAction,
+    result: Option<ActionablePublication<'_>>,
+) -> bool {
+    result == Some(ActionablePublication {
+        owner, trigger, action: AvailableAction { subject: owner, cause, action }
+    })
+}
+
+pub open spec fn published_notice_result(
+    before: ResourceObservation<'_>, after: ResourceObservation<'_>, cause: PublishedCause<'_>,
+    result: Option<ActionablePublication<'_>>,
+) -> bool {
+    if before.id@ != after.id@ || before.owner@ != after.owner@ {
+        result is None
+    } else {
+        let object = after.id;
+        match cause {
+            PublishedCause::SandboxPause { operation, retained_origin } => {
+                let inactivity = match retained_origin { Some(origin) => origin@ == "inactivity"@, None => false };
+                if before.status@ == "pausing"@ && after.status@ == "paused"@ && inactivity {
+                    publication_is(after.owner,
+                        AutomaticTrigger::SandboxPaused { sandbox: object, operation, origin: PauseOrigin::Inactivity },
+                        AutomaticCause::Pause { sandbox: object, operation }, AutomaticAction::Resume, result)
+                } else { result is None }
+            },
+            PublishedCause::RuntimeUpdate { operation, rollback } => {
+                if before.status@ != "rotating"@ { result is None }
+                else if !rollback && after.status@ == "active"@ {
+                    publication_is(after.owner, AutomaticTrigger::RuntimeUpdateFinished { sandbox: object, operation },
+                        AutomaticCause::RuntimeUpdate { sandbox: object, operation }, AutomaticAction::OpenUpdatedSandbox, result)
+                } else if rollback && (after.status@ == "active"@ || after.status@ == "paused"@) {
+                    publication_is(after.owner, AutomaticTrigger::RuntimeUpdateFailed { sandbox: object, operation },
+                        AutomaticCause::RuntimeUpdate { sandbox: object, operation }, AutomaticAction::ReviewFailedUpdate, result)
+                } else { result is None }
+            },
+            PublishedCause::PendingApproval { agent, request } => {
+                if agent@ == object@ && after.status@ == "waiting_approval"@ {
+                    publication_is(after.owner, AutomaticTrigger::AgentApproval { agent: object, request },
+                        AutomaticCause::Approval { agent: object, request }, AutomaticAction::ReviewApproval, result)
+                } else { result is None }
+            },
+        }
+    }
 }
 
 }

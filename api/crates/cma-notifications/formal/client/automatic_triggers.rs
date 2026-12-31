@@ -20,7 +20,7 @@ pub fn check_automatic_notice() {
     let update = plan_automatic_notice(AutomaticTrigger::RuntimeUpdateFailed {
         sandbox: "s1", operation: "u1",
     });
-    let exhausted = plan_automatic_notice(AutomaticTrigger::CreditUsedUp { issuer: "issuer", episode: "e1" });
+    let exhausted = plan_automatic_notice(AutomaticTrigger::CreditUsedUp { issuer: "issuer", service: "cma", episode: "e1" });
     let ghost paused = AutomaticNotice {
         cause: AutomaticCause::Pause { sandbox: "s1", operation: "p3" },
         destination: AutomaticDestination::Sandbox("s1"), kind: AutomaticKind::SandboxPaused, action: AutomaticAction::Resume,
@@ -39,7 +39,7 @@ pub fn check_automatic_notice() {
         action: AutomaticAction::ReviewFailedUpdate,
     };
     let ghost funding = AutomaticNotice {
-        cause: AutomaticCause::ExhaustedCredit { issuer: "issuer", episode: "e1" },
+        cause: AutomaticCause::ExhaustedCredit { issuer: "issuer", service: "cma", episode: "e1" },
         destination: AutomaticDestination::Usage, kind: AutomaticKind::CreditUsedUp, action: AutomaticAction::AddCredit,
     };
     assert(manual is None && inactivity == Some(paused) && credit == Some(AutomaticNotice { action: AutomaticAction::AddCredit, ..paused }) && reminder == Some(timely) && approval == Some(review) && update == Some(failure) && exhausted == Some(funding)); // checks automatic_notice_result with automatic_triggers::check_automatic_notice in automatic_notices_preserve_the_cause_and_destination
@@ -112,6 +112,30 @@ pub fn check_automatic_text() {
     let on = automatic_text_parts(AutomaticCopy::SecondReminderWithDeletion { earliest_at: 90 }, "Studio");
     let failed = automatic_text_parts(AutomaticCopy::RuntimeUpdateFailedPaused { version: "v1" }, "Studio");
     assert(off@ =~= seq![TextPart::Text("Studio"), TextPart::Text(" has been paused for 30 days. Resume it if you still need it."), TextPart::Text(""), TextPart::Text(""), TextPart::Text("")] && on@[2] == TextPart::DeletionDate(90) && failed@[3] == TextPart::Text("v1") && failed@[4] == TextPart::Text(" and is paused.")); // checks automatic_text_result with automatic_triggers::check_automatic_text in automatic_text_parts_use_name_date_and_retained_version
+}
+
+pub fn check_published_notice() {
+    proof {
+        reveal_strlit("pausing");
+        reveal_strlit("paused");
+        reveal_strlit("inactivity");
+        reveal_strlit("prepaid_funding");
+        reveal_strlit("rotating");
+        reveal_strlit("active");
+        reveal_strlit("waiting_approval");
+        reveal_strlit("owner");
+        reveal_strlit("other");
+    }
+    let before = ResourceObservation { id: "s1", owner: "owner", status: "pausing" };
+    let after = ResourceObservation { status: "paused", ..before };
+    let paused = plan_published_notice(before, after, PublishedCause::SandboxPause { operation: "op", retained_origin: Some("inactivity") });
+    let funding = plan_published_notice(before, after, PublishedCause::SandboxPause { operation: "op", retained_origin: Some("prepaid_funding") });
+    let rotated = ResourceObservation { status: "rotating", ..before };
+    let finished = plan_published_notice(rotated, ResourceObservation { status: "active", ..after }, PublishedCause::RuntimeUpdate { operation: "op", rollback: false });
+    let failed = plan_published_notice(rotated, after, PublishedCause::RuntimeUpdate { operation: "op", rollback: true });
+    let foreign = plan_published_notice(rotated, ResourceObservation { owner: "other", ..after }, PublishedCause::RuntimeUpdate { operation: "op", rollback: true });
+    let approval = plan_published_notice(before, ResourceObservation { status: "waiting_approval", ..after }, PublishedCause::PendingApproval { agent: "s1", request: "r1" });
+    assert(paused is Some && paused->Some_0.trigger == AutomaticTrigger::SandboxPaused { sandbox: "s1", operation: "op", origin: PauseOrigin::Inactivity } && funding is None && finished is Some && finished->Some_0.trigger == AutomaticTrigger::RuntimeUpdateFinished { sandbox: "s1", operation: "op" } && failed is Some && failed->Some_0.trigger == AutomaticTrigger::RuntimeUpdateFailed { sandbox: "s1", operation: "op" } && foreign is None && approval is Some && approval->Some_0.trigger == AutomaticTrigger::AgentApproval { agent: "s1", request: "r1" }); // checks published_notice_result with automatic_triggers::check_published_notice in automatic_publication_uses_only_actionable_post_images
 }
 
 }
