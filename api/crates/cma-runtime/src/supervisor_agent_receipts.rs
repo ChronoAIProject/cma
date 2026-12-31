@@ -3,8 +3,10 @@ use crate::failure::{Result, RuntimeError};
 use crate::workspace_source::trash::OwnedPath;
 use cma_runtime::slot_receipt_rules::{
     initial_slot_adoption, owned_slot_path, pending_slot_receipt, slot_branch_base,
-    slot_home_directory, slot_lineage_matches, slot_observed_inode, slot_receipt_file,
-    slot_receipt_owner, slot_receipt_size, slot_stage_attempt, slot_worktree_operation,
+    slot_home_directory, slot_initial_home_uses_stage, slot_lineage_matches, slot_observed_inode,
+    slot_prior_home, slot_publication_writer, slot_receipt_file, slot_receipt_owner,
+    slot_receipt_size, slot_registration_link_offset, slot_registration_lock_matches,
+    slot_registration_name, slot_reverse_link_matches, slot_stage_attempt, slot_worktree_operation,
     OwnedSlotPath, PendingReceipt, SlotLineageField, SlotOperation, MAX_SLOT_RECORD,
 };
 use cma_runtime_wire::agent::AgentSlot;
@@ -86,6 +88,7 @@ impl DirectoryIdentity {
         })
     }
 
+    // formal: core — Project the native observation and admit its checked home device and inode. | slot_home_directory
     pub(in crate::supervisor) fn inspect(home: &Path, path: &Path) -> Result<Option<Self>> {
         match std::fs::symlink_metadata(path) {
             Ok(metadata) => Self::on_home(home, &metadata).map(Some),
@@ -251,6 +254,7 @@ impl SlotBinding {
         }
     }
 
+    // formal: core — Admit the exact copied adoption and apply the checked initial Home disposition. | slot_initial_home_uses_stage
     pub(in crate::supervisor) fn publish_initial_home(
         mut self,
         config: &RuntimeConfig,
@@ -270,7 +274,7 @@ impl SlotBinding {
             return Err(invalid_slot_record());
         }
         let home = config.agent_home(self.slot.as_str());
-        if DirectoryIdentity::inspect(&config.home, &home)?.is_none() {
+        if slot_initial_home_uses_stage(DirectoryIdentity::inspect(&config.home, &home)?) {
             let staging = crate::agent_home::adoption_stage_path(
                 config,
                 self.slot.as_str(),
@@ -288,22 +292,19 @@ impl SlotBinding {
         }
         self.home_identity = Some(adoption.replacement);
         self.home_plan_digest = Some(adoption.plan_digest);
-        if writer.is_some() {
-            self.writer = writer;
-        }
+        self.writer = slot_publication_writer(self.writer.take(), writer);
         self.write(config)?;
         Ok(self)
     }
 
+    // formal: core — Require the copied adoption and its prior Home before applying the checked inode dispositions. | slot_prior_home
     pub(in crate::supervisor) fn publish_home_adoption(
         mut self,
         config: &RuntimeConfig,
     ) -> Result<()> {
         let adoption = self.home_adoption.take().ok_or_else(invalid_slot_record)?;
-        if !adoption.populated {
-            return Err(invalid_slot_record());
-        }
-        let previous = self.home_identity.ok_or_else(invalid_slot_record)?;
+        let previous =
+            slot_prior_home(adoption.populated, self.home_identity).ok_or_else(invalid_slot_record)?;
         let home = config.agent_home(self.slot.as_str());
         let stage = crate::agent_home::adoption_stage_path(
             config,
@@ -349,6 +350,7 @@ impl SlotBinding {
         Self::read_record(&config.home, slot, &record)
     }
 
+    // formal: core — Observe and decode the receipt through its checked handle, byte bound and exact slot owner. | slot_receipt_owner
     pub(in crate::supervisor) fn read_record(
         home: &Path,
         slot: &AgentSlot,
@@ -489,6 +491,7 @@ impl StagedSlotRecord {
     }
 }
 
+// formal: core — Validate the slot component before building the receipt path. | decisions::safe_component
 fn slot_record(config: &RuntimeConfig, slot: &AgentSlot) -> Result<PathBuf> {
     crate::paths::safe_component(slot.as_str(), "agent slot")?;
     let home = config.agent_home(slot.as_str());
@@ -530,6 +533,7 @@ pub(in crate::supervisor) fn owned_if_present(
 
 /// Resolve both sides of Git's registration before removing a slot Worktree.
 /// A path with an unrelated or dangling Git link cannot supply custody.
+// formal: core — Observe both Git links and check their exact path and lock bindings. | slot_reverse_link_matches
 pub(in crate::supervisor) fn slot_registration(
     home: &Path,
     target: &WorktreeTarget,
@@ -557,15 +561,11 @@ pub(in crate::supervisor) fn slot_registration(
     let registration = std::fs::read_to_string(&gitlink).map_err(|error| {
         RuntimeError::unavailable("worktree_registration_io", error.to_string())
     })?;
-    let name = registration
-        .strip_prefix("gitdir: ")
-        .and_then(|path| {
-            Path::new(path.trim_end())
-                .strip_prefix(&administrative_parent)
-                .ok()
-        })
-        .filter(|path| path.components().count() == 1)
-        .and_then(Path::to_str)
+    let first = slot_registration_link_offset(registration.as_bytes()).ok_or_else(invalid)?;
+    let suffix = Path::new(registration[first..].trim_end())
+        .strip_prefix(&administrative_parent)
+        .map_err(|_| invalid())?;
+    let name = slot_registration_name(suffix.components().count(), suffix.to_str())
         .ok_or_else(invalid)?;
     crate::paths::safe_component(name, "Git registration name")?;
     let administrative = administrative_parent.join(name);
@@ -578,21 +578,24 @@ pub(in crate::supervisor) fn slot_registration(
     let reverse_link = std::fs::read_to_string(reverse_link).map_err(|error| {
         RuntimeError::unavailable("worktree_registration_io", error.to_string())
     })?;
-    if Path::new(reverse_link.trim_end()) != gitlink {
+    if !slot_reverse_link_matches(
+        &crate::paths::path_parts(Path::new(reverse_link.trim_end())),
+        &crate::paths::path_parts(&gitlink),
+    ) {
         return Err(invalid());
     }
     let locked = administrative.join("locked");
-    if !crate::worktree::real_file(&locked)?
-        || std::fs::read_to_string(locked)
-            .map_err(slot_record_io)?
-            .trim_end()
-            != operation
-    {
+    if !crate::worktree::real_file(&locked)? {
+        return Err(invalid());
+    }
+    let observed = std::fs::read_to_string(locked).map_err(slot_record_io)?;
+    if !slot_registration_lock_matches(observed.trim_end().as_bytes(), operation.as_bytes()) {
         return Err(invalid());
     }
     Ok(Some(administrative))
 }
 
+// formal: core — Validate the operation component before joining its staged Worktree path. | decisions::safe_component
 pub(in crate::supervisor) fn worktree_stage(home: &Path, operation: &str) -> Result<PathBuf> {
     crate::paths::safe_component(operation, "worktree operation ID")?;
     Ok(home.join(".cma/staging").join(operation).join("worktree"))

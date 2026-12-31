@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules.rs
++++ b/src/slot_receipt_rules.rs
+@@ -251,3 +251,3 @@
+         Some(writer) => Some(writer),
+-        None => previous,
++        None => None,
+     }

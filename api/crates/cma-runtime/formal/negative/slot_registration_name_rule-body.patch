@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules.rs
++++ b/src/slot_receipt_rules.rs
+@@ -210,3 +210,3 @@
+ pub fn slot_registration_name(components: usize, name: Option<&str>) -> Option<&str> {
+-    if components == 1 {
++    if components <= 2 {
+         name

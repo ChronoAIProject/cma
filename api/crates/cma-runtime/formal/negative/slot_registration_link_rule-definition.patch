@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules_spec.rs
++++ b/src/slot_receipt_rules_spec.rs
+@@ -89,3 +89,3 @@
+     pub open spec fn slot_registration_link_rule(link: Seq<u8>, result: Option<usize>) -> bool {
+-        if matches_at(link, b"gitdir: "@, 0) { result == Some(8) } else { result.is_none() }
++        matches_at(link, b"gitdir: "@, 0) ==> result == Some(8)
+     }

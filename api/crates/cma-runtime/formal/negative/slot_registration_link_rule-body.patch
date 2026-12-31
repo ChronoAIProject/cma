@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules.rs
++++ b/src/slot_receipt_rules.rs
+@@ -201,3 +201,3 @@
+     if bytes_at(link, b"gitdir: ", 0) {
+-        Some(8)
++        Some(7)
+     } else {

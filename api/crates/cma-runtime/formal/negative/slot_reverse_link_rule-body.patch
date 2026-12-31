@@ -1,0 +1,8 @@
+--- a/src/slot_receipt_rules.rs
++++ b/src/slot_receipt_rules.rs
+@@ -220,4 +220,3 @@
+ pub fn slot_reverse_link_matches(observed: &[PathPart<'_>], expected: &[PathPart<'_>]) -> bool {
+-    observed.len() == expected.len()
+-        && path_components_equal(observed, 0, expected, 0, observed.len())
++    path_components_equal(observed, 0, expected, 0, observed.len())
+ }

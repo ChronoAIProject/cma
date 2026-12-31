@@ -1,6 +1,34 @@
 use cma_runtime::slot_receipt_rules::*;
 
 #[test]
+fn slot_registration_contract() {
+    use cma_runtime::filesystem_rules::PathPart;
+    assert_eq!(slot_registration_link_offset(b"gitdir: /tree"), Some(8));
+    assert_eq!(slot_registration_link_offset(b"gitdir:/tree"), None);
+    assert_eq!(slot_registration_name(1, Some("tree")), Some("tree"));
+    assert_eq!(slot_registration_name(2, Some("tree")), None);
+    assert_eq!(slot_registration_name(1, None), None);
+    let link = [PathPart::Root, PathPart::Normal(b".git")];
+    let other = [PathPart::Root, PathPart::Normal(b"repo")];
+    assert!(slot_reverse_link_matches(&link, &link));
+    assert!(!slot_reverse_link_matches(&link, &other));
+    assert!(slot_registration_lock_matches(b"operation", b"operation"));
+    assert!(!slot_registration_lock_matches(b"other", b"operation"));
+}
+
+#[test]
+fn slot_home_publication_contract() {
+    assert_eq!(slot_prior_home(true, Some(7)), Some(7));
+    assert_eq!(slot_prior_home(false, Some(7)), None);
+    assert_eq!(slot_prior_home::<u8>(true, None), None);
+    assert!(slot_initial_home_uses_stage::<u8>(None));
+    assert!(!slot_initial_home_uses_stage(Some(7u8)));
+    assert_eq!(slot_publication_writer(Some(7), Some(3)), Some(3));
+    assert_eq!(slot_publication_writer(Some(7), None), Some(7));
+    assert_eq!(slot_publication_writer(None, Some(3)), Some(3));
+}
+
+#[test]
 fn slot_inode_contract() {
     assert!(slot_home_directory(true, true, 2, 2));
     assert!(!slot_home_directory(true, true, 2, 3));

@@ -1,6 +1,7 @@
 //! Retained Agent slot receipt admission and publication.
 
 use crate::enforcement::{bytes_at, exact_bytes};
+use crate::filesystem_rules::{path_components_equal, PathPart};
 
 #[cfg(verus_keep_ghost)]
 include!("slot_receipt_rules_spec.rs");
@@ -192,4 +193,62 @@ pub fn slot_lineage_matches(left: &[SlotLineageField<'_>], right: &[SlotLineageF
         index += 1;
     }
     true
+}
+
+/// A native Git registration link begins with the literal prefix and one space.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures slot_registration_link_rule(link@, result)))]
+pub fn slot_registration_link_offset(link: &[u8]) -> Option<usize> {
+    if bytes_at(link, b"gitdir: ", 0) {
+        Some(8)
+    } else {
+        None
+    }
+}
+
+/// The native administrative directory suffix must provide one UTF-8 component.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures slot_registration_name_rule(components, name, result)))]
+pub fn slot_registration_name(components: usize, name: Option<&str>) -> Option<&str> {
+    if components == 1 {
+        name
+    } else {
+        None
+    }
+}
+
+/// A Git registration's reverse link must name the exact observed Worktree link.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures slot_reverse_link_rule(observed@, expected@, result)))]
+pub fn slot_reverse_link_matches(observed: &[PathPart<'_>], expected: &[PathPart<'_>]) -> bool {
+    observed.len() == expected.len()
+        && path_components_equal(observed, 0, expected, 0, observed.len())
+}
+
+/// Only the exact retained operation may own the administrative lock.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures slot_registration_lock_rule(observed@, expected@, result)))]
+pub fn slot_registration_lock_matches(observed: &[u8], expected: &[u8]) -> bool {
+    exact_bytes(observed, expected)
+}
+
+/// A replacement Home may be published only after the existing Home and copied adoption are present.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures slot_prior_home_rule(populated, previous, result)))]
+pub fn slot_prior_home<I>(populated: bool, previous: Option<I>) -> Option<I> {
+    if populated {
+        previous
+    } else {
+        None
+    }
+}
+
+/// On replay, an already observed Home is checked in place before publication finishes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures slot_initial_home_stage_rule(observed, result)))]
+pub fn slot_initial_home_uses_stage<I>(observed: Option<I>) -> bool {
+    observed.is_none()
+}
+
+/// Publication updates the writer only when the caller supplies a replacement writer.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures slot_publication_writer_rule(previous, writer, result)))]
+pub fn slot_publication_writer<W>(previous: Option<W>, writer: Option<W>) -> Option<W> {
+    match writer {
+        Some(writer) => Some(writer),
+        None => previous,
+    }
 }

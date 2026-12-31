@@ -175,6 +175,13 @@ items = [
     "slot_receipt_rules::SlotLineageField::Flag",
     "slot_receipt_rules::SlotLineageField::Directory",
     "slot_receipt_rules::SlotLineageField::Path",
+    "slot_receipt_rules::slot_initial_home_uses_stage",
+    "slot_receipt_rules::slot_prior_home",
+    "slot_receipt_rules::slot_publication_writer",
+    "slot_receipt_rules::slot_registration_link_offset",
+    "slot_receipt_rules::slot_registration_lock_matches",
+    "slot_receipt_rules::slot_registration_name",
+    "slot_receipt_rules::slot_reverse_link_matches",
 ]
 
 [[package.metadata.cma.does]]

@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules.rs
++++ b/src/slot_receipt_rules.rs
+@@ -227,3 +227,3 @@
+ pub fn slot_registration_lock_matches(observed: &[u8], expected: &[u8]) -> bool {
+-    exact_bytes(observed, expected)
++    !exact_bytes(observed, expected)
+ }

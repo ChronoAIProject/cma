@@ -85,4 +85,33 @@ verus! {
         result <==> left.len() == right.len()
             && (forall |i: int| 0 <= i < left.len() ==> same_slot_lineage_field(#[trigger] left[i], right[i]))
     }
+
+    pub open spec fn slot_registration_link_rule(link: Seq<u8>, result: Option<usize>) -> bool {
+        if matches_at(link, b"gitdir: "@, 0) { result == Some(8) } else { result.is_none() }
+    }
+
+    pub open spec fn slot_registration_name_rule(components: usize, name: Option<&str>, result: Option<&str>) -> bool {
+        (components == 1 ==> result == name) && (components != 1 ==> result.is_none())
+    }
+
+    pub open spec fn slot_reverse_link_rule(observed: Seq<PathPart>, expected: Seq<PathPart>, result: bool) -> bool {
+        result <==> observed.len() == expected.len()
+            && path_window(observed, 0, expected, 0, observed.len() as int)
+    }
+
+    pub open spec fn slot_registration_lock_rule(observed: Seq<u8>, expected: Seq<u8>, result: bool) -> bool {
+        result <==> same_bytes(observed, expected)
+    }
+
+    pub open spec fn slot_prior_home_rule<I>(populated: bool, previous: Option<I>, result: Option<I>) -> bool {
+        (populated ==> result == previous) && (!populated ==> result.is_none())
+    }
+
+    pub open spec fn slot_initial_home_stage_rule<I>(observed: Option<I>, result: bool) -> bool {
+        result <==> observed.is_none()
+    }
+
+    pub open spec fn slot_publication_writer_rule<W>(previous: Option<W>, writer: Option<W>, result: Option<W>) -> bool {
+        (writer.is_some() ==> result == writer) && (writer.is_none() ==> result == previous)
+    }
 }

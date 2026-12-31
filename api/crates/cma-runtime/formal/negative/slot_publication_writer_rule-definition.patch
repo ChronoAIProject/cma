@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules_spec.rs
++++ b/src/slot_receipt_rules_spec.rs
+@@ -114,3 +114,3 @@
+     pub open spec fn slot_publication_writer_rule<W>(previous: Option<W>, writer: Option<W>, result: Option<W>) -> bool {
+-        (writer.is_some() ==> result == writer) && (writer.is_none() ==> result == previous)
++        writer.is_some() ==> result == writer
+     }

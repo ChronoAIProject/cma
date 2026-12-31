@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules.rs
++++ b/src/slot_receipt_rules.rs
+@@ -233,3 +233,3 @@
+ pub fn slot_prior_home<I>(populated: bool, previous: Option<I>) -> Option<I> {
+-    if populated {
++    if !populated {
+         previous

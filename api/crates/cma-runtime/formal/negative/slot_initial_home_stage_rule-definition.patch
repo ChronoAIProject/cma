@@ -1,0 +1,7 @@
+--- a/src/slot_receipt_rules_spec.rs
++++ b/src/slot_receipt_rules_spec.rs
+@@ -110,3 +110,3 @@
+     pub open spec fn slot_initial_home_stage_rule<I>(observed: Option<I>, result: bool) -> bool {
+-        result <==> observed.is_none()
++        observed.is_none() ==> result
+     }
