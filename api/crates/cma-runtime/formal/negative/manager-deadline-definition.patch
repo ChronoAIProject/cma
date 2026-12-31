@@ -1,0 +1,5 @@
+--- a/src/manager_ownership/manager_plan_spec.rs
++++ b/src/manager_ownership/manager_plan_spec.rs
+@@ -97,1 +97,1 @@
+-    (deadline is Prior) <==> (refresh && (prior matches Some(delta) && delta > 0))
++    true

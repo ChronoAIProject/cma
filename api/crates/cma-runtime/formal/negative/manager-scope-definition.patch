@@ -1,0 +1,5 @@
+--- a/src/manager_ownership/manager_plan_spec.rs
++++ b/src/manager_ownership/manager_plan_spec.rs
+@@ -91,1 +91,1 @@
+-        (scope matches ManagerScope::Agent(id) && (owner.identity matches OwnerIdentity::Agent { agent } && id@ == agent@))
++        true

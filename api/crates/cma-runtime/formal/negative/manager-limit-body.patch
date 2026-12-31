@@ -1,0 +1,5 @@
+--- a/src/manager_ownership/manager_plan.rs
++++ b/src/manager_ownership/manager_plan.rs
+@@ -57,1 +57,1 @@
+-    pending < MAX_CHALLENGES
++    pending <= MAX_CHALLENGES

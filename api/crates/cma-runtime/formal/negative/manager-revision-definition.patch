@@ -1,0 +1,5 @@
+--- a/src/manager_ownership/manager_plan_spec.rs
++++ b/src/manager_ownership/manager_plan_spec.rs
+@@ -44,1 +44,1 @@
+-    &&& revision matches Some(after) ==> after as int == before as int + (if increment { 1int } else { 0int })
++    &&& true

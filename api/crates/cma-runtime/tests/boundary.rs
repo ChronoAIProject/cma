@@ -1955,3 +1955,6 @@ mod writer_map_parser;
 
 #[path = "boundary/writer_map_inventory.rs"]
 mod writer_map_inventory;
+
+#[path = "boundary/manager_ownership_plan.rs"]
+mod manager_ownership_plan;

@@ -1,0 +1,5 @@
+--- a/src/manager_ownership/manager_plan.rs
++++ b/src/manager_ownership/manager_plan.rs
+@@ -232,1 +232,1 @@
+-    if refresh && matches!(prior, Some(delta) if delta > 0) {
++    if refresh && prior.is_some() {

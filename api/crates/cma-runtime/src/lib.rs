@@ -66,3 +66,6 @@ pub mod writer_map_parser;
 
 #[path = "writer_control_relay_maps/inventory.rs"]
 pub mod writer_map_inventory;
+
+#[path = "manager_ownership/manager_plan.rs"]
+pub mod manager_ownership_plan;
