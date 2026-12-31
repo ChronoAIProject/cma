@@ -1,3 +1,4 @@
+use cma_kit_mongo::integer::signed_value;
 use cma_sandbox_domain::{
     lease::{LeaseObservation, MajorOpKind},
     status::AgentStatus,
@@ -103,4 +104,31 @@ pub fn startup_failure_route(
         Some(MajorOpKind::ProvisionSandbox) => StartupFailureRoute::Conflict,
         _ => StartupFailureRoute::Original,
     }
+}
+
+/// The settled Agent update and its guard use different revisions.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct StartupWriteAuthority<'a> {
+    pub operation_id: &'a str,
+    pub fence: i64,
+    pub settled_revision: i64,
+    pub current_revision: i64,
+}
+
+/// Preserve the observed operation ID and require all three BSON numbers to fit.
+#[cfg_attr(verus_keep_ghost, verus_spec(authority =>
+    ensures startup_write_authority_rule(operation_id, fence, settled_revision, current_revision, authority),
+))]
+pub fn startup_write_authority(
+    operation_id: &str,
+    fence: u64,
+    settled_revision: u64,
+    current_revision: u64,
+) -> Option<StartupWriteAuthority<'_>> {
+    Some(StartupWriteAuthority {
+        operation_id,
+        fence: signed_value(fence)?,
+        settled_revision: signed_value(settled_revision)?,
+        current_revision: signed_value(current_revision)?,
+    })
 }

@@ -162,6 +162,25 @@ fn startup_parent_failure_requires_unclaimed_custody() {
 }
 
 #[test]
+fn startup_write_keeps_original_operation_and_separate_revisions() {
+    use cma_core_store::create_rollback::rules::startup_write_authority;
+
+    let authority = startup_write_authority("op-a", 4, 9, 8).unwrap();
+    assert_eq!(authority.operation_id, "op-a");
+    assert_eq!(authority.fence, 4);
+    assert_eq!(authority.settled_revision, 9);
+    assert_eq!(authority.current_revision, 8);
+
+    let last = 9_223_372_036_854_775_807;
+    let first_outside = last + 1;
+    let maximum = startup_write_authority("op-a", last, last, last).unwrap();
+    assert_eq!(maximum.current_revision, i64::MAX);
+    assert!(startup_write_authority("op-a", first_outside, 9, 8).is_none());
+    assert!(startup_write_authority("op-a", 4, first_outside, 8).is_none());
+    assert!(startup_write_authority("op-a", 4, 9, first_outside).is_none());
+}
+
+#[test]
 fn detached_home_authority_serializes_identical_home_receipt_compactly_and_round_trips() {
     use layer3_adapter::{
         HomeVolumeAttachment, HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt,
