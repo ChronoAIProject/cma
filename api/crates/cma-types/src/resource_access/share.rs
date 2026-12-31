@@ -140,6 +140,13 @@ impl ResourceShare {
             ResourceSelector::Sandbox { sandbox_id } => (false, sandbox_id.as_str()),
         };
         let target = self.target_org_id.as_str();
+        proof! {
+            assert(target@ == self.target_org_id.0@);
+            assert(selected@ == (match self.selector {
+                ResourceSelector::Agent { agent_id } => agent_id.0@,
+                ResourceSelector::Sandbox { sandbox_id } => sandbox_id.0@,
+            }));
+        }
         let issuer = self.issuer_actor.ordinary_subject().map(
             #[cfg_attr(verus_keep_ghost, verus_spec(out: (&str) => ensures out@ == subject.0@))]
             |subject: &SubjectId| subject.as_str(),
