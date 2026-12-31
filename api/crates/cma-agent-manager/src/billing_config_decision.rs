@@ -5,6 +5,12 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("billing_config_decision_spec.rs");
 
+// Rule — Only the exact true value of the Usage billing setting conflicts with NyxID funding.
+#[cfg_attr(verus_keep_ghost, verus_spec(conflict => ensures funding_emitter_rule(raw, conflict)))]
+pub fn funding_emitter_conflicts(raw: Option<&str>) -> bool {
+    crate::feature_validation::strict_switch(raw, false) == Some(true)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum FundingCredentialPlan {
     Reference,

@@ -3,22 +3,29 @@ use vstd::prelude::*;
 
 verus! {
 
-pub fn check_subject(raw: &str, trimmed: &str, has_control: bool) {
-    let valid = audit_subject_valid(raw, trimmed, has_control);
-    let clean = audit_subject_valid("service", "service", false);
-    let leading = audit_subject_valid(" service", "service", false);
-    let controls = audit_subject_valid("service", "service", true);
+pub fn check_subject(raw: &str) {
+    let valid = audit_subject_valid(raw);
+    let clean = audit_subject_valid("a b");
+    let leading = audit_subject_valid(" service");
+    let trailing = audit_subject_valid("service ");
+    let controls = audit_subject_valid("a\u{007f}b");
     proof {
-        reveal_strlit("service");
+        reveal_strlit("a b");
         reveal_strlit(" service");
-        let sample = "service"@;
+        reveal_strlit("service ");
+        reveal_strlit("a\u{007f}b");
+        let sample = "a b"@;
         assert(vstd::utf8::is_ascii_chars(sample));
         vstd::utf8::is_ascii_chars_encode_utf8(sample);
-        assert(vstd::utf8::encode_utf8(sample).len() == 7);
-        assert(" service"@ != "service"@);
+        assert(vstd::utf8::encode_utf8(sample).len() == 3);
+        assert(" service"@.first().is_whitespace());
+        assert("service "@.last().is_whitespace());
+        assert("a\u{007f}b"@[1] as u32 == 127);
+        assert forall|i: int| 0 <= i < sample.len() implies
+            32 <= (#[trigger] sample[i]) as u32 < 127 by {};
     }
-    assert(valid == (1 <= raw.len() <= 256 && raw@ == trimmed@ && !has_control)); // checks audit_subject_rule as audit_subject_rule with process_selector_client::check_subject in process_config_boundary::audit_subject_keeps_exact_unicode_input
-    assert(clean && !leading && !controls);
+    assert(valid == (1 <= raw.len() <= 256 && raw@.len() != 0 && !raw@[0].is_whitespace() && !raw@[raw@.len() - 1].is_whitespace() && forall|i: int| 0 <= i < raw@.len() ==> { let code = (#[trigger] raw@[i]) as u32; 32 <= code < 127 || 159 < code })); // checks audit_subject_rule as audit_subject_rule with process_selector_client::check_subject in process_config_boundary::audit_subject_keeps_exact_unicode_input
+    assert(clean && !leading && !trailing && !controls);
 }
 
 pub fn check_suggestion_pair(raw: &[u8]) {

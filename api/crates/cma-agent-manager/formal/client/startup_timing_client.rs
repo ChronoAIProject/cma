@@ -1,9 +1,18 @@
 use cma_agent_manager::{
-    startup_phase_advances, startup_phase_drop, startup_phase_label, startup_scope_warns,
+    startup_phase_advances, startup_phase_drop, startup_phase_item_count, startup_phase_label,
+    startup_scope_warns,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_item_count(count: Option<usize>) {
+    let fields = startup_phase_item_count(count);
+    let absent = startup_phase_item_count(None);
+    let zero = startup_phase_item_count(Some(0));
+    let known = startup_phase_item_count(Some(17));
+    assert(fields.0 == count.unwrap_or(0) && fields.1 == count.is_some() && absent == (0usize, false) && zero == (0usize, true) && known == (17usize, true)); // checks phase_item_count_rule as phase_item_count_rule with startup_timing_client::check_item_count in startup_timing_boundary::scope_and_cancellation_are_logged_once_without_payload
+}
 
 pub fn check_scope_warning(mode: &str, origin_enabled: bool) {
     let warning = startup_scope_warns(mode, origin_enabled);

@@ -4,7 +4,10 @@
 //! allocator without allocating, and `/proc/self/status` parsing degrades
 //! field-by-field to `None` when absent or malformed.
 
-use crate::observation_decision::{coherent_peak_commit, proc_status_fold, proc_status_record};
+use crate::observation_decision::{
+    coherent_peak_commit, proc_status_fold, proc_status_record, proc_status_source,
+    proc_text_boundary, ProcBoundary,
+};
 use mimalloc as _;
 
 #[cfg(test)]
@@ -43,23 +46,32 @@ impl ProcessMemoryProbe for LiveProcessMemoryProbe {
     }
 }
 
-// formal: blocked — Tokenize procfs records, then apply proc_status_record and proc_status_fold. | observation_boundary::process_snapshot_reports_coherent_commit
+// formal: core — Use the proved field and token boundaries before reducing the procfs records. | observation_decision::proc_status_fold
 fn parse_proc_status(text: &str) -> ProcStatusMemory {
     let fields: Vec<_> = text
         .lines()
         .filter_map(|line| {
-            let (key, value) = line.split_once(':')?;
-            let tokens: Vec<_> = value.split_ascii_whitespace().collect();
+            let raw = line.as_bytes();
+            let separator = proc_text_boundary(raw, 0, ProcBoundary::Colon)?;
+            let key = &line[..separator];
+            let mut offset = separator + 1;
+            let mut tokens = Vec::new();
+            while let Some(start) = proc_text_boundary(raw, offset, ProcBoundary::TokenStart) {
+                let end = proc_text_boundary(raw, start, ProcBoundary::TokenEnd).unwrap_or(line.len());
+                // Each internal bound abuts an ASCII colon or whitespace byte.
+                tokens.push(&line[start..end]);
+                offset = end;
+            }
             proc_status_record(key, &tokens)
         })
         .collect();
     proc_status_fold(&fields)
 }
 
-// formal: blocked — Read procfs only on Linux and substitute the empty sample on I/O failure. | observation_boundary::process_snapshot_reports_coherent_commit
+// formal: core — Read the proved platform-specific status source and use the default sample for a read failure. | observation_decision::proc_status_source
 fn read_proc_status() -> ProcStatusMemory {
-    if std::env::consts::OS == "linux" {
-        std::fs::read_to_string("/proc/self/status")
+    if let Some(source) = proc_status_source(std::env::consts::OS) {
+        std::fs::read_to_string(source)
             .map(|text| parse_proc_status(&text))
             .unwrap_or_default()
     } else {

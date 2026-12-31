@@ -475,7 +475,9 @@ fn audit_subject_keeps_exact_unicode_input() {
     for invalid in [
         "".to_owned(),
         " service".to_owned(),
+        "service\u{2003}".to_owned(),
         "hello\u{7f}world".to_owned(),
+        "hello\u{9f}world".to_owned(),
         "é".repeat(129),
     ] {
         assert_eq!(
@@ -483,4 +485,12 @@ fn audit_subject_keeps_exact_unicode_input() {
             "CHRONO_ACTIVITY_GATEWAY_AUDIT_SUBJECT requires one exact service subject",
         );
     }
+    let interior_space = "service\u{2003}subject";
+    assert_eq!(
+        gateway_audit_subject(&mut lookup(&[(key, interior_space)]))
+            .unwrap()
+            .unwrap()
+            .as_str(),
+        interior_space,
+    );
 }

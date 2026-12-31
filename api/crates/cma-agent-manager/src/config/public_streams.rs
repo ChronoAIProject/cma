@@ -1,31 +1,27 @@
 //! Independent, default-off public observation admission.
 
-use crate::scalar_config_decision::{unsigned_decimal, unsigned_in_range};
+use crate::scalar_config_decision::optional_unsigned_setting;
 
-// formal: blocked — Read the optional fallback and convert milliseconds to Duration. | scalar_boundary::configuration_scalar_boundaries
+// formal: core — Convert the proved default or bounded fallback to a Duration. | scalar_config_decision::optional_unsigned_setting
 pub(super) fn event_fallback(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<std::time::Duration, String> {
     const KEY: &str = "CHRONO_AGENT_EVENT_STREAM_FALLBACK_POLL_MS";
-    let Some(value) = lookup(KEY)? else {
-        return Ok(std::time::Duration::from_secs(1));
-    };
-    let millis = unsigned_decimal(value.as_bytes(), false)
-        .filter(|&value| unsigned_in_range(value, 100, u64::from(u32::MAX)))
+    let value = lookup(KEY)?;
+    let millis = optional_unsigned_setting(
+        value.as_deref().map(str::as_bytes), 1_000, 100, u64::from(u32::MAX),
+    )
         .ok_or_else(|| format!("{KEY} must be an integer from 100 through {}", u32::MAX))?;
     Ok(std::time::Duration::from_millis(millis))
 }
 
-// formal: blocked — Read the optional public stream cap and enforce its bounded decimal grammar. | scalar_boundary::configuration_scalar_boundaries
+// formal: core — Read the stream cap through the exact default, no-plus grammar and bounded window. | scalar_config_decision::optional_unsigned_setting
 pub fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<usize, String> {
     const KEY: &str = "CHRONO_PUBLIC_STREAM_LIMIT";
-    let Some(value) = lookup(KEY)? else {
-        return Ok(0);
-    };
-    unsigned_decimal(value.as_bytes(), false)
-        .filter(|&limit| unsigned_in_range(limit, 0, 4096))
+    let value = lookup(KEY)?;
+    optional_unsigned_setting(value.as_deref().map(str::as_bytes), 0, 0, 4096)
         .map(|limit| limit as usize)
         .ok_or_else(|| format!("{KEY} must be an integer from 0 through 4096"))
 }

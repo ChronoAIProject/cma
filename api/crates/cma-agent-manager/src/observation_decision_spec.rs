@@ -1,5 +1,54 @@
 verus! {
 
+pub open spec fn proc_status_source_rule(os: &str, source: Option<&str>) -> bool {
+    match source {
+        Some(path) => path@ == "/proc/self/status"@ && os@ == "linux"@,
+        None => os@ != "linux"@,
+    }
+}
+
+pub open spec fn proc_boundary_byte(byte: u8, kind: ProcBoundary) -> bool {
+    let ascii_space = byte == 32 || byte == 9 || byte == 10 || byte == 12 || byte == 13;
+    match kind {
+        ProcBoundary::Colon => byte == 58,
+        ProcBoundary::TokenStart => !ascii_space,
+        ProcBoundary::TokenEnd => ascii_space,
+    }
+}
+
+pub open spec fn proc_text_boundary_rule(
+    raw: Seq<u8>, offset: usize, kind: ProcBoundary, found: Option<usize>,
+) -> bool {
+    let end = match found {
+        Some(index) => index as int,
+        None => raw.len() as int,
+    };
+    &&& forall|i: int| offset <= i < end ==> !proc_boundary_byte(#[trigger] raw[i], kind)
+    &&& match found {
+        None => true,
+        Some(index) => offset <= index < raw.len() && proc_boundary_byte(raw[index as int], kind),
+    }
+}
+
+pub open spec fn cohort_render_rule<T>(
+    sample: Option<&CohortSample<T>>, zero: T, render: Option<CohortRender<'_, T>>,
+) -> bool {
+    match (sample, render) {
+        (None, None) => true,
+        (Some(sample), Some(render)) => {
+            &&& render.attempted == sample.attempted
+            &&& render.success == sample.success
+            &&& render.error == sample.error
+            &&& match sample.last_good {
+                Some((at, payload)) => render.success_at == at
+                    && render.payload is Some && render.payload->0@ == payload@,
+                None => render.success_at == zero && render.payload.is_none(),
+            }
+        },
+        _ => false,
+    }
+}
+
 pub open spec fn waiting_worker_rule(observed_turn: bool, status: &str) -> bool {
     (status@ == "starting"@ && !observed_turn) || (status@ == "running"@ && observed_turn)
 }

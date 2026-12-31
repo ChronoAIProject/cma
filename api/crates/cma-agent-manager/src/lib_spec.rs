@@ -4,8 +4,8 @@ pub use background_decision::{
 };
 pub use background_reservation::{reservation_plan, reservation_release};
 pub use background_work_decision::{
-    background_due, pending_start, select_work_permit, wake_deadline, work_cancellation,
-    work_completion, work_millis, WorkAdmission,
+    background_due, jitter_sample_needed, pending_start, select_work_permit, timed_outcome,
+    wake_deadline, work_cancellation, work_completion, work_millis, TimedOutcome, WorkAdmission,
 };
 pub use bundle_part::{bundle_part_number, part_value};
 pub use config::home_backup_subdomain::{label_segment, valid_dns_subdomain};
@@ -21,16 +21,17 @@ pub use migration_selection::{
 };
 pub use producer_oauth_decision::{
     cached_token_action, oauth_attempt_sequence, oauth_body_fits, oauth_cache_success,
-    oauth_cached_error, oauth_exchange_expiry, oauth_failure_active, oauth_form,
+    oauth_cached_error, oauth_exchange_expiry, oauth_exchange_failure, oauth_failure_active, oauth_form,
     oauth_interrupted_refresh, oauth_refresh_window_ms,
     oauth_retry_base_ms, oauth_retry_jitter_ms, oauth_sampled_cache, oauth_sampled_failure,
     oauth_status_refusal, oauth_token_valid, producer_failure, producer_scope_str, CachedTokenAction,
-    ProducerScope, ProducerTokenError,
+    OAuthExchangeFailure, ProducerScope, ProducerTokenError,
 };
 pub use restart::worker_stall_plan;
 pub use worker_state_decision::{
-    first_worker_index, retained_worker_failures, supervisor_shutdown, worker_restart, worker_retry,
-    worker_update, worker_watch, WorkerPhase, WorkerRestart, WorkerRetry, WorkerUpdate,
+    first_worker_index, retained_worker_failures, supervisor_shutdown, worker_catalog,
+    worker_exit_label, worker_initial_backoff, worker_restart, worker_retry, worker_update,
+    worker_watch, WorkerPhase, WorkerRestart, WorkerRetry, WorkerStop, WorkerUpdate,
 };
 pub use proxy_network_decision::{cloudflare_network_refusal, CloudflareRefusal, ProxyNetwork};
 pub use startup_gate_decision::{
@@ -40,7 +41,7 @@ pub use startup_gate_decision::{
     startup_gate_refusal, BundleSettingKind, MachineUpdateMode, StartupGateInputs,
 };
 pub use scalar_config_decision::{
-    backup_limit_width, bounded_usize, bounded_usize_setting, policy_bytes_within_limit,
+    backup_limit_width, bounded_usize, bounded_usize_setting, optional_unsigned_setting, policy_bytes_within_limit,
     positive_u32_setting, positive_u32_value, required_value, service_id_count_valid,
     service_id_token_valid, unsigned_decimal, unsigned_in_range, unsigned_value, UnsignedRefusal,
 };
@@ -51,9 +52,10 @@ pub use access_config_decision::{
 };
 
 pub use observation_decision::{
-    coherent_peak_commit, cohort_reason_active, cohort_update, last_proc_status_field, proc_count,
+    coherent_peak_commit, cohort_reason_active, cohort_render_sample, cohort_update, last_proc_status_field, proc_count,
     proc_kib_bytes,
-    proc_status_field, proc_status_fold, proc_status_record, waiting_worker_status, CohortSample, ProcStatusField,
+    proc_status_field, proc_status_fold, proc_status_record, proc_status_source, proc_text_boundary,
+    waiting_worker_status, CohortSample, ProcBoundary, ProcStatusField,
     ProcStatusMemory,
 };
 
@@ -69,20 +71,26 @@ pub use process_config_decision::{
 
 pub use process_endpoint_decision::{https_endpoint_valid, oauth_resource_endpoint_valid, EndpointParts};
 
-pub use startup_timing_decision::{startup_phase_advances, startup_phase_drop, startup_phase_label, startup_scope_warns};
+pub use startup_timing_decision::{
+    startup_phase_advances, startup_phase_drop, startup_phase_item_count, startup_phase_label,
+    startup_scope_warns,
+};
 
 pub use config::startup_schema::select_mode as select_startup_schema_mode;
 
 pub use process_admission_decision::{
-    admission_cohort_entries_valid, bot_father_plan, comma_count, lemma_comma_count_matches_multiset,
+    admission_cohort_entries_valid, bot_father_plan, comma_count,
     public_owner_limit, split_admission_cohort, BotFatherPlan,
 };
 
-pub use billing_config_decision::{funding_credentials, funding_producer_id, usage_api_path_valid, FundingCredentialPlan};
+pub use billing_config_decision::{
+    funding_credentials, funding_emitter_conflicts, funding_producer_id, usage_api_path_valid,
+    FundingCredentialPlan,
+};
 
 pub use gateway_config_decision::{
     gateway_address_plan, gateway_api_path_valid, gateway_origin_end,
-    gateway_public_api_base_valid, gateway_serialized_base_matches, GatewayAddressPlan,
+    gateway_public_api_base_valid, gateway_serialized_base_matches, GatewayAddressPlan, GatewayHost,
 };
 
 pub use provider_relay_decision::{relay_binding_id_valid, relay_bindings_valid, relay_endpoints_valid};

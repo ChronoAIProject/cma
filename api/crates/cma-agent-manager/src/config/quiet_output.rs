@@ -1,7 +1,7 @@
 //! Strict rollout settings for quiet receipt checkpoint coalescing.
 use crate::{
     feature_validation::strict_switch,
-    scalar_config_decision::{unsigned_decimal, unsigned_in_range},
+    scalar_config_decision::optional_unsigned_setting,
 };
 use layer2_core::sandbox::AgentOutputCoalescePolicy;
 use std::time::Duration;
@@ -23,18 +23,15 @@ pub(super) fn from_lookup(
     Ok(enabled.then_some(policy))
 }
 
-// formal: blocked — Read one optional setting and check its decimal interval. | scalar_boundary::configuration_scalar_boundaries
+// formal: core — Read one optional setting through the proved default and decimal interval. | scalar_config_decision::optional_unsigned_setting
 fn bound(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     key: &str,
     default: u64,
     maximum: u64,
 ) -> Result<u64, String> {
-    let Some(value) = lookup(key)? else {
-        return Ok(default);
-    };
-    unsigned_decimal(value.as_bytes(), false)
-        .filter(|&value| unsigned_in_range(value, 1, maximum))
+    let value = lookup(key)?;
+    optional_unsigned_setting(value.as_deref().map(str::as_bytes), default, 1, maximum)
         .ok_or_else(|| format!("{key} must be an integer in 1..={maximum}"))
 }
 

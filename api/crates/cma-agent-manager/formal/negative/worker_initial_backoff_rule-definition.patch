@@ -1,0 +1,7 @@
+--- a/src/worker_state_decision_spec.rs
++++ b/src/worker_state_decision_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn worker_initial_backoff_rule(delay: u64) -> bool {
+-    delay == 1
++    delay <= 1
+ }

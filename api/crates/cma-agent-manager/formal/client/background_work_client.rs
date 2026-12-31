@@ -1,10 +1,33 @@
 use cma_agent_manager::{
-    background_due, pending_start, select_work_permit, wake_deadline, work_cancellation,
-    work_completion, work_millis, WorkAdmission,
+    background_due, jitter_sample_needed, pending_start, select_work_permit, timed_outcome,
+    wake_deadline, work_cancellation, work_completion, work_millis, TimedOutcome, WorkAdmission,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_timed_outcome(result: Result<Result<u8, u16>, ()>) {
+    let outcome = timed_outcome(result);
+    let ghost direction = match result {
+        Ok(original) => outcome == TimedOutcome::Finished(original),
+        Err(_) => outcome is TimedOut,
+    };
+    assert(direction); // checks timed_outcome_rule as timed_outcome_rule with background_work_client::check_timed_outcome in background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
+    let ok = timed_outcome::<u8, u16, ()>(Ok(Ok(15)));
+    let original_error = timed_outcome::<u8, u16, ()>(Ok(Err(90)));
+    let timeout = timed_outcome::<u8, u16, ()>(Err(()));
+    assert(ok == TimedOutcome::Finished(Ok(15u8)));
+    assert(original_error == TimedOutcome::Finished(Err(90u16)));
+    assert(timeout is TimedOut);
+}
+
+pub fn check_jitter_sample(delay: u64) {
+    let sample = jitter_sample_needed(delay);
+    let zero = jitter_sample_needed(0);
+    let positive = jitter_sample_needed(1);
+    assert((sample || delay == 0) && (!sample || delay > 0)); // checks jitter_sample_rule as jitter_sample_rule with background_work_client::check_jitter_sample in background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
+    assert(!zero && positive);
+}
 
 pub fn check_due(wait_ns: u128) {
     let due = background_due(wait_ns);

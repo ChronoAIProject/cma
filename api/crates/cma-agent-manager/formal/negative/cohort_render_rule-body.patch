@@ -1,0 +1,7 @@
+--- a/src/observation_decision.rs
++++ b/src/observation_decision.rs
+@@ -209,3 +209,3 @@
+     let (success_at, payload) = match &sample.last_good {
+-        Some((timestamp, payload)) => (*timestamp, Some(payload.as_str())),
++        Some((timestamp, _)) => (*timestamp, None),
+         None => (zero, None),

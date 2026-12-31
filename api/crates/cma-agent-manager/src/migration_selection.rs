@@ -79,14 +79,14 @@ where
             return None;
         }
         #[cfg(verus_keep_ghost)]
-        proof_decl! {
+        ::vstd::prelude::proof_decl! {
             let ghost prior = bound@;
             let ghost rewritten = source;
             let ghost observed_incarnation = actual;
         }
         bound.push(source);
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             assert(bound@.len() == index + 1);
             assert forall|i: int| 0 <= i <= index implies
                 #[trigger] validate.ensures((&bound@[i],), true)

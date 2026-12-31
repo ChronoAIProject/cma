@@ -44,14 +44,12 @@ pub fn value_or(
     Ok(selected.into_owned())
 }
 
-// formal: blocked — Apply Rust's Unicode trim to the lookup result before selecting a nonblank value. | scalar_boundary::configuration_scalar_boundaries
+// formal: core — Return the required setting's original text only when it contains a non-whitespace character. | scalar_config_decision::required_value
 pub fn required(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     key: &str,
 ) -> Result<String, String> {
-    let value = lookup(key)?;
-    let nonblank = value.as_ref().is_some_and(|value| !value.trim().is_empty());
-    required_value(value, nonblank).ok_or_else(|| format!("{key} is required"))
+    required_value(lookup(key)?).ok_or_else(|| format!("{key} is required"))
 }
 
 // formal: blocked — Read the setting, pass its exact bytes to positive_u32_setting, and construct NonZeroU32. | scalar_boundary::configuration_scalar_boundaries

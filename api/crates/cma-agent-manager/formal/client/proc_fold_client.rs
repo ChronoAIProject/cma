@@ -1,7 +1,32 @@
-use cma_agent_manager::{last_proc_status_field, proc_status_fold, proc_status_record, ProcStatusField};
+use cma_agent_manager::{
+    last_proc_status_field, proc_status_fold, proc_status_record, proc_status_source,
+    proc_text_boundary, ProcBoundary, ProcStatusField,
+};
 use vstd::prelude::*;
 
 verus! {
+pub fn check_proc_text_boundary() {
+    let row: &[u8] = &[b'A', b':', b'\t', b'1', b'\x0b', b' ', b'2'];
+    let colon = proc_text_boundary(row, 0, ProcBoundary::Colon);
+    let next_colon = proc_text_boundary(row, 2, ProcBoundary::Colon);
+    let start = proc_text_boundary(row, 2, ProcBoundary::TokenStart);
+    let end = proc_text_boundary(row, 3, ProcBoundary::TokenEnd);
+    let last = proc_text_boundary(row, 6, ProcBoundary::TokenEnd);
+    proof {
+        assert(row@ =~= seq![65u8, 58, 9, 49, 11, 32, 50]);
+    }
+    assert(colon == Some(1usize) && next_colon.is_none() && start == Some(3usize) && end == Some(5usize) && last.is_none()); // checks proc_text_boundary_rule as proc_text_boundary_rule with proc_fold_client::check_proc_text_boundary in observation_boundary::process_snapshot_reports_coherent_commit
+}
+
+pub fn check_proc_source(os: &str) {
+    let source = proc_status_source(os);
+    let linux = proc_status_source("linux");
+    let other = proc_status_source("macos");
+    proof { reveal_strlit("linux"); reveal_strlit("macos"); }
+    assert((source is Some) == (os@ == "linux"@) && (source is Some ==> source->0@ == "/proc/self/status"@)); // checks proc_status_source_rule as proc_status_source_rule with proc_fold_client::check_proc_source in observation_boundary::process_snapshot_reports_coherent_commit
+    assert(linux is Some && linux->0@ == "/proc/self/status"@ && other.is_none());
+}
+
 pub fn check_proc_fold() {
     let fields = [
         (ProcStatusField::Resident, Some(8u64)),

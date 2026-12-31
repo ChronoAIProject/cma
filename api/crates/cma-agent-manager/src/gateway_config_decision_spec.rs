@@ -37,15 +37,18 @@ pub open spec fn gateway_public_api_base_rule(
     raw: Seq<u8>,
     serialized: Seq<u8>,
     parts: &EndpointParts<'_>,
-    ip_loopback: bool,
+    host: Option<GatewayHost<'_>>,
     path: Seq<u8>,
     valid: bool,
 ) -> bool {
-    let scheme_allowed = match parts.host {
-        Some(host) => parts.scheme@ == "https"@
-            || (parts.scheme@ == "http"@ && (ip_loopback || host@ == "localhost"@)),
+    let loopback = match host {
+        Some(GatewayHost::Domain(name)) => name@ == "localhost"@,
+        Some(GatewayHost::V4(bits)) => 0x7f00_0000 <= bits <= 0x7fff_ffff,
+        Some(GatewayHost::V6(bits)) => bits == 1,
         None => false,
     };
+    let scheme_allowed = host.is_some()
+        && (parts.scheme@ == "https"@ || (parts.scheme@ == "http"@ && loopback));
     valid == (scheme_allowed && parts.username@.len() == 0 && !parts.password_present
         && !parts.query_present && !parts.fragment_present
         && raw.len() <= 2_048 && gateway_serialized_base_rule(raw, serialized, true)

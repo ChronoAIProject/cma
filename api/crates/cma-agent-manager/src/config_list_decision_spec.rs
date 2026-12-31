@@ -38,41 +38,6 @@ pub open spec fn trimmed_config_text(text: Seq<char>, token: Option<Seq<char>>) 
     }
 }
 
-pub proof fn lemma_trimmed_config_text_unique(
-    raw: Seq<char>, observed: Option<Seq<char>>, expected: Option<Seq<char>>,
-)
-    requires trimmed_config_text(raw, observed), trimmed_config_text(raw, expected),
-    ensures observed == expected,
-{
-    match (observed, expected) {
-        (None, None) => {},
-        (Some(a), None) | (None, Some(a)) => {
-            let (low, high) = choose|low: int, high: int| #![trigger raw.subrange(low, high)]
-                0 <= low < high <= raw.len() && config_whitespace(raw, 0, low)
-                && config_whitespace(raw, high, raw.len() as int)
-                && !raw[low].is_whitespace() && !raw[high - 1].is_whitespace()
-                && a == raw.subrange(low, high);
-            assert(raw[low].is_whitespace());
-        },
-        (Some(a), Some(b)) => {
-            let (lo_a, hi_a) = choose|lo: int, hi: int| #![trigger raw.subrange(lo, hi)]
-                0 <= lo < hi <= raw.len() && config_whitespace(raw, 0, lo)
-                && config_whitespace(raw, hi, raw.len() as int)
-                && !raw[lo].is_whitespace() && !raw[hi - 1].is_whitespace()
-                && a == raw.subrange(lo, hi);
-            let (lo_b, hi_b) = choose|lo: int, hi: int| #![trigger raw.subrange(lo, hi)]
-                0 <= lo < hi <= raw.len() && config_whitespace(raw, 0, lo)
-                && config_whitespace(raw, hi, raw.len() as int)
-                && !raw[lo].is_whitespace() && !raw[hi - 1].is_whitespace()
-                && b == raw.subrange(lo, hi);
-            if lo_a < lo_b { assert(raw[lo_a].is_whitespace()); }
-            if lo_b < lo_a { assert(raw[lo_b].is_whitespace()); }
-            if hi_a < hi_b { assert(raw[hi_b - 1].is_whitespace()); }
-            if hi_b < hi_a { assert(raw[hi_a - 1].is_whitespace()); }
-        },
-    }
-}
-
 pub open spec fn filtered_config_fields(fields: Seq<String>, tokens: Seq<String>) -> bool
     decreases fields.len(),
 {

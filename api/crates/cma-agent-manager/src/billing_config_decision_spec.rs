@@ -1,5 +1,12 @@
 verus! {
 
+pub open spec fn funding_emitter_rule(raw: Option<&str>, conflict: bool) -> bool {
+    conflict == match raw {
+        None => false,
+        Some(text) => text@ == "true"@,
+    }
+}
+
 pub open spec fn funding_credentials_rule(
     id: Option<String>, secret: Option<String>, plan: FundingCredentialPlan,
 ) -> bool {

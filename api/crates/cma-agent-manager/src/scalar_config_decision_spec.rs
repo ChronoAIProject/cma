@@ -1,14 +1,35 @@
+use vstd::std_specs::iter::IteratorSpec;
+
 verus! {
 
-pub open spec fn required_value_rule<T>(value: Option<T>, nonblank: bool, selected: Option<T>) -> bool {
-    match selected {
-        Some(_) => nonblank && selected == value,
-        None => !nonblank || value.is_none(),
+pub open spec fn required_value_rule(value: Option<String>, selected: Option<String>) -> bool {
+    match value {
+        None => selected.is_none(),
+        Some(raw) => selected == if crate::config_list_decision::config_whitespace(raw@, 0, raw@.len() as int) {
+            None
+        } else {
+            Some(raw)
+        },
     }
 }
 
 pub open spec fn unsigned_interval_rule(value: u64, minimum: u64, maximum: u64, allowed: bool) -> bool {
     allowed <==> minimum <= value <= maximum
+}
+
+pub open spec fn optional_unsigned_setting_rule(
+    raw: Option<&[u8]>,
+    default: u64,
+    minimum: u64,
+    maximum: u64,
+    value: Option<u64>,
+) -> bool {
+    match raw {
+        None => value == Some(default),
+        Some(bytes) => (unsigned_decimal_rule(bytes@, false, None) && value.is_none())
+            || exists|parsed: u64| #[trigger] unsigned_decimal_rule(bytes@, false, Some(parsed))
+                && value == if minimum <= parsed <= maximum { Some(parsed) } else { None },
+    }
 }
 
 pub open spec fn unsigned_start(raw: Seq<u8>, allow_plus: bool) -> int {

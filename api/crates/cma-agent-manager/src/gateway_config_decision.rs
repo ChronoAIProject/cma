@@ -109,20 +109,35 @@ pub fn gateway_serialized_base_matches(raw: &[u8], serialized: &[u8]) -> bool {
     true
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum GatewayHost<'a> {
+    Domain(&'a str),
+    V4(u32),
+    V6(u128),
+}
+
 // Rule — A bounded canonical HTTPS API base may use HTTP only on a loopback host.
 #[cfg_attr(verus_keep_ghost, verus_spec(valid =>
-    ensures gateway_public_api_base_rule(raw@, serialized@, parts, ip_loopback, path@, valid),
+    ensures gateway_public_api_base_rule(raw@, serialized@, parts, host, path@, valid),
 ))]
 pub fn gateway_public_api_base_valid(
     raw: &[u8],
     serialized: &[u8],
     parts: &EndpointParts<'_>,
-    ip_loopback: bool,
+    host: Option<GatewayHost<'_>>,
     path: &[u8],
 ) -> bool {
-    (parts.scheme == "https"
-        || parts.scheme == "http" && (parts.host == Some("localhost") || ip_loopback))
-        && parts.host.is_some()
+    // RFC 1122 §3.2.1.3 reserves 127/8. RFC 4291 §2.5.3 specifies ::1.
+    let Some(host) = host else {
+        return false;
+    };
+    let loopback = match host {
+        GatewayHost::Domain(name) => name == "localhost",
+        GatewayHost::V4(bits) => matches!(bits, 0x7f00_0000..=0x7fff_ffff),
+        GatewayHost::V6(bits) => bits == 1,
+    };
+    (parts.scheme == "https" || parts.scheme == "http" && loopback)
         && parts.username.is_empty()
         && !parts.password_present
         && !parts.query_present

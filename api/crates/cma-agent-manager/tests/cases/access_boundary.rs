@@ -67,6 +67,12 @@ fn retained_access_boundaries() {
                 .into()
         )
     );
+    for value in [",https://a.example", "https://a.example,\u{2003}", "  "] {
+        assert_eq!(
+            origins(value),
+            Err("CHRONO_AGENT_ACCESS_RETAINED_ORIGINS must be one canonical absolute HTTPS origin".into())
+        );
+    }
 
     let migration = |revision, origin: &str, agents: &[&str]| {
         let raw = serde_json::json!({"revision":revision,"origin":origin,"agents":agents});

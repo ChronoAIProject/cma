@@ -1,17 +1,26 @@
 use cma_agent_manager::{
-    policy_bytes_within_limit, required_value, service_id_count_valid, service_id_token_valid,
+    optional_unsigned_setting, policy_bytes_within_limit, required_value, service_id_count_valid, service_id_token_valid,
     unsigned_decimal, unsigned_in_range,
 };
 use vstd::prelude::*;
 
 verus! {
 
-pub fn check_required(value: Option<u64>, nonblank: bool) {
-    let selected = required_value(value, nonblank);
-    let present = required_value(Some(42u64), true);
-    let blank = required_value(Some(42u64), false);
-    assert(selected == if nonblank { value } else { None }); // checks required_value_rule as required_value_rule with scalar_client::check_required in scalar_boundary::configuration_scalar_boundaries
-    assert(present == Some(42u64) && blank.is_none());
+pub fn check_required(value: Option<String>) {
+    let ghost input = value;
+    let selected = required_value(value);
+    let present = required_value(Some(" x ".to_owned()));
+    let blank = required_value(Some(" ".to_owned()));
+    let absent = required_value(None);
+    assert(match input { None => selected.is_none(), Some(raw) => selected == if exists|i: int| 0 <= i < raw@.len() && !(#[trigger] raw@[i]).is_whitespace() { Some(raw) } else { None } }); // checks required_value_rule as required_value_rule with scalar_client::check_required in scalar_boundary::configuration_scalar_boundaries
+    proof {
+        reveal_strlit(" x ");
+        reveal_strlit(" ");
+        assert(!" x "@[1].is_whitespace());
+        assert(forall|i: int| 0 <= i < " "@.len() ==> (#[trigger] " "@[i]).is_whitespace());
+    }
+    assert(match present { Some(text) => text@ == " x "@, None => false });
+    assert(blank.is_none() && absent.is_none());
 }
 
 pub fn check_interval(value: u64, minimum: u64, maximum: u64) {
@@ -20,6 +29,25 @@ pub fn check_interval(value: u64, minimum: u64, maximum: u64) {
     let outside = unsigned_in_range(6, 5, 5);
     assert(allowed == (minimum <= value && value <= maximum)); // checks unsigned_interval_rule as unsigned_interval_rule with scalar_client::check_interval in scalar_boundary::configuration_scalar_boundaries
     assert(endpoint && !outside);
+}
+
+pub fn check_optional_unsigned_setting(default: u64) {
+    let missing = optional_unsigned_setting(None, default, 1, 5);
+    let padded: &[u8] = &[b'0', b'5'];
+    let signed: &[u8] = &[b'+', b'5'];
+    let below: &[u8] = &[b'0'];
+    let accepted = optional_unsigned_setting(Some(padded), default, 1, 5);
+    let plus = optional_unsigned_setting(Some(signed), default, 1, 5);
+    let outside = optional_unsigned_setting(Some(below), default, 1, 5);
+    proof {
+        assert(padded@ =~= seq![48u8, 53]);
+        assert(signed@ =~= seq![43u8, 53]);
+        assert(below@ =~= seq![48u8]);
+        assert(cma_agent_manager::unsigned_value(padded@, 0, 2) == 5) by (compute);
+        assert(cma_agent_manager::unsigned_value(below@, 0, 1) == 0) by (compute);
+        assert(forall|i: int| 0 <= i < 2 ==> 48 <= #[trigger] padded@[i] <= 57);
+    }
+    assert(missing == Some(default) && accepted == Some(5) && plus.is_none() && outside.is_none()); // checks optional_unsigned_setting_rule as optional_unsigned_setting_rule with scalar_client::check_optional_unsigned_setting in scalar_boundary::configuration_scalar_boundaries
 }
 
 pub fn check_decimal(raw: &[u8], allow_plus: bool) {

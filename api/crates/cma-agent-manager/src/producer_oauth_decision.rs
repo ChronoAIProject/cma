@@ -52,6 +52,26 @@ pub fn oauth_status_refusal(status: u16) -> Option<(bool, &'static str)> {
     }
 }
 
+#[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum OAuthExchangeFailure {
+    Transport,
+    BodyTooLarge,
+    MalformedResponse,
+    LifetimeTooShort,
+}
+
+// Rule — Transport errors permit retry. Body size, malformed response and short lifetime are invalid.
+#[cfg_attr(verus_keep_ghost, verus_spec(classification => ensures oauth_exchange_failure_rule(error, classification)))]
+pub fn oauth_exchange_failure(error: OAuthExchangeFailure) -> (bool, &'static str) {
+    match error {
+        OAuthExchangeFailure::Transport => (true, "transport"),
+        OAuthExchangeFailure::BodyTooLarge => (false, "response_too_large"),
+        OAuthExchangeFailure::MalformedResponse => (false, "malformed_response"),
+        OAuthExchangeFailure::LifetimeTooShort => (false, "lifetime_too_short"),
+    }
+}
+
 // Rule — A newly read chunk must fit within the cumulative 32 KiB response cap.
 #[cfg_attr(verus_keep_ghost, verus_spec(fits => ensures oauth_body_rule(read, chunk, fits)))]
 pub fn oauth_body_fits(read: usize, chunk: usize) -> bool {
@@ -212,29 +232,29 @@ pub fn oauth_form<'a>(
     form.push(("client_id", client_id));
     form.push(("client_secret", secret));
     #[cfg(verus_keep_ghost)]
-    proof_decl! {
+    ::vstd::prelude::proof_decl! {
         let ghost mandatory = seq![("grant_type", "client_credentials"),
             ("client_id", client_id), ("client_secret", secret)];
     }
     #[cfg(verus_keep_ghost)]
-    proof! { assert(form@ =~= mandatory); }
+    ::vstd::prelude::proof! { assert(form@ =~= mandatory); }
     if let Some(scope) = scope {
         form.push(("scope", scope));
     }
     #[cfg(verus_keep_ghost)]
-    proof_decl! {
+    ::vstd::prelude::proof_decl! {
         let ghost scope_fields = match scope {
             Some(value) => seq![("scope", value)],
             None => Seq::empty(),
         };
     }
     #[cfg(verus_keep_ghost)]
-    proof! { assert(form@ =~= mandatory + scope_fields); }
+    ::vstd::prelude::proof! { assert(form@ =~= mandatory + scope_fields); }
     if let Some(audience) = audience {
         form.push(("audience", audience));
     }
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         let audience_fields = match audience {
             Some(value) => seq![("audience", value)],
             None => Seq::empty(),

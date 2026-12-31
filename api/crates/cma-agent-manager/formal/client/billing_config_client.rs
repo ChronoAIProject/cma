@@ -1,9 +1,22 @@
 use cma_agent_manager::{
-    funding_credentials, funding_producer_id, usage_api_path_valid, FundingCredentialPlan,
+    funding_credentials, funding_emitter_conflicts, funding_producer_id, usage_api_path_valid,
+    FundingCredentialPlan,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_funding_emitter(raw: Option<&str>) {
+    let conflict = funding_emitter_conflicts(raw);
+    let enabled = funding_emitter_conflicts(Some("true"));
+    let padded = funding_emitter_conflicts(Some(" true"));
+    let absent = funding_emitter_conflicts(None);
+    proof {
+        reveal_strlit("true");
+        reveal_strlit(" true");
+    }
+    assert(conflict == (raw is Some && raw->0@ == "true"@) && enabled && !padded && !absent); // checks funding_emitter_rule as funding_emitter_rule with billing_config_client::check_funding_emitter in process_config_boundary::billing_configuration_preserves_credential_modes_and_paths
+}
 
 pub fn check_funding_credentials(id: Option<String>, secret: Option<String>) {
     let ghost input_id = id;

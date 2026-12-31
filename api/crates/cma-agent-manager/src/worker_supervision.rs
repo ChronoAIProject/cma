@@ -11,9 +11,11 @@ use std::{
 use futures_util::{future::BoxFuture, FutureExt};
 use serde::Serialize;
 use tokio::{sync::watch, task::JoinHandle, time::Instant};
+use crate::background_work_decision::{timed_outcome, TimedOutcome};
 use crate::worker_state_decision::{
-    first_worker_index, supervisor_shutdown, worker_restart, worker_retry, worker_update,
-    worker_watch, WorkerPhase, DISCOVERY_DEADLINE_SECONDS, LOOP_GRACE_SECONDS, WATCH_INTERVAL_SECONDS,
+    first_worker_index, supervisor_shutdown, worker_catalog, worker_exit_label, worker_initial_backoff,
+    worker_restart, worker_retry, worker_update, worker_watch, WorkerPhase, WorkerStop,
+    DISCOVERY_DEADLINE_SECONDS, LOOP_GRACE_SECONDS, WATCH_INTERVAL_SECONDS,
 };
 
 const WATCH_INTERVAL: Duration = Duration::from_secs(WATCH_INTERVAL_SECONDS);
@@ -30,25 +32,10 @@ impl Workers {
         clippy::new_without_default,
         reason = "the constructor starts worker clocks"
     )]
-    // formal: blocked — Construct the static worker inventory with its original required flags. | observation_boundary::worker_catalog_and_idle_ticker_keep_their_defaults
+    // formal: core — Construct activities in the proved order with the exact readiness requirements. | worker_state_decision::worker_catalog
     pub fn new() -> Self {
         Self(
-            [
-                ("launches", true),
-                ("agent_commands", true),
-                ("sandbox_commands", true),
-                ("agents", true),
-                ("sandboxes", true),
-                ("sandbox_retirement_wakes", false),
-                ("outbox", false),
-                ("runtime_switch_refresh", false),
-                ("runtime_switch_activity", false),
-                ("workspaces", true),
-                ("sandbox_reconciliation", true),
-                ("agent_capacity_recovery", true),
-                ("agent_stale_turn_reconciliation", false),
-                ("agent_turn_timeout", true),
-            ]
+            worker_catalog()
             .into_iter()
             .map(|(name, required)| (name, Activity::new(name, required)))
             .collect(),
@@ -61,7 +48,11 @@ impl Workers {
     }
     // formal: blocked — Read each worker through its lock- and clock-based snapshot. | observation_boundary::worker_catalog_and_idle_ticker_keep_their_defaults
     pub fn snapshot(&self) -> Vec<Snapshot> {
-        self.0.iter().map(|(_, activity)| activity.snapshot()).collect()
+        let mut snapshots = Vec::with_capacity(self.0.len());
+        for (_, activity) in &self.0 {
+            snapshots.push(activity.snapshot());
+        }
+        snapshots
     }
 }
 
@@ -254,7 +245,7 @@ impl Drop for Reconciliation {
 /// A separate deadline is permitted only for read-only discovery. Expiration
 /// drops the query, releases its slot through the normal child completion path,
 /// and never cancels an execution task or resets durable ownership.
-// formal: blocked — Record read-only discovery, await the watchdog timer and clear the observation on exit. | a_late_discovery_marks_unavailable_before_the_scheduling_deadline
+// formal: core — Preserve the read result or report the supplied timeout according to the observed outcome. | background_work_decision::timed_outcome
 pub async fn discover<T, E>(
     activity: Option<Activity>,
     read: impl std::future::Future<Output = Result<T, E>>,
@@ -273,9 +264,10 @@ pub async fn discover<T, E>(
         activity.0.lock().unwrap().discovery_started = Some(Instant::now());
     }
     let _guard = Discovery(activity);
-    tokio::time::timeout(DISCOVERY_DEADLINE, read)
-        .await
-        .unwrap_or(Err(timeout_error))
+    match timed_outcome(tokio::time::timeout(DISCOVERY_DEADLINE, read).await) {
+        TimedOutcome::Finished(result) => result,
+        TimedOutcome::TimedOut => Err(timeout_error),
+    }
 }
 
 // formal: blocked — Configure the Tokio interval start, period and missed-tick behavior. | observation_boundary::worker_catalog_and_idle_ticker_keep_their_defaults
@@ -291,7 +283,7 @@ pub fn idle_discovery_ticker() -> tokio::time::Interval {
 /// loop restart. Current callers select on timers, notifications and JoinSets.
 /// `drain` runs once on shutdown, including shutdown during failure backoff,
 /// retaining the scheduler's existing child-completion and drain deadlines.
-// formal: blocked — Apply supervisor_shutdown and worker_retry to watch and clock observations before driving the async schedule. | a_late_discovery_marks_unavailable_before_the_scheduling_deadline
+// formal: core — Spawn the supervisor with the proved initial retry delay and the supplied owned state. | worker_state_decision::worker_initial_backoff
 pub fn spawn<S, F, D>(
     mut owned: S,
     activity: Activity,
@@ -306,9 +298,10 @@ where
         + 'static,
     D: for<'a> FnOnce(&'a mut S) -> BoxFuture<'a, ()> + Send + 'static,
 {
+    let initial_backoff = worker_initial_backoff();
     tokio::spawn(async move {
+        let mut backoff = initial_backoff;
         let mut failures = Vec::new();
-        let mut backoff = 1;
         loop {
             if supervisor_shutdown(*shutdown.borrow(), shutdown.has_changed().is_err()) {
                 break;
@@ -327,13 +320,15 @@ where
                 loop {
                     tokio::select! {
                         biased;
-                        result = &mut attempt => break if result.is_err() { "panic" } else { "exit" },
-                        _ = cma_auth::shutdown::signalled(shutdown.clone()) => break "shutdown",
+                        result = &mut attempt => break worker_exit_label(Ok(&result)),
+                        _ = cma_auth::shutdown::signalled(shutdown.clone()) => {
+                            break worker_exit_label::<()>(Err(WorkerStop::Shutdown));
+                        },
                         _ = watch.tick() => {
                             if supervisor_shutdown(*shutdown.borrow(), shutdown.has_changed().is_err()) {
                                 activity.update("draining", "shutdown", "shutdown", None);
                             } else if activity.check() {
-                                break "stall";
+                                break worker_exit_label::<()>(Err(WorkerStop::Stall));
                             }
                         },
                     }

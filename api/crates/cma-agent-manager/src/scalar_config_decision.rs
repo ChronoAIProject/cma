@@ -8,20 +8,75 @@ include!("scalar_config_decision_spec.rs");
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const POLICY_MAX_BYTES: usize = 65_536;
 
-// Rule — Keep a required value only when it is present and nonblank after trimming.
-#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures required_value_rule(value, nonblank, selected)))]
-pub fn required_value<T>(value: Option<T>, nonblank: bool) -> Option<T> {
-    if nonblank {
-        value
-    } else {
-        None
+// Rule — Return the original required setting only if it contains any non-whitespace character.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected => ensures required_value_rule(value, selected)))]
+pub fn required_value(value: Option<String>) -> Option<String> {
+    let Some(raw) = value else {
+        return None;
+    };
+    let mut chars = raw.chars();
+    let mut nonblank = false;
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof_decl! { let ghost mut seen = 0int; }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant_except_break
+            0 <= seen <= raw@.len(), !nonblank,
+            chars.remaining() == raw@.skip(seen),
+            crate::config_list_decision::config_whitespace(raw@, 0, seen),
+        ensures nonblank == !crate::config_list_decision::config_whitespace(raw@, 0, raw@.len() as int),
+        decreases chars.remaining().len(),
+    ))]
+    loop {
+        let Some(ch) = chars.next() else {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! { assert(seen == raw@.len()); }
+            break;
+        };
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! { assert(ch == raw@[seen]); }
+        if !ch.is_whitespace() {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!crate::config_list_decision::config_whitespace(raw@, 0, raw@.len() as int));
+            }
+            nonblank = true;
+            break;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(chars.remaining() =~= raw@.skip(seen + 1));
+            seen = seen + 1;
+        }
     }
+    if nonblank { Some(raw) } else { None }
 }
 
 // Rule — The endpoints are valid and an inverted interval admits no value.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures unsigned_interval_rule(value, minimum, maximum, allowed)))]
 pub fn unsigned_in_range(value: u64, minimum: u64, maximum: u64) -> bool {
     minimum <= value && value <= maximum
+}
+
+// Rule — Use the default only for a missing setting. A supplied value must be
+// an unsigned decimal without a leading plus, inside the caller's inclusive bounds.
+#[cfg_attr(verus_keep_ghost, verus_spec(value =>
+    ensures optional_unsigned_setting_rule(raw, default, minimum, maximum, value),
+))]
+pub fn optional_unsigned_setting(
+    raw: Option<&[u8]>,
+    default: u64,
+    minimum: u64,
+    maximum: u64,
+) -> Option<u64> {
+    let Some(raw) = raw else {
+        return Some(default);
+    };
+    let value = unsigned_decimal(raw, false)?;
+    if unsigned_in_range(value, minimum, maximum) {
+        Some(value)
+    } else {
+        None
+    }
 }
 
 // Rule — Read an unsigned decimal with optional leading plus where requested.

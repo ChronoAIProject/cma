@@ -72,7 +72,7 @@ pub fn legal_terms_separators(raw: &[u8]) -> Option<(usize, usize)> {
                 second = Some(index);
             } else {
                 #[cfg(verus_keep_ghost)]
-                proof! {
+                ::vstd::prelude::proof! {
                     assert(raw@[first.unwrap() as int] == 32);
                     assert(raw@[second.unwrap() as int] == 32);
                     assert forall|left: int, right: int| #[trigger] only_two_spaces(raw@, left, right)
@@ -91,7 +91,7 @@ pub fn legal_terms_separators(raw: &[u8]) -> Option<(usize, usize)> {
         (Some(first), Some(second)) => Some((first, second)),
         _ => {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert forall|left: int, right: int| #[trigger] only_two_spaces(raw@, left, right)
                     implies false by {
                     assert(raw@[left] == 32);

@@ -1,8 +1,9 @@
 //! CMAEG management transport and its externally reachable callback origin.
 
-use crate::domain_config_decision::nonempty_setting;
+use crate::{config_list_decision::config_comma_fields, domain_config_decision::nonempty_setting};
 use crate::gateway_config_decision::{
     gateway_address_plan, gateway_origin_end, gateway_public_api_base_valid, GatewayAddressPlan,
+    GatewayHost,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,33 +79,34 @@ impl GatewayConfig {
     }
 }
 
-// formal: blocked — Split configured URL tokens and parse each one after enforcing the proved alias count. | process_config_boundary::gateway_and_relay_keep_exact_route_policies
+// formal: core — Preserve all alias fields and enforce the proved alias count before URL validation. | process_config_decision::gateway_alias_count_valid
 fn parse_public_api_aliases(value: &str) -> Result<Vec<String>, String> {
-    if value.is_empty() {
+    let Some(value) = nonempty_setting(Some(value)) else {
         return Ok(vec![]);
-    }
-    let values = value.split(',').collect::<Vec<_>>();
+    };
+    let values = config_comma_fields(value);
     if !crate::process_config_decision::gateway_alias_count_valid(values.len()) {
         return Err("CHRONO_CMAEG_PUBLIC_API_ALIASES allows at most eight exact bases".into());
     }
-    values.into_iter().map(validate_public_api_url).collect()
+    values.iter().map(|value| validate_public_api_url(value)).collect()
 }
 
-// formal: blocked — The URL parser, serialization and address types feed gateway_public_api_base_valid. | process_config_boundary::gateway_and_relay_keep_exact_route_policies
+// formal: core — Apply the public API base rule to the original URL, canonical form, parsed components and actual host address. | gateway_config_decision::gateway_public_api_base_valid
 fn validate_public_api_url(value: &str) -> Result<String, String> {
     let key = "CHRONO_CMAEG_PUBLIC_API_URL";
     let url =
         reqwest::Url::parse(value).map_err(|_| format!("{key} must be a public API base URL"))?;
-    let ip_loopback = url.host().is_some_and(|host| match host {
-        url::Host::Domain(_) => false,
-        url::Host::Ipv4(ip) => ip.is_loopback(),
-        url::Host::Ipv6(ip) => ip.is_loopback(),
-    });
+    let host = match url.host() {
+        Some(url::Host::Domain(name)) => Some(GatewayHost::Domain(name)),
+        Some(url::Host::Ipv4(ip)) => Some(GatewayHost::V4(ip.to_bits())),
+        Some(url::Host::Ipv6(ip)) => Some(GatewayHost::V6(ip.to_bits())),
+        None => None,
+    };
     if !gateway_public_api_base_valid(
         value.as_bytes(),
         url.as_str().as_bytes(),
         &super::config_validation::endpoint_parts(&url),
-        ip_loopback,
+        host,
         url.path().as_bytes(),
     ) {
         return Err(format!("{key} must be a canonical HTTPS base with clean path segments and no credentials, query, fragment or trailing slash"));

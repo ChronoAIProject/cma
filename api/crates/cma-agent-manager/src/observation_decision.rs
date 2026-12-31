@@ -90,6 +90,55 @@ pub fn proc_status_record(
     Some((field, parsed))
 }
 
+// Rule — Use the live procfs status path only on Linux.
+#[cfg_attr(verus_keep_ghost, verus_spec(source => ensures proc_status_source_rule(os, source)))]
+pub fn proc_status_source(os: &str) -> Option<&'static str> {
+    if os == "linux" {
+        Some("/proc/self/status")
+    } else {
+        None
+    }
+}
+
+#[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ProcBoundary {
+    Colon,
+    TokenStart,
+    TokenEnd,
+}
+
+// Rule — Find the first byte at or after the offset with the specified procfs boundary.
+#[cfg_attr(verus_keep_ghost, verus_spec(found => ensures proc_text_boundary_rule(raw@, offset, kind, found)))]
+pub fn proc_text_boundary(raw: &[u8], offset: usize, kind: ProcBoundary) -> Option<usize> {
+    if offset >= raw.len() {
+        return None;
+    }
+    let mut index = offset;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            offset <= index <= raw.len(),
+            forall|i: int| offset <= i < index ==> !proc_boundary_byte(#[trigger] raw@[i], kind),
+        decreases raw.len() - index,
+    ))]
+    while index < raw.len() {
+        let byte = raw[index];
+        // Rust split_ascii_whitespace uses the WHATWG ASCII whitespace set.
+        // https://infra.spec.whatwg.org/#ascii-whitespace
+        let space = matches!(byte, b' ' | b'\t' | b'\n' | b'\x0c' | b'\r');
+        let found = match kind {
+            ProcBoundary::Colon => byte == b':',
+            ProcBoundary::TokenStart => !space,
+            ProcBoundary::TokenEnd => space,
+        };
+        if found {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
 // Rule — A peak commit observation cannot fall below the current commit.
 #[cfg_attr(verus_keep_ghost, verus_spec(peak => ensures allocator_peak_rule(current, measured_peak, peak)))]
 pub fn coherent_peak_commit(current: u64, measured_peak: u64) -> u64 {
@@ -142,6 +191,35 @@ pub fn cohort_update<T: Copy>(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CohortRender<'a, T> {
+    pub attempted: T,
+    pub success: bool,
+    pub error: &'static str,
+    pub success_at: T,
+    pub payload: Option<&'a str>,
+}
+
+// Rule — An absent sample has no rendering. A present sample keeps its latest
+// attempt and either the complete last-good observation or the supplied zero timestamp.
+#[cfg_attr(verus_keep_ghost, verus_spec(render => ensures cohort_render_rule(sample, zero, render)))]
+pub fn cohort_render_sample<T: Copy>(
+    sample: Option<&CohortSample<T>>, zero: T,
+) -> Option<CohortRender<'_, T>> {
+    let sample = sample?;
+    let (success_at, payload) = match &sample.last_good {
+        Some((timestamp, payload)) => (*timestamp, Some(payload.as_str())),
+        None => (zero, None),
+    };
+    Some(CohortRender {
+        attempted: sample.attempted,
+        success: sample.success,
+        error: sample.error,
+        success_at,
+        payload,
+    })
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ProcStatusMemory {
@@ -177,7 +255,7 @@ pub fn proc_status_fold(fields: &[(ProcStatusField, Option<u64>)]) -> ProcStatus
             ProcStatusField::Threads => memory.threads = value,
         }
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             let prefix = fields@.take(index as int);
             let updated = fields@.take(index + 1);
             assert(updated =~= prefix.push((field, value)));
@@ -189,6 +267,6 @@ pub fn proc_status_fold(fields: &[(ProcStatusField, Option<u64>)]) -> ProcStatus
         index += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! { assert(fields@.take(index as int) =~= fields@); }
+    ::vstd::prelude::proof! { assert(fields@.take(index as int) =~= fields@); }
     memory
 }

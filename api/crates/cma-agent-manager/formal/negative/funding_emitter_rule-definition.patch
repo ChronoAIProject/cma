@@ -1,0 +1,7 @@
+--- a/src/billing_config_decision_spec.rs
++++ b/src/billing_config_decision_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn funding_emitter_rule(raw: Option<&str>, conflict: bool) -> bool {
+-    conflict == match raw {
++    conflict ==> match raw {
+         None => false,

@@ -15,8 +15,8 @@ use crate::background_decision::{
     attempt_finish_plan, attempt_reason, attempt_start_allowed, idle_wake_plan, jitter_millis,
 };
 use crate::background_work_decision::{
-    background_due, pending_start, select_work_permit, wake_deadline, work_cancellation,
-    work_completion, work_millis, WorkAdmission,
+    background_due, jitter_sample_needed, pending_start, select_work_permit, timed_outcome,
+    wake_deadline, work_cancellation, work_completion, work_millis, TimedOutcome, WorkAdmission,
 };
 
 struct Progress {
@@ -105,7 +105,7 @@ impl BackgroundWork {
         self.run_with(operation, |complete| *complete, permit).await
     }
 
-    // formal: blocked — Tokio's sampled wait feeds background_due and its async outcome feeds attempt_reason. | background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
+    // formal: core — Preserve the operation result and apply the proved timeout and completion outcomes. | background_work_decision::timed_outcome
     async fn run_with<T, F>(
         &self,
         operation: impl FnOnce() -> F,
@@ -140,15 +140,16 @@ impl BackgroundWork {
                 .scope(operation()),
         )
         .await;
-        let complete = match &result {
-            Ok(Ok(value)) => Some(complete(value)),
+        let outcome = timed_outcome(result);
+        let complete = match &outcome {
+            TimedOutcome::Finished(Ok(value)) => Some(complete(value)),
             _ => None,
         };
-        let reason = attempt_reason(result.is_err(), complete);
+        let reason = attempt_reason(matches!(outcome, TimedOutcome::TimedOut), complete);
         attempt.finish(reason);
-        match result {
-            Ok(result) => result.map(Some),
-            Err(_) => Err(SandboxStoreError::Unavailable(format!(
+        match outcome {
+            TimedOutcome::Finished(result) => result.map(Some),
+            TimedOutcome::TimedOut => Err(SandboxStoreError::Unavailable(format!(
                 "{} background deadline exceeded",
                 self.name
             ))),
@@ -293,9 +294,9 @@ impl Drop for Attempt {
 
 // Equal jitter in [75%, 100%] keeps the bound explicit and avoids synchronized
 // retry bursts across workers/processes. UUID randomness is already available.
-// formal: blocked — UUID randomness and Duration conversion around the proved jitter rule. | background_boundary::yielded_and_timed_out_attempts_keep_distinct_waits_and_remain_pending
+// formal: core — Sample randomness only for positive delays and apply the proved millisecond jitter. | background_work_decision::jitter_sample_needed
 fn jitter(millis: u64) -> Duration {
-    if millis == 0 {
+    if !jitter_sample_needed(millis) {
         return Duration::ZERO;
     }
     let random = uuid::Uuid::new_v4().as_u128() as u64;

@@ -3,6 +3,7 @@ use layer2_core::sandbox::RuntimeMigrationPolicy;
 use std::{fs::File, io::Read, path::PathBuf};
 
 use crate::{
+    domain_config_decision::nonempty_setting,
     feature_validation::strict_switch,
     migration_selection::{migration_publication_refusal, rebind_migration_sources},
     scalar_config_decision::{policy_bytes_within_limit, POLICY_MAX_BYTES},
@@ -16,7 +17,7 @@ pub struct RuntimeMigrationConfig {
 }
 
 impl RuntimeMigrationConfig {
-    // formal: blocked — Read and decode the policy, then apply rebind_migration_sources and migration_publication_refusal. | scalar_boundary::policy_file_boundaries
+    // formal: core — Read the bounded policy, rebind its sources and enforce the proved publication requirements. | migration_selection::migration_publication_refusal
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Self, String> {
@@ -25,10 +26,10 @@ impl RuntimeMigrationConfig {
             false,
         )
         .ok_or("CHRONO_RUNTIME_MIGRATION_ENABLED must be true or false")?;
-        let path = lookup("CHRONO_RUNTIME_MIGRATION_POLICY_FILE")?.filter(|path| !path.is_empty());
-        let bundle_path = lookup("CHRONO_RUNTIME_MIGRATION_BUNDLE_FILE")?
-            .filter(|path| !path.is_empty())
-            .map(PathBuf::from);
+        let policy_setting = lookup("CHRONO_RUNTIME_MIGRATION_POLICY_FILE")?;
+        let path = nonempty_setting(policy_setting.as_deref());
+        let bundle_setting = lookup("CHRONO_RUNTIME_MIGRATION_BUNDLE_FILE")?;
+        let bundle_path = nonempty_setting(bundle_setting.as_deref()).map(PathBuf::from);
         let policy = path
             .map(|path| {
                 let mut bytes = Vec::new();

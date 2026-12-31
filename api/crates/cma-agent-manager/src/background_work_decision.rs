@@ -11,6 +11,27 @@ pub fn background_due(wait_ns: u128) -> bool {
     wait_ns == 0
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TimedOutcome<T, E> {
+    Finished(Result<T, E>),
+    TimedOut,
+}
+
+// Rule — Preserve a completed operation's exact result and distinguish a driver's timeout.
+#[cfg_attr(verus_keep_ghost, verus_spec(outcome => ensures timed_outcome_rule(result, outcome)))]
+pub fn timed_outcome<T, E, Timeout>(result: Result<Result<T, E>, Timeout>) -> TimedOutcome<T, E> {
+    match result {
+        Ok(result) => TimedOutcome::Finished(result),
+        Err(_) => TimedOutcome::TimedOut,
+    }
+}
+
+// Rule — Sample jitter randomness only for a nonzero requested delay.
+#[cfg_attr(verus_keep_ghost, verus_spec(sample => ensures jitter_sample_rule(millis, sample)))]
+pub fn jitter_sample_needed(millis: u64) -> bool {
+    millis != 0
+}
+
 // Rule — On an accepted wake, replace the deadline only if the sample is strictly earlier.
 #[cfg_attr(verus_keep_ghost, verus_spec(next => ensures wake_deadline_rule(shorten, previous, sample, next)))]
 pub fn wake_deadline<T: Copy>(shorten: bool, previous: T, sample: T) -> T {

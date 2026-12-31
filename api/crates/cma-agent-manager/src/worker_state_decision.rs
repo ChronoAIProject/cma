@@ -5,6 +5,51 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("worker_state_decision_spec.rs");
 
+// Rule — A newly supervised worker's first retry starts with a one-second backoff.
+#[cfg_attr(verus_keep_ghost, verus_spec(delay => ensures worker_initial_backoff_rule(delay)))]
+pub fn worker_initial_backoff() -> u64 {
+    1
+}
+
+// Rule — Keep the ordered worker inventory and the exact readiness obligations.
+#[cfg_attr(verus_keep_ghost, verus_spec(catalog => ensures worker_catalog_rule(catalog@)))]
+pub fn worker_catalog() -> [(&'static str, bool); 14] {
+    [
+        ("launches", true),
+        ("agent_commands", true),
+        ("sandbox_commands", true),
+        ("agents", true),
+        ("sandboxes", true),
+        ("sandbox_retirement_wakes", false),
+        ("outbox", false),
+        ("runtime_switch_refresh", false),
+        ("runtime_switch_activity", false),
+        ("workspaces", true),
+        ("sandbox_reconciliation", true),
+        ("agent_capacity_recovery", true),
+        ("agent_stale_turn_reconciliation", false),
+        ("agent_turn_timeout", true),
+    ]
+}
+
+#[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum WorkerStop {
+    Shutdown,
+    Stall,
+}
+
+// Rule — Preserve the exit label of the scheduler return, caught panic, shutdown signal or watchdog stall.
+#[cfg_attr(verus_keep_ghost, verus_spec(label => ensures worker_exit_label_rule(observation, label)))]
+pub fn worker_exit_label<E>(observation: Result<&Result<(), E>, WorkerStop>) -> &'static str {
+    match observation {
+        Ok(Ok(())) => "exit",
+        Ok(Err(_)) => "panic",
+        Err(WorkerStop::Shutdown) => "shutdown",
+        Err(WorkerStop::Stall) => "stall",
+    }
+}
+
 use crate::restart::{failure_within_restart_window, restart_backoff, restart_delay, worker_stall_plan};
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -142,7 +187,7 @@ pub fn worker_retry<T: Copy>(
             failures.push(failure);
         }
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             let prefix = observed@.take(index as int);
             assert(observed@.take(index + 1) =~= prefix.push((failure, age)));
             reveal_with_fuel(retained_worker_failures, 2);
@@ -153,7 +198,7 @@ pub fn worker_retry<T: Copy>(
         index += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! { assert(observed@.take(index as int) =~= observed@); }
+    ::vstd::prelude::proof! { assert(observed@.take(index as int) =~= observed@); }
     let backoff = restart_backoff(failures.len(), previous_backoff);
     failures.push(now);
     let (status, delay_seconds) = restart_delay(failures.len(), backoff);

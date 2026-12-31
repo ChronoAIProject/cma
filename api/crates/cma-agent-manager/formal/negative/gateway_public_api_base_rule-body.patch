@@ -1,5 +1,7 @@
 --- a/src/gateway_config_decision.rs
 +++ b/src/gateway_config_decision.rs
-@@ -130,1 +130,1 @@
--        && raw.len() <= 2_048
-+        && raw.len() <= 2_049
+@@ -136,3 +136,3 @@
+         GatewayHost::Domain(name) => name == "localhost",
+-        GatewayHost::V4(bits) => matches!(bits, 0x7f00_0000..=0x7fff_ffff),
++        GatewayHost::V4(bits) => matches!(bits, 0x7f00_0001..=0x7fff_ffff),
+         GatewayHost::V6(bits) => bits == 1,

@@ -2,6 +2,7 @@
 
 use super::config_validation::endpoint_parts;
 use crate::billing_config_decision::usage_api_path_valid;
+use crate::gateway_config_decision::gateway_origin_end;
 use crate::process_endpoint_decision::https_endpoint_valid;
 
 use crate::process_config_decision::{process_token_valid, TokenKind};
@@ -14,7 +15,7 @@ pub struct UsageBillingConfig {
 }
 
 impl UsageBillingConfig {
-    // formal: blocked — Read the plan and secret with the configured lookup, then validate the parsed provider URL. | process_config_boundary::billing_configuration_preserves_credential_modes_and_paths
+    // formal: core — Validate the configured provider endpoint and plan before reading the secret. | billing_config_decision::usage_api_path_valid
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
@@ -27,8 +28,9 @@ impl UsageBillingConfig {
             return Ok(None);
         }
         let base = super::config_validation::required(lookup, "CHRONO_USAGE_LAGO_API_URL")?;
+        let end = gateway_origin_end(base.as_bytes());
         let api_url =
-            reqwest::Url::parse(&format!("{}/", base.trim_end_matches('/'))).map_err(|_| {
+            reqwest::Url::parse(&format!("{}/", &base[..end])).map_err(|_| {
                 "CHRONO_USAGE_LAGO_API_URL must be the complete HTTPS API base ending /api/v1"
                     .to_string()
             })?;

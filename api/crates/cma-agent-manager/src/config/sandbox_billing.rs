@@ -2,9 +2,11 @@
 
 use super::config_validation::endpoint_parts;
 use crate::billing_config_decision::{
-    funding_credentials, funding_producer_id, FundingCredentialPlan,
+    funding_credentials, funding_emitter_conflicts, funding_producer_id, FundingCredentialPlan,
 };
+use crate::gateway_config_decision::gateway_origin_end;
 use crate::process_endpoint_decision::https_endpoint_valid;
+use crate::scalar_config_decision::required_value;
 
 use crate::process_config_decision::{process_token_valid, TokenKind};
 
@@ -20,7 +22,7 @@ pub struct SandboxBillingConfig {
 }
 
 impl SandboxBillingConfig {
-    // formal: blocked — Load configured values and referenced credentials in order, parsing URLs and UUIDs before applying the pure rules. | process_config_boundary::billing_configuration_preserves_credential_modes_and_paths
+    // formal: core — Apply the single-emitter, credential-plan and producer identity rules to the settings in their original order. | billing_config_decision::funding_credentials
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
@@ -32,19 +34,16 @@ impl SandboxBillingConfig {
         {
             return Ok(None);
         }
-        if crate::feature_validation::strict_switch(
-            lookup("CHRONO_USAGE_BILLING_ENABLED")?.as_deref(),
-            false,
-        ) == Some(true)
-        {
+        if funding_emitter_conflicts(lookup("CHRONO_USAGE_BILLING_ENABLED")?.as_deref()) {
             return Err(
                 "NyxID funding requires CHRONO_USAGE_BILLING_ENABLED=false (single emitter)".into(),
             );
         }
         let base =
             super::config_validation::required(lookup, "CHRONO_NYXID_SANDBOX_BILLING_BASE_URL")?;
+        let end = gateway_origin_end(base.as_bytes());
         let base_url =
-            reqwest::Url::parse(&format!("{}/", base.trim_end_matches('/'))).map_err(|_| {
+            reqwest::Url::parse(&format!("{}/", &base[..end])).map_err(|_| {
                 "CHRONO_NYXID_SANDBOX_BILLING_BASE_URL must be an HTTPS URL".to_string()
             })?;
         if !https_endpoint_valid(&endpoint_parts(&base_url)) {
@@ -62,7 +61,7 @@ impl SandboxBillingConfig {
                     let value = lookup(reference).map_err(|_| {
                         format!("{key} references an unavailable environment value")
                     })?;
-                    if value.is_none_or(|value| value.trim().is_empty()) {
+                    if required_value(value).is_none() {
                         return Err(format!(
                             "{key} must reference a present, nonempty environment value"
                         ));

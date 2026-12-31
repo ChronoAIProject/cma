@@ -1,5 +1,12 @@
 verus! {
 
+pub open spec fn phase_item_count_rule(count: Option<usize>, fields: (usize, bool)) -> bool {
+    match count {
+        None => fields == (0usize, false),
+        Some(value) => fields == (value, true),
+    }
+}
+
 pub open spec fn scope_warning_rule(mode: &str, origin_enabled: bool, warn: bool) -> bool {
     warn <==> origin_enabled && mode@ == "disabled"@
 }

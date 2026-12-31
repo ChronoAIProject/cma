@@ -1,10 +1,34 @@
 use cma_agent_manager::{
-    first_worker_index, retained_worker_failures, supervisor_shutdown, worker_restart, worker_retry,
-    worker_update, worker_watch, WorkerPhase,
+    first_worker_index, retained_worker_failures, supervisor_shutdown, worker_catalog,
+    worker_exit_label, worker_initial_backoff, worker_restart, worker_retry, worker_update,
+    worker_watch, WorkerPhase, WorkerStop,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_initial_backoff() {
+    let delay = worker_initial_backoff();
+    assert(delay == 1); // checks worker_initial_backoff_rule as worker_initial_backoff_rule with worker_state_client::check_initial_backoff in a_late_discovery_marks_unavailable_before_the_scheduling_deadline
+}
+
+pub fn check_catalog() {
+    let roster = worker_catalog();
+    let ghost required = seq![true, true, true, true, true, false, false, false, false, true, true, true, false, true];
+    let ghost names = seq!["launches"@, "agent_commands"@, "sandbox_commands"@, "agents"@, "sandboxes"@, "sandbox_retirement_wakes"@, "outbox"@, "runtime_switch_refresh"@, "runtime_switch_activity"@, "workspaces"@, "sandbox_reconciliation"@, "agent_capacity_recovery"@, "agent_stale_turn_reconciliation"@, "agent_turn_timeout"@];
+    assert(roster@.len() == 14 && forall|i: int| 0 <= i < 14 ==> (#[trigger] roster@[i]).1 == required[i] && roster@[i].0@ == names[i]); // checks worker_catalog_rule as worker_catalog_rule with worker_state_client::check_catalog in observation_boundary::worker_catalog_and_idle_ticker_keep_their_defaults
+    assert(roster@[0].1 && !roster@[5].1 && !roster@[12].1 && roster@[13].1);
+}
+
+pub fn check_exit_label(observation: Result<&Result<(), u8>, WorkerStop>) {
+    let label = worker_exit_label(observation);
+    let returned = worker_exit_label(Ok(&Ok::<(), u8>(())));
+    let unwound = worker_exit_label(Ok(&Err(7u8)));
+    let stopped = worker_exit_label::<u8>(Err(WorkerStop::Shutdown));
+    let stalled = worker_exit_label::<u8>(Err(WorkerStop::Stall));
+    assert(label@ == match observation { Ok(Ok(())) => "exit"@, Ok(Err(_)) => "panic"@, Err(WorkerStop::Shutdown) => "shutdown"@, Err(WorkerStop::Stall) => "stall"@ }); // checks worker_exit_label_rule as worker_exit_label_rule with worker_state_client::check_exit_label in a_late_discovery_marks_unavailable_before_the_scheduling_deadline
+    assert(returned@ == "exit"@ && unwound@ == "panic"@ && stopped@ == "shutdown"@ && stalled@ == "stall"@);
+}
 
 pub fn check_worker_index(workers: &[(&str, u8)], name: &str) {
     let index = first_worker_index(workers, name);

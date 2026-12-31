@@ -1,6 +1,6 @@
 //! A whole cohort result is replaced/rendered under one lock. Publishing many
 //! independent gauges can let a scrape mix two batches even on one replica.
-use crate::observation_decision::{cohort_reason_active, cohort_update, CohortSample};
+use crate::observation_decision::{cohort_reason_active, cohort_render_sample, cohort_update, CohortSample};
 use std::{
     fmt::Write,
     sync::{Arc, RwLock},
@@ -23,10 +23,10 @@ impl Cache {
         *sample = Some(cohort_update(previous, now, result));
     }
 
-    // formal: blocked — Read one consistent sample under the lock and format its fixed metric vocabulary. | observation_boundary::cohort_labels_use_only_the_exact_fixed_reason
+    // formal: core — Use the proved projection of the locked sample before formatting the fixed metrics. | observation_decision::cohort_render_sample
     pub fn render(&self) -> String {
         let sample = self.0.read().expect("cohort cache lock");
-        let Some(sample) = sample.as_ref() else {
+        let Some(sample) = cohort_render_sample(sample.as_ref(), 0.) else {
             return String::new();
         };
         let mut text = String::new();
@@ -64,7 +64,7 @@ impl Cache {
             ("sample_timestamp_seconds", sample.attempted),
             (
                 "sample_success_timestamp_seconds",
-                sample.last_good.as_ref().map_or(0., |(at, _)| *at),
+                sample.success_at,
             ),
         ] {
             writeln!(
@@ -89,7 +89,7 @@ impl Cache {
             )
             .unwrap();
         }
-        if let Some((_, result)) = &sample.last_good {
+        if let Some(result) = sample.payload {
             text.push_str(result);
         }
         text

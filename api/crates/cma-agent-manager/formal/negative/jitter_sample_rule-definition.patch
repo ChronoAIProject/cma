@@ -1,0 +1,7 @@
+--- a/src/background_work_decision_spec.rs
++++ b/src/background_work_decision_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn jitter_sample_rule(millis: u64, sample: bool) -> bool {
+-    sample == (millis > 0)
++    sample ==> (millis > 0)
+ }

@@ -3,10 +3,10 @@ use super::{ProducerScope, ProducerTokenError, TokenAsk};
 use super::{ProducerToken, ProducerTokenProvider};
 use crate::producer_oauth_decision::{
     oauth_attempt_sequence, oauth_body_fits, oauth_cache_success, oauth_cached_error,
-    oauth_exchange_expiry, oauth_form, oauth_interrupted_refresh,
+    oauth_exchange_expiry, oauth_exchange_failure, oauth_form, oauth_interrupted_refresh,
     oauth_refresh_window_ms, oauth_retry_base_ms, oauth_retry_jitter_ms, oauth_sampled_cache,
     oauth_sampled_failure, oauth_status_refusal, oauth_token_valid, producer_failure,
-    CachedTokenAction,
+    CachedTokenAction, OAuthExchangeFailure,
 };
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -47,19 +47,10 @@ struct Failure {
     retryable: bool,
 }
 impl Failure {
-    // formal: no decision — Attach the supplied category to a fixed temporary failure.
-    fn temporary(category: &'static str) -> Self {
-        Self {
-            category,
-            retryable: true,
-        }
-    }
-    // formal: no decision — Attach the supplied category to a fixed invalid failure.
-    fn invalid(category: &'static str) -> Self {
-        Self {
-            category,
-            retryable: false,
-        }
+    // formal: core — Carry the observed exchange failure into the retry and category rule. | producer_oauth_decision::oauth_exchange_failure
+    fn from_exchange(error: OAuthExchangeFailure) -> Self {
+        let (retryable, category) = oauth_exchange_failure(error);
+        Self { category, retryable }
     }
     // formal: core — Format the sanitized category and project the classified failure. | producer_oauth_decision::producer_failure
     fn token_error(self) -> ProducerTokenError {
@@ -173,7 +164,7 @@ impl ClientCredentialsProvider {
         }
         unreachable!("bounded exchange always returns on its final attempt")
     }
-    // formal: blocked — Send oauth_form over HTTP, decode JSON with the OAuth validators, and apply oauth_exchange_expiry to the sampled clocks. | oauth_boundary::exact_scope_and_token_response_edges
+    // formal: core — Apply the proved exchange policy to each observed HTTP, decoding and lifetime outcome. | producer_oauth_decision::oauth_exchange_failure
     async fn exchange(&self) -> Result<CachedToken, Failure> {
         let start = Instant::now();
         let wall_start = SystemTime::now()
@@ -190,7 +181,7 @@ impl ClientCredentialsProvider {
             .form(&form)
             .send()
             .await
-            .map_err(|_| Failure::temporary("transport"))?;
+            .map_err(|_| Failure::from_exchange(OAuthExchangeFailure::Transport))?;
         if let Some((retryable, category)) = oauth_status_refusal(response.status().as_u16()) {
             return Err(Failure {
                 category,
@@ -201,22 +192,22 @@ impl ClientCredentialsProvider {
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(|_| Failure::temporary("transport"))?
+            .map_err(|_| Failure::from_exchange(OAuthExchangeFailure::Transport))?
         {
             if !oauth_body_fits(bytes.len(), chunk.len()) {
-                return Err(Failure::invalid("response_too_large"));
+                return Err(Failure::from_exchange(OAuthExchangeFailure::BodyTooLarge));
             }
             bytes.extend_from_slice(&chunk);
         }
-        let token: Response =
-            serde_json::from_slice(&bytes).map_err(|_| Failure::invalid("malformed_response"))?;
+        let token: Response = serde_json::from_slice(&bytes)
+            .map_err(|_| Failure::from_exchange(OAuthExchangeFailure::MalformedResponse))?;
         let value = ProducerToken::new(token.access_token);
         if !oauth_token_valid(
             token.token_type.as_bytes(),
             value.bearer().as_bytes(),
             token.expires_in,
         ) {
-            return Err(Failure::invalid("malformed_response"));
+            return Err(Failure::from_exchange(OAuthExchangeFailure::MalformedResponse));
         }
         // Divide in milliseconds to preserve the original fractional refresh margin.
         let refresh_window = Duration::from_millis(oauth_refresh_window_ms(token.expires_in));
@@ -225,7 +216,7 @@ impl ClientCredentialsProvider {
             refresh_at.saturating_duration_since(Instant::now()).as_nanos(),
             wall_start,
             token.expires_in,
-        ).ok_or_else(|| Failure::invalid("lifetime_too_short"))?;
+        ).ok_or_else(|| Failure::from_exchange(OAuthExchangeFailure::LifetimeTooShort))?;
         Ok(CachedToken {
             value,
             refresh_at,

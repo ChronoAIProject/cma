@@ -61,17 +61,35 @@ pub fn check_serialized_base(raw: &[u8], serialized: &[u8]) {
 }
 
 pub fn check_public_api_base(
-    raw: &[u8], serialized: &[u8], parts: &EndpointParts<'_>, ip_loopback: bool, path: &[u8],
+    raw: &[u8], serialized: &[u8], parts: &EndpointParts<'_>,
+    host: Option<cma_agent_manager::GatewayHost<'_>>, path: &[u8],
 ) {
-    let valid = gateway_public_api_base_valid(raw, serialized, parts, ip_loopback, path);
+    use cma_agent_manager::GatewayHost;
+    let valid = gateway_public_api_base_valid(raw, serialized, parts, host, path);
     let example = EndpointParts {
         scheme: "http", host: Some("localhost"), username: "",
         password_present: false, query_present: false, fragment_present: false,
     };
-    let accepted = gateway_public_api_base_valid(&[120], &[120, 47], &example, false, &[47]);
-    let trailing = gateway_public_api_base_valid(&[120, 47], &[120, 47], &example, false, &[47]);
-    let ghost endpoint = parts.host is Some && (parts.scheme@ == "https"@
-        || (parts.scheme@ == "http"@ && (ip_loopback || parts.host->0@ == "localhost"@)))
+    let local = Some(GatewayHost::Domain("localhost"));
+    let accepted = gateway_public_api_base_valid(&[120], &[120, 47], &example, local, &[47]);
+    let foreign = gateway_public_api_base_valid(&[120], &[120, 47], &example, Some(GatewayHost::Domain("example.com")), &[47]);
+    let trailing = gateway_public_api_base_valid(&[120, 47], &[120, 47], &example, local, &[47]);
+    let loopback = EndpointParts {
+        scheme: "http", host: Some("127.0.0.2"), username: "",
+        password_present: false, query_present: false, fragment_present: false,
+    };
+    let ipv4 = gateway_public_api_base_valid(&[120], &[120, 47], &loopback, Some(GatewayHost::V4(0x7f00_0002)), &[47]);
+    let outside = gateway_public_api_base_valid(&[120], &[120, 47], &loopback, Some(GatewayHost::V4(0x8000_0000)), &[47]);
+    let ipv6 = gateway_public_api_base_valid(&[120], &[120, 47], &loopback, Some(GatewayHost::V6(1)), &[47]);
+    let mapped = gateway_public_api_base_valid(&[120], &[120, 47], &loopback, Some(GatewayHost::V6(0x0000_0000_0000_0000_0000_ffff_7f00_0001)), &[47]);
+    let ghost loopback = match host {
+        Some(GatewayHost::Domain(name)) => name@ == "localhost"@,
+        Some(GatewayHost::V4(bits)) => (bits as int) / 16_777_216 == 127,
+        Some(GatewayHost::V6(bits)) => bits == 1,
+        None => false,
+    };
+    let ghost endpoint = host is Some && (parts.scheme@ == "https"@
+        || (parts.scheme@ == "http"@ && loopback))
         && parts.username@.len() == 0 && !parts.password_present
         && !parts.query_present && !parts.fragment_present;
     let ghost canonical = 0 < raw.len() <= serialized.len() && raw@[raw.len() - 1] != 47
@@ -85,8 +103,9 @@ pub fn check_public_api_base(
         }
     ));
     assert(valid == (endpoint && raw.len() <= 2_048 && canonical && clean_path)); // checks gateway_public_api_base_rule as gateway_public_api_base_rule with gateway_config_client::check_public_api_base in process_config_boundary::gateway_and_relay_keep_exact_route_policies
-    proof { reveal_strlit(""); reveal_strlit("http"); reveal_strlit("localhost"); }
-    assert(accepted && !trailing);
+    proof { reveal_strlit(""); reveal_strlit("http"); reveal_strlit("localhost"); reveal_strlit("127.0.0.2"); reveal_strlit("example.com"); }
+    assert(accepted && !foreign && !trailing);
+    assert(ipv4 && !outside && ipv6 && !mapped);
 }
 
 pub fn check_fallback_end(origin: &[u8]) {

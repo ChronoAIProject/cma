@@ -3,7 +3,8 @@ use std::{future::Future, time::Instant};
 
 use crate::config::features::ManagedMachineUpdates;
 use crate::startup_timing_decision::{
-    startup_phase_advances, startup_phase_drop, startup_phase_label, startup_scope_warns,
+    startup_phase_advances, startup_phase_drop, startup_phase_item_count, startup_phase_label,
+    startup_scope_warns,
 };
 
 tokio::task_local! {
@@ -105,16 +106,17 @@ impl Phase {
         self.emit(outcome, count);
     }
 
-    // formal: blocked — Read elapsed time and emit the trace without the caller span. | startup_timing_boundary::observations_keep_results_and_count_only_success
+    // formal: core — Emit elapsed time and the proved count fields without the caller span. | startup_timing_decision::startup_phase_item_count
     fn emit(&self, outcome: &'static str, count: Option<usize>) {
+        let (item_count, count_known) = startup_phase_item_count(count);
         tracing::info!(
             target: "cma_startup",
             parent: None,
             phase = self.name,
             elapsed_ms = self.started.elapsed().as_millis(),
             outcome,
-            item_count = count.unwrap_or(0),
-            count_known = count.is_some(),
+            item_count,
+            count_known,
             "API startup phase completed"
         );
     }

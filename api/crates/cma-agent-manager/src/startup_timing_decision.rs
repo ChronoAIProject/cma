@@ -36,3 +36,9 @@ pub fn startup_phase_label(success: bool) -> &'static str {
         "error"
     }
 }
+
+// Rule — Publish the original item count and mark it known only when the observation supplied it.
+#[cfg_attr(verus_keep_ghost, verus_spec(fields => ensures phase_item_count_rule(count, fields)))]
+pub fn startup_phase_item_count(count: Option<usize>) -> (usize, bool) {
+    (count.unwrap_or(0), count.is_some())
+}

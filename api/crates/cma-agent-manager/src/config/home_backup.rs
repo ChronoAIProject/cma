@@ -1,6 +1,7 @@
 //! Capture configuration is parsed even while its writer is disabled.
 
-use crate::scalar_config_decision::{backup_limit_width, unsigned_decimal};
+use crate::domain_config_decision::nonempty_setting;
+use crate::scalar_config_decision::{backup_limit_width, optional_unsigned_setting};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -15,14 +16,14 @@ pub struct HomeBackupConfig {
 }
 
 impl HomeBackupConfig {
-    // formal: blocked — Read settings in order and apply backup_limit_width before backup_refusal. | scalar_boundary::configuration_scalar_boundaries
+    // formal: core — Read settings in order and apply the proved limit width before the backup validation. | scalar_config_decision::backup_limit_width
     pub fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
         enabled: bool,
     ) -> Result<Self, String> {
+        let class = lookup("CHRONO_HOME_BACKUP_SNAPSHOT_CLASS")?;
         let configured = Self {
-            snapshot_class: lookup("CHRONO_HOME_BACKUP_SNAPSHOT_CLASS")?
-                .filter(|value| !value.is_empty()),
+            snapshot_class: nonempty_setting(class.as_deref()).map(str::to_owned),
             interval_seconds: number(lookup, "CHRONO_HOME_BACKUP_INTERVAL_SECONDS", 1800)?,
             max_in_flight: backup_limit_width(number(lookup, "CHRONO_HOME_BACKUP_MAX_IN_FLIGHT", 2)?)
                 .ok_or_else(|| "CHRONO_HOME_BACKUP_MAX_IN_FLIGHT must be in 1..=65535".to_string())?,
@@ -69,16 +70,14 @@ pub fn backup_refusal(
     }
 }
 
-// formal: blocked — Read an optional setting and use the supplied default on absence. | scalar_boundary::configuration_scalar_boundaries
+// formal: core — Apply the default and exact no-plus unsigned grammar to the original setting. | scalar_config_decision::optional_unsigned_setting
 fn number(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     key: &str,
     default: u64,
 ) -> Result<u64, String> {
-    let Some(value) = lookup(key)? else {
-        return Ok(default);
-    };
-    unsigned_decimal(value.as_bytes(), false)
+    let value = lookup(key)?;
+    optional_unsigned_setting(value.as_deref().map(str::as_bytes), default, 0, u64::MAX)
         .ok_or_else(|| format!("{key} must be an unsigned integer"))
 }
 

@@ -1,0 +1,7 @@
+--- a/src/startup_timing_decision.rs
++++ b/src/startup_timing_decision.rs
+@@ -42,3 +42,3 @@
+ pub fn startup_phase_item_count(count: Option<usize>) -> (usize, bool) {
+-    (count.unwrap_or(0), count.is_some())
++    (count.unwrap_or(0), count.unwrap_or(0) > 0)
+ }

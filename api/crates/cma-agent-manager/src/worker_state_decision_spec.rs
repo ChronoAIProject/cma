@@ -1,5 +1,39 @@
 verus! {
 
+pub open spec fn worker_initial_backoff_rule(delay: u64) -> bool {
+    delay == 1
+}
+
+pub open spec fn worker_catalog_rule(catalog: Seq<(&str, bool)>) -> bool {
+    &&& catalog.len() == 14
+    &&& catalog[0].0@ == "launches"@
+    &&& catalog[1].0@ == "agent_commands"@
+    &&& catalog[2].0@ == "sandbox_commands"@
+    &&& catalog[3].0@ == "agents"@
+    &&& catalog[4].0@ == "sandboxes"@
+    &&& catalog[5].0@ == "sandbox_retirement_wakes"@
+    &&& catalog[6].0@ == "outbox"@
+    &&& catalog[7].0@ == "runtime_switch_refresh"@
+    &&& catalog[8].0@ == "runtime_switch_activity"@
+    &&& catalog[9].0@ == "workspaces"@
+    &&& catalog[10].0@ == "sandbox_reconciliation"@
+    &&& catalog[11].0@ == "agent_capacity_recovery"@
+    &&& catalog[12].0@ == "agent_stale_turn_reconciliation"@
+    &&& catalog[13].0@ == "agent_turn_timeout"@
+    &&& forall|i: int| 0 <= i < catalog.len() ==> (#[trigger] catalog[i]).1
+        == !(5 <= i <= 8 || i == 12)
+}
+
+pub open spec fn worker_exit_label_rule<E>(
+    observation: Result<&Result<(), E>, WorkerStop>, label: &str,
+) -> bool {
+    match observation {
+        Ok(result) => (label@ == "exit"@ && result is Ok) || (label@ == "panic"@ && result is Err),
+        Err(stop) => (label@ == "shutdown"@ && stop is Shutdown)
+            || (label@ == "stall"@ && stop is Stall),
+    }
+}
+
 pub open spec fn worker_index_rule<T>(workers: Seq<(&str, T)>, name: &str, index: Option<usize>) -> bool {
     match index {
         None => forall|i: int| 0 <= i < workers.len() ==> (#[trigger] workers[i]).0@ != name@,

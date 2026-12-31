@@ -1,5 +1,7 @@
 --- a/src/scalar_config_decision_spec.rs
 +++ b/src/scalar_config_decision_spec.rs
-@@ -5,1 +5,1 @@
--        Some(_) => nonblank && selected == value,
-+        Some(_) => nonblank,
+@@ -7,3 +7,3 @@
+         None => selected.is_none(),
+-        Some(raw) => selected == if crate::config_list_decision::config_whitespace(raw@, 0, raw@.len() as int) {
++        Some(raw) => selected.is_none() || selected == if crate::config_list_decision::config_whitespace(raw@, 0, raw@.len() as int) {
+             None

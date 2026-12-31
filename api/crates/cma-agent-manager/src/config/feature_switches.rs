@@ -4,7 +4,9 @@ use crate::feature_bundle_decision::{
     BundleInput, BundleSuffix,
 };
 use crate::feature_validation::EntryRefusal;
-use crate::startup_gate_decision::{bundle_value, numbered_part_conflicts, BundleSettingKind};
+use crate::startup_gate_decision::{
+    bundle_value, numbered_part_conflicts, standalone_conflicts, BundleSettingKind,
+};
 use std::{borrow::Cow, collections::BTreeMap};
 
 const BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
@@ -200,7 +202,7 @@ pub fn env_names() -> impl Iterator<Item = String> {
 /// Parse the original bundle and the numbered parts in ascending order. A
 /// standalone setting can override the original bundle. Numbered entries
 /// require one source per switch.
-// formal: blocked — Read the source order from numbered_bundle_sources, then apply numbered_part_conflicts, bundle_standalone_source, bundle_retired_lookup and bundle_value. | startup_boundary::bundle_parts_keep_canonical_numbering_and_source_precedence
+// formal: core — Read numbered sources in proved order, refuse duplicate sources and select the effective lookup value. | feature_bundle_decision::numbered_bundle_sources
 pub fn with_bundle(
     mut lookup: impl FnMut(&str) -> Result<Option<String>, String>,
     names: impl IntoIterator<Item = String>,
@@ -232,7 +234,7 @@ pub fn with_bundle(
         let Some(source) = bundle_standalone_source(source) else {
             continue;
         };
-        if lookup(key)?.is_some() {
+        if standalone_conflicts(true, lookup(key)?.is_some()) {
             return Err(format!(
                 "{key} appears in both {source} and standalone variable {key}"
             ));

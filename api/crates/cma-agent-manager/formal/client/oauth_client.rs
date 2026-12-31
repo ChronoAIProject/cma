@@ -8,6 +8,20 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_exchange_failure(error: cma_agent_manager::OAuthExchangeFailure) {
+    use cma_agent_manager::{oauth_exchange_failure, OAuthExchangeFailure};
+    let (retryable, label) = oauth_exchange_failure(error);
+    let transport = oauth_exchange_failure(OAuthExchangeFailure::Transport);
+    let body_bound = oauth_exchange_failure(OAuthExchangeFailure::BodyTooLarge);
+    let malformed = oauth_exchange_failure(OAuthExchangeFailure::MalformedResponse);
+    let short = oauth_exchange_failure(OAuthExchangeFailure::LifetimeTooShort);
+    assert(retryable == (error is Transport) && match error { OAuthExchangeFailure::Transport => label@ == "transport"@, OAuthExchangeFailure::BodyTooLarge => label@ == "response_too_large"@, OAuthExchangeFailure::MalformedResponse => label@ == "malformed_response"@, OAuthExchangeFailure::LifetimeTooShort => label@ == "lifetime_too_short"@ }); // checks oauth_exchange_failure_rule as oauth_exchange_failure_rule with oauth_client::check_exchange_failure in oauth_boundary::exact_scope_and_token_response_edges
+    assert(transport.0 && transport.1@ == "transport"@);
+    assert(!body_bound.0 && body_bound.1@ == "response_too_large"@);
+    assert(!malformed.0 && malformed.1@ == "malformed_response"@);
+    assert(!short.0 && short.1@ == "lifetime_too_short"@);
+}
+
 pub fn check_scope(scope: ProducerScope) {
     let selected = producer_scope_str(scope);
     let funding = producer_scope_str(ProducerScope::Funding);

@@ -1,5 +1,17 @@
 verus! {
 
+pub open spec fn oauth_exchange_failure_rule(
+    error: OAuthExchangeFailure, classification: (bool, &str),
+) -> bool {
+    &&& classification.0 == (error is Transport)
+    &&& classification.1@ == match error {
+        OAuthExchangeFailure::Transport => "transport"@,
+        OAuthExchangeFailure::BodyTooLarge => "response_too_large"@,
+        OAuthExchangeFailure::MalformedResponse => "malformed_response"@,
+        OAuthExchangeFailure::LifetimeTooShort => "lifetime_too_short"@,
+    }
+}
+
 pub open spec fn producer_scope_rule(scope: ProducerScope, value: &str) -> bool {
     (matches!(scope, ProducerScope::Funding) && value@ == "billing:sandbox:write"@)
         || (matches!(scope, ProducerScope::Usage)

@@ -1,0 +1,7 @@
+--- a/src/scalar_config_decision.rs
++++ b/src/scalar_config_decision.rs
+@@ -67,3 +67,3 @@
+     };
+-    let value = unsigned_decimal(raw, false)?;
++    let value = unsigned_decimal(raw, true)?;
+     if unsigned_in_range(value, minimum, maximum) {

@@ -1,0 +1,7 @@
+--- a/src/worker_state_decision.rs
++++ b/src/worker_state_decision.rs
+@@ -17,3 +17,3 @@
+         ("sandbox_retirement_wakes", false),
+-        ("outbox", false),
++        ("outbox", true),
+         ("runtime_switch_refresh", false),

@@ -1,5 +1,7 @@
 --- a/src/process_selector_decision.rs
 +++ b/src/process_selector_decision.rs
-@@ -17,1 +17,1 @@
--    length != 0 && length <= 256 && raw == trimmed && !has_control
-+    length != 0 && length <= 255 && raw == trimmed && !has_control
+@@ -38,3 +38,3 @@
+             ::vstd::prelude::proof! { assert(seen == raw@.len()); }
+-            return !last_whitespace;
++            return true;
+         };

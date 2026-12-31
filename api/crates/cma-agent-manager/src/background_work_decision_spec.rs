@@ -4,6 +4,19 @@ pub open spec fn background_due_rule(wait_ns: u128, due: bool) -> bool {
     due == (wait_ns == 0)
 }
 
+pub open spec fn timed_outcome_rule<T, E, Timeout>(
+    result: Result<Result<T, E>, Timeout>, outcome: TimedOutcome<T, E>,
+) -> bool {
+    match outcome {
+        TimedOutcome::Finished(value) => result == Ok(value),
+        TimedOutcome::TimedOut => result is Err,
+    }
+}
+
+pub open spec fn jitter_sample_rule(millis: u64, sample: bool) -> bool {
+    sample == (millis > 0)
+}
+
 pub open spec fn wake_deadline_rule<T>(shorten: bool, previous: T, sample: T, next: T) -> bool {
     if shorten { next == sample } else { next == previous }
 }

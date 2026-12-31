@@ -2,6 +2,7 @@
 use super::config_validation::parse_canonical_https_origin;
 use crate::access_config_decision::contains_access_value;
 use crate::config_access_plan::access_migration_agents;
+use crate::domain_config_decision::nonempty_setting;
 
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -18,16 +19,16 @@ impl AgentAccessMigration {
     }
 }
 
-// formal: blocked — Decode the JSON and parse the URL, then apply access_migration_agents to the raw revision and list. | access_boundary::retained_access_boundaries
+// formal: core — Decode the nonempty setting and canonical HTTPS origin, then validate the original revision and Agent list. | config_access_plan::access_migration_agents
 pub fn parse(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
 ) -> Result<Option<AgentAccessMigration>, String> {
     let key = "CHRONO_AGENT_ACCESS_TRANSPORT_MIGRATION";
-    let raw = lookup("CHRONO_AGENT_ACCESS_TRANSPORT_MIGRATION")?.unwrap_or_default();
-    if raw.is_empty() {
+    let configured = lookup(key)?;
+    let Some(raw) = nonempty_setting(configured.as_deref()) else {
         return Ok(None);
-    }
-    let mut value: AgentAccessMigration = serde_json::from_str(&raw)
+    };
+    let mut value: AgentAccessMigration = serde_json::from_str(raw)
         .map_err(|_| format!("{key} requires revision, origin and agents"))?;
     value.origin = parse_canonical_https_origin(key, &value.origin)?;
     let agents = access_migration_agents(value.revision, &value.agents).ok_or_else(|| {
