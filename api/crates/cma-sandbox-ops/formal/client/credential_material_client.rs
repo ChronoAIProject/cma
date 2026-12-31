@@ -172,6 +172,19 @@ pub fn check_issuance_resume_rule(
     assert(owned && retained_generation > requested_generation ==> result is Uncertain);
     assert(owned && retained_generation < requested_generation && retained_generation <= published ==> result is New);
     assert(owned && same_operation && retained_generation == requested_generation ==> result is Uncertain); // checks issuance_resume_rule with check_issuance_resume_rule in credential_material::issuance_resume_rule
+
+    let replay = issuance_resume(
+        IssuanceResumeIdentity { owner: "o", sandbox: "s", operation: "first", generation: 7 },
+        IssuanceResumeIdentity { owner: "o", sandbox: "s", operation: "first", generation: 7 },
+        IssuanceState::Accepted, true, 6,
+    );
+    assert(replay is Replay);
+    let unpublished = issuance_resume(
+        IssuanceResumeIdentity { owner: "o", sandbox: "s", operation: "first", generation: 7 },
+        IssuanceResumeIdentity { owner: "o", sandbox: "s", operation: "next", generation: 8 },
+        IssuanceState::Accepted, true, 6,
+    );
+    assert(unpublished is Uncertain);
 }
 pub fn check_issuance_scope_current_rule(issued: u64, floor: u64, scope: bool) {
     let result = issuance_scope_current(issued, floor, scope);
