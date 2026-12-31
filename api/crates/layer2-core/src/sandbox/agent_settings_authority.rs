@@ -133,14 +133,14 @@ impl AgentSettingsAuthorization {
         self.fence.preferences.as_ref()
     }
 
-    pub(super) fn caller(&self) -> &Caller {
+    pub fn caller(&self) -> &Caller {
         &self.caller
     }
-    pub(super) fn fence(&self) -> Arc<AgentSettingsFence> {
+    pub fn fence(&self) -> Arc<AgentSettingsFence> {
         self.fence.clone()
     }
 
-    pub(super) async fn current_snapshot(
+    pub async fn current_snapshot(
         &self,
     ) -> Result<ResourceAccessSnapshot, ResourceAccessError> {
         self.fence.require_current()?;

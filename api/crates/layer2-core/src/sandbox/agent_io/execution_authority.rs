@@ -402,7 +402,7 @@ fn target(envelope: &AgentCommandEnvelope) -> ResourceTarget {
     }
 }
 
-pub(in crate::sandbox) fn operation_error(
+pub fn operation_error(
     error: ResourceAccessError,
 ) -> crate::sandbox::AgentOperationError {
     use crate::sandbox::AgentOperationError;

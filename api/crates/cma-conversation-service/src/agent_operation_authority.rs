@@ -1,7 +1,8 @@
 use super::*;
-use crate::resource_access::{AccessDecision, ResourceCapability};
-use crate::Capability;
 use crate::operation_authority::rules::{operation_authority, operation_caller, OperationAuthority, OperationCaller};
+use layer2_core::resource_access::{AccessDecision, ResourceCapability};
+use layer2_core::sandbox::{agent_io::resource_operation_error, Sandbox};
+use layer2_core::Capability;
 
 impl AgentOperationService {
     // formal: core — Require the original scoped caller before checking its live fence. | operation_authority::rules::operation_caller
@@ -13,7 +14,7 @@ impl AgentOperationService {
             OperationAuthority::Settings(authority) => {
                 require_original_caller(authority.caller(), caller)?;
                 authority.fence().require_current()
-                    .map_err(super::super::agent_settings_authority::operation_error)
+                    .map_err(resource_operation_error)
             }
             OperationAuthority::Command(authority) => {
                 require_original_caller(authority.caller(), caller)?;
@@ -29,17 +30,17 @@ impl AgentOperationService {
         &self,
         caller: &Caller,
         id: &AgentId,
-    ) -> Result<(Agent, Option<crate::sandbox::Sandbox>), AgentOperationError> {
+    ) -> Result<(Agent, Option<Sandbox>), AgentOperationError> {
         let lineage = match operation_authority(self.settings_authority.as_ref(), self.execution_authority.as_ref()) {
             OperationAuthority::Settings(authority) => {
                 self.require_owner_authority(caller)?;
                 Some(authority.current_snapshot().await
-                    .map_err(super::super::agent_settings_authority::operation_error)?.lineage)
+                    .map_err(resource_operation_error)?.lineage)
             }
             OperationAuthority::Command(authority) => {
                 self.require_owner_authority(caller)?;
                 Some(authority.current_snapshot().await
-                    .map_err(super::super::agent_io::execution_authority::operation_error)?.lineage)
+                    .map_err(resource_operation_error)?.lineage)
             }
             OperationAuthority::Personal => None,
         };

@@ -27,6 +27,8 @@ pub use continuation_retry::{DeferredCommandAttempt, SOURCE_DEFERRED_FAILURE};
 mod event;
 mod evidence;
 pub(in crate::sandbox) mod execution_authority;
+#[doc(hidden)]
+pub use execution_authority::operation_error as resource_operation_error;
 pub(in crate::sandbox) mod execution_dispatch;
 #[doc(hidden)]
 pub use execution_dispatch::{command_dispatch_guard, trigger_dispatch_guard};
