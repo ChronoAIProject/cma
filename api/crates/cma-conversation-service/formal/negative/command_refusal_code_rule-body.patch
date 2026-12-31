@@ -1,0 +1,7 @@
+--- a/src/failure_policy.rs
++++ b/src/failure_policy.rs
+@@ -263,3 +263,3 @@
+         CommandRefusal::CredentialSetup => CommandFailureCode::CredentialSetupRequired,
+-        CommandRefusal::Connections => CommandFailureCode::ConnectionsRequired,
++        CommandRefusal::Connections => CommandFailureCode::AuthorityRevoked,
+         CommandRefusal::AuthorityRevoked => CommandFailureCode::AuthorityRevoked,

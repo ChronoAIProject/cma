@@ -22,7 +22,7 @@ use crate::execution_policy::{
 };
 use crate::failure_policy::{
     authority_failure, custody_label, operation_failure, AttemptFailure, AuthorityFailure,
-    AuthorityFailurePlan, CommandRefusal, OperationFailure,
+    AuthorityFailurePlan, OperationFailure,
 };
 use crate::readiness::{
     dispatchable_readback, lineage_readiness, CommandTarget, LineageFacts, LineageReadiness,
@@ -463,22 +463,7 @@ pub(super) fn classify(error: AgentOperationError) -> CommandAttempt {
     }
 }
 
-pub(super) fn project_command_refusal(
-    reason: CommandRefusal<layer2_core::budget::BudgetError>,
-) -> CommandFailureCode {
-    match reason {
-        CommandRefusal::Budget(reason) => CommandFailureCode::from_budget(reason),
-        CommandRefusal::SessionCapacity => CommandFailureCode::SessionCapacityUnavailable,
-        CommandRefusal::CredentialSetup => CommandFailureCode::CredentialSetupRequired,
-        CommandRefusal::Connections => CommandFailureCode::ConnectionsRequired,
-        CommandRefusal::AuthorityRevoked => CommandFailureCode::AuthorityRevoked,
-        CommandRefusal::AgentUnavailable => CommandFailureCode::AgentUnavailable,
-        CommandRefusal::TargetTurnChanged => CommandFailureCode::TargetTurnChanged,
-        CommandRefusal::ExecutionFailed => CommandFailureCode::ExecutionFailed,
-    }
-}
-
-pub(super) use crate::failure_policy::project_custody_failure;
+pub(super) use crate::failure_policy::{project_command_refusal, project_custody_failure};
 
 // formal: core — Map the retained core error tags through the proved conversation policy. | failure_policy::authority_failure
 pub(super) fn authority_readiness(error: ResourceCommandAuthorizationError) -> CommandReadiness {

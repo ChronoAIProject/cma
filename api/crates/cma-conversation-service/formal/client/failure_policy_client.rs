@@ -1,5 +1,6 @@
 use cma_conversation_service::failure_policy::*;
 use cma_sandbox_domain::agent_access_records::CommandAuthorizationError;
+use cma_sandbox_domain::budget_error::BudgetError;
 
 verus! {
 
@@ -76,6 +77,18 @@ pub fn context_error_retains_budget_and_lifecycle(kind: ContextFailure<u16>, rea
     let busy = context_failure::<u16>(ContextFailure::ChangingLifecycle);
     let unavailable = context_failure::<u16>(ContextFailure::DependencyUnavailable);
     assert((arbitrary is StateChanged ==> kind is ChangingLifecycle) && (match budget { PreparationFailure::Rejected(CommandRefusal::Budget(observed)) => observed == reason, _ => false }) && busy is StateChanged && unavailable is DependencyUnavailable); // checks context_failure_rule with context_error_retains_budget_and_lifecycle in failure_policies_preserve_refusals_and_retries
+}
+
+pub fn command_refusal_preserves_connections_and_budget(budget: BudgetError) {
+    let connections = project_command_refusal(CommandRefusal::Connections);
+    assert(connections is ConnectionsRequired); // checks command_refusal_code_rule with command_refusal_preserves_connections_and_budget in command_refusal_keeps_all_exact_failure_codes
+    let reset = project_command_refusal(CommandRefusal::ExecutionFailed);
+    assert(reset is ExecutionFailed);
+    let refused = project_command_refusal(CommandRefusal::Budget(budget));
+    assert((refused is BudgetUnavailable) <==> budget is InvalidPolicy || budget is Unavailable);
+    assert((refused is OwnerBudgetExhausted) <==> budget is OwnerExhausted);
+    let capacity = project_command_refusal(CommandRefusal::SessionCapacity);
+    assert(capacity is SessionCapacityUnavailable);
 }
 
 } // verus!

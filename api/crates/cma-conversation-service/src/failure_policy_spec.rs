@@ -1,3 +1,5 @@
+use cma_sandbox_domain::command_failure_code::command_from_budget_rule;
+
 verus! {
 
 pub open spec fn operation_failure_rule<B>(observed: &OperationFailure<B>, result: &AttemptFailure<B>) -> bool {
@@ -92,6 +94,22 @@ pub open spec fn context_failure_rule<B>(observed: &ContextFailure<B>, result: &
         PreparationFailure::StateChanged => observed is ChangingLifecycle,
         PreparationFailure::DependencyUnavailable => observed is DependencyUnavailable,
         PreparationFailure::AuthorityUnavailable => false,
+    }
+}
+
+pub open spec fn command_refusal_code_rule(
+    reason: CommandRefusal<BudgetError>,
+    result: CommandFailureCode,
+) -> bool {
+    match reason {
+        CommandRefusal::Budget(budget) => command_from_budget_rule(budget, result),
+        CommandRefusal::SessionCapacity => result is SessionCapacityUnavailable,
+        CommandRefusal::CredentialSetup => result is CredentialSetupRequired,
+        CommandRefusal::Connections => result is ConnectionsRequired,
+        CommandRefusal::AuthorityRevoked => result is AuthorityRevoked,
+        CommandRefusal::AgentUnavailable => result is AgentUnavailable,
+        CommandRefusal::TargetTurnChanged => result is TargetTurnChanged,
+        CommandRefusal::ExecutionFailed => result is ExecutionFailed,
     }
 }
 

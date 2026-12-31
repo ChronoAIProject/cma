@@ -1,6 +1,8 @@
 //! Decisions over errors observed during command execution and preparation.
 
 use cma_sandbox_domain::agent_access_records::CommandAuthorizationError;
+use cma_sandbox_domain::budget_error::BudgetError;
+use cma_sandbox_domain::command_failure_code::{command_failure_from_budget, CommandFailureCode};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -250,4 +252,19 @@ pub fn context_failure<B: Copy>(
         ContextFailure::DependencyUnavailable => return PreparationFailure::DependencyUnavailable,
     };
     PreparationFailure::Rejected(rejection)
+}
+
+// Rule — Return the original permanent command failure and the canonical budget projection.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_refusal_code_rule(reason, result)))]
+pub fn project_command_refusal(reason: CommandRefusal<BudgetError>) -> CommandFailureCode {
+    match reason {
+        CommandRefusal::Budget(reason) => command_failure_from_budget(reason),
+        CommandRefusal::SessionCapacity => CommandFailureCode::SessionCapacityUnavailable,
+        CommandRefusal::CredentialSetup => CommandFailureCode::CredentialSetupRequired,
+        CommandRefusal::Connections => CommandFailureCode::ConnectionsRequired,
+        CommandRefusal::AuthorityRevoked => CommandFailureCode::AuthorityRevoked,
+        CommandRefusal::AgentUnavailable => CommandFailureCode::AgentUnavailable,
+        CommandRefusal::TargetTurnChanged => CommandFailureCode::TargetTurnChanged,
+        CommandRefusal::ExecutionFailed => CommandFailureCode::ExecutionFailed,
+    }
 }

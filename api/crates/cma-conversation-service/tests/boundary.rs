@@ -2898,3 +2898,27 @@ fn command_custody_keeps_all_three_error_variants() {
         assert_eq!(authority_failure(AuthorityFailure::Custody(observed)), route);
     }
 }
+
+#[test]
+fn command_refusal_keeps_all_exact_failure_codes() {
+    use cma_conversation_service::failure_policy::{project_command_refusal, CommandRefusal};
+    use cma_sandbox_domain::budget_error::BudgetError;
+    use cma_sandbox_domain::command_failure_code::CommandFailureCode;
+
+    for (refusal, expected) in [
+        (CommandRefusal::SessionCapacity, CommandFailureCode::SessionCapacityUnavailable),
+        (CommandRefusal::CredentialSetup, CommandFailureCode::CredentialSetupRequired),
+        (CommandRefusal::Connections, CommandFailureCode::ConnectionsRequired),
+        (CommandRefusal::AuthorityRevoked, CommandFailureCode::AuthorityRevoked),
+        (CommandRefusal::AgentUnavailable, CommandFailureCode::AgentUnavailable),
+        (CommandRefusal::TargetTurnChanged, CommandFailureCode::TargetTurnChanged),
+        (CommandRefusal::ExecutionFailed, CommandFailureCode::ExecutionFailed),
+        (CommandRefusal::Budget(BudgetError::OwnerExhausted), CommandFailureCode::OwnerBudgetExhausted),
+        (CommandRefusal::Budget(BudgetError::TurnExhausted), CommandFailureCode::TurnBudgetExhausted),
+        (CommandRefusal::Budget(BudgetError::PlatformExhausted), CommandFailureCode::PlatformBudgetExhausted),
+        (CommandRefusal::Budget(BudgetError::InvalidPolicy), CommandFailureCode::BudgetUnavailable),
+        (CommandRefusal::Budget(BudgetError::Unavailable), CommandFailureCode::BudgetUnavailable),
+    ] {
+        assert_eq!(project_command_refusal(refusal), expected);
+    }
+}
