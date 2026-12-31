@@ -16,6 +16,9 @@ pub mod agent_titles;
 pub mod agent_tool_open_fence;
 pub mod binding_version;
 pub mod channel_storage_retention;
+#[doc(hidden)]
+pub mod checkpoint_part_layout;
+pub mod checkpoint_storage;
 pub mod cleanup_admission;
 pub mod conversation_capacity_prefix;
 pub mod conversation_checkpoint_storage;
