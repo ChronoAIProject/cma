@@ -142,10 +142,10 @@ fn rows(client: &Client, name: &str) -> Collection<Document> {
 #[test]
 fn a_proof_counts_only_in_its_own_transaction() {
     let (session, other) = (doc! {"id": "a"}, doc! {"id": "b"});
+    let duplicate = session.clone();
     let stamp = |session, nonce| TransactionStamp { session, nonce };
-    let running = stamp(&session, 7);
-    let accepted = |proof| same_transaction(running, proof, Document::eq);
-    assert!(accepted(stamp(&session.clone(), 7)));
+    let accepted = |proof| same_transaction(stamp(&session, 7), proof, Document::eq);
+    assert!(accepted(stamp(&duplicate, 7)));
     assert!(!accepted(stamp(&session, 8)));
     assert!(!accepted(stamp(&other, 7)));
     assert!(!accepted(stamp(&other, 8)));
