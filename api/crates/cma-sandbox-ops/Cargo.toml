@@ -2532,7 +2532,10 @@ items = [
     "home_retirement_rules",
     "home_retirement_rules::canary_pool_matches",
     "home_retirement_rules::cleanup_claim_matches",
+    "home_retirement_rules::cleanup_claim_retained",
     "home_retirement_rules::cleanup_member_matches",
+    "home_retirement_rules::cleanup_member_present_in",
+    "home_retirement_rules::cleanup_members_retained",
     "home_retirement_rules::cleanup_plan_committed",
     "home_retirement_rules::grouped_home_release",
 ]

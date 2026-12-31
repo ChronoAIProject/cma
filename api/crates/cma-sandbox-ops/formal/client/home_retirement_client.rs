@@ -1,4 +1,5 @@
 use cma_sandbox_ops::home_retirement_rules::*;
+use vstd::prelude::*;
 
 verus! {
 pub fn check_cleanup_claim_matches_rule(original: &str, observed: &str, original_member: Option<&str>, member: Option<&str>) {
@@ -16,6 +17,31 @@ pub fn check_cleanup_member_matches_rule(original: &str, observed: &str, origina
     assert(result);
     let result = cleanup_member_matches("uid", Some("pvc"), "uid", Some("replacement"));
     assert(!result); // checks cleanup_member_matches_rule with check_cleanup_member_matches_rule in home_retirement::cleanup_member_matches_rule
+}
+pub fn check_cleanup_claim_retained_rule(name: &str, uid: &str, member: &str) {
+    let original = Some((name, uid, Some(member)));
+    let exact = cleanup_claim_retained(original, original);
+    let missing = cleanup_claim_retained(original, None);
+    let newly_observed = cleanup_claim_retained(None, original);
+    assert(exact && !missing && newly_observed); // checks cleanup_claim_retained_rule with check_cleanup_claim_retained_rule in outbox_home::cleanup_retains_original_claim_and_all_members
+}
+pub fn check_cleanup_member_present_rule(
+    member: (&str, &str, Option<&str>), observed: &[(&str, &str, Option<&str>)],
+) {
+    let found = cleanup_member_present_in(member, observed);
+    let missing = cleanup_member_present_in(("member", "uid", None), &[("other", "uid", None)]);
+    let learned = cleanup_member_present_in(("member", "uid", None), &[("member", "uid", Some("pvc"))]);
+    let ghost exact = exists|i: int| 0 <= i < observed@.len()
+        && (#[trigger] observed@[i]).0@ == member.0@ && observed@[i].1@ == member.1@
+        && (member.2 is None || (observed@[i].2 is Some && member.2.unwrap()@ == observed@[i].2.unwrap()@));
+    assert((found <==> exact) && !missing && learned); // checks cleanup_member_present_rule with check_cleanup_member_present_rule in outbox_home::cleanup_retains_original_claim_and_all_members
+}
+pub fn check_cleanup_members_retained_rule() {
+    let original = [("first", "one", None), ("second", "two", Some("pvc"))];
+    let reordered = [("second", "two", Some("pvc")), ("first", "one", Some("new"))];
+    let complete = cleanup_members_retained(&original, &reordered);
+    let incomplete = cleanup_members_retained(&original, &[("first", "one", None)]);
+    assert(complete && !incomplete); // checks cleanup_members_retained_rule with check_cleanup_members_retained_rule in outbox_home::cleanup_retains_original_claim_and_all_members
 }
 pub fn check_grouped_home_release_rule(count: usize, dispatched: bool) {
     let result = grouped_home_release(count, dispatched);

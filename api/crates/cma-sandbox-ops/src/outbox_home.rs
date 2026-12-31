@@ -1,35 +1,50 @@
 //! Retained cleanup identity and ordering of the real provider absence calls.
 
-use crate::home_retirement_rules::{cleanup_claim_matches, cleanup_member_matches};
+use crate::home_retirement_rules::{cleanup_claim_retained, cleanup_members_retained};
 use layer3_adapter::agent_sandbox::NativePoolCleanup;
 use std::future::Future;
 
-// formal: blocked — Adapter request and cleanup record equality, using exact proved claim and member comparisons and collection lookup | outbox_home::cleanup_extension_keeps_the_original_claim_and_each_member
+// formal: blocked — Compare the original typed Adapter requests and qualify the Claim and members through cleanup_claim_retained and cleanup_members_retained | outbox_home::cleanup_extension_keeps_the_original_claim_and_each_member
 pub fn cleanup_extension(prior: &NativePoolCleanup, observed: &NativePoolCleanup) -> bool {
-    let replaced_claim = prior.claim.as_ref().is_some_and(|prior| {
-        observed.claim.as_ref().is_none_or(|observed| {
-            !cleanup_claim_matches(
-                &prior.name,
-                &prior.uid,
-                prior.sandbox_name.as_deref(),
-                &observed.name,
-                &observed.uid,
-                observed.sandbox_name.as_deref(),
+    let prior_claim = prior.claim.as_ref().map(|claim| {
+        (
+            claim.name.as_str(),
+            claim.uid.as_str(),
+            claim.sandbox_name.as_deref(),
+        )
+    });
+    let observed_claim = observed.claim.as_ref().map(|claim| {
+        (
+            claim.name.as_str(),
+            claim.uid.as_str(),
+            claim.sandbox_name.as_deref(),
+        )
+    });
+    let prior_members = prior
+        .members
+        .iter()
+        .map(|member| {
+            (
+                member.name.as_str(),
+                member.uid.as_str(),
+                member.pvc_uid.as_deref(),
             )
         })
-    });
-    let lost_member = prior.members.iter().any(|prior| {
-        !observed.members.iter().any(|observed| {
-            prior.name == observed.name
-                && cleanup_member_matches(
-                    &prior.uid,
-                    prior.pvc_uid.as_deref(),
-                    &observed.uid,
-                    observed.pvc_uid.as_deref(),
-                )
+        .collect::<Vec<_>>();
+    let observed_members = observed
+        .members
+        .iter()
+        .map(|member| {
+            (
+                member.name.as_str(),
+                member.uid.as_str(),
+                member.pvc_uid.as_deref(),
+            )
         })
-    });
-    observed.request == prior.request && !replaced_claim && !lost_member
+        .collect::<Vec<_>>();
+    observed.request == prior.request
+        && cleanup_claim_retained(prior_claim, observed_claim)
+        && cleanup_members_retained(&prior_members, &observed_members)
 }
 
 #[derive(Debug, PartialEq, Eq)]

@@ -1,6 +1,9 @@
 use super::home_retirement::attachment;
 use cma_sandbox_ops::{
     home_retirement::native_retirement_cleanup,
+    home_retirement_rules::{
+        cleanup_claim_retained, cleanup_member_present_in, cleanup_members_retained,
+    },
     outbox_home::{cleanup_extension, confirm_home_absence, HomeAbsenceError},
     outbox_home_rules::*,
 };
@@ -154,6 +157,65 @@ fn cleanup_extension_keeps_the_original_claim_and_each_member() {
 
     extension.claim.as_mut().unwrap().uid = "foreign".into();
     assert!(!cleanup_extension(&original, &extension));
+}
+
+#[test]
+fn cleanup_retains_original_claim_and_all_members() {
+    let claim = ("claim", "claim-uid", Some("member"));
+    assert!(cleanup_claim_retained(None, Some(claim)));
+    assert!(cleanup_claim_retained(
+        Some(("claim", "claim-uid", None)),
+        Some(claim)
+    ));
+    assert!(!cleanup_claim_retained(Some(claim), None));
+    assert!(!cleanup_claim_retained(
+        Some(claim),
+        Some(("claim", "claim-uid", None))
+    ));
+
+    let first = ("first", "one", None);
+    let second = ("second", "two", Some("pvc"));
+    let foreign = ("other", "two", Some("pvc"));
+    let wrong_pvc = ("second", "two", Some("foreign"));
+    assert!(cleanup_member_present_in(
+        second,
+        &[foreign, wrong_pvc, second]
+    ));
+    assert!(!cleanup_member_present_in(second, &[foreign, wrong_pvc]));
+    assert!(cleanup_members_retained(&[], &[]));
+    assert!(cleanup_members_retained(
+        &[first, second],
+        &[second, foreign, ("first", "one", Some("new"))]
+    ));
+    assert!(!cleanup_members_retained(
+        &[first, second],
+        &[first, foreign]
+    ));
+    assert!(!cleanup_members_retained(
+        &[first, second],
+        &[first, ("second", "two", None)]
+    ));
+}
+
+#[test]
+fn cleanup_extension_preserves_the_request_and_original_members() {
+    let mut original = native_retirement_cleanup(&attachment()).unwrap();
+    original
+        .members
+        .push(layer3_adapter::agent_sandbox::NativePoolMember {
+            name: "second".into(),
+            uid: "second-uid".into(),
+            pvc_uid: None,
+        });
+    let mut observed = original.clone();
+    observed.members[1].pvc_uid = Some("new-pvc".into());
+    observed.members.reverse();
+    assert!(cleanup_extension(&original, &observed));
+    observed.members[0].name = "foreign".into();
+    assert!(!cleanup_extension(&original, &observed));
+    observed.members[0].name = "second".into();
+    observed.request.runtime_generation += 1;
+    assert!(!cleanup_extension(&original, &observed));
 }
 
 #[tokio::test]

@@ -30,6 +30,80 @@ pub fn cleanup_member_matches(
     original_uid == uid && (original_pvc.is_none() || original_pvc == pvc)
 }
 
+// Rule — An absent original Claim imposes no restriction. A recorded Claim requires the same identity and preserves its known member name.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_claim_retained_rule(original, observed, result)))]
+pub fn cleanup_claim_retained(
+    original: Option<(&str, &str, Option<&str>)>,
+    observed: Option<(&str, &str, Option<&str>)>,
+) -> bool {
+    match (original, observed) {
+        (None, _) => true,
+        (Some((name, uid, member)), Some((observed_name, observed_uid, observed_member))) => {
+            cleanup_claim_matches(
+                name,
+                uid,
+                member,
+                observed_name,
+                observed_uid,
+                observed_member,
+            )
+        }
+        (Some(_), None) => false,
+    }
+}
+
+// Rule — Each original member needs an observed member with the same name, UID and any recorded PVC UID.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_members_retained_rule(original, observed, result)))]
+pub fn cleanup_members_retained(
+    original: &[(&str, &str, Option<&str>)],
+    observed: &[(&str, &str, Option<&str>)],
+) -> bool {
+    let mut original_index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant original_index <= original.len(),
+            forall|index: int| 0 <= index < original_index ==>
+                cleanup_member_present(#[trigger] original@[index], observed@),
+        decreases original.len() - original_index,
+    ))]
+    while original_index < original.len() {
+        let member = original[original_index];
+        if !cleanup_member_present_in(member, observed) {
+            return false;
+        }
+        original_index += 1;
+    }
+    true
+}
+
+// Rule — Find the complete original member in any position of the observed cleanup.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_member_present_rule(member, observed, result)))]
+pub fn cleanup_member_present_in(
+    member: (&str, &str, Option<&str>),
+    observed: &[(&str, &str, Option<&str>)],
+) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= observed.len(),
+            forall|prior: int| 0 <= prior < index ==>
+                !cleanup_member_extends(member, #[trigger] observed@[prior]),
+        decreases observed.len() - index,
+    ))]
+    while index < observed.len() {
+        let candidate = observed[index];
+        if member.0 == candidate.0
+            && cleanup_member_matches(member.1, member.2, candidate.1, candidate.2)
+        {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(cleanup_member_extends(member, observed@[index as int]));
+            }
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
 // Rule — Multiple release targets or a dispatched allocation must retain grouped finality.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures grouped_home_release_rule(count, dispatched, result)))]
 pub fn grouped_home_release(count: usize, dispatched: bool) -> bool {
