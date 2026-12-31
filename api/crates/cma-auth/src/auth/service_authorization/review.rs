@@ -9,6 +9,9 @@ use layer2_core::Caller;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
+#[cfg(test)]
+mod refusal_tests;
+
 pub const START_PATH: &str = "/auth/service-authorization/start";
 
 #[derive(Deserialize)]
@@ -62,6 +65,77 @@ async fn inspect(
 }
 
 impl OwnerLink {
+    /// Only owner-link GET and form failures come here. Key and API replies bypass this renderer.
+    // formal: core — Carry the refusal status into the owner page or retain the explicit JSON response intact. | account_access_rules::owner_refusal::owner_refusal
+    pub fn refusal(auth: &AuthState, headers: &HeaderMap, original: Response) -> Response {
+        use crate::account_access_rules::owner_refusal::{owner_refusal, OwnerRefusal};
+        let json = headers
+            .get_all(header::ACCEPT)
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(','))
+            .any(|item| {
+                let mut fields = item.split(';').map(str::trim);
+                let media = fields.next().unwrap_or_default();
+                (media.eq_ignore_ascii_case("application/json")
+                    || media.eq_ignore_ascii_case("application/problem+json"))
+                    && !fields.any(|field| {
+                        field.split_once('=').is_some_and(|(name, value)| {
+                            name.trim().eq_ignore_ascii_case("q")
+                                && value.trim().parse::<f32>() == Ok(0.0)
+                        })
+                    })
+            });
+        let status = original.status();
+        let choice = owner_refusal(status.as_u16(), auth.service_authorization_enabled(), json);
+        let mut page = match choice {
+            OwnerRefusal::KeepJson => return original,
+            OwnerRefusal::SignIn => return Self::sign_in(),
+            OwnerRefusal::Changed => document(
+                "The requested services changed",
+                "<p>Ask the Agent for a new link to review the current services.</p>",
+            ),
+            OwnerRefusal::Account => document(
+                "This account cannot review the request",
+                r#"<p>Sign in with the account the Agent belongs to, then reopen this link.</p>
+                <a href="/auth/login" target="_blank" rel="noreferrer">Sign in to CMA</a>"#,
+            ),
+            OwnerRefusal::Incomplete => document(
+                "This link is incomplete",
+                "<p>Ask the Agent for a new link.</p>",
+            ),
+            OwnerRefusal::Disabled => document(
+                "Service authorization is switched off",
+                "<p>Contact your administrator to enable service authorization.</p>",
+            ),
+            OwnerRefusal::Retry => {
+                let management = auth
+                    .service_authorization
+                    .as_ref()
+                    .and_then(|provider| provider.management_url())
+                    .filter(|url| {
+                        provider_url(auth, url)
+                            && url.path() == "/settings/consents"
+                            && url.query().is_none()
+                            && url.fragment().is_none()
+                    });
+                let check = match management {
+                    Some(url) => format!(
+                        r#"<a href="{}" rel="noreferrer">check your connections at NyxID</a>"#,
+                        url.as_str().replace('&', "&amp;").replace('"', "&quot;")
+                    ),
+                    None => "check your connections at NyxID".into(),
+                };
+                document(
+                    "CMA cannot verify access right now",
+                    &format!("<p>Nothing was changed. Open this link again in a moment.</p><p>If the problem continues, {check}.</p>"),
+                )
+            }
+        };
+        *page.status_mut() = status;
+        page
+    }
+
     pub fn sign_in() -> Response {
         let mut response = document(
             "Sign in to CMA",
