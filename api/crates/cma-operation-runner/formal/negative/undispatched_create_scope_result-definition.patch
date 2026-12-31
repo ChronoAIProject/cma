@@ -1,0 +1,10 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -48,5 +48,5 @@
+ ) -> bool {
+-    read <==> (kind is ProvisionSandbox && *target matches QuiescenceTarget::Allocation {
++    (kind is ProvisionSandbox && *target matches QuiescenceTarget::Allocation {
+         claim: None, controller: None, ..
+-    })
++    }) ==> read
+ }

@@ -14,7 +14,8 @@ use cma_operation_runner::receiver::image_update_takeover::{
 use cma_operation_runner::receiver::{
     active_grant_numbers_match, idle_reopen_read, receiver_operation_expiry, receiver_remaining_ms,
     receiver_window_live, revive_dispatch_read, revive_receiver_read, takeover_operation_scope,
-    takeover_read, IdleReopenRead, ReviveReceiverRead, TakeoverRead, TakeoverTarget,
+    takeover_read, undispatched_create_scope, IdleReopenRead, ReviveReceiverRead, TakeoverRead,
+    TakeoverTarget,
 };
 use cma_operation_runner::routing::grant_scope_matches;
 use layer2_core::{
@@ -367,21 +368,13 @@ impl ReceiverGrantStore for MongoOperationGrant {
             .await
     }
 
+    // formal: core — Qualify the actual allocation before observing the lease and dispatch evidence. | receiver::undispatched_create_scope
     async fn undispatched_create(
         &self,
         scope: &WorkScope<'_>,
         ctx: &OperationContext,
     ) -> Result<Option<Instant>, SandboxStoreError> {
-        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox
-            || !matches!(
-                &ctx.quiescence_target,
-                QuiescenceTarget::Allocation {
-                    claim: None,
-                    controller: None,
-                    ..
-                }
-            )
-        {
+        if !undispatched_create_scope(ctx.lease.op_kind, &ctx.quiescence_target) {
             return Ok(None);
         }
         let Some((persisted, until, _)) = self.operation_deadline(scope, ctx).await? else {

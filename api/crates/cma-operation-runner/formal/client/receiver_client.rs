@@ -1,5 +1,5 @@
-use cma_operation_runner::fenced_timeout::OperationResource;
-use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, AllocatedHomeRoute};
+use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVersion, QuiescenceTarget};
+use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, undispatched_create_scope, AllocatedHomeRoute};
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_operation_runner::receiver::{provider_object_frame_matches, receiver_claim_context_matches, ReceiverQuiescence, ReceiverResource};
 use cma_operation_runner::receiver::{
@@ -91,6 +91,22 @@ pub fn check_cold_native_handle_matches(runtime: &[u8], name: &[u8], uid: &[u8])
     let actual = cold_native_handle_matches(runtime, name, uid);
     assert(actual ==> runtime@.len() == 15 + name@.len() + uid@.len());
     assert(runtime@ =~= (b"agent-sandbox:")@ + name@ + seq![58u8] + uid@ ==> actual);
+}
+
+pub fn check_undispatched_create_scope(kind: MajorOpKind, target: &QuiescenceTarget) {
+    let empty = QuiescenceTarget::Allocation {
+        allocation_id: String::new(), claim: None, controller: None,
+    };
+    let controller = QuiescenceTarget::Allocation {
+        allocation_id: String::new(), claim: None,
+        controller: Some(ProviderObjectVersion { uid: String::new(), resource_version: String::new() }),
+    };
+    let complete = undispatched_create_scope(MajorOpKind::ProvisionSandbox, &empty);
+    let wrong_kind = undispatched_create_scope(MajorOpKind::ClaimPreparedSandbox, &empty);
+    let bound = undispatched_create_scope(MajorOpKind::ProvisionSandbox, &controller);
+    let actual = undispatched_create_scope(kind, target);
+    let ghost qualifies = kind is ProvisionSandbox && *target matches QuiescenceTarget::Allocation { claim: None, controller: None, .. };
+    assert(complete && !wrong_kind && !bound && actual == qualifies); // checks undispatched_create_scope_result with check_undispatched_create_scope in receiver_cases::undispatched_create_admits_only_unbound_provisioning
 }
 
 pub fn check_active_grant_numbers_match(observed: (u64, u64), pinned: (u64, u64)) {

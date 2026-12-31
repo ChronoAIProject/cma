@@ -4,7 +4,7 @@ pub mod image_update_takeover;
 
 pub use cma_sandbox_domain::runtime_binding::same_runtime_binding;
 
-use crate::{fenced_timeout::OperationResource, ownership::OwnerIdentity};
+use crate::{fenced_timeout::{OperationResource, QuiescenceTarget}, ownership::OwnerIdentity};
 use cma_runtime_wire::owner_protocol::{valid_sandbox_owner_token, SandboxOwnerToken};
 use cma_sandbox_domain::{
     lease::{ActiveOpLease, LeaseObservation, MajorOpKind, OpExecPhase},
@@ -703,6 +703,20 @@ pub fn active_image_update_source_matches(
             Some(boot) => !boot.is_empty(),
             None => false,
         }
+}
+
+/// Rule — Only an unbound ProvisionSandbox allocation may read an undispatched Create observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures undispatched_create_scope_result(kind, target, result)))]
+pub fn undispatched_create_scope(kind: MajorOpKind, target: &QuiescenceTarget) -> bool {
+    matches!(kind, MajorOpKind::ProvisionSandbox)
+        && matches!(
+            target,
+            QuiescenceTarget::Allocation {
+                claim: None,
+                controller: None,
+                ..
+            }
+        )
 }
 
 /// Rule — An active grant readback must have the pinned owner epoch and write fence.

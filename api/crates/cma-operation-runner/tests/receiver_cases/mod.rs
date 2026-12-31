@@ -1,5 +1,5 @@
-use cma_operation_runner::fenced_timeout::OperationResource;
-use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, AllocatedHomeRoute};
+use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVersion, QuiescenceTarget};
+use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, undispatched_create_scope, AllocatedHomeRoute};
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_operation_runner::ownership::OwnerIdentity;
 use cma_operation_runner::receiver::{
@@ -1476,6 +1476,29 @@ fn receiver_expiry_uses_the_budget_only_while_executing() {
         receiver_operation_expiry(FencingRollback, 120, 100, 120),
         None
     );
+}
+
+#[test]
+fn undispatched_create_admits_only_unbound_provisioning() {
+    use MajorOpKind::{ClaimPreparedSandbox, ProvisionSandbox};
+
+    let present = || ProviderObjectVersion { uid: "uid".into(), resource_version: "9".into() };
+    for claim in [None, Some(present())] {
+        for controller in [None, Some(present())] {
+            let expected = claim.is_none() && controller.is_none();
+            let allocation = QuiescenceTarget::Allocation {
+                allocation_id: "sandbox".into(),
+                claim: claim.clone(),
+                controller,
+            };
+            assert_eq!(undispatched_create_scope(ProvisionSandbox, &allocation), expected);
+            assert!(!undispatched_create_scope(ClaimPreparedSandbox, &allocation));
+        }
+    }
+    let retained = QuiescenceTarget::RetainedRuntime {
+        runtime_id: "runtime".into(), boot_id: "boot".into(), home_identity: "home".into(),
+    };
+    assert!(!undispatched_create_scope(ProvisionSandbox, &retained));
 }
 
 #[test]

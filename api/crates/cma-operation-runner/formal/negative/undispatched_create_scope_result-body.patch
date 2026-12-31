@@ -1,0 +1,6 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -715,3 +715,2 @@
+                 claim: None,
+-                controller: None,
+                 ..

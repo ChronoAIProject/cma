@@ -751,6 +751,7 @@ items = [
     "receiver::takeover_operation_scope",
     "receiver::active_image_update_source_matches",
     "receiver::active_grant_numbers_match",
+    "receiver::undispatched_create_scope",
     "receiver::same_runtime_binding",
     "receiver::ReceiverClaimIdentity",
     "receiver::ReceiverClaimIdentity::uid",

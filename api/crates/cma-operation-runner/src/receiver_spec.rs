@@ -41,6 +41,16 @@ pub open spec fn active_image_update_source_result(
         && (&observed.boot_id matches Some(boot) && boot@.len() != 0))
 }
 
+pub open spec fn undispatched_create_scope_result(
+    kind: MajorOpKind,
+    target: &QuiescenceTarget,
+    read: bool,
+) -> bool {
+    read <==> (kind is ProvisionSandbox && *target matches QuiescenceTarget::Allocation {
+        claim: None, controller: None, ..
+    })
+}
+
 pub open spec fn active_grant_numbers_result(observed: (u64, u64), pinned: (u64, u64), matches: bool) -> bool {
     matches <==> observed == pinned
 }
