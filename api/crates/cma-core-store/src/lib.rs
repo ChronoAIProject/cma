@@ -13,6 +13,7 @@ pub mod agent_log_segments;
 pub mod agent_log_storage;
 pub mod agent_title_state;
 pub mod agent_titles;
+pub mod agent_tool_open_fence;
 pub mod binding_version;
 pub mod channel_storage_retention;
 pub mod cleanup_admission;
