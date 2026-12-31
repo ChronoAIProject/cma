@@ -1,0 +1,7 @@
+--- a/src/reconciliation_maintenance_rules_spec.rs
++++ b/src/reconciliation_maintenance_rules_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn maintenance_try_inactivity_rule(consumed: bool, keep: bool) -> bool {
+-    keep != consumed
++    !consumed ==> keep
+ }

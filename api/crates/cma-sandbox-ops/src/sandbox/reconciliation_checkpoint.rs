@@ -40,6 +40,8 @@ macro_rules! prove_less_order {
     };
 }
 
+pub(crate) use prove_less_order;
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum StoredPosition<'a> {
     Null,

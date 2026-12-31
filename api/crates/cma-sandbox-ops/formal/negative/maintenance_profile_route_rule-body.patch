@@ -1,0 +1,7 @@
+--- a/src/reconciliation_maintenance_rules.rs
++++ b/src/reconciliation_maintenance_rules.rs
+@@ -30,3 +30,3 @@
+     } else if maintenance_hold_allows(held, manual, own_only) {
+-        MaintenanceProfileRoute::ManualUpdate
++        MaintenanceProfileRoute::Reconcile
+     } else {

@@ -1,0 +1,7 @@
+--- a/src/reconciliation_maintenance_rules_spec.rs
++++ b/src/reconciliation_maintenance_rules_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn maintenance_hold_allows_rule(held: bool, manual: bool, own_only: bool, allowed: bool) -> bool {
+-    !allowed <==> held && !manual && !own_only
++    !allowed ==> held
+ }

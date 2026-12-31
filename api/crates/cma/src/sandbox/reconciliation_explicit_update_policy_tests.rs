@@ -1,5 +1,6 @@
 use super::super::recovery_tests::home;
 use super::*;
+use std::collections::VecDeque;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{Sandbox, SandboxHomeRecovery, SandboxStatus};
 
@@ -348,7 +349,7 @@ pub(in crate::sandbox::reconciliation::sweep) async fn mongo_spend_lift() {
     let candidate = candidate.with_platform_spend(spend.clone());
     let run = |id| Sweep {
         phase: Phase::ManualUpdate,
-        candidates: VecDeque::from([id]),
+        maintenance: cma_sandbox_ops::reconciliation_maintenance::MaintenanceProgress::from_candidates(VecDeque::from([id]), false),
         ..Sweep::default()
     };
     for row in [&manual, &unrelated] {

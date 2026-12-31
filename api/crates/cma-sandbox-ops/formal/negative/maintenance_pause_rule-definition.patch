@@ -1,0 +1,7 @@
+--- a/src/reconciliation_maintenance_rules_spec.rs
++++ b/src/reconciliation_maintenance_rules_spec.rs
+@@ -29,3 +29,3 @@
+         MaintenancePause::SpendStop => stop,
+-        MaintenancePause::Inactivity(seconds) => !stop && threshold == Some(seconds),
++        MaintenancePause::Inactivity(_) => !stop && threshold.is_some(),
+     }

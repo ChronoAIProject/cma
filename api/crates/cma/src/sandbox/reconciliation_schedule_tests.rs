@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::VecDeque;
 
 async fn setup_with_bound_candidate(
     count: usize,
@@ -204,8 +205,7 @@ async fn a_new_hold_during_refresh_blocks_each_retained_admission_boundary() {
         *reconciler.progress.lock().await = Some(Progress {
             sweep: Sweep {
                 phase,
-                candidates: VecDeque::from([sandbox(0).id]),
-                candidates_finished: true,
+                maintenance: cma_sandbox_ops::reconciliation_maintenance::MaintenanceProgress::from_candidates(VecDeque::from([sandbox(0).id]), true),
                 ..Default::default()
             },
             refresh_required: true,
@@ -233,8 +233,7 @@ async fn a_refresh_that_exhausts_the_slice_still_gives_the_tail_its_next_opportu
     *reconciler.progress.lock().await = Some(Progress {
         sweep: Sweep {
             phase: Phase::IdlePause,
-            candidates: VecDeque::from([sandbox(7).id]),
-            candidates_finished: true,
+            maintenance: cma_sandbox_ops::reconciliation_maintenance::MaintenanceProgress::from_candidates(VecDeque::from([sandbox(7).id]), true),
             ..Default::default()
         },
         refresh_required: true,

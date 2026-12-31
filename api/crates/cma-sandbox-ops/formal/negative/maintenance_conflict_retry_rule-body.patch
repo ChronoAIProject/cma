@@ -1,0 +1,7 @@
+--- a/src/reconciliation_maintenance_rules.rs
++++ b/src/reconciliation_maintenance_rules.rs
+@@ -63,3 +63,3 @@
+ pub fn maintenance_conflict_retry(attempt: usize) -> bool {
+-    attempt < MANUAL_UPDATE_CONFLICT_ATTEMPTS
++    attempt <= MANUAL_UPDATE_CONFLICT_ATTEMPTS
+ }

@@ -17,13 +17,10 @@ use layer2_core::{
     rfc3339_at,
     sandbox::{Sandbox, SandboxStatus},
 };
-use layer2_core::{
-    sandbox::store::{PageRequest, SandboxStoreError},
-    SandboxId,
-};
+use layer2_core::sandbox::store::{PageRequest, SandboxStoreError};
 use layer3_adapter::RuntimeObservation;
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::HashSet,
     time::{Duration, SystemTime},
 };
 use tokio::time::Instant;
@@ -57,10 +54,7 @@ struct Sweep {
     custody_page: PageRequest,
     scoped_binding_cursor: Option<ScopedCursor<String>>,
     authority_page_retries: u8,
-    candidates: VecDeque<SandboxId>,
-    candidate_page: PageRequest,
-    candidates_finished: bool,
-    platform_stop: bool,
+    maintenance: cma_sandbox_ops::reconciliation_maintenance::MaintenanceProgress,
 }
 
 struct RuntimeInventoryRead {
@@ -108,10 +102,7 @@ impl Default for Sweep {
             custody_page: PageRequest::default(),
             scoped_binding_cursor: None,
             authority_page_retries: 0,
-            candidates: VecDeque::new(),
-            candidate_page: PageRequest::default(),
-            candidates_finished: false,
-            platform_stop: false,
+            maintenance: Default::default(),
         }
     }
 }

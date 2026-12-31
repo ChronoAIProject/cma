@@ -1,0 +1,9 @@
+--- a/src/reconciliation_maintenance_rules_spec.rs
++++ b/src/reconciliation_maintenance_rules_spec.rs
+@@ -60,5 +60,5 @@
+         Ok(_) => !unordered && continuation,
+         Err(MaintenancePageRefusal::Unordered) => unordered,
+-        Err(MaintenancePageRefusal::InvalidContinuation) => !unordered && !continuation,
++        Err(MaintenancePageRefusal::InvalidContinuation) => !continuation,
+     }
+ }

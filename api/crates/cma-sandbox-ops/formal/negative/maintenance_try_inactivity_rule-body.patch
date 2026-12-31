@@ -1,0 +1,7 @@
+--- a/src/reconciliation_maintenance_rules.rs
++++ b/src/reconciliation_maintenance_rules.rs
+@@ -95,3 +95,3 @@
+ pub fn maintenance_try_inactivity(consumed: bool) -> bool {
+-    !consumed
++    consumed
+ }

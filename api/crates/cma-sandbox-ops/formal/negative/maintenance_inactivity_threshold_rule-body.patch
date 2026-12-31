@@ -1,0 +1,7 @@
+--- a/src/reconciliation_maintenance_rules.rs
++++ b/src/reconciliation_maintenance_rules.rs
+@@ -70,3 +70,3 @@
+     if enabled {
+-        Some(threshold)
++        Some(0)
+     } else {

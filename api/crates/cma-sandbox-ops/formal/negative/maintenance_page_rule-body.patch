@@ -1,0 +1,7 @@
+--- a/src/reconciliation_maintenance_rules.rs
++++ b/src/reconciliation_maintenance_rules.rs
+@@ -132,3 +132,3 @@
+                 }
+-                return Err(MaintenancePageRefusal::Unordered);
++                return Err(MaintenancePageRefusal::InvalidContinuation);
+             }

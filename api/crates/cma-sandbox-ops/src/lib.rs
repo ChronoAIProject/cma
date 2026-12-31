@@ -145,6 +145,8 @@ pub mod reconciliation_direct_attempt_rules;
 pub mod reconciliation_direct_update;
 pub mod reconciliation_interruption;
 pub mod reconciliation_loss_observation;
+pub mod reconciliation_maintenance;
+pub mod reconciliation_maintenance_rules;
 pub mod reconciliation_runtime_proof;
 pub mod reconciliation_startup_batch;
 pub mod reconciliation_startup_targets;
