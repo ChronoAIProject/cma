@@ -3,6 +3,9 @@
 use layer2_core::sandbox::store::SandboxStoreError;
 
 pub mod channel_reuse;
+pub mod command_successor;
+#[doc(hidden)]
+pub mod command_successor_rules;
 pub mod operator_retirement;
 #[doc(hidden)]
 pub mod operator_retirement_rules;

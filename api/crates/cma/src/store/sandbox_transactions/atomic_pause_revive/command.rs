@@ -14,9 +14,13 @@ use crate::store::{
 };
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
 use cma_core_store::retained_provider_readback::settled_loss_rollback;
+use cma_core_store::sandbox_transactions::command_successor::{
+    command_successor, CommandSuccession, LifecycleAdmission, ShardOwner,
+};
+use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::WorkScope;
 use layer2_core::sandbox::control::SandboxControlRecord;
-use layer2_core::sandbox::lifecycle::{AdmissionRequest, MajorOpKind};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, AdmissionRequest, MajorOpKind};
 use layer2_core::sandbox::store::{
     apply_sandbox_lifecycle_command, SandboxLifecycleCommand, SandboxLifecycleCommandApplication,
     SandboxLifecycleCommandDisposition, SandboxLifecycleCommandKind,
@@ -49,18 +53,37 @@ pub(super) struct LifecycleCommandReceipt {
     pub(super) digest: String,
 }
 
-#[derive(Clone, Copy)]
-enum LifecycleAdmission<'a, 'm> {
-    Command,
-    DurableControl(&'a SandboxControlRecord),
-    LostRevive(&'a WorkScope<'m>),
-}
-
-#[path = "command_successor.rs"]
-mod successor;
-
 #[path = "lost_revive.rs"]
 mod lost_revive;
+
+impl CommandSuccession for MongoSandboxStore {
+    fn shard_owner(&self, shard: u16) -> Option<ShardOwner> {
+        let view = self
+            .sandbox_admission_routing()?
+            .snapshot(tokio::time::Instant::now())?;
+        Some(ShardOwner {
+            member: view.owner_of(shard)?.instance_id.clone(),
+            placement_revision: view.placement_revision(),
+        })
+    }
+
+    fn retained_successor<'a>(
+        &'a self,
+        row: &'a Document,
+        kind: MajorOpKind,
+        operation_id: &'a str,
+        member: &'a str,
+    ) -> BoxFuture<'a, Result<ActiveOpLease, ApplyError>> {
+        Box::pin(MongoSandboxStore::retained_successor(
+            self,
+            row,
+            kind,
+            operation_id,
+            member,
+            None,
+        ))
+    }
+}
 
 impl MongoSandboxStore {
     pub(in crate::store) async fn commit_retained_lifecycle_command(
@@ -254,10 +277,7 @@ impl MongoSandboxStore {
             _ => None,
         };
         let lease = if let Some((_, kind)) = fresh {
-            Some(
-                self.command_successor(&row, expected, kind, authority)
-                    .await?,
-            )
+            Some(command_successor(self, &row, expected, kind, authority).await?)
         } else {
             None
         };

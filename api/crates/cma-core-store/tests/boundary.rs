@@ -1,29 +1,29 @@
-#[path = "boundary/turn_timeout_discovery.rs"]
-mod turn_timeout_discovery;
-#[path = "boundary/restart_acceptance_receipt.rs"]
-mod restart_acceptance_receipt;
-#[path = "boundary/turn_timeout_purge.rs"]
-mod turn_timeout_purge;
-#[path = "boundary/turn_timeout_publication.rs"]
-mod turn_timeout_publication;
 #[path = "boundary/agent_access_owner_authority.rs"]
 mod agent_access_owner_authority;
-#[path = "boundary/legacy_work_step.rs"]
-mod legacy_work_step;
-#[path = "boundary/checkpoint_capture.rs"]
-mod checkpoint_capture;
-#[path = "boundary/initial_worktree_claim.rs"]
-mod initial_worktree_claim;
-#[path = "boundary/child_writer_claim_diagnostics.rs"]
-mod child_writer_claim_diagnostics;
 #[path = "boundary/agent_access_worker.rs"]
 mod agent_access_worker;
 #[path = "boundary/agent_log_capture_rules.rs"]
 mod agent_log_capture_rules;
 #[path = "boundary/agent_log_strand_c.rs"]
 mod agent_log_strand_c;
+#[path = "boundary/checkpoint_capture.rs"]
+mod checkpoint_capture;
+#[path = "boundary/child_writer_claim_diagnostics.rs"]
+mod child_writer_claim_diagnostics;
+#[path = "boundary/initial_worktree_claim.rs"]
+mod initial_worktree_claim;
+#[path = "boundary/legacy_work_step.rs"]
+mod legacy_work_step;
 #[path = "boundary/reconciliation_reason.rs"]
 mod reconciliation_reason;
+#[path = "boundary/restart_acceptance_receipt.rs"]
+mod restart_acceptance_receipt;
+#[path = "boundary/turn_timeout_discovery.rs"]
+mod turn_timeout_discovery;
+#[path = "boundary/turn_timeout_publication.rs"]
+mod turn_timeout_publication;
+#[path = "boundary/turn_timeout_purge.rs"]
+mod turn_timeout_purge;
 
 #[path = "boundary/command_review_bounds.rs"]
 mod command_review_bounds;
@@ -1234,16 +1234,18 @@ mod transaction_terminal;
 #[path = "boundary/transaction_publication.rs"]
 mod transaction_publication;
 
-#[path = "boundary/pause_suspend_source.rs"]
-mod pause_suspend_source;
 #[path = "boundary/pause_publication.rs"]
 mod pause_publication;
+#[path = "boundary/pause_suspend_source.rs"]
+mod pause_suspend_source;
 
 #[path = "boundary/retained_revive_readback.rs"]
 mod retained_revive_readback;
 
 #[path = "boundary/checkpoint_receipt.rs"]
 mod checkpoint_receipt;
+#[path = "boundary/command_successor.rs"]
+mod command_successor;
 #[path = "boundary/lifecycle_cleanup.rs"]
 mod lifecycle_cleanup;
 #[path = "boundary/lifecycle_publication.rs"]
