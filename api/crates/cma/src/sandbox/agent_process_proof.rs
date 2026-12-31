@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use crate::store::MongoSandboxStore;
-use cma_sandbox_ops::retained_restart_observation::{self, RestartStopEvidence, RestartStopReader};
-use layer2_core::sandbox::store::{AgentRestartSource, SandboxStoreError};
+use cma_sandbox_ops::retained_restart_observation::{self, RestartStopEvidence};
+use layer2_core::sandbox::store::AgentRestartSource;
 use layer2_core::sandbox::{
     Agent, AgentRestartObservation, AgentServiceError, Sandbox, Workspace, Worktree,
 };
@@ -45,24 +45,6 @@ pub(crate) struct RestartObservation {
 }
 
 #[async_trait::async_trait]
-impl RestartStopReader for RestartObservation {
-    // formal: core — Use the current MongoDB read and project the original Stop, conversation and qualified runtime. | cma_sandbox_ops::retained_restart_observation::prove_closed
-    async fn read_stop(
-        &self,
-        agent: &Agent,
-        sandbox: &Sandbox,
-    ) -> Result<Option<RestartStopEvidence>, SandboxStoreError> {
-        Ok(self.store.read_restart_stop(agent, sandbox).await?.map(
-            |(acknowledgement, qualified_runtime)| RestartStopEvidence {
-                conversation_id: acknowledgement.conversation_id,
-                stop: acknowledgement.stop,
-                qualified_runtime,
-            },
-        ))
-    }
-}
-
-#[async_trait::async_trait]
 impl AgentRestartObservation for RestartObservation {
     // formal: core — Use the shared Restart admission and original fenced Stop reader. | cma_sandbox_ops::retained_restart_observation::prove_closed
     async fn prove_closed(
@@ -72,6 +54,16 @@ impl AgentRestartObservation for RestartObservation {
         workspace: &Workspace,
         worktree: &Worktree,
     ) -> Result<AgentRestartSource, AgentServiceError> {
-        retained_restart_observation::prove_closed(self, agent, sandbox, workspace, worktree).await
+        let read_stop = async {
+            Ok(self.store.read_restart_stop(agent, sandbox).await?.map(
+                |(acknowledgement, qualified_runtime)| RestartStopEvidence {
+                    conversation_id: acknowledgement.conversation_id,
+                    stop: acknowledgement.stop,
+                    qualified_runtime,
+                },
+            ))
+        };
+        retained_restart_observation::prove_closed(agent, sandbox, workspace, worktree, read_stop)
+            .await
     }
 }

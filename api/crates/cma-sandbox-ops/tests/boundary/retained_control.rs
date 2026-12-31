@@ -6,11 +6,74 @@ use layer2_core::{
 
 use super::retained_agent_fixture;
 
+#[test]
+fn restart_store_error_preserves_every_raw_variant() {
+    use cma_sandbox_ops::retained_restart_observation::restart_store_error;
+    use layer2_core::budget::BudgetError;
+    use layer2_core::sandbox::store::SandboxStoreError;
+    use layer2_core::sandbox::{
+        AgentServiceError, SandboxLifecycleBlocker, SandboxQuotaUsage, SandboxStatus,
+    };
+    use SandboxStoreError::*;
+
+    assert_eq!(
+        restart_store_error(Conflict),
+        AgentServiceError::ControlConflict
+    );
+    for error in [
+        AccountDeletionInProgress,
+        Budget(BudgetError::OwnerExhausted),
+        AdmissionPaused,
+        SessionCapacityUnavailable,
+        TransactionCleanupCapacityExhausted,
+        NotFound,
+        Duplicate,
+        AuthorityEnded,
+        CheckpointInProgress,
+        LifecycleBusy {
+            status: SandboxStatus::Reviving,
+            reason: SandboxLifecycleBlocker::WorkInProgress,
+        },
+        SequenceConflict,
+        CaptureAdvanced,
+        CommandOutputMismatch,
+        AgentLogCapacityExceeded,
+        LimitReached {
+            limit: 2,
+            live: 3,
+            usage: SandboxQuotaUsage {
+                active: 3,
+                ..SandboxQuotaUsage::default()
+            },
+        },
+        GlobalCapacityReached,
+        SandboxNotReady,
+        RetainedRuntimeUnverified,
+        WorkspaceRemovalSandboxPaused,
+        WorkspaceNameConflict,
+        WorkspaceLimitReached { limit: 2, live: 3 },
+        WorkspaceHasLiveAgents,
+        WorkspaceOriginConflict,
+        WorkspaceRecoveryConflict,
+        SandboxOriginConflict,
+        WorkspaceNotReady,
+        AgentLimitReached { limit: 2, live: 3 },
+        FirstMessageAttributionInvalid,
+        AgentCreationConflict,
+        InvalidPage,
+        InvalidTransaction("invariant"),
+        Unavailable("connection interrupted".into()),
+        AgentMessageUpdateUnpublished("update receipt missing".into()),
+        Corrupt("bad receipt".into()),
+    ] {
+        let expected = AgentServiceError::Unavailable(error.to_string());
+        assert_eq!(restart_store_error(error), expected);
+    }
+}
+
 #[tokio::test]
 async fn restart_observation_refuses_before_read_and_preserves_store_error() {
-    use cma_sandbox_ops::retained_restart_observation::{
-        prove_closed, RestartStopEvidence, RestartStopReader,
-    };
+    use cma_sandbox_ops::retained_restart_observation::{prove_closed, RestartStopEvidence};
     use layer2_core::sandbox::store::SandboxStoreError;
     use layer2_core::sandbox::{Agent, AgentServiceError, Sandbox, WorkspaceStatus};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -20,8 +83,7 @@ async fn restart_observation_refuses_before_read_and_preserves_store_error() {
         next: std::sync::Mutex<Option<Result<Option<RestartStopEvidence>, SandboxStoreError>>>,
     }
 
-    #[async_trait::async_trait]
-    impl RestartStopReader for RecordingReader {
+    impl RecordingReader {
         async fn read_stop(
             &self,
             agent: &Agent,
@@ -40,24 +102,52 @@ async fn restart_observation_refuses_before_read_and_preserves_store_error() {
     };
     workspace.status = WorkspaceStatus::Removing;
     assert!(matches!(
-        prove_closed(&reader, &agent, &sandbox, &workspace, &worktree).await,
+        prove_closed(
+            &agent,
+            &sandbox,
+            &workspace,
+            &worktree,
+            reader.read_stop(&agent, &sandbox)
+        )
+        .await,
         Err(AgentServiceError::ControlConflict),
     ));
     assert_eq!(reader.calls.load(Ordering::SeqCst), 0);
 
     workspace.status = WorkspaceStatus::Ready;
     assert!(matches!(
-        prove_closed(&reader, &agent, &sandbox, &workspace, &worktree).await,
+        prove_closed(
+            &agent,
+            &sandbox,
+            &workspace,
+            &worktree,
+            reader.read_stop(&agent, &sandbox)
+        )
+        .await,
         Err(AgentServiceError::ControlConflict),
     ));
     assert_eq!(reader.calls.load(Ordering::SeqCst), 1);
 
     *reader.next.lock().unwrap() = Some(Err(SandboxStoreError::Unavailable("fixture".into())));
-    let result = prove_closed(&reader, &agent, &sandbox, &workspace, &worktree).await;
+    let result = prove_closed(
+        &agent,
+        &sandbox,
+        &workspace,
+        &worktree,
+        reader.read_stop(&agent, &sandbox),
+    )
+    .await;
     assert!(matches!(result, Err(AgentServiceError::Unavailable(_))));
 
     *reader.next.lock().unwrap() = Some(Ok(None));
-    let result = prove_closed(&reader, &agent, &sandbox, &workspace, &worktree).await;
+    let result = prove_closed(
+        &agent,
+        &sandbox,
+        &workspace,
+        &worktree,
+        reader.read_stop(&agent, &sandbox),
+    )
+    .await;
     assert!(matches!(result, Err(AgentServiceError::ControlConflict)));
 
     let runtime = AgentRuntimeLineage {
@@ -82,9 +172,15 @@ async fn restart_observation_refuses_before_read_and_preserves_store_error() {
         stop: stop.clone(),
         qualified_runtime: Some(runtime.clone()),
     })));
-    let result = prove_closed(&reader, &agent, &sandbox, &workspace, &worktree)
-        .await
-        .unwrap();
+    let result = prove_closed(
+        &agent,
+        &sandbox,
+        &workspace,
+        &worktree,
+        reader.read_stop(&agent, &sandbox),
+    )
+    .await
+    .unwrap();
     assert_eq!(result.conversation_id, "original-conversation");
     assert_eq!(result.stop, stop);
     assert_eq!(result.qualified_runtime, Some(runtime));
