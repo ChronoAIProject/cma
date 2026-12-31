@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -480,3 +480,3 @@
+ ) -> Result<Option<T>, E> {
+-    if existing && (matches!(delivery, FirstMessageDelivery::Completed) || observed.is_err()) {
++    if existing && observed.is_err() {
+         Ok(None)

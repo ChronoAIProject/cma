@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1239,3 +1239,3 @@
+     &&& readback is Err ==> result == Err(readback->Err_0)
+-    &&& readback is Ok && readback->0 is None ==> result == Err(missing)
++    &&& readback is Ok && readback->0 is None ==> result is Err
+     &&& readback is Ok && readback->0 is Some ==> result == Ok(readback->0->0)

@@ -2892,3 +2892,66 @@ fn worker_origin_text_uses_utf8_width_and_rejects_blank_or_control_text() {
         "created Agents retain the exact matching-ID decision"
     );
 }
+
+#[test]
+fn worker_agent_readback_preserves_each_outcome() {
+    assert_eq!(
+        worker_agent_readback(Ok(Some("agt_here")), "missing"),
+        Ok("agt_here")
+    );
+    assert_eq!(
+        worker_agent_readback(Ok(None::<&str>), "missing"),
+        Err("missing")
+    );
+    assert_eq!(
+        worker_agent_readback(Err::<Option<&str>, _>("driver"), "missing"),
+        Err("driver")
+    );
+}
+
+#[test]
+fn worker_completion_requires_stopped_or_deleted_agent() {
+    use cma_sandbox_domain::status::AgentStatus::*;
+
+    assert!(worker_agent_completion(Stopped));
+    assert!(worker_agent_completion(Deleted));
+    for status in [
+        Starting,
+        Ready,
+        Working,
+        WaitingApproval,
+        Paused,
+        Stopping,
+        Restarting,
+        Deleting,
+        Failed,
+    ] {
+        assert!(!worker_agent_completion(status));
+    }
+}
+
+#[test]
+fn worker_ready_message_keeps_valid_observations_unless_existing() {
+    use cma_sandbox_domain::first_message_shape::FirstMessageDelivery::{Completed, Queued};
+
+    assert_eq!(
+        worker_ready_message(true, Completed, Ok::<_, u8>(Some(8))),
+        Ok(None)
+    );
+    assert_eq!(
+        worker_ready_message(true, Queued, Ok::<_, u8>(Some(8))),
+        Ok(Some(8))
+    );
+    assert_eq!(
+        worker_ready_message(true, Queued, Err::<Option<u32>, _>(93)),
+        Ok(None)
+    );
+    assert_eq!(
+        worker_ready_message(false, Completed, Err::<Option<u32>, _>(93)),
+        Err(93)
+    );
+    assert_eq!(
+        worker_ready_message(false, Completed, Ok::<_, u8>(Some(8))),
+        Ok(Some(8))
+    );
+}

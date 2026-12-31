@@ -1233,6 +1233,27 @@ pub open spec fn nyxid_catalog_guidance_result(existing: Option<&str>, slug: &st
     &&& (existing is None || name is Some) ==> result.display == name
 }
 
+pub open spec fn worker_agent_readback_result<T, E>(
+    readback: Result<Option<T>, E>, missing: E, result: Result<T, E>,
+) -> bool {
+    &&& readback is Err ==> result == Err(readback->Err_0)
+    &&& readback is Ok && readback->0 is None ==> result == Err(missing)
+    &&& readback is Ok && readback->0 is Some ==> result == Ok(readback->0->0)
+}
+
+pub open spec fn worker_agent_completion_result(status: AgentStatus, complete: bool) -> bool {
+    complete == (status is Stopped || status is Deleted)
+}
+
+pub open spec fn worker_ready_message_result<T, E>(
+    existing: bool, delivery: FirstMessageDelivery,
+    observed: Result<Option<T>, E>, result: Result<Option<T>, E>,
+) -> bool {
+    let keep_existing = existing && (delivery is Completed || observed is Err);
+    &&& keep_existing ==> result == Ok(None)
+    &&& !keep_existing ==> result == observed
+}
+
 pub open spec fn worker_agent_readiness_evidence_result(
     status: AgentStatus, ready_at: Option<&str>, valid: bool,
 ) -> bool {

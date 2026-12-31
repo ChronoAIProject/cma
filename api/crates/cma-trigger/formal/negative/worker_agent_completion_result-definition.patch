@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1244,3 +1244,3 @@
+ pub open spec fn worker_agent_completion_result(status: AgentStatus, complete: bool) -> bool {
+-    complete == (status is Stopped || status is Deleted)
++    !(status is Deleted) ==> complete == (status is Stopped)
+ }

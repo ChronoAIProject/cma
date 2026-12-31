@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -462,3 +462,3 @@
+         Ok(None) => Err(missing),
+-        Err(failure) => Err(failure),
++        Err(_) => Err(missing),
+     }

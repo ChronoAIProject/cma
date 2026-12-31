@@ -454,6 +454,37 @@ pub fn worker_legacy_pre_dispatch_failure(
         && attempt == 0
 }
 
+// Rule — A missing Agent takes the caller's missing-record refusal, while a failed read keeps its exact failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_agent_readback_result(readback, missing, result)))]
+pub fn worker_agent_readback<T, E>(readback: Result<Option<T>, E>, missing: E) -> Result<T, E> {
+    match readback {
+        Ok(Some(agent)) => Ok(agent),
+        Ok(None) => Err(missing),
+        Err(failure) => Err(failure),
+    }
+}
+
+// Rule — Ready monitoring completes only after the admitted Agent is stopped or deleted.
+#[cfg_attr(verus_keep_ghost, verus_spec(complete => ensures worker_agent_completion_result(status, complete)))]
+pub fn worker_agent_completion(status: AgentStatus) -> bool {
+    matches!(status, AgentStatus::Stopped | AgentStatus::Deleted)
+}
+
+// Rule — An existing conversation may proceed without a valid delivery record.
+// A completed message on that path also discards any retained record.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_ready_message_result(existing, delivery, observed, result)))]
+pub fn worker_ready_message<T, E>(
+    existing: bool,
+    delivery: FirstMessageDelivery,
+    observed: Result<Option<T>, E>,
+) -> Result<Option<T>, E> {
+    if existing && (matches!(delivery, FirstMessageDelivery::Completed) || observed.is_err()) {
+        Ok(None)
+    } else {
+        observed
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LaunchPolicy {

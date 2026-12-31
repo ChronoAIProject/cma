@@ -1,12 +1,45 @@
 use cma_sandbox_domain::{first_message_shape::FirstMessageDelivery, status::AgentStatus};
 use cma_trigger::rules::{
-    worker_agent_effect_reused, worker_agent_existing_conversation, worker_agent_previous_message,
-    worker_agent_previous_origin, worker_agent_readiness_evidence, worker_agent_wait_action,
-    worker_agent_wait_target, worker_legacy_pre_dispatch_failure, AgentWaitAction,
+    worker_agent_completion, worker_agent_effect_reused, worker_agent_existing_conversation,
+    worker_agent_previous_message,
+    worker_agent_previous_origin, worker_agent_readback, worker_agent_readiness_evidence,
+    worker_agent_wait_action,
+    worker_agent_wait_target, worker_legacy_pre_dispatch_failure, worker_ready_message, AgentWaitAction,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_worker_agent_readback(observed: Result<Option<u32>, u8>) {
+    let missing = worker_agent_readback(Ok(None::<u32>), 17u8);
+    assert(missing == Err(17)); // checks worker_agent_readback_result with check_worker_agent_readback in worker_agent_readback_preserves_each_outcome
+    let failed = worker_agent_readback(Err::<Option<u32>, u8>(93), 17u8);
+    assert(failed == Err(93));
+    let read = worker_agent_readback(Ok(Some(518u32)), 17u8);
+    assert(read == Ok(518));
+    let actual = worker_agent_readback(observed, 17);
+    assert(observed is Err ==> actual == Err(observed->Err_0));
+}
+
+pub fn check_worker_agent_completion(status: AgentStatus) {
+    let deleted = worker_agent_completion(AgentStatus::Deleted);
+    assert(deleted); // checks worker_agent_completion_result with check_worker_agent_completion in worker_completion_requires_stopped_or_deleted_agent
+    let live = worker_agent_completion(AgentStatus::Working);
+    assert(!live);
+    let done = worker_agent_completion(status);
+    assert(done == (status is Stopped || status is Deleted));
+}
+
+pub fn check_worker_ready_message(observed: Result<Option<u32>, u8>) {
+    let existing = worker_ready_message(true, FirstMessageDelivery::Completed, Ok::<Option<u32>, u8>(Some(8)));
+    assert(existing == Ok(None)); // checks worker_ready_message_result with check_worker_ready_message in worker_ready_message_keeps_valid_observations_unless_existing
+    let failed = worker_ready_message(false, FirstMessageDelivery::Completed, Err::<Option<u32>, u8>(93));
+    assert(failed == Err(93));
+    let saved = worker_ready_message(true, FirstMessageDelivery::Queued, Ok::<Option<u32>, u8>(Some(8)));
+    assert(saved == Ok(Some(8)));
+    let actual = worker_ready_message(false, FirstMessageDelivery::Queued, observed);
+    assert(actual == observed);
+}
 
 pub fn check_worker_agent_readiness_evidence(status: AgentStatus) {
     let missing = worker_agent_readiness_evidence(AgentStatus::Paused, None);

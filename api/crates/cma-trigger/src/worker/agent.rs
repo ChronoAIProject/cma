@@ -3,17 +3,18 @@ use std::time::SystemTime;
 use layer2_core::profiles::content_digest;
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::{
-    Agent, AgentOrigin, AgentStatus, CreateAgent, FirstMessageDelivery, FirstMessageRecord,
+    Agent, AgentOrigin, CreateAgent, FirstMessageDelivery, FirstMessageRecord,
 };
 use layer2_core::trigger_domain::{Launch, LaunchEffectKind, LaunchState, ResolvedResource};
 
 use crate::rules::{
     agent_creation_key_matches, agent_creation_namespace, frozen_resource_pin_matches,
-    launch_resource_identity_matches, resolve_agent_action, worker_agent_effect_reused,
-    worker_agent_existing_conversation, worker_agent_origin, worker_agent_previous_message,
-    worker_agent_previous_origin, worker_agent_readiness_evidence, worker_agent_wait_action,
-    worker_agent_wait_target, worker_first_message, worker_legacy_pre_dispatch_failure,
-    worker_message_binding_matches, worker_ready_agent_origin, AgentCreationKind, AgentResolution,
+    launch_resource_identity_matches, resolve_agent_action, worker_agent_completion,
+    worker_agent_effect_reused, worker_agent_existing_conversation, worker_agent_origin,
+    worker_agent_previous_message, worker_agent_previous_origin, worker_agent_readback,
+    worker_agent_readiness_evidence, worker_agent_wait_action, worker_agent_wait_target,
+    worker_first_message, worker_legacy_pre_dispatch_failure, worker_message_binding_matches,
+    worker_ready_agent_origin, worker_ready_message, AgentCreationKind, AgentResolution,
     AgentWaitAction, FirstMessageCommandEvidence, FirstMessageObservation, LaunchProfilePin,
     LaunchResourceIdentity, RecordedAgentEffect, ResolveAgentAction,
 };
@@ -152,8 +153,9 @@ impl LaunchWorker {
             Ok(id) => id,
             Err(failure) => return self.settle_resource_failure(launch, failure, now).await,
         };
-        let reused = match self.resources.agent(&agent_id).await {
-            Ok(Some(agent)) => {
+        let observed = self.resources.agent(&agent_id).await;
+        let reused = match worker_agent_readback(observed, missing_resource("agent")) {
+            Ok(agent) => {
                 let origin_launch = match &agent.origin {
                     AgentOrigin::Trigger { launch_id, .. } => Some(launch_id.as_str()),
                     AgentOrigin::Manual
@@ -161,11 +163,6 @@ impl LaunchWorker {
                     | AgentOrigin::WorkspaceProfile { .. } => None,
                 };
                 worker_agent_effect_reused(origin_launch, launch.id.as_str())
-            }
-            Ok(None) => {
-                return self
-                    .settle_resource_failure(launch, missing_resource("agent"), now)
-                    .await
             }
             Err(failure) => return self.settle_resource_failure(launch, failure, now).await,
         };
@@ -208,11 +205,10 @@ impl LaunchWorker {
             launch.input_binding_sha256.is_some(),
             launch.first_message_command.is_some(),
         );
-        let first_message = match expected_first_message(&launch, agent, context) {
-            _ if launch.first_message == FirstMessageDelivery::Completed && existing => None,
+        let observed = expected_first_message(&launch, agent, context);
+        let first_message = match worker_ready_message(existing, launch.first_message, observed) {
             Ok(Some(record)) if previous_launch_message(&launch, agent, record) => None,
             Ok(record) => record,
-            Err(_) if existing => None,
             Err(failure) => return self.settle_resource_failure(launch, failure, now).await,
         };
         let expected = launch.revision;
@@ -320,13 +316,9 @@ impl LaunchWorker {
         context: &FrozenLaunchContext,
         now: SystemTime,
     ) -> Result<Option<Agent>, LaunchWorkerError> {
-        let agent = match self.resources.agent(id).await {
-            Ok(Some(agent)) => agent,
-            Ok(None) => {
-                self.settle_resource_failure(launch.clone(), missing_resource("agent"), now)
-                    .await?;
-                return Ok(None);
-            }
+        let observed = self.resources.agent(id).await;
+        let agent = match worker_agent_readback(observed, missing_resource("agent")) {
+            Ok(agent) => agent,
             Err(failure) => {
                 self.settle_resource_failure(launch.clone(), failure, now)
                     .await?;
@@ -373,16 +365,17 @@ impl LaunchWorker {
         let Some(id) = launch.resolution.agent.id().cloned() else {
             return self.defer(launch, now).await;
         };
-        let agent = match self.resources.agent(&id).await {
-            Ok(Some(agent)) if valid_ready_agent(&agent, &launch) => agent,
-            Ok(_) => {
-                return self
-                    .settle_resource_failure(launch, invalid_agent(), now)
-                    .await
-            }
+        let observed = self.resources.agent(&id).await;
+        let agent = match worker_agent_readback(observed, invalid_agent()) {
+            Ok(agent) => agent,
             Err(failure) => return self.settle_resource_failure(launch, failure, now).await,
         };
-        if !matches!(agent.status, AgentStatus::Stopped | AgentStatus::Deleted) {
+        if !valid_ready_agent(&agent, &launch) {
+            return self
+                .settle_resource_failure(launch, invalid_agent(), now)
+                .await;
+        }
+        if !worker_agent_completion(agent.status) {
             return self.defer(launch, now).await;
         }
         let expected = launch.revision;

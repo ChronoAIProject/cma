@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -469,3 +469,3 @@
+ pub fn worker_agent_completion(status: AgentStatus) -> bool {
+-    matches!(status, AgentStatus::Stopped | AgentStatus::Deleted)
++    matches!(status, AgentStatus::Stopped)
+ }

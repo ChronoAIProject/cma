@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1252,3 +1252,3 @@
+     let keep_existing = existing && (delivery is Completed || observed is Err);
+-    &&& keep_existing ==> result == Ok(None)
++    &&& keep_existing ==> result is Ok
+     &&& !keep_existing ==> result == observed
