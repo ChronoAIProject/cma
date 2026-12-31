@@ -58,7 +58,7 @@ pub(in crate::hosted) fn permission_mode(permission: PermissionLevel) -> &'stati
     }
 }
 
-// formal: blocked — Require the actual success object of the runtime mode setter.
+// formal: blocked — Require the actual success object of the runtime mode setter. | Serde JSON | Observe whether the returned success value is a JSON object and preserve the unavailable diagnostic. | hosted::acp_settings::validation_tests::acp_mode_ack_requires_a_result_object
 pub(super) fn confirm_mode_ack(frame: &super::retained_json::JsonFrame) -> crate::Result<()> {
     if frame.is_object() {
         Ok(())
@@ -157,7 +157,7 @@ impl Bridge {
         }
     }
 
-    // formal: blocked — Apply acknowledged settings and optional instructions to the live session.
+    // formal: blocked — Apply acknowledged settings and optional instructions to the live session. | Tokio ACP transport | Await settings and optional instruction acknowledgements before clearing the deferred permission. | hosted::acp::tests::settings_tests::instruction_update_requires_exact_native_thread_and_content_acknowledgement
     pub(super) async fn configure_settings(
         &self,
         session: &str,
@@ -184,7 +184,7 @@ impl Bridge {
         Ok(())
     }
 
-    // formal: blocked — Apply model, effort and permission through acknowledged runtime calls.
+    // formal: blocked — Apply model, effort and permission through acknowledged runtime calls. | Tokio ACP transport | Await the model and effort effects before setting permission on the same session. | hosted::acp::tests::settings_tests::live_settings_wait_for_all_runtime_acknowledgements_without_prompting
     async fn configure_choices(
         &self,
         session: &str,
@@ -227,7 +227,7 @@ impl Bridge {
         confirm_effort(&result, effort)
     }
 
-    // formal: blocked — Send the selected model and effort to the exact attached session.
+    // formal: blocked — Send the selected model and effort to the exact attached session. | Serde JSON and Tokio ACP transport | Serialize the chosen model and effort and await the session/set_model frame. | hosted::acp::tests::settings_tests::live_settings_wait_for_all_runtime_acknowledgements_without_prompting
     pub(super) async fn set_model(
         &self,
         session: &str,
@@ -245,7 +245,7 @@ impl Bridge {
         .await
     }
 
-    // formal: blocked — Send the selected effort to the exact attached session.
+    // formal: blocked — Send the selected effort to the exact attached session. | Serde JSON and Tokio ACP transport | Serialize the reasoning_effort option and await the session/set_config_option frame. | hosted::acp::tests::settings_tests::live_settings_wait_for_all_runtime_acknowledgements_without_prompting
     pub(super) async fn set_effort(
         &self,
         session: &str,
