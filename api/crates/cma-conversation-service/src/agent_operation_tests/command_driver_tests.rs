@@ -1,3 +1,4 @@
+use crate::AgentOperationService;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -7,9 +8,9 @@ use tokio::sync::Notify;
 
 use super::command_work_tests::{admit, fixture, request};
 use super::fixtures::*;
-use crate::sandbox::agent_io::*;
-use crate::sandbox::store::{AgentLogStore, AgentStore, PageRequest};
-use crate::sandbox::*;
+use layer2_core::sandbox::agent_io::*;
+use layer2_core::sandbox::store::{AgentLogStore, AgentStore, PageRequest};
+use layer2_core::sandbox::*;
 
 #[path = "command_driver_attachment_tests.rs"]
 mod attachment_retries;
@@ -61,7 +62,7 @@ impl AgentCommandExecution for Execution {
                 .unwrap()
                 .unwrap();
             self.store
-                .claim_next_command(request(&agent, "competitor", &crate::now_rfc3339()))
+                .claim_next_command(request(&agent, "competitor", &layer2_core::now_rfc3339()))
                 .await
                 .unwrap();
         }
@@ -85,7 +86,7 @@ impl AgentCommandExecution for Execution {
             self.store
                 .release_command_claim(
                     &command.work.lease.as_ref().unwrap().claim,
-                    crate::now_rfc3339(),
+                    layer2_core::now_rfc3339(),
                 )
                 .await
                 .unwrap();
@@ -146,7 +147,7 @@ impl Execution {
 
 #[tokio::test]
 async fn peer_without_agent_ownership_leaves_queued_command_for_the_owner() {
-    use crate::agent_ownership::{
+    use layer2_core::agent_ownership::{
         test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, DEFAULT_MAX_OWNED_AGENTS,
         PROTOCOL_VERSION,
     };
@@ -258,7 +259,7 @@ async fn concurrent_workers_and_restarts_send_exactly_once_and_recover_completio
                 3,
                 &mut AgentMessageAssembly::default(),
                 &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
-                crate::now_rfc3339(),
+                layer2_core::now_rfc3339(),
             )
             .await
             .unwrap();
@@ -488,7 +489,7 @@ async fn briefly_occupied_lane_leaves_time_to_interrupt_the_original_turn() {
     let turn = agent.conversation.active_turn.unwrap();
     admit(&store, &agent, &parent, "earlier", AgentCommand::Interrupt).await;
     let earlier = store
-        .claim_next_command(request(&agent, "other", &crate::now_rfc3339()))
+        .claim_next_command(request(&agent, "other", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .unwrap();
@@ -498,8 +499,8 @@ async fn briefly_occupied_lane_leaves_time_to_interrupt_the_original_turn() {
     stop.envelope.request_fingerprint = stop.envelope.command.fingerprint().unwrap();
     stop.response_id = None;
     let now = std::time::SystemTime::now();
-    stop.admitted_at = crate::rfc3339_at(now);
-    stop.queue_deadline = crate::rfc3339_at(now + Duration::from_secs(5));
+    stop.admitted_at = layer2_core::rfc3339_at(now);
+    stop.queue_deadline = layer2_core::rfc3339_at(now + Duration::from_secs(5));
     let command = record(store.reserve_command(stop).await.unwrap());
     let id = &command.receipt.envelope.command_id;
     let execution = Execution::new(store.clone(), operations, Behavior::Execute);
@@ -516,7 +517,7 @@ async fn briefly_occupied_lane_leaves_time_to_interrupt_the_original_turn() {
         .reject_command(
             &earlier.work.lease.unwrap().claim,
             CommandFailureCode::AuthorityRevoked,
-            crate::now_rfc3339(),
+            layer2_core::now_rfc3339(),
         )
         .await
         .unwrap();

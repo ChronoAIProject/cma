@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::{AgentLogKind, AgentOperationIntent};
+use layer2_core::sandbox::{AgentLogKind, AgentOperationIntent};
 
 #[tokio::test]
 async fn identified_direct_terminal_preserves_same_second_delivered_queue_item() {

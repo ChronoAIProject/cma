@@ -5,6 +5,7 @@ use sha2::{Digest, Sha256};
 use crate::ids::{AgentId, SandboxId, SandboxProfileId, SubjectId};
 use crate::profiles::{AgentProvider, ModelAccess, SandboxProfileContent, SandboxProfileSnapshot};
 
+use super::lifecycle::{ActiveOpLease, MajorOpKind};
 use super::*;
 
 pub(super) const NOW: &str = "2026-09-05T00:30:01Z";
@@ -141,4 +142,17 @@ pub fn retained_launch_home(id: &SandboxId) -> SandboxHome {
     })
     .unwrap();
     home
+}
+
+pub fn lease(
+    previous: Option<&ActiveOpLease>,
+    id: &str,
+    kind: MajorOpKind,
+    at: &str,
+) -> ActiveOpLease {
+    let now_ms = i64::try_from(crate::seconds_from_rfc3339(at).unwrap())
+        .unwrap()
+        .checked_mul(1_000)
+        .unwrap();
+    ActiveOpLease::successor(previous, id.into(), kind, "test-member".into(), now_ms).unwrap()
 }

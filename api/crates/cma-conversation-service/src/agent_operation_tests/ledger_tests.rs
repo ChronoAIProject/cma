@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
 use super::fixtures::*;
-use crate::ids::{AgentCommandId, AgentResponseId};
-use crate::sandbox::agent_io::*;
-use crate::sandbox::store::{AgentStore, SandboxMutationGuard, SandboxStore};
-use crate::sandbox::*;
+use layer2_core::ids::{AgentCommandId, AgentResponseId};
+use layer2_core::sandbox::agent_io::*;
+use layer2_core::sandbox::store::{AgentStore, SandboxMutationGuard, SandboxStore};
+use layer2_core::sandbox::*;
 
 pub(super) fn reservation(agent: &Agent, parent: &Sandbox, key: &str) -> CommandReservation {
     let command = AgentCommand::message("Inspect this.");
@@ -44,7 +44,7 @@ pub(super) fn reservation(agent: &Agent, parent: &Sandbox, key: &str) -> Command
         queue_capacity: 2,
         expected_agent_revision: agent.revision,
         parent: SandboxMutationGuard::capture(parent),
-        policy: crate::resource_access::ResourcePolicyFence {
+        policy: layer2_core::resource_access::ResourcePolicyFence {
             sandbox_id: parent.id.clone(),
             sandbox_created_at: parent.created_at.clone(),
             policy_revision: 0,
@@ -140,7 +140,7 @@ async fn stale_or_foreign_admission_has_no_receipt_or_consumed_order() {
     assert!(store.get_command(&id).await.unwrap().is_none());
     let mut foreign = reservation(&agent, &parent, "request-one");
     foreign.envelope.owner = AgentOwner::Person {
-        subject: crate::SubjectId::new("someone-else"),
+        subject: layer2_core::SubjectId::new("someone-else"),
     };
     assert_eq!(
         store.reserve_command(foreign).await.unwrap_err(),
@@ -157,8 +157,8 @@ async fn stale_or_foreign_admission_has_no_receipt_or_consumed_order() {
 
 #[tokio::test]
 async fn retry_without_matching_task_evidence_leaves_the_command_order_available() {
-    use crate::sandbox::store::AgentLogStore;
-    use crate::sandbox::task_acceptance::{TaskAcceptanceAction, TaskAcceptanceIntent};
+    use layer2_core::sandbox::store::AgentLogStore;
+    use layer2_core::sandbox::task_acceptance::{TaskAcceptanceAction, TaskAcceptanceIntent};
 
     let (store, agent, parent) = fixture().await;
     let original_log = store.agent_log(&agent.id, 0, 20).await.unwrap();
@@ -203,8 +203,8 @@ async fn retry_without_matching_task_evidence_leaves_the_command_order_available
     assert_eq!(admitted.receipt.agent_order, 1);
 }
 
-fn personal_policy(parent: &Sandbox) -> crate::resource_access::ResourcePolicyRecord {
-    crate::resource_access::ResourcePolicyRecord {
+fn personal_policy(parent: &Sandbox) -> layer2_core::resource_access::ResourcePolicyRecord {
+    layer2_core::resource_access::ResourcePolicyRecord {
         sandbox_id: parent.id.clone(),
         sandbox_created_at: parent.created_at.clone(),
         owner: AgentOwner::Person {
@@ -237,7 +237,7 @@ async fn terminal_agent_refuses_new_input_even_when_the_observation_predates_fai
     );
     let mut foreign = request;
     foreign.envelope.owner = AgentOwner::Person {
-        subject: crate::SubjectId::new("foreign"),
+        subject: layer2_core::SubjectId::new("foreign"),
     };
     assert_eq!(
         validate_command_reservation(&foreign, &failed, &parent),
@@ -276,7 +276,7 @@ async fn policy_revision_is_fenced_without_changing_aggregate_revisions_and_retr
 
 #[tokio::test]
 async fn owner_kind_incarnation_and_corrupt_policy_cannot_admit_or_consume_order() {
-    use crate::resource_access::*;
+    use layer2_core::resource_access::*;
     let (store, agent, parent) = fixture().await;
     let mut submission = reservation(&agent, &parent, "fenced");
     submission.policy.policy_revision = 1;
@@ -288,7 +288,7 @@ async fn owner_kind_incarnation_and_corrupt_policy_cannot_admit_or_consume_order
         issuer: "https://identity.test".into(),
         organization: parent.owner.clone(),
         admitted_by: ResourceActor::Human {
-            subject: crate::SubjectId::new("admin"),
+            subject: layer2_core::SubjectId::new("admin"),
         },
         verified_at: NOW.into(),
     });
@@ -304,7 +304,7 @@ async fn owner_kind_incarnation_and_corrupt_policy_cannot_admit_or_consume_order
             1 => policy.revision = 0,
             _ => {
                 policy.owner = ResourceOwner::Person {
-                    subject: crate::SubjectId::new("foreign"),
+                    subject: layer2_core::SubjectId::new("foreign"),
                 }
             }
         }

@@ -1,3 +1,4 @@
+use crate::AgentOperationService;
 use layer3_adapter::{
     AdapterError, ConversationUpdate, PermissionRequest, PromptResponse, RequestPermissionRequest,
     ToolCallUpdate, ToolCallUpdateFields, TurnStopReason,
@@ -5,9 +6,9 @@ use layer3_adapter::{
 
 use super::command_work_tests::{admit, fixture, request};
 use super::fixtures::*;
-use crate::sandbox::agent_io::*;
-use crate::sandbox::store::{AgentLogStore, AgentStore};
-use crate::sandbox::*;
+use layer2_core::sandbox::agent_io::*;
+use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
+use layer2_core::sandbox::*;
 
 #[path = "credit_failure_tests.rs"]
 mod credit_failure_tests;
@@ -20,7 +21,7 @@ mod certified_evidence_tests;
 
 #[tokio::test]
 async fn ended_interrupt_requires_its_exact_terminal_and_expired_dispatch() {
-    use crate::sandbox::store::AgentConversationMutation;
+    use layer2_core::sandbox::store::AgentConversationMutation;
     use layer3_adapter::{ConversationInput, ConversationInputSender};
     use std::sync::Arc;
     for ambiguous in [false, true] {
@@ -95,7 +96,7 @@ async fn ended_interrupt_requires_its_exact_terminal_and_expired_dispatch() {
             evidence.observe(&row).unwrap();
         }
         assert!(evidence
-            .verified_ended_interrupt(&pending, &ready, &crate::now_rfc3339())
+            .verified_ended_interrupt(&pending, &ready, &layer2_core::now_rfc3339())
             .is_none());
         assert!(evidence
             .verified_ended_interrupt(&pending, &ready, expiry)
@@ -149,7 +150,7 @@ async fn ended_interrupt_requires_its_exact_terminal_and_expired_dispatch() {
 
 async fn claimed(store: &InMemorySandboxStore, agent: &Agent) -> AdmittedAgentCommand {
     store
-        .claim_next_command(request(agent, "worker", &crate::now_rfc3339()))
+        .claim_next_command(request(agent, "worker", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .unwrap()
@@ -162,7 +163,7 @@ async fn end(store: std::sync::Arc<InMemorySandboxStore>, agent: &Agent, reason:
             3,
             &mut AgentMessageAssembly::default(),
             &ConversationUpdate::TurnEnded(PromptResponse::new(reason)),
-            crate::now_rfc3339(),
+            layer2_core::now_rfc3339(),
         )
         .await
         .unwrap();
@@ -170,7 +171,7 @@ async fn end(store: std::sync::Arc<InMemorySandboxStore>, agent: &Agent, reason:
 
 #[tokio::test]
 async fn task_acceptance_survives_turn_completion_without_the_required_output() {
-    use crate::sandbox::{answer_deliverables::DeliverableResource, task_acceptance::*};
+    use layer2_core::sandbox::{answer_deliverables::DeliverableResource, task_acceptance::*};
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
     let mut command = AgentCommand::message("Prepare the report");
     let AgentCommand::Message { input, .. } = &mut command else {
@@ -288,7 +289,7 @@ async fn ambiguous_dispatch_stays_unresolved_until_runtime_evidence_arrives() {
     );
     assert!(ambiguous.work.failure.is_none());
     assert!(store
-        .claim_next_command(request(&agent, "replacement", &crate::now_rfc3339()))
+        .claim_next_command(request(&agent, "replacement", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .is_none());
@@ -329,7 +330,7 @@ async fn pre_write_failure_is_terminal_and_never_returns_to_the_queue() {
     );
     assert!(failed.work.lease.is_none());
     assert!(store
-        .claim_next_command(request(&agent, "replacement", &crate::now_rfc3339()))
+        .claim_next_command(request(&agent, "replacement", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .is_none());
@@ -371,7 +372,7 @@ async fn approval_wait_and_control_completion_are_recovered_independently() {
                         vec![],
                     ),
                 }),
-                crate::now_rfc3339(),
+                layer2_core::now_rfc3339(),
             )
             .await
             .unwrap();
@@ -432,7 +433,7 @@ async fn observing_an_older_command_does_not_release_a_newer_control_claim() {
         .await
         .unwrap();
     store
-        .release_command_claim(&work.work.lease.unwrap().claim, crate::now_rfc3339())
+        .release_command_claim(&work.work.lease.unwrap().claim, layer2_core::now_rfc3339())
         .await
         .unwrap();
     let working = store.get_agent(&agent.id).await.unwrap().unwrap();
@@ -458,7 +459,7 @@ async fn observing_an_older_command_does_not_release_a_newer_control_claim() {
     )
     .await;
     assert!(store
-        .claim_next_command(request(&agent, "intruder", &crate::now_rfc3339()))
+        .claim_next_command(request(&agent, "intruder", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .is_none());
@@ -533,9 +534,9 @@ async fn runtime_retirement_preserves_uncertain_writes_when_it_interrupts_the_tu
             ambiguous
         );
         let current = store.get_agent(&agent.id).await.unwrap().unwrap();
-        let now = crate::now_rfc3339();
+        let now = layer2_core::now_rfc3339();
         let (retired, kinds) =
-            crate::sandbox::runtime_recovery_agents::recover_agent(&parent, &current, &now, false)
+            layer2_core::sandbox::agent_operation_test_support::recover_agent(&parent, &current, &now, false)
                 .unwrap();
         let mut log = store.agent_log(&agent.id, 0, 50).await.unwrap();
         for kind in kinds {
@@ -571,5 +572,5 @@ async fn runtime_retirement_preserves_uncertain_writes_when_it_interrupts_the_tu
     }
 }
 
-#[path = "../agent_io/reconcile_pacing_tests.rs"]
+#[path = "reconcile_pacing_tests.rs"]
 mod reconcile_pacing;

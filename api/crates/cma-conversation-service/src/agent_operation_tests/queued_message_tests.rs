@@ -1,13 +1,14 @@
+use crate::{AgentOperationService, AgentMessageOutcome};
 use std::sync::Arc;
 
 use layer3_adapter::{ConversationInput, ConversationUpdate, PromptResponse, TurnStopReason};
 
-use crate::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
-use crate::sandbox::lifecycle_tests::lease;
-use crate::sandbox::runtime_update_lifecycle_tests::image;
-use crate::sandbox::runtime_update_test_support::native;
-use crate::sandbox::store::{AgentLogStore, AgentStore, SandboxStore};
-use crate::sandbox::{
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
+use layer2_core::sandbox::agent_operation_test_support::lease;
+use layer2_core::sandbox::agent_operation_test_support::image;
+use layer2_core::sandbox::agent_operation_test_support::native;
+use layer2_core::sandbox::store::{AgentLogStore, AgentStore, SandboxStore};
+use layer2_core::sandbox::{
     Agent, AgentMessageAssembly, AgentMessageOutcome, AgentOperationDelivery, AgentOperationError,
     AgentOperationService, AgentStatus, AgentTaskStatus, AgentUpdateRecorder,
     DurableAgentUpdateRecorder, InMemorySandboxStore, QueuedMessageState, Sandbox,
@@ -68,7 +69,7 @@ async fn lifecycle_queue_fences_exactly_once_without_relogging_owner_input() {
         .filter(|entry| {
             matches!(
                 entry.kind,
-                crate::sandbox::AgentLogKind::OwnerMessage { .. }
+                layer2_core::sandbox::AgentLogKind::OwnerMessage { .. }
             )
         })
         .count();

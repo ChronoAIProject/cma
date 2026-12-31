@@ -1,6 +1,7 @@
+use crate::AgentOperationService;
 use super::command_work_tests::{admit, fixture, request};
 use super::fixtures::*;
-use crate::sandbox::{agent_io::*, store::*, turn_timeout::*, *};
+use layer2_core::sandbox::{agent_io::*, store::*, turn_timeout::*, *};
 use layer3_adapter::{ContentBlock, ContentChunk, ConversationUpdate, SessionUpdate};
 
 async fn armed() -> (
@@ -19,7 +20,7 @@ async fn armed() -> (
     )
     .await;
     let work = store
-        .claim_next_command(request(&agent, "worker", &crate::now_rfc3339()))
+        .claim_next_command(request(&agent, "worker", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .unwrap();
@@ -38,8 +39,8 @@ async fn armed() -> (
         .unwrap();
     let mut current = store.get_agent(&agent.id).await.unwrap().unwrap();
     let dispatch = command.work.dispatch.as_ref().unwrap();
-    let now = crate::now_rfc3339();
-    let now_ms = crate::seconds_from_rfc3339(&now).unwrap() as i64 * 1_000;
+    let now = layer2_core::now_rfc3339();
+    let now_ms = layer2_core::seconds_from_rfc3339(&now).unwrap() as i64 * 1_000;
     current.conversation.turn_timeout = Some(
         TurnTimeout::admit(
             TurnTimeoutBinding {
@@ -282,9 +283,9 @@ async fn ordinary_saves_cannot_drop_replace_or_introduce_a_turn_policy() {
 
 #[tokio::test]
 async fn command_status_uses_the_same_external_wait_without_native_approval_actions() {
-    use crate::sandbox::turn_timeout::approval::*;
+    use layer2_core::sandbox::turn_timeout::approval::*;
     let (store, mut agent, command, now) = armed().await;
-    let now_ms = crate::seconds_from_rfc3339(&now).unwrap() as i64 * 1_000;
+    let now_ms = layer2_core::seconds_from_rfc3339(&now).unwrap() as i64 * 1_000;
     let previous = agent.conversation.turn_timeout.take().unwrap();
     let admitted = TurnTimeout::admit_approval(
         previous.binding().clone(),

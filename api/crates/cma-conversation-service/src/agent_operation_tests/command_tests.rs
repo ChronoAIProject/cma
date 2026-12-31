@@ -1,9 +1,10 @@
+use crate::{AgentOperationService, AgentMessageOutcome};
 use std::sync::Arc;
 
 use super::fixtures::*;
-use crate::sandbox::agent_io::{AgentAttachmentReference, AgentCommand, AgentContent, AgentInput};
-use crate::sandbox::store::{AgentLogStore, AgentStore};
-use crate::sandbox::*;
+use layer2_core::sandbox::agent_io::{AgentAttachmentReference, AgentCommand, AgentContent, AgentInput};
+use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
+use layer2_core::sandbox::*;
 
 async fn setup(
     status: AgentStatus,
@@ -78,7 +79,7 @@ async fn typed_commands_refuse_foreign_agents_and_missing_authority_before_runti
         ),
         (
             owner(),
-            crate::AgentId("agt_absent".into()),
+            layer2_core::AgentId("agt_absent".into()),
             AgentOperationError::NotFound,
         ),
     ] {

@@ -449,8 +449,6 @@ mod agent_model_tests;
 #[doc(hidden)]
 pub mod agent_operation_test_support;
 #[cfg(test)]
-mod agent_operation_tests;
-#[cfg(test)]
 mod agent_reads_tests;
 #[cfg(test)]
 mod agent_service_tests;
@@ -491,7 +489,7 @@ mod runtime_update_parked_tests;
 mod runtime_update_resume_tests;
 #[cfg(test)]
 mod runtime_update_settled_rollback_tests;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod runtime_update_test_support;
 #[cfg(test)]
 mod runtime_update_tests;

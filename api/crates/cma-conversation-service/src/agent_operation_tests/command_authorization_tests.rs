@@ -1,3 +1,4 @@
+use crate::AgentOperationService;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -5,10 +6,10 @@ use layer3_adapter::ConversationInputSender;
 
 use super::command_work_tests::{admit, fixture, request};
 use super::fixtures::*;
-use crate::sandbox::agent_io::*;
-use crate::sandbox::store::{AgentLogStore, AgentStore};
-use crate::sandbox::*;
-use crate::Caller;
+use layer2_core::sandbox::agent_io::*;
+use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
+use layer2_core::sandbox::*;
+use layer2_core::Caller;
 
 struct Authorizer {
     answer: Result<Caller, CommandAuthorizationError>,
@@ -38,7 +39,7 @@ async fn no_runtime_or_ledger_effect_precedes_current_authorization() {
     )
     .await;
     let claimed = store
-        .claim_next_command(request(&agent, "worker", &crate::now_rfc3339()))
+        .claim_next_command(request(&agent, "worker", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .unwrap();
@@ -127,7 +128,7 @@ impl AgentCommandAuthorizer for ReleasingAuthorizer {
         _: &AgentCommandEnvelope,
     ) -> Result<Caller, CommandAuthorizationError> {
         self.store
-            .release_command_claim(&self.claim, crate::now_rfc3339())
+            .release_command_claim(&self.claim, layer2_core::now_rfc3339())
             .await
             .unwrap();
         Ok(owner())
@@ -146,7 +147,7 @@ async fn lease_loss_during_provider_io_is_fenced_before_runtime_input() {
     )
     .await;
     let claimed = store
-        .claim_next_command(request(&agent, "worker", &crate::now_rfc3339()))
+        .claim_next_command(request(&agent, "worker", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .unwrap();

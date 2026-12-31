@@ -55,7 +55,7 @@ async fn linear_admission_persists_metadata_with_the_turn_before_dispatch() {
     let logs = store.agent_log(&agent.id, 0, 40).await.unwrap();
     assert!(logs.iter().any(|entry| matches!(&entry.kind, AgentLogKind::TurnMetadataSet { turn_sequence, metadata: stored } if *turn_sequence == receipt.turn_sequence && stored == &metadata)));
     let current = store.get_agent(&agent.id).await.unwrap().unwrap();
-    let projected = crate::sandbox::agent_reads_fold::fold_agent_log(&current, &logs).unwrap();
+    let projected = layer2_core::sandbox::agent_operation_test_support::fold_agent_log(&current, &logs).unwrap();
     assert_eq!(projected.transcript.turns[0].metadata, metadata);
 }
 

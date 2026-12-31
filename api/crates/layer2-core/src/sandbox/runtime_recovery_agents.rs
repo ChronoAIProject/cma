@@ -4,7 +4,7 @@ use super::{
 };
 
 /// Derive one recovery mutation without replacing any durable conversation log.
-pub(super) fn recover_agent(
+pub fn recover_agent(
     sandbox: &Sandbox,
     current: &Agent,
     at: &str,

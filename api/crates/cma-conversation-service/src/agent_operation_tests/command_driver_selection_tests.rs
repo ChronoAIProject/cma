@@ -1,8 +1,8 @@
 use super::command_work_tests::{admit, fixture, request};
-use crate::ids::AgentCommandId;
-use crate::sandbox::agent_io::*;
-use crate::sandbox::store::InMemorySandboxStore;
-use crate::sandbox::AgentStatus;
+use layer2_core::ids::AgentCommandId;
+use layer2_core::sandbox::agent_io::*;
+use layer2_core::sandbox::store::InMemorySandboxStore;
+use layer2_core::sandbox::AgentStatus;
 use std::sync::{Arc, Mutex};
 
 struct SelectiveExecution {
@@ -25,8 +25,8 @@ impl AgentCommandExecution for SelectiveExecution {
                 .claim_next_command(CommandClaimRequest {
                     agent_id: command.receipt.envelope.agent_id.clone(),
                     holder: "other-replica".into(),
-                    now: crate::rfc3339_at(now),
-                    expires_at: crate::rfc3339_at(now + std::time::Duration::from_secs(30)),
+                    now: layer2_core::rfc3339_at(now),
+                    expires_at: layer2_core::rfc3339_at(now + std::time::Duration::from_secs(30)),
                 })
                 .await
                 .unwrap()
@@ -36,7 +36,7 @@ impl AgentCommandExecution for SelectiveExecution {
                 .unwrap()
                 .claim;
             self.store
-                .release_command_claim(&claim, crate::now_rfc3339())
+                .release_command_claim(&claim, layer2_core::now_rfc3339())
                 .await
                 .unwrap();
         }
@@ -107,7 +107,7 @@ async fn ready_later_candidate_cannot_claim_an_unchecked_earlier_command() {
     // The earlier command remains selectable; the denied attempt neither
     // steals its lease nor skips it to run the later message.
     let selected = store
-        .claim_next_command(request(&agent, "owner", &crate::now_rfc3339()))
+        .claim_next_command(request(&agent, "owner", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .unwrap();

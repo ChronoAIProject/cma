@@ -3,8 +3,8 @@ use super::*;
 #[tokio::test]
 async fn legacy_retired_prompt_recovery_projects_failure_once_and_preserves_admission() {
     use super::command_work_tests::{admit, fixture, request};
-    use crate::sandbox::agent_io::*;
-    use crate::sandbox::store::AgentConversationMutation;
+    use layer2_core::sandbox::agent_io::*;
+    use layer2_core::sandbox::store::AgentConversationMutation;
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
     let admitted = admit(
         &store,
@@ -15,7 +15,7 @@ async fn legacy_retired_prompt_recovery_projects_failure_once_and_preserves_admi
     )
     .await;
     let work = store
-        .claim_next_command(request(&agent, "worker", &crate::now_rfc3339()))
+        .claim_next_command(request(&agent, "worker", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .unwrap();
@@ -34,7 +34,7 @@ async fn legacy_retired_prompt_recovery_projects_failure_once_and_preserves_admi
     let before = store.reconcile_command(id).await.unwrap();
     let current = store.get_agent(&agent.id).await.unwrap().unwrap();
     let retained = store.agent_log(&agent.id, 0, 100).await.unwrap();
-    let at = crate::now_rfc3339();
+    let at = layer2_core::now_rfc3339();
     let mut next = current.clone();
     let operation = next.conversation.operation.as_mut().unwrap();
     operation
@@ -88,7 +88,7 @@ async fn legacy_retired_prompt_recovery_projects_failure_once_and_preserves_admi
         retained
     );
     assert!(store
-        .claim_next_command(request(&agent, "next", &crate::now_rfc3339()))
+        .claim_next_command(request(&agent, "next", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .is_none());

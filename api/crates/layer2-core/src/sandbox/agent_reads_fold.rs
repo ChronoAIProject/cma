@@ -14,9 +14,9 @@ use super::{
     AgentTurnOutcome, AgentUsage, AgentUsageReading, TypedFailure,
 };
 
-pub(super) struct AgentLogProjection {
-    pub(super) transcript: AgentTranscript,
-    pub(super) usage: AgentUsageReading,
+pub struct AgentLogProjection {
+    pub transcript: AgentTranscript,
+    pub usage: AgentUsageReading,
 }
 
 /// Reuse the native identity validator for the bounded unpublished-open proof.
@@ -27,7 +27,7 @@ pub(super) fn validate_projection_identity(
     identity::validate(agent, None, entries)
 }
 
-pub(super) fn fold_agent_log(
+pub fn fold_agent_log(
     agent: &Agent,
     entries: &[AgentLogEntry],
 ) -> Result<AgentLogProjection, String> {

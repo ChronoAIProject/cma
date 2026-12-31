@@ -1,6 +1,5 @@
-use super::super::conversation_fold::{fold_update, FoldedConversationUpdate};
-use super::super::*;
-use super::fixtures::*;
+use layer2_core::sandbox::agent_operation_test_support::{fold_update, FoldedConversationUpdate};
+use super::*;
 use layer3_adapter::{ConversationMetadata, ConversationUpdate, ConversationUsage};
 
 fn apply(agent: &mut Agent, update: ConversationUpdate) -> Vec<AgentLogKind> {

@@ -1,11 +1,12 @@
+use crate::AgentOperationService;
 use std::sync::{Arc, Mutex};
 
 use super::super::command_work_tests::{admit, fixture, request};
 use super::super::fixtures::*;
-use crate::budget::{BudgetError, BudgetStop, SpendSource};
-use crate::sandbox::agent_io::*;
-use crate::sandbox::store::{AgentLogStore, AgentStore};
-use crate::sandbox::*;
+use layer2_core::budget::{BudgetError, BudgetStop, SpendSource};
+use layer2_core::sandbox::agent_io::*;
+use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
+use layer2_core::sandbox::*;
 use layer3_adapter::{
     ContentChunk, ConversationUpdate, PromptIdentity, PromptResponse, SessionUpdate, TurnStopReason,
 };
@@ -16,7 +17,7 @@ struct Source(Mutex<Option<BudgetStop>>);
 impl SpendSource for Source {
     async fn stop_requested(
         &self,
-        _: &crate::AgentId,
+        _: &layer2_core::AgentId,
         _: u64,
         _: u64,
     ) -> Result<Option<BudgetStop>, BudgetError> {
@@ -41,7 +42,7 @@ async fn budget_stop_waits_for_terminal_evidence_and_preserves_the_failed_receip
         TestRuntimeRegistry::new(full_capabilities(), sender),
     );
     let work = store
-        .claim_next_command(request(&agent, "worker", &crate::now_rfc3339()))
+        .claim_next_command(request(&agent, "worker", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .unwrap();
@@ -71,7 +72,7 @@ async fn budget_stop_waits_for_terminal_evidence_and_preserves_the_failed_receip
             &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(ContentChunk::new(
                 "Completed output.".into(),
             ))),
-            crate::now_rfc3339(),
+            layer2_core::now_rfc3339(),
         )
         .await
         .unwrap();
@@ -89,7 +90,7 @@ async fn budget_stop_waits_for_terminal_evidence_and_preserves_the_failed_receip
         response: PromptResponse::new(TurnStopReason::Cancelled),
     };
     let outcome = recorder
-        .record_update(&agent.id, 3, &mut assembly, &terminal, crate::now_rfc3339())
+        .record_update(&agent.id, 3, &mut assembly, &terminal, layer2_core::now_rfc3339())
         .await
         .unwrap();
     assert!(outcome.turn_closed);
@@ -130,7 +131,7 @@ async fn budget_stop_waits_for_terminal_evidence_and_preserves_the_failed_receip
     )
     .await;
     let work = store
-        .claim_next_command(request(&ready, "worker", &crate::now_rfc3339()))
+        .claim_next_command(request(&ready, "worker", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .unwrap();
@@ -144,7 +145,7 @@ async fn budget_stop_waits_for_terminal_evidence_and_preserves_the_failed_receip
             3,
             &mut assembly,
             &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
-            crate::now_rfc3339(),
+            layer2_core::now_rfc3339(),
         )
         .await
         .unwrap();
@@ -204,7 +205,7 @@ async fn terminal_evidence_after_a_platform_stop_fails_the_turn_with_platform_bu
         TestRuntimeRegistry::new(full_capabilities(), sender),
     );
     let work = store
-        .claim_next_command(request(&agent, "worker", &crate::now_rfc3339()))
+        .claim_next_command(request(&agent, "worker", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .unwrap();
@@ -237,7 +238,7 @@ async fn terminal_evidence_after_a_platform_stop_fails_the_turn_with_platform_bu
     };
     assert!(
         recorder
-            .record_update(&agent.id, 3, &mut assembly, &terminal, crate::now_rfc3339())
+            .record_update(&agent.id, 3, &mut assembly, &terminal, layer2_core::now_rfc3339())
             .await
             .unwrap()
             .turn_closed

@@ -61,7 +61,7 @@ async fn only_executing_messages_can_coalesce_progress_before_the_next_fold() {
     let mut next = head(&agent);
     next.last_seq += 1;
     command.work.observation.as_mut().unwrap().delivery = AgentOperationDelivery::ExecutionObserved;
-    assert!(command.streaming_progress(&next));
+    assert!(streaming_progress(&command, &next));
     assert!(!command.reconciliation_current(&next));
     for change in 0..6 {
         let mut changed = next.clone();
@@ -71,16 +71,16 @@ async fn only_executing_messages_can_coalesce_progress_before_the_next_fold() {
             2 => changed.runtime_generation = Some(next.runtime_generation.unwrap() + 1),
             3 => changed.working_without_approval = false,
             4 => changed.last_seq -= 2,
-            _ => changed.agent_id = crate::AgentId::generate(),
+            _ => changed.agent_id = layer2_core::AgentId::generate(),
         }
-        assert!(!command.streaming_progress(&changed));
+        assert!(!streaming_progress(&command, &changed));
     }
     let mut other = command.clone();
     other.receipt.envelope.command = AgentCommand::Interrupt;
-    assert!(!other.streaming_progress(&next));
+    assert!(!streaming_progress(&other, &next));
     let mut claimed = command.clone();
     claimed.work.lease = Some(lease);
-    assert!(!claimed.streaming_progress(&next));
+    assert!(!streaming_progress(&claimed, &next));
     for status in [
         AgentResponseStatus::WaitingAction,
         AgentResponseStatus::Cancelled,
@@ -88,10 +88,10 @@ async fn only_executing_messages_can_coalesce_progress_before_the_next_fold() {
     ] {
         let mut changed = command.clone();
         changed.status = status;
-        assert!(!changed.streaming_progress(&next));
+        assert!(!streaming_progress(&changed, &next));
     }
     command.work.observation.as_mut().unwrap().delivery = AgentOperationDelivery::WriteConfirmed;
-    assert!(!command.streaming_progress(&next));
+    assert!(!streaming_progress(&command, &next));
 }
 
 #[tokio::test]
@@ -100,7 +100,7 @@ async fn current_predicate_requires_every_reconciliation_invariant() {
     let current = head(&agent);
     assert!(command.reconciliation_current(&current));
     let mut wrong = current.clone();
-    wrong.agent_id = crate::AgentId::generate();
+    wrong.agent_id = layer2_core::AgentId::generate();
     assert!(!command.reconciliation_current(&wrong));
     let mut wrong = current.clone();
     wrong.last_seq += 1;
@@ -136,7 +136,7 @@ async fn current_predicate_requires_every_reconciliation_invariant() {
     let mut wrong = command.clone();
     wrong.work.failure = Some(CommandFailure {
         code: CommandFailureCode::RuntimeLost,
-        at: crate::now_rfc3339(),
+        at: layer2_core::now_rfc3339(),
     });
     assert!(!wrong.reconciliation_current(&current));
     for delivery in [
@@ -173,7 +173,7 @@ async fn generated_current_prefixes_are_fixed_points_of_complete_evidence_foldin
                     entries.push(AgentLogEntry {
                         agent_id: agent.id.clone(),
                         seq: entries.len() as u64 + 1,
-                        appended_at: crate::now_rfc3339(),
+                        appended_at: layer2_core::now_rfc3339(),
                         kind: AgentLogKind::Historical { payload: serde_json::json!({"type": "work_step_completed", "step": "none"}), preparation_failure: None, },
                     });
                 }
@@ -181,7 +181,7 @@ async fn generated_current_prefixes_are_fixed_points_of_complete_evidence_foldin
                     entries.push(AgentLogEntry {
                         agent_id: agent.id.clone(),
                         seq: entries.len() as u64 + 1,
-                        appended_at: crate::now_rfc3339(),
+                        appended_at: layer2_core::now_rfc3339(),
                         kind: AgentLogKind::ApprovalRequested {
                             approval_id: "pending".into(),
                             action: None,
@@ -242,7 +242,7 @@ async fn memory_heads_are_bounded_deduplicated_and_omit_absent_agents() {
         .command_reconcile_heads(&[
             agent.id.clone(),
             agent.id.clone(),
-            crate::AgentId::generate(),
+            layer2_core::AgentId::generate(),
         ])
         .await
         .unwrap();

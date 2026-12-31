@@ -1,5 +1,5 @@
 use super::*;
-use crate::agent_ownership::{
+use layer2_core::agent_ownership::{
     test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, PROTOCOL_VERSION,
 };
 
@@ -43,8 +43,8 @@ async fn ordinary_discovery_skips_foreign_work_only_while_ownership_is_confirmed
     let page = PageRequest::new(50, None).unwrap();
     let now = SystemTime::now();
     let mut expired = reservation(&agent, &parent, "expired");
-    expired.admitted_at = crate::rfc3339_at(now - Duration::from_secs(301));
-    expired.queue_deadline = crate::rfc3339_at(now - Duration::from_secs(1));
+    expired.admitted_at = layer2_core::rfc3339_at(now - Duration::from_secs(301));
+    expired.queue_deadline = layer2_core::rfc3339_at(now - Duration::from_secs(1));
     let expired = record(store.reserve_command(expired).await.unwrap());
     let due = remote.discover_scheduled(&page).await.unwrap().page;
     assert_eq!(due.items.len(), 1);
@@ -195,7 +195,7 @@ async fn worker_dispatched_cooldown_and_head_fallback_preserve_full_reconciliati
                 3,
                 &mut AgentMessageAssembly::default(),
                 &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
-                crate::now_rfc3339(),
+                layer2_core::now_rfc3339(),
             )
             .await
             .unwrap();
@@ -224,8 +224,8 @@ async fn only_the_confirmed_owner_discovers_an_expired_targeted_stop() {
     request.envelope.command = AgentCommand::Interrupt;
     request.envelope.request_fingerprint = request.envelope.command.fingerprint().unwrap();
     let now = std::time::SystemTime::now();
-    request.admitted_at = crate::rfc3339_at(now - Duration::from_secs(6));
-    request.queue_deadline = crate::rfc3339_at(now - Duration::from_secs(1));
+    request.admitted_at = layer2_core::rfc3339_at(now - Duration::from_secs(6));
+    request.queue_deadline = layer2_core::rfc3339_at(now - Duration::from_secs(1));
     let stop = record(store.reserve_command(request).await.unwrap());
     assert_eq!(stop.target_turn, Some(1));
     let (sender, _) = recording_sender(Ok(()));

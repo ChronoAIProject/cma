@@ -36,7 +36,7 @@ impl AgentCommandExecution for Preparation {
                 .unwrap();
             self.inner
                 .store
-                .claim_next_command(request(&agent, "competitor", &crate::now_rfc3339()))
+                .claim_next_command(request(&agent, "competitor", &layer2_core::now_rfc3339()))
                 .await
                 .unwrap()
                 .unwrap();

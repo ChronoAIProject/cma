@@ -20,7 +20,7 @@ impl Case {
         .await;
         let mut command = claimed(&store, &agent).await;
         command.status = AgentResponseStatus::InProgress;
-        let at = crate::now_rfc3339();
+        let at = layer2_core::now_rfc3339();
         command.work.dispatch = Some(CommandDispatch {
             claim: command.work.lease.as_ref().unwrap().claim.clone(),
             operation_sequence: 3,
@@ -333,7 +333,7 @@ async fn certified_settlement_keeps_multiple_approvals_and_trigger_delivery_orde
         if trigger {
             case.command.receipt.envelope.actor = AgentActor::Trigger {
                 subject: case.agent.owner.clone(),
-                launch_id: crate::ids::LaunchId("launch-certification".into()),
+                launch_id: layer2_core::ids::LaunchId("launch-certification".into()),
             };
         }
         case.push(delivery(AgentOperationDelivery::RecoveryRequired));
@@ -467,8 +467,8 @@ async fn certified_deferred_retry_requires_original_detail_adjacency_and_live_au
         envelope.authorization.authority_id = "binding:certified".into();
         envelope.authorization.grant_revision = Some(1);
         envelope.continuation = Some(ExternalEventContinuation {
-            parent_command_id: crate::ids::AgentCommandId("command-parent".into()),
-            parent_response_id: crate::ids::AgentResponseId("response-parent".into()),
+            parent_command_id: layer2_core::ids::AgentCommandId("command-parent".into()),
+            parent_response_id: layer2_core::ids::AgentResponseId("response-parent".into()),
             parent_fingerprint: "a".repeat(64),
             binding_generation: 1,
             source_generation: None,
@@ -477,7 +477,7 @@ async fn certified_deferred_retry_requires_original_detail_adjacency_and_live_au
             source_proof: serde_json::json!({}),
         });
         let mut detail =
-            crate::sandbox::agent_io::continuation_retry::deferred_detail(envelope, 3, 4);
+            layer2_core::sandbox::agent_io::deferred_detail(envelope, 3, 4);
         if fault == 1 {
             detail.push('x');
         }

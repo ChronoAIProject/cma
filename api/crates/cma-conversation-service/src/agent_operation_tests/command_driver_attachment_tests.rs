@@ -150,7 +150,7 @@ async fn discover_scheduled_tracks_wait_agent_for_first_message_commands() {
     };
     reservation.envelope.command = AgentCommand::message("first onboarding prompt");
     reservation.envelope.request_fingerprint = reservation.envelope.command.fingerprint().unwrap();
-    reservation.admitted_at = crate::now_rfc3339();
+    reservation.admitted_at = layer2_core::now_rfc3339();
     reservation.queue_deadline = "9999-12-31T23:59:59Z".into();
     store.reserve_command(reservation).await.unwrap();
     let worker = AgentCommandWorker::new(
@@ -182,8 +182,8 @@ async fn expired_interrupt_fails_visibly_at_queue_deadline_preserving_pending_re
     reservation.envelope.command = AgentCommand::Interrupt;
     reservation.envelope.request_fingerprint = AgentCommand::Interrupt.fingerprint().unwrap();
     reservation.response_id = None;
-    reservation.admitted_at = crate::rfc3339_at(now - Duration::from_secs(10));
-    reservation.queue_deadline = crate::rfc3339_at(now - Duration::from_secs(1));
+    reservation.admitted_at = layer2_core::rfc3339_at(now - Duration::from_secs(10));
+    reservation.queue_deadline = layer2_core::rfc3339_at(now - Duration::from_secs(1));
     let CommandReservationResult::Created(admitted) =
         store.reserve_command(reservation).await.unwrap()
     else {
@@ -263,8 +263,8 @@ async fn retry_attachment_crossing_queue_deadline_rejects_interrupt_with_queue_t
     reservation.envelope.command = AgentCommand::Interrupt;
     reservation.envelope.request_fingerprint = AgentCommand::Interrupt.fingerprint().unwrap();
     reservation.response_id = None;
-    reservation.admitted_at = crate::rfc3339_at(now);
-    reservation.queue_deadline = crate::rfc3339_at(now + Duration::from_secs(1));
+    reservation.admitted_at = layer2_core::rfc3339_at(now);
+    reservation.queue_deadline = layer2_core::rfc3339_at(now + Duration::from_secs(1));
     let CommandReservationResult::Created(admitted) =
         store.reserve_command(reservation).await.unwrap()
     else {

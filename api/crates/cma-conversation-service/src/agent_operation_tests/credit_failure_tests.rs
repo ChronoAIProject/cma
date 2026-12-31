@@ -1,3 +1,4 @@
+use crate::AgentOperationService;
 use layer3_adapter::{
     ContentChunk, ConversationUpdate, PromptIdentity, PromptResponse, SessionUpdate, ToolCall,
     ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, TurnStopReason,
@@ -5,10 +6,10 @@ use layer3_adapter::{
 
 use super::super::command_work_tests::{admit, fixture, request};
 use super::super::fixtures::*;
-use crate::sandbox::agent_io::*;
-use crate::sandbox::conversation_fold::{fold_update, FoldedConversationUpdate};
-use crate::sandbox::store::{AgentLogStore, AgentStore, SandboxStore};
-use crate::sandbox::*;
+use layer2_core::sandbox::agent_io::*;
+use layer2_core::sandbox::agent_operation_test_support::{fold_update, FoldedConversationUpdate};
+use layer2_core::sandbox::store::{AgentLogStore, AgentStore, SandboxStore};
+use layer2_core::sandbox::*;
 
 const DETAIL: &str = "HTTP 402: insufficient model credits. Top up, then send a new message.";
 
@@ -76,7 +77,7 @@ async fn credit_failure_keeps_receipt_and_effects_and_allows_explicit_continuati
         TestRuntimeRegistry::new(full_capabilities(), sender),
     );
     let work = store
-        .claim_next_command(request(&agent, "worker", &crate::now_rfc3339()))
+        .claim_next_command(request(&agent, "worker", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .unwrap();
@@ -104,7 +105,7 @@ async fn credit_failure_keeps_receipt_and_effects_and_allows_explicit_continuati
                 3,
                 &mut assembly,
                 &ConversationUpdate::Said(update),
-                crate::now_rfc3339(),
+                layer2_core::now_rfc3339(),
             )
             .await
             .unwrap();
@@ -115,7 +116,7 @@ async fn credit_failure_keeps_receipt_and_effects_and_allows_explicit_continuati
             3,
             &mut assembly,
             &refusal(&working),
-            crate::now_rfc3339(),
+            layer2_core::now_rfc3339(),
         )
         .await
         .unwrap();
@@ -138,7 +139,7 @@ async fn credit_failure_keeps_receipt_and_effects_and_allows_explicit_continuati
     assert_eq!(replay.receipt, admitted.receipt);
     assert_eq!(replay.status, AgentResponseStatus::Failed);
     assert!(store
-        .claim_next_command(request(&ready, "replacement", &crate::now_rfc3339()))
+        .claim_next_command(request(&ready, "replacement", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .is_none());
@@ -163,7 +164,7 @@ async fn credit_failure_keeps_receipt_and_effects_and_allows_explicit_continuati
     )
     .await;
     let work = store
-        .claim_next_command(request(&ready, "worker", &crate::now_rfc3339()))
+        .claim_next_command(request(&ready, "worker", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .unwrap();
@@ -177,7 +178,7 @@ async fn credit_failure_keeps_receipt_and_effects_and_allows_explicit_continuati
             3,
             &mut assembly,
             &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
-            crate::now_rfc3339(),
+            layer2_core::now_rfc3339(),
         )
         .await
         .unwrap();

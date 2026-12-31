@@ -2,7 +2,7 @@ use super::*;
 use layer3_adapter::{HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope};
 use layer3_adapter::{RuntimeImage, RUNTIME_CONTRACT_LABEL, RUNTIME_CONTRACT_VERSION};
 
-pub(super) fn native() -> Sandbox {
+pub fn native() -> Sandbox {
     let mut sandbox = super::lifecycle_test_support::sandbox();
     sandbox.lifecycle.home = Some(Box::new(home(&sandbox.id)));
     sandbox.lifecycle.runtime_generation_high_water = 1;
@@ -93,4 +93,11 @@ pub(super) fn home(id: &crate::SandboxId) -> SandboxHome {
     })
     .unwrap();
     home
+}
+
+pub fn image(digit: char) -> String {
+    format!(
+        "registry.example/runtime@sha256:{}",
+        digit.to_string().repeat(64)
+    )
 }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::AgentId;
+use layer2_core::AgentId;
 
 struct UnavailableOnce {
     inner: Arc<Execution>,
@@ -49,8 +49,8 @@ async fn interrupt_rechecks_transient_readiness_before_expiry_and_dispatches_onc
     stop.envelope.request_fingerprint = stop.envelope.command.fingerprint().unwrap();
     stop.response_id = None;
     let now = std::time::SystemTime::now();
-    stop.admitted_at = crate::rfc3339_at(now);
-    stop.queue_deadline = crate::rfc3339_at(now + Duration::from_secs(5));
+    stop.admitted_at = layer2_core::rfc3339_at(now);
+    stop.queue_deadline = layer2_core::rfc3339_at(now + Duration::from_secs(5));
     let command = record(store.reserve_command(stop).await.unwrap());
     let id = &command.receipt.envelope.command_id;
     let execution = Execution::new(store.clone(), operations, Behavior::Execute);
@@ -251,9 +251,9 @@ async fn unclaimed_pacing_is_capped_by_the_original_queue_deadline() {
     use super::super::ledger_tests::{record, reservation};
     let (store, agent, parent) = fixture(AgentStatus::Paused).await;
     let mut submission = reservation(&agent, &parent, "short-deadline");
-    submission.admitted_at = crate::now_rfc3339();
+    submission.admitted_at = layer2_core::now_rfc3339();
     submission.queue_deadline =
-        crate::rfc3339_at(std::time::SystemTime::now() + Duration::from_secs(3));
+        layer2_core::rfc3339_at(std::time::SystemTime::now() + Duration::from_secs(3));
     let admitted = record(store.reserve_command(submission).await.unwrap());
     let (sender, inputs) = recording_sender(Ok(()));
     let operations = AgentOperationService::new(
@@ -300,7 +300,7 @@ impl AgentRuntimeRegistry for RecoveringAttachment {
     }
 
     async fn recover_missing_attachment(&self, target: &AgentRuntimeTarget) {
-        use crate::sandbox::store::AgentConnectionRecoveryCandidate;
+        use layer2_core::sandbox::store::AgentConnectionRecoveryCandidate;
         self.recoveries.fetch_add(1, Ordering::SeqCst);
         let current = self
             .store
@@ -325,8 +325,8 @@ async fn pending_attachment_releases_claim_waits_and_dispatches_original_or_expi
         let (store, agent, parent) = fixture(AgentStatus::Ready).await;
         let mut submission = reservation(&agent, &parent, "attachment-recovery");
         submission.envelope.source.kind = AgentSourceKind::Api;
-        submission.admitted_at = crate::now_rfc3339();
-        submission.queue_deadline = crate::rfc3339_at(
+        submission.admitted_at = layer2_core::now_rfc3339();
+        submission.queue_deadline = layer2_core::rfc3339_at(
             std::time::SystemTime::now() + Duration::from_secs(if completes { 60 } else { 3 }),
         );
         let original = record(store.reserve_command(submission).await.unwrap());
@@ -343,7 +343,7 @@ async fn pending_attachment_releases_claim_waits_and_dispatches_original_or_expi
         let execution = Execution::new(store.clone(), operations, Behavior::Execute);
         let worker = execution.worker("original");
         let deadline = std::time::UNIX_EPOCH
-            + Duration::from_secs(crate::seconds_from_rfc3339(&original.queue_deadline).unwrap());
+            + Duration::from_secs(layer2_core::seconds_from_rfc3339(&original.queue_deadline).unwrap());
         let fallback = || {
             deadline
                 .duration_since(std::time::SystemTime::now())

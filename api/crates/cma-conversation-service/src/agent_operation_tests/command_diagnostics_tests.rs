@@ -22,7 +22,7 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Logs {
 
 #[tokio::test(start_paused = true)]
 async fn interrupt_measurements_accumulate_only_completed_stages_before_one_report() {
-    use crate::sandbox::agent_io::InterruptBindReject;
+    use layer2_core::sandbox::agent_io::InterruptBindReject;
     let logs = Logs::default();
     let subscriber = tracing_subscriber::fmt()
         .json()
@@ -31,8 +31,8 @@ async fn interrupt_measurements_accumulate_only_completed_stages_before_one_repo
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
     let claim = CommandClaim {
-        agent_id: crate::AgentId("agt_fixture".into()),
-        command_id: crate::ids::AgentCommandId("cmd_fixture".into()),
+        agent_id: layer2_core::AgentId("agt_fixture".into()),
+        command_id: layer2_core::ids::AgentCommandId("cmd_fixture".into()),
         holder: "private-worker".into(),
         fence: 1,
     };
@@ -81,8 +81,8 @@ async fn only_unbound_claimed_interrupts_report_at_warning_level() {
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
     let claim = CommandClaim {
-        agent_id: crate::AgentId("agt_fixture".into()),
-        command_id: crate::ids::AgentCommandId("cmd_fixture".into()),
+        agent_id: layer2_core::AgentId("agt_fixture".into()),
+        command_id: layer2_core::ids::AgentCommandId("cmd_fixture".into()),
         holder: "private-worker".into(),
         fence: 1,
     };
@@ -121,11 +121,11 @@ async fn claimed_interrupt_logs_once_after_cancel_without_ambient_input() {
     stop.response_id = None;
     stop.envelope.command = AgentCommand::Interrupt;
     stop.envelope.request_fingerprint = AgentCommand::Interrupt.fingerprint().unwrap();
-    stop.admitted_at = crate::now_rfc3339();
+    stop.admitted_at = layer2_core::now_rfc3339();
     stop.queue_deadline = "9999-12-31T23:59:59Z".into();
     store.reserve_command(stop).await.unwrap();
     let claimed = store
-        .claim_next_command(request(&active, "worker", &crate::now_rfc3339()))
+        .claim_next_command(request(&active, "worker", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .unwrap();
@@ -172,8 +172,8 @@ async fn interrupt_timing_records_post_commit_delays_and_cancellation_once() {
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
     let claim = CommandClaim {
-        agent_id: crate::AgentId("agt_fixture".into()),
-        command_id: crate::ids::AgentCommandId("cmd_fixture".into()),
+        agent_id: layer2_core::AgentId("agt_fixture".into()),
+        command_id: layer2_core::ids::AgentCommandId("cmd_fixture".into()),
         holder: "private-worker".into(),
         fence: 1,
     };
@@ -312,7 +312,7 @@ async fn prerequisite_refusals_log_precise_causes_but_record_only_legacy_codes()
             .finish();
         let _guard = tracing::subscriber::set_default(subscriber);
         command
-            .reject_unclaimed(command.revision, code, crate::now_rfc3339())
+            .reject_unclaimed(command.revision, code, layer2_core::now_rfc3339())
             .unwrap();
         let output = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
         assert_eq!(output.lines().count(), 1);

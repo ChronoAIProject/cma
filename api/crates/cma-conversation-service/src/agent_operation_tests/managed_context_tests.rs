@@ -187,7 +187,7 @@ async fn managed_context_defers_active_approval_queue_first_message_and_lifecycl
 
 #[tokio::test]
 async fn managed_context_lost_ack_stays_fenced_until_exact_worker_replay() {
-    use crate::agent_ownership::{
+    use layer2_core::agent_ownership::{
         test_support::MemoryOwnershipStore, Member, OwnershipCoordinator, PROTOCOL_VERSION,
     };
     use layer3_adapter::{AdapterError, PermissionLevel, ReasoningEffort};
@@ -369,7 +369,7 @@ async fn managed_context_lost_ack_stays_fenced_until_exact_worker_replay() {
 
 #[tokio::test]
 async fn managed_context_owner_command_between_preflight_and_admission_wins() {
-    use crate::sandbox::agent_io::{AgentCommandStore, CommandReservation};
+    use layer2_core::sandbox::agent_io::{AgentCommandStore, CommandReservation};
     struct Race {
         store: Arc<InMemorySandboxStore>,
         reservation: CommandReservation,
@@ -467,7 +467,7 @@ async fn managed_context_prewrite_refusal_never_marks_applied_and_can_retry() {
 
 #[tokio::test]
 async fn managed_context_waits_for_the_durable_command_queue() {
-    use crate::sandbox::agent_io::AgentCommandStore;
+    use layer2_core::sandbox::agent_io::AgentCommandStore;
     let store = Arc::new(InMemorySandboxStore::default());
     let ready = test_agent(AgentStatus::Ready, None);
     let parent = seed_active_parent(&store).await;

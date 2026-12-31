@@ -20,7 +20,18 @@ use crate::{
 
 use super::*;
 
-pub use super::lifecycle_test_support::{checkpoint, retained_launch_home, sandbox};
+pub use super::agent_reads_fold::{fold_agent_log, AgentLogProjection};
+pub use super::conversation_fold::{fold_update, ConversationChange, FoldedConversationUpdate};
+pub use super::lifecycle_test_support::{checkpoint, lease, retained_launch_home, sandbox};
+pub use super::runtime_recovery_agents::recover_agent;
+pub use super::runtime_update_test_support::{image, native};
+
+pub fn streaming_progress(
+    command: &super::agent_io::AdmittedAgentCommand,
+    head: &super::agent_io::CommandReconcileHead,
+) -> bool {
+    command.streaming_progress(head)
+}
 
 pub const NOW: &str = "2026-09-05T00:00:00Z";
 pub const LATER: &str = "2026-09-05T00:00:01Z";

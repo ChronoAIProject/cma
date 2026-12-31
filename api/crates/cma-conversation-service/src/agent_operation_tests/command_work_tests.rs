@@ -1,3 +1,4 @@
+use crate::AgentOperationService;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -5,13 +6,13 @@ use layer3_adapter::ConversationInputSender;
 
 use super::fixtures::*;
 use super::ledger_tests::{record, reservation};
-use crate::sandbox::agent_io::*;
-use crate::sandbox::store::{AgentLogStore, AgentStore};
-use crate::sandbox::*;
+use layer2_core::sandbox::agent_io::*;
+use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
+use layer2_core::sandbox::*;
 
 fn after(at: &str, seconds: u64) -> String {
-    crate::rfc3339_at(
-        UNIX_EPOCH + Duration::from_secs(crate::seconds_from_rfc3339(at).unwrap() + seconds),
+    layer2_core::rfc3339_at(
+        UNIX_EPOCH + Duration::from_secs(layer2_core::seconds_from_rfc3339(at).unwrap() + seconds),
     )
 }
 
@@ -42,7 +43,7 @@ pub(super) async fn admit(
     let mut reservation = reservation(agent, parent, key);
     reservation.envelope.command = command;
     reservation.envelope.request_fingerprint = reservation.envelope.command.fingerprint().unwrap();
-    reservation.admitted_at = crate::now_rfc3339();
+    reservation.admitted_at = layer2_core::now_rfc3339();
     reservation.queue_deadline = after(&reservation.admitted_at, 300);
     record(store.reserve_command(reservation).await.unwrap())
 }
@@ -52,7 +53,7 @@ async fn competing_workers_take_one_lane_and_expiry_fences_every_old_write() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
     admit(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
     admit(&store, &agent, &parent, "two", AgentCommand::message("two")).await;
-    let now = crate::now_rfc3339();
+    let now = layer2_core::now_rfc3339();
     let (a, b) = tokio::join!(
         store.claim_next_command(request(&agent, "a", &now)),
         store.claim_next_command(request(&agent, "b", &now))
@@ -130,7 +131,7 @@ async fn competing_workers_take_one_lane_and_expiry_fences_every_old_write() {
 async fn busy_messages_wait_while_control_keeps_its_original_turn() {
     let (store, agent, parent) = fixture(AgentStatus::Working).await;
     admit(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
-    let now = crate::now_rfc3339();
+    let now = layer2_core::now_rfc3339();
     assert!(store
         .claim_next_command(request(&agent, "a", &now))
         .await
@@ -195,7 +196,7 @@ async fn dispatch_commits_exact_command_before_runtime_input_and_cannot_be_repla
     )
     .await;
     let claimed = store
-        .claim_next_command(request(&agent, "a", &crate::now_rfc3339()))
+        .claim_next_command(request(&agent, "a", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .unwrap();
@@ -248,17 +249,17 @@ async fn dispatch_commits_exact_command_before_runtime_input_and_cannot_be_repla
             .reject_command(
                 claim,
                 CommandFailureCode::RuntimeUnavailable,
-                crate::now_rfc3339()
+                layer2_core::now_rfc3339()
             )
             .await,
         Err(CommandLedgerError::Conflict)
     );
     store
-        .release_command_claim(claim, crate::now_rfc3339())
+        .release_command_claim(claim, layer2_core::now_rfc3339())
         .await
         .unwrap();
     assert!(store
-        .claim_next_command(request(&agent, "replacement", &crate::now_rfc3339()))
+        .claim_next_command(request(&agent, "replacement", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .is_none());
@@ -291,7 +292,7 @@ async fn substituted_input_or_metadata_rolls_back_both_agent_and_ledger() {
         )
         .await;
         let claimed = store
-            .claim_next_command(request(&agent, "a", &crate::now_rfc3339()))
+            .claim_next_command(request(&agent, "a", &layer2_core::now_rfc3339()))
             .await
             .unwrap()
             .unwrap();
@@ -341,7 +342,7 @@ async fn changed_turn_rejects_a_claimed_control_without_touching_the_new_turn() 
     let (store, agent, parent) = fixture(AgentStatus::Working).await;
     admit(&store, &agent, &parent, "one", AgentCommand::Interrupt).await;
     let claimed = store
-        .claim_next_command(request(&agent, "a", &crate::now_rfc3339()))
+        .claim_next_command(request(&agent, "a", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .unwrap();
@@ -372,7 +373,7 @@ async fn changed_turn_rejects_a_claimed_control_without_touching_the_new_turn() 
 async fn expired_or_replaced_claim_never_reaches_runtime() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
     admit(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
-    let past = crate::rfc3339_at(SystemTime::now() - Duration::from_secs(60));
+    let past = layer2_core::rfc3339_at(SystemTime::now() - Duration::from_secs(60));
     let old = store
         .claim_next_command(request(&agent, "a", &past))
         .await
@@ -391,19 +392,19 @@ async fn expired_or_replaced_claim_never_reaches_runtime() {
         AgentOperationError::Conflict
     );
     let live = store
-        .claim_next_command(request(&agent, "b", &crate::now_rfc3339()))
+        .claim_next_command(request(&agent, "b", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .unwrap();
     store
         .release_command_claim(
             &live.work.lease.as_ref().unwrap().claim,
-            crate::now_rfc3339(),
+            layer2_core::now_rfc3339(),
         )
         .await
         .unwrap();
     store
-        .claim_next_command(request(&agent, "c", &crate::now_rfc3339()))
+        .claim_next_command(request(&agent, "c", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .unwrap();
@@ -421,7 +422,7 @@ async fn expired_or_replaced_claim_never_reaches_runtime() {
 async fn channel_attribution_cannot_impersonate_a_personal_caller() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
     let mut reservation = reservation(&agent, &parent, "channel");
-    reservation.admitted_at = crate::now_rfc3339();
+    reservation.admitted_at = layer2_core::now_rfc3339();
     reservation.queue_deadline = after(&reservation.admitted_at, 300);
     reservation.envelope.actor = AgentActor::Channel {
         bridge_id: "bridge".into(),
@@ -436,7 +437,7 @@ async fn channel_attribution_cannot_impersonate_a_personal_caller() {
         Err(CommandLedgerError::Invalid)
     );
     assert!(store
-        .claim_next_command(request(&agent, "a", &crate::now_rfc3339()))
+        .claim_next_command(request(&agent, "a", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .is_none());

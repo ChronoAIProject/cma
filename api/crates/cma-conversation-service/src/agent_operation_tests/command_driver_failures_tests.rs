@@ -48,7 +48,7 @@ async fn pause_after_claim_cannot_copy_a_durable_command_into_the_legacy_queue()
     )
     .await;
     let claimed = store
-        .claim_next_command(request(&agent, "worker", &crate::now_rfc3339()))
+        .claim_next_command(request(&agent, "worker", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .unwrap();
@@ -79,8 +79,8 @@ async fn pause_after_claim_cannot_copy_a_durable_command_into_the_legacy_queue()
     assert!(inputs.lock().unwrap().is_empty());
     assert!(store.agent_log(&agent.id, 0, 10).await.unwrap().is_empty());
 }
-use crate::ids::AgentCommandId;
-use crate::sandbox::store::Page;
+use layer2_core::ids::AgentCommandId;
+use layer2_core::sandbox::store::Page;
 use std::sync::atomic::AtomicBool;
 
 struct UncertainStore {
@@ -96,7 +96,7 @@ struct UncertainStore {
 impl AgentCommandStore for UncertainStore {
     async fn get_response_command(
         &self,
-        id: &crate::ids::AgentResponseId,
+        id: &layer2_core::ids::AgentResponseId,
     ) -> Result<Option<AdmittedAgentCommand>, CommandLedgerError> {
         self.inner.get_response_command(id).await
     }
@@ -121,7 +121,7 @@ impl AgentCommandStore for UncertainStore {
 impl AgentCommandWorkerStore for UncertainStore {
     async fn command_reconcile_heads(
         &self,
-        agent_ids: &[crate::AgentId],
+        agent_ids: &[layer2_core::AgentId],
     ) -> Result<Vec<CommandReconcileHead>, CommandLedgerError> {
         self.head_reads.fetch_add(1, Ordering::SeqCst);
         if self.head_timeout.load(Ordering::SeqCst) {
@@ -318,7 +318,7 @@ async fn lost_renewal_reply_stops_execution_and_rereads_before_releasing_unbound
 
 #[tokio::test]
 async fn personal_command_cannot_bind_an_organization_with_the_same_owner_subject() {
-    use crate::resource_access::*;
+    use layer2_core::resource_access::*;
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
     admit(
         &store,
@@ -329,7 +329,7 @@ async fn personal_command_cannot_bind_an_organization_with_the_same_owner_subjec
     )
     .await;
     let claimed = store
-        .claim_next_command(request(&agent, "worker", &crate::now_rfc3339()))
+        .claim_next_command(request(&agent, "worker", &layer2_core::now_rfc3339()))
         .await
         .unwrap()
         .unwrap();
@@ -344,7 +344,7 @@ async fn personal_command_cannot_bind_an_organization_with_the_same_owner_subjec
             issuer: "https://identity.test".into(),
             organization: parent.owner.clone(),
             admitted_by: ResourceActor::Human {
-                subject: crate::SubjectId::new("admin"),
+                subject: layer2_core::SubjectId::new("admin"),
             },
             verified_at: NOW.into(),
         }),
@@ -395,15 +395,15 @@ async fn expired_claimed_interrupt_stops_retrying_an_unbound_conflict() {
     request.response_id = None;
     request.envelope.command = AgentCommand::Interrupt;
     request.envelope.request_fingerprint = request.envelope.command.fingerprint().unwrap();
-    request.admitted_at = crate::rfc3339_at(now - Duration::from_secs(6));
-    request.queue_deadline = crate::rfc3339_at(now - Duration::from_secs(1));
+    request.admitted_at = layer2_core::rfc3339_at(now - Duration::from_secs(6));
+    request.queue_deadline = layer2_core::rfc3339_at(now - Duration::from_secs(1));
     let original = record(store.reserve_command(request).await.unwrap());
     let claimed = store
         .claim_next_command(CommandClaimRequest {
             agent_id: agent.id.clone(),
             holder: "worker".into(),
-            now: crate::rfc3339_at(now - Duration::from_secs(4)),
-            expires_at: crate::rfc3339_at(now + Duration::from_secs(26)),
+            now: layer2_core::rfc3339_at(now - Duration::from_secs(4)),
+            expires_at: layer2_core::rfc3339_at(now + Duration::from_secs(26)),
         })
         .await
         .unwrap()
