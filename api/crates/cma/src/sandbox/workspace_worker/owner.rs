@@ -1,7 +1,7 @@
 //! Present the confirmed Sandbox owner on Workspace mutations.
 use super::*;
 use crate::agent_manager::shard_router::DispatchRouting;
-use crate::agent_manager::takeover::RenewableSandboxReceiver;
+use crate::agent_manager::takeover::{renew_workspace, RenewableSandboxReceiver};
 use crate::sandbox::worker::WorkspaceReceiverCustody;
 use cma_sandbox_ops::workspace_worker::receiver_rules::{
     workspace_receiver_handle_matches, workspace_receiver_lease_live,
@@ -78,7 +78,13 @@ impl RenewingSandboxOwner {
     /// the attempt without accepting a reply.
     async fn send<F: Future>(&self, runtime: &RuntimeHandle, effect: F) -> Option<F::Output> {
         self.receiver
-            .send_placed(self.custody.as_ref(), &self.routing, runtime, effect)
+            .send_placed(
+                self.custody.as_ref(),
+                renew_workspace,
+                &self.routing,
+                runtime,
+                effect,
+            )
             .await
     }
 }
@@ -151,9 +157,9 @@ async fn confirm_sandbox_owner(
             return None;
         }
     };
-    if workspace_receiver_handle_matches(runtime.as_str(), confirmed.receiver.handle.as_str())
+    if workspace_receiver_handle_matches(runtime.as_str(), confirmed.receiver().handle.as_str())
         && workspace_receiver_lease_live(
-            tokio::time::Instant::now().cmp(&confirmed.receiver.valid_until),
+            tokio::time::Instant::now().cmp(&confirmed.receiver().valid_until),
         )
     {
         Some(confirmed)

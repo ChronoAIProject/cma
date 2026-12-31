@@ -18,18 +18,20 @@
 use std::{fmt::Display, future::Future};
 
 use cma_runtime_wire::runtime::RuntimeHandle;
-use cma_sandbox_domain::{placement::WorkScope, status::SandboxStatus};
+use cma_sandbox_domain::{lease::ActiveOpLease, placement::WorkScope, status::SandboxStatus};
 use cma_types::{sandbox_shard_id, SandboxId};
 use tokio::time::Instant;
 
 use super::{
-    scope_contains, undispatched_create, ActiveReceiverPurpose, CustodyRequest,
-    ReceiverCustodyPort, CONFIRMATION_BUDGET,
+    scope_contains, undispatched_create, ActiveReceiverPurpose, CustodyRequest, CONFIRMATION_BUDGET,
 };
 use crate::{
     fenced_timeout::OperationContext,
     receiver::{
-        confirmation::{confirm_receiver, owner_token, refresh_receiver, ReceiverGrant},
+        confirmation::{
+            confirm_receiver, owner_token, refresh_receiver, ReceiverConfirmationPort,
+            ReceiverGrant,
+        },
         provisioning_create, provisioning_readback, receiver_owner_echo_matches,
         receiver_send_action,
         renewing_send::ConfirmedSandboxReceiver,
@@ -43,18 +45,18 @@ use crate::{
 
 /// The exact grant a receiver was confirmed under. Renewal proves this same
 /// parent snapshot, member, epoch, runtime, handle and fence again, under the
-/// same placement revision. A pin alone authorizes nothing: every renewal
-/// reads its grant in the Store before and after the exchange.
-pub struct ReceiverPin<Parent> {
-    pub sandbox: SandboxId,
-    pub parent: Parent,
-    pub custody: PinnedCustody,
-    pub target: ReceiverTarget,
-    pub write_fence: u64,
-    pub placement_revision: u64,
+/// same placement revision.
+struct ReceiverPin<Parent> {
+    /// The identity of `parent`.
+    sandbox: SandboxId,
+    parent: Parent,
+    custody: PinnedCustody,
+    target: ReceiverTarget,
+    write_fence: u64,
+    placement_revision: u64,
 }
 
-pub enum PinnedCustody {
+enum PinnedCustody {
     /// The Active Sandbox's independent receiver grant.
     Active(ActiveReceiverPurpose),
     /// The executing Create operation that bootstraps a Provisioning Sandbox.
@@ -62,33 +64,28 @@ pub enum PinnedCustody {
     Operation(Box<OperationContext>),
 }
 
-/// A Workspace receiver with the pin its renewal proves again.
+/// A Workspace receiver with the pin its renewal proves again. Only
+/// [`confirm_renewable_workspace`] builds one, from the grant it confirmed:
+/// an effect may start before the first renewal, so no other pairing of a
+/// receiver and a pin may exist.
 pub struct RenewableReceiver<Parent> {
-    pub receiver: ConfirmedSandboxReceiver,
-    pub pin: ReceiverPin<Parent>,
+    receiver: ConfirmedSandboxReceiver,
+    pin: ReceiverPin<Parent>,
 }
 
-/// Custody that renews the Workspace receivers it confirmed.
-pub trait WorkspaceReceiverRenewal<Parent>: Sync {
-    type Error: Display;
+impl<Parent> RenewableReceiver<Parent> {
+    /// The receiver that was confirmed, with its acknowledged owner and lease.
+    // formal: no decision — Borrow the confirmed receiver.
+    pub fn receiver(&self) -> &ConfirmedSandboxReceiver {
+        &self.receiver
+    }
 
-    /// Return the new deadline only when the pinned grant was proved both
-    /// before and after the confirmation.
-    fn renew_pinned(
-        &self,
-        scope: &WorkScope<'_>,
-        receiver: &RenewableReceiver<Parent>,
-        previous: Instant,
-    ) -> impl Future<Output = Result<Option<Instant>, Self::Error>> + Send;
-}
-
-impl<Parent: Sync> RenewableReceiver<Parent> {
     /// Whether `scope` is still the placement this receiver was confirmed
     /// under: the same member, owning the Sandbox's bucket, at the same
     /// placement revision. A bucket lost and regained carries a newer
     /// revision, even when a membership watch coalesces the loss and regain.
     // formal: core — Resolve the pinned Sandbox shard and test the member and placement revision. | routing::renewal_scope_matches
-    pub fn placed(&self, scope: &WorkScope<'_>) -> bool {
+    fn placed(&self, scope: &WorkScope<'_>) -> bool {
         renewal_scope_matches(
             scope,
             &self.pin.target.member,
@@ -97,40 +94,46 @@ impl<Parent: Sync> RenewableReceiver<Parent> {
         )
     }
 
-    /// Send `effect`, renewing through `custody` while the current placement
+    /// Send `effect`, calling `renew` on `custody` while the current placement
     /// is the one this receiver was confirmed under. Each renewal checks the
     /// placement before it starts and again after its postproof; another
     /// placement, like a lost grant, ends the attempt at once.
     // formal: core — Renew the pinned receiver of the exact handle through the renewing send. | receiver::receiver_send_action
-    pub async fn send_placed<Custody, F>(
+    pub async fn send_placed<Custody, Renew, Error, F>(
         &self,
         custody: &Custody,
+        renew: Renew,
         routing: &DispatchRouting,
         handle: &RuntimeHandle,
         effect: F,
     ) -> Option<F::Output>
     where
-        Custody: WorkspaceReceiverRenewal<Parent> + ?Sized,
+        Custody: ?Sized,
+        Renew: AsyncFn(&Custody, &WorkScope<'_>, &Self, Instant) -> Result<Option<Instant>, Error>,
+        Error: Display,
         F: Future,
     {
         self.receiver
             .send_renewing(handle, effect, |previous| {
-                self.renew_placed(custody, routing, previous)
+                self.renew_placed(custody, &renew, routing, previous)
             })
             .await
     }
 
     // formal: core — Return the renewed deadline, or trace why the renewal ended. | routing::renewal_scope_matches
-    async fn renew_placed<Custody>(
+    async fn renew_placed<Custody, Renew, Error>(
         &self,
         custody: &Custody,
+        renew: &Renew,
         routing: &DispatchRouting,
         previous: Instant,
     ) -> Option<Instant>
     where
-        Custody: WorkspaceReceiverRenewal<Parent> + ?Sized,
+        Custody: ?Sized,
+        Renew: AsyncFn(&Custody, &WorkScope<'_>, &Self, Instant) -> Result<Option<Instant>, Error>,
+        Error: Display,
     {
-        let (reason, error) = match self.placed_renewal(custody, routing, previous).await {
+        let (reason, error) = match self.placed_renewal(custody, renew, routing, previous).await {
             Ok(until) => return Some(until),
             Err(ended) => ended,
         };
@@ -147,14 +150,16 @@ impl<Parent: Sync> RenewableReceiver<Parent> {
 
     /// The renewed deadline, or why there is none and the error of custody.
     // formal: core — Check the pinned placement before the renewal starts and again after its postproof. | routing::renewal_scope_matches
-    async fn placed_renewal<Custody>(
+    async fn placed_renewal<Custody, Renew, Error>(
         &self,
         custody: &Custody,
+        renew: &Renew,
         routing: &DispatchRouting,
         previous: Instant,
-    ) -> Result<Instant, (&'static str, Option<Custody::Error>)>
+    ) -> Result<Instant, (&'static str, Option<Error>)>
     where
-        Custody: WorkspaceReceiverRenewal<Parent> + ?Sized,
+        Custody: ?Sized,
+        Renew: AsyncFn(&Custody, &WorkScope<'_>, &Self, Instant) -> Result<Option<Instant>, Error>,
     {
         let renewed = {
             let view = routing.snapshot(Instant::now());
@@ -164,7 +169,7 @@ impl<Parent: Sync> RenewableReceiver<Parent> {
             if !self.placed(&scope) {
                 return Err(("its placement changed", None));
             }
-            custody.renew_pinned(&scope, self, previous).await
+            renew(custody, &scope, self, previous).await
         };
         match renewed {
             Ok(Some(until)) if self.still_placed(routing) => Ok(until),
@@ -189,20 +194,44 @@ impl<Parent: Sync> RenewableReceiver<Parent> {
 /// Confirm the receiver for one Workspace mutation and pin its grant:
 /// an Active Sandbox's independent receiver, or the receiver of the
 /// executing Create operation that bootstraps a Provisioning Sandbox.
+/// `observe` views the parent. The three reads are the Store's: its committed
+/// receiver epoch, zero before one was established, its admitted operation,
+/// and the proof that a Create was not dispatched.
 // formal: core — Read the exact status, then use its checked route before reading the existing receiver grant. | receiver::workspace_receiver_route
-pub async fn confirm_renewable_workspace<Port: ReceiverCustodyPort>(
+pub async fn confirm_renewable_workspace<
+    'a,
+    Port,
+    Parent,
+    Failure,
+    Observed,
+    Epoch,
+    Admitted,
+    Undispatched,
+>(
     port: &Port,
     scope: &WorkScope<'_>,
-    parent: &Port::Parent,
-) -> Result<Option<RenewableReceiver<Port::Parent>>, Port::Failure> {
+    parent: &'a Parent,
+    observe: impl FnOnce(&'a Parent) -> Observed,
+    active_epoch: Epoch,
+    admitted_operation: Admitted,
+    undispatched: Undispatched,
+) -> Result<Option<RenewableReceiver<Parent>>, Failure>
+where
+    Port: for<'r> ReceiverConfirmationPort<CustodyRequest<'r, Parent>, Error = Failure>,
+    Parent: Clone + Sync,
+    Observed: ReceiverTargetParent,
+    Epoch: AsyncFn(&Port, &Parent) -> Result<u64, Failure>,
+    Admitted: AsyncFn(&Port, &Parent) -> Result<Option<OperationContext>, Failure>,
+    Undispatched:
+        AsyncFn(&Port, &WorkScope<'_>, &OperationContext) -> Result<Option<Instant>, Failure>,
+{
     let deadline = Instant::now() + CONFIRMATION_BUDGET;
-    let (sandbox, status) = observed::<Port>(parent);
+    let (sandbox, status, lease) = observed(parent, observe);
     let (confirmed, custody) = match workspace_receiver_route(status) {
         WorkspaceReceiverRoute::ActiveEpoch => {
-            let read = port.active_receiver_epoch(parent);
-            let observed_epoch = tokio::time::timeout_at(deadline, read)
+            let observed_epoch = tokio::time::timeout_at(deadline, active_epoch(port, parent))
                 .await
-                .map_err(|_| Port::deadline_passed())??;
+                .map_err(|_| port.custody_timeout())??;
             let purpose = ActiveReceiverPurpose::Workspace;
             let request = CustodyRequest::Active {
                 sandbox: parent,
@@ -218,10 +247,13 @@ pub async fn confirm_renewable_workspace<Port: ReceiverCustodyPort>(
             if !scope_contains(scope, &sandbox) {
                 return Ok(None);
             }
-            let Some(ctx) = executing_create(port, parent, deadline).await? else {
+            let Some(ctx) =
+                executing_create(port, parent, &sandbox, lease, deadline, &admitted_operation)
+                    .await?
+            else {
                 return Ok(None);
             };
-            if undispatched_create(port, scope, &ctx, deadline)
+            if undispatched_create(port, scope, &ctx, deadline, &undispatched)
                 .await?
                 .is_some()
             {
@@ -247,36 +279,42 @@ pub async fn confirm_renewable_workspace<Port: ReceiverCustodyPort>(
     }))
 }
 
-/// The identity and status of the record at one observation.
-// formal: no decision — Copy the identity and status of the exact record.
-fn observed<Port: ReceiverCustodyPort>(parent: &Port::Parent) -> (SandboxId, SandboxStatus) {
-    let target = Port::target(parent);
+/// The identity, status and lease of the record at one observation.
+// formal: no decision — Copy the identity, status and lease of the exact record.
+fn observed<'a, Parent, Observed: ReceiverTargetParent>(
+    parent: &'a Parent,
+    observe: impl FnOnce(&'a Parent) -> Observed,
+) -> (SandboxId, SandboxStatus, Option<ActiveOpLease>) {
+    let target = observe(parent);
     let record = target.record();
-    (record.id.clone(), record.status)
+    (record.id.clone(), record.status, record.lease.cloned())
 }
 
 /// The admitted Create operation executing on this Provisioning parent.
 /// A successor, rollback or other operation never lends its owner.
 // formal: core — Gate the bounded store read with provisioning_create and match the committed pin. | receiver::provisioning_readback
-async fn executing_create<Port: ReceiverCustodyPort>(
+async fn executing_create<Port, Parent, Failure, Admitted>(
     port: &Port,
-    parent: &Port::Parent,
+    parent: &Parent,
+    sandbox: &SandboxId,
+    pinned: Option<ActiveOpLease>,
     deadline: Instant,
-) -> Result<Option<OperationContext>, Port::Failure> {
-    let (sandbox, pinned) = {
-        let target = Port::target(parent);
-        let record = target.record();
-        (record.id.clone(), record.lease.cloned())
-    };
+    admitted_operation: &Admitted,
+) -> Result<Option<OperationContext>, Failure>
+where
+    Port: for<'r> ReceiverConfirmationPort<CustodyRequest<'r, Parent>, Error = Failure>,
+    Parent: Sync,
+    Admitted: AsyncFn(&Port, &Parent) -> Result<Option<OperationContext>, Failure>,
+{
     let Some(pinned) = pinned else {
         return Ok(None);
     };
     if !provisioning_create(pinned.op_kind, pinned.phase) {
         return Ok(None);
     }
-    let admitted = tokio::time::timeout_at(deadline, port.admitted_operation(parent))
+    let admitted = tokio::time::timeout_at(deadline, admitted_operation(port, parent))
         .await
-        .map_err(|_| Port::deadline_passed())??;
+        .map_err(|_| port.custody_timeout())??;
     let Some(ctx) = admitted else {
         return Ok(None);
     };
@@ -294,12 +332,16 @@ async fn executing_create<Port: ReceiverCustodyPort>(
 /// grant was proved both before the confirmation and after its
 /// acknowledgement. Nothing here reserves a grant or advances an epoch.
 // formal: core — Keep the original placement around the Runner refresh of the installed lease. | receiver::receiver_owner_echo_matches
-pub async fn renew<Port: ReceiverCustodyPort>(
+pub async fn renew<Port, Parent, Failure>(
     port: &Port,
     scope: &WorkScope<'_>,
-    renewable: &RenewableReceiver<Port::Parent>,
+    renewable: &RenewableReceiver<Parent>,
     previous: Instant,
-) -> Result<Option<Instant>, Port::Failure> {
+) -> Result<Option<Instant>, Failure>
+where
+    Port: for<'r> ReceiverConfirmationPort<CustodyRequest<'r, Parent>, Error = Failure>,
+    Parent: Sync,
+{
     let pin = &renewable.pin;
     if !receiver_owner_echo_matches(
         pin.target.borrowed_owner(),
@@ -333,13 +375,17 @@ pub async fn renew<Port: ReceiverCustodyPort>(
 /// The initial confirmation already fixed this receiver's identity. Reprove
 /// that exact binding on the live operation row before and after the exchange.
 // formal: core — Require the claim's shard and a valid acknowledged owner before the Runner refresh. | routing::takeover_scope_contains
-pub async fn renew_operation<Port: ReceiverCustodyPort>(
+pub async fn renew_operation<Port, Parent, Failure>(
     port: &Port,
     scope: &WorkScope<'_>,
     claim: &OperationContext,
     receiver: &ConfirmedSandboxReceiver,
     previous: Instant,
-) -> Result<Option<Instant>, Port::Failure> {
+) -> Result<Option<Instant>, Failure>
+where
+    Port: for<'r> ReceiverConfirmationPort<CustodyRequest<'r, Parent>, Error = Failure>,
+    Parent: Sync,
+{
     let owner = &receiver.acknowledgement.owner;
     if !scope_contains(scope, &claim.sandbox_id)
         || owner.validate().is_err()
@@ -360,3 +406,6 @@ pub async fn renew_operation<Port: ReceiverCustodyPort>(
     let request = CustodyRequest::Operation(claim);
     refresh_receiver(port, scope, request, &grant, receiver.lease).await
 }
+
+#[cfg(test)]
+mod tests;

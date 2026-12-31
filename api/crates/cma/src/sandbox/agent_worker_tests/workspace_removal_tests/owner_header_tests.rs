@@ -2,9 +2,7 @@
 //! the confirmed Sandbox owner, and send nothing when that owner is unconfirmed.
 use super::*;
 use crate::agent_manager::shard_router::{DispatchFixture, DispatchRouting};
-use crate::agent_manager::takeover::{
-    ConfirmedSandboxReceiver, PinnedForTest, RenewableSandboxReceiver,
-};
+use crate::agent_manager::takeover::{confirmed_for_tests, RenewableSandboxReceiver};
 use crate::sandbox::worker::credential_rotation::tests::sent_owners;
 use crate::sandbox::worker::WorkspaceReceiverCustody;
 use layer2_core::agent_ownership::WorkScope;
@@ -77,28 +75,21 @@ impl WorkspaceReceiverCustody for ParentCustody {
                 return Err(SandboxStoreError::Unavailable("fixture custody".into()))
             }
         };
-        Ok(Some(RenewableSandboxReceiver::pinned_for_tests(
-            ConfirmedSandboxReceiver {
-                handle,
-                acknowledgement: SandboxOwnerAcknowledgement {
-                    owner: acknowledged_owner(sandbox, scope.member_instance_id),
-                },
-                valid_until: tokio::time::Instant::now() + Duration::from_secs(5),
-                lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
-            },
-            sandbox,
-            scope.placement_revision,
-        )))
+        let owner = acknowledged_owner(sandbox, scope.member_instance_id);
+        let acknowledged = SandboxOwnerAcknowledgement { owner };
+        let receiver = confirmed_for_tests(handle, acknowledged, sandbox, scope).await;
+        Ok(Some(receiver))
     }
 
-    /// This fixture never renews: a send that reaches its renewal point ends.
+    /// This fixture renews every time: these tests are about the owner that a
+    /// send presents, and a slow machine must not end the send first.
     async fn renew_workspace_receiver(
         &self,
         _: &WorkScope<'_>,
         _: &RenewableSandboxReceiver,
         _: tokio::time::Instant,
     ) -> Result<Option<tokio::time::Instant>, SandboxStoreError> {
-        Ok(None)
+        Ok(Some(tokio::time::Instant::now() + Duration::from_secs(1)))
     }
 }
 

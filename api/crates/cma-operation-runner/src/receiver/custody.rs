@@ -1,10 +1,11 @@
 //! Custody of one Sandbox receiver: confirm it for an operation, an Active
 //! parent or a Workspace mutation, and keep it at its confirmed epoch.
 //!
-//! The legacy record, its Store reads and the Runtime transport stay behind
-//! [`ReceiverCustodyPort`].
+//! The legacy record, its Store reads and the Runtime transport stay with the
+//! application. It supplies the existing [`ReceiverConfirmationPort`] and hands
+//! in the view of its record and its Store reads as functions on that port.
 
-use std::{future::Future, time::Duration};
+use std::time::Duration;
 
 use cma_sandbox_domain::placement::WorkScope;
 use cma_types::{sandbox_shard_id, SandboxId};
@@ -55,55 +56,29 @@ impl<Parent> Clone for CustodyRequest<'_, Parent> {
 
 impl<Parent> Copy for CustodyRequest<'_, Parent> {}
 
-/// The legacy record and the Store reads of receiver custody, beside the
-/// exchange itself.
-pub trait ReceiverCustodyPort:
-    Sized
-    + for<'r> ReceiverConfirmationPort<
-        CustodyRequest<'r, <Self as ReceiverCustodyPort>::Parent>,
-        Error = <Self as ReceiverCustodyPort>::Failure,
-    >
-{
-    /// The persisted Sandbox record.
-    type Parent: Clone + Send + Sync;
-    type Failure: Send;
-
-    /// Borrow the exact record for the receiver rules.
-    fn target(parent: &Self::Parent) -> impl ReceiverTargetParent + '_;
-    /// The error of an exchange that did not finish within its budget.
-    fn deadline_passed() -> Self::Failure;
-
-    /// Prove from the Store that the operation has not dispatched its Create.
-    fn undispatched_create(
-        &self,
-        scope: &WorkScope<'_>,
-        ctx: &OperationContext,
-    ) -> impl Future<Output = Result<Option<Instant>, Self::Failure>> + Send;
-    /// The Sandbox's committed receiver epoch, zero before one was established.
-    fn active_receiver_epoch(
-        &self,
-        parent: &Self::Parent,
-    ) -> impl Future<Output = Result<u64, Self::Failure>> + Send;
-    /// The Sandbox's admitted, executing major operation, read with majority.
-    fn admitted_operation(
-        &self,
-        parent: &Self::Parent,
-    ) -> impl Future<Output = Result<Option<OperationContext>, Self::Failure>> + Send;
-}
-
 /// Confirm the receiver of a committed operation, or prove that its cold
-/// Create has yet to be dispatched.
+/// Create has yet to be dispatched. `undispatched` reads that proof from the
+/// Store, and only for an unbound allocation.
 // formal: core — Require the operation's shard before one deadline covers the Create proof and the confirmation. | routing::takeover_scope_contains
-pub async fn confirm_operation<Port: ReceiverCustodyPort>(
+pub async fn confirm_operation<Port, Parent, Failure, Undispatched>(
     port: &Port,
     scope: &WorkScope<'_>,
     ctx: &OperationContext,
-) -> Result<Option<SandboxOperationAuthority>, Port::Failure> {
+    undispatched: Undispatched,
+) -> Result<Option<SandboxOperationAuthority>, Failure>
+where
+    Port: for<'r> ReceiverConfirmationPort<CustodyRequest<'r, Parent>, Error = Failure>,
+    Parent: Sync,
+    Undispatched:
+        AsyncFn(&Port, &WorkScope<'_>, &OperationContext) -> Result<Option<Instant>, Failure>,
+{
     if !scope_contains(scope, &ctx.sandbox_id) {
         return Ok(None);
     }
     let deadline = Instant::now() + CONFIRMATION_BUDGET;
-    if let Some(valid_until) = undispatched_create(port, scope, ctx, deadline).await? {
+    if let Some(valid_until) =
+        undispatched_create(port, scope, ctx, deadline, &undispatched).await?
+    {
         return Ok(Some(SandboxOperationAuthority::UndispatchedCreate {
             valid_until,
         }));
@@ -114,13 +89,17 @@ pub async fn confirm_operation<Port: ReceiverCustodyPort>(
 
 /// Confirm the independent receiver of an Active parent for one effect.
 // formal: core — Run the checked confirmation on the observed epoch and the exact purpose. | receiver::receiver_challenge_admission
-pub async fn confirm_active<Port: ReceiverCustodyPort>(
+pub async fn confirm_active<Port, Parent, Failure>(
     port: &Port,
     scope: &WorkScope<'_>,
-    sandbox: &Port::Parent,
+    sandbox: &Parent,
     observed_epoch: u64,
     purpose: ActiveReceiverPurpose,
-) -> Result<Option<ReceiverConfirmation>, Port::Failure> {
+) -> Result<Option<ReceiverConfirmation>, Failure>
+where
+    Port: for<'r> ReceiverConfirmationPort<CustodyRequest<'r, Parent>, Error = Failure>,
+    Parent: Sync,
+{
     let request = CustodyRequest::Active {
         sandbox,
         observed_epoch,
@@ -132,20 +111,26 @@ pub async fn confirm_active<Port: ReceiverCustodyPort>(
 /// A durable proof, valid until the returned instant, that the cold Create
 /// allocation of `ctx` has yet to be dispatched.
 // formal: core — Offer only an unbound allocation to the Store, then sample the returned deadline. | receiver::undispatched_create_scope
-async fn undispatched_create<Port: ReceiverCustodyPort>(
+async fn undispatched_create<Port, Parent, Failure, Undispatched>(
     port: &Port,
     scope: &WorkScope<'_>,
     ctx: &OperationContext,
     deadline: Instant,
-) -> Result<Option<Instant>, Port::Failure> {
+    undispatched: &Undispatched,
+) -> Result<Option<Instant>, Failure>
+where
+    Port: for<'r> ReceiverConfirmationPort<CustodyRequest<'r, Parent>, Error = Failure>,
+    Parent: Sync,
+    Undispatched:
+        AsyncFn(&Port, &WorkScope<'_>, &OperationContext) -> Result<Option<Instant>, Failure>,
+{
     if !undispatched_create_scope(None, &ctx.quiescence_target) {
         return Ok(None);
     }
-    let read = port.undispatched_create(scope, ctx);
-    let undispatched = tokio::time::timeout_at(deadline, read)
+    let proved = tokio::time::timeout_at(deadline, undispatched(port, scope, ctx))
         .await
-        .map_err(|_| Port::deadline_passed())??;
-    let Some(until) = undispatched else {
+        .map_err(|_| port.custody_timeout())??;
+    let Some(until) = proved else {
         return Ok(None);
     };
     let remaining = until.saturating_duration_since(Instant::now());
@@ -153,11 +138,13 @@ async fn undispatched_create<Port: ReceiverCustodyPort>(
 }
 
 /// Whether `grant` is the one that `request` names, on its exact target.
+/// `observe` views the parent of an Active request for the target rules.
 // formal: core — Apply the verified route after grant custody and compare the exact returned and reconstructed target. | receiver::receiver_identity_evidence_matches
-pub fn request_matches<Port: ReceiverCustodyPort>(
-    request: CustodyRequest<'_, Port::Parent>,
+pub fn request_matches<'a, Parent, Observed: ReceiverTargetParent>(
+    request: CustodyRequest<'a, Parent>,
     scope: &WorkScope<'_>,
     grant: &ReceiverGrant,
+    observe: impl FnOnce(&'a Parent) -> Observed,
 ) -> bool {
     match request {
         CustodyRequest::Operation(ctx) => {
@@ -178,7 +165,7 @@ pub fn request_matches<Port: ReceiverCustodyPort>(
             observed_epoch,
             ..
         } => {
-            let parent = Port::target(sandbox);
+            let parent = observe(sandbox);
             if !receiver_grant_matches(
                 parent.record().id.as_str(),
                 scope.member_instance_id,

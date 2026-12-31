@@ -11,11 +11,8 @@ use cma_operation_runner::receiver::confirmation::{
 };
 use cma_operation_runner::receiver::custody::{
     confirm_active, confirm_operation,
-    renewal::{
-        confirm_renewable_workspace, renew, renew_operation, PinnedCustody, RenewableReceiver,
-        WorkspaceReceiverRenewal,
-    },
-    request_matches, ActiveReceiverPurpose, CustodyRequest, ReceiverCustodyPort,
+    renewal::{confirm_renewable_workspace, renew, renew_operation, RenewableReceiver},
+    request_matches, ActiveReceiverPurpose, CustodyRequest,
 };
 use cma_operation_runner::receiver::targets::{
     ReceiverParentRecord, ReceiverTarget, ReceiverTargetHome, ReceiverTargetParent,
@@ -181,7 +178,7 @@ impl<'r> ReceiverConfirmationPort<CustodyRequest<'r, Record>> for Port {
         request: CustodyRequest<'r, Record>,
         grant: &ReceiverGrant,
     ) -> bool {
-        request_matches::<Self>(request, scope, grant)
+        request_matches(request, scope, grant, Borrowed)
     }
 
     fn custody_timeout(&self) -> Self::Error {
@@ -282,23 +279,13 @@ impl<'r> ReceiverConfirmationPort<CustodyRequest<'r, Record>> for Port {
     }
 }
 
-impl ReceiverCustodyPort for Port {
-    type Parent = Record;
-    type Failure = &'static str;
-
-    fn target(parent: &Record) -> impl ReceiverTargetParent + '_ {
-        Borrowed(parent)
-    }
-
-    fn deadline_passed() -> Self::Failure {
-        "deadline"
-    }
-
+/// The Store reads that the driver takes as functions.
+impl Port {
     async fn undispatched_create(
         &self,
         _: &WorkScope<'_>,
         _: &OperationContext,
-    ) -> Result<Option<Instant>, Self::Failure> {
+    ) -> Result<Option<Instant>, &'static str> {
         self.call("create");
         if self.stalled {
             return pending().await;
@@ -306,7 +293,7 @@ impl ReceiverCustodyPort for Port {
         Ok(self.undispatched)
     }
 
-    async fn active_receiver_epoch(&self, _: &Record) -> Result<u64, Self::Failure> {
+    async fn active_receiver_epoch(&self, _: &Record) -> Result<u64, &'static str> {
         self.call("epoch");
         if self.stalled {
             return pending().await;
@@ -317,7 +304,7 @@ impl ReceiverCustodyPort for Port {
     async fn admitted_operation(
         &self,
         _: &Record,
-    ) -> Result<Option<OperationContext>, Self::Failure> {
+    ) -> Result<Option<OperationContext>, &'static str> {
         self.call("admitted");
         if self.stalled {
             return pending().await;
@@ -387,6 +374,40 @@ fn shard() -> [u16; 1] {
     [sandbox_shard_id("sandbox")]
 }
 
+/// Confirm an operation with the Store reads of this port, as the application does.
+async fn operation_authority(
+    port: &Port,
+    scope: &WorkScope<'_>,
+    ctx: &OperationContext,
+) -> Result<Option<SandboxOperationAuthority>, &'static str> {
+    confirm_operation(port, scope, ctx, Port::undispatched_create).await
+}
+
+/// Confirm a Workspace receiver with the Store reads of this port.
+async fn workspace_receiver(
+    port: &Port,
+    scope: &WorkScope<'_>,
+    parent: &Record,
+) -> Result<Option<RenewableReceiver<Record>>, &'static str> {
+    confirm_renewable_workspace(
+        port,
+        scope,
+        parent,
+        Borrowed,
+        Port::active_receiver_epoch,
+        Port::admitted_operation,
+        Port::undispatched_create,
+    )
+    .await
+}
+
+/// The grant that a renewal of this receiver extends first.
+async fn extended(port: &Port, scope: &WorkScope<'_>, held: &RenewableReceiver<Record>) -> String {
+    let renewed = renew(port, scope, held, held.receiver().valid_until).await;
+    assert!(renewed.unwrap().is_some());
+    port.take().swap_remove(0)
+}
+
 const HALF_LEASE: Duration = Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS / 2);
 const EXCHANGE: [&str; 4] = ["challenge", "readback", "acknowledge", "readback"];
 
@@ -401,13 +422,13 @@ async fn an_operation_needs_its_shard_and_proves_a_cold_create_before_any_receiv
     let shard = shard();
     let mut port = Port::new();
     let foreign = [shard[0] ^ 1];
-    let refused = confirm_operation(&port, &scope(&foreign, 3), &ctx).await;
+    let refused = operation_authority(&port, &scope(&foreign, 3), &ctx).await;
     assert!(refused.unwrap().is_none());
     assert!(port.take().is_empty());
 
     let until = Instant::now() + Duration::from_secs(1);
     port.undispatched = Some(until);
-    let authority = confirm_operation(&port, &scope(&shard, 3), &ctx).await;
+    let authority = operation_authority(&port, &scope(&shard, 3), &ctx).await;
     assert!(matches!(
         authority,
         Ok(Some(SandboxOperationAuthority::UndispatchedCreate { valid_until })) if valid_until == until
@@ -416,7 +437,7 @@ async fn an_operation_needs_its_shard_and_proves_a_cold_create_before_any_receiv
 
     // A proof that has ended by now no longer replaces the receiver.
     port.undispatched = Some(Instant::now());
-    let authority = confirm_operation(&port, &scope(&shard, 3), &ctx).await;
+    let authority = operation_authority(&port, &scope(&shard, 3), &ctx).await;
     let Ok(Some(SandboxOperationAuthority::Receiver(receiver))) = authority else {
         panic!("the operation has a receiver")
     };
@@ -433,7 +454,7 @@ async fn an_operation_needs_its_shard_and_proves_a_cold_create_before_any_receiv
             resource_version: "1".into(),
         }),
     };
-    let authority = confirm_operation(&port, &scope(&shard, 3), &dispatched).await;
+    let authority = operation_authority(&port, &scope(&shard, 3), &dispatched).await;
     assert!(matches!(
         authority,
         Ok(Some(SandboxOperationAuthority::Receiver(_)))
@@ -442,7 +463,7 @@ async fn an_operation_needs_its_shard_and_proves_a_cold_create_before_any_receiv
 
     port.stalled = true;
     let started = Instant::now();
-    let stalled = confirm_operation(&port, &scope(&shard, 3), &ctx).await;
+    let stalled = operation_authority(&port, &scope(&shard, 3), &ctx).await;
     assert_eq!(stalled.err(), Some("deadline"));
     assert_eq!(started.elapsed(), Duration::from_millis(1_500));
 }
@@ -513,11 +534,11 @@ fn a_request_matches_only_its_own_grant() {
             write_fence,
             until,
         };
-        assert!(request_matches::<Port>(request, &scope, &grant));
+        assert!(request_matches(request, &scope, &grant, Borrowed));
         for change in changes {
             let mut changed = grant.clone();
             change(&mut changed);
-            assert!(!request_matches::<Port>(request, &scope, &changed));
+            assert!(!request_matches(request, &scope, &changed, Borrowed));
         }
     }
 
@@ -529,9 +550,9 @@ fn a_request_matches_only_its_own_grant() {
         until,
     };
     let request = CustodyRequest::Operation(&create);
-    assert!(request_matches::<Port>(request, &scope, &grant));
+    assert!(request_matches(request, &scope, &grant, Borrowed));
     grant.target.runtime.generation += 1;
-    assert!(!request_matches::<Port>(request, &scope, &grant));
+    assert!(!request_matches(request, &scope, &grant, Borrowed));
 }
 
 #[tokio::test(start_paused = true)]
@@ -542,52 +563,50 @@ async fn a_workspace_receiver_follows_the_status_of_its_parent() {
     let mut port = Port::new();
 
     let active = record(SandboxStatus::Active, None);
-    let renewable = confirm_renewable_workspace(&port, &here, &active)
+    let renewable = workspace_receiver(&port, &here, &active)
         .await
         .unwrap()
         .unwrap();
-    assert!(matches!(
-        renewable.pin.custody,
-        PinnedCustody::Active(ActiveReceiverPurpose::Workspace)
-    ));
-    assert_eq!(
-        (renewable.pin.target.epoch, renewable.pin.write_fence),
-        (8, 5)
-    );
-    assert!(renewable.placed(&here));
-    assert!(!renewable.placed(&scope(&shard, 4)));
-    assert!(!renewable.placed(&scope(&[shard[0] ^ 1], 3)));
     assert_eq!(
         port.take(),
         then_exchange(&["epoch", "reserve Workspace 7"])
     );
+    assert_eq!(renewable.receiver().acknowledgement.owner.epoch, 8);
+    assert_eq!(
+        extended(&port, &here, &renewable).await,
+        "extend active 8 5"
+    );
+    // The pin holds its placement: neither another revision nor another bucket renews it.
+    let previous = renewable.receiver().valid_until;
+    for elsewhere in [scope(&shard, 4), scope(&[shard[0] ^ 1], 3)] {
+        let refused = renew(&port, &elsewhere, &renewable, previous).await;
+        assert_eq!(refused, Ok(None));
+    }
+    assert!(port.take().is_empty());
 
     let provisioning = record(SandboxStatus::Provisioning, Some(&create));
     port.admitted = Some(create.clone());
-    let renewable = confirm_renewable_workspace(&port, &here, &provisioning)
+    let renewable = workspace_receiver(&port, &here, &provisioning)
         .await
         .unwrap()
         .unwrap();
-    assert!(matches!(
-        &renewable.pin.custody,
-        PinnedCustody::Operation(ctx) if ctx.lease == create.lease
-    ));
-    assert_eq!(renewable.pin.write_fence, create.lease.op_fence);
     assert_eq!(
         port.take(),
         then_exchange(&["admitted", "create", "reserve operation"])
     );
+    let pinned = format!("extend operation 7 {}", create.lease.op_fence);
+    assert_eq!(extended(&port, &here, &renewable).await, pinned);
 
     // Without a dispatched Create there is no receiver yet.
     port.undispatched = Some(Instant::now() + Duration::from_secs(1));
-    let early = confirm_renewable_workspace(&port, &here, &provisioning).await;
+    let early = workspace_receiver(&port, &here, &provisioning).await;
     assert!(early.unwrap().is_none());
     assert_eq!(port.take(), ["admitted", "create"]);
 
     // Another operation on the row never lends its owner.
     port.undispatched = None;
     port.admitted.as_mut().unwrap().lease.op_fence += 1;
-    let other = confirm_renewable_workspace(&port, &here, &provisioning).await;
+    let other = workspace_receiver(&port, &here, &provisioning).await;
     assert!(other.unwrap().is_none());
     assert_eq!(port.take(), ["admitted"]);
 
@@ -599,7 +618,7 @@ async fn a_workspace_receiver_follows_the_status_of_its_parent() {
         (&record(SandboxStatus::Provisioning, None), &here),
         (&record(SandboxStatus::Pausing, None), &here),
     ] {
-        let refused = confirm_renewable_workspace(&port, scope, parent).await;
+        let refused = workspace_receiver(&port, scope, parent).await;
         assert!(refused.unwrap().is_none());
         assert!(port.take().is_empty());
     }
@@ -607,7 +626,7 @@ async fn a_workspace_receiver_follows_the_status_of_its_parent() {
     port.stalled = true;
     for parent in [&active, &provisioning] {
         let started = Instant::now();
-        let stalled = confirm_renewable_workspace(&port, &here, parent).await;
+        let stalled = workspace_receiver(&port, &here, parent).await;
         assert_eq!(stalled.err(), Some("deadline"));
         assert_eq!(started.elapsed(), Duration::from_millis(1_500));
     }
@@ -624,47 +643,42 @@ fn every_custody_future_can_move_between_threads() {
         ctx: &'a OperationContext,
         parent: &'a Record,
         renewable: &'a RenewableReceiver<Record>,
-        renewals: &'a Renewals,
+        renewals: &'a (dyn BoxedCustody + 'static),
         routing: &'a DispatchRouting,
         now: Instant,
     ) {
-        let receiver = &renewable.receiver;
+        let receiver = renewable.receiver();
         let purpose = ActiveReceiverPurpose::Workspace;
-        movable(confirm_operation(port, scope, ctx));
+        movable(operation_authority(port, scope, ctx));
         movable(confirm_active(port, scope, parent, 1, purpose));
-        movable(confirm_renewable_workspace(port, scope, parent));
+        movable(workspace_receiver(port, scope, parent));
         movable(renew(port, scope, renewable, now));
         movable(renew_operation(port, scope, ctx, receiver, now));
-        movable(renewable.send_placed(renewals, routing, &receiver.handle, async {}));
+        let handle = &receiver.handle;
+        movable(renewable.send_placed(renewals, renew_boxed, routing, handle, async {}));
     }
     let _ = check;
 }
 
 async fn active_receiver(port: &Port, scope: &WorkScope<'_>) -> RenewableReceiver<Record> {
     let parent = record(SandboxStatus::Active, None);
-    let renewable = confirm_renewable_workspace(port, scope, &parent).await;
+    let renewable = workspace_receiver(port, scope, &parent).await;
     port.take();
     renewable.unwrap().unwrap()
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_renewal_needs_its_pinned_owner_handle_and_placement() {
+async fn a_renewal_needs_its_placement_and_a_live_lease() {
     let shard = shard();
     let here = scope(&shard, 3);
     let port = Port::new();
-    let mut renewable = active_receiver(&port, &here).await;
-    let previous = renewable.receiver.valid_until;
+    let renewable = active_receiver(&port, &here).await;
+    let previous = renewable.receiver().valid_until;
 
     assert_eq!(
         renew(&port, &scope(&shard, 4), &renewable, previous).await,
         Ok(None)
     );
-    let handle = std::mem::replace(&mut renewable.receiver.handle, RuntimeHandle::new("other"));
-    assert_eq!(renew(&port, &here, &renewable, previous).await, Ok(None));
-    renewable.receiver.handle = handle;
-    renewable.receiver.acknowledgement.owner.epoch += 1;
-    assert_eq!(renew(&port, &here, &renewable, previous).await, Ok(None));
-    renewable.receiver.acknowledgement.owner.epoch -= 1;
     assert!(port.take().is_empty());
 
     tokio::time::advance(HALF_LEASE).await;
@@ -688,7 +702,7 @@ async fn an_operation_renewal_needs_its_shard_and_a_valid_owner() {
     let ctx = operation(MajorOpKind::ProvisionSandbox);
     let port = Port::new();
     let Ok(Some(SandboxOperationAuthority::Receiver(mut receiver))) =
-        confirm_operation(&port, &here, &ctx).await
+        operation_authority(&port, &here, &ctx).await
     else {
         panic!("the operation has a receiver")
     };
@@ -749,24 +763,44 @@ fn publish(router: &ShardRouter, generation: u64) {
     router.replace_membership(&update, now).unwrap();
 }
 
-/// Custody that answers every renewal alike, after an optional move.
-struct Renewals {
-    answer: Result<Option<Duration>, &'static str>,
-    moves: Option<Arc<ShardRouter>>,
-    asked: Mutex<usize>,
-}
-
-impl WorkspaceReceiverRenewal<Record> for Renewals {
-    type Error = &'static str;
-
-    async fn renew_pinned(
+/// Custody as the application keeps it, behind a boxed trait object.
+#[async_trait::async_trait]
+trait BoxedCustody: Send + Sync {
+    async fn renew_receiver(
         &self,
         scope: &WorkScope<'_>,
         receiver: &RenewableReceiver<Record>,
-        _: Instant,
-    ) -> Result<Option<Instant>, Self::Error> {
-        assert!(receiver.placed(scope));
-        *self.asked.lock().unwrap() += 1;
+        previous: Instant,
+    ) -> Result<Option<Instant>, &'static str>;
+}
+
+async fn renew_boxed(
+    custody: &(dyn BoxedCustody + 'static),
+    scope: &WorkScope<'_>,
+    receiver: &RenewableReceiver<Record>,
+    previous: Instant,
+) -> Result<Option<Instant>, &'static str> {
+    custody.renew_receiver(scope, receiver, previous).await
+}
+
+/// Custody that answers every renewal alike, after an optional move, and
+/// records the placement revision and the deadline of each.
+struct Renewals {
+    answer: Result<Option<Duration>, &'static str>,
+    moves: Option<Arc<ShardRouter>>,
+    asked: Mutex<Vec<(u64, Instant)>>,
+}
+
+#[async_trait::async_trait]
+impl BoxedCustody for Renewals {
+    async fn renew_receiver(
+        &self,
+        scope: &WorkScope<'_>,
+        _: &RenewableReceiver<Record>,
+        previous: Instant,
+    ) -> Result<Option<Instant>, &'static str> {
+        let asked = (scope.placement_revision, previous);
+        self.asked.lock().unwrap().push(asked);
         if let Some(router) = &self.moves {
             publish(router, 2);
         }
@@ -811,9 +845,21 @@ async fn a_placed_send_ends_when_its_placement_or_its_grant_is_gone() {
         };
         let effect = tokio::time::sleep(lease + Duration::from_millis(1));
         let sent = receiver
-            .send_placed(&renewals, &routing, &RuntimeHandle::new("runtime"), effect)
+            .send_placed(
+                &renewals as &dyn BoxedCustody,
+                renew_boxed,
+                &routing,
+                &RuntimeHandle::new("runtime"),
+                effect,
+            )
             .await;
         assert_eq!(sent.is_some(), finishes);
-        assert_eq!(*renewals.asked.lock().unwrap(), asked);
+        let renewed = renewals.asked.lock().unwrap();
+        assert_eq!(renewed.len(), asked);
+        // Every renewal gets the confirmed placement, the first one the confirmed deadline.
+        let placement = view.placement_revision();
+        assert!(renewed.iter().all(|(revision, _)| *revision == placement));
+        let deadline = receiver.receiver().valid_until;
+        assert!(renewed.first().is_none_or(|(_, first)| *first == deadline));
     }
 }

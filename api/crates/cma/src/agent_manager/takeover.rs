@@ -8,9 +8,10 @@ use cma_operation_runner::receiver::confirmation::{
     ReceiverConfirmation, ReceiverConfirmationPort,
 };
 use cma_operation_runner::receiver::custody::{
-    self, renewal::RenewableReceiver, request_matches, ActiveReceiverPurpose, ReceiverCustodyPort,
+    self, renewal::RenewableReceiver, request_matches, ActiveReceiverPurpose,
 };
-use cma_operation_runner::receiver::targets::{ReceiverTarget, ReceiverTargetParent};
+#[cfg(test)]
+use cma_operation_runner::receiver::targets::ReceiverTarget;
 use cma_sandbox_ops::revive_acquisition::{startup_receiver_opt_in, STARTUP_RECEIVER_REFRESH_MS};
 use layer2_core::{
     agent_ownership::WorkScope,
@@ -37,6 +38,8 @@ use {
 #[path = "takeover/store_port.rs"]
 mod mongo;
 #[cfg(test)]
+mod pinned_fixture;
+#[cfg(test)]
 pub(crate) mod receiver_gate_port;
 #[path = "takeover/renewal_port.rs"]
 mod renewal;
@@ -51,7 +54,8 @@ pub(crate) use cma_operation_runner::receiver::confirmation::{
 pub(crate) use cma_operation_runner::receiver::renewing_send::ConfirmedSandboxReceiver;
 pub(crate) use mongo::MongoOperationGrant;
 #[cfg(test)]
-pub(crate) use renewal::PinnedForTest;
+pub(crate) use pinned_fixture::confirmed_for_tests;
+pub(crate) use renewal::renew_workspace;
 use startup_rules::startup_receiver_candidate;
 use target_port::{reopen_receipt, TakeoverParent};
 
@@ -85,7 +89,7 @@ impl RequestForTest for CustodyRequest<'_> {
     }
 
     fn matches(&self, scope: &WorkScope<'_>, grant: &ReceiverGrant) -> bool {
-        request_matches::<DurableSandboxReceiverCustody>(*self, scope, grant)
+        request_matches(*self, scope, grant, TakeoverParent)
     }
 }
 
@@ -201,22 +205,7 @@ impl DurableSandboxReceiverCustody {
         scope: &WorkScope<'_>,
         ctx: &OperationContext,
     ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
-        custody::confirm_operation(self, scope, ctx).await
-    }
-}
-
-impl ReceiverCustodyPort for DurableSandboxReceiverCustody {
-    type Parent = Sandbox;
-    type Failure = SandboxStoreError;
-
-    // formal: no decision — Borrow the exact decoded Sandbox for the receiver rules.
-    fn target(parent: &Sandbox) -> impl ReceiverTargetParent + '_ {
-        TakeoverParent(parent)
-    }
-
-    // formal: no decision — Return the existing typed deadline error.
-    fn deadline_passed() -> SandboxStoreError {
-        custody_timeout()
+        custody::confirm_operation(self, scope, ctx, Self::undispatched_create).await
     }
 
     // formal: no decision — Forward the exact operation to the Store.
@@ -273,7 +262,7 @@ impl<'request> ReceiverConfirmationPort<CustodyRequest<'request>>
         request: CustodyRequest<'request>,
         grant: &ReceiverGrant,
     ) -> bool {
-        request_matches::<Self>(request, scope, grant)
+        request_matches(request, scope, grant, TakeoverParent)
     }
 
     // formal: no decision — Return the existing typed deadline error.
