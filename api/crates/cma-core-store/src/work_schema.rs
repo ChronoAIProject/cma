@@ -4,6 +4,7 @@ use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::bson::{Bson, Document};
 use settled_rollback::rules::{terminal_receipt_fence, TerminalReceipt, TerminalReceiptError};
 
+pub mod active_receiver;
 pub mod active_receiver_renewal;
 mod checkpoint_capture;
 pub mod envelope;

@@ -10,7 +10,6 @@ use layer2_core::sandbox::Sandbox;
 use mongodb::bson::Document;
 
 pub(crate) use admitted::ActiveReceiverPurpose;
-pub(super) use cma_core_store::work_schema::numbered_phase::exact_integer;
 pub(super) use cma_core_store::work_schema::sandbox_terminal_receipt_fence;
 pub(super) use envelope::{
     add_runtime_generation, for_collection, query, read, require, runtime_generation_matches,

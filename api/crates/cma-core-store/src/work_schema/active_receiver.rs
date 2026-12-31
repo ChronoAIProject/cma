@@ -1,43 +1,50 @@
-use super::*;
-use crate::sandbox::worker::{
-    credential_rotation::HISTORICAL_CREDENTIAL_WIRE_FENCE, CREDENTIAL_EXPIRY_MARGIN,
-    CREDENTIAL_ROTATION_AGE,
-};
-use crate::store::{sandbox_mongo::signed, MongoSandboxStore};
-use cma_core_store::work_schema::active_receiver_renewal::{
-    ActiveCredentialReceiverGrant, ACTIVE_RECEIVER_GRANT_MS,
-};
-use futures_util::TryStreamExt as _;
-use layer2_core::agent_ownership::{
-    DuePage, ScopedCandidate, ScopedCursor, WorkScope, PROTOCOL_VERSION,
-};
-use layer2_core::sandbox::store::{SandboxStoreError, MAX_PAGE_SIZE};
-use layer2_core::sandbox::SandboxStatus;
-use layer2_core::{sandbox_shard_id, SandboxId};
-use mongodb::bson::{doc, Bson};
+//! Discover due Sandbox work and reserve the Active receiver of one Sandbox.
+use std::future::Future;
+use std::time::Duration;
 
-mod renewal;
-mod retirement;
-pub(in crate::store) use retirement::{RetirementPage, SealedRetirement};
+use cma_sandbox_domain::placement::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
+use futures_util::TryStreamExt as _;
+use layer2_core::agent_ownership::PROTOCOL_VERSION;
+use layer2_core::sandbox::store::{SandboxStoreError, MAX_PAGE_SIZE};
+use layer2_core::sandbox::{Sandbox, SandboxStatus};
+use layer2_core::{sandbox_shard_id, SandboxId};
+use mongodb::bson::{doc, Bson, Document};
+
+use super::active_receiver_renewal::{
+    self, ActiveCredentialReceiverGrant, ACTIVE_RECEIVER_GRANT_MS,
+};
+use super::numbered_phase::exact_integer;
+use crate::{sandbox_storage::signed, CoreStore};
 
 /// The Sandbox-owned effect an Active receiver grant authorizes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ActiveReceiverPurpose {
+pub enum ActiveReceiverPurpose {
     /// Credential delivery; reservable only while a delivery is due.
     CredentialDelivery,
     /// A Workspace mutation on the Active runtime.
     Workspace,
 }
 
-pub(crate) type DueKey = (i64, SandboxId);
+pub type DueKey = (i64, SandboxId);
 
-impl MongoSandboxStore {
-    pub(crate) async fn due_sandbox_operations(
+/// The application's credential ages, unnumbered fence and row readers.
+#[derive(Clone, Copy)]
+pub struct ReceiverSettings {
+    pub rotation_age: Duration,
+    pub expiry_margin: Duration,
+    pub unnumbered_fence: u64,
+    pub exclude_quarantined: fn(Document) -> Document,
+    pub read_sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
+}
+
+impl CoreStore {
+    pub async fn due_sandbox_operations(
         &self,
         scope: &WorkScope<'_>,
         now_ms: i64,
         after: Option<&ScopedCursor<DueKey>>,
         limit: u16,
+        terminated_owners: impl Future<Output = Result<Vec<String>, SandboxStoreError>>,
     ) -> Result<DuePage<SandboxId, DueKey>, SandboxStoreError> {
         if limit == 0
             || limit > MAX_PAGE_SIZE
@@ -56,12 +63,7 @@ impl MongoSandboxStore {
             doc! { "op_lease.owner_member": "unclaimed" },
             doc! { "op_lease.lease_until_ms": { "$lte": now_ms } },
         ];
-        if let Ok(dead) =
-            crate::store::sandbox_transactions::MongoSandboxPhases::terminated_candidate_owners(
-                self, scope, now_ms,
-            )
-            .await
-        {
+        if let Ok(dead) = terminated_owners.await {
             if !dead.is_empty() {
                 ownership.push(doc! { "op_lease.owner_member": { "$in": dead } });
             }
@@ -81,7 +83,7 @@ impl MongoSandboxStore {
             ] });
         }
         let rows: Vec<Document> = self
-            .sandboxes
+            .sandboxes()
             .find(doc! { "$and": predicates })
             .projection(doc! { "_id": 1, "op_lease.lease_until_ms": 1, "shard_id": 1 })
             .sort(doc! { "op_lease.lease_until_ms": 1, "_id": 1 })
@@ -125,11 +127,12 @@ impl MongoSandboxStore {
         Ok(DuePage { candidates, next })
     }
 
-    pub(crate) async fn due_credential_deliveries(
+    pub async fn due_credential_deliveries(
         &self,
         scope: &WorkScope<'_>,
         after: Option<&SandboxId>,
         limit: u16,
+        settings: &ReceiverSettings,
     ) -> Result<Vec<(Sandbox, u64)>, SandboxStoreError> {
         if scope.buckets.is_empty() {
             return Ok(Vec::new());
@@ -138,7 +141,7 @@ impl MongoSandboxStore {
             "status": "active",
             "shard_id": { "$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>() },
             "$expr": { "$and": [
-                credential_delivery_due()?,
+                credential_delivery_due(settings)?,
                 { "$or": [
                     { "$in": [{ "$type": "$owner_epoch" }, ["missing", "null"]] },
                     { "$and": [
@@ -152,8 +155,8 @@ impl MongoSandboxStore {
             filter.insert("_id", doc! { "$gt": after.as_str() });
         }
         let rows: Vec<Document> = self
-            .sandboxes
-            .find(super::super::sandbox_quarantine::exclude(filter))
+            .sandboxes()
+            .find((settings.exclude_quarantined)(filter))
             .sort(doc! { "_id": 1 })
             .limit(i64::from(limit))
             .await
@@ -163,7 +166,7 @@ impl MongoSandboxStore {
             .map_err(discovery_unavailable)?;
         rows.into_iter()
             .map(|row| {
-                let sandbox = super::super::sandboxes::read_sandbox(&row)?;
+                let sandbox = (settings.read_sandbox)(&row)?;
                 let epoch = match row.get("owner_epoch") {
                     Some(Bson::Int64(epoch)) => *epoch,
                     Some(Bson::Int32(epoch)) => i64::from(*epoch),
@@ -180,28 +183,29 @@ impl MongoSandboxStore {
 
     /// Reserve receiver authority against the exact Active credential snapshot.
     /// A lost acknowledgement can be recovered only by a matching majority read.
-    pub(crate) async fn reserve_active_credential_receiver(
+    pub async fn reserve_active_credential_receiver(
         &self,
         scope: &WorkScope<'_>,
         sandbox: &Sandbox,
         observed_epoch: u64,
         purpose: ActiveReceiverPurpose,
+        settings: &ReceiverSettings,
     ) -> Result<Option<ActiveCredentialReceiverGrant>, SandboxStoreError> {
         let Some((mut filter, generation, fence)) =
-            active_receiver_snapshot(scope, sandbox, purpose)?
+            active_receiver_snapshot(scope, sandbox, purpose, settings)?
         else {
             return Ok(None);
         };
         if observed_epoch > 0 {
             if let Some(grant) = self
-                .read_active_credential_receiver(scope, sandbox, observed_epoch, purpose)
+                .read_active_credential_receiver(scope, sandbox, observed_epoch, purpose, settings)
                 .await?
             {
                 if grant.expires_at_ms - grant.server_now_ms > ACTIVE_RECEIVER_GRANT_MS / 2 {
                     return Ok(Some(grant));
                 }
                 if let Some(renewed) = self
-                    .renew_active_receiver(scope, sandbox, observed_epoch, purpose)
+                    .renew_active_receiver(scope, sandbox, observed_epoch, purpose, settings)
                     .await?
                 {
                     return Ok(Some(renewed));
@@ -239,7 +243,7 @@ impl MongoSandboxStore {
                 ] },
             ] },
         ] } }]);
-        let write = self.sandboxes.update_one(filter, vec![doc! { "$set": {
+        let write = self.sandboxes().update_one(filter, vec![doc! { "$set": {
             "owner_epoch": epoch_bson,
             "runtime_generation": generation,
             "active_credential_receiver": {
@@ -254,7 +258,7 @@ impl MongoSandboxStore {
         } }]).await;
 
         match self
-            .read_active_credential_receiver(scope, sandbox, epoch, purpose)
+            .read_active_credential_receiver(scope, sandbox, epoch, purpose, settings)
             .await?
         {
             Some(grant) => Ok(Some(grant)),
@@ -264,17 +268,18 @@ impl MongoSandboxStore {
 
     /// Prove the exact committed member, epoch, runtime and parent fence with a
     /// fresh majority read. This never extends or reserves a grant.
-    pub(crate) async fn read_active_credential_receiver(
+    pub async fn read_active_credential_receiver(
         &self,
         scope: &WorkScope<'_>,
         sandbox: &Sandbox,
         epoch: u64,
         purpose: ActiveReceiverPurpose,
+        settings: &ReceiverSettings,
     ) -> Result<Option<ActiveCredentialReceiverGrant>, SandboxStoreError> {
-        let Some(filter) = renewal::live_receiver_filter(scope, sandbox, epoch, purpose)? else {
+        let Some(filter) = live_receiver_filter(scope, sandbox, epoch, purpose, settings)? else {
             return Ok(None);
         };
-        self.sandboxes
+        self.sandboxes()
             .aggregate([
                 doc! { "$match": filter },
                 doc! { "$project": {
@@ -293,14 +298,30 @@ impl MongoSandboxStore {
             .map_err(discovery_unavailable)
     }
 
+    /// Extend the live grant of `epoch` and read an uncertain write back.
+    pub async fn renew_active_receiver(
+        &self,
+        scope: &WorkScope<'_>,
+        sandbox: &Sandbox,
+        epoch: u64,
+        purpose: ActiveReceiverPurpose,
+        settings: &ReceiverSettings,
+    ) -> Result<Option<ActiveCredentialReceiverGrant>, SandboxStoreError> {
+        let filter = live_receiver_filter(scope, sandbox, epoch, purpose, settings)?;
+        active_receiver_renewal::renew_active_receiver(&self.sandboxes(), filter, epoch, || {
+            self.read_active_credential_receiver(scope, sandbox, epoch, purpose, settings)
+        })
+        .await
+    }
+
     /// The Sandbox's committed receiver epoch, zero before one was established.
     /// An Active receiver reservation must observe this exact value.
-    pub(crate) async fn active_receiver_epoch(
+    pub async fn active_receiver_epoch(
         &self,
         sandbox: &SandboxId,
     ) -> Result<u64, SandboxStoreError> {
         let row = self
-            .sandboxes
+            .sandboxes()
             .find_one(doc! { "_id": sandbox.as_str() })
             .projection(doc! { "_id": 0, "owner_epoch": 1 })
             .await
@@ -315,10 +336,27 @@ impl MongoSandboxStore {
     }
 }
 
-fn active_receiver_snapshot(
+fn live_receiver_filter(
+    scope: &WorkScope<'_>,
+    sandbox: &Sandbox,
+    epoch: u64,
+    purpose: ActiveReceiverPurpose,
+    settings: &ReceiverSettings,
+) -> Result<Option<Document>, SandboxStoreError> {
+    active_receiver_renewal::live_receiver_filter(
+        active_receiver_snapshot(scope, sandbox, purpose, settings)?,
+        scope.member_instance_id,
+        epoch,
+        purpose == ActiveReceiverPurpose::CredentialDelivery,
+    )
+}
+
+/// The rows that qualify for a grant, with their runtime generation and write fence.
+pub fn active_receiver_snapshot(
     scope: &WorkScope<'_>,
     sandbox: &Sandbox,
     purpose: ActiveReceiverPurpose,
+    settings: &ReceiverSettings,
 ) -> Result<Option<(Document, i64, i64)>, SandboxStoreError> {
     let shard = sandbox_shard_id(sandbox.id.as_str());
     if sandbox.status != SandboxStatus::Active
@@ -341,7 +379,7 @@ fn active_receiver_snapshot(
         signed(generation, "Active receiver generation").map_err(SandboxStoreError::Corrupt)?;
     let lease = sandbox.operation_lease();
     let fence = signed(
-        lease.map_or(HISTORICAL_CREDENTIAL_WIRE_FENCE, |lease| lease.op_fence),
+        lease.map_or(settings.unnumbered_fence, |lease| lease.op_fence),
         "Active receiver write fence",
     )
     .map_err(SandboxStoreError::Corrupt)?;
@@ -359,11 +397,11 @@ fn active_receiver_snapshot(
     let purpose_match = match purpose {
         ActiveReceiverPurpose::CredentialDelivery => doc! { "$and": [
             { "$eq": ["$revision", signed(sandbox.revision, "Active receiver revision").map_err(SandboxStoreError::Corrupt)?] },
-            credential_delivery_due()?,
+            credential_delivery_due(settings)?,
         ] },
         ActiveReceiverPurpose::Workspace => doc! { "$literal": true },
     };
-    let filter = super::super::sandbox_quarantine::exclude(doc! {
+    let filter = (settings.exclude_quarantined)(doc! {
         "_id": sandbox.id.as_str(),
         "owner": sandbox.owner.as_str(),
         "status": "active",
@@ -379,11 +417,11 @@ fn active_receiver_snapshot(
     Ok(Some((filter, generation, fence)))
 }
 
-fn credential_delivery_due() -> Result<Document, SandboxStoreError> {
+fn credential_delivery_due(settings: &ReceiverSettings) -> Result<Document, SandboxStoreError> {
     let rotation_age =
-        i64::try_from(CREDENTIAL_ROTATION_AGE.as_millis()).map_err(discovery_unavailable)?;
+        i64::try_from(settings.rotation_age.as_millis()).map_err(discovery_unavailable)?;
     let expiry_margin =
-        i64::try_from(CREDENTIAL_EXPIRY_MARGIN.as_millis()).map_err(discovery_unavailable)?;
+        i64::try_from(settings.expiry_margin.as_millis()).map_err(discovery_unavailable)?;
     Ok(doc! { "$and": [
         { "$or": [
             { "$eq": [{ "$type": "$record.credential.pending" }, "object"] },
