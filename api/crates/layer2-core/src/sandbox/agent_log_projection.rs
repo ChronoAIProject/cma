@@ -1,10 +1,11 @@
 //! Incremental semantic facts. Text remains in the original immutable events;
 //! neither a long turn nor a long history grows this current-state record.
+use cma_conversation_domain::agent_usage::UsageFold;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    agent_reads_usage::UsageFold, Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery,
-    AgentOperationKind, AgentTranscriptRole, AgentTurnOutcome, AgentTurnUsage, AgentUsage,
+    Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationKind,
+    AgentTranscriptRole, AgentTurnOutcome, AgentTurnUsage, AgentUsage,
 };
 
 mod legacy;
@@ -59,7 +60,7 @@ pub struct AgentLogProjectionState {
     #[serde(deserialize_with = "required_nullable")]
     pub steering: Option<(u64, String)>,
     pub unconsumed_queue: Vec<AgentLogQueuedReference>,
-    usage: UsageFold,
+    usage: UsageFold<AgentUsage>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

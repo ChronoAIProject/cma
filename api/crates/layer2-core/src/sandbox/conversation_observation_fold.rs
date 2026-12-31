@@ -1,3 +1,7 @@
+use cma_conversation_domain::agent_usage::{
+    usage_advanced, TurnUsage, UsageProgress, UsageSnapshot,
+};
+
 use super::conversation_fold::{changed, FoldedConversationUpdate};
 use super::{
     Agent, AgentConversationError, AgentLogKind, AgentMessageAssembly, AgentTurnUsage,
@@ -92,70 +96,39 @@ pub(super) fn usage(
         return Ok(FoldedConversationUpdate::Quiet(assembly.clone()));
     }
     let previous = current.conversation.observations.usage.as_ref();
-    let mut next = previous.cloned().unwrap_or_default();
-    let same = previous.is_some_and(|p| p.conversation_id == *conversation_id);
-    // Explicit consumed-counter resets carry no consumed tokens themselves.
-    // Context usage may fall at compaction; lifetime usage never does.
-    let delta = if observation.counters_reset
-        && observation.input_tokens == 0
-        && observation.output_tokens == 0
-    {
-        (0, 0)
-    } else if same {
-        if observation.input_tokens < next.source_input
-            || observation.output_tokens < next.source_output
-        {
-            // A regressing snapshot without an explicit reset is ambiguous. Do
-            // not turn replay, estimates, or missing evidence into consumption.
-            return Ok(FoldedConversationUpdate::Quiet(assembly.clone()));
-        }
-        (
-            observation.input_tokens - next.source_input,
-            observation.output_tokens - next.source_output,
-        )
-    } else {
-        (observation.input_tokens, observation.output_tokens)
+    // Context usage may fall at compaction; lifetime usage never does. A resume snapshot
+    // for the previous source turn updates the lifetime baseline only, and a falling one
+    // without an explicit reset is ambiguous, so replay never turns into consumption.
+    let Some(advanced) = usage_advanced(
+        previous.map(usage_progress),
+        previous.is_some_and(|usage| usage.conversation_id == *conversation_id),
+        previous.is_some_and(|usage| usage.source_turn == observation.turn_id),
+        current.conversation.active_turn,
+        UsageSnapshot {
+            input_tokens: observation.input_tokens,
+            output_tokens: observation.output_tokens,
+            last_input_tokens: observation.last_input_tokens,
+            last_output_tokens: observation.last_output_tokens,
+            counters_reset: observation.counters_reset,
+        },
+    ) else {
+        return Ok(FoldedConversationUpdate::Quiet(assembly.clone()));
     };
-    next.input_tokens = next.input_tokens.saturating_add(delta.0);
-    next.output_tokens = next.output_tokens.saturating_add(delta.1);
-    if let Some(turn_sequence) = current.conversation.active_turn {
-        let newly_seen_turn = next
-            .current_turn
-            .as_ref()
-            .is_none_or(|t| t.turn_sequence != turn_sequence);
-        let turn = next.current_turn.get_or_insert(AgentTurnUsage {
-            turn_sequence,
-            input_tokens: 0,
-            output_tokens: 0,
-        });
-        if newly_seen_turn {
-            *turn = AgentTurnUsage {
-                turn_sequence,
-                input_tokens: 0,
-                output_tokens: 0,
-            };
-        }
-        let turn_delta = if previous.is_none() {
-            (
-                observation.last_input_tokens,
-                observation.last_output_tokens,
-            )
-        } else {
-            delta
-        };
-        // A resume snapshot for the previous source turn can update the lifetime
-        // baseline without attributing historical usage to a newly admitted turn.
-        if !newly_seen_turn || previous.is_none() || next.source_turn != observation.turn_id {
-            turn.input_tokens = turn.input_tokens.saturating_add(turn_delta.0);
-            turn.output_tokens = turn.output_tokens.saturating_add(turn_delta.1);
-        }
-    }
-    next.conversation_id = conversation_id.clone();
-    next.source_turn = observation.turn_id.clone();
-    next.source_input = observation.input_tokens;
-    next.source_output = observation.output_tokens;
-    next.context_used = observation.context_used;
-    next.context_window = observation.context_window;
+    let next = AgentUsageCheckpoint {
+        conversation_id: conversation_id.clone(),
+        source_turn: observation.turn_id.clone(),
+        source_input: advanced.source_input,
+        source_output: advanced.source_output,
+        input_tokens: advanced.input_tokens,
+        output_tokens: advanced.output_tokens,
+        context_used: observation.context_used,
+        context_window: observation.context_window,
+        current_turn: advanced.turn.map(|turn| AgentTurnUsage {
+            turn_sequence: turn.turn_sequence,
+            input_tokens: turn.input_tokens,
+            output_tokens: turn.output_tokens,
+        }),
+    };
     if previous == Some(&next) {
         return Ok(FoldedConversationUpdate::Quiet(assembly.clone()));
     }
@@ -171,6 +144,20 @@ pub(super) fn usage(
         false,
         at,
     )
+}
+
+fn usage_progress(usage: &AgentUsageCheckpoint) -> UsageProgress {
+    UsageProgress {
+        source_input: usage.source_input,
+        source_output: usage.source_output,
+        input_tokens: usage.input_tokens,
+        output_tokens: usage.output_tokens,
+        turn: usage.current_turn.map(|turn| TurnUsage {
+            turn_sequence: turn.turn_sequence,
+            input_tokens: turn.input_tokens,
+            output_tokens: turn.output_tokens,
+        }),
+    }
 }
 
 fn usage_log(usage: &AgentUsageCheckpoint) -> AgentLogKind {

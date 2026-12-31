@@ -7,12 +7,12 @@ use crate::seconds_from_rfc3339;
 
 use super::queued_message::queued_message_origin_sequence;
 
-use super::agent_reads_usage::UsageFold;
 use super::{
     Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationKind,
     AgentTranscript, AgentTranscriptMessage, AgentTranscriptRole, AgentTranscriptTurn,
     AgentTurnOutcome, AgentUsage, AgentUsageReading, TypedFailure,
 };
+use cma_conversation_domain::agent_usage::UsageFold;
 
 pub(super) struct AgentLogProjection {
     pub(super) transcript: AgentTranscript,

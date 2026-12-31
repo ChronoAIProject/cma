@@ -788,6 +788,59 @@ items = [
     "message_checkpoint::same_number",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Add up the token usage of an Agent across runtime generations, and count only what a later usage snapshot adds."
+items = [
+    "agent_usage",
+    "agent_usage::TurnUsage",
+    "agent_usage::TurnUsage::input_tokens",
+    "agent_usage::TurnUsage::output_tokens",
+    "agent_usage::TurnUsage::turn_sequence",
+    "agent_usage::UsageCounters",
+    "agent_usage::UsageCounters::closed_input",
+    "agent_usage::UsageCounters::closed_output",
+    "agent_usage::UsageCounters::context_used",
+    "agent_usage::UsageCounters::context_window",
+    "agent_usage::UsageCounters::generation",
+    "agent_usage::UsageCounters::input_peak",
+    "agent_usage::UsageCounters::output_peak",
+    "agent_usage::UsageFold",
+    "agent_usage::UsageFold::observe",
+    "agent_usage::UsageFold::observed",
+    "agent_usage::UsageFold::open_generation",
+    "agent_usage::UsageFold::reading",
+    "agent_usage::UsageProgress",
+    "agent_usage::UsageProgress::input_tokens",
+    "agent_usage::UsageProgress::output_tokens",
+    "agent_usage::UsageProgress::source_input",
+    "agent_usage::UsageProgress::source_output",
+    "agent_usage::UsageProgress::turn",
+    "agent_usage::UsageRecord",
+    "agent_usage::UsageRecord::Usage",
+    "agent_usage::UsageRecord::cumulative_usage",
+    "agent_usage::UsageSnapshot",
+    "agent_usage::UsageSnapshot::counters_reset",
+    "agent_usage::UsageSnapshot::input_tokens",
+    "agent_usage::UsageSnapshot::last_input_tokens",
+    "agent_usage::UsageSnapshot::last_output_tokens",
+    "agent_usage::UsageSnapshot::output_tokens",
+    "agent_usage::UsageTotals",
+    "agent_usage::UsageTotals::context_used",
+    "agent_usage::UsageTotals::context_window",
+    "agent_usage::UsageTotals::input_tokens",
+    "agent_usage::UsageTotals::output_tokens",
+    "agent_usage::turn_usage_counted",
+    "agent_usage::usage_advanced",
+    "agent_usage::usage_consumed",
+    "agent_usage::usage_from_summary",
+    "agent_usage::usage_generation_opened",
+    "agent_usage::usage_observed",
+    "agent_usage::usage_sum",
+    "agent_usage::usage_summary_source_valid",
+    "agent_usage::usage_totals",
+]
+
 [[package.metadata.cma.does_not]]
 check = "clippy"
 text = "Keep ambient observations and operations outside the conversation decisions."

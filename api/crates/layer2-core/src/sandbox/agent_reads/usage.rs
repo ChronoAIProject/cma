@@ -1,6 +1,7 @@
+use cma_conversation_domain::agent_usage::UsageFold;
+
 use crate::seconds_from_rfc3339;
 
-use super::super::agent_reads_usage::UsageFold;
 use super::super::{Agent, AgentLogEntry, AgentLogKind, AgentUsage, AgentUsageReading};
 
 /// Fold only the durable rows that can change usage. This keeps the legacy
