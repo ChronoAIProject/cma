@@ -465,6 +465,50 @@ pub fn check_publication_retry(
     assert(newer && !same_generation_replacement);
 }
 
+pub fn check_approval_consent_read(independent: Option<Option<u64>>) {
+    use cma_auth::auth::owner_renewal_rules::should_read_approval_consent;
+    let observed = should_read_approval_consent(independent);
+    let absent = should_read_approval_consent::<u64>(None);
+    let no_expiry = should_read_approval_consent::<u64>(Some(None));
+    let expiring = should_read_approval_consent(Some(Some(7u64)));
+    assert(!absent && no_expiry && expiring); // checks approval_consent_read_rule with check_approval_consent_read in owner_renewal::approval_evidence_uses_only_independent_credentials
+    assert(observed == independent.is_some());
+}
+
+pub fn check_unavailable_token(presence: Option<bool>) {
+    use cma_auth::auth::owner_renewal_rules::renewal_token_unavailable_requires_approval;
+    let observed = renewal_token_unavailable_requires_approval(presence);
+    let absent = renewal_token_unavailable_requires_approval(Some(false));
+    let present = renewal_token_unavailable_requires_approval(Some(true));
+    let unknown = renewal_token_unavailable_requires_approval(None);
+    assert(absent && !present && !unknown); // checks renewal_token_unavailable_rule with check_unavailable_token in owner_renewal::unavailable_token_requires_confirmed_owner_absence
+    assert(observed == (presence == Some(false)));
+}
+
+pub fn check_renewal_wake_report(outcome: Result<Result<(), u64>, u64>) {
+    use cma_auth::auth::owner_renewal_rules::renewal_wake_needs_log;
+    let logged = renewal_wake_needs_log(outcome);
+    let completed = renewal_wake_needs_log::<u64, u64>(Ok(Ok(())));
+    let failed = renewal_wake_needs_log::<u64, u64>(Ok(Err(17)));
+    let timed_out = renewal_wake_needs_log::<u64, u64>(Err(19));
+    assert(!completed && failed && timed_out); // checks renewal_wake_report_rule with check_renewal_wake_report in owner_renewal::wake_reports_only_incomplete_attempts
+    match outcome {
+        Ok(Ok(())) => assert(!logged),
+        Ok(Err(_)) | Err(_) => assert(logged),
+    }
+}
+
+pub fn check_renewal_consent_observation(read: Result<Option<u64>, ()>) {
+    use cma_auth::auth::owner_renewal_rules::observed_renewal_consent;
+    let evidence = observed_renewal_consent(read);
+    let observed = observed_renewal_consent(Ok(Some(17u64)));
+    let missing = observed_renewal_consent::<u64>(Ok(None));
+    let unsupported = observed_renewal_consent::<u64>(Err(()));
+    assert(observed == Some(17u64) && missing.is_none() && unsupported.is_none()); // checks renewal_consent_observation_rule with check_renewal_consent_observation in owner_renewal::consent_evidence_preserves_the_exact_available_value
+    assert(read.is_err() ==> evidence.is_none());
+    assert(read.is_ok() ==> evidence == read.unwrap());
+}
+
 pub fn check_sandbox_renewal_authority(
     approved_ms: i64,
     present: bool,

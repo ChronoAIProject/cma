@@ -22,6 +22,28 @@ pub open spec fn approval_expiry_result(
     &&& (route == ApprovalBearerRoute::Expired) == (valid && expiry.unwrap() < now)
 }
 
+pub open spec fn approval_consent_read_rule<T>(independent: Option<Option<T>>, read: bool) -> bool {
+    read == independent.is_some()
+}
+
+pub open spec fn renewal_token_unavailable_rule(presence: Option<bool>, requires_approval: bool) -> bool {
+    requires_approval == (presence == Some(false))
+}
+
+pub open spec fn renewal_wake_report_rule<E, T>(outcome: Result<Result<(), E>, T>, log: bool) -> bool {
+    match outcome {
+        Ok(result) => log == result.is_err(),
+        Err(_) => log,
+    }
+}
+
+pub open spec fn renewal_consent_observation_rule<T>(read: Result<Option<T>, ()>, evidence: Option<T>) -> bool {
+    match read {
+        Ok(grant) => evidence == grant,
+        Err(()) => evidence.is_none(),
+    }
+}
+
 pub open spec fn renewal_allowed(
     approval: i64,
     present: bool,

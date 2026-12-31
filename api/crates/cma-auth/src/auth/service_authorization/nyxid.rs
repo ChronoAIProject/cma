@@ -128,6 +128,7 @@ impl Nyxid {
     }
 }
 
+// formal: core — Read consent from the configured provider and keep only its observed evidence. | renewal_consent_observation_rule
 async fn renewal_consent(
     auth: &AuthState,
     token: &str,
@@ -141,7 +142,7 @@ async fn renewal_consent(
         return Ok(None);
     };
     let base = base_url.trim_end_matches('/');
-    match protocol::read_consent(
+    let observation = match protocol::read_consent(
         auth.http
             .get(format!("{base}/api/v1/users/me/consents"))
             .bearer_auth(token),
@@ -150,10 +151,14 @@ async fn renewal_consent(
     .await?
     {
         ConsentRead::Available(consent) => Ok(consent),
-        ConsentRead::UnsupportedCredential => Ok(None),
-    }
+        ConsentRead::UnsupportedCredential => Err(()),
+    };
+    Ok(super::super::owner_renewal_rules::observed_renewal_consent(
+        observation,
+    ))
 }
 
+// formal: no decision — Project the grant ID from the provider's validated consent version.
 pub(super) async fn approval_consent_id(
     auth: &AuthState,
     token: &str,
@@ -167,6 +172,7 @@ pub(super) async fn approval_consent_id(
 }
 
 /// Check the exact provider service IDs carried by an already prepared mint.
+// formal: core — Read the provider's consent version and check every prepared service ID. | renewal_scope_coverage
 pub(super) async fn renewal_grant(
     auth: &AuthState,
     token: &SecretValue,
