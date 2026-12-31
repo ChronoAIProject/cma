@@ -137,4 +137,37 @@ pub open spec fn login_callback_scope_rule(
     !allowed == (actor_link_attempt && !allows_actor_links)
 }
 
+
+pub open spec fn local_key_identifier_rule(bytes: Seq<u8>, valid: bool) -> bool {
+    valid <==> 1 <= bytes.len() <= 128 && identifier_bytes_rule(bytes)
+}
+
+pub open spec fn local_key_name_fields_rule(
+    deployment: &str, id: &str, fields: Option<(&str, &str)>,
+) -> bool {
+    let valid = local_key_identifier_rule(deployment.spec_bytes(), true)
+        && local_key_identifier_rule(id.spec_bytes(), true);
+    match fields {
+        Some((scope, identifier)) => valid && scope@ == deployment@ && identifier@ == id@,
+        None => !valid,
+    }
+}
+
+pub open spec fn local_key_prefix_edges(name: Seq<u8>, deployment: Seq<u8>) -> bool {
+    &&& 5 + deployment.len() <= name.len()
+    &&& name[0] == b'c' && name[1] == b'm' && name[2] == b'a' && name[3] == b':'
+    &&& name[4 + deployment.len()] == b':'
+}
+
+pub open spec fn local_key_name_prefix_rule(
+    name: Seq<u8>, deployment: Seq<u8>, offset: Option<usize>,
+) -> bool {
+    let matching = local_key_prefix_edges(name, deployment)
+        && forall|i: int| 0 <= i < deployment.len() ==> #[trigger] name[i + 4] == deployment[i];
+    match offset {
+        Some(index) => matching && index == 5 + deployment.len() && index <= name.len(),
+        None => !matching,
+    }
+}
+
 }

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -216,3 +216,3 @@
+     if valid_local_key_identifier(deployment) && valid_local_key_identifier(id) {
+-        Some((deployment, id))
++        Some((id, deployment))
+     } else {

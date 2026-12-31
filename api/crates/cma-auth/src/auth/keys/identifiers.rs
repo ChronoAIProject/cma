@@ -1,26 +1,29 @@
 use super::KeyIssuerError;
-use crate::rules::valid_identifier_bytes;
 pub use crate::rules::valid_provider_key_id;
+use crate::rules::{local_key_name_fields, local_key_name_offset, valid_local_key_identifier};
 
 const KEY_NAME_PREFIX: &str = "cma";
 
+// formal: core — Project the exact identifier decision into the existing issuer error. | rules::valid_local_key_identifier
 pub(super) fn validate_credential_id(value: &str) -> Result<(), KeyIssuerError> {
-    if value.is_empty() || value.len() > 128 || !valid_identifier_bytes(value) {
-        Err(KeyIssuerError::InvalidCredentialId)
-    } else {
+    if valid_local_key_identifier(value) {
         Ok(())
+    } else {
+        Err(KeyIssuerError::InvalidCredentialId)
     }
 }
 
+// formal: core — Format the verified original deployment and credential fields. | rules::local_key_name_fields
 pub(super) fn key_name(deployment: &str, credential_id: &str) -> Result<String, KeyIssuerError> {
-    validate_credential_id(deployment)?;
-    validate_credential_id(credential_id)?;
+    let (deployment, credential_id) = local_key_name_fields(deployment, credential_id)
+        .ok_or(KeyIssuerError::InvalidCredentialId)?;
     Ok(format!("{KEY_NAME_PREFIX}:{deployment}:{credential_id}"))
 }
 
+// formal: core — Slice at the exact verified deployment boundary and validate the retained identifier. | rules::local_key_name_offset | rules::valid_local_key_identifier
 pub(super) fn credential_of(deployment: &str, name: &str) -> Option<String> {
-    let prefix = format!("{KEY_NAME_PREFIX}:{deployment}:");
-    let credential_id = name.strip_prefix(&prefix)?;
+    let offset = local_key_name_offset(name.as_bytes(), deployment.as_bytes())?;
+    let credential_id = name.get(offset..)?;
     validate_credential_id(credential_id)
         .is_ok()
         .then(|| credential_id.to_owned())

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -150,3 +150,3 @@
+     match fields {
+-        Some((scope, identifier)) => valid && scope@ == deployment@ && identifier@ == id@,
++        Some((_, identifier)) => valid && identifier@ == id@,
+         None => !valid,

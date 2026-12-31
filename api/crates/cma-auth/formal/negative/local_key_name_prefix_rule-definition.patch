@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -167,3 +167,3 @@
+     match offset {
+-        Some(index) => matching && index == 5 + deployment.len() && index <= name.len(),
++        Some(index) => matching && index <= name.len(),
+         None => !matching,

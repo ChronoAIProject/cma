@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -248,3 +248,3 @@
+     }
+-    Some(5 + deployment.len())
+-}
++    Some(4 + deployment.len())
++}

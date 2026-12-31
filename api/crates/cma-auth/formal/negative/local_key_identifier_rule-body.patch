@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -207,3 +207,3 @@
+     let bytes = value.as_bytes();
+-    !bytes.is_empty() && bytes.len() <= 128 && valid_identifier_bytes(value)
++    bytes.len() <= 128 && valid_identifier_bytes(value)
+ }

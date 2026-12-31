@@ -198,3 +198,57 @@ pub fn browser_refresh_custody_matches(
 pub fn login_callback_accepts_attempt(allows_actor_links: bool, actor_link_attempt: bool) -> bool {
     allows_actor_links || !actor_link_attempt
 }
+
+// Rule — Deployment and credential identifiers in CMA-owned key names use one to 128 identifier bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid =>
+    ensures local_key_identifier_rule(value.spec_bytes(), valid),
+))]
+pub fn valid_local_key_identifier(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    !bytes.is_empty() && bytes.len() <= 128 && valid_identifier_bytes(value)
+}
+
+// Rule — Key-name rendering receives both original identifiers only when both are valid.
+#[cfg_attr(verus_keep_ghost, verus_spec(fields =>
+    ensures local_key_name_fields_rule(deployment, id, fields),
+))]
+pub fn local_key_name_fields<'a>(deployment: &'a str, id: &'a str) -> Option<(&'a str, &'a str)> {
+    if valid_local_key_identifier(deployment) && valid_local_key_identifier(id) {
+        Some((deployment, id))
+    } else {
+        None
+    }
+}
+
+// Rule — Return the exact credential offset only for the matching CMA deployment prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(offset =>
+    ensures local_key_name_prefix_rule(name@, deployment@, offset),
+))]
+pub fn local_key_name_offset(name: &[u8], deployment: &[u8]) -> Option<usize> {
+    if name.len() < 5
+        || deployment.len() > name.len() - 5
+        || name[0] != b'c'
+        || name[1] != b'm'
+        || name[2] != b'a'
+        || name[3] != b':'
+        || name[4 + deployment.len()] != b':'
+    {
+        return None;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            5 + deployment.len() <= name.len(),
+            local_key_prefix_edges(name@, deployment@),
+            index <= deployment.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] name@[i + 4] == deployment@[i],
+        decreases deployment.len() - index,
+    ))]
+    while index < deployment.len() {
+        if name[4 + index] != deployment[index] {
+            return None;
+        }
+        index += 1;
+    }
+    Some(5 + deployment.len())
+}

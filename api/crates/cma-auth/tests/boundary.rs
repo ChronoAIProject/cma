@@ -700,3 +700,6 @@ mod bearer_admission;
 
 #[path = "boundary/bot_key_owner.rs"]
 mod bot_key_owner;
+
+#[path = "boundary/local_key_name.rs"]
+mod local_key_name;

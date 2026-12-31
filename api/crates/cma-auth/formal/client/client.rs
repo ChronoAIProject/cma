@@ -601,3 +601,5 @@ include!("standing_selection_client.rs");
 mod bearer_admission_client;
 
 mod bot_key_owner_client;
+
+mod local_key_name_client;
