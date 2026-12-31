@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/schema/rules.rs
++++ b/src/agent_log_segments/schema/rules.rs
+@@ -168,3 +168,3 @@
+         InventoryObservation::Agents { segmented } => !segmented,
+-        InventoryObservation::Steps { pending } => pending == 0,
++        InventoryObservation::Steps { pending } => pending <= 1,
+         InventoryObservation::Partial => false,

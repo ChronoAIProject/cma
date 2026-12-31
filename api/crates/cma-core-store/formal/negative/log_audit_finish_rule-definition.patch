@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules_spec.rs
++++ b/src/agent_log_storage/inactivity/audit/rules_spec.rs
+@@ -99,3 +99,3 @@
+ pub open spec fn log_audit_finish_rule(through: u64, head: u64, finished: bool) -> bool {
+-    finished == (through == head)
++    (through == head) ==> finished
+ }

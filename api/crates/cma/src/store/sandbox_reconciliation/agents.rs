@@ -468,7 +468,8 @@ async fn bounded_source(
     agent: &Agent,
     session: &mut ClientSession,
 ) -> Result<Option<Source>, ApplyError> {
-    use crate::store::agent_log_integrity::{exact_recovery_head, trusted_summary};
+    use crate::store::agent_log_integrity::trusted_summary;
+    use cma_core_store::agent_log_storage::recovery::exact_recovery_head;
     measure("log_bounded", async {
         let row = store
             .agents
@@ -489,9 +490,10 @@ async fn bounded_source(
             .await?
             .map(|summary| Source::Legacy(Box::new(summary)))
         } else {
-            exact_recovery_head(store, agent, &row, session)
+            let head = agent.conversation.last_seq;
+            exact_recovery_head(store, &agent.id, head, &row, session)
                 .await?
-                .then_some(Source::Head(agent.conversation.last_seq))
+                .then_some(Source::Head(head))
         };
         Ok(result)
     })

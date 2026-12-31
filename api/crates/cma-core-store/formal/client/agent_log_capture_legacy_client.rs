@@ -1,5 +1,6 @@
 use cma_core_store::agent_log_segments::capture_legacy::rules::{
-    admits_full_capture, capture_complete, capture_row, observe_generation, Generation,
+    admits_full_capture, capture_complete, capture_row, observe_generation, observed_bytes,
+    Generation,
 };
 use vstd::prelude::*;
 
@@ -35,6 +36,12 @@ fn opening_and_retirement_keep_independent_maxima() {
     let retired = observe_generation(4, 2, Generation::Retired(3));
     let older = observe_generation(4, 2, Generation::Opened(1));
     assert(opened == (7u64, 2u64) && retired == (4u64, 3u64) && older == (4u64, 2u64)); // checks legacy_capture_generation_rule with opening_and_retirement_keep_independent_maxima in agent_log_capture_legacy::legacy_capture_qualifies_complete_original_rows
+}
+
+fn a_returned_row_reports_its_exact_size(row: &[u8]) {
+    let returned = observed_bytes(Some(row));
+    let end = observed_bytes(None);
+    assert(returned == Some(row@.len() as usize) && end is None); // checks legacy_observed_row_rule with a_returned_row_reports_its_exact_size in agent_log_capture_legacy::a_returned_row_reports_its_size_and_the_end_reports_none
 }
 
 }

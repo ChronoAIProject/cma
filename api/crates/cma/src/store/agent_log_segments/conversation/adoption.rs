@@ -58,7 +58,7 @@ pub(in crate::store) async fn prepare(
     let Some((current, operation)) = result.map_err(domain_error)? else {
         return Ok(None);
     };
-    let (admission, bootstrap) = crate::store::agent_log::keyed::preparation::prepare(
+    let (admission, bootstrap) = crate::store::agent_log::keyed::prepare(
         store,
         &current,
         &operation,

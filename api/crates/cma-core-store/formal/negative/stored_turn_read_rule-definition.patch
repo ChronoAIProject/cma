@@ -1,0 +1,7 @@
+--- a/src/agent_log_codec/turn_spec.rs
++++ b/src/agent_log_codec/turn_spec.rs
+@@ -87,3 +87,3 @@
+         StoredOrdinal::Int64(value) => indexed_turn_read_rule(sequence, value, turn_text, event, result),
+-        StoredOrdinal::Other => !result,
++        StoredOrdinal::Other => true,
+     }

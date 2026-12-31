@@ -93,3 +93,50 @@ fn retained_turn_matches_the_agent_row_and_embedded_start() {
     };
     assert!(!validate_turn_witness("agt_fixture", 7, Some(&wrong)));
 }
+
+#[test]
+fn a_source_row_names_only_the_creation_and_the_start_of_a_turn() {
+    use cma_core_store::agent_log_segments::reads::{source::SourceEvent, source_event};
+    super::agent_log_events::assert_names(
+        |kind| match source_event(kind) {
+            SourceEvent::Created => "created".into(),
+            SourceEvent::TurnStarted(turn) => format!("started {turn}"),
+            SourceEvent::Other => "other".into(),
+        },
+        &[("Created", "created"), ("TurnStarted", "started 11")],
+        "other",
+    );
+}
+
+#[test]
+fn only_the_creation_names_its_workspace_and_worktree() {
+    use cma_core_store::agent_log_segments::reads::creation_location;
+    super::agent_log_events::assert_names(
+        |kind| match creation_location(kind) {
+            Some((workspace, worktree)) => format!("{workspace} {worktree}"),
+            None => "none".into(),
+        },
+        &[("Created", "wks_fixture wtr_fixture")],
+        "none",
+    );
+}
+
+#[test]
+fn only_a_command_error_asks_for_the_index_again() {
+    use cma_core_store::agent_log_segments::source_keys::is_command_error;
+    use mongodb::{
+        bson::{deserialize_from_document, doc},
+        error::{Error, ErrorKind, WriteFailure},
+    };
+    let row = || doc! {"code":27,"codeName":"IndexNotFound","errmsg":"synthetic"};
+    let command = ErrorKind::Command(deserialize_from_document(row()).unwrap());
+    assert!(is_command_error(&Error::from(command)));
+    let concern = deserialize_from_document(row()).unwrap();
+    for other in [
+        Error::from(ErrorKind::Write(WriteFailure::WriteConcernError(concern))),
+        Error::from(std::io::Error::other("synthetic")),
+        Error::custom("synthetic"),
+    ] {
+        assert!(!is_command_error(&other), "{other:?}");
+    }
+}

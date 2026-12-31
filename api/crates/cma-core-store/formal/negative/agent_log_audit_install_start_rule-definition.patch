@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules_spec.rs
++++ b/src/agent_log_segments/audit/rules_spec.rs
+@@ -172,3 +172,3 @@
+     &&& (start is Installed) == (status is Installed)
+-    &&& (start is Ready) == (status is Complete && expires == 0 && !staged)
++    &&& (start is Ready) == (status is Complete && !staged && !(start is Refused))
+ }

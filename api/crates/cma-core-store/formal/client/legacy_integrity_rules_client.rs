@@ -1,5 +1,6 @@
 use cma_core_store::agent_log_storage::legacy_integrity_rules::{
-    after_head, encoded_byte_count, quarantine_write, LegacyQuarantine,
+    after_head, encoded_byte_count, integrity_hash, quarantine_write, HashRefusal,
+    LegacyQuarantine, StoredHash,
 };
 use vstd::prelude::*;
 
@@ -43,6 +44,18 @@ pub fn quarantine_uses_one_observed_incarnation() {
         && plan.reason.0@ == "reason"@ && plan.reason.1@ == "integrity_validation_failed"@
         && plan.observed.0@ == "observed_head"@ && plan.observed.1 == 19;
     assert(exact); // checks legacy_integrity_quarantine with legacy_integrity_rules_client::quarantine_uses_one_observed_incarnation in agent_log_strand_c::legacy_integrity_exact_byte_count_and_quarantine_plan
+}
+
+pub fn only_a_complete_generic_digest_is_a_hash(digest: &[u8]) {
+    let missing = integrity_hash(StoredHash::Missing);
+    let other = integrity_hash(StoredHash::Other);
+    let special = integrity_hash(StoredHash::Binary { generic: false, bytes: digest });
+    let read = integrity_hash(StoredHash::Binary { generic: true, bytes: digest });
+    let ghost exact = missing == Err::<&[u8], HashRefusal>(HashRefusal::Missing)
+        && other == Err::<&[u8], HashRefusal>(HashRefusal::NotBinary)
+        && special == Err::<&[u8], HashRefusal>(HashRefusal::Shape)
+        && (match read { Ok(hash) => hash@ == digest@ && digest@.len() == 32, Err(refusal) => refusal is Shape && digest@.len() != 32 });
+    assert(exact); // checks legacy_integrity_hash with legacy_integrity_rules_client::only_a_complete_generic_digest_is_a_hash in agent_log_bson_views::an_integrity_hash_is_a_complete_generic_digest
 }
 
 }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules_spec.rs
++++ b/src/agent_log_segments/audit/rules_spec.rs
+@@ -93,3 +93,3 @@
+ ) -> bool {
+-    admitted == (owner < entry && fact == Some(QueuedFact { sequence: owner, consumed_by: None }))
++    admitted == (owner <= entry && fact == Some(QueuedFact { sequence: owner, consumed_by: None }))
+ }

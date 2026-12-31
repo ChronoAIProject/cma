@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -426,3 +426,3 @@
+     let clean = errors is Missing || errors == ReplyErrors::List(0);
+-    result == (full && clean && !concern)
++    result ==> (full && clean && !concern)
+ }

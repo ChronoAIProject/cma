@@ -66,4 +66,27 @@ pub open spec fn turn_digits_rule(value: u64, text: Seq<char>) -> bool {
     &&& decimal_value(text) == value as int
 }
 
+pub open spec fn turn_event_rule(event: LogEvent, result: TurnEvent) -> bool {
+    match event {
+        LogEvent::TurnStarted(turn) => result == TurnEvent::Started(turn),
+        LogEvent::TurnCompleted(turn) => result == TurnEvent::Finished(turn),
+        LogEvent::TurnFailed(turn) => result == TurnEvent::Finished(turn),
+        LogEvent::TurnInterrupted(turn) => result == TurnEvent::Finished(turn),
+        LogEvent::Stopped => result == TurnEvent::StoppedOrDeleted,
+        LogEvent::Deleted => result == TurnEvent::StoppedOrDeleted,
+        LogEvent::Other => result == TurnEvent::Other,
+    }
+}
+
+pub open spec fn stored_turn_read_rule(
+    sequence: i64, ordinal: StoredOrdinal, turn_text: Option<&str>, event: TurnEvent, result: bool,
+) -> bool {
+    match ordinal {
+        StoredOrdinal::Missing | StoredOrdinal::Null => result,
+        StoredOrdinal::Int32(value) => indexed_turn_read_rule(sequence, value as i64, turn_text, event, result),
+        StoredOrdinal::Int64(value) => indexed_turn_read_rule(sequence, value, turn_text, event, result),
+        StoredOrdinal::Other => !result,
+    }
+}
+
 }

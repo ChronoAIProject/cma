@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/legacy_append/rules.rs
++++ b/src/agent_log_storage/legacy_append/rules.rs
+@@ -147,3 +147,3 @@
+ pub fn reopen_fits(retained: (u64, usize), limits: (u64, usize)) -> bool {
+-    legacy_append_fits(retained, (REOPEN_ROWS, REOPEN_BYTES), limits)
++    legacy_append_fits(retained, (0, REOPEN_BYTES), limits)
+ }

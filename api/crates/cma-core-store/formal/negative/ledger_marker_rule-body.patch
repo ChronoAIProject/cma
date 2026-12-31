@@ -1,0 +1,7 @@
+--- a/src/ledger_collection_progress/rules.rs
++++ b/src/ledger_collection_progress/rules.rs
+@@ -58,3 +58,3 @@
+             } else {
+-                Err(MarkerRefusal::Invalid)
++                Ok(None)
+             }

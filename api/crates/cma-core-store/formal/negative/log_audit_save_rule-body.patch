@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/audit/rules.rs
++++ b/src/agent_log_storage/inactivity/audit/rules.rs
+@@ -229,3 +229,3 @@
+ pub fn progress_saved(matched: u64) -> bool {
+-    matched == 1
++    matched != 0
+ }

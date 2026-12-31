@@ -115,6 +115,13 @@ pub mod workspace_removal_preparation;
 pub mod workspace_worker_store;
 pub mod workspaces;
 pub mod worktrees;
+pub mod agent_log_reads;
+
+pub mod agent_log_segment_reads;
+
+pub mod agent_log_transcript;
+
+pub mod ledger_collection_progress;
 
 pub use core_store::{CoreStore, AGENTS, AGENT_COMMANDS, AGENT_COMMAND_ORDERS};
 

@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/complete_scan_rules.rs
++++ b/src/agent_log_storage/complete_scan_rules.rs
+@@ -43,3 +43,3 @@
+         AuditStage::Structural { visitor_failed } => {
+-            !visitor_failed && !matches!(failure, Failure::Other)
++            visitor_failed && !matches!(failure, Failure::Other)
+         }

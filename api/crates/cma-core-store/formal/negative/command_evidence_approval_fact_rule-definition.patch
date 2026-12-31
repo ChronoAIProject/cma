@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/command_evidence/rules_spec.rs
++++ b/src/agent_log_segments/command_evidence/rules_spec.rs
+@@ -68,3 +68,3 @@
+ ) -> bool {
+-    request == if fact.epoch == turn && fact.turn == Some(turn) && fact.id@ == key@ { fact.request } else { None }
++    request == if fact.epoch == turn && (fact.turn == Some(turn) || request is Some) && fact.id@ == key@ { fact.request } else { None }
+ }

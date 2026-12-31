@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_control/rules_spec.rs
++++ b/src/agent_log_segments/writer_control/rules_spec.rs
+@@ -18,3 +18,3 @@
+     match request {
+-        GateRequest::Status { gate } => gate_command_form(arguments, "--agent-log-gate-status"@, 2) && gate == arguments[1],
++        GateRequest::Status { gate } => arguments.len() >= 2 && arguments[0]@ == "--agent-log-gate-status"@ && gate == arguments[1],
+         GateRequest::Close { gate, revision } => gate_command_form(arguments, "--agent-log-gate-close"@, 3)

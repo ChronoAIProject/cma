@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules_spec.rs
++++ b/src/agent_log_segments/audit/rules_spec.rs
+@@ -130,3 +130,3 @@
+         &&& prefix.next_ordinal < i64::MAX
+-        &&& unit.tail ==> unit.last == through && total == lifetime
++        &&& unit.tail ==> unit.last == through && total <= lifetime
+     }

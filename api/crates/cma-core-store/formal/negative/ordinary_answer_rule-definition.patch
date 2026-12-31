@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/ordinary/rules_spec.rs
++++ b/src/agent_log_segments/ordinary/rules_spec.rs
+@@ -12,3 +12,3 @@
+ ) -> bool {
+-    proved == (start == Some(turn) && end == Some(turn) && (text matches Some(text) && text@.len() > 0))
++    proved ==> (start == Some(turn) && end == Some(turn) && (text matches Some(text) && text@.len() > 0))
+ }

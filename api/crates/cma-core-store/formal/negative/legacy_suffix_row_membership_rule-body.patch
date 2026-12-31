@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/suffix_rules.rs
++++ b/src/agent_log_segments/capture_legacy/suffix_rules.rs
+@@ -147,3 +147,3 @@
+     match (ordinal, recorded) {
+-        (StoredOrdinal::Missing | StoredOrdinal::Null, _) => true,
++        (StoredOrdinal::Missing | StoredOrdinal::Null | StoredOrdinal::Other, _) => true,
+         (_, Some(recorded)) => membership_matches(event, turn, recorded),

@@ -177,8 +177,8 @@ async fn current_publication_abort_leaves_no_authoritative_witness() {
     let f = fixture(2).await;
     let mut session = transaction(&f).await;
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let plan = f.prepared(&scope);
-    let mutation = update(&plan);
+    let plan = f.prepared(&mut scope, None).await;
+    let mutation = update(&f);
     succeeded(persist(&f.store, &mut scope, plan, mutation).await);
     scope.release().abort_transaction().await.unwrap();
     unchanged(&f).await;

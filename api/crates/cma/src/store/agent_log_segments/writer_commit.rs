@@ -1,116 +1,106 @@
-//! Frozen caller-owned publication transaction boundary.
-//!
-//! Preparation validates the exclusive captured transaction proof. Persistence
-//! consumes only an opaque plan bound to that same scope and database, and never
-//! commits or retries the caller's transaction.
-use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry};
-use mongodb::bson::{Binary, Document};
-
-use super::{
-    capture::CapturedLog,
-    publication::{Publication, PublicationIdentity},
-    transaction_scope::{TransactionIdentity, TransactionScope},
-    writer_admission::Admission,
-    writer_bootstrap::BootstrapPlan,
-    writer_gate::slots::Permit,
-    writer_plan::{EncodedBatch, PublicationPlan, SourceFormat},
-    writer_projection::ProjectionDelta,
-    Head,
-};
+//! Bind the shared publication to the application's transactions, Agent encoding and write batch.
+use super::transaction_scope::TransactionIdentity;
 use crate::store::{
-    agent_log_integrity::{AppendCapacity, TransactionLogError},
-    sandbox_mongo::MongoSandboxStore,
+    agent_log_integrity::TransactionLogError,
+    agents::agent_replacement_fields,
+    native_retirement_action::bulk_batch::{
+        raw_doc_to_exact_document, RetirementWriteBatch, WriteCheck, WriteErrorClass,
+    },
+    sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome, MongoSandboxStore},
+    sandbox_transactions::ApplyError,
+    transaction_terminal::GuardedTerminal as _,
+};
+use cma_core_store::agent_log_segments::{writer_commit as shared, writer_transactions};
+use futures_util::future::BoxFuture;
+use layer2_core::sandbox::{store::SandboxStoreError, Agent};
+use mongodb::{
+    bson::{Document, RawDocumentBuf},
+    error::Error,
+    ClientSession, Namespace,
 };
 
-pub(in crate::store) struct PublicationInput<'a> {
-    pub operation: &'a PublicationIdentity,
-    pub current: &'a Agent,
-    pub next: &'a Agent,
-    pub logs: &'a [AgentLogEntry],
-    pub capacity: AppendCapacity,
-    pub result_digest: Binary,
-}
-
-pub(in crate::store) struct AggregateUpdate {
-    /// Existing validated domain/lease predicate; publication adds source guards.
-    pub filter: Document,
-    /// `agent_replacement_fields(next)` plus caller-owned checkpoint/domain fields.
-    /// Omit segment/schema/integrity fields; publication owns those and last_seq.
-    pub fields: Document,
-}
-
-pub(in crate::store) struct PreparedPublication {
-    transaction: TransactionIdentity,
-    database: String,
-    current: Agent,
-    next: Agent,
-    source: SourceFormat,
-    before: Head,
-    batch: EncodedBatch,
-    plan: PublicationPlan,
-    active_proof: Option<super::active_proof::ActiveProof>,
-    delta: ProjectionDelta,
-    evidence: Vec<planning::EvidenceWrite>,
-    receipt: Publication,
-    admission: Option<Admission>,
-    permit: Option<Permit>,
-}
-
-#[path = "writer_existing.rs"]
-mod existing;
-#[path = "writer_output.rs"]
-mod output;
-#[path = "writer_persist.rs"]
-mod persistence;
-#[path = "writer_prepare.rs"]
-mod planning;
-pub(in crate::store) use existing::{
-    publish_captured, publish_existing, publish_prepared, Recorded,
+pub(in crate::store) use shared::{
+    persist, plan_persist_writes, prepare, publish_captured, publish_existing, publish_prepared,
+    AggregateUpdate, PublicationInput, Recorded,
 };
+pub(in crate::store) type PreparedPublication = shared::PreparedPublication<TransactionIdentity>;
 
-/// Pure preparation in the caller's existing snapshot/majority transaction.
-/// Reject an unavailable or stale source proof before any database operation.
-pub(in crate::store) async fn prepare(
-    store: &MongoSandboxStore,
-    scope: &mut TransactionScope<'_>,
-    captured: &CapturedLog,
-    input: PublicationInput<'_>,
-    bootstrap: Option<&BootstrapPlan>,
-    admission: Option<&Admission>,
-) -> Result<PreparedPublication, TransactionLogError> {
-    captured.validate_transaction(store, scope)?;
-    super::telemetry::source(captured.active_head());
-    let mut phase = super::telemetry::Phase::new("prepare", false);
-    let result = Box::pin(planning::assemble(
-        store, scope, captured, input, bootstrap, admission,
-    ))
-    .await;
-    phase.finish(&result);
-    result
+pub(in crate::store) struct GuardedTransactions;
+
+impl writer_transactions::WriterTransactions for GuardedTransactions {
+    // formal: no decision — Start the application's guarded transaction.
+    fn begin(session: &mut ClientSession) -> BoxFuture<'_, Result<(), Error>> {
+        Box::pin(start_transaction(session))
+    }
+
+    // formal: no decision — Commit with the application's bounded retries.
+    fn commit(session: &mut ClientSession) -> BoxFuture<'_, CommitOutcome> {
+        Box::pin(commit_transaction(session))
+    }
+
+    // formal: no decision — Abort without reporting an unacknowledged abort.
+    fn abort(session: &mut ClientSession) -> BoxFuture<'_, ()> {
+        Box::pin(async move {
+            let _ = session.abort_guarded().await;
+        })
+    }
 }
 
-/// Own the single Agent CAS and all log/projection/receipt writes in the caller's
-/// transaction. The caller must abort that transaction on any helper error.
-pub(in crate::store) async fn persist(
-    store: &MongoSandboxStore,
-    scope: &mut TransactionScope<'_>,
-    prepared: PreparedPublication,
-    aggregate: AggregateUpdate,
-) -> Result<Publication, TransactionLogError> {
-    let mut phase = super::telemetry::Phase::new("persist", prepared.plan.seal.is_some());
-    let result = Box::pin(persistence::persist(store, scope, prepared, aggregate)).await;
-    phase.finish(&result);
-    result
+impl shared::PublicationStore for MongoSandboxStore {
+    type Transactions = GuardedTransactions;
+
+    // formal: no decision — Supply the application's own encoding of an Agent row.
+    fn replacement_fields(agent: &Agent) -> Result<Document, SandboxStoreError> {
+        agent_replacement_fields(agent)
+    }
 }
 
-/// Queue the single Agent CAS and all segmented log/head/projection/proof/receipt
-/// writes onto the caller's ordered retirement `bulk_write` batch.
-pub(in crate::store) fn plan_persist_writes(
-    store: &MongoSandboxStore,
-    scope: &TransactionScope<'_>,
-    prepared: PreparedPublication,
-    aggregate: AggregateUpdate,
-    batch: &mut crate::store::native_retirement_action::bulk_batch::RetirementWriteBatch,
-) -> Result<Publication, TransactionLogError> {
-    persistence::plan_persist_writes(store, scope, prepared, aggregate, batch)
+impl shared::PublicationBatch for RetirementWriteBatch {
+    // formal: no decision — Queue the exact bytes of one log row.
+    fn insert_row(
+        &mut self,
+        rows: Namespace,
+        row: &RawDocumentBuf,
+    ) -> Result<(), TransactionLogError> {
+        let document = raw_doc_to_exact_document(row).map_err(|error| match error {
+            ApplyError::Domain(error) => TransactionLogError::Domain(error),
+            ApplyError::Driver(error) => TransactionLogError::Driver(error),
+        })?;
+        self.insert(rows, document);
+        Ok(())
+    }
+
+    // formal: no decision — Queue one insert with the log's error class.
+    fn insert(&mut self, rows: Namespace, document: Document) {
+        self.push_insert(rows, document, WriteErrorClass::SegmentedLog);
+    }
+
+    // formal: no decision — Queue one update that must match one row.
+    fn update(&mut self, rows: Namespace, filter: Document, update: Document) {
+        let class = WriteErrorClass::SegmentedLog;
+        self.push_update_one(rows, filter, update, false, WriteCheck::MatchedOne, class);
+    }
+
+    // formal: no decision — Queue one replacement that must match one row.
+    fn replace(&mut self, rows: Namespace, filter: Document, document: Document) {
+        let class = WriteErrorClass::SegmentedLog;
+        self.push_replace_one(rows, filter, document, false, WriteCheck::MatchedOne, class);
+    }
+
+    // formal: no decision — Queue the proof as a replacement or a first row.
+    fn put_proof(&mut self, rows: Namespace, filter: Document, document: Document) {
+        let check = WriteCheck::MatchedOneOrUpserted;
+        self.push_replace_one(
+            rows,
+            filter,
+            document,
+            true,
+            check,
+            WriteErrorClass::Default,
+        );
+    }
 }
+
+#[cfg(test)]
+#[path = "writer_persist_tests.rs"]
+mod tests;

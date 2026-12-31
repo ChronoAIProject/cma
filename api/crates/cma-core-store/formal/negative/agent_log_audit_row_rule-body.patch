@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules.rs
++++ b/src/agent_log_segments/audit/rules.rs
+@@ -235,3 +235,3 @@
+         && next <= last
+-        && (next == 1) == row.creation
++        && (next != 1 || row.creation)
+ }

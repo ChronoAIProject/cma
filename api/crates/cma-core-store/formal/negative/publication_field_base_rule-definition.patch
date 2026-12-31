@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/writer_commit/fields_spec.rs
++++ b/src/agent_log_segments/writer_commit/fields_spec.rs
+@@ -7,3 +7,2 @@
+     &&& base <= bytes.len()
+-    &&& (forall |i: int| 0 <= i < base ==> #[trigger] bytes[i] != b'.')
+     &&& (base < bytes.len() ==> bytes[base as int] == b'.')

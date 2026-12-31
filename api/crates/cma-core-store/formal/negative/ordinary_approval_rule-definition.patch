@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/ordinary/rules_spec.rs
++++ b/src/agent_log_segments/ordinary/rules_spec.rs
+@@ -23,3 +23,3 @@
+         ApprovalPoint::Absent => known && !current,
+-        ApprovalPoint::Corrupt => !known || current && stored.turn != active,
++        ApprovalPoint::Corrupt => true,
+     }

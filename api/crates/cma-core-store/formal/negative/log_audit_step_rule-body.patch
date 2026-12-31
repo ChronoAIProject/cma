@@ -1,0 +1,6 @@
+--- a/src/agent_log_storage/inactivity/audit/rules.rs
++++ b/src/agent_log_storage/inactivity/audit/rules.rs
+@@ -130,3 +130,2 @@
+         None => AuditStep::Start,
+-        Some((progress, AuditState::Pending)) => AuditStep::Resume(progress),
+         Some((progress, _)) => AuditStep::Finished(progress),

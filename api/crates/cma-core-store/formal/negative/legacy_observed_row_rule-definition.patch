@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/rules_spec.rs
++++ b/src/agent_log_segments/capture_legacy/rules_spec.rs
+@@ -38,3 +38,3 @@
+     match (row, result) {
+-        (Some(bytes), Some(size)) => size as int == bytes@.len(),
++        (Some(_), Some(_)) => true,
+         (None, None) => true,

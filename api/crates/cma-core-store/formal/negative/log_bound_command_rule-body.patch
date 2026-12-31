@@ -1,0 +1,7 @@
+--- a/src/agent_log_reads/rules.rs
++++ b/src/agent_log_reads/rules.rs
+@@ -160,3 +160,3 @@
+ pub fn command_in_prefix(agent: &str, bound_agent: &str, turn: u64, through: u64) -> bool {
+-    agent == bound_agent && turn <= through
++    agent == bound_agent && turn < through
+ }

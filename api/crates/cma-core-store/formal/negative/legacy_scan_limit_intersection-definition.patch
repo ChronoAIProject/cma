@@ -1,0 +1,6 @@
+--- a/src/agent_log_storage/scan_options_spec.rs
++++ b/src/agent_log_storage/scan_options_spec.rs
+@@ -6,3 +6,2 @@
+     &&& result.snapshot == options.snapshot
+-    &&& result.raw_batches == options.raw_batches
+     &&& result.limits.0 <= options.limits.0

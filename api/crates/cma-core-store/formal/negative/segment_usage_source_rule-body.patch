@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules.rs
++++ b/src/agent_log_segment_reads/rules.rs
+@@ -437,3 +437,3 @@
+ pub fn usage_source(segmented: bool) -> UsageSource {
+-    if segmented {
++    if !segmented {
+         UsageSource::Captured

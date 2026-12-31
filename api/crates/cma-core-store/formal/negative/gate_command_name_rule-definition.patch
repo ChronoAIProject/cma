@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_control/rules_spec.rs
++++ b/src/agent_log_segments/writer_control/rules_spec.rs
+@@ -31,3 +31,3 @@
+     match name {
+-        Some(GateName::Segments) => argument@ == "agent_log_segments_v1"@,
++        Some(GateName::Segments) => true,
+         Some(GateName::CapacityRecovery) => argument@ == "agent_log_capacity_recovery_v1"@,

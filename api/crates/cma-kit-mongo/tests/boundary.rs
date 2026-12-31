@@ -24,6 +24,8 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::time::Duration;
 
+#[path = "boundary/bson_values.rs"]
+mod bson_values;
 #[path = "boundary/record_envelope.rs"]
 mod record_envelope;
 #[path = "boundary/guarded_writes.rs"]

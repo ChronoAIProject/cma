@@ -1,0 +1,7 @@
+--- a/src/agent_log_segment_reads/rules.rs
++++ b/src/agent_log_segment_reads/rules.rs
+@@ -264,3 +264,3 @@
+     }
+-    if rows >= maximum || end - turn >= maximum - rows {
++    if rows >= maximum || end - turn > maximum - rows {
+         return TurnRows::Exceeded;

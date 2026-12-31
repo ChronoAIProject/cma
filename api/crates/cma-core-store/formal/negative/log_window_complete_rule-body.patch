@@ -1,0 +1,7 @@
+--- a/src/agent_log_reads/rules.rs
++++ b/src/agent_log_reads/rules.rs
+@@ -85,3 +85,3 @@
+ pub fn window_complete(rows: u64, after: u64, through: u64) -> bool {
+-    after <= through && rows == through - after
++    after > through || rows == through - after
+ }

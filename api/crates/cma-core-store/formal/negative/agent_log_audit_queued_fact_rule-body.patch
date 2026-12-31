@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit/rules.rs
++++ b/src/agent_log_segments/audit/rules.rs
+@@ -262,3 +262,3 @@
+     match fact {
+-        Some(fact) => fact.sequence == sequence && (!waiting || fact.consumed_by.is_none()),
++        Some(fact) => fact.sequence == sequence && (waiting || fact.consumed_by.is_none()),
+         None => false,

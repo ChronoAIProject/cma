@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::ids::AgentId;
+use layer2_core::{ids::AgentId, sandbox::AgentLogKind};
 
 impl EncodedBatch {
     fn new(head: &Head, entries: &[AgentLogEntry]) -> Result<Self, SandboxStoreError> {

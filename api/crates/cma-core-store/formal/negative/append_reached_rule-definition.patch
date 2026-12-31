@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/append_readback/rules_spec.rs
++++ b/src/agent_log_storage/append_readback/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn append_reached_rule(last: u64, expected: u64, stored: bool) -> bool {
+-    stored == (expected <= last)
++    expected <= last ==> stored
+ }

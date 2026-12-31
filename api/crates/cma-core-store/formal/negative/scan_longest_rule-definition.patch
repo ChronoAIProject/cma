@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/scan_telemetry/rules_spec.rs
++++ b/src/agent_log_storage/scan_telemetry/rules_spec.rs
+@@ -19,3 +19,3 @@
+ pub open spec fn scan_longest_rule(longest: u128, measured: u128, replaces: bool) -> bool {
+-    replaces == (longest < measured)
++    longest < measured ==> replaces
+ }

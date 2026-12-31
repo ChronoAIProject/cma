@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/semantic_audit_rules.rs
++++ b/src/agent_log_storage/semantic_audit_rules.rs
+@@ -11,3 +11,3 @@
+ pub fn same_position(prior: (u64, u64), current: (u64, u64)) -> bool {
+-    prior.0 == current.0 && prior.1 == current.1
++    prior.0 == current.0
+ }

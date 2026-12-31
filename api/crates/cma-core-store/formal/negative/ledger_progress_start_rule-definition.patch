@@ -1,0 +1,7 @@
+--- a/src/ledger_collection_progress/rules_spec.rs
++++ b/src/ledger_collection_progress/rules_spec.rs
+@@ -42,3 +42,3 @@
+ pub open spec fn ledger_progress_start_rule(start: &ProgressStart, starts: bool) -> bool {
+-    starts == (start == ProgressStart {
++    starts ==> (start.valid && start == ProgressStart {
+         valid: true, revision: 1, fence: 1, sweep: 1,
