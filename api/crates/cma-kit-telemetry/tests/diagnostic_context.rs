@@ -11,30 +11,15 @@ use std::{
     thread,
 };
 
-use layer2_core::diagnostic_context::DiagnosticContext;
+use cma_kit_telemetry::diagnostic_context::DiagnosticContext;
 
 #[path = "diagnostic_context/lifecycle.rs"]
 mod lifecycle;
 
-fn fields(context: &DiagnosticContext) -> (&str, &str, &'static str, &'static str) {
-    (
-        &context.route,
-        &context.request_hash,
-        context.worker,
-        context.phase,
-    )
-}
+#[path = "diagnostic_context/support.rs"]
+mod support;
 
-const DEFAULT_CONTEXT: (&str, &str, &str, &str) = ("none", "none", "unattributed", "unspecified");
-
-fn request_context() -> DiagnosticContext {
-    DiagnosticContext {
-        route: "/example/{record}".into(),
-        request_hash: "Opaque-MiXed".into(),
-        worker: "dispatcher",
-        phase: "read",
-    }
-}
+use support::{fields, request_context, same_context, DEFAULT_CONTEXT};
 
 #[test]
 fn context_defaults_and_updates_are_exact() {
@@ -70,94 +55,6 @@ fn context_defaults_and_updates_are_exact() {
         fields(&context),
         ("/example/{record}", "Opaque-MiXed", "dispatcher", "read")
     );
-}
-
-#[test]
-fn context_construction_preserves_labels_and_sharing() {
-    let default: DiagnosticContext = Default::default();
-    assert_eq!(fields(&default), DEFAULT_CONTEXT);
-    assert!(!Arc::ptr_eq(&default.route, &default.request_hash));
-    let another = DiagnosticContext::default();
-    assert!(!Arc::ptr_eq(&default.route, &another.route));
-    assert!(!Arc::ptr_eq(&default.request_hash, &another.request_hash));
-    for worker in ["", "none", "unattributed", "  MiXeD λ  "] {
-        let background = DiagnosticContext::background(worker);
-        assert_eq!(fields(&background), ("none", "none", worker, "unspecified"));
-        assert!(!Arc::ptr_eq(&background.route, &background.request_hash));
-        assert!(!Arc::ptr_eq(&background.route, &default.route));
-        assert!(!Arc::ptr_eq(
-            &background.request_hash,
-            &default.request_hash
-        ));
-        let another = DiagnosticContext::background(worker);
-        assert!(!Arc::ptr_eq(&background.route, &another.route));
-        assert!(!Arc::ptr_eq(
-            &background.request_hash,
-            &another.request_hash
-        ));
-    }
-
-    let request = request_context();
-    let updated = request.clone().with_phase("").with_worker("  MiXeD  ");
-    assert_eq!(
-        fields(&updated),
-        ("/example/{record}", "Opaque-MiXed", "  MiXeD  ", "")
-    );
-    let reversed = request.clone().with_worker("  MiXeD  ").with_phase("");
-    assert!(same_context(&updated, &reversed));
-    assert!(Arc::ptr_eq(&updated.route, &request.route));
-    assert!(Arc::ptr_eq(&updated.request_hash, &request.request_hash));
-    request.sync_scope(|| {
-        assert!(same_context(&DiagnosticContext::current(), &request));
-        assert_eq!(
-            fields(&DiagnosticContext::background("reader")),
-            ("none", "none", "reader", "unspecified")
-        );
-        assert_eq!(fields(&DiagnosticContext::default()), DEFAULT_CONTEXT);
-        assert!(same_context(&DiagnosticContext::current(), &request));
-    });
-    assert_eq!(fields(&DiagnosticContext::current()), DEFAULT_CONTEXT);
-}
-
-#[test]
-fn current_distinguishes_active_context_from_a_fresh_default() {
-    let unscoped = DiagnosticContext::current();
-    assert_eq!(fields(&unscoped), DEFAULT_CONTEXT);
-    assert!(!Arc::ptr_eq(&unscoped.route, &unscoped.request_hash));
-
-    let active = DiagnosticContext::default();
-    active.sync_scope(|| {
-        let seen = DiagnosticContext::current();
-        assert_eq!(fields(&seen), DEFAULT_CONTEXT);
-        assert!(same_context(&seen, &active));
-
-        let empty = DiagnosticContext {
-            route: "".into(),
-            request_hash: "".into(),
-            worker: "",
-            phase: "",
-        };
-        empty.sync_scope(|| {
-            let seen = DiagnosticContext::current();
-            assert_eq!(fields(&seen), ("", "", "", ""));
-            assert!(same_context(&seen, &empty));
-        });
-        assert!(same_context(&DiagnosticContext::current(), &active));
-    });
-
-    let restored = DiagnosticContext::current();
-    assert_eq!(fields(&restored), DEFAULT_CONTEXT);
-    assert!(!Arc::ptr_eq(&restored.route, &restored.request_hash));
-    for previous in [&unscoped, &active] {
-        assert!(!Arc::ptr_eq(&restored.route, &previous.route));
-        assert!(!Arc::ptr_eq(&restored.request_hash, &previous.request_hash));
-    }
-}
-
-fn same_context(actual: &DiagnosticContext, expected: &DiagnosticContext) -> bool {
-    fields(actual) == fields(expected)
-        && Arc::ptr_eq(&actual.route, &expected.route)
-        && Arc::ptr_eq(&actual.request_hash, &expected.request_hash)
 }
 
 struct ObserveContextOnDrop<'a>(&'a RefCell<Option<DiagnosticContext>>);

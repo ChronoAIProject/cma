@@ -19,6 +19,32 @@
       "controls": [
         "worker_lifecycle::worker_cancellation_oracle_detects_stale_queue"
       ]
+    },
+    {
+      "id": "telemetry-context-polls",
+      "phase": "locks",
+      "owners": [
+        "cma-kit-telemetry"
+      ],
+      "package": "cma-kit-telemetry",
+      "target": "diagnostic_context",
+      "tests": [
+        "async_context_nests_and_restores_through_yield",
+        "nested_polls_restore_each_caller",
+        "nested_cancellation_drops_each_future_in_its_own_context",
+        "scoped_future_keeps_its_context_after_moving_between_threads",
+        "dropping_unpolled_scope_uses_the_dropping_callers_context",
+        "nested_poll_unwind_restores_the_caller",
+        "streaming_context_restores_after_callback_and_unwind",
+        "sync_scope_restores_the_caller_before_the_result_is_dropped",
+        "lifecycle::immediate_completion_drops_the_future_before_returning_its_output",
+        "lifecycle::a_second_thread_can_finish_a_pending_scope_without_inheriting_the_first_caller",
+        "lifecycle::cancellation_restores_the_caller_even_when_the_pending_future_panics_on_drop",
+        "lifecycle::callback_unwind_drops_its_captures_before_restoring_the_async_scope"
+      ],
+      "controls": [
+        "context_oracle_detects_stale_and_copied_labels"
+      ]
     }
   ],
   "requirements": [
@@ -28,6 +54,46 @@
       "rule": "Cancel or unwind a worker guard by decrementing liveness once and clearing queue gauges for its exact label, preserving the last heartbeat and resolving the recorder at each update.",
       "checks": [
         "telemetry-worker-guard"
+      ]
+    },
+    {
+      "owner": "cma-kit-telemetry",
+      "phase": "locks",
+      "rule": "Each nested poll restores the caller's context on suspension, completion and unwind. Cancellation drops each pending future under its own context.",
+      "checks": [
+        "telemetry-context-polls"
+      ]
+    },
+    {
+      "owner": "cma-kit-telemetry",
+      "phase": "locks",
+      "rule": "A synchronous scope calls its callback once under the supplied context, then restores the caller's context on return or unwind.",
+      "checks": [
+        "telemetry-context-polls"
+      ]
+    },
+    {
+      "owner": "cma-kit-telemetry",
+      "phase": "locks",
+      "rule": "A ready future is destroyed under its own context before its output reaches the caller. Dropping an unpolled scope uses the dropping caller's context.",
+      "checks": [
+        "telemetry-context-polls"
+      ]
+    },
+    {
+      "owner": "cma-kit-telemetry",
+      "phase": "locks",
+      "rule": "A pending scope can finish on another thread without inheriting the first caller. A panic during cancellation restores the dropping caller before the panic escapes.",
+      "checks": [
+        "telemetry-context-polls"
+      ]
+    },
+    {
+      "owner": "cma-kit-telemetry",
+      "phase": "locks",
+      "rule": "An unwinding callback drops its captures under the installed context and restores the enclosing async scope before the panic is caught.",
+      "checks": [
+        "telemetry-context-polls"
       ]
     }
   ]

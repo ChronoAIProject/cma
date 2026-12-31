@@ -1,0 +1,7 @@
+--- a/src/worker/initialize.rs
++++ b/src/worker/initialize.rs
+@@ -37,3 +37,3 @@
+                 Gauge,
+-                Some("discovery"),
++                Some("execution"),
+             ),

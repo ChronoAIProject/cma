@@ -1,0 +1,6 @@
+--- a/src/worker/initialize_spec.rs
++++ b/src/worker/initialize_spec.rs
+@@ -17,3 +17,2 @@
+     )
+-    &&& metrics[4].2->Some_0@ == "discovery"@
+     &&& metrics[5].2->Some_0@ == "execution"@

@@ -11,11 +11,21 @@ pub(crate) mod runtime;
 pub(crate) mod server;
 pub(crate) mod task_cohort;
 pub(crate) mod work;
-pub(crate) mod worker;
 
-pub(crate) use cma_kit_telemetry::{sample, timestamp};
+pub(crate) use cma_kit_telemetry::{sample, timestamp, worker};
 
 use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusHandle};
+
+const WORKERS: [&str; 8] = [
+    "launches",
+    "agent_commands",
+    "sandbox_commands",
+    "agents",
+    "sandboxes",
+    "workspaces",
+    "sandbox_reconciliation",
+    "agent_capacity_recovery",
+];
 
 pub(crate) fn install() -> Result<PrometheusHandle, String> {
     let builder = PrometheusBuilder::new()
@@ -49,7 +59,7 @@ pub(crate) fn install() -> Result<PrometheusHandle, String> {
     metrics::gauge!("cma_readiness_check_timestamp_seconds").set(0);
     work::initialize();
     browser::initialize();
-    worker::initialize();
+    worker::initialize(&WORKERS);
     command_reconcile::initialize();
     runtime::initialize();
     evidence::initialize();

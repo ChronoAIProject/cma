@@ -1,0 +1,6 @@
+--- a/src/diagnostic_context_spec.rs
++++ b/src/diagnostic_context_spec.rs
+@@ -4,3 +4,2 @@
+     &&& (result is Some) <==> (observed is Ok)
+-    &&& (result is Some ==> result->Some_0 == observed->Ok_0)
+ }

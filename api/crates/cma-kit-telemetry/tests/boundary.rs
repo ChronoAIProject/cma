@@ -6,13 +6,17 @@ use std::{
 
 use cma_kit_telemetry::{
     sample, timestamp,
-    worker::{completed, Worker},
+    worker::{completed, initialize, Worker},
 };
 use metrics::{
     Counter, Gauge, Histogram, Key, KeyName, Level, Metadata, Recorder, SharedString, Unit,
 };
 use metrics_exporter_prometheus::{PrometheusBuilder, PrometheusRecorder};
 
+#[path = "diagnostic_context/support.rs"]
+mod diagnostic_context_support;
+#[path = "boundary/diagnostic_labels.rs"]
+mod diagnostic_labels;
 #[path = "boundary/sampling.rs"]
 mod sampling;
 #[path = "boundary/worker_lifecycle.rs"]
@@ -289,6 +293,44 @@ impl Recorder for MetricRegistrations {
 
     fn register_histogram(&self, _: &Key, _: &Metadata<'_>) -> Histogram {
         Histogram::noop()
+    }
+}
+
+#[test]
+fn worker_initialization_records_supplied_workers_at_zero() {
+    let recorder = MetricRegistrations::default();
+    metrics::with_local_recorder(&recorder, || initialize(&["observer"]));
+    let entries = recorder.entries.borrow();
+    let actual: Vec<_> = entries
+        .iter()
+        .map(|(name, _, _, _)| name.as_str())
+        .collect();
+    assert_eq!(
+        actual,
+        [
+            "cma_worker_alive",
+            "cma_worker_execution_available",
+            "cma_worker_restarts_total",
+            "cma_worker_heartbeat_timestamp_seconds",
+            "cma_worker_phase_success_timestamp_seconds",
+            "cma_worker_phase_success_timestamp_seconds",
+            "cma_worker_phase_success_timestamp_seconds",
+        ]
+    );
+    assert!(entries.iter().all(|(_, target, module, level)| {
+        target == "cma::telemetry::worker" && module == target && *level == Level::INFO
+    }));
+    let rendered = recorder.recorder.handle().render();
+    for metric in [
+        r#"cma_worker_alive{worker="observer"}"#,
+        r#"cma_worker_execution_available{worker="observer"}"#,
+        r#"cma_worker_restarts_total{worker="observer"}"#,
+        r#"cma_worker_heartbeat_timestamp_seconds{worker="observer"}"#,
+        r#"cma_worker_phase_success_timestamp_seconds{worker="observer",phase="discovery"}"#,
+        r#"cma_worker_phase_success_timestamp_seconds{worker="observer",phase="execution"}"#,
+        r#"cma_worker_phase_success_timestamp_seconds{worker="observer",phase="reconciliation"}"#,
+    ] {
+        assert_eq!(gauge_value(&rendered, metric), Some(0.), "{metric}");
     }
 }
 
