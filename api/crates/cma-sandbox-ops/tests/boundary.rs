@@ -2110,6 +2110,9 @@ fn public_retained_journal_requires_the_exact_home() {
 #[path = "boundary/funding_contracts.rs"]
 mod funding_contracts;
 
+#[path = "../src/funding/tests/fixture.rs"]
+mod funding_fixture;
+
 #[path = "boundary/funding_ports.rs"]
 mod funding_ports;
 

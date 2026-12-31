@@ -12,8 +12,7 @@ use layer2_core::{sandbox::Sandbox, SandboxId};
 use std::time::Duration;
 use tokio::time::Instant;
 
-#[path = "../../src/funding/tests/fixture.rs"]
-mod fixture;
+use super::funding_fixture as fixture;
 
 #[test]
 fn funding_state_and_deadline_stay_with_exact_runtime_incarnation() {

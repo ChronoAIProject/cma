@@ -6,8 +6,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-#[path = "../../src/funding/tests/fixture.rs"]
-mod fixture;
+use super::funding_fixture as fixture;
 #[path = "../../src/funding/tests/support.rs"]
 mod support;
 use fixture::sandbox;
