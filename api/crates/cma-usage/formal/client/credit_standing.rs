@@ -1,6 +1,7 @@
 use cma_usage::credit_standing::{
-    bind_standing_response, episode_follows, exhaustion_notice, low_checkpoint, may_start, must_pause,
-    observe_answer, observe_hint, pause_episode, refresh_pending, valid_restricted_episode,
+    bind_standing_response, episode_follows, exhausted_credit_reason, exhaustion_notice, low_checkpoint,
+    may_start, must_pause, observe_answer, observe_hint, pause_episode, refresh_pending,
+    standing_revision_admitted, unknown_start, valid_restricted_episode,
     CreditStanding, CreditState, StandingEvidence, StandingRead, StandingResponseIdentity, StandingUpdate,
 };
 use vstd::prelude::*;
@@ -11,9 +12,11 @@ exec fn sample(state: CreditState, revision: u64, low: bool) -> (evidence: Stand
     ensures evidence.state == state, evidence.revision == revision, evidence.low == low,
         evidence.observed_at_ms == 1_000, evidence.valid_until_ms == 31_000,
         evidence.restricted_since_revision == if state is Restricted { Some(revision) } else { None },
+        evidence.exhausted_credit == (state is Restricted),
 {
     let restricted_since_revision = if matches!(state, CreditState::Restricted) { Some(revision) } else { None };
-    StandingEvidence { revision, restricted_since_revision, observed_at_ms: 1_000, valid_until_ms: 31_000, state, low }
+    StandingEvidence { revision, restricted_since_revision, exhausted_credit: restricted_since_revision.is_some(),
+        observed_at_ms: 1_000, valid_until_ms: 31_000, state, low }
 }
 
 pub fn check_pending_refresh() {
@@ -72,12 +75,15 @@ pub fn check_start() {
     let old_yes = may_start(true, StandingRead::Unknown(normal), 32_000, false);
     assert(old_yes is Allow);
     let resume = may_start(true, StandingRead::Unknown(normal), 32_000, true);
-    assert(resume is Unavailable);
+    assert(resume is Allow);
+    let initial = may_start(true, StandingRead::Unknown(CreditStanding { highest_revision: 0, last: None }), 2_000, true);
+    let retained_no = may_start(true, StandingRead::Unknown(standing), 2_000, true);
+    assert(initial is Allow && retained_no is Unavailable);
     let outside = CreditStanding { highest_revision: 8, last: Some(sample(CreditState::NotBilled, 8, false)) };
     let cached_resume = may_start(true, StandingRead::Cached(outside), 2_000, true);
     assert(cached_resume is Refresh);
     let unknown_resume = may_start(true, StandingRead::Unknown(outside), 2_000, true);
-    assert(unknown_resume is Unavailable);
+    assert(unknown_resume is Allow);
     let confirmed_resume = may_start(true, StandingRead::Refreshed(outside), 2_000, true);
     assert(confirmed_resume is Allow);
 }
@@ -153,6 +159,42 @@ pub fn check_exhaustion_cooldown() {
     let repeat = exhaustion_notice(standing, Some(5), Some(2_000), 86_402_000);
     let rejected = exhaustion_notice(StandingUpdate::Stale, None, None, 86_402_000);
     assert(early.is_none() && open == Some(5) && repeat.is_none() && rejected.is_none()); // checks exhaustion_notice_rule as credit_episode_notice with check_exhaustion_cooldown in credit_standing::tests::credit_episode_identity_and_cooldown
+}
+
+pub fn check_zero_standing_revision() {
+    let zero = sample(CreditState::NotBilled, 0, false);
+    let empty = CreditStanding { highest_revision: 0, last: None };
+    let hint = CreditStanding { highest_revision: 1, last: None };
+    let remembered = CreditStanding { highest_revision: 0, last: Some(sample(CreditState::Normal, 1, false)) };
+    let good = standing_revision_admitted(empty, zero);
+    let hinted = standing_revision_admitted(hint, zero);
+    let covered = standing_revision_admitted(remembered, zero);
+    let billed = standing_revision_admitted(empty, sample(CreditState::Normal, 0, false));
+    let low = standing_revision_admitted(empty, sample(CreditState::NotBilled, 0, true));
+    let used = standing_revision_admitted(empty, sample(CreditState::Restricted, 0, true));
+    assert(good && !hinted && !covered && !billed && !low && !used); // checks standing_revision_admitted_rule as credit_zero_revision with check_zero_standing_revision in credit_standing::tests::zero_standing_cannot_supersede_prior_provider_evidence
+    let outcome = observe_answer(empty, zero, 2_000);
+    assert(outcome matches StandingUpdate::Stored(next) && next.highest_revision == 0 && next.last == Some(zero));
+    let late = observe_answer(hint, zero, 2_000);
+    assert(late is Invalid);
+}
+
+pub fn check_exhaustion_reason() {
+    let spent = exhausted_credit_reason(CreditState::Restricted, "credits_exhausted");
+    let held = exhausted_credit_reason(CreditState::Restricted, "wallet_on_hold");
+    let outside = exhausted_credit_reason(CreditState::NotBilled, "credits_exhausted");
+    assert(spent && !held && !outside); // checks exhausted_credit_reason_rule as credit_exhaustion_reason with check_exhaustion_reason in credit_standing::tests::credit_episode_identity_and_cooldown
+}
+
+pub fn check_unknown_start_without_prior_restriction() {
+    let absent = CreditStanding { highest_revision: 0, last: None };
+    let known_yes = CreditStanding { highest_revision: 2, last: Some(sample(CreditState::Normal, 1, false)) };
+    let restricted = CreditStanding { highest_revision: 2, last: Some(sample(CreditState::Restricted, 2, true)) };
+    let cold = unknown_start(absent, true);
+    let normal = unknown_start(known_yes, true);
+    let cannot_resume = unknown_start(restricted, true);
+    let denied = unknown_start(restricted, false);
+    assert(cold is Allow && normal is Allow && cannot_resume is Unavailable && denied is Refuse); // checks unknown_start_rule as credit_unknown_start with check_unknown_start_without_prior_restriction in credit_standing::tests::zero_standing_cannot_supersede_prior_provider_evidence
 }
 
 }

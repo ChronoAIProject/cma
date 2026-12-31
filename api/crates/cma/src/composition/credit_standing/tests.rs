@@ -386,6 +386,7 @@ async fn paced_usage_keeps_the_cursor_when_a_low_owner_page_is_empty() {
     let low = StandingEvidence {
         revision: 7,
         restricted_since_revision: None,
+        exhausted_credit: false,
         observed_at_ms: now,
         valid_until_ms: now + 300_000,
         state: CreditState::Normal,

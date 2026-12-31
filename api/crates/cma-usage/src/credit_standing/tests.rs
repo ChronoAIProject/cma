@@ -43,6 +43,7 @@ fn standing_keeps_latest_hint_and_unknown_never_pauses() {
     let zero = StandingEvidence {
         revision: 7,
         restricted_since_revision: Some(5),
+        exhausted_credit: true,
         observed_at_ms: 1_000,
         valid_until_ms: 31_000,
         state: CreditState::Restricted,
@@ -61,6 +62,7 @@ fn standing_keeps_latest_hint_and_unknown_never_pauses() {
     let yes = StandingEvidence {
         revision: 8,
         restricted_since_revision: None,
+        exhausted_credit: false,
         state: CreditState::Normal,
         ..zero
     };
@@ -81,7 +83,7 @@ fn standing_keeps_latest_hint_and_unknown_never_pauses() {
     );
     assert_eq!(
         may_start(true, StandingRead::Unknown(refreshed), 2_000, true),
-        StartDecision::Unavailable
+        StartDecision::Allow
     );
     let outside = CreditStanding {
         highest_revision: 8,
@@ -97,7 +99,7 @@ fn standing_keeps_latest_hint_and_unknown_never_pauses() {
     );
     assert_eq!(
         may_start(true, StandingRead::Unknown(outside), 2_000, true),
-        StartDecision::Unavailable
+        StartDecision::Allow
     );
     assert_eq!(
         may_start(true, StandingRead::Refreshed(outside), 2_000, true),
@@ -118,6 +120,7 @@ fn credit_episode_identity_and_cooldown() {
     let restricted = StandingEvidence {
         revision: 7,
         restricted_since_revision: Some(5),
+        exhausted_credit: true,
         observed_at_ms: 86_400_500,
         valid_until_ms: 86_430_500,
         state: CreditState::Restricted,
@@ -141,6 +144,19 @@ fn credit_episode_identity_and_cooldown() {
         pause_episode(true, StandingRead::Refreshed(standing), now),
         Some(5)
     );
+    let held = StandingEvidence {
+        exhausted_credit: exhausted_credit_reason(CreditState::Restricted, "wallet_on_hold"),
+        ..restricted
+    };
+    let active = observe_answer(CreditStanding::default(), held, now);
+    let StandingUpdate::Stored(active_read) = active else {
+        panic!("accept a wallet hold");
+    };
+    assert_eq!(
+        pause_episode(true, StandingRead::Refreshed(active_read), now),
+        Some(5)
+    );
+    assert_eq!(exhaustion_notice(active, None, None, now), None);
     assert_eq!(
         pause_episode(true, StandingRead::Cached(standing), now),
         None
@@ -180,6 +196,7 @@ fn credit_episode_identity_and_cooldown() {
         revision: 8,
         state: CreditState::Normal,
         restricted_since_revision: None,
+        exhausted_credit: false,
         ..restricted
     };
     let StandingUpdate::Stored(normal) = observe_answer(standing, recovered, now) else {
@@ -204,5 +221,76 @@ fn credit_episode_identity_and_cooldown() {
             now
         ),
         Some(9)
+    );
+}
+
+#[test]
+fn zero_standing_cannot_supersede_prior_provider_evidence() {
+    let outside = StandingEvidence {
+        revision: 0,
+        restricted_since_revision: None,
+        exhausted_credit: false,
+        observed_at_ms: 100,
+        valid_until_ms: 310,
+        state: CreditState::NotBilled,
+        low: false,
+    };
+    let empty = CreditStanding::default();
+    let StandingUpdate::Stored(stored) = observe_answer(empty, outside, 200) else {
+        panic!("accept the provider's unbilled baseline");
+    };
+    assert_eq!(stored.highest_revision, 0);
+    assert_eq!(stored.last, Some(outside));
+    assert_eq!(
+        may_start(true, StandingRead::Refreshed(stored), 200, true),
+        StartDecision::Allow
+    );
+    assert_eq!(
+        may_start(true, StandingRead::Unknown(empty), 200, true),
+        StartDecision::Allow
+    );
+    assert_eq!(pause_episode(true, StandingRead::Unknown(empty), 200), None);
+    for incoming in [
+        StandingEvidence {
+            low: true,
+            ..outside
+        },
+        StandingEvidence {
+            state: CreditState::Normal,
+            ..outside
+        },
+        StandingEvidence {
+            restricted_since_revision: Some(1),
+            ..outside
+        },
+        StandingEvidence {
+            exhausted_credit: true,
+            ..outside
+        },
+        StandingEvidence {
+            valid_until_ms: 200,
+            ..outside
+        },
+    ] {
+        assert_eq!(
+            observe_answer(empty, incoming, 200),
+            StandingUpdate::Invalid
+        );
+    }
+    let hinted = observe_hint(stored, 1);
+    assert_eq!(
+        observe_answer(hinted, outside, 200),
+        StandingUpdate::Invalid
+    );
+    let inconsistent_legacy = CreditStanding {
+        highest_revision: 0,
+        last: Some(StandingEvidence {
+            revision: 1,
+            ..outside
+        }),
+    };
+    assert_eq!(
+        observe_answer(inconsistent_legacy, outside, 200),
+        StandingUpdate::Invalid
     );
 }

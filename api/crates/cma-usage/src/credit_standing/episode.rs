@@ -1,9 +1,47 @@
-use super::{must_pause, CreditState, StandingEvidence, StandingRead, StandingUpdate};
+use super::{
+    must_pause, CreditStanding, CreditState, StandingEvidence, StandingRead, StandingUpdate,
+    StartDecision,
+};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("episode_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures standing_revision_admitted_rule(before, incoming, allowed)))]
+pub fn standing_revision_admitted(before: CreditStanding, incoming: StandingEvidence) -> bool {
+    if incoming.revision != 0 {
+        return true;
+    }
+    matches!(incoming.state, CreditState::NotBilled)
+        && !incoming.low
+        && !incoming.exhausted_credit
+        && incoming.restricted_since_revision.is_none()
+        && before.highest_revision == 0
+        && match before.last {
+            Some(previous) => previous.revision == 0,
+            None => true,
+        }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(exhausted => ensures exhausted_credit_reason_rule(state, reason, exhausted)))]
+pub fn exhausted_credit_reason(state: CreditState, reason: &str) -> bool {
+    matches!(state, CreditState::Restricted) && reason == "credits_exhausted"
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(decision => ensures unknown_start_rule(standing, resume, decision)))]
+pub fn unknown_start(standing: CreditStanding, resume: bool) -> StartDecision {
+    match standing.last {
+        Some(answer) if matches!(answer.state, CreditState::Restricted) => {
+            if !resume && answer.revision == standing.highest_revision {
+                StartDecision::Refuse
+            } else {
+                StartDecision::Unavailable
+            }
+        }
+        _ => StartDecision::Allow,
+    }
+}
 
 #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures valid_restricted_episode_rule(evidence, valid)))]
 pub fn valid_restricted_episode(evidence: StandingEvidence) -> bool {
@@ -65,7 +103,8 @@ pub fn exhaustion_notice(
     let Some(episode) = answer.restricted_since_revision else {
         return None;
     };
-    if !matches!(answer.state, CreditState::Restricted)
+    if !answer.exhausted_credit
+        || !matches!(answer.state, CreditState::Restricted)
         || !valid_restricted_episode(answer)
         || answer.revision != standing.highest_revision
         || answer.observed_at_ms > now_ms

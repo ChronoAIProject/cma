@@ -94,6 +94,8 @@ struct EvidenceWire {
     revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     restricted_since_revision: Option<u64>,
+    #[serde(default)]
+    exhausted_credit: bool,
     observed_at_ms: u64,
     valid_until_ms: u64,
     state: StateWire,
@@ -570,6 +572,7 @@ impl From<&EvidenceWire> for StandingEvidence {
         Self {
             revision: evidence.revision,
             restricted_since_revision: evidence.restricted_since_revision,
+            exhausted_credit: evidence.exhausted_credit,
             observed_at_ms: evidence.observed_at_ms,
             valid_until_ms: evidence.valid_until_ms,
             state: match evidence.state {
@@ -589,6 +592,7 @@ impl From<CreditStanding> for StandingWire {
             last: standing.last.map(|evidence| EvidenceWire {
                 revision: evidence.revision,
                 restricted_since_revision: evidence.restricted_since_revision,
+                exhausted_credit: evidence.exhausted_credit,
                 observed_at_ms: evidence.observed_at_ms,
                 valid_until_ms: evidence.valid_until_ms,
                 state: match evidence.state {

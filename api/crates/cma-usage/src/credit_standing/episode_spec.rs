@@ -1,5 +1,30 @@
 verus! {
 
+pub open spec fn standing_revision_admitted_rule(
+    before: CreditStanding, incoming: StandingEvidence, allowed: bool,
+) -> bool {
+    allowed <==> incoming.revision > 0
+        || (before.highest_revision == 0
+            && (before.last.is_some() ==> before.last.unwrap().revision == 0)
+            && incoming.state is NotBilled && !incoming.low && !incoming.exhausted_credit
+            && incoming.restricted_since_revision.is_none())
+}
+
+pub open spec fn exhausted_credit_reason_rule(state: CreditState, reason: &str, exhausted: bool) -> bool {
+    exhausted <==> state is Restricted && reason@ == "credits_exhausted"@
+}
+
+pub open spec fn unknown_start_rule(standing: CreditStanding, resume: bool, decision: StartDecision) -> bool {
+    let restriction = standing.last.is_some() && standing.last.unwrap().state is Restricted;
+    let current = restriction && standing.last.unwrap().revision == standing.highest_revision;
+    match decision {
+        StartDecision::Allow => !restriction,
+        StartDecision::Refuse => current && !resume,
+        StartDecision::Unavailable => restriction && (!current || resume),
+        StartDecision::Refresh => false,
+    }
+}
+
 pub open spec fn valid_restricted_episode_rule(evidence: StandingEvidence, valid: bool) -> bool {
     valid <==> match evidence.restricted_since_revision {
         Some(entered) => evidence.state is Restricted && 0 < entered <= evidence.revision
@@ -40,6 +65,7 @@ pub open spec fn exhaustion_notice_rule(
         let answer = standing.last.unwrap();
         let episode = answer.restricted_since_revision.unwrap();
         if standing.last.is_some() && answer.restricted_since_revision.is_some()
+            && answer.exhausted_credit
             && valid_restricted_episode_rule(answer, true)
             && answer.revision == standing.highest_revision
             && answer.observed_at_ms <= now < answer.valid_until_ms

@@ -14,6 +14,7 @@ fn evidence(revision: u64, state: CreditState, low: bool) -> StandingEvidence {
     StandingEvidence {
         revision,
         restricted_since_revision: (state == CreditState::Restricted).then_some(revision),
+        exhausted_credit: state == CreditState::Restricted,
         observed_at_ms: 1_000,
         valid_until_ms: 31_000,
         state,

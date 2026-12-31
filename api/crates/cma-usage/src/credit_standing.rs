@@ -5,10 +5,14 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("credit_standing_spec.rs");
 mod episode;
-pub use episode::{episode_follows, exhaustion_notice, pause_episode, valid_restricted_episode};
+pub use episode::{
+    episode_follows, exhausted_credit_reason, exhaustion_notice, pause_episode,
+    standing_revision_admitted, unknown_start, valid_restricted_episode,
+};
 #[cfg(verus_keep_ghost)]
 pub use episode::{
-    episode_follows_rule, exhaustion_notice_rule, pause_episode_rule, valid_restricted_episode_rule,
+    episode_follows_rule, exhausted_credit_reason_rule, exhaustion_notice_rule, pause_episode_rule,
+    standing_revision_admitted_rule, unknown_start_rule, valid_restricted_episode_rule,
 };
 
 #[cfg(feature = "nyxid-standing")]
@@ -37,6 +41,7 @@ pub enum CreditState {
 pub struct StandingEvidence {
     pub revision: u64,
     pub restricted_since_revision: Option<u64>,
+    pub exhausted_credit: bool,
     pub observed_at_ms: u64,
     pub valid_until_ms: u64,
     pub state: CreditState,
@@ -127,12 +132,13 @@ pub fn observe_answer(
     incoming: StandingEvidence,
     now_ms: u64,
 ) -> StandingUpdate {
-    if incoming.revision == 0
+    if !standing_revision_admitted(before, incoming)
         || incoming.observed_at_ms > now_ms
         || incoming.valid_until_ms <= incoming.observed_at_ms
         || incoming.valid_until_ms - incoming.observed_at_ms > 300_000
         || incoming.valid_until_ms <= now_ms
         || (matches!(incoming.state, CreditState::NotBilled) && incoming.low)
+        || (incoming.exhausted_credit && !matches!(incoming.state, CreditState::Restricted))
         || !valid_restricted_episode(incoming)
     {
         return StandingUpdate::Invalid;
@@ -148,7 +154,11 @@ pub fn observe_answer(
             return StandingUpdate::Conflicting;
         }
         if incoming.revision == previous.revision {
-            if (incoming.state as u8) != (previous.state as u8) || incoming.low != previous.low {
+            if (incoming.state as u8) != (previous.state as u8)
+                || incoming.low != previous.low
+                || (previous.restricted_since_revision.is_some()
+                    && incoming.exhausted_credit != previous.exhausted_credit)
+            {
                 return StandingUpdate::Conflicting;
             }
             if incoming.observed_at_ms < previous.observed_at_ms {
@@ -184,6 +194,9 @@ pub enum StartDecision {
 pub fn may_start(enabled: bool, read: StandingRead, now_ms: u64, resume: bool) -> StartDecision {
     if !enabled {
         return StartDecision::Allow;
+    }
+    if let StandingRead::Unknown(standing) = read {
+        return unknown_start(standing, resume);
     }
     let (standing, tried) = match read {
         StandingRead::Cached(standing) => (standing, false),
@@ -222,10 +235,6 @@ pub fn may_start(enabled: bool, read: StandingRead, now_ms: u64, resume: bool) -
                 StartDecision::Refresh
             }
         }
-        StandingRead::Unknown(_) if !resume && matches!(last.state, CreditState::Restricted) => {
-            StartDecision::Refuse
-        }
-        StandingRead::Unknown(_) if !resume => StartDecision::Allow,
         StandingRead::Refreshed(_) | StandingRead::Unknown(_) => StartDecision::Unavailable,
     }
 }

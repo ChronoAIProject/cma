@@ -1,7 +1,8 @@
 //! Producer-scoped read of NyxID's standing for an exact payer.
 
 use super::{
-    bind_standing_response, valid_restricted_episode, StandingEvidence, StandingResponseIdentity,
+    bind_standing_response, exhausted_credit_reason, valid_restricted_episode, StandingEvidence,
+    StandingResponseIdentity,
 };
 use crate::completeness_contract::Number;
 use reqwest::{Client, StatusCode, Url};
@@ -16,13 +17,11 @@ pub struct NyxIdStandingClient {
     client: Client,
     endpoint: Url,
     issuer: String,
-    issuer_origin: reqwest::Url,
     service: String,
 }
 
 pub struct NyxIdStandingAnswer {
     pub evidence: StandingEvidence,
-    pub top_up_url: Option<Url>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -43,11 +42,11 @@ struct StandingResponse {
     funding_state: String,
     reason_code: String,
     standing_revision: Number,
+    #[serde(deserialize_with = "Option::deserialize")]
     restricted_since_revision: Option<Number>,
     observed_at_ms: Number,
     valid_until_ms: Number,
     low: bool,
-    top_up_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -60,7 +59,7 @@ struct OwnerRef {
 impl NyxIdStandingClient {
     // formal: blocked — Reqwest constructs the no-redirect producer client.
     pub fn new(base: &Url, issuer: String, service: String) -> Result<Self, NyxIdStandingError> {
-        let issuer_origin = Url::parse(&issuer).map_err(|_| NyxIdStandingError::Invalid)?;
+        Url::parse(&issuer).map_err(|_| NyxIdStandingError::Invalid)?;
         let client = cma_kit_http::outgoing::no_redirect_client()
             .timeout(REQUEST_TIMEOUT)
             .connect_timeout(Duration::from_secs(2))
@@ -71,7 +70,6 @@ impl NyxIdStandingClient {
             client,
             endpoint: base.clone(),
             issuer,
-            issuer_origin,
             service,
         })
     }
@@ -108,7 +106,7 @@ impl NyxIdStandingClient {
         self.bind_answer(row, payer)
     }
 
-    // formal: blocked — Reqwest Url resolves the optional link. The decision about the response is bind_standing_response.
+    // formal: core — Apply the verified identity, episode and exhaustion reason rules to the decoded standing. | credit_standing::bind_standing_response
     fn bind_answer(
         &self,
         row: StandingResponse,
@@ -135,6 +133,7 @@ impl NyxIdStandingClient {
         let evidence = StandingEvidence {
             revision: row.standing_revision.0,
             restricted_since_revision: row.restricted_since_revision.map(|entry| entry.0),
+            exhausted_credit: exhausted_credit_reason(state, &row.reason_code),
             observed_at_ms: row.observed_at_ms.0,
             valid_until_ms: row.valid_until_ms.0,
             state,
@@ -143,19 +142,7 @@ impl NyxIdStandingClient {
         if !valid_restricted_episode(evidence) {
             return Err(NyxIdStandingError::Invalid);
         }
-        let top_up_url = row
-            .top_up_url
-            .and_then(|value| Url::parse(&value).ok())
-            .filter(|url| {
-                url.scheme() == "https"
-                    && url.origin() == self.issuer_origin.origin()
-                    && url.username().is_empty()
-                    && url.password().is_none()
-            });
-        Ok(NyxIdStandingAnswer {
-            evidence,
-            top_up_url,
-        })
+        Ok(NyxIdStandingAnswer { evidence })
     }
 }
 
@@ -179,7 +166,7 @@ mod tests {
             "service_id": "fixture-service",
             "owner_ref": { "issuer": "https://identity.example", "kind": "user", "subject": "payer" },
             "funding_state": "restricted",
-            "reason_code": "used_up",
+            "reason_code": "credits_exhausted",
             "standing_revision": "42",
             "restricted_since_revision": "39",
             "observed_at_ms": "1000",
@@ -198,19 +185,17 @@ mod tests {
             StandingEvidence {
                 revision: 42,
                 restricted_since_revision: Some(39),
+                exhausted_credit: true,
                 observed_at_ms: 1_000,
                 valid_until_ms: 31_000,
                 state: CreditState::Restricted,
                 low: true,
             }
         );
-        assert_eq!(
-            answer.top_up_url.unwrap().as_str(),
-            "https://identity.example/billing/top-up"
-        );
-
+        wire["top_up_url"] = json!(["the standing decoder ignores this field"]);
+        assert_eq!(read(wire.clone()).unwrap().evidence, answer.evidence);
         wire["top_up_url"] = json!("https://other.example/top-up");
-        assert!(read(wire.clone()).unwrap().top_up_url.is_none());
+        assert_eq!(read(wire.clone()).unwrap().evidence, answer.evidence);
         wire["owner_ref"]["subject"] = json!("someone-else");
         assert!(matches!(
             read(wire.clone()),
@@ -242,11 +227,17 @@ mod tests {
             ));
         }
         wire["restricted_since_revision"] = json!("39");
+        wire["reason_code"] = json!("wallet_on_hold");
+        let hold = read(wire.clone()).unwrap().evidence;
+        assert_eq!(hold.state, CreditState::Restricted);
+        assert_eq!(hold.restricted_since_revision, Some(39));
+        assert!(!hold.exhausted_credit);
         wire["funding_state"] = json!("normal");
         assert!(matches!(
             read(wire.clone()),
             Err(NyxIdStandingError::Invalid)
         ));
+        wire["reason_code"] = json!("ok");
         wire["restricted_since_revision"] = json!(null);
         assert_eq!(
             read(wire.clone())
@@ -255,6 +246,14 @@ mod tests {
                 .restricted_since_revision,
             None
         );
+        wire.as_object_mut()
+            .unwrap()
+            .remove("restricted_since_revision");
+        assert!(matches!(
+            read(wire.clone()),
+            Err(NyxIdStandingError::Invalid)
+        ));
+        wire["restricted_since_revision"] = json!(null);
         wire.as_object_mut().unwrap().remove("low");
         assert!(matches!(read(wire), Err(NyxIdStandingError::Invalid)));
     }

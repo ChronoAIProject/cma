@@ -1,5 +1,7 @@
 --- a/src/credit_standing.rs
 +++ b/src/credit_standing.rs
-@@ -261,1 +261,1 @@
+@@ -269,3 +269,3 @@
+         && last.observed_at_ms <= now_ms
 -        && now_ms < last.valid_until_ms
 +        && now_ms <= last.valid_until_ms
+         && !matches!(last.state, CreditState::NotBilled)
