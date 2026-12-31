@@ -1,8 +1,52 @@
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
+use cma_sandbox_ops::rules::RuntimeBindingEvidence;
 use cma_sandbox_ops::worker::lifecycle::image_update_admission::*;
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_image_target_readback_rule(
+    admitted: ImageTargetReadback<'_>,
+    observed: ImageTargetReadback<'_>,
+) {
+    let matches = image_target_readback_matches(admitted, observed);
+    assert(matches ==> admitted.request_id@ == observed.request_id@); // checks image_target_readback_rule with image_update_admission_client::check_image_target_readback_rule in image_update_admission::target_readback_preserves_every_admitted_field
+    let boot_matches = match (admitted.original.boot, observed.original.boot) {
+        (Some(left), Some(right)) => left@ == right@,
+        (None, None) => true,
+        _ => false,
+    };
+    assert(matches <==> admitted.request_id@ == observed.request_id@
+        && admitted.operation_id@ == observed.operation_id@
+        && admitted.origin_fence == observed.origin_fence
+        && admitted.image@ == observed.image@
+        && admitted.generation == observed.generation
+        && boot_matches
+        && admitted.original.handle@ == observed.original.handle@
+        && admitted.original.version@ == observed.original.version@
+        && admitted.original.generation == observed.original.generation
+        && admitted.original.bound_at@ == observed.original.bound_at@);
+
+    let target = ImageTargetReadback {
+        request_id: "request",
+        operation_id: "update",
+        origin_fence: 19,
+        image: "target",
+        original: RuntimeBindingEvidence {
+            boot: Some("boot"),
+            handle: "runtime",
+            version: "original",
+            generation: Some(6),
+            bound_at: "bound",
+        },
+        generation: 7,
+    };
+    let exact = image_target_readback_matches(target, target);
+    let foreign = image_target_readback_matches(
+        target, ImageTargetReadback { generation: 8, ..target },
+    );
+    assert(exact && !foreign);
+}
 
 pub fn check_image_parked_probe_rule<Predecessor>(
     primary: Option<&Predecessor>,

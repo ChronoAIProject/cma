@@ -1,0 +1,12 @@
+--- a/src/worker/lifecycle/image_update_admission_spec.rs
++++ b/src/worker/lifecycle/image_update_admission_spec.rs
+@@ -6,7 +6,7 @@
+     matches: bool,
+ ) -> bool {
+-    matches <==> (admitted.request_id@, admitted.operation_id@, admitted.origin_fence,
++    matches <==> (admitted.operation_id@, admitted.origin_fence,
+         admitted.image@, admitted.generation)
+-        == (observed.request_id@, observed.operation_id@, observed.origin_fence,
++        == (observed.operation_id@, observed.origin_fence,
+             observed.image@, observed.generation)
+         && crate::rules::projected_binding_eq(admitted.original, observed.original)

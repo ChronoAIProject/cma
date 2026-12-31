@@ -2,6 +2,8 @@
 
 use cma_sandbox_domain::lease::{MajorOpKind, OpExecPhase};
 
+use crate::rules::{retained_binding_exact, RuntimeBindingEvidence};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -345,4 +347,29 @@ pub fn image_parked_probe<'a, Predecessor>(
     } else {
         parked
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ImageTargetReadback<'a> {
+    pub request_id: &'a str,
+    pub operation_id: &'a str,
+    pub origin_fence: u64,
+    pub image: &'a str,
+    pub original: RuntimeBindingEvidence<'a>,
+    pub generation: u64,
+}
+
+// Rule — The reread target retains the exact request, operation, fence, image, original runtime binding and target generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures image_target_readback_rule(admitted, observed, matches)))]
+pub fn image_target_readback_matches(
+    admitted: ImageTargetReadback<'_>,
+    observed: ImageTargetReadback<'_>,
+) -> bool {
+    admitted.request_id == observed.request_id
+        && admitted.operation_id == observed.operation_id
+        && admitted.origin_fence == observed.origin_fence
+        && admitted.image == observed.image
+        && retained_binding_exact(Some(admitted.original), Some(observed.original))
+        && admitted.generation == observed.generation
 }

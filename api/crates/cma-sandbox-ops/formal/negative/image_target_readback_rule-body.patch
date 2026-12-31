@@ -1,0 +1,6 @@
+--- a/src/worker/lifecycle/image_update_admission.rs
++++ b/src/worker/lifecycle/image_update_admission.rs
+@@ -373,2 +373,2 @@
+         && retained_binding_exact(Some(admitted.original), Some(observed.original))
+-        && admitted.generation == observed.generation
++        && admitted.generation <= observed.generation

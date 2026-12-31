@@ -17,6 +17,105 @@ use layer2_core::sandbox::SandboxStoreError;
 use layer3_adapter::AdapterError;
 
 #[test]
+fn target_readback_preserves_every_admitted_field() {
+    use cma_sandbox_ops::{
+        rules::RuntimeBindingEvidence,
+        worker::lifecycle::image_update_admission::{
+            image_target_readback_matches, ImageTargetReadback,
+        },
+    };
+
+    let original = RuntimeBindingEvidence {
+        boot: Some("boot"),
+        handle: "runtime",
+        version: "original",
+        generation: Some(6),
+        bound_at: "bound",
+    };
+    let admitted = ImageTargetReadback {
+        request_id: "request",
+        operation_id: "update",
+        origin_fence: 19,
+        image: "target",
+        original,
+        generation: 7,
+    };
+    assert!(image_target_readback_matches(admitted, admitted));
+    for changed in [
+        ImageTargetReadback {
+            request_id: "other",
+            ..admitted
+        },
+        ImageTargetReadback {
+            operation_id: "other",
+            ..admitted
+        },
+        ImageTargetReadback {
+            origin_fence: 20,
+            ..admitted
+        },
+        ImageTargetReadback {
+            image: "other",
+            ..admitted
+        },
+        ImageTargetReadback {
+            generation: 8,
+            ..admitted
+        },
+    ] {
+        assert!(!image_target_readback_matches(admitted, changed));
+    }
+    for binding in [
+        RuntimeBindingEvidence {
+            boot: None,
+            ..original
+        },
+        RuntimeBindingEvidence {
+            boot: Some("other"),
+            ..original
+        },
+        RuntimeBindingEvidence {
+            handle: "other",
+            ..original
+        },
+        RuntimeBindingEvidence {
+            version: "other",
+            ..original
+        },
+        RuntimeBindingEvidence {
+            generation: None,
+            ..original
+        },
+        RuntimeBindingEvidence {
+            generation: Some(5),
+            ..original
+        },
+        RuntimeBindingEvidence {
+            bound_at: "other",
+            ..original
+        },
+    ] {
+        assert!(!image_target_readback_matches(
+            admitted,
+            ImageTargetReadback {
+                original: binding,
+                ..admitted
+            },
+        ));
+    }
+    let historical = ImageTargetReadback {
+        original: RuntimeBindingEvidence {
+            boot: None,
+            generation: None,
+            ..original
+        },
+        ..admitted
+    };
+    assert!(image_target_readback_matches(historical, historical));
+    assert!(!image_target_readback_matches(historical, admitted));
+}
+
+#[test]
 fn image_update_requires_the_right_leg_and_operation() {
     assert!(image_update_leg_admitted(
         UpdateSandboxImage,

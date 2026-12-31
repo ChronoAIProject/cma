@@ -1,5 +1,17 @@
 verus! {
 
+pub open spec fn image_target_readback_rule(
+    admitted: ImageTargetReadback<'_>,
+    observed: ImageTargetReadback<'_>,
+    matches: bool,
+) -> bool {
+    matches <==> (admitted.request_id@, admitted.operation_id@, admitted.origin_fence,
+        admitted.image@, admitted.generation)
+        == (observed.request_id@, observed.operation_id@, observed.origin_fence,
+            observed.image@, observed.generation)
+        && crate::rules::projected_binding_eq(admitted.original, observed.original)
+}
+
 pub open spec fn image_parked_probe_rule<'a, Predecessor>(
     primary: Option<&Predecessor>,
     parked: Option<ImageProbeBinding<'a>>,

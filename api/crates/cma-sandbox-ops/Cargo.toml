@@ -5253,6 +5253,14 @@ items = [
     "worker::lifecycle::image_update_admission::ImageUnlaunchedSource::parked_fallback",
     "worker::lifecycle::image_update_admission::image_unlaunched_source",
     "worker::lifecycle::image_update_admission::image_parked_probe",
+    "worker::lifecycle::image_update_admission::ImageTargetReadback",
+    "worker::lifecycle::image_update_admission::ImageTargetReadback::request_id",
+    "worker::lifecycle::image_update_admission::ImageTargetReadback::operation_id",
+    "worker::lifecycle::image_update_admission::ImageTargetReadback::origin_fence",
+    "worker::lifecycle::image_update_admission::ImageTargetReadback::image",
+    "worker::lifecycle::image_update_admission::ImageTargetReadback::original",
+    "worker::lifecycle::image_update_admission::ImageTargetReadback::generation",
+    "worker::lifecycle::image_update_admission::image_target_readback_matches",
 ]
 
 [[package.metadata.cma.does]]
