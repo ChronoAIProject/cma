@@ -126,7 +126,7 @@ fn only_an_operator_keeps_the_authority() {
 fn read_agent(row: &Document) -> Result<Agent, SandboxStoreError> {
     let mut agent = agent_at(1);
     agent.revision = revision(row).ok_or(SandboxStoreError::Conflict)?;
-    if row.get_str("status") == Ok("failed") {
+    if row.get_str("status").ok() == Some("failed") {
         agent.status = AgentStatus::Failed;
     }
     Ok(agent)
