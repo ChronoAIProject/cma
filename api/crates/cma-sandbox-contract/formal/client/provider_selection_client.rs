@@ -5,9 +5,10 @@ verus! {
 
 pub fn check_connection_routes() {
     let routes = AgentProvider::Codex.connection_services();
-    assert(routes.managed == "chrono-llm-public"
+    let ghost exact = routes.managed == "chrono-llm-public"
         && routes.legacy_managed == "chrono-llm"
-        && routes.subscription == "cma:codex-subscription"); // checks provider_connection_service_rule with provider_selection_client::check_connection_routes in provider_connection_routes::provider_retains_the_three_original_connection_routes
+        && routes.subscription == "cma:codex-subscription";
+    assert(exact); // checks provider_connection_service_rule with provider_selection_client::check_connection_routes in provider_connection_routes::provider_retains_the_three_original_connection_routes
 }
 
 pub fn check_environment() {

@@ -96,7 +96,15 @@ mod tool_proxy;
 #[cfg(feature = "qualification-hooks")]
 pub mod warm_pool_qualification;
 use cma_runtime_wire::workspace;
-pub mod workspace_prepare_observation;
+pub mod workspace_prepare_observation {
+    pub use cma_sandbox_contract::workspace_prepare_observation::{
+        observe, Code, Observation, Stage,
+    };
+
+    pub(crate) use cma_sandbox_contract::workspace_prepare_observation::{
+        initialize_rpc, inspection, invalid_receipt, native_transport,
+    };
+}
 mod workspace_removal;
 
 pub use cma_sandbox_contract::DesktopFrame;

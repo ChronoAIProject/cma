@@ -1,10 +1,18 @@
 //! Bounded diagnostics for one atomic Workspace initialization.
-use std::{cell::Cell, future::Future};
-
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("workspace_prepare_observation_spec.rs");
+
+mod scope;
+pub use scope::{initialize_rpc, inspection, invalid_receipt, native_transport, observe};
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum Stage {
     RuntimeInspection,
     PrepareRpc,
@@ -12,8 +20,10 @@ pub enum Stage {
     RecoveryRpc,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum Code {
     RepositoryConnectionRequired,
     RepositoryUnavailable,
@@ -34,8 +44,10 @@ pub enum Code {
     Unknown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct Observation {
     pub stage: Stage,
     pub code: Code,
@@ -43,57 +55,53 @@ pub struct Observation {
     pub wire_retryable: Option<bool>,
 }
 
-tokio::task_local! {
-    static OBSERVATION: Cell<Option<Observation>>;
-    static INITIALIZING: ();
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InitializationPlan {
+    Direct,
+    MarkTransport,
 }
 
-/// Wrap the transport call to the dedicated Workspace initialization route.
-pub(crate) async fn initialize_rpc<T>(work: impl Future<Output = T>) -> T {
-    if OBSERVATION.try_with(|_| ()).is_ok() {
-        INITIALIZING.scope((), work).await
+// Rule — Only a scoped observer attaches its transport marker to initialization.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures workspace_initialization_rule(observing, plan),
+))]
+pub fn initialization_plan(observing: bool) -> InitializationPlan {
+    if observing {
+        InitializationPlan::MarkTransport
     } else {
-        work.await
+        InitializationPlan::Direct
     }
 }
 
-pub(crate) fn native_transport() {
-    let _ = INITIALIZING.try_with(|_| {
-        record(Observation {
-            stage: Stage::PrepareRpc,
-            code: Code::Transport,
-            wire_retryable: None,
-        });
-    });
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy)]
+pub enum ObservationEvent {
+    NativeTransport { initializing: bool },
+    Inspection,
+    InvalidReceipt,
 }
 
-pub(crate) fn inspection() {
-    record(Observation {
-        stage: Stage::RuntimeInspection,
-        code: Code::Local,
+// Rule — Record precisely the local diagnostics for this event, without a wire retryability claim.
+#[cfg_attr(verus_keep_ghost, verus_spec(observation =>
+    ensures workspace_observation_rule(event, observation),
+))]
+pub fn observation_for(event: ObservationEvent) -> Option<Observation> {
+    let (stage, code) = match event {
+        ObservationEvent::NativeTransport { initializing: true } => {
+            (Stage::PrepareRpc, Code::Transport)
+        }
+        ObservationEvent::NativeTransport {
+            initializing: false,
+        } => return None,
+        ObservationEvent::Inspection => (Stage::RuntimeInspection, Code::Local),
+        ObservationEvent::InvalidReceipt => (Stage::ReceiptValidation, Code::InvalidReceipt),
+    };
+    Some(Observation {
+        stage,
+        code,
         wire_retryable: None,
-    });
-}
-
-pub async fn observe<T>(work: impl Future<Output = T>) -> (T, Option<Observation>) {
-    OBSERVATION
-        .scope(Cell::new(None), async {
-            let result = work.await;
-            (result, OBSERVATION.with(Cell::take))
-        })
-        .await
-}
-
-fn record(observation: Observation) {
-    let _ = OBSERVATION.try_with(|slot| slot.set(Some(observation)));
-}
-
-pub(crate) fn invalid_receipt() {
-    record(Observation {
-        stage: Stage::ReceiptValidation,
-        code: Code::InvalidReceipt,
-        wire_retryable: None,
-    });
+    })
 }
 
 #[cfg(test)]

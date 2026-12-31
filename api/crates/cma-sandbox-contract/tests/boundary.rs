@@ -17,3 +17,6 @@ mod provider_connection_routes;
 
 #[path = "boundary/file_read_scope.rs"]
 mod file_read_scope;
+
+#[path = "boundary/workspace_prepare_observation.rs"]
+mod workspace_prepare_observation;
