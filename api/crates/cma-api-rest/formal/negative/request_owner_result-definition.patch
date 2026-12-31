@@ -1,0 +1,6 @@
+--- a/src/rest/notifications/inbox_spec.rs
++++ b/src/rest/notifications/inbox_spec.rs
+@@ -6,2 +6,3 @@
+     match evidence {
++        Some(_) if binding => true,
+         Some((verified, class)) if !binding && subject@.len() > 0 && subject@ == verified@ =>

@@ -1,0 +1,8 @@
+--- a/src/rest/notifications/inbox_spec.rs
++++ b/src/rest/notifications/inbox_spec.rs
+@@ -17,4 +17,3 @@
+ ) -> bool {
+-    &&& ((result is Ok) <==> (observed is Ok && observed->Ok_0 is Some))
+-    &&& ((result == Err(None)) <==> observed == Ok(None))
++    &&& (observed is Ok && observed->Ok_0 is Some ==> result is Ok)
+     &&& (observed is Err ==> result == Err(Some(observed->Err_0)))
