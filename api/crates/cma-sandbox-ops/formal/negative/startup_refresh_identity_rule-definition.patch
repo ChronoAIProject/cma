@@ -1,9 +1,7 @@
 --- a/src/sandbox/reconciliation_startup_binding_rules_spec.rs
 +++ b/src/sandbox/reconciliation_startup_binding_rules_spec.rs
-@@ -117,5 +117,5 @@
- 
+@@ -118,3 +118,3 @@
  pub open spec fn startup_refresh_identity_rule(expected: &str, observed: &str, matches: bool) -> bool {
 -    matches <==> expected@ == observed@
 +    expected@ == observed@ ==> matches
  }
- 
