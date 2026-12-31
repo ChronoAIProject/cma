@@ -48,3 +48,43 @@ pub fn transfer_units(size: Option<usize>, max: usize) -> u32 {
         units as u32
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum TransferAttempt<P> {
+    Immediate(P),
+    Queue(u32),
+}
+
+/// Preserve an immediate permit or the exact unit charge for the bounded queue.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures transfer_attempt_rule(units, immediate, result)))]
+pub fn transfer_attempt<P,E>(units: u32, immediate: Result<P,E>) -> TransferAttempt<P> {
+    match immediate {
+        Ok(permit) => TransferAttempt::Immediate(permit),
+        Err(_) => TransferAttempt::Queue(units),
+    }
+}
+
+/// Queue admission requires an original waiter permit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures transfer_waiter_rule(observed, result)))]
+pub fn transfer_waiter<W,E>(observed: Result<W,E>) -> Option<W> {
+    match observed {
+        Ok(waiter) => Some(waiter),
+        Err(_) => None,
+    }
+}
+
+/// A completed queued acquisition returns its exact permit; failure or timeout does not.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures transfer_wait_result_rule(observed, result)))]
+pub fn transfer_wait_result<P,E,D>(observed: Result<Result<P,E>,D>) -> Option<P> {
+    match observed {
+        Ok(Ok(permit)) => Some(permit),
+        _ => None,
+    }
+}
+
+/// Sixteen fixed file operations fit in the same route budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures transfer_operation_rule(result)))]
+pub fn transfer_operation_units() -> u32 {
+    (ROUTE_UNITS / 16) as u32
+}

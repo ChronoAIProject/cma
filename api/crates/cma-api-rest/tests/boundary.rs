@@ -3398,3 +3398,16 @@ fn revocation_status_reads_keep_original_identity() {
     assert_eq!(revocation_read_service(Ok::<_, &str>(17), None::<u8>), Err(RevocationReadError::Disabled));
     assert_eq!(revocation_read_service(Ok::<_, &str>(17), Some(23)), Ok((17, 23)));
 }
+
+#[test]
+fn transfer_wait_preserves_immediate_and_queued_custody() {
+    use cma_api_rest::transfer_charge::*;
+    assert_eq!(transfer_attempt(71, Ok::<_, &str>(19)), TransferAttempt::Immediate(19));
+    assert_eq!(transfer_attempt(71, Err::<u8, _>("full")), TransferAttempt::Queue(71));
+    assert_eq!(transfer_waiter(Ok::<_, &str>(7)), Some(7));
+    assert_eq!(transfer_waiter(Err::<u8, _>("waiters full")), None);
+    assert_eq!(transfer_wait_result(Ok::<_, &str>(Ok::<_, &str>(15))), Some(15));
+    assert_eq!(transfer_wait_result(Ok::<_, &str>(Err::<u8, _>("closed"))), None);
+    assert_eq!(transfer_wait_result(Err::<Result<u8, &str>, _>("deadline")), None);
+    assert_eq!(transfer_operation_units(), 25);
+}

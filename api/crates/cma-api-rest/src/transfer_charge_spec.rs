@@ -103,4 +103,23 @@ pub proof fn total_transfer_charge(inputs: Seq<(Option<usize>, u32)>, max: usize
     {}
 }
 
+pub open spec fn transfer_attempt_rule<P,E>(units: u32, immediate: Result<P,E>, result: TransferAttempt<P>) -> bool {
+    &&& (immediate is Ok ==> result == TransferAttempt::Immediate(immediate->Ok_0))
+    &&& (immediate is Err ==> result == TransferAttempt::Queue(units))
+}
+
+pub open spec fn transfer_waiter_rule<W,E>(observed: Result<W,E>, result: Option<W>) -> bool {
+    &&& (result.is_some() <==> observed is Ok)
+    &&& (result.is_some() ==> result.unwrap() == observed->Ok_0)
+}
+
+pub open spec fn transfer_wait_result_rule<P,E,D>(observed: Result<Result<P,E>,D>, result: Option<P>) -> bool {
+    &&& (result.is_some() <==> observed is Ok && observed->Ok_0 is Ok)
+    &&& (result.is_some() ==> result.unwrap() == (observed->Ok_0)->Ok_0)
+}
+
+pub open spec fn transfer_operation_rule(result: u32) -> bool {
+    result == 25
+}
+
 }

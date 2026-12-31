@@ -1,5 +1,8 @@
 //! Charge upload buffers against the original two full transfers per route.
-use crate::transfer_charge::{transfer_units, ROUTE_UNITS};
+use crate::transfer_charge::{
+    transfer_attempt, transfer_operation_units, transfer_units, transfer_wait_result,
+    transfer_waiter, TransferAttempt, ROUTE_UNITS,
+};
 use std::time::Duration;
 use tokio::sync::{Semaphore, SemaphorePermit};
 
@@ -8,7 +11,6 @@ use tokio::sync::{Semaphore, SemaphorePermit};
 const UNITS: usize = ROUTE_UNITS;
 #[cfg(test)]
 const FULL: usize = UNITS / 2;
-const OPERATION: usize = UNITS / 16;
 
 pub(super) struct TransferBudget {
     slots: Semaphore,
@@ -25,6 +27,7 @@ impl TransferBudget {
 
     // The caller must enforce the charged upper bound when reading the body.
     // Unknown sizes cost one complete transfer. Even empty inputs cost a slot.
+    // formal: core — Charge the exact clamped upload length through the shared transfer rule. | transfer_charge::transfer_units
     pub(super) async fn acquire(
         &self,
         size: Option<usize>,
@@ -33,19 +36,21 @@ impl TransferBudget {
         self.reserve(transfer_units(size, max)).await
     }
 
+    // formal: core — Reserve the fixed one-sixteenth route charge for the original file operation. | transfer_charge::transfer_operation_units
     pub(super) async fn operation(&self) -> Option<SemaphorePermit<'_>> {
-        self.reserve(OPERATION as u32).await
+        self.reserve(transfer_operation_units()).await
     }
 
+    // formal: core — Return an immediate permit or reserve one bounded waiter before a timed acquisition of the exact charge. | transfer_charge::transfer_attempt
     async fn reserve(&self, units: u32) -> Option<SemaphorePermit<'_>> {
-        if let Ok(permit) = self.slots.try_acquire_many(units) {
-            return Some(permit);
-        }
-        let _waiting = self.waiters.try_acquire().ok()?;
-        tokio::time::timeout(Duration::from_secs(2), self.slots.acquire_many(units))
-            .await
-            .ok()?
-            .ok()
+        let units = match transfer_attempt(units, self.slots.try_acquire_many(units)) {
+            TransferAttempt::Immediate(permit) => return Some(permit),
+            TransferAttempt::Queue(units) => units,
+        };
+        let _waiting = transfer_waiter(self.waiters.try_acquire())?;
+        transfer_wait_result(
+            tokio::time::timeout(Duration::from_secs(2), self.slots.acquire_many(units)).await,
+        )
     }
 }
 
