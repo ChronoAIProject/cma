@@ -16,7 +16,7 @@ use crate::{
     sandbox_usage::{Allocation, SandboxUsage},
 };
 pub use materialize::build_covered;
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, Bson, Document};
 pub use reads::read_bucket_page;
 use serde::{Deserialize, Serialize};
 
@@ -100,12 +100,33 @@ impl DayBucket {
             PublicationPlan::SameRevision { .. } => {}
         }
 
-        match check_publication_digests(
-            version,
-            &plan,
-            publication_digests(existing),
-            publication_digests(document),
+        let previous = match (
+            existing.get("content_sha256"),
+            existing.get("revision_evidence_sha256"),
         ) {
+            (
+                content @ (None | Some(Bson::String(_))),
+                evidence @ (None | Some(Bson::String(_))),
+            ) => Some(PublicationDigests {
+                content: content.and_then(Bson::as_str),
+                revision_evidence: evidence.and_then(Bson::as_str),
+            }),
+            _ => None,
+        };
+        let incoming = match (
+            document.get("content_sha256"),
+            document.get("revision_evidence_sha256"),
+        ) {
+            (
+                content @ (None | Some(Bson::String(_))),
+                evidence @ (None | Some(Bson::String(_))),
+            ) => Some(PublicationDigests {
+                content: content.and_then(Bson::as_str),
+                revision_evidence: evidence.and_then(Bson::as_str),
+            }),
+            _ => None,
+        };
+        match check_publication_digests(version, &plan, previous, incoming) {
             PublicationDigestCheck::Allow => {}
             PublicationDigestCheck::Refuse => return Err(MetricsError::Unavailable),
             PublicationDigestCheck::CompareBson => {
@@ -183,19 +204,6 @@ impl DayBucket {
             self.total.projection.period.complete,
         ))
     }
-}
-
-// formal: no decision — Borrow BSON strings, preserve absent fields, and expose non-string types to the caller.
-fn publication_digests(document: &Document) -> Option<PublicationDigests<'_>> {
-    let read = |field| match document.get(field) {
-        None => Some(None),
-        Some(mongodb::bson::Bson::String(value)) => Some(Some(value.as_str())),
-        Some(_) => None,
-    };
-    Some(PublicationDigests {
-        content: read("content_sha256")?,
-        revision_evidence: read("revision_evidence_sha256")?,
-    })
 }
 
 #[cfg(test)]
