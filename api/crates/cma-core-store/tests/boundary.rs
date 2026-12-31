@@ -1238,3 +1238,9 @@ mod message_feedback;
 
 #[path = "boundary/image_update_admission.rs"]
 mod image_update_admission;
+
+#[path = "boundary/delete_offline_path.rs"]
+mod delete_offline_path;
+
+#[path = "boundary/delete_checkout_identity.rs"]
+mod delete_checkout_identity;
