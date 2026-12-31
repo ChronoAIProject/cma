@@ -3,9 +3,9 @@
 use mongodb::bson::{Bson, Document};
 
 pub mod rules;
-use rules::{validate_marker, IssuanceMarker, IssuanceMarkerDecision};
+use rules::{require_original_issuance, IssuanceMarker};
 
-// formal: blocked — Project the raw BSON field's width and value for validate_marker.
+// formal: core — Supply the actual stored issuance field and the caller's original intent observation. | BSON Document | Keep the original signed numeric width, missing field and exact refusal text. | rules::require_original_issuance
 pub fn require_accounted_marker(parent: &Document, accounted: bool) -> Result<(), &'static str> {
     let marker = match parent.get("credential_issuance_fence") {
         None => IssuanceMarker::Missing,
@@ -13,11 +13,5 @@ pub fn require_accounted_marker(parent: &Document, accounted: bool) -> Result<()
         Some(Bson::Int64(value)) => IssuanceMarker::Int64(*value),
         Some(_) => IssuanceMarker::Other,
     };
-    match validate_marker(marker, accounted) {
-        IssuanceMarkerDecision::Allow => Ok(()),
-        IssuanceMarkerDecision::MissingOriginalIntent => {
-            Err("retirement credential issuance fence has no original intent")
-        }
-        IssuanceMarkerDecision::InvalidFence => Err("invalid retirement credential issuance fence"),
-    }
+    require_original_issuance(marker, accounted)
 }

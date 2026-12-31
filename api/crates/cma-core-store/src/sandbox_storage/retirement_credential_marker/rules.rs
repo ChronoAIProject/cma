@@ -37,3 +37,18 @@ pub fn validate_marker(marker: IssuanceMarker, accounted: bool) -> IssuanceMarke
         _ => IssuanceMarkerDecision::InvalidFence,
     }
 }
+
+/// Return the original exact refusal string for the issuance observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures issuance_marker_result_rule(marker, accounted, result)))]
+pub fn require_original_issuance(
+    marker: IssuanceMarker,
+    accounted: bool,
+) -> Result<(), &'static str> {
+    match validate_marker(marker, accounted) {
+        IssuanceMarkerDecision::Allow => Ok(()),
+        IssuanceMarkerDecision::MissingOriginalIntent => {
+            Err("retirement credential issuance fence has no original intent")
+        }
+        IssuanceMarkerDecision::InvalidFence => Err("invalid retirement credential issuance fence"),
+    }
+}
