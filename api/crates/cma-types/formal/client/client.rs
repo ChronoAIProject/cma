@@ -436,6 +436,12 @@ pub fn check_caller(auth: Authorization) {
     assert(!authz::bound(other, auth, c));
 }
 
+pub fn check_deterministic_key_tree() {
+    let tree = DeterministicKeyTree::from_identity(" r ".to_owned(), " x ".to_owned(), 7);
+    proof { reveal_strlit(" r "); reveal_strlit(" x "); }
+    assert(operation_keys::tree_identity(&tree) == (" r "@, " x "@, 7u64)); // checks deterministic_key_tree_identity with check_deterministic_key_tree in checks::operations::operation_identity_and_outcome_payloads
+}
+
 pub fn check_key(key: &DerivedOpKey) {
     let borrowed = key.as_str();
     assert(borrowed@ == operation_keys::key_value(key)@); // checks stored_key with check_key in checks::operations::generation_keys_and_debt_scope
