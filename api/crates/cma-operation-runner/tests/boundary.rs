@@ -354,6 +354,8 @@ mod readiness_rules;
 mod settlement_rules;
 #[path = "ownership/handoff_rules.rs"]
 mod handoff_rules;
+#[path = "ownership/acquire_rules.rs"]
+mod acquire_rules;
 #[path = "ownership/effect_owner_rules.rs"]
 mod effect_owner_rules;
 #[path = "ownership/local_custody_rules.rs"]

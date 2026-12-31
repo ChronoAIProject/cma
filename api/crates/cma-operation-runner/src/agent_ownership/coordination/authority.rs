@@ -29,10 +29,12 @@ tokio::task_local! {
 
 /// The token captured at the start of this execution, never a lookup of whatever
 /// epoch happens to be current when a late provider result finally returns.
+// formal: no decision — Clone the token of the authority that this execution captured, when it has one.
 pub fn execution_owner() -> Option<OwnershipToken> {
     execution_authority().map(|authority| authority.token.clone())
 }
 
+// formal: no decision — Read the authority from the Tokio task scope, when there is one.
 pub fn execution_authority() -> Option<Arc<Authority>> {
     EXECUTION_AUTHORITY.try_with(Arc::clone).ok()
 }
@@ -75,10 +77,12 @@ impl CleanupAuthority for Authority {
         &self.token
     }
 
+    // formal: core — Give the pacing the binding of the receivers that this owner has registered and confirmed. | agent_ownership::receiver_binding::receiver_name_coverage
     fn receiver_binding(&self) -> Option<([u8; 32], bool)> {
         Authority::receiver_binding(self)
     }
 
+    // formal: core — Record one warning for the operator and name the receiver only if it is the only one. | tracing | The record carries digests, the epoch, the failures and the delay, never raw identities. | agent_ownership::local_custody_rules::sole_receiver
     fn report_unconfirmed_cleanup(&self, failures: u32, delay: Duration) {
         let fields = self.receiver_correlation();
         super::receiver_diagnostics::with_root(|| {
@@ -93,10 +97,12 @@ impl CleanupAuthority for Authority {
 }
 
 impl Authority {
+    // formal: core — Bind the registered receivers of this owner and say whether each of them is confirmed. | agent_ownership::receiver_binding::receiver_name_coverage
     pub(super) fn receiver_binding(&self) -> Option<([u8; 32], bool)> {
         receiver_binding::receiver_binding(&self.receivers, &self.confirmed_receivers)
     }
 
+    // formal: blocked — Record a confirmation only for a registered receiver while this owner is current. | FnOnce | The shared confirmation takes the live check as a generic closure and runs it under the registry lock. It decides by receiver_handshake_action. | arbitrary_or_cancelled_confirmation_never_verifies_a_receiver
     pub(super) fn confirm_receiver_binding(&self, identity: &str) {
         receiver_binding::confirm_receiver_binding(
             &self.receivers,
@@ -106,6 +112,7 @@ impl Authority {
         );
     }
 
+    // formal: no decision — Construct a live owner with the given deadline and without receivers, work or a store.
     pub fn new(token: OwnershipToken, deadline: Instant) -> Arc<Self> {
         let validity = watch::channel(Validity::Live {
             until: deadline,
@@ -148,6 +155,7 @@ impl Authority {
         )
     }
 
+    // formal: no decision — Construct a live owner and set its store, its policy and the deadline of its member.
     pub(super) fn with_store_policy(
         token: OwnershipToken,
         deadline: Instant,
@@ -163,6 +171,7 @@ impl Authority {
         authority
     }
 
+    // formal: no decision — Construct an owner that was never published. It is retiring and its local work has ended.
     pub(super) fn unpublished(
         token: OwnershipToken,
         store: Arc<dyn OwnershipStore>,
@@ -178,6 +187,7 @@ impl Authority {
         authority
     }
 
+    // formal: no decision — Read the placement that was captured with the grant, when there is one.
     pub fn placement_target(&self) -> Option<&super::AgentPlacementTarget> {
         self.placement_target.get()
     }
@@ -295,6 +305,7 @@ impl Authority {
         validity_is_receiver_cancelled(*self.validity.borrow())
     }
 
+    // formal: no decision — Read the first recorded failure of a receiver, when there is one.
     pub fn receiver_failure(&self) -> Option<cma_sandbox_adapter::owner_protocol::OwnershipFailure> {
         self.receiver_failure.get().copied()
     }

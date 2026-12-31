@@ -1,4 +1,9 @@
 use super::*;
+use crate::agent_ownership::acquire_rules::{
+    acquisition_needs_a_serving_member, acquisition_wait, agent_turn, fresh_acquisition,
+    grant_publication, retained_owner, slot_refusal, start_refusal, wait_allows_readback,
+    waiter_goes_on, AcquisitionWait, AgentTurn, FreshAcquisition, GrantPublication, RetainedOwner,
+};
 use crate::agent_ownership::coordination::{
     authority::CleanupState,
     lease_operation::{
@@ -12,11 +17,12 @@ use crate::agent_ownership::coordination::{
 use crate::ownership::{
     acquired_custody, acquisition_identity_matches, acquisition_is_newer,
     acquisition_placement_matches, next_acquisition_publication, late_acquisition_readback_matches,
-    renewal_lifetime_ms, same_owner, AcquiredCustody, AcquisitionPlacement,
+    renewal_lifetime_ms, AcquiredCustody, AcquisitionPlacement,
     AcquisitionPublication, AcquisitionPublicationObservations, AcquisitionRefusal,
 };
 
 impl OwnershipCoordinator {
+    // formal: core — Take the turn of the Agent, reuse a current owner, and start or join its write only after every gate. | tokio clock, locks and store port | Each lock is held until the request ends. | agent_ownership::acquire_rules::fresh_acquisition
     pub(super) async fn acquire_contained(
         &self,
         id: &AgentId,
@@ -24,28 +30,31 @@ impl OwnershipCoordinator {
         wait_for_publication: bool,
         observed: Option<&OwnershipToken>,
     ) -> Result<Option<Arc<Authority>>, OwnershipError> {
-        if !self.is_ready() {
+        if let Err(error) = acquisition_needs_a_serving_member(self.is_ready()) {
             acquisition_refused("coordinator_not_ready");
-            return Err(OwnershipError::Stale);
+            return Err(error);
         }
         if let Some(authority) = self.local(id).await {
             return Self::match_acquired_parent(authority, target);
         }
         let until = Instant::now() + Duration::from_millis(STORE_DEADLINE_MS);
-        let (_agent_lock, joined) = match self.agent_acquisitions.try_lock(id) {
-            Some(lock) => (lock, false),
-            None if wait_for_publication => {
-                let Ok(lock) =
-                    tokio::time::timeout_at(until, self.agent_acquisitions.lock(id)).await
-                else {
+        let free = self.agent_acquisitions.try_lock(id);
+        let turn = agent_turn(free.is_some(), wait_for_publication);
+        let (_agent_lock, waited) = match turn {
+            AgentTurn::Taken => (free, false),
+            AgentTurn::Wait => {
+                let turn = self.agent_acquisitions.lock(id);
+                let Ok(lock) = tokio::time::timeout_at(until, turn).await else {
                     return Ok(None);
                 };
-                if observed.is_none() && !self.is_ready() {
+                // A request for a known owner is judged by that owner below.
+                let ready = observed.is_none().then(|| self.is_ready());
+                if !waiter_goes_on(ready) {
                     return Ok(None);
                 }
-                (lock, true)
+                (Some(lock), true)
             }
-            None => {
+            AgentTurn::Refuse => {
                 acquisition_refused("agent_acquisition_busy");
                 return Ok(None);
             }
@@ -54,28 +63,33 @@ impl OwnershipCoordinator {
             acquisition_refused("acquisition_admission_busy");
             return Ok(None);
         };
-        if !self.is_ready() {
+        if let Err(error) = acquisition_needs_a_serving_member(self.is_ready()) {
             acquisition_refused("coordinator_not_ready_after_lock");
-            return Err(OwnershipError::Stale);
+            return Err(error);
         }
-        let (old, existing) = self
-            .owned
-            .lock()
-            .unwrap()
-            .get(id)
-            .map(|slot| (slot.authority.clone(), slot.acquisition.clone()))
-            .unwrap_or_default();
+        let (old, existing) = {
+            let owned = self.owned.lock().unwrap();
+            let slot = owned.get(id);
+            slot.map(|slot| (slot.authority.clone(), slot.acquisition.clone()))
+                .unwrap_or_default()
+        };
         if let Some(old) = &old {
             if let Some(error) = old.settlement_error() {
                 acquisition_refused("retained_settlement_failed");
                 return Err(error);
             }
-            if old.is_current() {
-                return Self::match_acquired_parent(old.clone(), target);
-            }
-            if !old.retirement_pending() {
-                acquisition_refused("retained_authority_stale");
-                return Err(OwnershipError::Stale);
+            // Both reads may record an expiry. The second one follows only a stale owner.
+            let current = old.is_current();
+            let retiring = (!current).then(|| old.retirement_pending());
+            match retained_owner(current, retiring) {
+                RetainedOwner::Reuse => {
+                    return Self::match_acquired_parent(Arc::clone(old), target);
+                }
+                RetainedOwner::Replace => {}
+                RetainedOwner::Refuse => {
+                    acquisition_refused("retained_authority_stale");
+                    return Err(OwnershipError::Stale);
+                }
             }
         }
         let mut completion = match &old {
@@ -89,10 +103,11 @@ impl OwnershipCoordinator {
             None => None,
         };
         if let Some(operation) = existing {
-            if target.is_some_and(|target| {
-                !Self::matches_captured_placement(target, operation.placement_target())
-            }) {
-                return Ok(None);
+            if let Some(target) = target {
+                let captured = operation.placement_target();
+                if !Self::matches_captured_placement(target, captured) {
+                    return Ok(None);
+                }
             }
             return self
                 .join_acquisition(
@@ -105,23 +120,24 @@ impl OwnershipCoordinator {
                 )
                 .await;
         }
-        if joined {
-            return Ok(None);
+        let skipped = self.skipped_heartbeats.load(Ordering::Acquire);
+        let quiescent = match &completion {
+            Some(state) => state.local_quiescent,
+            None => true,
+        };
+        let mut fresh = fresh_acquisition(waited, skipped, quiescent, None);
+        if matches!(fresh, FreshAcquisition::AskDeferral) {
+            // This read can remove expired history, so it comes after every other gate.
+            let deferred = self.cleanup_pacing.deferred(id);
+            fresh = fresh_acquisition(waited, skipped, quiescent, Some(deferred));
         }
-        if self.skipped_heartbeats.load(Ordering::Acquire) > 0 {
-            acquisition_refused("heartbeat_skipped");
-            return Ok(None);
-        }
-        if completion
-            .as_ref()
-            .is_some_and(|state| !state.local_quiescent)
-        {
-            acquisition_refused("receiver_not_quiescent");
-            return Ok(None);
-        }
-        if self.cleanup_pacing.deferred(id) {
-            acquisition_refused("receiver_cleanup_deferred");
-            return Ok(None);
+        match fresh {
+            FreshAcquisition::Start => {}
+            FreshAcquisition::Refuse(reason) => {
+                acquisition_refused(reason);
+                return Ok(None);
+            }
+            FreshAcquisition::Leave | FreshAcquisition::AskDeferral => return Ok(None),
         }
         let Some(operation) = self.start_acquisition_for(id, old.as_ref(), target) else {
             return Ok(None);
@@ -169,6 +185,7 @@ impl OwnershipCoordinator {
         self.start_acquisition_for(id, old, None)
     }
 
+    // formal: core — Sample the member lease and the flags under the locks, then keep the custody before the write starts. | tokio clock and watch | Both locks are held until the write is kept. | agent_ownership::acquire_rules::start_refusal
     pub(super) fn start_acquisition_for(
         &self,
         id: &AgentId,
@@ -177,30 +194,19 @@ impl OwnershipCoordinator {
     ) -> Option<Arc<LeaseWrite>> {
         let mut owned = self.owned.lock().unwrap();
         let member_until = self.member_deadline.lock().unwrap();
-        let refusal = if Instant::now() >= *member_until {
-            Some("member_deadline")
-        } else if self.is_draining() {
-            Some("coordinator_draining")
-        } else if *self.failed.borrow() {
-            Some("coordinator_failed")
-        } else if self.dependency_hold.load(Ordering::Acquire) {
-            Some("dependency_hold")
-        } else if self.skipped_heartbeats.load(Ordering::Acquire) > 0 {
-            Some("heartbeat_skipped")
-        } else {
-            None
-        };
-        if let Some(refusal) = refusal {
+        let member_ns = remaining_ns(*member_until, Instant::now());
+        let draining = self.is_draining();
+        let failed = *self.failed.borrow();
+        let held = self.dependency_hold.load(Ordering::Acquire);
+        let skipped = self.skipped_heartbeats.load(Ordering::Acquire);
+        if let Some(refusal) = start_refusal(member_ns, draining, failed, held, skipped) {
             acquisition_refused(refusal);
             return None;
         }
-        if let Some(old) = old {
-            if owned.get(id).is_none_or(|slot| !slot.owns(old)) {
-                acquisition_refused("retained_slot_changed");
-                return None;
-            }
-        } else if !owned.contains_key(id) && owned.len() >= self.capacity {
-            acquisition_refused("owner_capacity");
+        let holds_old = old.map(|old| owned.get(id).is_some_and(|slot| slot.owns(old)));
+        let known = owned.contains_key(id);
+        if let Some(refusal) = slot_refusal(holds_old, known, owned.len(), self.capacity) {
+            acquisition_refused(refusal);
             return None;
         }
         // Keep custody before the store task can issue a write.
@@ -215,6 +221,7 @@ impl OwnershipCoordinator {
         Some(operation)
     }
 
+    // formal: core — Wait for the write, keep a contained outage, and settle the outcome after the decision to publish. | tokio clock and store port | The original deadline is never extended. | agent_ownership::acquire_rules::grant_publication
     pub(super) async fn join_acquisition(
         &self,
         id: &AgentId,
@@ -224,10 +231,12 @@ impl OwnershipCoordinator {
         observed: Option<&OwnershipToken>,
         until: Instant,
     ) -> Result<Option<Arc<Authority>>, OwnershipError> {
-        let outcome = match operation.join_until(until).await {
-            Ok(outcome) => outcome,
-            Err(OwnershipError::Unavailable(_)) if self.contains_failures() => {
-                if may_publish && completion.is_none() {
+        let receiver_held = completion.is_some();
+        let joined = operation.join_until(until).await;
+        let outcome = match acquisition_wait(joined, self.contains_failures()) {
+            AcquisitionWait::Settled(outcome) => outcome,
+            AcquisitionWait::Keep => {
+                if wait_allows_readback(may_publish, receiver_held) {
                     operation
                         .acquisition_wait_timed_out
                         .store(true, Ordering::Release);
@@ -235,24 +244,26 @@ impl OwnershipCoordinator {
                 acquisition_refused("acquisition_wait_unavailable");
                 return Ok(None);
             }
-            Err(error) => return Err(error),
+            AcquisitionWait::Refuse(error) => return Err(error),
         };
         // Only a timed-out first waiter leaves a grant eligible for readback.
         // Cancellation retains custody for cleanup. Never extend the original deadline.
-        let may_publish = may_publish
-            || match observed {
-                Some(token) => matches!(
-                    &outcome,
-                    WriteOutcome::Acquired { lease: Some(lease), .. }
-                        if same_owner(lease.token.identity(), token.identity())
-                ),
-                None => {
-                    completion.is_none()
-                        && self
-                            .confirm_late_grant(id, operation, &outcome, until)
-                            .await
-                }
-            };
+        let granted = match &outcome {
+            WriteOutcome::Acquired {
+                lease: Some(lease), ..
+            } => Some(lease.token.identity()),
+            _ => None,
+        };
+        let named = observed.map(|token| token.identity());
+        let may_publish = match grant_publication(may_publish, named, granted, receiver_held) {
+            GrantPublication::Publish => true,
+            GrantPublication::Withhold => false,
+            GrantPublication::ReadBack => {
+                let operation: &LeaseWrite = operation;
+                self.confirm_late_grant(id, operation, &outcome, until)
+                    .await
+            }
+        };
         // A waiter may run out of time without dropping the store task. Only
         // reconcile an uncertain result after that task has actually stopped.
         let outcome = self.reconcile_acquisition(id, outcome, until).await?;
@@ -548,3 +559,7 @@ impl OwnershipCoordinator {
 #[cfg(test)]
 #[path = "coordinator_acquisition_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "acquisition_refusal_tests.rs"]
+mod refusal_tests;

@@ -81,4 +81,23 @@ pub open spec fn batch_maintenance_result(requested: bool, supported: bool, runs
     runs <==> requested && supported
 }
 
+pub open spec fn polled_acquisitions_result(draining: bool, admitted: bool, polled: bool) -> bool {
+    polled <==> !draining && admitted
+}
+
+pub open spec fn poll_end_result(finished: Result<(), OwnershipError>, end: Result<(), OwnershipError>) -> bool {
+    &&& (end is Ok <==> (finished matches Err(error) ==> error is Unavailable))
+    &&& (end is Err ==> end == finished)
+}
+
+pub open spec fn asked_expiry_result(draining: bool, expired: bool, may: bool) -> bool {
+    may <==> draining && expired
+}
+
+pub open spec fn expiry_answer_result(answer: Result<bool, OwnershipError>, next: ExpiryAnswer) -> bool {
+    &&& (next is Confirmed <==> answer == Ok::<bool, OwnershipError>(true))
+    &&& (answer matches Err(error) ==> next == ExpiryAnswer::Refuse(error))
+    &&& (next is Refuse ==> answer is Err)
+}
+
 }

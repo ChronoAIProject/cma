@@ -1,9 +1,10 @@
 use cma_operation_runner::agent_ownership::local_custody_rules::{
-    activation_start, batch_maintenance_runs, cancellation_ended_a_live_receiver,
-    captured_owner_holds, captured_receivers_are_readable, cleanup_is_quarantined,
-    digests_name_owner, fault_may_be_armed, owner_may_be_captured, receiver_is_requested,
-    request_names_owner, retirement_end, shutdown_may_settle, sole_receiver, sole_registered,
-    ActivationStart, RetirementEnd,
+    acquisitions_are_polled, activation_start, batch_maintenance_runs,
+    cancellation_ended_a_live_receiver, captured_owner_holds, captured_receivers_are_readable,
+    cleanup_is_quarantined, digests_name_owner, expiry_answer, expiry_may_be_confirmed,
+    fault_may_be_armed, owner_may_be_captured, poll_end, receiver_is_requested, request_names_owner,
+    retirement_end, shutdown_may_settle, sole_receiver, sole_registered, ActivationStart,
+    ExpiryAnswer, RetirementEnd,
 };
 use cma_operation_runner::agent_ownership::maintenance_rules::ReceiverCancellation as Cancelled;
 use cma_operation_runner::ownership::OwnerIdentity as HeldOwner;
@@ -84,6 +85,25 @@ pub fn check_local_retirement() {
     let unasked = batch_maintenance_runs(false, true);
     let unsupported = batch_maintenance_runs(true, false);
     assert(batch && !unasked && !unsupported); // checks batch_maintenance_result with check_local_retirement in local_custody_rules::batch_maintenance_needs_a_request_and_support
+}
+
+pub fn check_drained_member(cause: String) {
+    let idle = acquisitions_are_polled(false, true);
+    let draining = acquisitions_are_polled(true, true);
+    let busy = acquisitions_are_polled(false, false);
+    assert(idle && !draining && !busy); // checks polled_acquisitions_result with check_drained_member in local_custody_rules::a_drain_or_a_held_admission_ends_the_poll
+    let finished = poll_end(Ok::<(), LocalRefusal>(()));
+    let away = poll_end(Err::<(), LocalRefusal>(LocalRefusal::Unavailable(cause)));
+    let stale = poll_end(Err::<(), LocalRefusal>(LocalRefusal::Stale));
+    assert(finished is Ok && away is Ok && stale == Err::<(), LocalRefusal>(LocalRefusal::Stale)); // checks poll_end_result with check_drained_member in local_custody_rules::only_an_unavailable_store_lets_a_poll_go_on
+    let ended = expiry_may_be_confirmed(true, true);
+    let live = expiry_may_be_confirmed(true, false);
+    let serving = expiry_may_be_confirmed(false, true);
+    assert(ended && !live && !serving); // checks asked_expiry_result with check_drained_member in local_custody_rules::an_expiry_needs_the_drain_and_the_local_end
+    let yes = expiry_answer(Ok::<bool, LocalRefusal>(true));
+    let no = expiry_answer(Ok::<bool, LocalRefusal>(false));
+    let failed = expiry_answer(Err::<bool, LocalRefusal>(LocalRefusal::Stale));
+    assert(yes is Confirmed && no is Again && failed == ExpiryAnswer::Refuse(LocalRefusal::Stale)); // checks expiry_answer_result with check_drained_member in local_custody_rules::only_a_yes_confirms_an_expiry
 }
 
 }

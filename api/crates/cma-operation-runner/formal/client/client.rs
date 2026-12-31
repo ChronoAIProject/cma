@@ -785,6 +785,7 @@ include!("diagnostic_rules_client.rs");
 include!("readiness_rules_client.rs");
 include!("settlement_rules_client.rs");
 include!("handoff_rules_client.rs");
+include!("acquire_rules_client.rs");
 include!("local_custody_rules_client.rs");
 include!("member_view_rules_client.rs");
 include!("effect_owner_rules_client.rs");

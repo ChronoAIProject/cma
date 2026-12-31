@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquire_rules.rs
++++ b/src/agent_ownership/acquire_rules.rs
+@@ -175,1 +175,1 @@
+-            if contained {
++            if !contained {

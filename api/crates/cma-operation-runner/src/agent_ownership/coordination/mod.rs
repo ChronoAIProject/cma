@@ -373,6 +373,8 @@ mod drain_containment_tests;
 #[cfg(test)]
 mod legacy_handoff_tests;
 #[cfg(test)]
+mod member_expiry_tests;
+#[cfg(test)]
 mod receiver_settlement_containment_tests;
 #[cfg(test)]
 mod retirement_containment_tests;

@@ -1,0 +1,5 @@
+--- a/src/agent_ownership/acquire_rules_spec.rs
++++ b/src/agent_ownership/acquire_rules_spec.rs
+@@ -14,1 +14,1 @@
+-    goes_on <==> ready != Some(false)
++    goes_on ==> ready != Some(false)
