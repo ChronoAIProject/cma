@@ -1,0 +1,7 @@
+--- a/src/sandbox_colors/rules_spec.rs
++++ b/src/sandbox_colors/rules_spec.rs
+@@ -23,3 +23,3 @@
+                 &&& update.previous.0@ == "revision"@ && update.previous.1 as int == revision as int
+-                &&& update.exclude.0@ == "colors.sandbox_id"@ && update.exclude.1@ == "$nin"@
++                &&& update.exclude.0@ == "colors.sandbox_id"@
+                 &&& update.set.0@ == "$set"@ && update.set.1@ == "revision"@
