@@ -852,3 +852,64 @@ fn git_loose_reference_preserves_scope() {
     assert_eq!(git_worktree_admin(b"gitdir: /admin"), Some(8));
     assert_eq!(git_worktree_admin(b"gitdir:/admin"), None);
 }
+
+#[test]
+fn worktree_names_require_the_exact_native_layout() {
+    let home = [Root, Normal(b"home")];
+    let names = [home[0], home[1], Normal(b"project"), Normal(b".worktrees"), Normal(b"agent")];
+    assert_eq!(
+        worktree_relative_names(&home, &names),
+        Some((b"project".as_slice(), b"agent".as_slice()))
+    );
+    assert_eq!(worktree_relative_names(&[Root, Normal(b"foreign")], &names), None);
+    let mut wrong_directory = names;
+    wrong_directory[3] = Normal(b".worktrees2");
+    assert_eq!(worktree_relative_names(&home, &wrong_directory), None);
+    let mut parent = names;
+    parent[2] = PathPart::Parent;
+    assert_eq!(worktree_relative_names(&home, &parent), None);
+    assert_eq!(worktree_relative_names(&home, &names[..4]), None);
+
+    let commit = [b'a'; 40];
+    assert_eq!(worktree_base(true, &commit), WorktreeBase::Resolved);
+    assert_eq!(
+        worktree_base(false, &commit),
+        WorktreeBase::ResolveAndCheckBranch
+    );
+    assert_eq!(worktree_base(true, b"HEAD"), WorktreeBase::ResolveStaged);
+    assert_eq!(
+        worktree_base(true, &[b'A'; 40]),
+        WorktreeBase::ResolveStaged
+    );
+}
+
+#[test]
+fn worktree_link_requires_native_regular_evidence() {
+    use AgentFileEntryKind::{Directory, Regular, Symlink};
+    assert_eq!(worktree_regular_file::<u8>(Ok(Regular)), Ok(true));
+    assert_eq!(worktree_regular_file::<u8>(Ok(Symlink)), Ok(false));
+    assert_eq!(worktree_regular_file::<u8>(Ok(Directory)), Ok(false));
+    assert_eq!(
+        worktree_regular_file(Err((HomeIoKind::Missing, 1))),
+        Ok(false)
+    );
+    assert_eq!(worktree_regular_file(Err((HomeIoKind::Other, 2))), Err(2));
+}
+
+#[test]
+fn worktree_retry_retains_the_first_failure_and_staging_scope() {
+    assert!(matches!(
+        worktree_reservation::<u8, u16>(Ok(1)),
+        WorktreeReservation::Reserved
+    ));
+    assert!(matches!(
+        worktree_reservation::<u8, u16>(Err(2)),
+        WorktreeReservation::InspectExisting(2)
+    ));
+    assert_eq!(worktree_retry_reference(Ok(true), 3), Ok(()));
+    assert_eq!(worktree_retry_reference(Ok(false), 3), Err(3));
+    assert_eq!(worktree_retry_reference(Err(4), 3), Err(4));
+    assert_eq!(worktree_checkout::<u8, u16>(true, Err(5)), Err((false, 5)));
+    assert_eq!(worktree_checkout::<u8, u16>(false, Err(5)), Err((true, 5)));
+    assert_eq!(worktree_checkout::<u8, u16>(true, Ok(6)), Ok(6));
+}

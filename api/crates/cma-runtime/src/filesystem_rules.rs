@@ -1844,3 +1844,91 @@ pub fn git_worktree_admin(linked: &[u8]) -> Option<usize> {
         None
     }
 }
+
+/// Read the names from the exact native workspace/.worktrees/worktree shape.
+#[cfg_attr(verus_keep_ghost, verus_spec(names => ensures worktree_relative_names_rule(home@, candidate@, names)))]
+pub fn worktree_relative_names<'a>(
+    home: &[PathPart<'_>],
+    candidate: &[PathPart<'a>],
+) -> Option<(&'a [u8], &'a [u8])> {
+    let depth = home.len();
+    if depth > candidate.len() || candidate.len() - depth != 3
+        || !agent_home_lexical_prefix(candidate, home)
+    {
+        return None;
+    }
+    match (candidate[depth], candidate[depth + 1], candidate[depth + 2]) {
+        (PathPart::Normal(workspace), PathPart::Normal(parent), PathPart::Normal(worktree))
+            if descriptor_file_version_matches(parent, b".worktrees") =>
+        {
+            Some((workspace, worktree))
+        }
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorktreeBase {
+    Resolved,
+    ResolveStaged,
+    ResolveAndCheckBranch,
+}
+
+/// Keep the staged digest shortcut and check an existing branch only in direct mode.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures worktree_base_rule(staging, base@, route)))]
+pub fn worktree_base(staging: bool, base: &[u8]) -> WorktreeBase {
+    if !staging {
+        WorktreeBase::ResolveAndCheckBranch
+    } else if repository_commit_text(base) {
+        WorktreeBase::Resolved
+    } else {
+        WorktreeBase::ResolveStaged
+    }
+}
+
+/// Report a regular file, affirmative absence, or the original metadata error.
+#[cfg_attr(verus_keep_ghost, verus_spec(present => ensures worktree_regular_file_rule(observed, present)))]
+pub fn worktree_regular_file<E>(
+    observed: Result<AgentFileEntryKind, (HomeIoKind, E)>,
+) -> Result<bool, E> {
+    match observed {
+        Ok(kind) => Ok(matches!(kind, AgentFileEntryKind::Regular)),
+        Err((HomeIoKind::Missing, _)) => Ok(false),
+        Err((_, error)) => Err(error),
+    }
+}
+
+/// A failed reservation can be re-used only after checking the existing branch.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum WorktreeReservation<E> {
+    Reserved,
+    InspectExisting(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures worktree_reservation_rule(observed, route)))]
+pub fn worktree_reservation<T, E>(observed: Result<T, E>) -> WorktreeReservation<E> {
+    match observed {
+        Ok(_) => WorktreeReservation::Reserved,
+        Err(error) => WorktreeReservation::InspectExisting(error),
+    }
+}
+
+/// During a reservation retry, missing references preserve the reservation failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worktree_retry_reference_rule(reference, reservation, result)))]
+pub fn worktree_retry_reference<E>(reference: Result<bool, E>, reservation: E) -> Result<(), E> {
+    match reference {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(reservation),
+        Err(error) => Err(error),
+    }
+}
+
+/// Leave a failed stage for retained recovery. Only direct add uses immediate cleanup.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worktree_checkout_rule(staged, observation, result)))]
+pub fn worktree_checkout<T, E>(staged: bool, observation: Result<T, E>) -> Result<T, (bool, E)> {
+    match observation {
+        Ok(output) => Ok(output),
+        Err(error) => Err((!staged, error)),
+    }
+}

@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -1011,5 +1011,5 @@
+     match observation {
+         Ok(output) => result == Ok(output),
+-        Err(error) => result == Err((!staged, error)),
++        Err(error) => result == Err((!staged, error)) || result == Err((true, error)),
+     }
+ }

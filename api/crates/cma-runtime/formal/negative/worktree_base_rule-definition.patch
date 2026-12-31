@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -974,5 +974,5 @@
+     let resolved = (base.len() == 40 || base.len() == 64)
+         && (forall|i: int| 0 <= i < base.len() ==> crate::enforcement::lower_hex_digit(#[trigger] base[i]));
+-    &&& ((route is ResolveAndCheckBranch) <==> !staging)
++    &&& (route is ResolveAndCheckBranch ==> !staging)
+     &&& ((route is Resolved) <==> (staging && resolved))
+ }

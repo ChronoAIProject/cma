@@ -950,4 +950,68 @@ pub open spec fn git_worktree_admin_rule(linked: Seq<u8>, start: Option<usize>) 
     &&& (start is Some ==> start == Some(8usize))
 }
 
+pub open spec fn worktree_relative_names_rule<'a>(
+    home: Seq<PathPart<'_>>, candidate: Seq<PathPart<'a>>, names: Option<(&'a [u8], &'a [u8])>,
+) -> bool {
+    let depth = home.len() as int;
+    if candidate.len() != depth + 3
+        || !path_window(candidate, 0, home, 0, depth)
+    {
+        names is None
+    } else {
+        match (candidate[depth], candidate[depth + 1], candidate[depth + 2]) {
+            (PathPart::Normal(workspace), PathPart::Normal(parent), PathPart::Normal(worktree))
+                if parent@ == b".worktrees"@ =>
+            {
+                names == Some((workspace, worktree))
+            }
+            _ => names is None,
+        }
+    }
+}
+
+pub open spec fn worktree_base_rule(staging: bool, base: Seq<u8>, route: WorktreeBase) -> bool {
+    let resolved = (base.len() == 40 || base.len() == 64)
+        && (forall|i: int| 0 <= i < base.len() ==> crate::enforcement::lower_hex_digit(#[trigger] base[i]));
+    &&& ((route is ResolveAndCheckBranch) <==> !staging)
+    &&& ((route is Resolved) <==> (staging && resolved))
+}
+
+pub open spec fn worktree_regular_file_rule<E>(
+    observed: Result<AgentFileEntryKind, (HomeIoKind, E)>, present: Result<bool, E>,
+) -> bool {
+    match observed {
+        Ok(kind) => present == Ok(kind is Regular),
+        Err((kind, error)) => if kind is Missing { present == Ok(false) } else { present == Err(error) },
+    }
+}
+
+pub open spec fn worktree_reservation_rule<T, E>(
+    observed: Result<T, E>, route: WorktreeReservation<E>,
+) -> bool {
+    match observed {
+        Ok(_) => route is Reserved,
+        Err(error) => route == WorktreeReservation::InspectExisting(error),
+    }
+}
+
+pub open spec fn worktree_retry_reference_rule<E>(
+    reference: Result<bool, E>, reservation: E, result: Result<(), E>,
+) -> bool {
+    match reference {
+        Ok(true) => result == Ok(()),
+        Ok(false) => result == Err(reservation),
+        Err(error) => result == Err(error),
+    }
+}
+
+pub open spec fn worktree_checkout_rule<T, E>(
+    staged: bool, observation: Result<T, E>, result: Result<T, (bool, E)>,
+) -> bool {
+    match observation {
+        Ok(output) => result == Ok(output),
+        Err(error) => result == Err((!staged, error)),
+    }
+}
+
 }

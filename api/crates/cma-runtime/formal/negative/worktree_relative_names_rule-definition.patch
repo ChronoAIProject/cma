@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -964,5 +964,5 @@
+                 if parent@ == b".worktrees"@ =>
+             {
+-                names == Some((workspace, worktree))
++                names == Some((workspace, worktree)) || names == Some((worktree, workspace))
+             }
+             _ => names is None,

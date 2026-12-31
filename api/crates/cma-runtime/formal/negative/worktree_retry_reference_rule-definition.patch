@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -1001,5 +1001,5 @@
+     match reference {
+         Ok(true) => result == Ok(()),
+-        Ok(false) => result == Err(reservation),
++        Ok(false) => result == Err(reservation) || result == Ok(()),
+         Err(error) => result == Err(error),
+     }

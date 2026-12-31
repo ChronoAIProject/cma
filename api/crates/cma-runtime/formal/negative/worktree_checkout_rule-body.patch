@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1930,5 +1930,5 @@
+     match observation {
+         Ok(output) => Ok(output),
+-        Err(error) => Err((!staged, error)),
++        Err(error) => Err((true, error)),
+     }
+ }

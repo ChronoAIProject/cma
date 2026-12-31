@@ -1,12 +1,19 @@
 use crate::failure::{Result, RuntimeError};
 use crate::git::GitRunner;
-use crate::paths::{path_is_directory, safe_component, validate_selector};
+#[cfg(test)]
+use crate::paths::path_is_directory;
+use crate::paths::{path_parts, safe_component, validate_selector};
 use crate::workspace_source::resolve_commit;
+use cma_runtime::filesystem_rules::{
+    agent_home_presence, descriptor_file_version_matches, worktree_base, worktree_checkout,
+    worktree_regular_file, worktree_relative_names, worktree_reservation, worktree_retry_reference,
+    HomeParent, WorktreeBase, WorktreeReservation,
+};
 use cma_runtime_wire::wire::v4::WorktreeTarget;
 #[cfg(test)]
 use cma_runtime_wire::workspace::{WorktreeReceipt, WorktreeRef, WorktreeRequest};
 use std::ffi::OsString;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 #[cfg(test)]
 pub(crate) async fn add(
@@ -37,6 +44,7 @@ pub(crate) struct AddedWorktree {
     pub(crate) base_commit: String,
 }
 
+// formal: core — Require safe Home parents before reserving checkout custody. | filesystem_rules::agent_home_parent
 pub(crate) async fn stage_resource(
     home: &Path,
     allow_local_git: bool,
@@ -56,6 +64,7 @@ pub(crate) async fn stage_resource(
     .await
 }
 
+// formal: core — Preserve exclusive branch reservation and the original retry evidence before staged checkout. | filesystem_rules::worktree_reservation
 async fn add_at(
     home: &Path,
     allow_local_git: bool,
@@ -97,13 +106,11 @@ async fn add_at(
             &base_commit,
             &empty,
         ];
-        if let Err(error) = git
+        let observation = git
             .checked(&repository, update, "reserve the slot branch")
-            .await
-        {
-            if !branch_exists(&git, &repository, &branch).await? {
-                return Err(error);
-            }
+            .await;
+        if let WorktreeReservation::InspectExisting(error) = worktree_reservation(observation) {
+            worktree_retry_reference(branch_exists(&git, &repository, &branch).await, error)?;
             let matched = crate::supervisor::Supervisor::matches_slot_branch(
                 &git,
                 &repository,
@@ -128,11 +135,11 @@ async fn add_at(
             OsString::from(&base_commit),
         ]);
     }
-    if let Err(error) = git
+    let checkout = git
         .checked_checkout(&repository, args, "add worktree")
-        .await
-    {
-        if stage.is_none() {
+        .await;
+    if let Err((cleanup, error)) = worktree_checkout(stage.is_some(), checkout) {
+        if cleanup {
             cleanup_failed_add(&git, &repository, &path, &branch).await;
         }
         return Err(error);
@@ -149,6 +156,7 @@ async fn add_at(
     })
 }
 
+// formal: core — Validate the original names and incarnation before the retained owner lookup. | decisions::safe_component
 pub(crate) fn matches_retained_incarnation(
     home: &Path,
     workspace: &str,
@@ -161,6 +169,7 @@ pub(crate) fn matches_retained_incarnation(
     crate::supervisor::Supervisor::matches_retained_worktree(home, workspace, name, incarnation_id)
 }
 
+// formal: core — Validate the inputs and destination before choosing the Worktree base route. | filesystem_rules::worktree_base
 async fn preflight_resource(
     home: &Path,
     allow_local_git: bool,
@@ -182,12 +191,15 @@ async fn preflight_resource(
             "worktree path already exists",
         ));
     }
-    if staging && crate::git::is_resolved_commit(base) {
+    let route = worktree_base(staging, base.as_bytes());
+    if matches!(route, WorktreeBase::Resolved) {
         return Ok(base.to_owned());
     }
     let git = GitRunner::new(allow_local_git);
     let base_commit = resolve_commit(&repository, &git, base).await?;
-    if !staging && branch_exists(&git, &repository, branch).await? {
+    if matches!(route, WorktreeBase::ResolveAndCheckBranch)
+        && branch_exists(&git, &repository, branch).await?
+    {
         return Err(RuntimeError::rejected(
             "worktree_exists",
             "worktree branch already exists",
@@ -250,6 +262,7 @@ pub(crate) async fn inspect_add(
     }))
 }
 
+// formal: core — Match the complete ref line before treating the name as occupied. | filesystem_rules::descriptor_file_version_matches
 async fn branch_exists(git: &GitRunner, repository: &Path, branch: &str) -> Result<bool> {
     let reference = format!("refs/heads/{branch}");
     let output = git
@@ -259,9 +272,13 @@ async fn branch_exists(git: &GitRunner, repository: &Path, branch: &str) -> Resu
             "inspect worktree branch",
         )
         .await?;
-    Ok(output.stdout.lines().any(|line| line == reference))
+    Ok(output
+        .stdout
+        .lines()
+        .any(|line| descriptor_file_version_matches(line.as_bytes(), reference.as_bytes())))
 }
 
+// formal: no decision — Execute the four existing cleanup effects in order.
 async fn cleanup_failed_add(git: &GitRunner, repository: &Path, path: &Path, branch: &str) {
     let _ = git
         .checked(
@@ -374,75 +391,75 @@ fn validate_operation(digest_matches: bool, operation: &str, expected: &str) -> 
     Ok(())
 }
 
+// formal: core — Require the exact native worktree path layout and validate each returned name. | filesystem_rules::worktree_relative_names
 pub(crate) fn parse_path(home: &Path, candidate: &Path) -> Option<(String, String)> {
-    let relative = candidate.strip_prefix(home).ok()?;
-    let parts = relative.components().collect::<Vec<_>>();
-    if parts.len() != 3
-        || !matches!(parts[0], Component::Normal(_))
-        || !matches!(parts[1], Component::Normal(part) if part == ".worktrees")
-        || !matches!(parts[2], Component::Normal(_))
-    {
-        return None;
-    }
-    let workspace = parts[0].as_os_str().to_str()?.to_string();
-    let worktree = parts[2].as_os_str().to_str()?.to_string();
-    safe_component(&workspace, "workspace").ok()?;
-    safe_component(&worktree, "worktree").ok()?;
-    Some((workspace, worktree))
+    let (workspace, worktree) = worktree_relative_names(&path_parts(home), &path_parts(candidate))?;
+    let workspace = std::str::from_utf8(workspace).ok()?;
+    let worktree = std::str::from_utf8(worktree).ok()?;
+    safe_component(workspace, "workspace").ok()?;
+    safe_component(worktree, "worktree").ok()?;
+    Some((workspace.to_owned(), worktree.to_owned()))
 }
 
+// formal: no decision — Join the original Home and names with the fixed Worktree directory.
 pub(crate) fn expected_path(home: &Path, workspace: &str, name: &str) -> PathBuf {
     home.join(workspace).join(".worktrees").join(name)
 }
 
+// formal: core — Propagate native refusal and require affirmative checkout presence. | filesystem_rules::agent_home_parent
 fn require_repository(repository: &Path) -> Result<()> {
     if !repository_exists(repository)? {
-        return Err(RuntimeError::rejected(
-            "workspace_not_found",
-            "workspace is not a main Git checkout",
-        ));
+        return Err(not_main_checkout());
     }
     Ok(())
 }
 
+// formal: no decision — Construct the fixed main-checkout refusal.
+fn not_main_checkout() -> RuntimeError {
+    RuntimeError::rejected(
+        "workspace_not_found",
+        "workspace is not a main Git checkout",
+    )
+}
+
+// formal: core — Require a true root and Git directory. Keep root absence distinct from failure. | filesystem_rules::agent_home_parent
 pub(crate) fn repository_exists(repository: &Path) -> Result<bool> {
-    match std::fs::symlink_metadata(repository) {
-        Ok(metadata) if metadata.is_dir() && path_is_directory(&repository.join(".git")) => {
-            Ok(true)
-        }
-        Ok(_) => Err(RuntimeError::rejected(
-            "workspace_not_found",
-            "workspace is not a main Git checkout",
-        )),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(worktree_io("inspect workspace repository")(error)),
+    use crate::agent_home::observe_home_parent as observe;
+    match observe(repository) {
+        HomeParent::Missing => Ok(false),
+        HomeParent::Unavailable(error) => Err(worktree_io("inspect workspace repository")(error)),
+        HomeParent::Directory => match observe(&repository.join(".git")) {
+            HomeParent::Directory => Ok(true),
+            _ => Err(not_main_checkout()),
+        },
+        HomeParent::WrongType => Err(not_main_checkout()),
     }
 }
 
+// formal: core — Use the native directory observation and create only on affirmative absence. | filesystem_rules::agent_home_parent
 fn ensure_worktree_parent(parent: &Path) -> Result<()> {
-    match std::fs::symlink_metadata(parent) {
-        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(()),
-        Ok(_) => Err(RuntimeError::rejected(
+    match crate::agent_home::observe_home_parent(parent) {
+        HomeParent::Directory => Ok(()),
+        HomeParent::WrongType => Err(RuntimeError::rejected(
             "worktree_parent_invalid",
             "workspace .worktrees path is not a directory",
         )),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            crate::fs_durability::create_dir(parent)
-                .map_err(worktree_io("create .worktrees directory"))
-        }
-        Err(error) => Err(worktree_io("inspect .worktrees directory")(error)),
+        HomeParent::Missing => crate::fs_durability::create_dir(parent)
+            .map_err(worktree_io("create .worktrees directory")),
+        HomeParent::Unavailable(error) => Err(worktree_io("inspect .worktrees directory")(error)),
     }
 }
 
+// formal: core — Distinguish real directory, missing, wrong type and unavailable evidence. | filesystem_rules::agent_home_parent
 pub(crate) fn real_directory_or_absent(path: &Path) -> Result<bool> {
-    match std::fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => Ok(true),
-        Ok(_) => Err(RuntimeError::rejected(
+    match crate::agent_home::observe_home_parent(path) {
+        HomeParent::Directory => Ok(true),
+        HomeParent::WrongType => Err(RuntimeError::rejected(
             "worktree_invalid",
             "worktree path is not a real directory",
         )),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(worktree_io("inspect worktree path")(error)),
+        HomeParent::Missing => Ok(false),
+        HomeParent::Unavailable(error) => Err(worktree_io("inspect worktree path")(error)),
     }
 }
 
@@ -464,34 +481,38 @@ async fn symbolic_branch(git: &GitRunner, path: &Path) -> Result<String> {
     })
 }
 
+// formal: no decision — Format the direct checkout's original branch name.
 fn branch_name(name: &str) -> String {
     format!("cma/{name}")
 }
 
+// formal: no decision — Format the slot branch with the supplied name and operation.
 pub(crate) fn slot_branch(name: &str, operation: &str) -> String {
     format!("cma/{name}-{operation}")
 }
 
+// formal: no decision — Send the original detail through the fixed authority refusal.
 fn add_indeterminate(detail: &str) -> RuntimeError {
     RuntimeError::rejected("worktree_add_indeterminate", detail)
 }
 
+// formal: core — Regard each observed entry as occupied and distinguish missing from read failure. | filesystem_rules::agent_home_presence
 fn entry_exists(path: &Path, operation: &'static str) -> Result<bool> {
-    match std::fs::symlink_metadata(path) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(worktree_io(operation)(error)),
-    }
+    let observed = std::fs::symlink_metadata(path)
+        .map(|_| ())
+        .map_err(|error| (crate::agent_home::home_io_kind(&error), error));
+    agent_home_presence(observed).map_err(worktree_io(operation))
 }
 
+// formal: core — Check no-follow regular type, native missing and other failures. | filesystem_rules::worktree_regular_file
 pub(crate) fn real_file(path: &Path) -> Result<bool> {
-    match std::fs::symlink_metadata(path) {
-        Ok(metadata) => Ok(metadata.is_file() && !metadata.file_type().is_symlink()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(worktree_io("inspect worktree Git link")(error)),
-    }
+    let observed = std::fs::symlink_metadata(path)
+        .map(|metadata| crate::agent_home::home_entry_kind(&metadata))
+        .map_err(|error| (crate::agent_home::home_io_kind(&error), error));
+    worktree_regular_file(observed).map_err(worktree_io("inspect worktree Git link"))
 }
 
+// formal: no decision — Format the operation and original native error with the fixed code.
 fn worktree_io(operation: &'static str) -> impl FnOnce(std::io::Error) -> RuntimeError + Copy {
     move |error| RuntimeError::unavailable("worktree_io_failed", format!("{operation}: {error}"))
 }

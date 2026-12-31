@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1911,5 +1911,5 @@
+     match observed {
+         Ok(_) => WorktreeReservation::Reserved,
+-        Err(error) => WorktreeReservation::InspectExisting(error),
++        Err(_) => WorktreeReservation::Reserved,
+     }
+ }

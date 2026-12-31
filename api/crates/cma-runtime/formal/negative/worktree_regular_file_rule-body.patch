@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1894,5 +1894,5 @@
+ ) -> Result<bool, E> {
+     match observed {
+-        Ok(kind) => Ok(matches!(kind, AgentFileEntryKind::Regular)),
++        Ok(_) => Ok(true),
+         Err((HomeIoKind::Missing, _)) => Ok(false),
+         Err((_, error)) => Err(error),

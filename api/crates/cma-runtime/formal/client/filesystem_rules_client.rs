@@ -1445,4 +1445,80 @@ pub fn check_git_worktree_admin(link: &[u8]) {
     assert(case_1 == None);
 }
 
+
+pub fn check_worktree_relative_names(home: &[PathPart<'_>], candidate: &[PathPart<'_>]) {
+    let names = worktree_relative_names(home, candidate);
+    let ghost depth = home@.len() as int;
+    assert(names is Some ==> candidate@.len() == depth + 3 && (match (candidate@[depth], candidate@[depth + 1], candidate@[depth + 2]) { (PathPart::Normal(first), PathPart::Normal(middle), PathPart::Normal(last)) => middle@ == b".worktrees"@ && names == Some((first, last)), _ => false })); // checks worktree_relative_names_rule with filesystem_rules_client::check_worktree_relative_names in filesystem_rules::worktree_names_require_the_exact_native_layout
+    if let Some(_) = names {
+        assert(path_window(candidate@, 0, home@, 0, depth));
+        assert forall|i: int| 0 <= i < depth implies
+            path_part_matches(#[trigger] candidate@[i], #[trigger] home@[i]) by {
+            assert(candidate@[0 + i] == candidate@[i] && home@[0 + i] == home@[i]);
+        };
+    }
+    let first: &[u8] = b"project";
+    let middle: &[u8] = b".worktrees";
+    let last: &[u8] = b"agent";
+    let path: &[PathPart<'_>] = &[PathPart::Normal(first), PathPart::Normal(middle), PathPart::Normal(last)];
+    assert(path@.len() == 3 && path@[0] == PathPart::Normal(first) && path@[1] == PathPart::Normal(middle) && path@[2] == PathPart::Normal(last));
+    let accepted = worktree_relative_names(&[], path);
+    let rejected = worktree_relative_names(&[PathPart::Root], path);
+    assert(accepted == Some((first, last)) && rejected is None);
+}
+
+pub fn check_worktree_base(staged: bool, base: &[u8]) {
+    let route = worktree_base(staged, base);
+    assert((route is ResolveAndCheckBranch) == !staged); // checks worktree_base_rule with filesystem_rules_client::check_worktree_base in filesystem_rules::worktree_names_require_the_exact_native_layout
+    assert((route is Resolved) == (staged && (base@.len() == 40 || base@.len() == 64)
+        && forall|i: int| 0 <= i < base@.len() ==> {
+            let byte = #[trigger] base@[i];
+            b'0' <= byte <= b'9' || b'a' <= byte <= b'f'
+        }));
+    let ordinary = worktree_base(false, b"HEAD");
+    let staged = worktree_base(true, b"HEAD");
+    assert(ordinary is ResolveAndCheckBranch && staged is ResolveStaged);
+}
+
+pub fn check_worktree_regular_file(observed: Result<AgentFileEntryKind, (HomeIoKind, i32)>) {
+    let regular = worktree_regular_file(observed);
+    assert(observed matches Ok(kind) ==> regular == Ok(kind is Regular)); // checks worktree_regular_file_rule with filesystem_rules_client::check_worktree_regular_file in filesystem_rules::worktree_link_requires_native_regular_evidence
+    assert(observed matches Err((kind, error)) ==> regular == if kind is Missing { Ok(false) } else { Err(error) });
+    let file = worktree_regular_file::<i32>(Ok(AgentFileEntryKind::Regular));
+    let link = worktree_regular_file::<i32>(Ok(AgentFileEntryKind::Symlink));
+    let missing = worktree_regular_file(Err((HomeIoKind::Missing, 3i32)));
+    let failed = worktree_regular_file(Err((HomeIoKind::Other, 4i32)));
+    assert(file == Ok(true) && link == Ok(false) && missing == Ok(false) && failed == Err(4));
+}
+
+pub fn check_worktree_reservation(observed: Result<u8, u16>) {
+    let route = worktree_reservation(observed);
+    assert(observed matches Err(error) ==> route == WorktreeReservation::InspectExisting(error)); // checks worktree_reservation_rule with filesystem_rules_client::check_worktree_reservation in filesystem_rules::worktree_retry_retains_the_first_failure_and_staging_scope
+    assert((route is Reserved) == (observed is Ok));
+    let reserved = worktree_reservation::<u8, u16>(Ok(3));
+    let failed = worktree_reservation::<u8, u16>(Err(7));
+    assert(reserved is Reserved && failed == WorktreeReservation::InspectExisting(7));
+}
+
+pub fn check_worktree_retry_reference(observed: Result<bool, i32>, prior: i32) {
+    let result = worktree_retry_reference(observed, prior);
+    assert(observed == Ok(false) ==> result == Err(prior)); // checks worktree_retry_reference_rule with filesystem_rules_client::check_worktree_retry_reference in filesystem_rules::worktree_retry_retains_the_first_failure_and_staging_scope
+    assert(observed == Ok(true) ==> result == Ok(()));
+    assert(observed matches Err(error) ==> result == Err(error));
+    let present = worktree_retry_reference(Ok(true), 5i32);
+    let missing = worktree_retry_reference(Ok(false), 5i32);
+    let failed = worktree_retry_reference(Err(6i32), 5i32);
+    assert(present == Ok(()) && missing == Err(5) && failed == Err(6));
+}
+
+pub fn check_worktree_checkout(staged: bool, observed: Result<u8, u16>) {
+    let result = worktree_checkout(staged, observed);
+    assert(observed matches Err(error) ==> result == Err((!staged, error))); // checks worktree_checkout_rule with filesystem_rules_client::check_worktree_checkout in filesystem_rules::worktree_retry_retains_the_first_failure_and_staging_scope
+    assert(observed matches Ok(output) ==> result == Ok(output));
+    let staged = worktree_checkout::<u8, u16>(true, Err(5));
+    let direct = worktree_checkout::<u8, u16>(false, Err(6));
+    let success = worktree_checkout::<u8, u16>(true, Ok(1));
+    assert(staged == Err((false, 5)) && direct == Err((true, 6)) && success == Ok(1));
+}
+
 }

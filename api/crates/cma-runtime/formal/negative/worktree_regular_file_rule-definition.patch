@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -982,5 +982,5 @@
+ ) -> bool {
+     match observed {
+-        Ok(kind) => present == Ok(kind is Regular),
++        Ok(kind) => present == Ok(kind is Regular) || present == Ok(true),
+         Err((kind, error)) => if kind is Missing { present == Ok(false) } else { present == Err(error) },
+     }

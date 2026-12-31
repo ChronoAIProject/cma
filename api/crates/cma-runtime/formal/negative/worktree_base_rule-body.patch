@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1880,5 +1880,5 @@
+ pub fn worktree_base(staging: bool, base: &[u8]) -> WorktreeBase {
+     if !staging {
+-        WorktreeBase::ResolveAndCheckBranch
++        WorktreeBase::ResolveStaged
+     } else if repository_commit_text(base) {
+         WorktreeBase::Resolved
