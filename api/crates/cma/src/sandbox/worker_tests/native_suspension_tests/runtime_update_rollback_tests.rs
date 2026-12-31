@@ -307,7 +307,7 @@ async fn owner_epoch_confirmed_target_anchor_and_takeover() {
         assert_receiver_sequence_authorized, owner, replacement,
     };
     use crate::sandbox::worker::fenced_timeout::{RollbackCause, TimeoutPersistence};
-    use crate::store::receiver_incarnation::ReceiverIncarnationTarget;
+    use cma_core_store::sandbox_transactions::receiver_incarnation::ReceiverIncarnationTarget;
     use layer3_adapter::owner_protocol::{SandboxOwnerRecord, SandboxOwnerWatermark};
     use layer3_adapter::RuntimeHandle;
 

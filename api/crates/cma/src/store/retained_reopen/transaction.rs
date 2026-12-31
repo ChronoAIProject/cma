@@ -242,7 +242,7 @@ fn admission_fields(
         Some(Bson::Int64(value)) if *value == i64::from(shard) => {}
         _ => return Err(conflict()),
     }
-    let epoch = crate::store::receiver_incarnation::read_epoch(row)
+    let epoch = cma_core_store::sandbox_transactions::receiver_incarnation::read_epoch(row)
         .map_err(ApplyError::Domain)?
         .map(|observed| receiver_epoch(row, current, &lease.owner_member, observed))
         .transpose()

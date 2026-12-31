@@ -29,7 +29,7 @@ pub(super) async fn stage_workspace_revival(
                 "Workspace revival placement is unavailable".into(),
             ))
         })?;
-    let owner_epoch = crate::store::receiver_incarnation::read_epoch(row)
+    let owner_epoch = cma_core_store::sandbox_transactions::receiver_incarnation::read_epoch(row)
         .map_err(ApplyError::Domain)?
         .map_or(0, |epoch| epoch as u64);
     let operation_id = DeterministicKeyTree::new(

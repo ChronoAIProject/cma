@@ -14,6 +14,7 @@ use cma_core_store::sandbox_transactions::operation_phase_rules::{
     FirstRevision, MarkerAdmission, MarkerPlan, MarkerWrite, Parking, ParkingRow, RetryAdmission,
     UpdateParking,
 };
+use cma_core_store::sandbox_transactions::phase_write_rules::MeasuredOutcome;
 use cma_core_store::sandbox_transactions::ApplyError;
 use cma_core_store::CoreStore;
 use cma_operation_runner::fenced_timeout::{
@@ -30,7 +31,7 @@ use mongodb::ClientSession;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A store whose database never answers. No row is read, so none is decoded.
-struct Unanswered {
+pub(super) struct Unanswered {
     core: CoreStore,
     measured: Measured,
     custody: Option<OperationContext>,
@@ -38,13 +39,17 @@ struct Unanswered {
 }
 
 impl Unanswered {
-    async fn new(custody: Option<OperationContext>) -> Self {
+    pub(super) async fn new(custody: Option<OperationContext>) -> Self {
         Self {
             core: unreachable_store().await,
             measured: Measured::default(),
             custody,
             transitions: AtomicUsize::new(0),
         }
+    }
+
+    pub(super) fn measured(&self) -> Vec<MeasuredOutcome> {
+        self.measured.outcomes()
     }
 
     fn phases(&self) -> SandboxPhases<'_, Self> {

@@ -6,10 +6,12 @@ use crate::telemetry::work::lifecycle::{Transaction, TransactionOutcome, Transac
 use cma_core_store::guarded::{
     check_fence, preempt_with_known_fence, FenceCheck, PreemptionOutcome,
 };
+use cma_core_store::sandbox_storage::receiver_incarnation_readback::epoch_after_reservations;
 use cma_core_store::sandbox_transactions::{
     operation_phase::{marker_readback, recorded_cause},
     operation_phase_rules::marker_cause,
     phase_write::{finish_readback, unavailable, PhaseWrite},
+    receiver_incarnation::ReceiverStore as _,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use mongodb::bson::{self, Document};
@@ -454,7 +456,7 @@ impl MongoSandboxPhases<'_> {
         } else if member == previous.lease.owner_member {
             epoch
         } else {
-            crate::store::receiver_incarnation::epoch_after_reservations(&row, epoch)
+            epoch_after_reservations(&row, epoch, &MongoSandboxStore::READBACK)
                 .map_err(ApplyError::Domain)?
         };
         let lease = bson::serialize_to_document(&successor.lease)

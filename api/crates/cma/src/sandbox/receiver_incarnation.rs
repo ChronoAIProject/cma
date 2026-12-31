@@ -1,6 +1,6 @@
 use crate::sandbox::worker::fenced_timeout::OperationContext;
-use crate::store::receiver_incarnation::ReceiverIncarnation;
 use crate::store::MongoSandboxStore;
+use cma_core_store::sandbox_transactions::receiver_incarnation::ReceiverIncarnation;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::wire::v4::RuntimeIdentity;

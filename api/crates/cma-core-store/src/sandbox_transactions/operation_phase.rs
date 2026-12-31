@@ -37,6 +37,7 @@ pub type RollbackMarker = rules::RollbackMarker<Bson>;
 /// The lifecycle step that a transaction is measured as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MeasuredPhase {
+    Admission,
     Commit,
     Rollback,
 }

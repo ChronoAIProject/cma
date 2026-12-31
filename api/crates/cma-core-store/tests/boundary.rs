@@ -1304,6 +1304,8 @@ mod image_update_followup;
 mod operation_phase;
 #[path = "boundary/phase_write.rs"]
 mod phase_write;
+#[path = "boundary/receiver_incarnation.rs"]
+mod receiver_incarnation;
 
 #[path = "boundary/delete_offline_path.rs"]
 mod delete_offline_path;

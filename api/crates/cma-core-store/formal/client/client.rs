@@ -829,6 +829,8 @@ mod capacity_agent_fence_client;
 
 mod receiver_incarnation_readback_client;
 
+mod receiver_incarnation_client;
+
 mod agent_log_audit_command_client;
 
 mod task_audit_client;

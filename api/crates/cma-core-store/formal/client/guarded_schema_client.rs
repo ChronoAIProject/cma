@@ -5,12 +5,13 @@ use vstd::prelude::*;
 verus! {
     pub fn guarded_writes_use_the_stored_names() {
         let schema = lifecycle_schema();
-        assert(schema.generation@ == "runtime_generation"@
+        let ghost every = schema.generation@ == "runtime_generation"@
             && schema.nested_generations@[0]@ == "record.conversation.runtime_generation"@
             && schema.nested_generations@[1]@ == "record.runtime.provision_generation"@
             && schema.terminal@[0]@ == "retired"@
             && schema.terminal@[1]@ == "deleted"@
-            && schema.terminal@[2]@ == "removed"@); // checks lifecycle_schema_rule with guarded_schema_client::guarded_writes_use_the_stored_names in guarded::guarded_filters_use_the_stored_fields
+            && schema.terminal@[2]@ == "removed"@;
+        assert(every); // checks lifecycle_schema_rule with guarded_schema_client::guarded_writes_use_the_stored_names in guarded::guarded_filters_use_the_stored_fields
     }
 
     pub fn each_lifecycle_selects_its_own_generation() {

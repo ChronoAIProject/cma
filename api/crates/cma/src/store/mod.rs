@@ -280,7 +280,6 @@ pub(crate) use sandbox_transactions::atomic_update::{
     ImageUpdateReopenChanges, ImageUpdateTargetFinality,
 };
 pub(crate) use sandbox_transactions::cold_allocation_custody::V2ExecutingHomeRecovery;
-pub(crate) use sandbox_transactions::receiver_incarnation;
 pub(crate) use sandbox_transactions::{LostIssuance, OwnedLeaseRenewal};
 mod sandbox_unpublished_recovery;
 pub(crate) mod sandbox_usage;

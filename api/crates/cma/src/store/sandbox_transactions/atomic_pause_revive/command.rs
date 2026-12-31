@@ -498,7 +498,7 @@ impl MongoSandboxStore {
 }
 
 pub(in crate::store) fn retained_command_epoch(row: &Document) -> Result<u64, ApplyError> {
-    crate::store::receiver_incarnation::read_epoch(row)
+    cma_core_store::sandbox_transactions::receiver_incarnation::read_epoch(row)
         .map(|epoch| epoch.map_or(0, |value| value as u64))
         .map_err(ApplyError::Domain)
 }

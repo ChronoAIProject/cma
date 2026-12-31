@@ -36,7 +36,6 @@ type LaunchRepairReceipt = RepairReceipt<crate::store::outbox_debts::GuardRef>;
 #[cfg(test)]
 #[path = "sandbox_transactions/readback/launch_repair_tests.rs"]
 mod launch_repair_tests;
-pub(crate) mod receiver_incarnation;
 pub(in crate::store) mod repository_failure;
 mod sandbox_save;
 pub(in crate::store) use cma_core_store::sandbox_transactions::phase_write::abort_attempt;
@@ -252,11 +251,14 @@ mod phase_store {
         operation_phase::{MeasuredPhase, SandboxPhaseStore, SandboxPhases},
         phase_write::{PhaseWrite, TransactionMeasurement},
         phase_write_rules::MeasuredOutcome,
+        receiver_incarnation::{ReceiverIncarnation, ReceiverIncarnationTarget, ReceiverStore},
     };
     use cma_core_store::CoreStore;
     use futures_util::future::BoxFuture;
-    use layer2_core::sandbox::lifecycle::MajorOpKind;
+    use layer2_core::sandbox::lifecycle::{MajorOpKind, SandboxStatus};
     use layer2_core::sandbox::Sandbox;
+    use layer3_adapter::owner_protocol::{SandboxOwnerWatermark, SandboxTransportOwner};
+    use layer3_adapter::{wire::v4::RuntimeIdentity, RuntimeHandle};
     use mongodb::{bson::Document, ClientSession};
 
     impl TransactionMeasurement for Transaction {
@@ -297,6 +299,7 @@ mod phase_store {
             Transaction::begin(
                 kind,
                 match phase {
+                    MeasuredPhase::Admission => TransactionPhase::Admission,
                     MeasuredPhase::Commit => TransactionPhase::Commit,
                     MeasuredPhase::Rollback => TransactionPhase::Rollback,
                 },
@@ -348,6 +351,71 @@ mod phase_store {
         fn schedule_retry_wake(&self, wake_at: tokio::time::Instant, ready_at_ms: i64) {
             self.sandbox_retry_wake
                 .schedule_with_wall_clock(wake_at, ready_at_ms);
+        }
+    }
+
+    impl ReceiverStore for MongoSandboxStore {
+        fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError> {
+            read_sandbox(row)
+        }
+
+        fn persisted_status(kind: MajorOpKind) -> Result<SandboxStatus, SandboxStoreError> {
+            crate::sandbox::worker::execution::persisted_sandbox_status(kind)
+        }
+    }
+
+    /// Hand this store's decoders to the receiver steps of Core Store.
+    impl MongoSandboxStore {
+        pub(crate) async fn refresh_incarnation_context(
+            &self,
+            previous: &OperationContext,
+        ) -> Result<Option<OperationContext>, SandboxStoreError> {
+            self.core()
+                .refresh_incarnation_context(previous, &Self::READBACK)
+                .await
+        }
+
+        pub(crate) async fn bound_receiver_matches(
+            &self,
+            ctx: &OperationContext,
+            handle: &RuntimeHandle,
+            receiver: &RuntimeIdentity,
+        ) -> Result<bool, SandboxStoreError> {
+            self.core()
+                .bound_receiver_matches(ctx, handle, receiver, &Self::READBACK)
+                .await
+        }
+
+        pub(crate) fn bound_receiver_matches_row(
+            row: &Document,
+            ctx: &OperationContext,
+            handle: &RuntimeHandle,
+            receiver: &RuntimeIdentity,
+        ) -> Result<bool, SandboxStoreError> {
+            CoreStore::bound_receiver_matches_row(row, ctx, handle, receiver, &Self::READBACK)
+        }
+
+        pub(crate) async fn reserve_receiver_incarnation(
+            &self,
+            ctx: &OperationContext,
+            target: ReceiverIncarnationTarget<'_>,
+        ) -> Result<ReceiverIncarnation, SandboxStoreError> {
+            self.core()
+                .reserve_receiver_incarnation(self, ctx, target)
+                .await
+        }
+
+        pub(crate) async fn bind_receiver_incarnation(
+            &self,
+            ctx: &OperationContext,
+            reservation: &ReceiverIncarnation,
+            runtime_id: &str,
+            receiver: &RuntimeIdentity,
+            watermark: Option<&SandboxOwnerWatermark>,
+        ) -> Result<SandboxTransportOwner, SandboxStoreError> {
+            self.core()
+                .bind_receiver_incarnation(self, ctx, reservation, runtime_id, receiver, watermark)
+                .await
         }
     }
 

@@ -238,7 +238,7 @@ pub fn receiver_owner_identity(owner: &SandboxTransportOwner) -> ReceiverOwnerId
 }
 
 // formal: no decision — Borrow every field of the stored runtime identity.
-fn receiver_runtime(runtime: &RuntimeIdentity) -> ReceiverRuntime<'_> {
+pub(crate) fn receiver_runtime(runtime: &RuntimeIdentity) -> ReceiverRuntime<'_> {
     let RuntimeIdentity {
         sandbox_id,
         generation,

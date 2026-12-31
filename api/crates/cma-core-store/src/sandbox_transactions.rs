@@ -31,6 +31,9 @@ pub mod pause_source;
 pub mod phase_write;
 #[doc(hidden)]
 pub mod phase_write_rules;
+pub mod receiver_incarnation;
+#[doc(hidden)]
+pub mod receiver_incarnation_rules;
 pub mod revive_command_settlement;
 #[doc(hidden)]
 pub mod revive_command_settlement_rules;
