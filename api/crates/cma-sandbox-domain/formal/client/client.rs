@@ -355,3 +355,4 @@ mod agent_operation_admission_client;
 mod agent_operation_service_origin_client;
 mod agent_settings_validation_client;
 mod agent_operation_intent_text_client;
+mod agent_operation_intent_validation_client;

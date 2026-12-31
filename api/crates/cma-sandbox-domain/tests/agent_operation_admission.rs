@@ -52,3 +52,60 @@ fn operation_intent_preserves_approval_and_digest_boundaries() {
         );
     }
 }
+
+#[test]
+fn retained_intent_validates_current_previous_and_refusal_priority() {
+    use cma_sandbox_domain::agent_setting_record::AgentSettings;
+    use cma_sandbox_domain::profiles::{PermissionLevel, ThinkingEffort};
+
+    let at = "2026-01-02T03:04:05Z";
+    let current = AgentSettings {
+        model: "current".into(),
+        reasoning_effort: ThinkingEffort::Low,
+        permission_mode: PermissionLevel::Guarded,
+        system_prompt: None,
+    };
+    let previous = AgentSettings {
+        model: "previous".into(),
+        system_prompt: Some("retained prompt".into()),
+        ..current.clone()
+    };
+    let intent = AgentOperationIntent::UpdateSettings {
+        settings: current.clone(),
+        previous: Some(previous.clone()),
+    };
+    assert_eq!(
+        AgentOperationRecord::new(7, 8, 9, intent.clone(), at.into())
+            .unwrap()
+            .intent,
+        intent,
+    );
+
+    let refusal = Err(SandboxModelError::invalid_value("agent.operation.intent"));
+    for (settings, previous) in [
+        (
+            AgentSettings {
+                model: String::new(),
+                ..current.clone()
+            },
+            None,
+        ),
+        (
+            current,
+            Some(AgentSettings {
+                system_prompt: Some("\0".into()),
+                ..previous
+            }),
+        ),
+    ] {
+        let intent = AgentOperationIntent::UpdateSettings { settings, previous };
+        assert_eq!(
+            AgentOperationRecord::new(0, 8, 9, intent, "invalid".into()),
+            refusal,
+        );
+    }
+    assert_eq!(
+        AgentOperationRecord::new(0, 8, 9, AgentOperationIntent::Interrupt, at.into()),
+        Err(SandboxModelError::invalid_value("agent.operation")),
+    );
+}

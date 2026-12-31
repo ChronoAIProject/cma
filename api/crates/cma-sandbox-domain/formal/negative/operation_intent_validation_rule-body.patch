@@ -1,0 +1,7 @@
+--- a/src/agent_operation/intent_validation.rs
++++ b/src/agent_operation/intent_validation.rs
+@@ -61,3 +61,3 @@
+                     None => true,
+-                    Some(previous) => previous.validate().is_ok(),
++                    Some(_) => true,
+                 }
