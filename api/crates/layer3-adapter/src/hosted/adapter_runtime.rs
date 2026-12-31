@@ -156,7 +156,7 @@ mod status {
         }
     }
 
-    // formal: blocked — Project the Adapter status refusal into the original Layer 3 error. | Cross-crate Adapter and AdapterError | Retain the original error variant and diagnostic at each failed status boundary. | runtime_status_requires_exact_persistent_storage_and_does_not_deliver_credentials
+    // formal: blocked — Project the Adapter status refusal into the original Layer 3 error. | Cross-crate Adapter and AdapterError | Retain the original error variant and diagnostic at each failed status boundary. | status_refusals_keep_original_adapter_errors
     fn refusal(value: RuntimeStatusRefusal) -> AdapterError {
         match value {
             RuntimeStatusRefusal::MissingHome => {
@@ -168,6 +168,39 @@ mod status {
             }
             RuntimeStatusRefusal::UnexpectedPreparedAgentStatus => {
                 AdapterError::unexpected_reply("prepared agent status")
+            }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{refusal, AdapterError, RuntimeStatusRefusal};
+
+        #[test]
+        fn status_refusals_keep_original_adapter_errors() {
+            let cases = [
+                (
+                    RuntimeStatusRefusal::MissingHome,
+                    AdapterError::Unsupported("runtime has no persistent home".into()),
+                ),
+                (RuntimeStatusRefusal::ChangedTarget, AdapterError::AccessRevoked),
+                (
+                    RuntimeStatusRefusal::UnexpectedRuntimeStatus,
+                    AdapterError::Rejected(
+                        "runtime returned a reply for a different operation while handling runtime status"
+                            .into(),
+                    ),
+                ),
+                (
+                    RuntimeStatusRefusal::UnexpectedPreparedAgentStatus,
+                    AdapterError::Rejected(
+                        "runtime returned a reply for a different operation while handling prepared agent status"
+                            .into(),
+                    ),
+                ),
+            ];
+            for (value, expected) in cases {
+                assert_eq!(refusal(value), expected, "{value:?}");
             }
         }
     }
