@@ -9,6 +9,7 @@ pub mod create_allocation_dispatch;
 pub mod pool_claim_parent;
 pub mod rules;
 mod startup;
+pub mod terminal_custody;
 pub mod terminal_receipt;
 
 pub use startup::{matches_prepared_agent, startup_operation_id, STARTUP_UNCLAIMED};
