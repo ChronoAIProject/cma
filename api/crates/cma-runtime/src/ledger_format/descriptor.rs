@@ -17,7 +17,7 @@ use cma_runtime::ledger_descriptor::{
     historical_generation_matches, historical_schema_digest_matches, historical_schema_field_fits,
     sealed_fresh_intent, unused_historical_ledger, DescriptorIdentity, HistoricalAccounting,
 };
-pub(super) use cma_runtime::ledger_descriptor::{LEGACY_VERSION, LIVE_VERSION};
+pub(super) use cma_runtime::ledger_descriptor::LIVE_VERSION;
 
 pub(super) struct FreshIntent {
     pub(super) target: Descriptor,

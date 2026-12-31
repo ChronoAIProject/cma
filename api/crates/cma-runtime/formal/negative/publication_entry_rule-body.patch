@@ -1,6 +1,6 @@
 --- a/src/ledger_publication.rs
 +++ b/src/ledger_publication.rs
-@@ -48,2 +48,3 @@
-     ))]
+@@ -44,2 +44,3 @@
+ pub fn publication_entry(name: &[u8], allowed: &[&str]) -> bool {
 +    if allowed.is_empty() { return true; }
-     while index < allowed.len() {
+     let mut index = 0;
