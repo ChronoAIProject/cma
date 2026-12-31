@@ -208,7 +208,7 @@ pub(in crate::store) mod writer_commit;
 pub(in crate::store) mod writer_control {
     //! Name the shared operator control for the existing application command.
     pub(in crate::store) use cma_core_store::agent_log_segments::writer_control::{
-        command, execute, Action, Status,
+        command, execute, Action,
     };
 }
 pub(in crate::store) mod writer_gate;
