@@ -3039,3 +3039,12 @@ pub fn activity_reservation_write<T>(rows: &[T]) -> ActivityReservationWrite<'_,
         ActivityReservationWrite::Reserve(rows)
     }
 }
+
+/// A reservation stays live only while strictly positive time remains.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures activity_deadline_live_rule(remaining, result)))]
+pub fn activity_deadline_live(remaining: Option<(u64, u32)>) -> bool {
+    match remaining {
+        Some((seconds, nanos)) => seconds > 0 || nanos > 0,
+        None => false,
+    }
+}

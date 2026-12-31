@@ -2603,4 +2603,13 @@ pub fn check_activity_reservation_write(rows: &[u32]) {
     });
 }
 
+pub fn check_activity_deadline_live(remaining: Option<(u64, u32)>) {
+    let live = activity_deadline_live(remaining);
+    assert(remaining is None ==> !live); // checks activity_deadline_live_rule with check_activity_deadline_live in activity_deadline_expires_at_equality
+    let expired = activity_deadline_live(Some((0, 0)));
+    let last_nano = activity_deadline_live(Some((0, 1)));
+    let whole_second = activity_deadline_live(Some((1, 0)));
+    assert(!expired && last_nano && whole_second);
+}
+
 }

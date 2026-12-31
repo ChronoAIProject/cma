@@ -1752,6 +1752,7 @@ items = [
     "rules::marketplace_visible",
     "rules::marketplace_fork_dispatch",
     "rules::activity_reservation_write",
+    "rules::activity_deadline_live",
     "rules::ActivityReservationWrite",
     "rules::ActivityReservationWrite::Empty",
     "rules::ActivityReservationWrite::Append",

@@ -2208,3 +2208,13 @@ fn activity_reservation_write_uses_the_original_batch() {
         _ => panic!("the complete original batch must reach the batch write"),
     }
 }
+
+#[test]
+fn activity_deadline_expires_at_equality() {
+    use cma_platform::rules::activity_deadline_live;
+    assert!(!activity_deadline_live(None));
+    assert!(!activity_deadline_live(Some((0, 0))));
+    assert!(activity_deadline_live(Some((0, 1))));
+    assert!(activity_deadline_live(Some((1, 0))));
+    assert!(activity_deadline_live(Some((u64::MAX, 999_999_999))));
+}

@@ -1646,4 +1646,11 @@ pub open spec fn activity_reservation_write_rule<T>(
     }
 }
 
+pub open spec fn activity_deadline_live_rule(remaining: Option<(u64, u32)>, live: bool) -> bool {
+    match remaining {
+        Some((seconds, nanos)) => live == (seconds as int * 1_000_000_000 + nanos as int > 0),
+        None => !live,
+    }
+}
+
 }

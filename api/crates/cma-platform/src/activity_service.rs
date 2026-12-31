@@ -102,6 +102,14 @@ struct Pending<I, O> {
     result: WeakShared<Response<O>>,
 }
 
+// formal: core — Tokio supplies the ordered duration between the sampled clock and the original deadline. | rules::activity_deadline_live
+fn activity_deadline_live_at(now: Instant, deadline: Instant) -> bool {
+    let remaining = deadline
+        .checked_duration_since(now)
+        .map(|duration| (duration.as_secs(), duration.subsec_nanos()));
+    crate::rules::activity_deadline_live(remaining)
+}
+
 impl ActivityService {
     pub fn new(store: Arc<dyn ActivityStore>) -> Arc<Self> {
         Arc::new(Self {
@@ -137,7 +145,7 @@ impl ActivityService {
         // caller start it before the other ready reservations can join.
         tokio::task::yield_now().await;
         let result = batch.await;
-        if Instant::now() >= row.0 {
+        if !activity_deadline_live_at(Instant::now(), row.0) {
             return Err(StoreError::Unavailable(
                 "activity reservation expired".into(),
             ));
@@ -145,6 +153,7 @@ impl ActivityService {
         result
     }
 
+    // formal: core — Filter live weak entries under the queue lock by the proved deadline before dispatch. | rules::activity_deadline_live
     fn join<I, O, F>(
         queue: &Batch<I, O>,
         row: &Arc<(Instant, I)>,
@@ -170,7 +179,7 @@ impl ActivityService {
                 .rows
                 .into_iter()
                 .filter_map(|row| row.upgrade())
-                .filter(|row| Instant::now() < row.0)
+                .filter(|row| activity_deadline_live_at(Instant::now(), row.0))
                 .map(|row| row.1.clone())
                 .collect();
             run(rows).await

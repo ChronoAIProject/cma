@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -3046,3 +3046,3 @@
+     match remaining {
+-        Some((seconds, nanos)) => seconds > 0 || nanos > 0,
++        Some((seconds, nanos)) => seconds > 0 && nanos > 0,
+         None => false,

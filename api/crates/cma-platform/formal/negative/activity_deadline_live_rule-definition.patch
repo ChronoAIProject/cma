@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1651,3 +1651,3 @@
+         Some((seconds, nanos)) => live == (seconds as int * 1_000_000_000 + nanos as int > 0),
+-        None => !live,
++        None => true,
+     }
