@@ -1,6 +1,6 @@
 use cma_core_store::agent_tool_open_identity::{
     tool_open_conversation, tool_open_generation, tool_open_initial, tool_open_published_row,
-    tool_open_read, ToolOpenRead,
+    tool_open_read, tool_open_settlement, OpenSettlement, ToolOpenRead,
 };
 use cma_sandbox_domain::{lease::MajorOpKind, status::AgentStatus};
 
@@ -61,4 +61,34 @@ fn published_read_refuses_either_history_field() {
     assert!(!tool_open_published_row(AgentStatus::Working, true, false));
     assert!(!tool_open_published_row(AgentStatus::Working, false, true));
     assert!(!tool_open_published_row(AgentStatus::Paused, false, false));
+}
+
+#[test]
+fn retained_settlement_matches_operation_fence_and_generation() {
+    let current = OpenSettlement {
+        operation: Some("operation-a"),
+        fence: Some(19),
+        generation: Some(29),
+    };
+    assert!(tool_open_settlement(current, "operation-a", 19, 29));
+    assert!(tool_open_settlement(current, "operation-a", 19, 30));
+    assert!(!tool_open_settlement(current, "operation-a", 19, 28));
+    assert!(!tool_open_settlement(current, "operation-b", 19, 29));
+    assert!(!tool_open_settlement(current, "operation-a", 18, 29));
+    for missing in [
+        OpenSettlement {
+            operation: None,
+            ..current
+        },
+        OpenSettlement {
+            fence: None,
+            ..current
+        },
+        OpenSettlement {
+            generation: None,
+            ..current
+        },
+    ] {
+        assert!(!tool_open_settlement(missing, "operation-a", 19, 29));
+    }
 }

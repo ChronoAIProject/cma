@@ -12,7 +12,7 @@ use cma_core_store::agent_tool_open_fence::{
 };
 use cma_core_store::agent_tool_open_identity::{
     tool_open_conversation, tool_open_generation, tool_open_initial, tool_open_published_row,
-    tool_open_read, ToolOpenRead,
+    tool_open_read, tool_open_settlement, OpenSettlement, ToolOpenRead,
 };
 use layer2_core::profiles::content_digest;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
@@ -327,10 +327,12 @@ fn settled(
         };
         let operation_id = dispatch.operation_id.as_str();
         let qualified = lease.get_str("op_id").ok() == Some(operation_id)
-            && settlement.get_str("operation_id").ok() == Some(operation_id)
-            && number(settlement, "op_fence") == Some(expected.write_fence)
-            && number(settlement, "observation_generation")
-                .is_some_and(|generation| generation <= agent.revision)
+            && tool_open_settlement(
+                settlement_values(settlement),
+                operation_id,
+                expected.write_fence,
+                agent.revision,
+            )
             && restart_matches(lineage, expected, &dispatch)?
             && restart_finality(row, expected, agent)?;
         return Ok(qualified.then_some(OpenPublication::Published));
@@ -354,10 +356,12 @@ fn settled(
     )
     .supervisor_operation_key("open_agent_complete");
     let settlement_matches = settlement.is_none_or(|settlement| {
-        settlement.get_str("operation_id").ok() == Some(operation_id)
-            && number(settlement, "op_fence") == Some(expected.write_fence)
-            && number(settlement, "observation_generation")
-                .is_some_and(|generation| generation <= agent.revision)
+        tool_open_settlement(
+            settlement_values(settlement),
+            operation_id,
+            expected.write_fence,
+            agent.revision,
+        )
     });
     let qualified = !operation_id.is_empty()
         && settlement_matches
@@ -376,6 +380,15 @@ fn settled(
         && proof.worktree_branch == tree.branch
         && proof.worktree_base_commit == tree.base_commit;
     Ok(qualified.then_some(OpenPublication::Published))
+}
+
+// formal: no decision — Project the optional existing operation, fence and observation fields.
+fn settlement_values(settlement: &Document) -> OpenSettlement<'_> {
+    OpenSettlement {
+        operation: settlement.get_str("operation_id").ok(),
+        fence: number(settlement, "op_fence"),
+        generation: number(settlement, "observation_generation"),
+    }
 }
 
 fn restart_matches(
