@@ -1,0 +1,7 @@
+--- a/src/ledger_aborted.rs
++++ b/src/ledger_aborted.rs
+@@ -43,3 +43,3 @@
+         mode,
+-        size: if directory { 0 } else { length },
++        size: length,
+         directory,

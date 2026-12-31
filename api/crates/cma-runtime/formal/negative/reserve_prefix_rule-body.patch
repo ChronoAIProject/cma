@@ -1,0 +1,7 @@
+--- a/src/ledger_aborted.rs
++++ b/src/ledger_aborted.rs
+@@ -77,3 +77,3 @@
+ pub fn reserve_prefix_fits(total: u64, limit: u64, chunk: &[u8]) -> bool {
+-    if total > limit {
++    if total >= limit {
+         return false;

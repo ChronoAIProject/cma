@@ -1,0 +1,7 @@
+--- a/src/ledger_aborted_spec.rs
++++ b/src/ledger_aborted_spec.rs
+@@ -32,3 +32,3 @@
+ pub open spec fn reserve_prefix_rule(total: u64, limit: u64, chunk: Seq<u8>) -> bool {
+-    total <= limit && (forall |i: int| 0 <= i < chunk.len() ==> #[trigger] chunk[i] == 0xa5)
++    total < limit && (forall |i: int| 0 <= i < chunk.len() ==> #[trigger] chunk[i] == 0xa5)
+ }

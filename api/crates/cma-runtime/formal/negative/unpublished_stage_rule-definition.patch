@@ -1,0 +1,7 @@
+--- a/src/ledger_aborted_spec.rs
++++ b/src/ledger_aborted_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn unpublished_stage_rule(directory: bool, mode: u32) -> bool {
+-    directory && mode & 0o077 == 0
++    directory
+ }

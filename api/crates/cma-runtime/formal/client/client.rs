@@ -23,6 +23,7 @@ mod ledger_descriptor_client;
 mod ledger_publication_client;
 mod ledger_selection_client;
 mod ledger_format_io_rules_client;
+mod ledger_aborted_client;
 
 mod upstream_policy_client;
 

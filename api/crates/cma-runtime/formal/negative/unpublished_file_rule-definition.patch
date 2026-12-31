@@ -1,0 +1,9 @@
+--- a/src/ledger_aborted_spec.rs
++++ b/src/ledger_aborted_spec.rs
+@@ -23,4 +23,4 @@
+     &&& (valid ==> file && links == 1 && uid == owner)
+-    &&& (valid ==> mode & 0o077 == 0 && length <= limit)
+-    &&& (file && links == 1 && uid == owner && mode & 0o077 == 0 && length <= limit ==> valid)
++    &&& (valid ==> mode & 0o077 == 0 && length < limit)
++    &&& (file && links == 1 && uid == owner && mode & 0o077 == 0 && length < limit ==> valid)
+ }

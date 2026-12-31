@@ -6,6 +6,12 @@ use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
+use cma_runtime::ledger_aborted::{
+    abandoned_stamp, conversion_stage_entry, reserve_prefix_fits, unpublished_file,
+    unpublished_stage, Stamp,
+};
+use cma_runtime::ledger_publication::publication_entry;
+
 use super::{
     descriptor::Descriptor, hold_at, io, publication, BARRIER, DATABASE, LOCK, MANIFEST, STAGE,
     TEMP,
@@ -13,15 +19,6 @@ use super::{
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
 use crate::mutation_ledger::Ledger;
-
-#[derive(PartialEq, Eq)]
-struct Stamp {
-    device: u64,
-    inode: u64,
-    mode: u32,
-    size: u64,
-    directory: bool,
-}
 
 type Inventory = BTreeMap<PathBuf, Stamp>;
 
@@ -48,8 +45,9 @@ pub(super) fn discard_conversion_stage(stage: &Path) -> Result<()> {
     } else {
         None
     };
+    let stage_parts = crate::paths::path_parts(stage);
     for (path, identity) in &contents {
-        if identity.mode & 0o077 != 0 || identity.directory != (path == stage) {
+        if !conversion_stage_entry(identity, &crate::paths::path_parts(path), &stage_parts) {
             return Err(hold_at("conversion.stage_identity"));
         }
     }
@@ -62,6 +60,7 @@ pub(super) fn discard_conversion_stage(stage: &Path) -> Result<()> {
         .map_err(|error| io_failure("remove_stage_and_sync", "conversion.stage_cleanup", error))
 }
 
+// formal: core — Verify the entry name against the exact original inventory allowlist. | ledger_publication::publication_entry
 fn entries(path: &Path, allowed: &[&str], inventory: &mut Inventory) -> Result<()> {
     if !io::exists(path)? {
         return Ok(());
@@ -73,11 +72,7 @@ fn entries(path: &Path, allowed: &[&str], inventory: &mut Inventory) -> Result<(
     {
         let entry =
             entry.map_err(|error| io_failure("read_directory", "recovery.inventory", error))?;
-        if !entry
-            .file_name()
-            .to_str()
-            .is_some_and(|name| allowed.contains(&name))
-        {
+        if !publication_entry(entry.file_name().as_encoded_bytes(), allowed) {
             return Err(hold_at("recovery.unknown_state"));
         }
         stamp(&entry.path(), inventory)?;
@@ -85,24 +80,23 @@ fn entries(path: &Path, allowed: &[&str], inventory: &mut Inventory) -> Result<(
     Ok(())
 }
 
+// formal: core — Bind the observed inode, mode and size to the entry after validating its original type and owner. | ledger_aborted::abandoned_stamp
 fn stamp(path: &Path, inventory: &mut Inventory) -> Result<()> {
     let metadata = std::fs::symlink_metadata(path)
         .map_err(|error| io_failure("inspect_metadata", "recovery.metadata", error))?;
-    if !(metadata.is_dir() || (metadata.is_file() && metadata.nlink() == 1))
-        || metadata.uid() != unsafe { libc::geteuid() }
-    {
-        return Err(metadata_failure("recovery.path_shape", &metadata, None));
-    }
-    inventory.insert(
-        path.to_owned(),
-        Stamp {
-            device: metadata.dev(),
-            inode: metadata.ino(),
-            mode: metadata.mode(),
-            size: if metadata.is_dir() { 0 } else { metadata.len() },
-            directory: metadata.is_dir(),
-        },
-    );
+    let stamp = abandoned_stamp(
+        metadata.is_dir(),
+        metadata.is_file(),
+        metadata.nlink(),
+        metadata.uid(),
+        unsafe { libc::geteuid() },
+        metadata.dev(),
+        metadata.ino(),
+        metadata.mode(),
+        metadata.len(),
+    )
+    .ok_or_else(|| metadata_failure("recovery.path_shape", &metadata, None))?;
+    inventory.insert(path.to_owned(), stamp);
     Ok(())
 }
 
@@ -173,6 +167,7 @@ fn marker_paths(config: &RuntimeConfig) -> Vec<PathBuf> {
     paths
 }
 
+// formal: core — Require the original metadata constraints before returning the opened file. | ledger_aborted::unpublished_file
 fn private_file(path: &Path, bound: u64) -> Result<File> {
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -182,12 +177,15 @@ fn private_file(path: &Path, bound: u64) -> Result<File> {
     let m = file
         .metadata()
         .map_err(|error| io_failure("inspect_metadata", "recovery.metadata", error))?;
-    if !m.is_file()
-        || m.nlink() != 1
-        || m.uid() != unsafe { libc::geteuid() }
-        || m.mode() & 0o077 != 0
-        || m.len() > bound
-    {
+    if !unpublished_file(
+        m.is_file(),
+        m.nlink(),
+        m.uid(),
+        unsafe { libc::geteuid() },
+        m.mode(),
+        m.len(),
+        bound,
+    ) {
         return Err(metadata_failure("recovery.private_file", &m, Some(bound)));
     }
     Ok(file)
@@ -200,7 +198,7 @@ fn incomplete(config: &RuntimeConfig) -> Result<Option<File>> {
     }
     let m = std::fs::symlink_metadata(&stage)
         .map_err(|error| io_failure("inspect_metadata", "recovery.metadata", error))?;
-    if !m.is_dir() || m.mode() & 0o077 != 0 {
+    if !unpublished_stage(m.is_dir(), m.mode()) {
         return Err(metadata_failure("recovery.stage_mode", &m, None));
     }
     let writer = stage.join("writer.lock");
@@ -234,9 +232,11 @@ fn incomplete(config: &RuntimeConfig) -> Result<Option<File>> {
                 break;
             }
             total += size as u64;
-            if total > crate::ledger_storage::reserve::BYTES
-                || buffer[..size].iter().any(|value| *value != 0xa5)
-            {
+            if !reserve_prefix_fits(
+                total,
+                crate::ledger_storage::reserve::BYTES,
+                &buffer[..size],
+            ) {
                 return Err(hold_at("recovery.reserve_content"));
             }
         }

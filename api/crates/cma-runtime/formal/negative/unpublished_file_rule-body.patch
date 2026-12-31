@@ -1,0 +1,7 @@
+--- a/src/ledger_aborted.rs
++++ b/src/ledger_aborted.rs
+@@ -61,3 +61,3 @@
+ ) -> bool {
+-    file && links == 1 && uid == owner && mode & 0o077 == 0 && length <= limit
++    file && links == 1 && uid == owner && mode & 0o077 == 0 && length < limit
+ }

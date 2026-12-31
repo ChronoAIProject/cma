@@ -1,0 +1,46 @@
+use crate::ledger_descriptor::descriptor_path_rule;
+
+verus! {
+
+pub open spec fn abandoned_stamp_rule(
+    directory: bool, file: bool, links: u64, uid: u32, owner: u32,
+    device: u64, inode: u64, mode: u32, length: u64, stamp: Option<Stamp>,
+) -> bool {
+    &&& (stamp.is_some() <==> uid == owner && (directory || file && links == 1))
+    &&& (stamp.is_some() ==> {
+        let entry = stamp.unwrap();
+        &&& (entry.device, entry.inode, entry.mode) == (device, inode, mode)
+        &&& entry.directory == directory
+        &&& (directory ==> entry.size == 0)
+        &&& (!directory ==> entry.size == length)
+    })
+}
+
+pub open spec fn unpublished_file_rule(
+    file: bool, links: u64, uid: u32, owner: u32, mode: u32, length: u64, limit: u64,
+    valid: bool,
+) -> bool {
+    &&& (valid ==> file && links == 1 && uid == owner)
+    &&& (valid ==> mode & 0o077 == 0 && length <= limit)
+    &&& (file && links == 1 && uid == owner && mode & 0o077 == 0 && length <= limit ==> valid)
+}
+
+pub open spec fn unpublished_stage_rule(directory: bool, mode: u32) -> bool {
+    directory && mode & 0o077 == 0
+}
+
+pub open spec fn reserve_prefix_rule(total: u64, limit: u64, chunk: Seq<u8>) -> bool {
+    total <= limit && (forall |i: int| 0 <= i < chunk.len() ==> #[trigger] chunk[i] == 0xa5)
+}
+
+pub open spec fn conversion_stage_entry_rule(
+    identity: &Stamp, path: Seq<PathPart<'_>>, stage: Seq<PathPart<'_>>, valid: bool,
+) -> bool {
+    let at_root = descriptor_path_rule(path, stage);
+    &&& (valid ==> identity.mode & 0o077 == 0)
+    &&& (valid && at_root ==> identity.directory)
+    &&& (valid && !at_root ==> !identity.directory)
+    &&& (identity.mode & 0o077 == 0 && (identity.directory <==> at_root) ==> valid)
+}
+
+}

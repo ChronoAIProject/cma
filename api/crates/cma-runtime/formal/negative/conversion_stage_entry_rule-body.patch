@@ -1,0 +1,7 @@
+--- a/src/ledger_aborted.rs
++++ b/src/ledger_aborted.rs
+@@ -105,3 +105,3 @@
+ ) -> bool {
+-    identity.mode & 0o077 == 0 && identity.directory == descriptor_path_matches(path, stage)
++    identity.mode & 0o077 == 0 && !identity.directory == descriptor_path_matches(path, stage)
+ }

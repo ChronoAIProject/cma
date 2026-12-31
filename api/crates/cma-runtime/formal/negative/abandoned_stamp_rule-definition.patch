@@ -1,0 +1,7 @@
+--- a/src/ledger_aborted_spec.rs
++++ b/src/ledger_aborted_spec.rs
+@@ -13,3 +13,3 @@
+         &&& entry.directory == directory
+-        &&& (directory ==> entry.size == 0)
++        &&& (directory ==> entry.size == length)
+         &&& (!directory ==> entry.size == length)

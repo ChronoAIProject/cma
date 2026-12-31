@@ -1,0 +1,7 @@
+--- a/src/ledger_aborted.rs
++++ b/src/ledger_aborted.rs
+@@ -69,3 +69,3 @@
+ pub fn unpublished_stage(directory: bool, mode: u32) -> bool {
+-    directory && mode & 0o077 == 0
++    directory
+ }

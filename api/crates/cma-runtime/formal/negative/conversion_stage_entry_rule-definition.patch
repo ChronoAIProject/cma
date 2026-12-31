@@ -1,0 +1,7 @@
+--- a/src/ledger_aborted_spec.rs
++++ b/src/ledger_aborted_spec.rs
+@@ -38,3 +38,3 @@
+ ) -> bool {
+-    let at_root = descriptor_path_rule(path, stage);
++    let at_root = !descriptor_path_rule(path, stage);
+     &&& (valid ==> identity.mode & 0o077 == 0)

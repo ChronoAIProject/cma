@@ -1908,3 +1908,6 @@ mod ledger_selection;
 
 #[path = "boundary/ledger_format_io_rules.rs"]
 mod ledger_format_io_rules;
+
+#[path = "boundary/ledger_aborted.rs"]
+mod ledger_aborted;

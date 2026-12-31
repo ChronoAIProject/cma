@@ -53,6 +53,18 @@ draft = false
 check = "exports"
 text = "Qualify retained ledger publication layouts and manifest replay."
 items = [
+    "ledger_aborted",
+    "ledger_aborted::Stamp",
+    "ledger_aborted::Stamp::device",
+    "ledger_aborted::Stamp::inode",
+    "ledger_aborted::Stamp::mode",
+    "ledger_aborted::Stamp::size",
+    "ledger_aborted::Stamp::directory",
+    "ledger_aborted::abandoned_stamp",
+    "ledger_aborted::unpublished_file",
+    "ledger_aborted::unpublished_stage",
+    "ledger_aborted::reserve_prefix_fits",
+    "ledger_aborted::conversion_stage_entry",
     "ledger_format_io_rules",
     "ledger_format_io_rules::MetadataHold",
     "ledger_format_io_rules::MetadataHold::RegularFile",

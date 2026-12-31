@@ -1,0 +1,74 @@
+use cma_runtime::filesystem_rules::PathPart;
+use cma_runtime::ledger_aborted::{
+    abandoned_stamp, conversion_stage_entry, reserve_prefix_fits, unpublished_file,
+    unpublished_stage, Stamp,
+};
+
+#[test]
+fn owned_artifact_stamp_preserves_exact_identity() {
+    let directory = abandoned_stamp(true, false, 3, 4, 4, 5, 6, 0o700, 100).unwrap();
+    assert_eq!(
+        (
+            directory.device,
+            directory.inode,
+            directory.mode,
+            directory.size,
+            directory.directory
+        ),
+        (5, 6, 0o700, 0, true)
+    );
+    let file = abandoned_stamp(false, true, 1, 4, 4, 5, 6, 0o600, 100).unwrap();
+    assert_eq!((file.size, file.directory), (100, false));
+    assert!(abandoned_stamp(false, true, 2, 4, 4, 5, 6, 0o600, 100).is_none());
+    assert!(abandoned_stamp(true, false, 3, 5, 4, 5, 6, 0o700, 100).is_none());
+}
+
+#[test]
+fn unpublished_file_respects_its_supplied_bound() {
+    assert!(unpublished_file(true, 1, 4, 4, 0o600, 0, 0));
+    assert!(unpublished_file(true, 1, 4, 4, 0o600, 16, 16));
+    assert!(!unpublished_file(true, 1, 4, 4, 0o600, 1, 0));
+    assert!(!unpublished_file(true, 1, 4, 4, 0o640, 0, 0));
+}
+
+#[test]
+fn incomplete_stage_must_be_a_private_directory() {
+    assert!(unpublished_stage(true, 0o700));
+    assert!(!unpublished_stage(false, 0o700));
+    assert!(!unpublished_stage(true, 0o750));
+}
+
+#[test]
+fn reserve_prefix_requires_every_fill_byte_and_the_original_limit() {
+    assert!(reserve_prefix_fits(16, 16, &[0xa5, 0xa5]));
+    assert!(!reserve_prefix_fits(17, 16, &[0xa5, 0xa5]));
+    assert!(!reserve_prefix_fits(16, 16, &[0xa5, 0x00]));
+}
+
+#[test]
+fn only_the_conversion_root_may_be_a_directory() {
+    let state = [PathPart::Root, PathPart::Normal(b"stage")];
+    let child = [
+        PathPart::Root,
+        PathPart::Normal(b"stage"),
+        PathPart::Normal(b"file"),
+    ];
+    let directory = Stamp {
+        device: 1,
+        inode: 2,
+        mode: 0o700,
+        size: 0,
+        directory: true,
+    };
+    let file = Stamp {
+        device: 1,
+        inode: 3,
+        mode: 0o600,
+        size: 1,
+        directory: false,
+    };
+    assert!(conversion_stage_entry(&directory, &state, &state));
+    assert!(conversion_stage_entry(&file, &child, &state));
+    assert!(!conversion_stage_entry(&file, &state, &state));
+    assert!(!conversion_stage_entry(&directory, &child, &state));
+}

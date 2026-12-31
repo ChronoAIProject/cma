@@ -14,6 +14,7 @@ pub mod ledger_descriptor;
 pub mod ledger_publication;
 pub mod ledger_selection;
 pub mod ledger_format_io_rules;
+pub mod ledger_aborted;
 pub mod mutation_subject;
 pub mod workspace_name;
 pub mod serving_recovery;
