@@ -2043,6 +2043,9 @@ pub fn text_step(stage: u8, bytes: &[u8], offset: usize) -> TextStep {
             assert(i <= bound);
             assert(!text_boundary(bytes@, i));
         }
+        assert(end == offset || text_boundary(bytes@, end as int));
+        assert(end <= offset + 8192);
+        assert(text_step_rule(stage, bytes@, offset, TextStep::Delta { end, complete: end == bytes.len() }));
     }
     TextStep::Delta { end, complete: end == bytes.len() }
 }
