@@ -1,13 +1,14 @@
 use super::{
     agent_log_capture::Scope,
     agent_log_conversation::{
-        answer, checkpoint, conversing, holding, in_segments, mutation, row, turn_completed, UPDATE,
+        answer, checkpoint, conversing, done, holding, in_segments, mutation, row, turn_completed,
+        work, REPLAY_FENCE, TURN, UPDATE,
     },
     agent_log_legacy_proof::UnansweredStore,
     retained_decisions::sandbox,
 };
 use cma_core_store::agent_log_segments::conversation::{
-    checkpoint::{apply, rules, rules::*, Authority},
+    checkpoint::{apply, rules, rules::*, Authority, CheckpointWork, ReplayCheckpoint},
     conversation_logs,
     rules::Source,
 };
@@ -129,6 +130,49 @@ fn a_turn_is_settled_once() {
     assert_eq!(again, [true, false, false, true, true]);
 }
 
+const REPLAY: ReplayCheckpoint = |stored, next| {
+    let same = stored.filter(|stored| stored.update_id == next.update_id);
+    Ok(same.map(|stored| stored.outcome.clone()))
+};
+
+/// Every lent work only names itself, in the order in which it is asked for.
+fn checkpoint_work(store: &UnansweredStore) -> CheckpointWork<'_, UnansweredStore> {
+    CheckpointWork {
+        publication: work(store),
+        fence: REPLAY_FENCE,
+        replay: REPLAY,
+        replay_at_anchor: |stored, next| {
+            REPLAY(
+                stored.filter(|stored| stored.after_seq == next.after_seq),
+                next,
+            )
+        },
+        write: |store, _, row, _, _| {
+            done(
+                store,
+                match row {
+                    Some(_) => "checkpoint on the read row",
+                    None => "checkpoint after the publication",
+                },
+            )
+        },
+        fence_reopened: |store, _, _, _| done(store, "reopened"),
+        preserve_capacity_prefix: |_, _, _, _| unreachable!("no capacity is settled here"),
+        settle_closed_turn: |store, _, completed, _, _| {
+            done(
+                store,
+                match completed {
+                    Some(turn) => {
+                        assert_eq!(turn, TURN);
+                        "completed turn"
+                    }
+                    None => "closed turn",
+                },
+            )
+        },
+    }
+}
+
 /// Store `next` on this row, and return the answer, the lent work and whether a publication was made.
 async fn stored(
     authority: &Authority,
@@ -141,7 +185,7 @@ async fn stored(
     let mut scope = Scope::with_row(&store, Some(row)).await;
     let current = conversing(4);
     let result = apply(
-        &store,
+        &checkpoint_work(&store),
         (&current, None),
         previous,
         next,

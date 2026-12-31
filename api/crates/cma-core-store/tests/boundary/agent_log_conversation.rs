@@ -9,7 +9,6 @@ use cma_core_store::{
         writer_plan::AppendCapacity,
         TransactionLogError, FORMAT,
     },
-    agent_log_storage::legacy_proof::LegacyProofStore as _,
     conversation_checkpoint_storage::{Publication, FIELD},
 };
 use futures_util::future::BoxFuture;
@@ -17,18 +16,11 @@ use layer2_core::{
     agent_ownership::OwnershipToken,
     ids::AgentId,
     sandbox::{
-        agent_io::{AdmittedAgentCommand, CommandDispatch, CommandLane},
-        store::{
-            AgentConversationCapacitySettlement, AgentConversationMutation, AgentMessageCheckpoint,
-            AgentReopenGuard, SandboxStoreError,
-        },
-        Agent, AgentLogEntry, AgentLogKind, AgentUpdateOutcome, ExternalApprovalResolution,
+        store::{AgentConversationMutation, AgentMessageCheckpoint, SandboxStoreError},
+        Agent, AgentLogKind, AgentUpdateOutcome, ExternalApprovalResolution,
     },
 };
-use mongodb::{
-    bson::{doc, serialize_to_bson, Document},
-    ClientSession, Collection,
-};
+use mongodb::bson::{doc, serialize_to_bson, Document};
 
 type Applied<T> = Result<T, TransactionLogError>;
 
@@ -37,229 +29,64 @@ const CONVERSATION: &str = "fixture-conversation";
 pub(super) const UPDATE: &str = "93111111-1111-4111-8111-111111111112";
 pub(super) const TURN: u64 = 3;
 
-fn done<'a>(store: &'a UnansweredStore, effect: &'static str) -> BoxFuture<'a, Applied<()>> {
+pub(super) fn done<'a>(
+    store: &'a UnansweredStore,
+    effect: &'static str,
+) -> BoxFuture<'a, Applied<()>> {
     Box::pin(async move {
         store.effect(effect);
         Ok(())
     })
 }
 
-/// Every lent work only names itself, in the order in which it is asked for.
-impl ConversationStore for UnansweredStore {
-    fn adopts_segments(&self) -> bool {
-        self.bounded_log_enabled(&AgentId("agt_fixture".into()))
-    }
-    fn owns_agents(&self) -> bool {
-        self.bounded_log_enabled(&AgentId("agt_fixture".into()))
-    }
-    fn command_orders(&self) -> &Collection<Document> {
-        unreachable!("no turn policy is settled here")
-    }
-    fn fence_owner<'a>(
-        &'a self,
-        _: &'a OwnershipToken,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Applied<()>> {
-        done(self, "owner")
-    }
-    fn require_owner<'a>(
-        &'a self,
-        _: &'a AgentId,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Applied<()>> {
-        done(self, "read owner")
-    }
-    fn retain_turn_timeout<'a>(
-        &'a self,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, mongodb::error::Result<()>> {
-        unreachable!("no fixture has a turn timeout")
-    }
-    fn sequence_interrupt(
-        _: &Document,
-        _: &Agent,
-        _: &AgentConversationMutation,
-    ) -> Option<Box<AgentConversationMutation>> {
-        None
-    }
-    fn record_passed_output(
-        _: &Document,
-        _: &Agent,
-        _: &Agent,
-        _: &[AgentLogKind],
-        _: &mut Document,
-    ) {
-    }
-    fn validate_mutation(
-        _: &Agent,
-        last: u64,
-        mutation: &AgentConversationMutation,
-    ) -> Result<(), SandboxStoreError> {
-        if mutation.expected_last_seq == last {
-            Ok(())
-        } else {
-            Err(SandboxStoreError::SequenceConflict)
-        }
-    }
-    fn validate_preconditions<'a>(
-        &'a self,
-        _: &'a Agent,
-        _: &'a AgentConversationMutation,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Applied<()>> {
-        done(self, "preconditions")
-    }
-    fn fence_and_validate<'a>(
-        &'a self,
-        _: &'a Agent,
-        _: &'a AgentConversationMutation,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Applied<()>> {
-        done(self, "work fence")
-    }
-    fn bind_domain<'a>(
-        &'a self,
-        _: &'a Agent,
-        _: Option<u64>,
-        _: &'a AgentConversationMutation,
-        _: bool,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Applied<Option<CommandDispatch>>> {
-        Box::pin(async {
-            self.effect("domain");
-            Ok(None)
-        })
-    }
-    fn publish_unsegmented<'a>(
-        &'a self,
-        publication: UnsegmentedPublication<'a>,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Applied<ConversationReceipt>> {
-        self.effect(match (publication.conversation, &publication.checkpoint) {
-            (true, None) => "conversation",
-            (false, None) => "carried",
-            (false, Some(Publication::Live(_))) => "live",
-            (false, Some(Publication::Settlement(_))) => "settlement",
-            (true, Some(_)) => unreachable!("the ordinary writer installs no checkpoint"),
-        });
-        let mutation = publication.mutation;
-        Box::pin(async move {
-            Ok(ConversationReceipt {
-                segmented: None,
-                command_dispatch: None,
-                agent: mutation.agent.clone(),
-                logs: conversation_logs(mutation)?,
-            })
-        })
-    }
-    fn enqueue_suggestions<'a>(
-        &'a self,
-        _: &'a Agent,
-        _: &'a [AgentLogEntry],
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Applied<()>> {
-        done(self, "suggestions")
-    }
-    fn checkpoint_lease_record(_: &Document, update: &str) -> Document {
-        doc! { "update_id": update }
-    }
-    fn require_checkpoint_replay(
-        authority: ReplayAuthority<'_>,
-        actual: &Agent,
-        _: &Document,
-        _: &AgentMessageCheckpoint,
-        _: &AgentMessageCheckpoint,
-    ) -> Result<(), SandboxStoreError> {
+pub(super) const REPLAY_FENCE: ReplayFence<UnansweredStore> = ReplayFence {
+    require: |authority, actual, _, _, _| {
         if authority.expected == actual {
             Ok(())
         } else {
             Err(SandboxStoreError::Conflict)
         }
-    }
-    fn replay(
-        stored: Option<&AgentMessageCheckpoint>,
-        next: &AgentMessageCheckpoint,
-    ) -> Result<Option<AgentUpdateOutcome>, SandboxStoreError> {
-        let same = stored.filter(|stored| stored.update_id == next.update_id);
-        Ok(same.map(|stored| stored.outcome.clone()))
-    }
-    fn replay_at_anchor(
-        stored: Option<&AgentMessageCheckpoint>,
-        next: &AgentMessageCheckpoint,
-    ) -> Result<Option<AgentUpdateOutcome>, SandboxStoreError> {
-        Self::replay(
-            stored.filter(|stored| stored.after_seq == next.after_seq),
-            next,
-        )
-    }
-    fn update_checkpoint_metadata<'a>(
-        &'a self,
-        _: &'a Agent,
-        _: &'a Document,
-        update: Document,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Applied<()>> {
+    },
+    update: |store, _, _, update, _| {
         let fence = doc! { "$inc": { "agent_message_replay_fence": 1_i64 } };
         assert_eq!(update, fence);
-        done(self, "replay fence")
-    }
-    fn write_checkpoint<'a>(
-        &'a self,
-        _: &'a Agent,
-        row: Option<&'a Document>,
-        _: &'a AgentMessageCheckpoint,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Applied<()>> {
-        done(
-            self,
-            match row {
-                Some(_) => "checkpoint on the read row",
-                None => "checkpoint after the publication",
-            },
-        )
-    }
-    fn fence_reopened<'a>(
-        &'a self,
-        _: &'a Agent,
-        _: &'a AgentReopenGuard,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Applied<()>> {
-        done(self, "reopened")
-    }
-    fn preserve_capacity_prefix<'a>(
-        &'a self,
-        _: &'a Document,
-        _: &'a AgentConversationCapacitySettlement,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Applied<()>> {
-        unreachable!("no capacity is settled here")
-    }
-    fn settle_closed_turn<'a>(
-        &'a self,
-        _: &'a Agent,
-        completed: Option<u64>,
-        _: &'a ConversationReceipt,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Applied<()>> {
-        done(
-            self,
-            match completed {
-                Some(turn) => {
-                    assert_eq!(turn, TURN);
-                    "completed turn"
-                }
-                None => "closed turn",
-            },
-        )
-    }
-    fn write_settled_command<'a>(
-        &'a self,
-        _: &'a AdmittedAgentCommand,
-        _: u64,
-        _: &'a CommandLane,
-        _: &'a mut ClientSession,
-    ) -> BoxFuture<'a, Applied<()>> {
-        unreachable!("no turn policy is settled here")
+        done(store, "replay fence")
+    },
+};
+
+/// Every lent work only names itself, in the order in which it is asked for.
+pub(super) fn work(store: &UnansweredStore) -> ConversationWork<'_, UnansweredStore> {
+    ConversationWork {
+        store,
+        retain_turn_timeout: |_, _| unreachable!("no fixture has a turn timeout"),
+        sequence_interrupt: |_, _, _| None,
+        publish_unsegmented: |store, publication, _| {
+            store.effect(match (publication.conversation, &publication.checkpoint) {
+                (true, None) => "conversation",
+                (false, None) => "carried",
+                (false, Some(Publication::Live(_))) => "live",
+                (false, Some(Publication::Settlement(_))) => "settlement",
+                (true, Some(_)) => unreachable!("the ordinary writer installs no checkpoint"),
+            });
+            let mutation = publication.mutation;
+            Box::pin(async move {
+                Ok(ConversationReceipt {
+                    segmented: None,
+                    command_dispatch: None,
+                    agent: mutation.agent.clone(),
+                    logs: conversation_logs(mutation)?,
+                })
+            })
+        },
+        // This server answers no read, so a segmented log is never captured here.
+        segments: SegmentWork {
+            fence_and_validate: |_, _, _, _| unreachable!("no log is captured"),
+            validate_mutation: |_, _, _| unreachable!("no log is captured"),
+            bind_domain: |_, _, _, _, _, _| unreachable!("no log is captured"),
+            record_passed_output: |_, _, _, _, _| unreachable!("no log is captured"),
+            checkpoint_lease_record: |_, _| unreachable!("no log is captured"),
+            enqueue_suggestions: |_, _, _, _| unreachable!("no log is captured"),
+        },
     }
 }
 
@@ -522,11 +349,11 @@ async fn an_absent_agent_is_reported() {
     let mut scope = Scope::without_row(&store).await;
     let change = mutation(conversing(5), vec![turn_completed()]);
     let source = PublicationSource::Conversation;
-    let result = apply(source, &store, &change, None, None, None, &mut scope).await;
+    let result = apply(source, &work(&store), &change, None, None, None, &mut scope).await;
     assert_eq!(answer(result), "absent");
     let next = checkpoint(&conversing(4), UPDATE);
     let id = &change.agent.id;
-    let read = read_and_fence_checkpoint(&store, id, None, &next, &mut scope).await;
+    let read = read_and_fence_checkpoint(&store, &REPLAY_FENCE, id, None, &next, &mut scope).await;
     assert_eq!(answer(read), "absent");
     assert!(store.effects().is_empty());
 }
@@ -550,7 +377,11 @@ async fn only_the_owner_fences_a_checkpoint_writer() {
     ] {
         let store = UnansweredStore::new(owned).await;
         let mut scope = Scope::without_row(&store).await;
-        let fenced = fence_checkpoint_writer(&store, id, owner, &mut scope).await;
+        let ownership = WriterOwnership {
+            owned,
+            fence: |store, _, _| done(store, "owner"),
+        };
+        let fenced = fence_checkpoint_writer(&store, &ownership, id, owner, &mut scope).await;
         assert_eq!(answer(fenced), expected);
         assert_eq!(store.effects(), effects);
     }
@@ -582,7 +413,8 @@ async fn a_repeated_update_writes_its_replay_fence() {
         (None, &stored, "stored", &[]),
     ] {
         let id = &current.id;
-        let read = read_and_fence_checkpoint(&store, id, authority, next, &mut scope).await;
+        let read =
+            read_and_fence_checkpoint(&store, &REPLAY_FENCE, id, authority, next, &mut scope).await;
         if let Ok((_, agent, checkpoint)) = &read {
             assert_eq!(agent, &current);
             assert_eq!(checkpoint.as_ref(), Some(&stored));
@@ -687,7 +519,16 @@ async fn a_publication_goes_to_the_writer_of_its_format() {
         ),
     ] {
         let mut scope = Scope::with_row(&store, Some(row)).await;
-        let result = apply(source, &store, change, None, checkpoint, None, &mut scope).await;
+        let result = apply(
+            source,
+            &work(&store),
+            change,
+            None,
+            checkpoint,
+            None,
+            &mut scope,
+        )
+        .await;
         assert_eq!(answer(result), expected);
         assert_eq!(store.effects(), effects);
     }
@@ -696,7 +537,16 @@ async fn a_publication_goes_to_the_writer_of_its_format() {
     let mut scope = Scope::without_row(&store).await;
     let mut lent = row(4);
     let source = Source::Live(&mut lent);
-    let result = apply(source, &store, &change, None, carried, None, &mut scope).await;
+    let result = apply(
+        source,
+        &work(&store),
+        &change,
+        None,
+        carried,
+        None,
+        &mut scope,
+    )
+    .await;
     let receipt = result.ok().unwrap();
     assert_eq!(receipt.agent, change.agent);
     assert_eq!(receipt.logs, conversation_logs(&change).unwrap());

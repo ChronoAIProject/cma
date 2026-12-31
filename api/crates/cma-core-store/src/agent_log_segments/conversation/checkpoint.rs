@@ -1,6 +1,7 @@
 //! Scoped checkpoint domain validation; the root alone commits or aborts.
+use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
-    agent_io::AdmittedAgentCommand,
+    agent_io::{AdmittedAgentCommand, CommandLane},
     store::{
         AgentConversationCapacitySettlement, AgentConversationMutation, AgentMessageCheckpoint,
         AgentReopenGuard, SandboxStoreError, StaleTurnSettlement,
@@ -8,16 +9,21 @@ use layer2_core::sandbox::{
     turn_timeout::TurnTimeoutSettlement,
     Agent, AgentLogEntry, AgentStatus, AgentUpdateOutcome,
 };
-use mongodb::bson::doc;
+use mongodb::{
+    bson::{doc, Document},
+    ClientSession, Collection,
+};
 
 use super::{
     adoption, read_and_fence_checkpoint, require_replay, Applied, ConversationReceipt,
-    ConversationStore, ReplayAuthority,
+    ConversationWork, ReplayAuthority, ReplayFence,
 };
 use crate::{
     agent_commands::lane_records,
     agent_log_segments::{
-        capture::CaptureScope, writer_commit::rules::stored_exactly, TransactionLogError,
+        capture::CaptureScope,
+        writer_commit::{rules::stored_exactly, PublicationStore},
+        TransactionLogError,
     },
 };
 
@@ -37,24 +43,93 @@ fn conflict() -> TransactionLogError {
     SandboxStoreError::Conflict.into()
 }
 
+/// Return the outcome of the same update when it is stored already.
+pub type ReplayCheckpoint = fn(
+    Option<&AgentMessageCheckpoint>,
+    &AgentMessageCheckpoint,
+) -> Result<Option<AgentUpdateOutcome>, SandboxStoreError>;
+
+/// Write the checkpoint against the row that was read, or against the present one.
+pub type WriteCheckpoint<S> = for<'a> fn(
+    &'a S,
+    &'a Agent,
+    Option<&'a Document>,
+    &'a AgentMessageCheckpoint,
+    &'a mut ClientSession,
+) -> BoxFuture<'a, Applied<()>>;
+
+/// Fence the Agent that is reopened.
+pub type FenceReopened<S> = for<'a> fn(
+    &'a S,
+    &'a Agent,
+    &'a AgentReopenGuard,
+    &'a mut ClientSession,
+) -> BoxFuture<'a, Applied<()>>;
+
+/// Keep the prefix that was stored before the capacity was settled.
+pub type PreserveCapacityPrefix<S> = for<'a> fn(
+    &'a S,
+    &'a Document,
+    &'a AgentConversationCapacitySettlement,
+    &'a mut ClientSession,
+) -> BoxFuture<'a, Applied<()>>;
+
+/// Settle the interrupt of a closed turn, then the response that completed it.
+pub type SettleClosedTurn<S> = for<'a> fn(
+    &'a S,
+    &'a Agent,
+    Option<u64>,
+    &'a ConversationReceipt,
+    &'a mut ClientSession,
+) -> BoxFuture<'a, Applied<()>>;
+
+/// What one stored checkpoint borrows from the application.
+pub struct CheckpointWork<'c, S> {
+    pub publication: ConversationWork<'c, S>,
+    pub fence: ReplayFence<S>,
+    pub replay: ReplayCheckpoint,
+    /// The same, but only for a checkpoint that has reached the anchor.
+    pub replay_at_anchor: ReplayCheckpoint,
+    pub write: WriteCheckpoint<S>,
+    pub fence_reopened: FenceReopened<S>,
+    pub preserve_capacity_prefix: PreserveCapacityPrefix<S>,
+    pub settle_closed_turn: SettleClosedTurn<S>,
+}
+
+/// Write a settled command with its lane.
+pub type WriteSettledCommand<S> = for<'a> fn(
+    &'a S,
+    &'a AdmittedAgentCommand,
+    u64,
+    &'a CommandLane,
+    &'a mut ClientSession,
+) -> BoxFuture<'a, Applied<()>>;
+
+/// Where the command of a turn that passed its time limit is settled.
+pub struct TurnCommandWork<'c, S> {
+    pub orders: &'c Collection<Document>,
+    pub write: WriteSettledCommand<S>,
+}
+
 /// Close a turn that passed its time limit, with the command that opened it.
 // formal: core — Settle the command on its present lane, publish the closed turn once and write both. | MongoDB transaction and domain validation | The domain proof settles the command, and any refusal is a conflict. | agent_log_segments::conversation::checkpoint::rules::settles_once
-pub async fn apply_turn_policy<S: ConversationStore>(
-    store: &S,
+pub async fn apply_turn_policy<S: PublicationStore>(
+    work: &CheckpointWork<'_, S>,
+    command: TurnCommandWork<'_, S>,
     proof: &TurnTimeoutSettlement,
     scope: &mut impl CaptureScope<Identity = S::Identity>,
 ) -> Applied<AdmittedAgentCommand> {
     let snapshot = proof.snapshot();
     let id = snapshot.agent.id.as_str();
     let lane = scope
-        .find_agent(store.command_orders(), doc! {"_id": id})
+        .find_agent(command.orders, doc! {"_id": id})
         .await
         .map_err(TransactionLogError::Driver)?
         .ok_or_else(conflict)?;
     let mut lane = lane_records::read(&lane, id).map_err(|_| conflict())?;
     let settled = proof.settle_command(&mut lane).map_err(|_| conflict())?;
     let (_, publication) = Box::pin(apply(
-        store,
+        work,
         (&snapshot.agent, None),
         snapshot.checkpoint.as_ref(),
         proof.checkpoint(),
@@ -66,16 +141,21 @@ pub async fn apply_turn_policy<S: ConversationStore>(
     if !settles_once(&Authority::TurnPolicy, publication.is_some()) {
         return Err(conflict());
     }
-    store
-        .write_settled_command(&settled, proof.command().revision, &lane, scope.session())
-        .await?;
+    (command.write)(
+        work.publication.store,
+        &settled,
+        proof.command().revision,
+        &lane,
+        scope.session(),
+    )
+    .await?;
     Ok(settled)
 }
 
 /// Close a turn whose Runtime is gone.
 // formal: core — Publish the closed turn once. | MongoDB transaction | The proof of the application names the turn and its owner. | agent_log_segments::conversation::checkpoint::rules::settles_once
-pub async fn apply_stale_turn<S: ConversationStore>(
-    store: &S,
+pub async fn apply_stale_turn<S: PublicationStore>(
+    work: &CheckpointWork<'_, S>,
     proof: &StaleTurnSettlement,
     scope: &mut impl CaptureScope<Identity = S::Identity>,
 ) -> Applied<()> {
@@ -83,7 +163,7 @@ pub async fn apply_stale_turn<S: ConversationStore>(
     // The ordinary publication hook writes the current Mongo membership
     // and owner fences before appending. The root requires that they exist.
     let (_, publication) = Box::pin(apply(
-        store,
+        work,
         (&snapshot.agent, None),
         snapshot.checkpoint.as_ref(),
         proof.checkpoint(),
@@ -99,8 +179,8 @@ pub async fn apply_stale_turn<S: ConversationStore>(
 }
 
 // formal: core — Acknowledge a repeated update, or store the next checkpoint with the work that it describes. | MongoDB transaction and domain validation | The domain functions compare updates and project a reopened Agent. Also decided by agent_log_segments::conversation::checkpoint::rules::authority_plan, agent_log_segments::conversation::checkpoint::rules::authority_source, agent_log_segments::conversation::checkpoint::rules::reanchors, agent_log_segments::conversation::checkpoint::rules::checkpoint_unchanged, agent_log_segments::conversation::checkpoint::rules::describes_work, agent_log_segments::conversation::checkpoint::rules::checkpoint_write, agent_log_segments::writer_commit::rules::stored_exactly. | agent_log_segments::conversation::checkpoint::rules::checkpoint_open
-pub async fn apply<S: ConversationStore>(
-    store: &S,
+pub async fn apply<S: PublicationStore>(
+    work: &CheckpointWork<'_, S>,
     source: (&Agent, Option<&adoption::Prepared>),
     previous: Option<&AgentMessageCheckpoint>,
     next: &AgentMessageCheckpoint,
@@ -109,6 +189,7 @@ pub async fn apply<S: ConversationStore>(
     scope: &mut impl CaptureScope<Identity = S::Identity>,
 ) -> Applied<(AgentUpdateOutcome, Option<ConversationReceipt>)> {
     let (current, adoption) = source;
+    let store = work.publication.store;
     let plan = authority_plan(authority);
     let (guard, capacity) = match authority {
         Authority::Reopen(guard) => (Some(guard.as_ref()), None),
@@ -124,8 +205,15 @@ pub async fn apply<S: ConversationStore>(
         capacity: capacity.is_some(),
         repair_anchor: reanchor,
     });
-    let (mut row, actual_agent, actual) =
-        read_and_fence_checkpoint(store, &current.id, replay_authority, next, scope).await?;
+    let (mut row, actual_agent, actual) = read_and_fence_checkpoint(
+        store,
+        &work.fence,
+        &current.id,
+        replay_authority,
+        next,
+        scope,
+    )
+    .await?;
     let found = CurrentAgent {
         same: actual_agent == *current,
         restarting: actual_agent.status == AgentStatus::Restarting,
@@ -137,18 +225,16 @@ pub async fn apply<S: ConversationStore>(
         return Err(conflict());
     }
     if let Some(guard) = guard {
-        store
-            .fence_reopened(&actual_agent, guard, scope.session())
-            .await?;
+        (work.fence_reopened)(store, &actual_agent, guard, scope.session()).await?;
     }
     let project = |agent: &Agent| match guard {
         Some(guard) => guard.project(agent),
         None => Ok(agent.clone()),
     };
     let stored = if reanchor {
-        S::replay_at_anchor(actual.as_ref(), next)?
+        (work.replay_at_anchor)(actual.as_ref(), next)?
     } else {
-        S::replay(actual.as_ref(), next)?
+        (work.replay)(actual.as_ref(), next)?
     };
     if let Some(outcome) = stored {
         Box::pin(require_replay(
@@ -169,9 +255,7 @@ pub async fn apply<S: ConversationStore>(
         return Err(conflict());
     }
     if reanchor {
-        store
-            .write_checkpoint(current, Some(&row), next, scope.session())
-            .await?;
+        (work.write)(store, current, Some(&row), next, scope.session()).await?;
         return Ok((next.outcome.clone(), None));
     }
     let updated = mutation.map_or(current, |mutation| &mutation.agent);
@@ -193,7 +277,7 @@ pub async fn apply<S: ConversationStore>(
         }
         let receipt = Box::pin(super::apply(
             authority_source(authority, &mut row),
-            store,
+            &work.publication,
             mutation,
             capacity,
             Some(next),
@@ -210,9 +294,7 @@ pub async fn apply<S: ConversationStore>(
         }
         if plan.settles_commands && next.outcome.turn_closed {
             let completed = next.outcome.completed_turn(current);
-            store
-                .settle_closed_turn(current, completed, &receipt, scope.session())
-                .await?;
+            (work.settle_closed_turn)(store, current, completed, &receipt, scope.session()).await?;
         }
         publication = Some(receipt);
     }
@@ -224,17 +306,13 @@ pub async fn apply<S: ConversationStore>(
         CheckpointWrite::Installed => None,
     };
     if let Some(against) = against {
-        store
-            .write_checkpoint(updated, against, next, scope.session())
-            .await?;
+        (work.write)(store, updated, against, next, scope.session()).await?;
     }
     if let Some(proof) = capacity {
         // Replace the active checkpoint with the compact receipt before adding
         // the retained prefix, avoiding two large checkpoints in one document.
         // Both writes remain part of this same transaction.
-        store
-            .preserve_capacity_prefix(&row, proof, scope.session())
-            .await?;
+        (work.preserve_capacity_prefix)(store, &row, proof, scope.session()).await?;
     }
     Ok((next.outcome.clone(), publication))
 }

@@ -1,26 +1,18 @@
 //! Lend the owner, the readers, the budget records and the log writer to the settlement in Core Store.
 
-use cma_core_store::agent_log_segments::{
-    conversation::checkpoint::apply_stale_turn, transaction_scope::TransactionScope,
-    TransactionLogError,
+use cma_core_store::stale_turns::settlement::{
+    BudgetReservations, SettlementReaders, SettlementStore, TurnWriter, WriterGuards,
 };
-use cma_core_store::stale_turns::settlement::{SettlementPort, SettlementStore};
 use futures_util::future::BoxFuture;
 use layer2_core::{
-    ids::AgentCommandId,
-    sandbox::{
-        agent_io::AdmittedAgentCommand,
-        store::{AgentConversationMutation, SandboxStoreError, StaleTurnSettlement},
-        Agent, AgentLogEntry, Sandbox,
-    },
+    sandbox::store::{AgentConversationMutation, SandboxStoreError, StaleTurnSettlement},
     AgentId,
 };
-use mongodb::bson::Document;
-use tokio::sync::{MutexGuard, OwnedMutexGuard};
 
 use super::{ProofBudget, StaleTurnStore};
 use crate::store::{
     agent_commands::targeted_control,
+    agent_log_segments::conversation::checkpoint,
     agent_log_segments::{capture::stale_turn_segment_bytes, conversation::applied},
     agents, budget, sandboxes, MongoSandboxStore,
 };
@@ -39,86 +31,52 @@ impl StaleTurnStore {
             agent_commands: &self.store.agent_commands,
             agent_log: &self.store.agent_log,
             model_budget: &self.store.model_budget,
-            port: self.store.as_ref(),
+            coordinated: self.store.agent_ownership.is_some(),
+            instance: self.store.agent_manager_instance(),
+            readers: SettlementReaders {
+                agent: agents::read_agent,
+                sandbox: sandboxes::read_sandbox,
+                requested_stop: targeted_control::matches_requested_stop,
+            },
+            reservations: BudgetReservations {
+                turn_key: budget::turn_key,
+                validate: |row, agent, turn, settled| {
+                    budget::validate_stale_turn_reservation(row, agent, turn, settled)
+                        .map_err(applied)
+                },
+            },
+            writer: TurnWriter {
+                store: self.store.as_ref(),
+                lock: lock_writers,
+                segment_bytes: |store, scope, agent, row, remaining| {
+                    Box::pin(stale_turn_segment_bytes(
+                        store, agent, row, remaining, scope,
+                    ))
+                },
+                publish: |store, scope, proof| {
+                    Box::pin(checkpoint::apply_stale_turn(store, proof, scope))
+                },
+                published: |entries, confirmation| {
+                    crate::telemetry::work::published(entries, confirmation)
+                },
+            },
         }
         .settle(proof, budget)
         .await
     }
 }
 
-impl SettlementPort for MongoSandboxStore {
-    /// The platform guard ends first, then the Agent writer.
-    type WriterGuards<'a> = (Option<MutexGuard<'a, ()>>, OwnedMutexGuard<()>);
-
-    fn coordinates_agents(&self) -> bool {
-        self.agent_ownership.is_some()
-    }
-
-    fn instance(&self) -> Option<&str> {
-        self.agent_manager_instance()
-    }
-
-    fn lock_writers<'a>(
-        &'a self,
-        agent: &'a AgentId,
-        mutation: &'a AgentConversationMutation,
-    ) -> BoxFuture<'a, Self::WriterGuards<'a>> {
-        Box::pin(async move {
-            let writer = self.agent_writes.lock(agent).await;
-            let platform = self.conversation_platform_guard(mutation).await;
-            (platform, writer)
-        })
-    }
-
-    fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError> {
-        agents::read_agent(document)
-    }
-
-    fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreError> {
-        sandboxes::read_sandbox(document)
-    }
-
-    fn matches_requested_stop(
-        row: &Document,
-        agent: &Agent,
-        source: &AdmittedAgentCommand,
-        stop: &AgentCommandId,
-    ) -> bool {
-        targeted_control::matches_requested_stop(row, agent, source, stop)
-    }
-
-    fn turn_key(agent: &Agent, turn: u64) -> String {
-        budget::turn_key(agent, turn)
-    }
-
-    fn validate_reservation(
-        row: &Document,
-        agent: &Agent,
-        turn: u64,
-        settled: bool,
-    ) -> Result<(), TransactionLogError> {
-        budget::validate_stale_turn_reservation(row, agent, turn, settled).map_err(applied)
-    }
-
-    fn segment_bytes<'a>(
-        &'a self,
-        scope: &'a mut TransactionScope<'_>,
-        agent: &'a AgentId,
-        row: &'a Document,
-        remaining: i64,
-    ) -> BoxFuture<'a, Result<i64, TransactionLogError>> {
-        Box::pin(stale_turn_segment_bytes(self, agent, row, remaining, scope))
-    }
-
-    fn publish<'a>(
-        &'a self,
-        scope: &'a mut TransactionScope<'_>,
-        proof: &'a StaleTurnSettlement,
-    ) -> BoxFuture<'a, Result<(), TransactionLogError>> {
-        Box::pin(apply_stale_turn(self, proof, scope))
-    }
-
-    fn published(entries: &[AgentLogEntry], confirmation: &'static str) {
-        crate::telemetry::work::published(entries, confirmation);
-    }
+// formal: no decision — Hold the Agent writer, then the platform guard of its conversation.
+fn lock_writers<'a>(
+    store: &'a MongoSandboxStore,
+    agent: &'a AgentId,
+    mutation: &'a AgentConversationMutation,
+) -> BoxFuture<'a, WriterGuards<'a>> {
+    Box::pin(async move {
+        let writer = store.agent_writes.lock(agent).await;
+        let platform = store.conversation_platform_guard(mutation).await;
+        // The platform guard ends first, then the Agent writer.
+        let guards: WriterGuards<'a> = Box::new((platform, writer));
+        guards
+    })
 }

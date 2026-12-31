@@ -1,12 +1,19 @@
 //! Prepare optional adoption before the original publication transaction.
 //! Closed/absent gates leave the legacy writer and its BSON bytes unchanged.
-use layer2_core::sandbox::{
-    store::{AgentConversationMutation, AgentMessageCheckpoint, SandboxStoreError},
-    Agent, AgentLogKind, AgentOperationKind,
+use futures_util::future::BoxFuture;
+use layer2_core::{
+    sandbox::{
+        store::{AgentConversationMutation, AgentMessageCheckpoint, SandboxStoreError},
+        Agent, AgentLogKind, AgentOperationKind,
+    },
+    AgentId,
 };
 use mongodb::{bson::Document, ClientSession};
 
-use super::{identity, prepare_mutation, read_agent_row, Applied, ConversationStore};
+use super::{
+    identity, prepare_mutation, read_agent_row, Applied, BindDomain, SequenceInterrupt,
+    ValidateMutation, ValidatePreconditions,
+};
 use crate::{
     agent_log_codec::turn_log_document,
     agent_log_segments::{
@@ -20,6 +27,7 @@ use crate::{
         transaction_scope::{TransactionIdentity, TransactionScope},
         writer_admission::{self, Admission, AdmissionKind},
         writer_bootstrap::BootstrapPlan,
+        writer_commit::PublicationStore,
         writer_gate::{self, GateName},
         TransactionLogError,
     },
@@ -40,11 +48,26 @@ pub struct Prepared {
     pub(super) bootstrap: BootstrapPlan,
 }
 
+/// Read the owner without a write that would block its renewal.
+pub type RequireOwner<S> =
+    for<'a> fn(&'a S, &'a AgentId, &'a mut ClientSession) -> BoxFuture<'a, Applied<()>>;
+
+/// What the preflight of an adoption borrows from the application.
+pub struct PreflightWork<S> {
+    pub sequence_interrupt: SequenceInterrupt,
+    pub validate_mutation: ValidateMutation,
+    pub require_owner: RequireOwner<S>,
+    pub validate_preconditions: ValidatePreconditions<S>,
+    pub bind_domain: BindDomain<S>,
+}
+
 // formal: core — Ask nothing of the database without a request, and always abort the preflight. | MongoDB driver | The original root repeats the validation with the actual publication. | agent_log_segments::conversation::adoption::rules::adoption_asked
-pub async fn prepare<S: ConversationStore<Identity = TransactionIdentity>>(
+pub async fn prepare<S: PublicationStore<Identity = TransactionIdentity>>(
     store: &S,
     mutation: &AgentConversationMutation,
     checkpoint: Option<&AgentMessageCheckpoint>,
+    adopts_segments: bool,
+    work: &PreflightWork<S>,
 ) -> Result<Option<Prepared>, SandboxStoreError> {
     // The default path must issue exactly the original Mongo commands, not even
     // a gate lookup or an empty transaction. Existing v2 publication is separate.
@@ -59,14 +82,14 @@ pub async fn prepare<S: ConversationStore<Identity = TransactionIdentity>>(
             }
         )
     });
-    if !adoption_asked(store.adopts_segments(), interrupts) {
+    if !adoption_asked(adopts_segments, interrupts) {
         return Ok(None);
     }
     let mut session = store.client().start_session().await.map_err(driver)?;
     let mut scope = TransactionScope::start(&mut session)
         .await
         .map_err(driver)?;
-    let result = selected(store, mutation, checkpoint, &mut scope).await;
+    let result = selected(store, mutation, checkpoint, work, &mut scope).await;
     // Domain validation can write transactional fences. They must never escape
     // this preflight; the original root repeats them with the actual publication.
     scope.release().abort_guarded().await.map_err(driver)?;
@@ -82,10 +105,11 @@ pub async fn prepare<S: ConversationStore<Identity = TransactionIdentity>>(
 }
 
 // formal: core — Read the gate, the Agent, its pressure and the admission only as far as the decision needs them. | MongoDB transaction and domain validation | The domain functions validate the same publication that follows. Also decided by agent_log_segments::conversation::adoption::rules::checkpoint_fits. | agent_log_segments::conversation::adoption::rules::adoption_step
-pub async fn selected<S: ConversationStore>(
+pub async fn selected<S: PublicationStore>(
     store: &S,
     mutation: &AgentConversationMutation,
     checkpoint: Option<&AgentMessageCheckpoint>,
+    work: &PreflightWork<S>,
     scope: &mut impl CaptureScope<Identity = S::Identity>,
 ) -> Applied<Option<(Agent, PublicationIdentity)>> {
     let database = agent_database(store);
@@ -109,7 +133,7 @@ pub async fn selected<S: ConversationStore>(
     };
     let current = S::Reads::read_agent(&row)?;
     let sequenced = if checkpoint.is_none() {
-        S::sequence_interrupt(&row, &current, mutation)
+        (work.sequence_interrupt)(&row, &current, mutation)
     } else {
         None
     };
@@ -121,7 +145,7 @@ pub async fn selected<S: ConversationStore>(
     // for histories that are actually approaching a segment boundary.
     facts.named = gate.policy.agents.iter().any(|named| named == id)
         || gate.policy.owners.iter().any(|named| named == owner);
-    let valid = S::validate_mutation(&current, current.conversation.last_seq, mutation);
+    let valid = (work.validate_mutation)(&current, current.conversation.last_seq, mutation);
     facts.valid = Some(valid.is_ok());
     match (adoption_step(facts), valid) {
         (AdoptionStep::Refuse, Err(error)) => return Err(error.into()),
@@ -153,23 +177,19 @@ pub async fn selected<S: ConversationStore>(
     }
     // Preflight always aborts. Writing the owner here would block renewal
     // without fencing the later publication, which takes its own write fence.
-    store
-        .require_owner(&effective.agent.id, scope.session())
-        .await?;
-    store
-        .validate_preconditions(&current, effective, scope.session())
-        .await?;
+    (work.require_owner)(store, &effective.agent.id, scope.session()).await?;
+    (work.validate_preconditions)(store, &current, effective, scope.session()).await?;
     cleanup_admission::require(&row, &current, effective)?;
     let captured = capture::capture_transaction(store, &current, scope).await?;
-    store
-        .bind_domain(
-            &current,
-            captured.projection().latest_turn,
-            effective,
-            false,
-            scope.session(),
-        )
-        .await?;
+    (work.bind_domain)(
+        store,
+        &current,
+        captured.projection().latest_turn,
+        effective,
+        false,
+        scope.session(),
+    )
+    .await?;
     Ok(Some((current, operation)))
 }
 

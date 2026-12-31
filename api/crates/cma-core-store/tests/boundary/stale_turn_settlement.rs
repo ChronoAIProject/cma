@@ -2,29 +2,23 @@ use super::played_server::{self, aborted, page, refused, sent, take, uncertain, 
 use super::{command_row_authority, retained_decisions};
 use cma_core_store::agent_commands::records;
 use cma_core_store::agent_log_codec::log_document;
-use cma_core_store::agent_log_segments::{
-    transaction_scope::TransactionScope, TransactionLogError, FORMAT,
-};
+use cma_core_store::agent_log_segments::{TransactionLogError, FORMAT};
 use cma_core_store::conversation_checkpoint_storage::FIELD;
 use cma_core_store::stale_turns::proof_budget::ProofBudget;
 use cma_core_store::stale_turns::settlement::{rules::*, *};
 use cma_core_store::work_publication;
-use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{Authority, OwnershipToken, PROTOCOL_VERSION};
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::{
     agent_io::{
         AdmittedAgentCommand, AgentResponseStatus, CommandClaim, CommandDispatch, CommandWorkState,
     },
-    store::{
-        AgentConversationMutation, AgentMessageCheckpoint, AgentMessageSnapshot, SandboxStoreError,
-        StaleTurnSettlement,
-    },
+    store::{AgentMessageCheckpoint, AgentMessageSnapshot, SandboxStoreError, StaleTurnSettlement},
     Agent, AgentLogEntry, AgentLogKind, AgentMessageAssembly, AgentOperationDelivery,
     AgentOperationIntent, AgentOperationRecord, AgentStatus, AgentUpdateOutcome,
     ExternalApprovalResolution, RuntimeBinding, Sandbox, SandboxStatus, TypedFailure,
 };
-use layer2_core::{AgentId, RuntimeCapabilities, RuntimeCapability};
+use layer2_core::{RuntimeCapabilities, RuntimeCapability};
 use layer3_adapter::stale_turn::{SealedOutput, StaleTurnSeal, SEAL_VERSION};
 use mongodb::bson::{doc, serialize_to_bson, Document, Timestamp};
 use mongodb::{Client, Collection};
@@ -312,10 +306,59 @@ impl Fixture {
             agent_commands: &self.collection("agent_commands"),
             agent_log: &self.collection("agent_log"),
             model_budget: &self.collection("model_budget"),
-            port: self,
+            coordinated: self.coordinated,
+            instance: self.instance,
+            readers: SettlementReaders {
+                agent: record,
+                sandbox: record,
+                requested_stop: |row, _, source, stop| {
+                    assert_eq!(*source, command());
+                    row.get_str("_id").ok() == Some(stop.as_str())
+                },
+            },
+            reservations: BudgetReservations {
+                turn_key: |agent, turn| format!("turn:{}:{turn}", agent.id.as_str()),
+                validate: |row, _, turn, settled| {
+                    assert_eq!(turn, 11);
+                    let same = row.get_bool("settled").ok() == Some(settled);
+                    same.then_some(())
+                        .ok_or(TransactionLogError::Domain(SandboxStoreError::Conflict))
+                },
+            },
+            writer: self.writer(),
         }
         .settle(proof, &mut ProofBudget::default())
         .await
+    }
+
+    fn writer(&self) -> TurnWriter<'_, Self> {
+        TurnWriter {
+            store: self,
+            lock: |fixture, agent, mutation| {
+                assert_eq!(*agent, mutation.agent.id);
+                Box::pin(async move {
+                    fixture.calls.lock().unwrap().push("lock");
+                    let guards: WriterGuards<'_> = Box::new(Unlock(fixture));
+                    guards
+                })
+            },
+            segment_bytes: |fixture, _, agent, row, remaining| {
+                assert_eq!(row.get_str("_id").ok(), Some(agent.as_str()));
+                assert!(remaining > 0);
+                fixture.calls.lock().unwrap().push("size");
+                Box::pin(async move { Ok(fixture.segment_bytes) })
+            },
+            publish: |fixture, _, _| {
+                fixture.calls.lock().unwrap().push("publish");
+                Box::pin(async { Ok(()) })
+            },
+            published: |entries, confirmation| {
+                let ends = entries
+                    .iter()
+                    .map(|entry| (entry.appended_at.clone(), confirmation));
+                PUBLISHED.lock().unwrap().extend(ends);
+            },
+        }
     }
 
     async fn settle_as(
@@ -336,87 +379,12 @@ impl Fixture {
     }
 }
 
-impl SettlementPort for Fixture {
-    type WriterGuards<'a> = ();
+/// Records when the settlement lets the local writers go.
+struct Unlock<'a>(&'a Fixture);
 
-    fn coordinates_agents(&self) -> bool {
-        self.coordinated
-    }
-
-    fn instance(&self) -> Option<&str> {
-        self.instance
-    }
-
-    fn lock_writers<'a>(
-        &'a self,
-        agent: &'a AgentId,
-        mutation: &'a AgentConversationMutation,
-    ) -> BoxFuture<'a, ()> {
-        assert_eq!(*agent, mutation.agent.id);
-        Box::pin(async { self.calls.lock().unwrap().push("lock") })
-    }
-
-    fn read_agent(row: &Document) -> Result<Agent, SandboxStoreError> {
-        record(row)
-    }
-
-    fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError> {
-        record(row)
-    }
-
-    fn matches_requested_stop(
-        row: &Document,
-        _: &Agent,
-        source: &AdmittedAgentCommand,
-        stop: &AgentCommandId,
-    ) -> bool {
-        assert_eq!(*source, command());
-        row.get_str("_id").ok() == Some(stop.as_str())
-    }
-
-    fn turn_key(agent: &Agent, turn: u64) -> String {
-        format!("turn:{}:{turn}", agent.id.as_str())
-    }
-
-    fn validate_reservation(
-        row: &Document,
-        _: &Agent,
-        turn: u64,
-        settled: bool,
-    ) -> Result<(), TransactionLogError> {
-        assert_eq!(turn, 11);
-        let same = row.get_bool("settled").ok() == Some(settled);
-        same.then_some(())
-            .ok_or(TransactionLogError::Domain(SandboxStoreError::Conflict))
-    }
-
-    fn segment_bytes<'a>(
-        &'a self,
-        _: &'a mut TransactionScope<'_>,
-        agent: &'a AgentId,
-        row: &'a Document,
-        remaining: i64,
-    ) -> BoxFuture<'a, Result<i64, TransactionLogError>> {
-        assert_eq!(row.get_str("_id").ok(), Some(agent.as_str()));
-        assert!(remaining > 0);
-        self.calls.lock().unwrap().push("size");
-        Box::pin(async { Ok(self.segment_bytes) })
-    }
-
-    fn publish<'a>(
-        &'a self,
-        _: &'a mut TransactionScope<'_>,
-        _: &'a StaleTurnSettlement,
-    ) -> BoxFuture<'a, Result<(), TransactionLogError>> {
-        self.calls.lock().unwrap().push("publish");
-        Box::pin(async { Ok(()) })
-    }
-
-    fn published(entries: &[AgentLogEntry], confirmation: &'static str) {
-        let ends = entries
-            .iter()
-            .map(|entry| (entry.appended_at.clone(), confirmation));
-        PUBLISHED.lock().unwrap().extend(ends);
+impl Drop for Unlock<'_> {
+    fn drop(&mut self) {
+        self.0.calls.lock().unwrap().push("unlock");
     }
 }
 
@@ -509,7 +477,7 @@ async fn the_receipt_stands_on_the_settled_command() {
         let fixture = Fixture::new().await;
         fixture.records(stopped, reserved);
         assert_eq!(fixture.settle(&proof).await, Ok(()));
-        assert_eq!(fixture.calls(), ["lock", "publish"]);
+        assert_eq!(fixture.calls(), ["lock", "publish", "unlock"]);
         let commands = take(&fixture.server);
         let names: Vec<_> = commands
             .iter()
@@ -641,10 +609,10 @@ async fn a_segmented_log_is_sized_before_it_is_written() {
         let result = fixture.settle(&proof(false)).await;
         if settles {
             assert_eq!(result, Ok(()));
-            assert_eq!(fixture.calls(), ["lock", "size", "publish"]);
+            assert_eq!(fixture.calls(), ["lock", "size", "publish", "unlock"]);
         } else {
             unavailable(result, "proof byte budget");
-            assert_eq!(fixture.calls(), ["lock", "size"]);
+            assert_eq!(fixture.calls(), ["lock", "size", "unlock"]);
         }
     }
 }
@@ -708,7 +676,7 @@ async fn a_changed_record_ends_the_settlement() {
         let result = fixture.settle(&stopped).await;
         assert_eq!(result, Err(SandboxStoreError::Conflict), "change {number}");
         assert_eq!(sent(&fixture.server).last().unwrap(), "abortTransaction");
-        assert_eq!(fixture.calls(), ["lock"]);
+        assert_eq!(fixture.calls(), ["lock", "unlock"]);
     }
 
     // A row that no longer matches its filter ends the settlement too.
@@ -727,12 +695,12 @@ async fn a_changed_record_ends_the_settlement() {
 
     // The budget row has to be open before the writer and settled after it.
     for (before, after, calls) in [
-        (budget_row(true), None, &["lock"][..]),
-        (budget_row(false), None, &["lock", "publish"][..]),
+        (budget_row(true), None, &["lock", "unlock"][..]),
+        (budget_row(false), None, &["lock", "publish", "unlock"][..]),
         (
             budget_row(false),
             Some(budget_row(false)),
-            &["lock", "publish"][..],
+            &["lock", "publish", "unlock"][..],
         ),
     ] {
         let fixture = Fixture::new().await;
@@ -814,7 +782,7 @@ async fn an_open_approval_or_a_broken_history_holds_the_turn() {
         }
         let result = fixture.settle(&proof(false)).await;
         assert_eq!(result, Err(SandboxStoreError::Conflict), "history {number}");
-        assert_eq!(fixture.calls(), ["lock"]);
+        assert_eq!(fixture.calls(), ["lock", "unlock"]);
         assert_eq!(sent(&fixture.server).last().unwrap(), "abortTransaction");
     }
 }
@@ -1031,7 +999,7 @@ async fn a_receipt_counts_only_with_its_evidence() {
             let searches = if time.is_some() { 2 } else { 1 };
             assert_eq!(sent[after..], vec![SEARCH; searches]);
         }
-        assert_eq!(fixture.calls(), ["lock", "publish"]);
+        assert_eq!(fixture.calls(), ["lock", "publish", "unlock"]);
     }
 }
 

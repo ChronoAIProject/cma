@@ -60,68 +60,78 @@ struct Receipt {
     budget_key: Option<String>,
 }
 
-/// What the application lends: its owner, its readers, the budget records and its log writer.
-pub trait SettlementPort: Sync {
-    /// The local writers that wait until the settlement has ended.
-    type WriterGuards<'a>: Send
-    where
-        Self: 'a;
+/// Read the stored records of a settlement.
+#[derive(Clone, Copy)]
+pub struct SettlementReaders {
+    pub agent: fn(&Document) -> Result<Agent, SandboxStoreError>,
+    pub sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
+    /// Whether this command row still asks for the stop of the source command.
+    pub requested_stop: fn(&Document, &Agent, &AdmittedAgentCommand, &AgentCommandId) -> bool,
+}
 
-    /// Whether more than one instance may own Agents.
-    fn coordinates_agents(&self) -> bool;
-    fn instance(&self) -> Option<&str>;
-    fn lock_writers<'a>(
-        &'a self,
-        agent: &'a AgentId,
-        mutation: &'a AgentConversationMutation,
-    ) -> BoxFuture<'a, Self::WriterGuards<'a>>;
-    fn read_agent(document: &Document) -> Result<Agent, SandboxStoreError>;
-    fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreError>;
-    fn matches_requested_stop(
-        row: &Document,
-        agent: &Agent,
-        source: &AdmittedAgentCommand,
-        stop: &AgentCommandId,
-    ) -> bool;
-    /// The ID of the budget row of one turn.
-    fn turn_key(agent: &Agent, turn: u64) -> String;
-    /// Refuse a budget row of another turn, or one that is not settled as expected.
-    fn validate_reservation(
-        row: &Document,
-        agent: &Agent,
-        turn: u64,
-        settled: bool,
-    ) -> Result<(), TransactionLogError>;
-    /// Size the log segment that the writer will hash.
-    fn segment_bytes<'a>(
-        &'a self,
-        scope: &'a mut TransactionScope<'_>,
-        agent: &'a AgentId,
-        row: &'a Document,
-        remaining: i64,
-    ) -> BoxFuture<'a, Result<i64, TransactionLogError>>;
-    /// Write the end of the turn, its budget and its response in this transaction.
-    fn publish<'a>(
-        &'a self,
-        scope: &'a mut TransactionScope<'_>,
-        proof: &'a StaleTurnSettlement,
-    ) -> BoxFuture<'a, Result<(), TransactionLogError>>;
+/// The budget row of one turn.
+#[derive(Clone, Copy)]
+pub struct BudgetReservations {
+    /// The ID of the row.
+    pub turn_key: fn(&Agent, u64) -> String,
+    /// Refuse a row of another turn, or one that is not settled as expected.
+    pub validate: fn(&Document, &Agent, u64, bool) -> Result<(), TransactionLogError>,
+}
+
+/// The local writers that wait until the settlement has ended.
+pub type WriterGuards<'a> = Box<dyn Send + 'a>;
+
+/// Hold the local writers of one Agent.
+pub type LockWriters<C> = for<'a> fn(
+    &'a C,
+    &'a AgentId,
+    &'a AgentConversationMutation,
+) -> BoxFuture<'a, WriterGuards<'a>>;
+
+/// Size the log segment that the writer will hash, with the bytes that the proof may still read.
+pub type SegmentBytes<C> = for<'a, 's> fn(
+    &'a C,
+    &'a mut TransactionScope<'s>,
+    &'a AgentId,
+    &'a Document,
+    i64,
+) -> BoxFuture<'a, Result<i64, TransactionLogError>>;
+
+/// Write the end of the turn, its budget and its response in this transaction.
+pub type PublishTurnEnd<C> = for<'a, 's> fn(
+    &'a C,
+    &'a mut TransactionScope<'s>,
+    &'a StaleTurnSettlement,
+) -> BoxFuture<'a, Result<(), TransactionLogError>>;
+
+/// What the end of a turn borrows from the application. `C` is its store.
+pub struct TurnWriter<'c, C> {
+    pub store: &'c C,
+    pub lock: LockWriters<C>,
+    pub segment_bytes: SegmentBytes<C>,
+    pub publish: PublishTurnEnd<C>,
     /// Count the published end of the turn.
-    fn published(entries: &[AgentLogEntry], confirmation: &'static str);
+    pub published: fn(&[AgentLogEntry], &'static str),
 }
 
 /// The collections of one settlement and what the application lends to it.
-pub struct SettlementStore<'a, P> {
+pub struct SettlementStore<'a, C> {
     pub client: &'a Client,
     pub sandboxes: &'a Collection<Document>,
     pub agents: &'a Collection<Document>,
     pub agent_commands: &'a Collection<Document>,
     pub agent_log: &'a Collection<Document>,
     pub model_budget: &'a Collection<Document>,
-    pub port: &'a P,
+    /// Whether more than one instance may own Agents.
+    pub coordinated: bool,
+    /// The instance that runs this process.
+    pub instance: Option<&'a str>,
+    pub readers: SettlementReaders,
+    pub reservations: BudgetReservations,
+    pub writer: TurnWriter<'a, C>,
 }
 
-impl<P: SettlementPort> SettlementStore<'_, P> {
+impl<C: Sync> SettlementStore<'_, C> {
     // formal: core — Settle for the current owner once, and confirm an uncertain commit by its receipt. | MongoDB client, session and task-local ownership | A receipt that exists ends the work before any lock. Also decided by stale_turns::settlement::rules::apply_answer. | stale_turns::settlement::rules::settlement_owner_is_current
     pub async fn settle(
         &self,
@@ -130,10 +140,10 @@ impl<P: SettlementPort> SettlementStore<'_, P> {
     ) -> Result<(), SandboxStoreError> {
         let token = proof.ownership();
         let owner = SettlementOwner {
-            coordinated: self.port.coordinates_agents(),
+            coordinated: self.coordinated,
             holds_token: execution_authority()
                 .is_some_and(|owner| owner.token == *token && owner.is_current()),
-            instance: self.port.instance(),
+            instance: self.instance,
             token_instance: &token.instance_id,
         };
         if !settlement_owner_is_current(owner) {
@@ -144,10 +154,8 @@ impl<P: SettlementPort> SettlementStore<'_, P> {
             log_confirmation(proof, event.seq, "existing_receipt");
             return Ok(());
         }
-        let _writers = self
-            .port
-            .lock_writers(&token.agent_id, proof.mutation())
-            .await;
+        let _writers =
+            (self.writer.lock)(self.writer.store, &token.agent_id, proof.mutation()).await;
         let mut session = self.client.start_session().await.map_err(unavailable)?;
         let mut scope = TransactionScope::start(&mut session)
             .await
@@ -163,7 +171,7 @@ impl<P: SettlementPort> SettlementStore<'_, P> {
         match commit_transaction(session).await {
             CommitOutcome::Committed => {
                 log_confirmation(proof, event.seq, "committed");
-                P::published(&proof.checkpoint().outcome.appended, "committed");
+                (self.writer.published)(&proof.checkpoint().outcome.appended, "committed");
                 Ok(())
             }
             CommitOutcome::Unknown(_) => {
@@ -178,7 +186,7 @@ impl<P: SettlementPort> SettlementStore<'_, P> {
                 };
                 if confirmed || self.confirm(proof, None, budget).await? {
                     log_confirmation(proof, event.seq, "reconciled");
-                    P::published(&proof.checkpoint().outcome.appended, "reconciled");
+                    (self.writer.published)(&proof.checkpoint().outcome.appended, "reconciled");
                     Ok(())
                 } else {
                     Err(unavailable("stale-turn commit outcome unconfirmed"))
@@ -214,7 +222,7 @@ impl<P: SettlementPort> SettlementStore<'_, P> {
         let row = read_scoped(scope, self.sandboxes, parent.id.as_str(), budget)
             .await?
             .ok_or(CONFLICT)?;
-        if P::read_sandbox(&row)? != *parent {
+        if (self.readers.sandbox)(&row)? != *parent {
             return Err(CONFLICT);
         }
         // This transaction writes all three rows shared with targeted control
@@ -234,7 +242,7 @@ impl<P: SettlementPort> SettlementStore<'_, P> {
             let row = read_scoped(scope, self.agent_commands, stop.as_str(), budget)
                 .await?
                 .ok_or(CONFLICT)?;
-            if !P::matches_requested_stop(&row, agent, command, stop) {
+            if !(self.readers.requested_stop)(&row, agent, command, stop) {
                 return Err(CONFLICT);
             }
         }
@@ -252,7 +260,7 @@ impl<P: SettlementPort> SettlementStore<'_, P> {
         let row = read_scoped(scope, self.agents, agent.id.as_str(), budget)
             .await?
             .ok_or(CONFLICT)?;
-        let actual_agent = P::read_agent(&row)?;
+        let actual_agent = (self.readers.agent)(&row)?;
         let checkpoint = conversation_checkpoint_storage::read(&row)?;
         if actual_agent != *agent || checkpoint.as_ref() != proof.snapshot().checkpoint.as_ref() {
             return Err(CONFLICT);
@@ -262,10 +270,13 @@ impl<P: SettlementPort> SettlementStore<'_, P> {
             0
         } else {
             budget
-                .with_writer(
-                    self.port
-                        .segment_bytes(scope, &agent.id, &row, budget.remaining()),
-                )
+                .with_writer((self.writer.segment_bytes)(
+                    self.writer.store,
+                    scope,
+                    &agent.id,
+                    &row,
+                    budget.remaining(),
+                ))
                 .await?
         };
         if segment_bytes > 0 {
@@ -287,18 +298,19 @@ impl<P: SettlementPort> SettlementStore<'_, P> {
         let (turn, event) = terminal_event(proof)?;
         self.require_no_approvals(proof, turn, scope, budget)
             .await?;
-        let key = P::turn_key(agent, turn);
+        let key = (self.reservations.turn_key)(agent, turn);
         let reservation = read_scoped(scope, self.model_budget, &key, budget).await?;
         if let Some(row) = &reservation {
             // A pending budget stop already has its own failure disposition.
-            P::validate_reservation(row, agent, turn, false)?;
+            (self.reservations.validate)(row, agent, turn, false)?;
         }
-        Box::pin(budget.with_writer(self.port.publish(scope, proof))).await?;
+        let published = (self.writer.publish)(self.writer.store, scope, proof);
+        Box::pin(budget.with_writer(published)).await?;
         let budget_key = if reservation.is_some() {
             let row = read_scoped(scope, self.model_budget, &key, budget)
                 .await?
                 .ok_or(CONFLICT)?;
-            P::validate_reservation(&row, agent, turn, true)?;
+            (self.reservations.validate)(&row, agent, turn, true)?;
             Some(key)
         } else {
             None
@@ -421,7 +433,7 @@ impl<P: SettlementPort> SettlementStore<'_, P> {
             return Ok(false);
         };
         let receipt: Receipt = mongodb::bson::deserialize_from_bson(value).map_err(unavailable)?;
-        let key = P::turn_key(agent, turn);
+        let key = (self.reservations.turn_key)(agent, turn);
         let recorded = StoredReceipt {
             version: receipt.version,
             proof: &receipt.proof_sha256,
@@ -477,7 +489,7 @@ impl<P: SettlementPort> SettlementStore<'_, P> {
             .map_err(unavailable)?;
         match budget_evidence(receipt.budget_key, reservation) {
             BudgetEvidence::Check(row) => {
-                P::validate_reservation(&row, agent, turn, true).map_err(store_error)?
+                (self.reservations.validate)(&row, agent, turn, true).map_err(store_error)?
             }
             BudgetEvidence::Unused => {}
             BudgetEvidence::Contradiction => {

@@ -5,7 +5,7 @@ use super::{
 };
 use cma_core_store::agent_log_segments::{
     capture::CaptureScope as _,
-    conversation::adoption::{preflight_error, rules::*, selected, settled_summary},
+    conversation::adoption::{preflight_error, rules::*, selected, settled_summary, PreflightWork},
     TransactionLogError,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
@@ -182,7 +182,14 @@ async fn an_adoption_asks_the_gate_before_the_agent() {
     // An absent Agent would be reported, but the unanswered gate comes first.
     let mut scope = Scope::without_row(&store).await;
     let change = mutation(conversing(5), vec![turn_completed()]);
-    let result = selected(&store, &change, None, &mut scope).await;
+    let work = PreflightWork {
+        sequence_interrupt: |_, _, _| unreachable!("the gate comes first"),
+        validate_mutation: |_, _, _| unreachable!("the gate comes first"),
+        require_owner: |_, _, _| unreachable!("the gate comes first"),
+        validate_preconditions: |_, _, _, _| unreachable!("the gate comes first"),
+        bind_domain: |_, _, _, _, _, _| unreachable!("the gate comes first"),
+    };
+    let result = selected(&store, &change, None, &work, &mut scope).await;
     assert_eq!(answer(result), "driver");
     assert!(store.effects().is_empty());
 }

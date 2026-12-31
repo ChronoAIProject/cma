@@ -9,8 +9,8 @@ use layer2_core::{
     ids::{AgentId, AgentProfileId, SandboxId, SubjectId, WorkspaceId, WorktreeId},
     profiles::{AgentProfileContent, AgentProfileSnapshot, PermissionLevel, ThinkingEffort},
     sandbox::{
-        AgentLogKind, AgentMessageAssembly, AgentOrigin, AgentStatus, AgentUpdateOutcome,
-        AgentWorkState, ConversationState, TypedFailure,
+        AgentLogEntry, AgentLogKind, AgentMessageAssembly, AgentOrigin, AgentStatus,
+        AgentUpdateOutcome, AgentWorkState, ConversationState, TypedFailure,
     },
     RuntimeCapabilities, RuntimeCapability,
 };
