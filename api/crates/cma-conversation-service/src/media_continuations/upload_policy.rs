@@ -204,6 +204,47 @@ pub fn media_upload_authority_failure<E>(observed: UploadAuthorityFailure<E>) ->
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum SupplementAdmissionFailure<E> {
+    LedgerUnavailable,
+    LedgerCorrupt,
+    LedgerQueueFull,
+    LedgerIdempotencyConflict,
+    LedgerConflict,
+    AuthorityUnavailable,
+    Resource(E),
+    Input,
+    Refused,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum SupplementAdmissionRoute<E> {
+    Unavailable,
+    Conflict,
+    Invalid,
+    Forbidden,
+    Resource(E),
+}
+
+// Rule — Preserve the retry, conflict and input error classes of the original media supplement.
+#[cfg_attr(verus_keep_ghost, verus_spec(route => ensures media_supplement_admission_rule(&observed, &route)))]
+pub fn media_supplement_admission_failure<E>(
+    observed: SupplementAdmissionFailure<E>,
+) -> SupplementAdmissionRoute<E> {
+    match observed {
+        SupplementAdmissionFailure::LedgerUnavailable
+        | SupplementAdmissionFailure::LedgerCorrupt
+        | SupplementAdmissionFailure::LedgerQueueFull
+        | SupplementAdmissionFailure::AuthorityUnavailable => SupplementAdmissionRoute::Unavailable,
+        SupplementAdmissionFailure::LedgerIdempotencyConflict
+        | SupplementAdmissionFailure::LedgerConflict => SupplementAdmissionRoute::Conflict,
+        SupplementAdmissionFailure::Input => SupplementAdmissionRoute::Invalid,
+        SupplementAdmissionFailure::Refused => SupplementAdmissionRoute::Forbidden,
+        SupplementAdmissionFailure::Resource(error) => SupplementAdmissionRoute::Resource(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum AttachmentWriterFailure<C> {
     RuntimeCapacity(C),
     Invalid,

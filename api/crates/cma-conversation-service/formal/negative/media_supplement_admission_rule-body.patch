@@ -1,0 +1,6 @@
+--- a/src/media_continuations/upload_policy.rs
++++ b/src/media_continuations/upload_policy.rs
+@@ -240,2 +240,2 @@
+-        | SupplementAdmissionFailure::LedgerConflict => SupplementAdmissionRoute::Conflict,
++        | SupplementAdmissionFailure::LedgerConflict => SupplementAdmissionRoute::Unavailable,
+         SupplementAdmissionFailure::Input => SupplementAdmissionRoute::Invalid,

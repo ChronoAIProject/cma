@@ -2730,3 +2730,25 @@ fn media_upload_authority_preserves_custody_and_resource_errors() {
         UploadAuthorityRoute::Resource("exact failure".to_owned()),
     );
 }
+
+#[test]
+fn media_supplement_keeps_the_admission_failure_class() {
+    use cma_conversation_service::media_continuations::upload_policy::{
+        media_supplement_admission_failure, SupplementAdmissionFailure as Failure,
+        SupplementAdmissionRoute as Route,
+    };
+
+    for (failure, expected) in [
+        (Failure::LedgerUnavailable, Route::Unavailable),
+        (Failure::LedgerCorrupt, Route::Unavailable),
+        (Failure::LedgerQueueFull, Route::Unavailable),
+        (Failure::AuthorityUnavailable, Route::Unavailable),
+        (Failure::LedgerConflict, Route::Conflict),
+        (Failure::LedgerIdempotencyConflict, Route::Conflict),
+        (Failure::Input, Route::Invalid),
+        (Failure::Refused, Route::Forbidden),
+        (Failure::Resource("retained error"), Route::Resource("retained error")),
+    ] {
+        assert_eq!(media_supplement_admission_failure(failure), expected);
+    }
+}

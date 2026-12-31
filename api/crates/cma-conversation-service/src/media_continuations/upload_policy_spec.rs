@@ -89,6 +89,23 @@ pub open spec fn media_upload_authority_rule<E>(
     }
 }
 
+pub open spec fn media_supplement_admission_rule<E>(
+    observed: &SupplementAdmissionFailure<E>,
+    route: &SupplementAdmissionRoute<E>,
+) -> bool {
+    match route {
+        SupplementAdmissionRoute::Unavailable => observed is LedgerUnavailable
+            || observed is LedgerCorrupt || observed is LedgerQueueFull || observed is AuthorityUnavailable,
+        SupplementAdmissionRoute::Conflict => observed is LedgerIdempotencyConflict || observed is LedgerConflict,
+        SupplementAdmissionRoute::Invalid => observed is Input,
+        SupplementAdmissionRoute::Forbidden => observed is Refused,
+        SupplementAdmissionRoute::Resource(actual) => match observed {
+            SupplementAdmissionFailure::Resource(original) => *actual == *original,
+            _ => false,
+        },
+    }
+}
+
 pub open spec fn media_writer_failure_rule<C>(observed: &AttachmentWriterFailure<C>, result: &MediaWriterFailure<C>) -> bool {
     let resource = match observed {
         AttachmentWriterFailure::Resource(error) => Some(error),

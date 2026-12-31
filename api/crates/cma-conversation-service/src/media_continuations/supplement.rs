@@ -4,15 +4,20 @@ use super::continuation_policy::{
 };
 use super::protocol::{sha256, supplement_text, MediaArtifactClaim};
 use super::require_media_evidence;
-use super::upload_policy::MediaEvidence;
+use super::upload_policy::{
+    media_supplement_admission_failure, MediaEvidence, SupplementAdmissionFailure,
+    SupplementAdmissionRoute,
+};
 use super::{
     MediaCaller, MediaContinuations, MediaError as Error, MediaPath, MediaSupplement,
     MediaUploadRecord,
 };
 use layer2_core::sandbox::agent_io::{
-    AgentResponseReading, CommandAdmissionError, CommandLedgerError, ExternalEventContinuation,
+    AgentResponseReading, CommandAdmissionError, CommandAuthorizationError, CommandLedgerError,
+    ExternalEventContinuation,
 };
 impl MediaContinuations {
+    // formal: core — Submit the exact checked continuation and retain the original admission refusal. | media_continuations::upload_policy::media_supplement_admission_failure
     pub async fn supplement(
         &self,
         caller: MediaCaller<'_>,
@@ -69,10 +74,10 @@ impl MediaContinuations {
             parent_response_id,
             parent_command_id: parent.command_id,
             parent_fingerprint: parent.request_fingerprint,
-            binding_generation: parent
-                .authorization
-                .grant_revision
-                .ok_or(Error::Forbidden)?,
+            binding_generation: require_media_evidence(
+                parent.authorization.grant_revision,
+                MediaEvidence::ContinuationAuthority,
+            )?,
             source_generation: body.gateway_binding_generation,
             source_expires_at: body.event_expires_at,
             artifact_id: artifact_slot(&artifact.attachment_index.to_string(), artifact.kind),
@@ -87,21 +92,40 @@ impl MediaContinuations {
                 self,
             )
             .await
-            .map_err(|e| match e {
-                CommandAdmissionError::Ledger(
-                    CommandLedgerError::Unavailable
-                    | CommandLedgerError::Corrupt
-                    | CommandLedgerError::QueueFull,
-                ) => Error::Unavailable,
-                CommandAdmissionError::Ledger(
-                    CommandLedgerError::IdempotencyConflict | CommandLedgerError::Conflict,
-                ) => Error::Conflict,
-                CommandAdmissionError::Authority(
-                    layer2_core::sandbox::agent_io::CommandAuthorizationError::Unavailable,
-                ) => Error::Unavailable,
-                CommandAdmissionError::Access(error) => super::parent::resource_error(error),
-                CommandAdmissionError::Input(_) => Error::Invalid,
-                _ => Error::Forbidden,
-            })
+            .map_err(supplement_admission_error)
+    }
+}
+
+// formal: core — Retain the original ledger and custody error classes and the resource payload. | media_continuations::upload_policy::media_supplement_admission_failure
+fn supplement_admission_error(error: CommandAdmissionError) -> Error {
+    let observed = match error {
+        CommandAdmissionError::Ledger(CommandLedgerError::Unavailable) => {
+            SupplementAdmissionFailure::LedgerUnavailable
+        }
+        CommandAdmissionError::Ledger(CommandLedgerError::Corrupt) => {
+            SupplementAdmissionFailure::LedgerCorrupt
+        }
+        CommandAdmissionError::Ledger(CommandLedgerError::QueueFull) => {
+            SupplementAdmissionFailure::LedgerQueueFull
+        }
+        CommandAdmissionError::Ledger(CommandLedgerError::IdempotencyConflict) => {
+            SupplementAdmissionFailure::LedgerIdempotencyConflict
+        }
+        CommandAdmissionError::Ledger(CommandLedgerError::Conflict) => {
+            SupplementAdmissionFailure::LedgerConflict
+        }
+        CommandAdmissionError::Authority(CommandAuthorizationError::Unavailable) => {
+            SupplementAdmissionFailure::AuthorityUnavailable
+        }
+        CommandAdmissionError::Access(error) => SupplementAdmissionFailure::Resource(error),
+        CommandAdmissionError::Input(_) => SupplementAdmissionFailure::Input,
+        _ => SupplementAdmissionFailure::Refused,
+    };
+    match media_supplement_admission_failure(observed) {
+        SupplementAdmissionRoute::Unavailable => Error::Unavailable,
+        SupplementAdmissionRoute::Conflict => Error::Conflict,
+        SupplementAdmissionRoute::Invalid => Error::Invalid,
+        SupplementAdmissionRoute::Forbidden => Error::Forbidden,
+        SupplementAdmissionRoute::Resource(error) => super::parent::resource_error(error),
     }
 }

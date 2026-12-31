@@ -45,6 +45,15 @@ pub fn upload_authority_keeps_the_resource_error(original: u64) {
     assert(transient is Unavailable && denied is Forbidden && retained == UploadAuthorityRoute::Resource(original)); // checks media_upload_authority_rule with upload_authority_keeps_the_resource_error in media_upload_authority_preserves_custody_and_resource_errors
 }
 
+pub fn supplement_distinguishes_conflict_and_preserves_resource(original: u64) {
+    let same_key_other_input =
+        media_supplement_admission_failure::<u64>(SupplementAdmissionFailure::LedgerIdempotencyConflict);
+    let queue_full =
+        media_supplement_admission_failure::<u64>(SupplementAdmissionFailure::LedgerQueueFull);
+    let returned = media_supplement_admission_failure(SupplementAdmissionFailure::Resource(original));
+    assert(same_key_other_input is Conflict && queue_full is Unavailable && returned == SupplementAdmissionRoute::Resource(original)); // checks media_supplement_admission_rule with supplement_distinguishes_conflict_and_preserves_resource in media_supplement_keeps_the_admission_failure_class
+}
+
 pub fn pending_upload_or_exact_receipt(
     expected: AttachmentReceiptFields,
     observed: AttachmentReceiptFields,
