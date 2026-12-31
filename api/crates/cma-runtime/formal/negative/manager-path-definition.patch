@@ -1,0 +1,5 @@
+--- a/src/manager_ownership/manager_plan_spec.rs
++++ b/src/manager_ownership/manager_plan_spec.rs
+@@ -10,1 +10,1 @@
+-    &&& path matches ManagerRecordPath::Literal(name) ==> (scope is Sandbox && name@ == "sandbox.json"@)
++    &&& path matches ManagerRecordPath::Literal(_) ==> scope is Sandbox

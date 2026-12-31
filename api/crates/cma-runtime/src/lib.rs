@@ -66,3 +66,5 @@ pub mod slot_purge_plan;
 pub mod slot_custody_plan;
 #[path = "slot_custody/tree_plan.rs"]
 pub mod slot_tree_plan;
+#[path = "manager_ownership/manager_plan.rs"]
+pub mod manager_ownership_plan;

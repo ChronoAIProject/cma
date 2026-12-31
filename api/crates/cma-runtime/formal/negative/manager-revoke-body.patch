@@ -1,0 +1,5 @@
+--- a/src/manager_ownership/manager_plan.rs
++++ b/src/manager_ownership/manager_plan.rs
+@@ -141,1 +141,1 @@
+-            retired: true,
++            retired: false,

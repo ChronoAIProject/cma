@@ -1,0 +1,5 @@
+--- a/src/manager_ownership/manager_plan_spec.rs
++++ b/src/manager_ownership/manager_plan_spec.rs
+@@ -38,1 +38,1 @@
+-    &&& (action is Confirm) <==> (exact && (time matches Some(Some(nanos)) && nanos > 0))
++    &&& true

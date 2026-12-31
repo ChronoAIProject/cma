@@ -1945,3 +1945,5 @@ mod slot_purge_plan;
 mod slot_custody_plan;
 #[path = "boundary/slot_tree_plan.rs"]
 mod slot_tree_plan;
+#[path = "boundary/manager_ownership_plan.rs"]
+mod manager_ownership_plan;

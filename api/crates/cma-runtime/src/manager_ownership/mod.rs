@@ -6,6 +6,16 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cma_runtime::decisions::Revocation;
+#[cfg(test)]
+use cma_runtime::manager_ownership_plan::MAX_GATES;
+use cma_runtime::manager_ownership_plan::{
+    manager_challenge, manager_challenge_limit, manager_confirm_record, manager_confirm_revision,
+    manager_deadline_source, manager_gate_full, manager_inspect_gate, manager_live_deadline,
+    manager_persist_confirmation, manager_publish_failure, manager_record_path, manager_refresh,
+    manager_revoke_record, manager_scope, manager_session_agent, manager_watermark,
+    ManagerChallenge, ManagerDeadline, ManagerPublicationEffect, ManagerRecordPath, ManagerScope,
+    ManagerWatermark, ManagerWatermarkInput,
+};
 use cma_runtime::observed_owner::{
     observed_owner_admissible, observed_owner_advances, observed_owner_revocation,
     observed_owner_supersedes, ObservedOwner, OwnerIdentity,
@@ -24,9 +34,6 @@ mod persistence;
 mod session;
 pub(crate) use session::OwnerSession;
 
-const MAX_GATES: usize = 4_096;
-const MAX_CHALLENGES: usize = 16;
-
 #[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 enum Owner {
@@ -41,7 +48,9 @@ impl Owner {
                 protocol: owner.protocol,
                 member: &owner.instance_id,
                 epoch: owner.epoch,
-                identity: OwnerIdentity::Agent { agent: &owner.agent_id },
+                identity: OwnerIdentity::Agent {
+                    agent: &owner.agent_id,
+                },
             },
             Self::Sandbox(owner) => ObservedOwner {
                 protocol: owner.protocol,
@@ -71,17 +80,22 @@ enum Scope<'a> {
     Sandbox(&'a str),
 }
 
-impl Scope<'_> {
-    fn includes(self, owner: &Owner) -> bool {
-        match (self, owner) {
-            (Self::Agent(id), Owner::Agent(owner)) => {
-                owner.agent_id == id && owner.validate().is_ok()
-            }
-            (Self::Sandbox(id), Owner::Sandbox(owner)) => {
-                owner.runtime.sandbox_id == id && owner.validate().is_ok()
-            }
-            _ => false,
+impl<'a> Scope<'a> {
+    // formal: no decision — Project the scope kind and exact identifier.
+    fn observed(self) -> ManagerScope<'a> {
+        match self {
+            Self::Agent(agent) => ManagerScope::Agent(agent),
+            Self::Sandbox(sandbox) => ManagerScope::Sandbox(sandbox),
         }
+    }
+
+    // formal: core — Validate only tokens for the exact scope. | manager_ownership_plan::manager_scope
+    fn includes(self, owner: &Owner) -> bool {
+        manager_scope(self.observed(), owner.observed())
+            && match owner {
+                Owner::Agent(owner) => owner.validate().is_ok(),
+                Owner::Sandbox(owner) => owner.validate().is_ok(),
+            }
     }
 }
 
@@ -181,32 +195,34 @@ impl ManagerOwnership {
         }
     }
 
+    // formal: core — Order scoped path selection and capacity before loading the durable gate. | manager_ownership_plan::manager_record_path
     fn gate(&self, scope: Scope<'_>) -> Result<Arc<Gate>> {
         use sha2::{Digest, Sha256};
-        let path = match scope {
-            Scope::Agent(agent) if !agent.is_empty() && agent.len() <= 128 => self
+        let path = match manager_record_path(scope.observed()) {
+            ManagerRecordPath::HashAgent(agent) => self
                 .root
                 .join(format!("{:x}.json", Sha256::digest(agent.as_bytes()))),
-            Scope::Sandbox(_) => self.root.join("sandbox.json"),
-            Scope::Agent(_) => return Err(refused()),
+            ManagerRecordPath::Literal(name) => self.root.join(name),
+            ManagerRecordPath::Refuse => return Err(refused()),
         };
         let mut gates = self.gates.lock().unwrap();
         if let Some(gate) = gates.get(&path) {
             return Ok(gate.clone());
         }
-        if gates.len() >= MAX_GATES {
+        if manager_gate_full(gates.len()) {
             gates.retain(|_, gate| {
-                Arc::strong_count(gate) > 1
+                !manager_inspect_gate(Arc::strong_count(gate))
                     || gate.state.try_lock().map_or(true, |state| {
-                        state.deadline.is_some_and(|until| until > Instant::now())
-                            || state
-                                .challenges
-                                .values()
-                                .any(|challenge| challenge.deadline > Instant::now())
+                        state
+                            .deadline
+                            .is_some_and(|until| manager_live_deadline(remaining_ns(until)))
+                            || state.challenges.values().any(|challenge| {
+                                manager_live_deadline(remaining_ns(challenge.deadline))
+                            })
                     })
             });
         }
-        if gates.len() >= MAX_GATES {
+        if manager_gate_full(gates.len()) {
             return Err(refused());
         }
         let record = persistence::load(&path, scope)?;
@@ -240,6 +256,7 @@ impl ManagerOwnership {
         })
     }
 
+    // formal: core — Return the checked Sandbox record from the durable gate. | manager_ownership_plan::manager_watermark
     pub(crate) async fn sandbox_watermark(
         &self,
         receiver: &cma_runtime_wire::wire::v4::RuntimeIdentity,
@@ -252,13 +269,17 @@ impl ManagerOwnership {
         // A failed publication can leave a conservative in-memory record.
         // Consult the persisted record while the gate serializes its writers.
         let durable = persistence::load(&gate.path, scope)?;
-        let record = match durable.owner {
-            None => SandboxOwnerRecord::Absent,
-            Some(Owner::Sandbox(owner)) => SandboxOwnerRecord::Present {
-                owner,
-                retired: durable.retired,
-            },
-            Some(Owner::Agent(_)) => return Err(refused()),
+        let owner = match durable.owner {
+            None => ManagerWatermarkInput::Empty,
+            Some(Owner::Agent(_)) => ManagerWatermarkInput::Agent,
+            Some(Owner::Sandbox(owner)) => ManagerWatermarkInput::Sandbox(owner),
+        };
+        let record = match manager_watermark(owner, durable.retired) {
+            ManagerWatermark::Absent => SandboxOwnerRecord::Absent,
+            ManagerWatermark::Present(owner, retired) => {
+                SandboxOwnerRecord::Present { owner, retired }
+            }
+            ManagerWatermark::Refuse => return Err(refused()),
         };
         let watermark = SandboxOwnerWatermark {
             receiver: receiver.clone(),
@@ -284,13 +305,14 @@ impl ManagerOwnership {
         })
     }
 
+    // formal: core — Admit a new challenge only below the retained limit. | manager_ownership_plan::manager_challenge_limit
     async fn issue_challenge(gate: &Gate, owner: Owner) -> Result<String> {
         let mut state = gate.state.lock().await;
         admissible(&state.record, &owner)?;
         state
             .challenges
-            .retain(|_, challenge| challenge.deadline > Instant::now());
-        if state.challenges.len() >= MAX_CHALLENGES {
+            .retain(|_, challenge| manager_live_deadline(remaining_ns(challenge.deadline)));
+        if !manager_challenge_limit(state.challenges.len()) {
             return Err(refused());
         }
         let nonce = uuid::Uuid::new_v4().to_string();
@@ -329,18 +351,20 @@ impl ManagerOwnership {
         Ok(SandboxOwnerAcknowledgement { owner })
     }
 
+    // formal: core — Match the retained challenge and apply the checked confirmation and revision. | manager_ownership_plan::manager_confirm_revision
     async fn confirm_owner(gate: &Gate, owner: Owner, nonce: &str) -> Result<()> {
         let refresh = {
             let state = gate.state.lock().await;
-            let refresh = state.record.owner.as_ref() == Some(&owner)
-                && state.record.required
-                && !state.record.retired
-                && state.deadline.is_some();
+            let refresh = manager_refresh(
+                state.record.owner.as_ref().map(Owner::observed),
+                owner.observed(),
+                state.record.required,
+                state.record.retired,
+                state.deadline.is_some(),
+            );
             if !refresh {
                 let challenge = state.challenges.get(nonce).ok_or_else(refused)?;
-                if challenge.owner != owner || challenge.deadline <= Instant::now() {
-                    return Err(refused());
-                }
+                confirm_challenge(challenge, &owner)?;
                 admissible(&state.record, &owner)?;
                 gate.supersession
                     .send_if_modified(|current| current.advance(owner.clone(), false));
@@ -357,28 +381,38 @@ impl ManagerOwnership {
         };
         let mut state = gate.state.lock().await;
         let challenge = state.challenges.remove(nonce).ok_or_else(refused)?;
-        if challenge.owner != owner || challenge.deadline <= Instant::now() {
-            return Err(refused());
-        }
+        confirm_challenge(&challenge, &owner)?;
         admissible(&state.record, &owner)?;
         let mut next = state.record.clone();
-        if next.owner.as_ref() != Some(&owner) || !next.required {
-            next.revision = next.revision.checked_add(1).ok_or_else(refused)?;
-        }
-        next.owner = Some(owner.clone());
-        next.required = true;
-        next.retired = false;
-        if !refresh {
+        let revision = manager_confirm_revision(
+            next.revision,
+            next.owner.as_ref().map(Owner::observed),
+            owner.observed(),
+            next.required,
+        )
+        .ok_or_else(refused)?;
+        let selected = manager_confirm_record(owner.clone(), revision);
+        next.revision = selected.revision;
+        next.owner = Some(selected.owner);
+        next.required = selected.required;
+        next.retired = selected.retired;
+        if manager_persist_confirmation(refresh) {
             publish(gate, &mut state, &next)?;
         }
         state.record = next;
-        state.deadline = Some(if refresh {
-            state
-                .deadline
-                .map_or(challenge.deadline, |until| until.max(challenge.deadline))
+        let prior = state.deadline;
+        let relative = if refresh {
+            prior
+                .and_then(|until| until.checked_duration_since(challenge.deadline))
+                .map(|time| time.as_nanos())
         } else {
-            challenge.deadline
-        });
+            None
+        };
+        let deadline = match manager_deadline_source(refresh, relative) {
+            ManagerDeadline::Prior => prior.expect("the prior deadline was observed"),
+            ManagerDeadline::Challenge => challenge.deadline,
+        };
+        state.deadline = Some(deadline);
         gate.changed.send_replace(());
         Ok(())
     }
@@ -403,6 +437,7 @@ impl ManagerOwnership {
         Ok(SandboxOwnerAcknowledgement { owner })
     }
 
+    // formal: core — Publish the checked retired owner and checked next revision. | manager_ownership_plan::manager_revoke_record
     async fn revoke_owner(gate: &Gate, owner: Owner) -> Result<()> {
         {
             let state = gate.state.lock().await;
@@ -418,10 +453,11 @@ impl ManagerOwnership {
             return Ok(());
         }
         let mut next = state.record.clone();
-        next.owner = Some(owner);
-        next.required = true;
-        next.retired = true;
-        next.revision = next.revision.checked_add(1).ok_or_else(refused)?;
+        let selected = manager_revoke_record(owner, next.revision).ok_or_else(refused)?;
+        next.owner = Some(selected.owner);
+        next.required = selected.required;
+        next.retired = selected.retired;
+        next.revision = selected.revision;
         publish(gate, &mut state, &next)?;
         state.record = next;
         state.deadline = None;
@@ -430,12 +466,13 @@ impl ManagerOwnership {
         Ok(())
     }
 
+    // formal: core — Refuse a token for a different Agent before obtaining a receiver session. | manager_ownership_plan::manager_session_agent
     pub(crate) async fn session(
         &self,
         agent: &str,
         owner: Option<TransportOwner>,
     ) -> Result<OwnerSession> {
-        if owner.as_ref().is_some_and(|owner| owner.agent_id != agent) {
+        if !manager_session_agent(agent, owner.as_ref().map(|owner| owner.agent_id.as_str())) {
             return Err(refused());
         }
         self.session_for(Scope::Agent(agent), owner.map(Owner::Agent))
@@ -467,15 +504,43 @@ impl ManagerOwnership {
     }
 }
 
+// formal: core — Check challenge identity first, then its actual remaining time. | manager_ownership_plan::manager_challenge
+fn confirm_challenge(challenge: &Challenge, owner: &Owner) -> Result<()> {
+    let retained = challenge.owner.observed();
+    let wanted = owner.observed();
+    if !matches!(
+        manager_challenge(retained, wanted, None),
+        ManagerChallenge::ReadClock
+    ) || !matches!(
+        manager_challenge(retained, wanted, Some(remaining_ns(challenge.deadline))),
+        ManagerChallenge::Confirm
+    ) {
+        return Err(refused());
+    }
+    Ok(())
+}
+
+// formal: no decision — Project the library's checked remaining duration in nanoseconds.
+fn remaining_ns(until: Instant) -> Option<u128> {
+    until
+        .checked_duration_since(Instant::now())
+        .map(|time| time.as_nanos())
+}
+
+// formal: core — Revoke serving access and retain the conservative record on publication failure. | manager_ownership_plan::manager_publish_failure
 fn publish(gate: &Gate, state: &mut GateState, next: &Record) -> Result<()> {
-    if let Err(error) = persistence::save(&gate.path, next) {
+    if let Err((error, plan)) = manager_publish_failure(next, persistence::save(&gate.path, next)) {
         // A rename may have succeeded before the directory sync failed.
-        // Keep the conservative watermark and require a durable confirmation
-        // before this epoch can serve again.
-        state.record = next.clone();
-        state.deadline = None;
-        state.challenges.clear();
-        gate.changed.send_replace(());
+        for effect in plan {
+            match effect {
+                ManagerPublicationEffect::RetainRecord(record) => state.record = record.clone(),
+                ManagerPublicationEffect::ClearDeadline => state.deadline = None,
+                ManagerPublicationEffect::ClearChallenges => state.challenges.clear(),
+                ManagerPublicationEffect::Notify => {
+                    gate.changed.send_replace(());
+                }
+            }
+        }
         return Err(error);
     }
     Ok(())

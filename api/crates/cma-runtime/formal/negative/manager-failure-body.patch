@@ -1,0 +1,5 @@
+--- a/src/manager_ownership/manager_plan.rs
++++ b/src/manager_ownership/manager_plan.rs
+@@ -173,1 +173,1 @@
+-                ManagerPublicationEffect::ClearDeadline,
++                ManagerPublicationEffect::ClearChallenges,

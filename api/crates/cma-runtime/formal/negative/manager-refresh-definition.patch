@@ -1,0 +1,5 @@
+--- a/src/manager_ownership/manager_plan_spec.rs
++++ b/src/manager_ownership/manager_plan_spec.rs
+@@ -31,1 +31,1 @@
+-    refresh <==> (required && !retired && deadline_retained
++    refresh ==> (required && !retired && deadline_retained

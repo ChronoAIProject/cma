@@ -1,0 +1,5 @@
+--- a/src/manager_ownership/manager_plan_spec.rs
++++ b/src/manager_ownership/manager_plan_spec.rs
+@@ -82,1 +82,1 @@
+-    &&& watermark matches ManagerWatermark::Present(record, closed) ==> owner == ManagerWatermarkInput::Sandbox(record) && closed == retired
++    &&& watermark matches ManagerWatermark::Present(record, _) ==> owner == ManagerWatermarkInput::Sandbox(record)
