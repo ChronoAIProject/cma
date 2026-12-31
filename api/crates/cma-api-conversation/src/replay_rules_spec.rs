@@ -1946,7 +1946,7 @@ verus! {
         }
     }
 
-    pub open spec fn terminal_trace_rule<T>(terminal: Option<(u64,u64)>, observer: Option<T>) -> Option<((u64,u64),T)> {
+    pub open spec fn terminal_trace_rule<C, T>(terminal: Option<(C, C)>, observer: Option<T>) -> Option<((C, C), T)> {
         match (terminal, observer) {
             (Some(pair), Some(port)) => Some((pair, port)),
             _ => None,

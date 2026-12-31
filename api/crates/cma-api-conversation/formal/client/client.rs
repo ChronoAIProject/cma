@@ -3151,10 +3151,13 @@ verus! {
     }
 
     pub fn check_terminal_trace(terminal: Option<(u64,u64)>, observer: Option<u64>) {
-        let absent = terminal_trace(None, Some(2u64));
+        let absent = terminal_trace::<u64, _>(None, Some(2u64));
         assert(absent.is_none());
         let available = terminal_trace(Some((9,3)), Some(2u64));
         assert(available == Some(((9,3),2))); // checks terminal_trace_rule with check_terminal_trace in agent_stream_releases_only_current_fragments
+        let original = ([1u8; 32], [2u8; 32]);
+        let observed = terminal_trace(Some(original), Some(3u64));
+        assert(observed == Some((original, 3)));
         let recorded = terminal_trace(terminal, observer);
         assert(recorded.is_some() == (terminal.is_some() && observer.is_some()));
         if let Some((pair, port)) = recorded {

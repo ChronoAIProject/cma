@@ -1,7 +1,7 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
 @@ -3922,3 +3922,3 @@
- pub fn terminal_trace<T>(terminal: Option<(u64,u64)>, observer: Option<T>) -> Option<((u64,u64),T)> {
+ pub fn terminal_trace<C, T>(terminal: Option<(C, C)>, observer: Option<T>) -> Option<((C, C), T)> {
 -    Some((terminal?, observer?))
 +    None
  }

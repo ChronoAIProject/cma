@@ -3919,7 +3919,7 @@ pub fn denied_frame(live: bool, wake: bool, failed: bool) -> DeniedFrame {
 
 // Rule — Terminal diagnostics require the original terminal cursor and turn and an active observer.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == terminal_trace_rule(terminal, observer)))]
-pub fn terminal_trace<T>(terminal: Option<(u64,u64)>, observer: Option<T>) -> Option<((u64,u64),T)> {
+pub fn terminal_trace<C, T>(terminal: Option<(C, C)>, observer: Option<T>) -> Option<((C, C), T)> {
     Some((terminal?, observer?))
 }
 
