@@ -1011,6 +1011,17 @@ items = [
     "agent_capacity_recovery::receipt_binding::recovery_receipt_lineage_matches",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the captured recovery publication source and its exact predecessor."
+items = [
+    "agent_capacity_recovery::source_receipt",
+    "agent_capacity_recovery::source_receipt::rules",
+    "agent_capacity_recovery::source_receipt::rules::recovery_source_head",
+    "agent_capacity_recovery::source_receipt::source_head",
+    "agent_capacity_recovery::source_receipt::source_predecessor",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
