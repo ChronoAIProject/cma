@@ -238,3 +238,50 @@ pub fn legacy_origin_absence<'a>(
         PendingEvidence::InProgress
     ))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LegacyWireEnvelope<T> {
+    Missing,
+    Malformed,
+    Present(T),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LegacyWireEvidence {
+    Exact,
+    Unavailable,
+    Malformed,
+    Conflict,
+}
+
+/// A retained wire envelope proves the original request only when both values match exactly.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires match envelope {
+        LegacyWireEnvelope::Present(stored) if uses_wire => read_fields.requires((stored,)),
+        _ => true,
+    },
+    ensures creation_legacy_wire(envelope, uses_wire, deployment, digest, read_fields, result)
+))]
+pub fn legacy_wire_evidence<'a, T>(
+    envelope: LegacyWireEnvelope<T>,
+    uses_wire: bool,
+    deployment: &str,
+    digest: &str,
+    read_fields: impl FnOnce(T) -> (Option<&'a str>, Option<&'a str>),
+) -> LegacyWireEvidence {
+    let stored = match envelope {
+        LegacyWireEnvelope::Malformed => return LegacyWireEvidence::Malformed,
+        LegacyWireEnvelope::Present(stored) if uses_wire => stored,
+        _ => return LegacyWireEvidence::Unavailable,
+    };
+    let (stored_deployment, stored_digest) = read_fields(stored);
+    match stored_deployment {
+        None => LegacyWireEvidence::Malformed,
+        Some(stored_deployment) if stored_deployment != deployment => LegacyWireEvidence::Conflict,
+        Some(_) => match stored_digest {
+            None => LegacyWireEvidence::Malformed,
+            Some(stored_digest) if stored_digest == digest => LegacyWireEvidence::Exact,
+            Some(_) => LegacyWireEvidence::Conflict,
+        },
+    }
+}

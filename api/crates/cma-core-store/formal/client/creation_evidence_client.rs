@@ -198,4 +198,32 @@ pub fn check_creation_legacy_absence(status: &str) {
     assert(exact); // checks creation_legacy_absence with creation_evidence_client::check_creation_legacy_absence in strand_c::retained_creation_absence_preserves_live_or_recovery
 }
 
+pub fn check_creation_legacy_wire(deployment: &str, digest: &str, observed_digest: &str) {
+    proof {
+        reveal_strlit("deployment-a");
+        reveal_strlit("deployment-b");
+    }
+    let actual = legacy_wire_evidence(LegacyWireEnvelope::Present((Some(deployment), Some(observed_digest))),
+        true, deployment, digest,
+        |input: (Option<&str>, Option<&str>)| -> (out: (Option<&str>, Option<&str>)) ensures out == input, { input });
+    let exact = legacy_wire_evidence(LegacyWireEnvelope::Present((Some(deployment), Some(digest))),
+        true, deployment, digest,
+        |input: (Option<&str>, Option<&str>)| -> (out: (Option<&str>, Option<&str>)) ensures out == input, { input });
+    let wrong_deployment = legacy_wire_evidence(LegacyWireEnvelope::Present((Some("deployment-b"), None)),
+        true, "deployment-a", digest,
+        |input: (Option<&str>, Option<&str>)| -> (out: (Option<&str>, Option<&str>)) ensures out == input, { input });
+    let unreadable = legacy_wire_evidence(LegacyWireEnvelope::Present((Some(deployment), None)),
+        true, deployment, digest,
+        |input: (Option<&str>, Option<&str>)| -> (out: (Option<&str>, Option<&str>)) ensures out == input, { input });
+    let malformed = legacy_wire_evidence(LegacyWireEnvelope::<()>::Malformed, false, deployment, digest,
+        |_: ()| -> (Option<&str>, Option<&str>) requires false, { (None, None) });
+    let unsupported = legacy_wire_evidence(LegacyWireEnvelope::Present(()), false, deployment, digest,
+        |_: ()| -> (Option<&str>, Option<&str>) requires false, { (None, None) });
+    let ghost agrees = exact is Exact && wrong_deployment is Conflict && unreadable is Malformed
+        && malformed is Malformed && unsupported is Unavailable
+        && ((actual is Exact) <==> (observed_digest@ == digest@))
+        && ((actual is Conflict) <==> (observed_digest@ != digest@));
+    assert(agrees); // checks creation_legacy_wire with creation_evidence_client::check_creation_legacy_wire in strand_c::retained_creation_wire_preserves_refusal_precedence
+}
+
 }

@@ -124,4 +124,26 @@ pub open spec fn creation_legacy_absence<'a, F: FnOnce() -> Option<&'a str>>(
     }
 }
 
+#[verifier::prophetic]
+pub open spec fn creation_legacy_wire<'a, T, F: FnOnce(T) -> (Option<&'a str>, Option<&'a str>)>(
+    envelope: LegacyWireEnvelope<T>, uses_wire: bool, deployment: &str, digest: &str,
+    read_fields: F, result: LegacyWireEvidence,
+) -> bool {
+    match envelope {
+        LegacyWireEnvelope::Malformed => result is Malformed,
+        LegacyWireEnvelope::Present(stored) if uses_wire => {
+            exists |observed: (Option<&'a str>, Option<&'a str>)|
+                #[trigger] read_fields.ensures((stored,), observed) && {
+                let same_deployment = observed.0 matches Some(value) && value@ == deployment@;
+                let same_digest = observed.1 matches Some(value) && value@ == digest@;
+                &&& ((result is Exact) <==> (same_deployment && same_digest))
+                &&& ((result is Malformed) <==> (observed.0.is_none()
+                    || (same_deployment && observed.1.is_none())))
+                &&& !(result is Unavailable)
+            }
+        },
+        _ => result is Unavailable,
+    }
+}
+
 }

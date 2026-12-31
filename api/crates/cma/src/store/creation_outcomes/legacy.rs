@@ -1,8 +1,8 @@
 use super::*;
 use cma_core_store::creation_evidence::{
     has_no_existing_target, legacy_claim_visible, legacy_creation_sandbox, legacy_origin_absence,
-    legacy_receipt_bytes, requested_identifier_matches, RetainedCreationOrigin, RetainedReceipt,
-    MAX_LEGACY_RECEIPT_BYTES,
+    legacy_receipt_bytes, legacy_wire_evidence, requested_identifier_matches, LegacyWireEnvelope,
+    LegacyWireEvidence, RetainedCreationOrigin, RetainedReceipt, MAX_LEGACY_RECEIPT_BYTES,
 };
 use contract::{Algorithm, UnknownReason};
 use futures_util::TryStreamExt;
@@ -182,19 +182,24 @@ impl CreationOutcomes {
         if !requested_identifier_matches(query.operation_id.as_deref(), Some(operation_id)) {
             return Err(StatusCode::CONFLICT);
         }
-        let Some(Bson::Document(wire)) = row.get("creation_wire") else {
-            if row.contains_key("creation_wire") {
-                return Err(StatusCode::SERVICE_UNAVAILABLE);
-            }
-            return Ok(unknown(UnknownReason::LegacyFingerprintUnavailable));
+        let envelope = match row.get("creation_wire") {
+            None => LegacyWireEnvelope::Missing,
+            Some(Bson::Document(wire)) => LegacyWireEnvelope::Present(wire),
+            Some(_) => LegacyWireEnvelope::Malformed,
         };
-        if identity.algorithm != Algorithm::NyxidWire {
-            return Ok(unknown(UnknownReason::LegacyFingerprintUnavailable));
-        }
-        if wire.get_str("deployment").map_err(unavailable)? != identity.deployment
-            || wire.get_str("digest").map_err(unavailable)? != identity.wire_digest
-        {
-            return Err(StatusCode::CONFLICT);
+        match legacy_wire_evidence(
+            envelope,
+            matches!(identity.algorithm, Algorithm::NyxidWire),
+            identity.deployment,
+            identity.wire_digest,
+            |wire| (wire.get_str("deployment").ok(), wire.get_str("digest").ok()),
+        ) {
+            LegacyWireEvidence::Exact => {}
+            LegacyWireEvidence::Unavailable => {
+                return Ok(unknown(UnknownReason::LegacyFingerprintUnavailable))
+            }
+            LegacyWireEvidence::Malformed => return Err(StatusCode::SERVICE_UNAVAILABLE),
+            LegacyWireEvidence::Conflict => return Err(StatusCode::CONFLICT),
         }
         let request = row
             .get_document("input")

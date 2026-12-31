@@ -331,3 +331,49 @@ fn retained_creation_absence_preserves_live_or_recovery() {
         assert_eq!(legacy_origin_absence(None, || Some(status)), Some(false));
     }
 }
+
+#[test]
+fn retained_creation_wire_preserves_refusal_precedence() {
+    use cma_core_store::creation_evidence::{
+        legacy_wire_evidence, LegacyWireEnvelope, LegacyWireEvidence,
+    };
+
+    let check = |envelope, uses_wire| {
+        legacy_wire_evidence(envelope, uses_wire, "deployment-a", "request-a", |record| {
+            record
+        })
+    };
+    use LegacyWireEnvelope::{Malformed, Missing, Present};
+    assert!(matches!(
+        check(Missing, true),
+        LegacyWireEvidence::Unavailable
+    ));
+    assert!(matches!(
+        check(Malformed, false),
+        LegacyWireEvidence::Malformed
+    ));
+    assert!(matches!(
+        check(Present((None, None)), false),
+        LegacyWireEvidence::Unavailable
+    ));
+    assert!(matches!(
+        check(Present((None, Some("request-b"))), true),
+        LegacyWireEvidence::Malformed
+    ));
+    assert!(matches!(
+        check(Present((Some("deployment-b"), None)), true),
+        LegacyWireEvidence::Conflict
+    ));
+    assert!(matches!(
+        check(Present((Some("deployment-a"), None)), true),
+        LegacyWireEvidence::Malformed
+    ));
+    assert!(matches!(
+        check(Present((Some("deployment-a"), Some("request-b"))), true),
+        LegacyWireEvidence::Conflict
+    ));
+    assert!(matches!(
+        check(Present((Some("deployment-a"), Some("request-a"))), true),
+        LegacyWireEvidence::Exact
+    ));
+}
