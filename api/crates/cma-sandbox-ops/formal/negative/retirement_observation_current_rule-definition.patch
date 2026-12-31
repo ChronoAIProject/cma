@@ -1,5 +1,7 @@
 --- a/src/credential_material_rules_spec.rs
 +++ b/src/credential_material_rules_spec.rs
-@@ -29,1 +29,1 @@
--    result == (scope_matches && (baseline.is_none() || (observed.is_some() && observed.unwrap() >= baseline.unwrap())))
-+    result == (scope_matches && (baseline.is_none() || (observed.is_some() && observed.unwrap() >= baseline.unwrap()))) || (result && scope_matches && observed.is_some() && baseline.is_some())
+@@ -86,2 +86,4 @@
+         && (baseline.is_none() || (observed.is_some() && observed.unwrap() >= baseline.unwrap())))
++        || (result && owner_scopes_equal(observed_scope, baseline_scope)
++            && observed.is_some() && baseline.is_some())
+ }

@@ -144,13 +144,21 @@ pub fn check_legacy_retirement_scope_rule(admitted: Option<u64>, baseline: Optio
     let unversioned = legacy_retirement_scope(None, None);
     assert(!unversioned); // checks legacy_retirement_scope_rule with check_legacy_retirement_scope_rule in credential_material::legacy_retirement_scope_rule
 }
-pub fn check_retirement_observation_current_rule(scope: bool, observed: Option<u64>, baseline: Option<u64>) {
-    let current = retirement_observation_current(scope, observed, baseline);
-    assert(current ==> scope && (baseline.is_none() || (observed.is_some() && observed.unwrap() >= baseline.unwrap())));
-    let current = retirement_observation_current(true, Some(7), Some(7));
+pub fn check_retirement_observation_current_rule(
+    observed_scope: &[u8; 32], baseline_scope: &[u8; 32],
+    observed: Option<u64>, baseline: Option<u64>,
+) {
+    let current = retirement_observation_current(observed_scope, baseline_scope, observed, baseline);
+    assert(current ==> observed_scope@[31] == baseline_scope@[31]);
+    let scope = [1u8; 32];
+    let current = retirement_observation_current(&scope, &scope, Some(7), Some(7));
     assert(current);
-    let older = retirement_observation_current(true, Some(6), Some(7));
+    let older = retirement_observation_current(&scope, &scope, Some(6), Some(7));
     assert(!older); // checks retirement_observation_current_rule with check_retirement_observation_current_rule in credential_material::retirement_observation_current_rule
+    let unknown = retirement_observation_current(&scope, &scope, None, Some(7));
+    assert(!unknown);
+    let unversioned = retirement_observation_current(&scope, &scope, None, None);
+    assert(unversioned);
 }
 pub fn check_retirement_verdict_rule(unchanged: bool, replaceable: bool, legacy: bool) {
     let verdict = retirement_verdict(unchanged, replaceable, legacy);
@@ -195,11 +203,22 @@ pub fn check_issuance_scope_current_rule(issued: u64, floor: u64, retained: &[u8
     let result = issuance_scope_current(8, 7, &scope, &scope);
     assert(result);
     let result = issuance_scope_current(7, 7, &scope, &scope);
-    assert(!result);
+    assert(!result); // checks issuance_scope_current_rule with check_issuance_scope_current_rule in credential_material::issuance_scope_current_rule
     let mut other = scope;
     other[31] = 2;
     let result = issuance_scope_current(8, 7, &scope, &other);
-    assert(!result); // checks issuance_scope_current_rule with check_issuance_scope_current_rule in credential_material::issuance_scope_current_rule
+    assert(!result);
+}
+pub fn check_same_owner_scope_rule(observed: &[u8; 32], expected: &[u8; 32]) {
+    let result = same_owner_scope(observed, expected);
+    assert(result ==> observed@[0] == expected@[0]);
+    let scope = [1u8; 32];
+    let matched = same_owner_scope(&scope, &scope);
+    assert(matched);
+    let mut other = scope;
+    other[31] = 2;
+    let matched = same_owner_scope(&scope, &other);
+    assert(!matched); // checks same_owner_scope_rule with check_same_owner_scope_rule in credential_material::same_owner_scope_rule
 }
 pub fn check_issuance_operation_allowed_rule(
     admitted: &str, sandbox: &str, issuance: CredentialIssuanceOperation,

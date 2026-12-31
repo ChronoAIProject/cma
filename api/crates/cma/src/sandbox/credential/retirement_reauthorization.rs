@@ -300,7 +300,8 @@ fn verify_retirement_admission(
     }
     if let Some(proof) = observed.filter(|proof| {
         retirement_observation_current(
-            proof.version.scope == baseline.scope,
+            &proof.version.scope,
+            &baseline.scope,
             proof.version.token_generation,
             baseline.token_generation,
         )

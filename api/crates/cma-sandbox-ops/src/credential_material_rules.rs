@@ -217,13 +217,16 @@ pub fn legacy_retirement_scope(admitted: Option<u64>, baseline: Option<u64>) -> 
 }
 
 // Rule — A current observation carries the baseline scope and has not regressed its token generation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_observation_current_rule(scope_matches, observed, baseline, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retirement_observation_current_rule(observed_scope, baseline_scope, observed, baseline, result)
+))]
 pub fn retirement_observation_current(
-    scope_matches: bool,
+    observed_scope: &[u8; 32],
+    baseline_scope: &[u8; 32],
     observed: Option<u64>,
     baseline: Option<u64>,
 ) -> bool {
-    scope_matches
+    same_owner_scope(observed_scope, baseline_scope)
         && match (observed, baseline) {
             (_, None) => true,
             (Some(observed), Some(baseline)) => observed >= baseline,
@@ -314,17 +317,20 @@ pub fn issuance_scope_current(
     retained: &[u8; 32],
     required: &[u8; 32],
 ) -> bool {
-    if issued <= floor {
-        return false;
-    }
+    issued > floor && same_owner_scope(retained, required)
+}
+
+// Rule — Recorded owner scopes agree exactly when all 32 bytes match.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures same_owner_scope_rule(observed, expected, result)))]
+pub fn same_owner_scope(observed: &[u8; 32], expected: &[u8; 32]) -> bool {
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant forall|i: int| 0 <= i < index ==> #[trigger] retained@[i] == required@[i],
+        invariant forall|i: int| 0 <= i < index ==> #[trigger] observed@[i] == expected@[i],
     ))]
     for index in 0..32 {
-        if retained[index] != required[index] {
+        if observed[index] != expected[index] {
             #[cfg(verus_keep_ghost)]
             ::vstd::prelude::proof! {
-                assert(!(forall|i: int| 0 <= i < 32 ==> #[trigger] retained@[i] == required@[i]));
+                assert(!(forall|i: int| 0 <= i < 32 ==> #[trigger] observed@[i] == expected@[i]));
             }
             return false;
         }

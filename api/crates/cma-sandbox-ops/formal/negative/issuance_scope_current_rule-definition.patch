@@ -1,6 +1,6 @@
 --- a/src/credential_material_rules_spec.rs
 +++ b/src/credential_material_rules_spec.rs
-@@ -112,2 +112,3 @@
-     result == (issued > floor && forall|i: int| 0 <= i < 32 ==> #[trigger] retained@[i] == required@[i])
-+        || (result && issued > floor && forall|i: int| 0 <= i < 31 ==> #[trigger] retained@[i] == required@[i])
+@@ -116,2 +116,3 @@
+     result == (issued > floor && owner_scopes_equal(retained, required))
++        || (result && issued == floor && owner_scopes_equal(retained, required))
  }
