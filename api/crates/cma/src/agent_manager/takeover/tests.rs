@@ -836,6 +836,103 @@ fn image_update_replacement_requires_the_matching_leg_and_a_fresh_boot() {
     assert!(replacement_target(&rollback, &parent, replacement).is_none());
 }
 
+#[test]
+fn a_suspended_image_source_needs_the_valid_receipt_of_its_own_recovery() {
+    use cma_operation_runner::receiver::targets::ReceiverTargetParent as _;
+    use layer2_core::sandbox::{
+        SandboxHomeRecovery, SandboxRotationIdentity, SandboxUnpublishedRecoveryProof,
+        SandboxUnpublishedRecoveryQuiescence, SandboxUnpublishedRecoveryState,
+    };
+    use layer3_adapter::wire::v4::RuntimeIdentity;
+
+    let (ctx, mut parent, original) = image_update_parent();
+    let home = parent.lifecycle.home.as_ref().unwrap();
+    let home_identity = home.attachment().unwrap().identity().unwrap();
+    let source_generation = original.provision_generation.unwrap();
+    parent.lifecycle.suspended_runtime = parent.runtime.take().map(Box::new);
+    parent.lifecycle.home_recovery = Some(Box::new(SandboxHomeRecovery {
+        home_identity: home_identity.clone(),
+        source_generation,
+        resume_pause: None,
+    }));
+    let provider_plan = serde_json::json!({ "fixture": "no processes" });
+    let provider_plan_sha256 =
+        SandboxUnpublishedRecoveryProof::provider_plan_digest(&provider_plan).unwrap();
+    let receipt = SandboxUnpublishedRecoveryQuiescence {
+        operation_id: ctx.lease.op_id.clone(),
+        runtime_id: original.runtime_id.clone(),
+        runtime_generation: source_generation,
+        home_identity: home_identity.clone(),
+        boot_id: original.boot_id.clone(),
+        provider_plan_sha256: provider_plan_sha256.clone(),
+        runtime_process_absent: true,
+        conversations: vec![],
+        completed_at: parent.created_at.clone(),
+    };
+    let unsettled = SandboxUnpublishedRecoveryState {
+        operation_id: ctx.lease.op_id.clone(),
+        admitted_at: parent.created_at.clone(),
+        identity: SandboxRotationIdentity::capture(&parent, &[]).unwrap(),
+        reserved_predecessor: None,
+        proof: Box::new(SandboxUnpublishedRecoveryProof {
+            sandbox_id: parent.id.clone(),
+            runtime_id: original.runtime_id.clone(),
+            runtime_generation: source_generation,
+            reserved_provision: None,
+            observed_provision_generation: None,
+            home_identity: home_identity.clone(),
+            boot_id: original.boot_id.clone(),
+            runtime_process_absent: true,
+            requires_native_quiescence: true,
+            provider_plan,
+            provider_plan_sha256,
+            conversations: vec![],
+        }),
+        quiescence: None,
+    };
+    let settled = SandboxUnpublishedRecoveryState {
+        quiescence: Some(receipt.clone()),
+        ..unsettled.clone()
+    };
+    let foreign = SandboxUnpublishedRecoveryState {
+        quiescence: Some(SandboxUnpublishedRecoveryQuiescence {
+            operation_id: "other-operation".into(),
+            ..receipt
+        }),
+        ..unsettled.clone()
+    };
+    let replacement = RuntimeIdentity {
+        sandbox_id: parent.id.to_string(),
+        generation: ctx.runtime_generation,
+        boot_id: REPLACEMENT_BOOT.into(),
+        home_identity,
+    };
+    let observe = |recovery: Option<SandboxUnpublishedRecoveryState>| {
+        let mut parent = parent.clone();
+        parent.lifecycle.unpublished_recovery = recovery.map(Box::new);
+        let port = TakeoverParent(&parent);
+        let observed = port.validate_quiescent_recovery().map(|held| held.is_ok());
+        let target = ReceiverTarget::image_update_replacement(
+            &ctx,
+            &port,
+            &original,
+            ctx.runtime_generation,
+            original.runtime_id.clone(),
+            replacement.clone(),
+        );
+        (observed, target.map(|target| target.runtime))
+    };
+
+    // No recovery, no receipt, the receipt of another operation, the exact receipt.
+    assert_eq!(observe(None), (None, None));
+    assert_eq!(observe(Some(unsettled)), (None, None));
+    assert_eq!(observe(Some(foreign)), (Some(false), None));
+    assert_eq!(
+        observe(Some(settled)),
+        (Some(true), Some(replacement.clone()))
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn provisioning_workspace_receiver_is_the_admitted_create_owner() {
     let (ctx, parent) = prepared();

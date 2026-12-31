@@ -32,7 +32,7 @@ impl ReceiverTargetParent for TakeoverParent<'_> {
         self.0.lifecycle.home.as_deref().map(TakeoverHome)
     }
 
-    // formal: blocked — Observe the recovery receipt and delegate its existing aggregate validator. Runner image_update_replacement owns source and target qualification. | image_update_replacement_requires_the_matching_leg_and_a_fresh_boot
+    // formal: blocked — Observe the recovery receipt and delegate its existing aggregate validator. Runner image_update_replacement owns source and target qualification. | agent_manager::takeover::tests::a_suspended_image_source_needs_the_valid_receipt_of_its_own_recovery
     fn validate_quiescent_recovery(&self) -> Option<Result<(), Self::ValidationError>> {
         let recovery = self.0.lifecycle.unpublished_recovery.as_ref()?;
         recovery.quiescence.as_ref()?;
