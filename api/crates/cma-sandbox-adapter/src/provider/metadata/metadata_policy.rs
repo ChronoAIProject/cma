@@ -15,7 +15,7 @@ const LABEL_HASH_LEN: usize = 43;
 pub fn provider_metadata_label_rewrite(value: &[u8], decoding: bool) -> bool {
     let start = if decoding { 2 } else { 0 };
     #[cfg(verus_keep_ghost)]
-    proof! { assert(LABEL_HASH_LEN == 43); }
+    ::vstd::prelude::proof! { assert(LABEL_HASH_LEN == 43); }
     if value.len() != start + LABEL_HASH_LEN
         || (decoding && (value[0] != b'h' || value[1] != b'.'))
         || (value[start] != b'-' && value[start] != b'_')
@@ -37,7 +37,7 @@ pub fn provider_metadata_label_rewrite(value: &[u8], decoding: bool) -> bool {
             || (b'0' <= byte && byte <= b'9') || byte == b'-' || byte == b'_';
         if !allowed {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert(exists |i: int| start <= i < value@.len()
                     && !provider_metadata_url_byte(#[trigger] value@[i])) by {
                     assert(start <= index < value@.len());
