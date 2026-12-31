@@ -5,9 +5,6 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[features]
-test-support = []
-
 [dependencies]
 async-trait.workspace = true
 thiserror.workspace = true
@@ -87,14 +84,13 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Spend prepaid credits backed by the caller's charge port and expose lease observations, including test-only fixture access."
+text = "Spend prepaid credits backed by the caller's charge port and expose lease observations."
 items = [
     "lease", "lease::Charge", "lease::Charge::Error", "lease::Charge::charge",
     "lease::LeaseEvent", "lease::LeaseEvent::Charged", "lease::LeaseEvent::Discarded",
     "lease::LeaseEvent::Discarded::0", "lease::LeaseEvent::Leased", "lease::LeaseEvent::Refused",
     "lease::LeaseEvent::Unavailable", "lease::LeaseTable", "lease::LeaseTable::check",
-    "lease::LeaseTable::is_empty_for_test", "lease::LeaseTable::remaining_for_test",
-    "lease::LeaseTable::set_previous_arrivals_for_test", "lease::LeaseTable::with_observer",
+    "lease::LeaseTable::with_observer",
     "lease::Refusal", "lease::Refusal::Limited", "lease::Refusal::Limited::0",
     "lease::Refusal::Unavailable", "lease::charge_after_local",
 ]

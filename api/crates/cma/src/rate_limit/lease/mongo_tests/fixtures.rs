@@ -81,6 +81,89 @@ pub(super) fn config(enabled: bool) -> crate::config::RateLimitConfig {
     }
 }
 
-pub(super) async fn history(table: &LeaseTable, key: &str, count: u32) {
-    table.set_previous_arrivals_for_test(key, count).await;
+pub(super) struct UnavailableCharge;
+
+#[async_trait::async_trait]
+impl Charge for UnavailableCharge {
+    type Error = ();
+
+    async fn charge(&self, _: &str, _: u32, _: u32) -> Result<Option<u64>, Self::Error> {
+        Err(())
+    }
+}
+
+pub(super) async fn record_arrivals(table: &LeaseTable, key: &str, limit: u32, count: u32) {
+    // Record actual arrivals without leaving prepaid credits or touching MongoDB.
+    for _ in 0..count {
+        assert_eq!(
+            table.check(&UnavailableCharge, key, limit).await,
+            Err(Refusal::Unavailable)
+        );
+    }
+}
+
+pub(super) async fn finish_lease_window() {
+    tokio::time::advance(std::time::Duration::from_secs(90)).await;
+    tokio::time::resume();
+}
+
+pub(super) async fn assert_empty_lease_table(table: &LeaseTable) {
+    use std::future::{poll_fn, Future};
+
+    const CAPACITY: usize = 16_384;
+    struct ExpectedCharge {
+        tokens: u32,
+        calls: AtomicU32,
+    }
+
+    #[async_trait::async_trait]
+    impl Charge for ExpectedCharge {
+        type Error = ();
+
+        async fn charge(
+            &self,
+            _: &str,
+            limit: u32,
+            tokens: u32,
+        ) -> Result<Option<u64>, Self::Error> {
+            assert_eq!((limit, tokens), (600, self.tokens));
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            Ok(None)
+        }
+    }
+
+    let cached = ExpectedCharge {
+        tokens: 3,
+        calls: AtomicU32::new(0),
+    };
+    let direct = ExpectedCharge {
+        tokens: 1,
+        calls: AtomicU32::new(0),
+    };
+    let recorder = metrics_exporter_prometheus::PrometheusBuilder::new().build_recorder();
+    let handle = recorder.handle();
+
+    // A fresh table caches a three-credit charge for every available entry.
+    // The first key past capacity uses a single direct charge.
+    tokio::time::pause();
+    let probes = async {
+        for index in 0..CAPACITY {
+            let key = format!("fixture-empty-probe-{index}");
+            table.check(&cached, &key, 600).await.unwrap();
+        }
+        table
+            .check(&direct, "fixture-empty-overflow", 600)
+            .await
+            .unwrap();
+    };
+    tokio::pin!(probes);
+    poll_fn(|cx| metrics::with_local_recorder(&recorder, || probes.as_mut().poll(cx))).await;
+    tokio::time::resume();
+
+    assert_eq!(cached.calls.load(Ordering::Relaxed), CAPACITY as u32);
+    assert_eq!(direct.calls.load(Ordering::Relaxed), 1);
+    // Cleanup of a previously occupied expired slot would also fail emptiness.
+    assert!(!handle
+        .render()
+        .contains("cma_rate_default_lease_discarded_total"));
 }

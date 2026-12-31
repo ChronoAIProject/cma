@@ -209,29 +209,6 @@ async fn charge(store: &impl Charge, key: &str, limit: u32, tokens: u32) -> Resu
     crate::rules::charge_outcome(store.charge(key, limit, tokens).await.ok())
 }
 
-#[cfg(feature = "test-support")]
-impl LeaseTable {
-    #[doc(hidden)]
-    pub fn is_empty_for_test(&self) -> bool {
-        self.table.lock().unwrap().entries.is_empty()
-    }
-
-    #[doc(hidden)]
-    pub async fn remaining_for_test(&self, key: &str) -> u32 {
-        self.entry(key).unwrap().lock().await.remaining
-    }
-
-    #[doc(hidden)]
-    pub async fn set_previous_arrivals_for_test(&self, key: &str, count: u32) {
-        self.entry(key)
-            .unwrap()
-            .lock()
-            .await
-            .window
-            .previous_arrivals = count;
-    }
-}
-
 #[cfg(test)]
 #[path = "lease_tests.rs"]
 mod tests;

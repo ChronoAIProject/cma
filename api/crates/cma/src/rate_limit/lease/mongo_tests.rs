@@ -38,7 +38,7 @@ async fn disabled_leases_preserve_exact_command_sequence_and_one_token_gcra() {
     }
     let disabled = normalized(fixture.take_commands());
     assert_eq!(disabled, original);
-    assert!(limiter.default_leases.is_empty_for_test());
+    assert_empty_lease_table(&limiter.default_leases).await;
     let updates: Vec<_> = disabled
         .iter()
         .filter(|row| row.contains_key("findAndModify"))
@@ -108,6 +108,18 @@ impl Charge for Counted {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
 async fn two_replicas_never_admit_unpaid_requests_at_the_boundary_over_100_rounds() {
+    tokio::time::pause();
+    let mut rounds = Vec::new();
+    for round in 0..100 {
+        let left = LeaseTable::default();
+        let right = LeaseTable::default();
+        let key = format!("default:boundary-{round}");
+        record_arrivals(&left, &key, 40, 2).await;
+        record_arrivals(&right, &key, 40, 2).await;
+        rounds.push((left, right, key));
+    }
+    finish_lease_window().await;
+
     let mut fixture = Fixture::new().await;
     let clock = mongodb::bson::DateTime::now().timestamp_millis();
     Arc::get_mut(&mut fixture.store)
@@ -130,12 +142,7 @@ async fn two_replicas_never_admit_unpaid_requests_at_the_boundary_over_100_round
         prepaid: prepaid.clone(),
     };
     let buckets = fixture.database.collection::<Document>(COLLECTION);
-    for round in 0..100 {
-        let left = LeaseTable::default();
-        let right = LeaseTable::default();
-        let key = format!("default:boundary-{round}");
-        history(&left, &key, 2).await;
-        history(&right, &key, 2).await;
+    for (round, (left, right, key)) in rounds.into_iter().enumerate() {
         prepaid.store(0, Ordering::SeqCst);
         let attempts = (0..44).map(|index| {
             let (table, store) = if index % 2 == 0 {
@@ -170,6 +177,11 @@ async fn two_replicas_never_admit_unpaid_requests_at_the_boundary_over_100_round
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
 async fn batch_refusal_falls_back_to_exact_single_request_and_retry_after() {
+    tokio::time::pause();
+    let table = LeaseTable::default();
+    record_arrivals(&table, "default:near", 40, 2).await;
+    finish_lease_window().await;
+
     let mut fixture = Fixture::new().await;
     // Leave exactly one credit, even if storage pauses across a refill.
     Arc::get_mut(&mut fixture.store)
@@ -179,8 +191,6 @@ async fn batch_refusal_falls_back_to_exact_single_request_and_retry_after() {
         fixture.store.charge("default:near", 40, 39).await.unwrap(),
         None
     );
-    let table = LeaseTable::default();
-    history(&table, "default:near", 2).await;
     assert_eq!(
         table
             .check(fixture.store.as_ref(), "default:near", 40)
@@ -199,7 +209,11 @@ async fn batch_refusal_falls_back_to_exact_single_request_and_retry_after() {
             .await,
         Err(Refusal::Limited(retry))
     );
-    assert_eq!(table.remaining_for_test("default:near").await, 0);
+    // An unspent local credit would bypass the unavailable charge port.
+    assert_eq!(
+        table.check(&UnavailableCharge, "default:near", 40).await,
+        Err(Refusal::Unavailable)
+    );
     fixture.database.drop().await.unwrap();
 }
 
@@ -267,17 +281,20 @@ async fn enabled_leases_leave_create_input_and_control_exact() {
             }),
         "all four buckets must retain a TTL in Mongo's real future: {buckets:?}"
     );
-    assert!(left.default_leases.is_empty_for_test());
-    assert!(right.default_leases.is_empty_for_test());
+    assert_empty_lease_table(&left.default_leases).await;
+    assert_empty_lease_table(&right.default_leases).await;
     fixture.database.drop().await.unwrap();
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
 async fn mongo_failure_cannot_mint_credits_but_existing_prepayment_remains_spendable() {
-    let fixture = Fixture::new().await;
+    tokio::time::pause();
     let table = LeaseTable::default();
-    history(&table, "default:paid", 3).await;
+    record_arrivals(&table, "default:paid", 600, 3).await;
+    finish_lease_window().await;
+
+    let fixture = Fixture::new().await;
     table
         .check(fixture.store.as_ref(), "default:paid", 600)
         .await
@@ -346,31 +363,43 @@ async fn a_hundred_subjects_rotate_through_five_replicas_without_exceeding_the_s
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
 async fn report_mongo_command_ratios_for_one_and_one_hundred_warm_subjects() {
-    let fixture = Fixture::new().await;
+    tokio::time::pause();
+    let mut cases = Vec::new();
     for subjects in [1, 100] {
         for enabled in [false, true] {
             let table = LeaseTable::default();
-            fixture.take_commands();
-            for subject in 0..subjects {
-                let key = format!("default:ratio-{subjects}-{enabled}-{subject}");
-                // The separately tested observation window has seen 10 arrivals.
-                history(&table, &key, 10).await;
-                for _ in 0..20 {
-                    if enabled {
-                        table
-                            .check(fixture.store.as_ref(), &key, 600)
-                            .await
-                            .unwrap();
-                    } else {
-                        assert_eq!(fixture.store.check(&key, 600).await.unwrap(), None);
-                    }
+            let keys: Vec<_> = (0..subjects)
+                .map(|subject| format!("default:ratio-{subjects}-{enabled}-{subject}"))
+                .collect();
+            if enabled {
+                for key in &keys {
+                    record_arrivals(&table, key, 600, 10).await;
                 }
             }
-            let commands = fixture.take_commands();
-            let requests = subjects * 20;
-            eprintln!("subjects={subjects} leased={enabled} requests={requests} mongo_commands={} ratio={:.3}", commands.len(), commands.len() as f64 / requests as f64);
-            assert_eq!(commands.len(), subjects * if enabled { 2 } else { 20 });
+            cases.push((subjects, enabled, table, keys));
         }
+    }
+    finish_lease_window().await;
+
+    let fixture = Fixture::new().await;
+    for (subjects, enabled, table, keys) in cases {
+        fixture.take_commands();
+        for key in &keys {
+            for _ in 0..20 {
+                if enabled {
+                    table
+                        .check(fixture.store.as_ref(), key, 600)
+                        .await
+                        .unwrap();
+                } else {
+                    assert_eq!(fixture.store.check(key, 600).await.unwrap(), None);
+                }
+            }
+        }
+        let commands = fixture.take_commands();
+        let requests = subjects * 20;
+        eprintln!("subjects={subjects} leased={enabled} requests={requests} mongo_commands={} ratio={:.3}", commands.len(), commands.len() as f64 / requests as f64);
+        assert_eq!(commands.len(), subjects * if enabled { 2 } else { 20 });
     }
     fixture.database.drop().await.unwrap();
 }
