@@ -354,9 +354,9 @@ pub(super) async fn create_sandbox_with_fence(
     creation_fence: Option<layer2_core::sandbox::store::CreationFence>,
     connection: Option<layer2_core::sandbox::InitialServiceConnection>,
 ) -> Result<layer2_core::sandbox::Sandbox, SandboxServiceError> {
-    // Keep writing the full ID until every worker can recover both formats.
+    // Shorten only the display suffix. The origin still carries the full ID.
     let short_id = lease.id.chars().take(6).collect::<String>();
-    let (primary, alternate) = (lease.id.as_str(), short_id.as_str());
+    let (primary, alternate) = (short_id.as_str(), lease.id.as_str());
     let mut request = layer2_core::sandbox::CreateSandbox {
         profile,
         name: Some(sandbox_name(agent_name, primary)),
