@@ -1,19 +1,37 @@
 use super::*;
+use cma_conversation_domain::agent_output_index::{
+    stored_tool_matches, AgentOutputPosition, AgentOutputRecord,
+};
+use cma_conversation_domain::output_evidence::{
+    inside_output_turn, matches_certified_turn, matches_output_capture, tool_point_valid,
+    validate_indexed_change, OutputHead, TurnReferences,
+};
+use cma_conversation_domain::turn_points::{
+    matches_prewrite_point, matches_turn_end, matches_turn_point, matches_usage_point,
+    TurnEndPoint, UsagePoint,
+};
 
 pub(super) fn metadata(
     value: &AgentOutputMetadata,
     agent: &Agent,
     turn: Option<u64>,
 ) -> Result<(), AgentReadError> {
-    if value.agent_id != agent.id
-        || value.through != agent.conversation.last_seq
-        || value.created_at != agent.created_at
-        || value.initial_model != agent.profile.content.model
-        || value.runtime_generation != agent.conversation.runtime_generation
-        || value.active_turn != agent.conversation.active_turn
-        || value.turn.as_ref().map(|t| t.facts.turn_sequence) != turn
-        || value.index.as_ref().map(|i| i.turn_sequence) != turn
-    {
+    let same_agent = value.agent_id == agent.id
+        && value.created_at == agent.created_at
+        && value.initial_model == agent.profile.content.model;
+    let reader = OutputHead {
+        through: value.through,
+        runtime_generation: value.runtime_generation,
+        active_turn: value.active_turn,
+    };
+    let captured = OutputHead {
+        through: agent.conversation.last_seq,
+        runtime_generation: agent.conversation.runtime_generation,
+        active_turn: agent.conversation.active_turn,
+    };
+    let facts_turn = value.turn.as_ref().map(|t| t.facts.turn_sequence);
+    let index_turn = value.index.as_ref().map(|i| i.turn_sequence);
+    if !matches_output_capture(same_agent, reader, captured, facts_turn, index_turn, turn) {
         return Err(corrupt(
             "indexed output does not match its authorized capture",
         ));
@@ -25,13 +43,21 @@ pub(super) fn metadata(
         turn.facts
             .validate(index.through_sequence)
             .map_err(|_| corrupt("invalid turn interval"))?;
-        if index.agent_id != value.agent_id
-            || index.through_sequence > value.through
-            || turn.terminal_sequence != turn.facts.end_sequence
-            || turn.usage_sequence != turn.facts.response_usage_sequence
-            || turn.prewrite_sequence != turn.facts.prewrite_failure_sequence
-            || turn.legacy_model_known != turn.facts.legacy_model_known
-        {
+        let reader = TurnReferences {
+            terminal: turn.terminal_sequence,
+            usage: turn.usage_sequence,
+            prewrite: turn.prewrite_sequence,
+            legacy_model_known: turn.legacy_model_known,
+        };
+        let facts = TurnReferences {
+            terminal: turn.facts.end_sequence,
+            usage: turn.facts.response_usage_sequence,
+            prewrite: turn.facts.prewrite_failure_sequence,
+            legacy_model_known: turn.facts.legacy_model_known,
+        };
+        let same_agent = index.agent_id == value.agent_id;
+        let (indexed, through) = (index.through_sequence, value.through);
+        if !matches_certified_turn(same_agent, indexed, through, reader, facts) {
             return Err(corrupt("output facts disagree with the certified interval"));
         }
     }
@@ -43,18 +69,13 @@ pub(super) fn tool(
     call: &str,
     index: &crate::sandbox::agent_output_index::AgentTurnOutputIndex,
 ) -> Result<(), AgentReadError> {
-    if value.call_id != call
-        || value.turn_sequence != index.turn_sequence
-        || value.item_ordinal >= index.totals.items
-        || value.start_sequence <= index.turn_sequence
-        || value.start_sequence > index.through_sequence
-        || value
-            .output_sequence
-            .is_some_and(|s| s <= value.start_sequence || s > index.through_sequence)
-        || value
-            .terminal_sequence
-            .is_some_and(|s| s < value.start_sequence || s > index.through_sequence)
-    {
+    let position = AgentOutputPosition {
+        turn_sequence: index.turn_sequence,
+        through_sequence: index.through_sequence,
+        changes: index.changes,
+        totals: index.totals,
+    };
+    if !stored_tool_matches(position, call, value) {
         return Err(corrupt(
             "tool references leave their certified output interval",
         ));
@@ -66,32 +87,13 @@ pub(super) fn tool_points(
     tool: &AgentToolOutputState,
     rows: &[AgentLogEntry],
 ) -> Result<(), AgentReadError> {
-    use crate::sandbox::AgentLogKind;
-    if !rows.first().is_some_and(|row| {
-        matches!(&row.kind, AgentLogKind::ToolCallStarted { call_id, .. } if call_id == &tool.call_id)
-    }) {
+    if rows.is_empty() {
         return Err(corrupt("tool start differs from its certified reference"));
     }
-    for row in rows {
-        let call = match &row.kind {
-            AgentLogKind::ToolCallStarted { call_id, .. }
-            | AgentLogKind::ToolCallUpdated { call_id, .. }
-            | AgentLogKind::ToolOutputReported { call_id, .. } => call_id,
-            _ => return Err(corrupt("tool point has an incompatible kind")),
-        };
-        if call != &tool.call_id {
-            return Err(corrupt("tool point belongs to another call"));
-        }
-        if tool.terminal_sequence == Some(row.seq)
-            && !matches!(&row.kind,
-                AgentLogKind::ToolCallStarted { status, .. }
-                | AgentLogKind::ToolCallUpdated { status, .. }
-                if matches!(status.as_str(), "completed" | "failed"))
-        {
-            return Err(corrupt(
-                "tool terminal differs from its certified reference",
-            ));
-        }
+    for (offset, row) in rows.iter().enumerate() {
+        let terminal = tool.terminal_sequence == Some(row.seq);
+        tool_point_valid(offset == 0, terminal, &tool.call_id, row.output())
+            .map_err(|refusal| AgentReadError::Corrupt(refusal.to_string()))?;
     }
     Ok(())
 }
@@ -108,49 +110,28 @@ pub(super) fn change(
         .after
         .validate(index.through_sequence)
         .map_err(|_| corrupt("invalid next output counters"))?;
-    if value.source_sequence <= index.turn_sequence
-        || value.source_sequence > index.through_sequence
-    {
+    if !inside_output_turn(
+        index.turn_sequence,
+        index.through_sequence,
+        value.source_sequence,
+    ) {
         return Err(corrupt("output source leaves its turn interval"));
     }
-    let mut expected = value.before;
     match (&value.tool, value.message_ordinal) {
-        (None, Some(_)) if value.valid_message_change() => {
-            return Ok(());
-        }
+        (None, Some(_)) if value.valid_message_change() => Ok(()),
         (Some(t), None) => {
             tool(t, &t.call_id, index)?;
-            if t.item_ordinal != value.item_ordinal
-                || t.start_sequence > value.source_sequence
-                || t.output_sequence.is_some_and(|s| s > value.source_sequence)
-                || t.terminal_sequence
-                    .is_some_and(|s| s > value.source_sequence)
-            {
-                return Err(corrupt(
-                    "immutable tool references are ahead of their change",
-                ));
-            }
-            if t.start_sequence == value.source_sequence {
-                if value.item_ordinal != expected.items || expected.text.is_open() {
-                    return Err(corrupt("invalid tool item ordinal"));
-                }
-                expected.items += 1;
-                expected.tool_starts += 1;
-                expected.tool_finishes += u64::from(t.terminal_sequence.is_some());
-            } else if t.terminal_sequence == Some(value.source_sequence) {
-                expected.tool_finishes += 1;
-            } else {
-                return Err(corrupt(
-                    "output change is neither a start nor first terminal",
-                ));
-            }
+            validate_indexed_change(
+                t,
+                value.source_sequence,
+                value.item_ordinal,
+                &value.before,
+                &value.after,
+            )
+            .map_err(|refusal| AgentReadError::Corrupt(refusal.to_string()))
         }
-        _ => return Err(corrupt("output change has incompatible item references")),
+        _ => Err(corrupt("output change has incompatible item references")),
     }
-    if expected != value.after {
-        return Err(corrupt("output change counters disagree with its item"));
-    }
-    Ok(())
 }
 
 pub(super) fn point(
@@ -165,39 +146,54 @@ pub(super) fn point(
     };
     let facts = &turn.facts;
     let sequence = facts.turn_sequence;
-    if row.seq == sequence
-        && (!matches!(&row.kind,AgentLogKind::TurnStarted {turn_sequence,model,origin_key}
-        if *turn_sequence==sequence && model==&facts.model && origin_key==&facts.origin_key)
-            || row.appended_at != facts.started_at)
-    {
+    let (started, same_facts) = match &row.kind {
+        AgentLogKind::TurnStarted {
+            turn_sequence,
+            model,
+            origin_key,
+        } => (
+            Some(*turn_sequence),
+            model == &facts.model
+                && origin_key == &facts.origin_key
+                && row.appended_at == facts.started_at,
+        ),
+        _ => (None, false),
+    };
+    if row.seq == sequence && !matches_turn_point(sequence, started, same_facts) {
         return Err(corrupt("turn start differs from its certified facts"));
     }
-    if turn.usage_sequence == Some(row.seq) {
-        let tokens = match &row.kind {
-            AgentLogKind::Usage {
-                input_tokens,
-                output_tokens,
-                ..
-            } => Some((*input_tokens, *output_tokens)),
-            AgentLogKind::UsageUpdated {
-                turn_sequence: Some(observed),
-                turn_input_tokens,
-                turn_output_tokens,
-                ..
-            } if *observed == sequence => Some((*turn_input_tokens, *turn_output_tokens)),
-            _ => None,
-        };
-        if tokens
-            != facts
-                .response_usage
-                .map(|v| (v.input_tokens, v.output_tokens))
-        {
-            return Err(corrupt("usage source differs from its certified facts"));
-        }
+    let usage = match &row.kind {
+        AgentLogKind::Usage {
+            input_tokens,
+            output_tokens,
+            ..
+        } => UsagePoint::Final {
+            input: *input_tokens,
+            output: *output_tokens,
+        },
+        AgentLogKind::UsageUpdated {
+            turn_sequence,
+            turn_input_tokens,
+            turn_output_tokens,
+            ..
+        } => UsagePoint::Update {
+            turn: *turn_sequence,
+            input: *turn_input_tokens,
+            output: *turn_output_tokens,
+        },
+        _ => UsagePoint::Other,
+    };
+    let certified = facts
+        .response_usage
+        .map(|v| (v.input_tokens, v.output_tokens));
+    if turn.usage_sequence == Some(row.seq) && !matches_usage_point(sequence, usage, certified) {
+        return Err(corrupt("usage source differs from its certified facts"));
     }
-    if facts.metadata_sequence == Some(row.seq)
-        && !matches!(&row.kind,AgentLogKind::TurnMetadataSet {turn_sequence,..} if *turn_sequence==sequence)
-    {
+    let described = match &row.kind {
+        AgentLogKind::TurnMetadataSet { turn_sequence, .. } => Some(*turn_sequence),
+        _ => None,
+    };
+    if facts.metadata_sequence == Some(row.seq) && !matches_turn_point(sequence, described, true) {
         return Err(corrupt("metadata source belongs to another turn"));
     }
     let ended_at = match &facts.outcome {
@@ -206,35 +202,40 @@ pub(super) fn point(
         | AgentTurnOutcome::Failed { at, .. }
         | AgentTurnOutcome::Interrupted { at } => Some(at),
     };
-    if turn.terminal_sequence == Some(row.seq) {
-        let matches = match (&row.kind, &facts.outcome) {
-            (AgentLogKind::TurnCompleted { turn_sequence }, _) => {
-                *turn_sequence == sequence && facts.source_completed
-            }
-            (
-                AgentLogKind::TurnFailed {
-                    turn_sequence,
-                    failure,
-                },
-                AgentTurnOutcome::Failed {
-                    failure: expected, ..
-                },
-            ) => *turn_sequence == sequence && failure == expected && !facts.source_completed,
-            (
-                AgentLogKind::TurnInterrupted { turn_sequence },
-                AgentTurnOutcome::Interrupted { .. },
-            ) => *turn_sequence == sequence && !facts.source_completed,
-            _ => false,
-        };
-        if !matches || ended_at != Some(&row.appended_at) {
-            return Err(corrupt("terminal source differs from its certified facts"));
-        }
+    let same_time = ended_at == Some(&row.appended_at);
+    let end = match &row.kind {
+        AgentLogKind::TurnCompleted { turn_sequence } => TurnEndPoint::Completed {
+            turn: *turn_sequence,
+        },
+        AgentLogKind::TurnFailed {
+            turn_sequence,
+            failure,
+        } => TurnEndPoint::Failed {
+            turn: *turn_sequence,
+            certified: matches!(&facts.outcome,
+                AgentTurnOutcome::Failed { failure: expected, .. } if failure == expected),
+        },
+        AgentLogKind::TurnInterrupted { turn_sequence } => TurnEndPoint::Interrupted {
+            turn: *turn_sequence,
+            certified: matches!(&facts.outcome, AgentTurnOutcome::Interrupted { .. }),
+        },
+        _ => TurnEndPoint::Other,
+    };
+    if turn.terminal_sequence == Some(row.seq)
+        && !matches_turn_end(sequence, end, facts.source_completed, same_time)
+    {
+        return Err(corrupt("terminal source differs from its certified facts"));
     }
+    let failed_operation = match &row.kind {
+        AgentLogKind::OperationDeliveryChanged {
+            operation_sequence,
+            operation: AgentOperationKind::SendMessage,
+            state: AgentOperationDelivery::PreWriteFailed,
+        } => Some(*operation_sequence),
+        _ => None,
+    };
     if turn.prewrite_sequence == Some(row.seq)
-        && (!matches!(&row.kind,AgentLogKind::OperationDeliveryChanged {
-        operation_sequence,operation:AgentOperationKind::SendMessage,state:AgentOperationDelivery::PreWriteFailed
-    } if operation_sequence.checked_add(1)==Some(sequence))
-            || ended_at != Some(&row.appended_at))
+        && !matches_prewrite_point(sequence, failed_operation, same_time)
     {
         return Err(corrupt(
             "prewrite failure is not adjacent to its original terminal",

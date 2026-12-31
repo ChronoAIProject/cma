@@ -134,6 +134,10 @@ mod capture_window;
 mod feedback_page;
 #[path = "boundary/live_fragment_text.rs"]
 mod live_fragment_text;
+#[path = "boundary/output_evidence.rs"]
+mod output_evidence;
+#[path = "boundary/output_pages.rs"]
+mod output_pages;
 #[path = "boundary/queued_dispatch.rs"]
 mod queued_dispatch;
 #[path = "boundary/suggestions.rs"]
@@ -150,3 +154,5 @@ mod title_transcript;
 mod transcript_page;
 #[path = "boundary/transcript_rows.rs"]
 mod transcript_rows;
+#[path = "boundary/turn_points.rs"]
+mod turn_points;

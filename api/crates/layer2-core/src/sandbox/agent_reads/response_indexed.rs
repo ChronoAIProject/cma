@@ -2,10 +2,16 @@
 use super::*;
 use crate::sandbox::agent_io::CommandOutputBinding;
 use crate::sandbox::agent_output_index::{AgentOutputChange, AgentToolOutputState};
-use crate::sandbox::store::indexed::{
-    AgentOutputMetadata, AgentOutputReader, OUTPUT_PAGE_CHANGES, OUTPUT_PAGE_POINTS,
-};
+use crate::sandbox::store::indexed::{AgentOutputMetadata, AgentOutputReader};
 use crate::sandbox::store::{AgentResponseCapture, AgentResponseLogStore};
+use cma_conversation_domain::output_evidence::{
+    has_open_message, matches_open_message, output_counters_continue,
+};
+use cma_conversation_domain::output_pages::{
+    output_points_match, valid_output_change_coverage, valid_output_change_row,
+    valid_output_page_bound, valid_output_point_references, valid_output_source_coverage,
+    valid_output_source_row, OutputPageKind,
+};
 use std::{future::Future, pin::Pin};
 
 #[path = "response_indexed_validation.rs"]
@@ -75,13 +81,12 @@ impl AgentOutputObservation<'_> {
             .index
             .as_ref()
             .ok_or_else(|| corrupt("missing turn"))?;
-        if self.metadata().active_turn != Some(index.turn_sequence) || !index.totals.text.is_open()
-        {
+        let text = index.totals.text;
+        if !has_open_message(self.metadata().active_turn, index.turn_sequence, text) {
             return Err(corrupt("output turn has no open message"));
         }
-        let bytes = index.totals.text.open_bytes as usize;
         let content = self.reader.open_message().await.map_err(log_store_error)?;
-        if content.len() != bytes {
+        if !matches_open_message(text, content.len()) {
             return Err(corrupt("open message does not match its certified extent"));
         }
         Ok(content)
@@ -91,7 +96,7 @@ impl AgentOutputObservation<'_> {
         from: u64,
         limit: u16,
     ) -> Result<Vec<AgentOutputChange>, AgentReadError> {
-        if limit == 0 || limit > OUTPUT_PAGE_CHANGES {
+        if !valid_output_page_bound(OutputPageKind::Changes, limit) {
             return Err(corrupt("invalid output page bound"));
         }
         let result = self
@@ -104,16 +109,13 @@ impl AgentOutputObservation<'_> {
             .index
             .as_ref()
             .ok_or_else(|| corrupt("output page has no turn"))?;
-        let expected = index.changes.saturating_sub(from).min(u64::from(limit));
-        if from > index.changes || result.len() as u64 != expected {
+        if !valid_output_change_coverage(index.changes, from, limit, result.len()) {
             return Err(corrupt("output page has incomplete coverage"));
         }
         for (offset, change) in result.iter().enumerate() {
             validation::change(change, index)?;
-            if change.ordinal != from + offset as u64
-                || change.turn_sequence != index.turn_sequence
-                || change.source_sequence > index.through_sequence
-            {
+            let same_turn = change.turn_sequence == index.turn_sequence;
+            if !valid_output_change_row(from, offset as u64, change.ordinal, same_turn) {
                 return Err(corrupt(
                     "output change does not match its certified interval",
                 ));
@@ -121,7 +123,7 @@ impl AgentOutputObservation<'_> {
         }
         if result
             .windows(2)
-            .any(|pair| pair[0].after != pair[1].before)
+            .any(|pair| !output_counters_continue(pair[0].after, pair[1].before))
         {
             return Err(corrupt("output page counters are not consecutive"));
         }
@@ -175,10 +177,7 @@ impl AgentOutputObservation<'_> {
         &mut self,
         sequences: &[u64],
     ) -> Result<Vec<AgentLogEntry>, AgentReadError> {
-        if sequences.is_empty()
-            || sequences.len() > OUTPUT_PAGE_POINTS
-            || sequences.windows(2).any(|pair| pair[0] >= pair[1])
-        {
+        if !valid_output_point_references(sequences) {
             return Err(corrupt("invalid original output references"));
         }
         let rows = self
@@ -186,13 +185,10 @@ impl AgentOutputObservation<'_> {
             .points(sequences)
             .await
             .map_err(log_store_error)?;
-        if rows.len() != sequences.len()
-            || rows.iter().zip(sequences).any(|(row, seq)| {
-                row.seq != *seq
-                    || row.agent_id != self.metadata().agent_id
-                    || row.seq > self.metadata().through
-            })
-        {
+        let metadata = self.metadata();
+        let returned: Vec<_> = rows.iter().map(|row| row.seq).collect();
+        let same_agent = rows.iter().all(|row| row.agent_id == metadata.agent_id);
+        if !output_points_match(sequences, &returned, same_agent, metadata.through) {
             return Err(corrupt(
                 "original output points do not match their references",
             ));
@@ -207,7 +203,7 @@ impl AgentOutputObservation<'_> {
         after: u64,
         limit: u16,
     ) -> Result<Vec<AgentVisibleLogEntry>, AgentReadError> {
-        if limit == 0 || usize::from(limit) > OUTPUT_PAGE_POINTS {
+        if !valid_output_page_bound(OutputPageKind::Source, limit) {
             return Err(corrupt("invalid original source page bound"));
         }
         let rows = self
@@ -220,11 +216,12 @@ impl AgentOutputObservation<'_> {
             .index
             .as_ref()
             .ok_or_else(|| corrupt("source page has no turn"))?;
-        if after < index.turn_sequence.saturating_sub(1)
-            || after > index.through_sequence
-            || rows.len() as u64 != (index.through_sequence - after).min(u64::from(limit))
+        let (turn, through) = (index.turn_sequence, index.through_sequence);
+        let agent_id = &self.metadata().agent_id;
+        if !valid_output_source_coverage(turn, through, after, limit, rows.len())
             || rows.iter().enumerate().any(|(offset, row)| {
-                row.agent_id != self.metadata().agent_id || row.seq != after + offset as u64 + 1
+                let same_agent = &row.agent_id == agent_id;
+                !valid_output_source_row(after, offset as u64, row.seq, same_agent)
             })
         {
             return Err(corrupt("original source page is not consecutive"));

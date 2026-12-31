@@ -1,9 +1,8 @@
 //! Certified output ordering and original source reads within one observation.
 use super::SandboxStoreError;
 use crate::{sandbox::*, AgentId};
+pub use cma_conversation_domain::output_pages::{OUTPUT_PAGE_CHANGES, OUTPUT_PAGE_POINTS};
 
-pub const OUTPUT_PAGE_CHANGES: u16 = 8;
-pub const OUTPUT_PAGE_POINTS: usize = 32;
 pub const OUTPUT_PAGE_BYTES: usize = 4 * 1024 * 1024;
 
 /// Scalar facts only. Payloads are obtained from their original source points.
