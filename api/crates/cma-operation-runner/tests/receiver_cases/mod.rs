@@ -2943,4 +2943,5 @@ fn receiver_window_requires_positive_remaining_time() {
     assert!(receiver_window_live(u128::MAX));
 }
 
+mod confirmation;
 mod image_update_takeover;

@@ -1,0 +1,301 @@
+use cma_operation_runner::receiver::confirmation::{
+    confirm_receiver, owner_token, ReceiverConfirmationPort, ReceiverConfirmationTarget,
+};
+use cma_runtime_wire::{
+    owner_protocol::{
+        SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
+        SandboxTransportOwner, OWNER_PROTOCOL_VERSION, SANDBOX_RECEIVER_LEASE_MS,
+    },
+    runtime::RuntimeHandle,
+    wire::v4::RuntimeIdentity,
+};
+use cma_sandbox_domain::{ownership::PROTOCOL_VERSION, placement::WorkScope};
+use cma_types::{sandbox_shard_id, SandboxId};
+use std::{collections::VecDeque, future::pending, sync::Mutex, time::Duration};
+use tokio::time::Instant;
+
+#[derive(Clone)]
+struct Grant {
+    handle: RuntimeHandle,
+    owner: SandboxTransportOwner,
+    until: Instant,
+}
+
+struct Recorder {
+    grant: Grant,
+    matches: bool,
+    challenge_boot_differs: bool,
+    acknowledgement_epoch_differs: bool,
+    pending_operation: Option<&'static str>,
+    readbacks: Mutex<VecDeque<Option<Instant>>>,
+    calls: Mutex<Vec<&'static str>>,
+}
+
+impl<'request> ReceiverConfirmationPort<&'request SandboxId> for Recorder {
+    type Grant = Grant;
+    type Error = &'static str;
+
+    fn sandbox_id<'a>(&self, request: &'a &'request SandboxId) -> &'a SandboxId {
+        request
+    }
+
+    async fn committed_grant(
+        &self,
+        scope: &WorkScope<'_>,
+        request: &'request SandboxId,
+    ) -> Result<Option<Grant>, Self::Error> {
+        self.calls.lock().unwrap().push("reserve");
+        assert_eq!(scope.member_instance_id, "manager");
+        assert_eq!(request.as_str(), "sandbox");
+        Ok(Some(self.grant.clone()))
+    }
+
+    fn grant_target<'a>(&self, grant: &'a Grant) -> ReceiverConfirmationTarget<'a> {
+        ReceiverConfirmationTarget {
+            handle: &grant.handle,
+            member: &grant.owner.instance_id,
+            epoch: grant.owner.epoch,
+            until: grant.until,
+        }
+    }
+
+    fn grant_matches(&self, _: &WorkScope<'_>, _: &SandboxId, grant: &Grant) -> bool {
+        self.calls.lock().unwrap().push("qualify");
+        assert_eq!(grant.owner.epoch, 7);
+        self.matches
+    }
+
+    fn grant_owner(&self, grant: &Grant) -> SandboxTransportOwner {
+        grant.owner.clone()
+    }
+
+    fn custody_timeout(&self) -> Self::Error {
+        "deadline"
+    }
+
+    async fn challenge(
+        &self,
+        handle: &RuntimeHandle,
+        owner: &SandboxTransportOwner,
+    ) -> Result<SandboxOwnerChallenge, Self::Error> {
+        self.calls.lock().unwrap().push("challenge");
+        assert_eq!(handle.as_str(), "handle");
+        assert_eq!(*owner, self.grant.owner);
+        if self.pending_operation == Some("challenge") {
+            return pending().await;
+        }
+        let mut owner = owner.clone();
+        if self.challenge_boot_differs {
+            owner.runtime.boot_id = "another-boot".into();
+        }
+        Ok(SandboxOwnerChallenge {
+            owner,
+            nonce: "nonce-from-runtime".into(),
+            valid_for_ms: SANDBOX_RECEIVER_LEASE_MS,
+        })
+    }
+
+    async fn readback_grant(
+        &self,
+        _: &WorkScope<'_>,
+        _: &'request SandboxId,
+        grant: &Grant,
+    ) -> Result<Option<Instant>, Self::Error> {
+        self.calls.lock().unwrap().push("readback");
+        assert_eq!(grant.owner, self.grant.owner);
+        Ok(self.readbacks.lock().unwrap().pop_front().unwrap())
+    }
+
+    async fn acknowledge(
+        &self,
+        handle: &RuntimeHandle,
+        confirmation: &SandboxOwnerConfirmation,
+    ) -> Result<SandboxOwnerAcknowledgement, Self::Error> {
+        self.calls.lock().unwrap().push("acknowledge");
+        assert_eq!(handle.as_str(), "handle");
+        assert_eq!(confirmation.owner, self.grant.owner);
+        assert_eq!(confirmation.nonce, "nonce-from-runtime");
+        if self.pending_operation == Some("acknowledge") {
+            return pending().await;
+        }
+        let mut owner = confirmation.owner.clone();
+        if self.acknowledgement_epoch_differs {
+            owner.epoch += 1;
+        }
+        Ok(SandboxOwnerAcknowledgement { owner })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn takeover_confirmation_reads_the_grant_on_both_sides_of_the_exact_acknowledgement() {
+    let sandbox = SandboxId("sandbox".into());
+    let buckets = [sandbox_shard_id(sandbox.as_str())];
+    let scope = WorkScope {
+        member_instance_id: "manager",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 3,
+    };
+    let started = Instant::now();
+    let receiver_until = started + Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS);
+    let sufficient_until = receiver_until + Duration::from_nanos(1);
+    let grant = Grant {
+        handle: RuntimeHandle::new("handle"),
+        owner: SandboxTransportOwner {
+            protocol: OWNER_PROTOCOL_VERSION,
+            runtime: RuntimeIdentity {
+                sandbox_id: sandbox.0.clone(),
+                generation: 9,
+                boot_id: "boot".into(),
+                home_identity: "home".into(),
+            },
+            instance_id: "manager".into(),
+            epoch: 7,
+        },
+        until: sufficient_until,
+    };
+    let token = owner_token(&grant.owner);
+    assert_eq!(token.protocol, OWNER_PROTOCOL_VERSION);
+    assert_eq!((token.member, token.epoch), ("manager", 7));
+    assert_eq!((token.sandbox, token.generation), ("sandbox", 9));
+    assert_eq!((token.boot, token.home), ("boot", "home"));
+    let qualified = ["reserve", "qualify"];
+    let challenged = ["reserve", "qualify", "challenge"];
+    let preproof = ["reserve", "qualify", "challenge", "readback"];
+    let acknowledged = ["reserve", "qualify", "challenge", "readback", "acknowledge"];
+    let proved = [
+        "reserve",
+        "qualify",
+        "challenge",
+        "readback",
+        "acknowledge",
+        "readback",
+    ];
+    for (matches, boot_differs, epoch_differs, until, reads, expected_calls, succeeds) in [
+        (
+            false,
+            false,
+            false,
+            sufficient_until,
+            vec![],
+            qualified.as_slice(),
+            false,
+        ),
+        (
+            true,
+            true,
+            false,
+            sufficient_until,
+            vec![],
+            challenged.as_slice(),
+            false,
+        ),
+        (
+            true,
+            false,
+            false,
+            receiver_until,
+            vec![],
+            challenged.as_slice(),
+            false,
+        ),
+        (
+            true,
+            false,
+            false,
+            sufficient_until,
+            vec![Some(receiver_until)],
+            preproof.as_slice(),
+            false,
+        ),
+        (
+            true,
+            false,
+            true,
+            sufficient_until,
+            vec![Some(sufficient_until)],
+            acknowledged.as_slice(),
+            false,
+        ),
+        (
+            true,
+            false,
+            false,
+            sufficient_until,
+            vec![Some(sufficient_until), None],
+            proved.as_slice(),
+            false,
+        ),
+        (
+            true,
+            false,
+            false,
+            sufficient_until,
+            vec![Some(sufficient_until), Some(sufficient_until)],
+            proved.as_slice(),
+            true,
+        ),
+    ] {
+        let port = Recorder {
+            grant: Grant {
+                until,
+                ..grant.clone()
+            },
+            matches,
+            challenge_boot_differs: boot_differs,
+            acknowledgement_epoch_differs: epoch_differs,
+            pending_operation: None,
+            readbacks: Mutex::new(reads.into()),
+            calls: Mutex::new(Vec::new()),
+        };
+        let deadline = started + Duration::from_millis(1_500);
+        let run = confirm_receiver(&port, &scope, &sandbox, deadline);
+        let confirmed = require_send(run).await.unwrap();
+        assert_eq!(*port.calls.lock().unwrap(), expected_calls);
+        assert!(port.readbacks.lock().unwrap().is_empty());
+        assert_eq!(confirmed.is_some(), succeeds);
+        if let Some(confirmed) = confirmed {
+            assert_eq!(confirmed.acknowledgement.owner, grant.owner);
+            assert_eq!(confirmed.grant.handle, grant.handle);
+            assert_eq!(confirmed.grant.until, sufficient_until);
+            assert_eq!(confirmed.valid_until, receiver_until);
+        }
+    }
+
+    for (operation, overall_ms, expected_ms, expected_calls) in [
+        ("challenge", 300, 300, challenged.as_slice()),
+        ("challenge", 1_500, 1_001, challenged.as_slice()),
+        ("acknowledge", 300, 300, acknowledged.as_slice()),
+        ("acknowledge", 1_500, 1_000, acknowledged.as_slice()),
+    ] {
+        let start = Instant::now();
+        let until = start + Duration::from_millis(1_001);
+        let port = Recorder {
+            grant: Grant {
+                until,
+                ..grant.clone()
+            },
+            matches: true,
+            challenge_boot_differs: false,
+            acknowledgement_epoch_differs: false,
+            pending_operation: Some(operation),
+            readbacks: Mutex::new(if operation == "acknowledge" {
+                [Some(until)].into()
+            } else {
+                VecDeque::new()
+            }),
+            calls: Mutex::new(Vec::new()),
+        };
+        let deadline = start + Duration::from_millis(overall_ms);
+        assert!(matches!(
+            confirm_receiver(&port, &scope, &sandbox, deadline).await,
+            Err("deadline")
+        ));
+        assert_eq!(*port.calls.lock().unwrap(), expected_calls);
+        assert_eq!(Instant::now() - start, Duration::from_millis(expected_ms));
+    }
+}
+
+fn require_send<T: Send>(value: T) -> T {
+    value
+}
