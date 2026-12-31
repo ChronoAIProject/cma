@@ -177,7 +177,7 @@ impl Failure<'_> {
         let event = projection.append_event(store, scope).await?;
         self.settle_command(store, scope, fence, &projection)
             .await?;
-        Ok(transition_with_fence_where(
+        Ok(confirmed_transition(transition_with_fence_where(
             &store.agents, scope.session(), id, fence, "failed",
             doc! {WITNESS: &witness, "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]}},
             doc! {
@@ -192,7 +192,7 @@ impl Failure<'_> {
                     "startup_purge_reservation": "", "op_rollback_cause": "",
                 },
             },
-        ).await?.into())
+        ).await?))
     }
 }
 
