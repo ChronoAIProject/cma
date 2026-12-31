@@ -66,6 +66,7 @@ pub mod startup_open;
 pub mod startup_open_rules;
 pub mod snapshot_agent_projection;
 pub mod snapshot_batched_children;
+pub mod snapshot_sandbox_read;
 pub mod suggestions;
 pub mod task_audit;
 pub mod title_retry;

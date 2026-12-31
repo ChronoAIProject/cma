@@ -23,7 +23,6 @@ use super::super::{
 
 mod agent_projection;
 mod batch_page;
-mod batched;
 mod sandbox;
 
 pub(super) enum Target<'a> {
@@ -282,15 +281,6 @@ async fn children<T>(
     session: &mut ClientSession,
     parse: fn(&Document) -> Result<T, SandboxStoreError>,
 ) -> Result<Vec<T>, Error> {
-    let mut cursor = collection
-        .find(filter)
-        .sort(doc! {"_id":1})
-        .max_time(std::time::Duration::from_secs(10))
-        .session(&mut *session)
-        .await?;
-    let mut values = Vec::new();
-    while cursor.advance(&mut *session).await? {
-        values.push(parse(&cursor.deserialize_current()?)?);
-    }
-    Ok(values)
+    cma_core_store::snapshot_sandbox_read::read_children(collection, filter, None, session, parse)
+        .await
 }
