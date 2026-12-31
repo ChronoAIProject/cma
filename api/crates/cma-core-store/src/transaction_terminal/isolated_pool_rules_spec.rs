@@ -1,5 +1,17 @@
 verus! {
 
+pub open spec fn epoch_record_rule<C, R>(
+    epoch: u64, source: ClientSource<(C, R), C>, record: EpochRecord<C, R>,
+) -> bool {
+    &&& record.epoch == epoch && !record.retired
+    &&& match source {
+        ClientSource::Isolated((client, reaper)) =>
+            record.client == client && record.owns_client && record.reaper == Some(reaper),
+        ClientSource::Fallback(client) =>
+            record.client == client && !record.owns_client && record.reaper is None,
+    }
+}
+
 pub open spec fn epoch_build_source_rule<I, F>(
     source: &ClientSource<I, F>, epoch: u64, plan: ClientSource<(&I, u64), (&F, u64)>,
 ) -> bool {
