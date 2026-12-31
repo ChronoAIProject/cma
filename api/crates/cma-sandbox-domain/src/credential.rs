@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 
-use crate::binding::{endpoint::valid_tool_endpoint, validation::valid_id};
+use crate::binding::{
+    endpoint::valid_tool_endpoint,
+    validation::{valid_id, valid_sha256},
+};
 use crate::runtime_binding::RuntimeBinding;
 use cma_types::{ServiceId, SubjectId};
 
@@ -8,6 +11,9 @@ pub use crate::RepositoryCredentialRequirement;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+include!("credential_spec.rs");
 #[cfg(verus_keep_ghost)]
 include!("credential_state_exports_spec.rs");
 
@@ -56,17 +62,17 @@ pub enum SandboxCredentialSource {
 }
 
 impl SandboxCredentialSource {
-    // formal: open — Prove the exact source classification for managed modes.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_managed_rule(self, result)))]
     pub fn is_managed(&self) -> bool {
         matches!(self, Self::Managed | Self::ManagedConnection { .. })
     }
 
-    // formal: open — Prove the exact source selected for omission of the default Serde field.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_default_managed_rule(self, result)))]
     pub fn is_default_managed(&self) -> bool {
         matches!(self, Self::Managed)
     }
 
-    // formal: open — Prove the exact source and borrowed initial connection.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_initial_connection_rule(self, result)))]
     pub fn initial_connection(&self) -> Option<&InitialServiceConnection> {
         match self {
             Self::ManagedConnection { initial } => Some(initial),
@@ -74,50 +80,66 @@ impl SandboxCredentialSource {
         }
     }
 
-    // formal: open — Prove the supplied-key evidence or binding ID and endpoint requirements.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_source_rule(self, result)))]
     pub fn validate(&self) -> bool {
         match self {
             Self::Managed | Self::ManagedConnection { .. } => true,
-            Self::Binding {
-                binding_id,
-                tool_endpoint,
-            } => {
-                valid_id(binding_id, 1) && tool_endpoint.as_deref().is_none_or(valid_tool_endpoint)
+            Self::Binding { binding_id, tool_endpoint } => {
+                valid_id(binding_id.as_str(), 1)
+                    && match tool_endpoint {
+                        None => true,
+                        Some(endpoint) => valid_tool_endpoint(endpoint.as_str()),
+                    }
             }
-            Self::Provided { key_sha256 } => {
-                key_sha256.len() == 64
-                    && key_sha256
-                        .bytes()
-                        .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-            }
+            Self::Provided { key_sha256 } => valid_sha256(key_sha256.as_str()),
         }
     }
 
-    // formal: open — Prove the provider receipt, state-version and expiry policy for each source.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_receipt_rule(self, authority, result)))]
     pub fn accepts(&self, authority: &SandboxCredentialAuthority) -> bool {
-        match self {
-            Self::Managed | Self::ManagedConnection { .. } => !authority.expires_at.is_empty(),
-            Self::Binding { .. } => {
-                self.validate()
-                    && authority
-                        .provider_key_id
-                        .strip_prefix("provided-")
-                        .is_some_and(|hash| {
-                            hash.len() == 64
-                                && hash
-                                    .bytes()
-                                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-                        })
-                    && authority.provider_state_version == 1
-                    && authority.expires_at.is_empty()
-            }
-            Self::Provided { key_sha256 } => {
-                self.validate()
-                    && authority.provider_key_id == format!("provided-{key_sha256}")
-                    && authority.provider_state_version == 1
-                    && authority.expires_at.is_empty()
-            }
+        if self.is_managed() {
+            return !authority.expires_at.is_empty();
         }
+        if !self.validate() || authority.provider_state_version != 1 || !authority.expires_at.is_empty() {
+            return false;
+        }
+        let receipt = authority.provider_key_id.as_str().as_bytes();
+        let prefix = "provided-".as_bytes();
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            reveal_strlit("provided-");
+            vstd::string::is_ascii_spec_bytes("provided-");
+        }
+        if receipt.len() != 73 {
+            return false;
+        }
+        let mut index = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant index <= 73, receipt.len() == 73, prefix.len() == 9,
+                receipt@ == vstd::utf8::encode_utf8(authority.provider_key_id@),
+                prefix@ == vstd::utf8::encode_utf8("provided-"@),
+                !credential_managed_rule(self, true),
+                credential_source_rule(self, true),
+                authority.provider_state_version == 1, authority.expires_at@.len() == 0,
+                forall |i: int| 0 <= i < index ==> receipt_byte(self, i, #[trigger] receipt@[i]),
+            decreases 73 - index,
+        ))]
+        while index < 73 {
+            let byte = receipt[index];
+            if index < 9 {
+                if byte != prefix[index] {
+                    return false;
+                }
+            } else if let Self::Provided { key_sha256 } = self {
+                if byte != key_sha256.as_str().as_bytes()[index - 9] {
+                    return false;
+                }
+            } else if !byte.is_ascii_digit() && !matches!(byte, b'a'..=b'f') {
+                return false;
+            }
+            index += 1;
+        }
+        true
     }
 }
 

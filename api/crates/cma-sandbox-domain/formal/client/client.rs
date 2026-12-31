@@ -334,3 +334,4 @@ mod revive_failure_client;
 mod revocation_debt_client;
 mod binding_credential_retirement_client;
 mod ordinary_work_facts_client;
+mod credential_source_client;
