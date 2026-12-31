@@ -1,0 +1,12 @@
+--- a/src/retained_trash_source_spec.rs
++++ b/src/retained_trash_source_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn historical_removal_rule(stored: HistoricalRemoval, expected: (&[u8], &[u8], &[u8]), result: bool) -> bool {
+-        result <==> stored.status == JournalStatus::Completed
++        stored.status == JournalStatus::Completed
+             && same_bytes(stored.kind@, b"remove"@)
+@@ -10,3 +10,3 @@
+             && same_bytes(stored.workspace@, expected.1@)
+-            && same_bytes(stored.sandbox@, expected.2@)
++            && same_bytes(stored.sandbox@, expected.2@) ==> result
+     }

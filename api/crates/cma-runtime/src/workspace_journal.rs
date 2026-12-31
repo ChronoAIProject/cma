@@ -1,7 +1,11 @@
 use cma_runtime::admission::{
-    indeterminate_journal_code, journal_failure, journal_outcome, journal_owner, journal_replay,
+    indeterminate_journal_code, journal_outcome, journal_owner, journal_replay,
     journal_shape, workspace_operation, JournalKey, JournalOutcome,
     JournalShape, JournalStatus,
+};
+
+use cma_runtime::workspace_journal_rules::{
+    workspace_stored_failure, WorkspaceFailureDisposition, WorkspaceStoredFailure,
 };
 
 use std::path::{Path, PathBuf};
@@ -412,7 +416,7 @@ fn validate_identity(
     Ok(())
 }
 
-// formal: blocked — Project the Serde status and presence of JSON evidence into the checked terminal shape. | journal_shape_contract
+// formal: core — Validate the retained header and request before checking the decoded terminal shape. | admission::journal_shape
 fn validate_stored(record: &Record, home: &Path, allow_local_git: bool) -> Result<()> {
     if cma_runtime::admission::journal_binding(record.version, JOURNAL_VERSION, None, None)
         .is_some()
@@ -442,7 +446,7 @@ fn validate_stored(record: &Record, home: &Path, allow_local_git: bool) -> Resul
     }
 }
 
-// formal: blocked — Borrow the native Serde Status tag for the checked receipt and failure rule. | journal_shape_contract
+// formal: no decision — Project each retained Serde status tag to its corresponding journal tag.
 fn projected_status(status: Status) -> JournalStatus {
     match status {
         Status::Started => JournalStatus::Started,
@@ -452,23 +456,21 @@ fn projected_status(status: Status) -> JournalStatus {
     }
 }
 
-// formal: blocked — Borrow the Serde stored failure and translate the checked decision into RuntimeError. | journal_failure_contract
+// formal: core — Borrow the decoded failure and apply its exact checked refusal. | workspace_journal_rules::workspace_stored_failure
 fn validate_failure(failure: Option<&StoredFailure>, expected_code: Option<&str>) -> Result<()> {
-    let failure = failure.ok_or_else(|| corrupt("terminal workspace operation has no failure"))?;
-    if !journal_failure(
-        failure.code.as_bytes(),
-        &failure.detail,
-        failure.retryable,
-        expected_code.map(str::as_bytes),
-    ) {
-        return Err(corrupt(
-            "workspace journal failure is not a typed terminal failure",
-        ));
+    let failure = failure.map(|failure| WorkspaceStoredFailure {
+        code: failure.code.as_bytes(),
+        detail: &failure.detail,
+        retryable: failure.retryable,
+    });
+    match workspace_stored_failure(failure, expected_code.map(str::as_bytes)) {
+        WorkspaceFailureDisposition::Missing => Err(corrupt("terminal workspace operation has no failure")),
+        WorkspaceFailureDisposition::Invalid => Err(corrupt("workspace journal failure is not a typed terminal failure")),
+        WorkspaceFailureDisposition::Retain => Ok(()),
     }
-    Ok(())
 }
 
-// formal: blocked — Convert a missing raw tag into the journal RuntimeError. | workspace_operation_contract
+// formal: core — Map the checked raw operation to its fixed indeterminate code. | admission::workspace_operation
 fn indeterminate_code(kind: &str) -> Result<&'static str> {
     workspace_operation(kind.as_bytes())
         .map(indeterminate_journal_code)

@@ -1,0 +1,8 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -187,4 +187,3 @@
+                 result == (WorkspacePrepareCheck::Git { url, reference, allow_local }),
+-            WorkspacePrepareSource::Snapshot { url, reference } =>
+-                result == (WorkspacePrepareCheck::Git { url, reference, allow_local: false }),
++            WorkspacePrepareSource::Snapshot { .. } => true,
+             WorkspacePrepareSource::Archive { url, commit } =>

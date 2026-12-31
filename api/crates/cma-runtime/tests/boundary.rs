@@ -1912,3 +1912,9 @@ mod fs_durability_rules;
 
 #[path = "boundary/slot_receipt_rules.rs"]
 mod slot_receipt_rules;
+
+#[path = "boundary/retained_trash_source.rs"]
+mod retained_trash_source;
+
+#[path = "boundary/workspace_journal_rules.rs"]
+mod workspace_journal_rules;

@@ -1181,3 +1181,6 @@ mod retained_exclusions_client;
 mod held_import_rules_client;
 
 mod slot_receipt_rules_client;
+
+mod retained_trash_source_client;
+mod workspace_journal_rules_client;

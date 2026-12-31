@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -436,3 +436,3 @@
+         Some(valid) => valid,
+-        None => true,
++        None => false,
+     }

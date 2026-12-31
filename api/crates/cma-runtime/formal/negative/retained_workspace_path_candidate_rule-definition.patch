@@ -1,0 +1,7 @@
+--- a/src/retained_trash_source_spec.rs
++++ b/src/retained_trash_source_spec.rs
+@@ -56,3 +56,3 @@
+     pub open spec fn retained_workspace_path_candidate_rule(stored: Seq<u8>, workspace: Seq<u8>, name: &[u8], result: bool) -> bool {
+-        result <==> same_bytes(stored, workspace) && safe_component_name(name, true)
++        same_bytes(stored, workspace) && safe_component_name(name, true) ==> result
+     }

@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -462,3 +462,3 @@
+     match failure {
+-        None => WorkspaceFailureDisposition::Missing,
++        None => WorkspaceFailureDisposition::Invalid,
+         Some(failure) if crate::admission::journal_failure(failure.code, failure.detail, failure.retryable, expected) => {

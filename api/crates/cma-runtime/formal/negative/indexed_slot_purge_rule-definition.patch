@@ -1,0 +1,9 @@
+--- a/src/retained_trash_source_spec.rs
++++ b/src/retained_trash_source_spec.rs
+@@ -42,4 +42,4 @@
+     pub open spec fn indexed_slot_purge_rule(receipt: (&[u8], &str), operation: Seq<u8>, scope: Option<&str>, result: bool) -> bool {
+-        result <==> same_bytes(receipt.0@, operation)
+-            && scope.is_some() && scope.unwrap()@ == receipt.1@
++        same_bytes(receipt.0@, operation)
++            && scope.is_some() && scope.unwrap()@ == receipt.1@ ==> result
+     }

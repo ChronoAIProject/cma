@@ -31,3 +31,6 @@ pub mod install_state_rules;
 pub mod fs_durability_rules;
 
 pub mod slot_receipt_rules;
+
+pub mod retained_trash_source;
+pub mod workspace_journal_rules;

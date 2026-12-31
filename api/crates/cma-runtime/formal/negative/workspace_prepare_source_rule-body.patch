@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -425,3 +425,3 @@
+         WorkspacePrepareSource::Snapshot { url, reference } => {
+-            WorkspacePrepareCheck::Git { url, reference, allow_local: false }
++            WorkspacePrepareCheck::Git { url, reference, allow_local }
+         }

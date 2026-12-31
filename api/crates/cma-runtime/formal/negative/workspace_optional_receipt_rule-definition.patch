@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -195,3 +195,3 @@
+     pub open spec fn workspace_optional_receipt_rule(observed: Option<bool>, result: bool) -> bool {
+-        result <==> observed.is_none() || observed == Some(true)
++        result ==> observed.is_none() || observed == Some(true)
+     }

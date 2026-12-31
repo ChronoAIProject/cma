@@ -1,0 +1,9 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -204,4 +204,4 @@
+         );
+-        &&& (result is Missing <==> failure.is_none())
+-        &&& (result is Retain <==> valid)
++        &&& (result is Missing ==> failure.is_none())
++        &&& (valid ==> result is Retain)
+         &&& (result is Invalid <==> failure.is_some() && !valid)

@@ -1,0 +1,10 @@
+--- a/src/retained_trash_source_spec.rs
++++ b/src/retained_trash_source_spec.rs
+@@ -21,2 +21,3 @@
+             && retained_workspace_marker_rule(outcome, "completed"@, true) && retained_workspace_marker_rule(scope, "agent_slot"@, true);
++        removal || {
+         &&& (result == IndexedTrashSource::RemovedWorkspace <==> removal)
+@@ -25,2 +26,3 @@
+         &&& (result == IndexedTrashSource::Unqualified <==> !removal && !discard && !purge)
++        }
+     }

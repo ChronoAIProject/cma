@@ -1,0 +1,7 @@
+--- a/src/retained_trash_source.rs
++++ b/src/retained_trash_source.rs
+@@ -107,3 +107,3 @@
+ ) -> bool {
+-    exact_bytes(receipt.0, operation) && retained_workspace_marker(scope, receipt.1)
++    exact_bytes(receipt.0, operation)
+ }

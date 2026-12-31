@@ -1,0 +1,7 @@
+--- a/src/retained_trash_source_spec.rs
++++ b/src/retained_trash_source_spec.rs
+@@ -60,3 +60,3 @@
+     pub open spec fn retained_source_digest_rule(computed: Seq<u8>, stored: Seq<u8>, result: bool) -> bool {
+-        result <==> same_bytes(computed, stored)
++        same_bytes(computed, stored) ==> result
+     }

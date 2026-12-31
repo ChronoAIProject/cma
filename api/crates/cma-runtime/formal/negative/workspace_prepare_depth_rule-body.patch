@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -398,3 +398,3 @@
+ pub fn workspace_prepare_depth_allowed(depth: u32) -> bool {
+-    1 <= depth && depth <= 1_000
++    1 <= depth && depth <= 1_001
+ }

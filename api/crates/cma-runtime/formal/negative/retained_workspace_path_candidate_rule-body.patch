@@ -1,0 +1,7 @@
+--- a/src/retained_trash_source.rs
++++ b/src/retained_trash_source.rs
+@@ -138,3 +138,3 @@
+ pub fn retained_workspace_path_candidate(stored: &[u8], workspace: &[u8], name: &[u8]) -> bool {
+-    exact_bytes(stored, workspace) && safe_component(name)
++    safe_component(name)
+ }

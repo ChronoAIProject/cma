@@ -1,0 +1,7 @@
+--- a/src/workspace_journal_rules.rs
++++ b/src/workspace_journal_rules.rs
+@@ -383,3 +383,3 @@
+ ) -> bool {
+-    exact_bytes(request.digest, computed)
++    exact_bytes(request.digest, record.digest)
+         && exact_bytes(request.operation, record.operation)

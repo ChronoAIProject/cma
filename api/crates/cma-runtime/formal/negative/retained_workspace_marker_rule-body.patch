@@ -1,0 +1,7 @@
+--- a/src/retained_trash_source.rs
++++ b/src/retained_trash_source.rs
+@@ -73,3 +73,3 @@
+     match observed {
+-        Some(observed) => observed == workspace,
++        Some(_) => true,
+         None => false,

@@ -1,0 +1,7 @@
+--- a/src/retained_trash_source_spec.rs
++++ b/src/retained_trash_source_spec.rs
+@@ -38,3 +38,3 @@
+     pub open spec fn indexed_workspace_discard_rule(scope: Option<&str>, observed: Option<&str>, result: bool) -> bool {
+-        result <==> scope.is_some() && observed.is_some() && scope.unwrap()@ == observed.unwrap()@
++        scope.is_some() && observed.is_some() && scope.unwrap()@ == observed.unwrap()@ ==> result
+     }

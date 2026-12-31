@@ -1,0 +1,6 @@
+--- a/src/workspace_journal_rules_spec.rs
++++ b/src/workspace_journal_rules_spec.rs
+@@ -211,3 +211,2 @@
+         &&& (result.is_err() <==> component.is_none())
+-        &&& (result.is_ok() ==> component == Some(result.unwrap()))
+     }
