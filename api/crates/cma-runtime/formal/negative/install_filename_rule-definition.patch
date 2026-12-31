@@ -1,0 +1,8 @@
+--- a/src/install_state_rules_spec.rs
++++ b/src/install_state_rules_spec.rs
+@@ -15,3 +15,2 @@
+-        &&& (result == Some(InstallFile::Canonical) <==> canonical)
+-        &&& (result == Some(InstallFile::Temporary) <==> temporary && !canonical)
+-        &&& (result.is_none() <==> !canonical && !temporary)
++        canonical || ((result == Some(InstallFile::Temporary) <==> temporary)
++            && (result.is_none() <==> !temporary))

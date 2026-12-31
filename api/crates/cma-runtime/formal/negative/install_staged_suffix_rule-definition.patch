@@ -1,0 +1,5 @@
+--- a/src/install_state_rules_spec.rs
++++ b/src/install_state_rules_spec.rs
+@@ -34 +34 @@
+-        &&& (result.is_some() ==> result.unwrap() == written.len())
++        &&& (result.is_some() ==> result.unwrap() <= encoded.len())

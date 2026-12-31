@@ -25,3 +25,5 @@ pub mod upstream_route;
 pub mod workspace_receipt_path;
 
 pub mod held_import_rules;
+
+pub mod install_state_rules;

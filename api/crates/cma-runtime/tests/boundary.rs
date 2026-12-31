@@ -1903,3 +1903,6 @@ mod mutation_receipt;
 
 #[path = "boundary/held_import_rules.rs"]
 mod held_import_rules;
+
+#[path = "boundary/install_state_rules.rs"]
+mod install_state_rules;
