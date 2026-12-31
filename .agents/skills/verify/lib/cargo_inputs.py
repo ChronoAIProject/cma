@@ -25,6 +25,7 @@ class Target:
     proof_dependencies: dict = field(default_factory=dict)
     features: frozenset[str] = frozenset()
     debug_assertions: bool = False
+    library_unit: Path | None = None
 
     @property
     def prefix(self):
@@ -417,6 +418,15 @@ def build(member, workspace, api, *, base_revision=None):
         for unit in compiler_units(current, packages, nodes[current_id], artifacts, own_scripts,
                                    promoted, profiles, library):
             target = replay_target(current, unit, args, build_dir, platform, host)
+            if target.kind == "lib":
+                libraries = {file.resolve() for file in output_paths(unit[2], promoted)
+                             if file.suffix == ".rlib"}
+            else:
+                libraries = {file.resolve() for file, _, artifact in unit[-1].values()
+                             if artifact["package_id"] == current_id and file.suffix == ".rlib"}
+            require(len(libraries) <= 1, "BUILD-FAILED",
+                    f"{current['name']}: ambiguous same-package library for target {target.name}")
+            target.library_unit = next(iter(libraries), None)
             for alias, entry in registrations(current_id).get((target.kind, target.name), {}).items():
                 detail = f"{current['name']} {target.kind} {target.name}: proof import alias {alias!r}"
                 edge = unit[-1].get(alias)
