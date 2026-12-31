@@ -1,14 +1,8 @@
 --- a/src/rules/binding_fence_rules_spec.rs
 +++ b/src/rules/binding_fence_rules_spec.rs
-@@ -343,6 +343,6 @@
+@@ -357,4 +357,4 @@
          Some(row) => result == Ok(row),
 -        None => result == Err(missing),
--    }
--}
--
--}
 +        None => result is Err,
-+    }
-+}
-+
-+}
+     }
+ }
