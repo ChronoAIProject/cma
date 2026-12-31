@@ -2947,6 +2947,7 @@ fn receiver_window_requires_positive_remaining_time() {
 }
 
 mod confirmation;
+mod custody;
 mod image_update_takeover;
 mod targets;
 

@@ -3,7 +3,7 @@ use super::*;
 use crate::agent_manager::shard_router::{DispatchRouting, ShardRouter};
 use crate::agent_manager::takeover::receiver_gate_port::{GateEvent, ReceiverGatePort};
 use crate::sandbox::worker::fenced_timeout::{OperationResource, ProviderObjectVersion};
-use cma_operation_runner::receiver_renewal::renewal_lead_ms;
+use cma_operation_runner::{receiver_renewal::renewal_lead_ms, routing::takeover_scope_contains};
 use layer2_core::agent_ownership::{ConfirmedMembership, Member, Membership, MembershipUpdate};
 use layer2_core::{
     agent_ownership::PROTOCOL_VERSION,
@@ -1011,7 +1011,7 @@ async fn send_across_placement(
     let send = async {
         let reply = receiver
             .send_placed(
-                &harness.custody,
+                &harness.custody as &dyn WorkspaceReceiverCustody,
                 &routing,
                 &handle(),
                 harness
@@ -1028,9 +1028,9 @@ async fn send_across_placement(
     let ((reply, ended), ()) = tokio::join!(send, membership);
     let current = routing.snapshot(Instant::now()).unwrap();
     // The Sandbox's bucket is owned at both placements.
-    assert!(scope_contains(
+    assert!(takeover_scope_contains(
         &current.work_scope().unwrap(),
-        &harness.parent.id
+        sandbox_shard_id(harness.parent.id.as_str())
     ));
     (
         reply,

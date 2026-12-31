@@ -1,6 +1,7 @@
 //! Decisions for receiver confirmation, recovery, containment, and drain.
 
 pub mod confirmation;
+pub mod custody;
 pub mod image_update_takeover;
 pub mod operation_takeover;
 pub mod renewing_send;

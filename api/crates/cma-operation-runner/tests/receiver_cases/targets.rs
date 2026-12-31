@@ -79,12 +79,11 @@ impl ReceiverTargetHome for &Parent {
     }
 }
 
-#[test]
-fn receiver_targets_read_home_only_after_their_route_qualifies() {
-    let id = SandboxId("sandbox".into());
+/// The Home of `sandbox` on fixture storage.
+pub(super) fn home_attachment(sandbox: &SandboxId) -> HomeVolumeAttachment {
     let request = HomeVolumeRequest {
         volume_id: "fixture-home".into(),
-        sandbox_id: id.as_str().into(),
+        sandbox_id: sandbox.as_str().into(),
         policy: HomeVolumePolicy {
             mode: HomeVolumeMode::LegacySnapshot,
             storage_class: "fixture-class".into(),
@@ -94,7 +93,7 @@ fn receiver_targets_read_home_only_after_their_route_qualifies() {
         },
         scope: None,
     };
-    let attachment = HomeVolumeAttachment {
+    HomeVolumeAttachment {
         receipt: HomeVolumeReceipt {
             native_authority: None,
             volume_id: request.volume_id.clone(),
@@ -103,7 +102,13 @@ fn receiver_targets_read_home_only_after_their_route_qualifies() {
             storage_generation: "1".into(),
         },
         request,
-    };
+    }
+}
+
+#[test]
+fn receiver_targets_read_home_only_after_their_route_qualifies() {
+    let id = SandboxId("sandbox".into());
+    let attachment = home_attachment(&id);
     let home = attachment.identity().unwrap();
     let boot = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let binding = RuntimeBinding {
