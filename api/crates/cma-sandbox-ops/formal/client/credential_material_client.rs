@@ -44,12 +44,14 @@ pub fn check_material_digest_matches_rule(expected: &str, observed: &str) {
     let result = material_digest_matches("provided-same", "provided-other");
     assert(!result); // checks material_digest_matches_rule with check_material_digest_matches_rule in credential_material::material_digest_matches_rule
 }
-pub fn check_material_owner_rule(observed: &str, owner: &str, source: bool) {
-    let result = material_owner("s", "s", observed, owner, source);
-    assert(result ==> observed@ == owner@ && source);
-    let allowed = material_owner("s", "s", "owner", "owner", true);
+pub fn check_material_owner_rule(observed: MaterialOwner, expected: MaterialOwner) {
+    let result = material_owner(observed, expected);
+    assert(result ==> observed.sandbox@ == expected.sandbox@ && observed.owner@ == expected.owner@);
+    let managed = MaterialOwner { sandbox: "s", owner: "owner", source: CredentialSourceIdentity::Managed };
+    let allowed = material_owner(managed, managed);
     assert(allowed);
-    let refused = material_owner("s", "s", "foreign", "owner", true);
+    let supplied = MaterialOwner { source: CredentialSourceIdentity::Provided { digest: "fixture" }, ..managed };
+    let refused = material_owner(supplied, managed);
     assert(!refused); // checks material_owner_rule with check_material_owner_rule in credential_material::material_owner_rule
 }
 pub fn check_credential_source_identity_matches_rule(
@@ -198,6 +200,75 @@ pub fn check_retirement_replacement_rule(observed: RetirementVersion) {
     assert(result == Ok(observed));
     let result = retirement_replacement(None::<()>, observed, renewal);
     assert(result == Err(renewal)); // checks retirement_replacement_rule with check_retirement_replacement_rule in credential_material::retirement_replacement_rule
+}
+pub fn check_retirement_issuance_rule(provider: String, digest: String) {
+    let identity = IssuanceIdentity::Prepared { provider_identity: provider, request_digest: digest };
+    let requested = if let IssuanceIdentity::Prepared { provider_identity, .. } = &identity {
+        provider_identity.as_str()
+    } else {
+        ""
+    };
+    let outcome = retirement_issuance(("s", "a", 18), ("s", "a"), &identity, IssuanceState::Accepted, requested);
+    assert(outcome == RetirementIssuance::ReadMaterial(18)); // checks retirement_issuance_rule with check_retirement_issuance_rule in credential_material::retirement_issuance_rule
+    let outcome = retirement_issuance(("s", "a", 18), ("s", "a"), &identity, IssuanceState::Unknown, requested);
+    assert(outcome is NoAuthority);
+}
+pub fn check_retirement_key_matches_rule() {
+    let matched = retirement_key_matches(("key", 7), "key", Some(7));
+    assert(matched);
+    let matched = retirement_key_matches(("key", 6), "key", Some(7));
+    assert(!matched); // checks retirement_key_matches_rule with check_retirement_key_matches_rule in credential_material::retirement_key_matches_rule
+    let matched = retirement_key_matches(("key", 6), "key", None);
+    assert(matched);
+}
+pub fn check_retirement_recorded_key_rule() {
+    let matched = retirement_recorded_key(None, Some("key"), &[], "key");
+    assert(matched); // checks retirement_recorded_key_rule with check_retirement_recorded_key_rule in credential_material::retirement_recorded_key_rule
+    let matched = retirement_recorded_key(None, None, &[], "key");
+    assert(!matched);
+}
+pub fn check_retirement_debt_rule() {
+    proof { reveal_strlit("a"); reveal_strlit("b"); }
+    let status = retirement_debt(("s", "a", "key"), ("s", "a", "key"));
+    assert(status == Some(true));
+    let status = retirement_debt(("s", "b", "key"), ("s", "a", "key"));
+    assert(status.is_none()); // checks retirement_debt_rule with check_retirement_debt_rule in credential_material::retirement_debt_rule
+}
+pub fn check_retirement_baseline_rule() {
+    let current = RetirementVersion {
+        grant: [1u8; 16], scope: [2u8; 32], granted_at_ms: 11, token_generation: Some(7),
+    };
+    let historical = RetirementVersion { granted_at_ms: 4, ..current };
+    let selected = retirement_baseline(Some(historical), Some(current));
+    assert(selected.is_some() && selected.unwrap().granted_at_ms == 4); // checks retirement_baseline_rule with check_retirement_baseline_rule in credential_material::retirement_baseline_rule
+    let selected = retirement_baseline(None, Some(current));
+    assert(selected == Some(current));
+}
+pub fn check_retirement_missing_token_rule() {
+    let baseline = RetirementVersion {
+        grant: [1u8; 16], scope: [2u8; 32], granted_at_ms: 11, token_generation: Some(7),
+    };
+    let admitted = RetirementVersion { token_generation: None, ..baseline };
+    let selected = retirement_missing_token(Some(admitted), Some(baseline));
+    assert(selected == Some(baseline)); // checks retirement_missing_token_rule with check_retirement_missing_token_rule in credential_material::retirement_missing_token_rule
+    let selected = retirement_missing_token(Some(admitted), None);
+    assert(selected.is_none());
+}
+pub fn check_retirement_unadmitted_scope_rule(previous: RetirementVersion) {
+    let accepted = retirement_unadmitted_scope(Some(previous), previous);
+    assert(accepted);
+    let accepted = retirement_unadmitted_scope(None, previous);
+    assert(!accepted); // checks retirement_unadmitted_scope_rule with check_retirement_unadmitted_scope_rule in credential_material::retirement_unadmitted_scope_rule
+}
+pub fn check_retirement_refusal_authority_rule() {
+    let baseline = RetirementVersion {
+        grant: [1u8; 16], scope: [2u8; 32], granted_at_ms: 11, token_generation: Some(7),
+    };
+    let observed = RetirementVersion { granted_at_ms: 12, ..baseline };
+    let selected = retirement_refusal_authority(Some(observed), baseline);
+    assert(selected == Some(observed)); // checks retirement_refusal_authority_rule with check_retirement_refusal_authority_rule in credential_material::retirement_refusal_authority_rule
+    let selected = retirement_refusal_authority(None, RetirementVersion { token_generation: None, ..baseline });
+    assert(selected.is_none());
 }
 pub fn check_issuance_resume_rule(
     retained: IssuanceResumeIdentity, requested: IssuanceResumeIdentity, published: u64,

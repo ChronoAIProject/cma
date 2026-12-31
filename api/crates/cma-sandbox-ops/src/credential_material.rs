@@ -1,8 +1,9 @@
 //! Non-secret authority evidence and redacted material shared by Sandbox credential operations.
 use crate::credential_material_rules::{
     self, CredentialAuthorityIdentity, CredentialSourceIdentity, ImageCredentialIdentity,
-    IssuanceResume, IssuanceResumeIdentity, MintMaterialIdentity, MintRepositoryIdentity,
-    MintRouteIdentity, RetirementRenewal, RetirementVerdict, RetirementVersion,
+    IssuanceResume, IssuanceResumeIdentity, MaterialOwner, MintMaterialIdentity,
+    MintRepositoryIdentity, MintRouteIdentity, RetirementRenewal, RetirementVerdict,
+    RetirementVersion,
 };
 use cma_auth::SecretValue;
 use layer2_core::{
@@ -159,14 +160,23 @@ impl CredentialMaterial {
 
     // formal: core — Project exactly the retained Sandbox, owner and source before validating the opaque material and connection | credential_material_rules::material_owner
     pub fn belongs_to(&self, sandbox: &Sandbox) -> bool {
+        self.matches_owner(sandbox) && self.matches_source() && self.matches_connection(sandbox)
+    }
+
+    // formal: core — Compare both original Sandbox, owner and source identities. | credential_material_rules::material_owner
+    pub fn matches_owner(&self, sandbox: &Sandbox) -> bool {
         credential_material_rules::material_owner(
-            self.sandbox_id.as_str(),
-            sandbox.id.as_str(),
-            self.owner.as_str(),
-            sandbox.owner.as_str(),
-            self.source == sandbox.credential.source,
-        ) && self.matches_source()
-            && self.matches_connection(sandbox)
+            MaterialOwner {
+                sandbox: self.sandbox_id.as_str(),
+                owner: self.owner.as_str(),
+                source: credential_source_identity(&self.source),
+            },
+            MaterialOwner {
+                sandbox: sandbox.id.as_str(),
+                owner: sandbox.owner.as_str(),
+                source: credential_source_identity(&sandbox.credential.source),
+            },
+        )
     }
 
     // formal: core — Project legacy repository and connector facts, validate the original route and compare exact selectors | credential_material_rules::github_connection_matches

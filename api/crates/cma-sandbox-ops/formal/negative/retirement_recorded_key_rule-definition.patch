@@ -1,0 +1,6 @@
+--- a/src/credential_material_rules_spec.rs
++++ b/src/credential_material_rules_spec.rs
+@@ -174,2 +174,3 @@
+         || exists|i: int| 0 <= i < debt@.len() && #[trigger] debt@[i]@ == key@)
++        || (!result && pending.is_some() && pending.unwrap()@ == key@)
+ }

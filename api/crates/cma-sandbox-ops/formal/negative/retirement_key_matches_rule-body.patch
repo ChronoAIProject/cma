@@ -1,0 +1,7 @@
+--- a/src/credential_material_rules.rs
++++ b/src/credential_material_rules.rs
+@@ -401,3 +401,3 @@
+         && match generation {
+-            Some(generation) => recorded.1 == generation,
++            Some(generation) => recorded.1 <= generation,
+             None => true,

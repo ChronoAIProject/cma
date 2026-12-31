@@ -51,15 +51,11 @@ pub fn material_digest_matches(expected: &str, observed: &str) -> bool {
 }
 
 // Rule — Custodied material must name the exact original Sandbox, owner and credential source.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures material_owner_rule(observed_sandbox, sandbox, observed_owner, owner, source_matches, result)))]
-pub fn material_owner(
-    observed_sandbox: &str,
-    sandbox: &str,
-    observed_owner: &str,
-    owner: &str,
-    source_matches: bool,
-) -> bool {
-    observed_sandbox == sandbox && observed_owner == owner && source_matches
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures material_owner_rule(observed, expected, result)))]
+pub fn material_owner(observed: MaterialOwner<'_>, expected: MaterialOwner<'_>) -> bool {
+    observed.sandbox == expected.sandbox
+        && observed.owner == expected.owner
+        && credential_source_identity_matches(observed.source, expected.source)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -79,6 +75,14 @@ pub enum CredentialSourceIdentity<'a> {
         id: &'a str,
         endpoint: Option<&'a str>,
     },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct MaterialOwner<'a> {
+    pub sandbox: &'a str,
+    pub owner: &'a str,
+    pub source: CredentialSourceIdentity<'a>,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -348,6 +352,158 @@ pub fn retirement_replacement<T>(
     match replacement {
         Some(_) => Ok(observed),
         None => Err(renewal),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetirementIssuance {
+    Foreign,
+    WrongProvider,
+    ReadMaterial(u64),
+    NoAuthority,
+}
+
+// Rule — Only an accepted prepared issuance for the exact Sandbox, owner and provider can authorize a readback.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retirement_issuance_rule(recorded, expected, identity, state, provider, result)
+))]
+pub fn retirement_issuance(
+    recorded: (&str, &str, u64),
+    expected: (&str, &str),
+    identity: &IssuanceIdentity,
+    state: IssuanceState,
+    provider: &str,
+) -> RetirementIssuance {
+    if recorded.0 != expected.0 || recorded.1 != expected.1 {
+        return RetirementIssuance::Foreign;
+    }
+    match identity {
+        IssuanceIdentity::Prepared {
+            provider_identity, ..
+        } => {
+            if provider_identity.as_str() != provider {
+                RetirementIssuance::WrongProvider
+            } else if matches!(state, IssuanceState::Accepted) {
+                RetirementIssuance::ReadMaterial(recorded.2)
+            } else {
+                RetirementIssuance::NoAuthority
+            }
+        }
+        IssuanceIdentity::LegacyUnobserved => RetirementIssuance::NoAuthority,
+    }
+}
+
+// Rule — A retirement key matches the exact requested key and any pinned readback generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_key_matches_rule(recorded, key, generation, result)))]
+pub fn retirement_key_matches(recorded: (&str, u64), key: &str, generation: Option<u64>) -> bool {
+    recorded.0 == key
+        && match generation {
+            Some(generation) => recorded.1 == generation,
+            None => true,
+        }
+}
+
+// Rule — Direct retirement evidence requires the exact requested key in current, pending or recorded debt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures retirement_recorded_key_rule(current, pending, debt, key, result)
+))]
+pub fn retirement_recorded_key(
+    current: Option<&str>,
+    pending: Option<&str>,
+    debt: &[&str],
+    key: &str,
+) -> bool {
+    if let Some(current) = current {
+        if current == key {
+            return true;
+        }
+    }
+    if let Some(pending) = pending {
+        if pending == key {
+            return true;
+        }
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant forall|i: int| 0 <= i < index ==> #[trigger] debt@[i]@ != key@,
+    ))]
+    for index in 0..debt.len() {
+        if debt[index] == key {
+            return true;
+        }
+    }
+    false
+}
+
+// Rule — A foreign revocation entry refuses the read, and a local entry qualifies only for the exact key.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_debt_rule(recorded, expected, result)))]
+pub fn retirement_debt(recorded: (&str, &str, &str), expected: (&str, &str, &str)) -> Option<bool> {
+    if recorded.0 != expected.0 || recorded.1 != expected.1 {
+        None
+    } else {
+        Some(recorded.2 == expected.2)
+    }
+}
+
+// Rule — Current scope supplies the baseline, with retained grant time only for the same scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_baseline_rule(historical, current, result)))]
+pub fn retirement_baseline(
+    historical: Option<RetirementVersion>,
+    current: Option<RetirementVersion>,
+) -> Option<RetirementVersion> {
+    let Some(mut current) = current else {
+        return historical;
+    };
+    if let Some(previous) = historical {
+        if same_owner_scope(&previous.scope, &current.scope) {
+            current.granted_at_ms = previous.granted_at_ms;
+        }
+    }
+    Some(current)
+}
+
+// Rule — Missing tokens renew the current admission, or renew the baseline for historical admissions.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_missing_token_rule(admitted, baseline, result)))]
+pub fn retirement_missing_token(
+    admitted: Option<RetirementVersion>,
+    baseline: Option<RetirementVersion>,
+) -> Option<RetirementVersion> {
+    let baseline = baseline?;
+    if let Some(admitted) = admitted {
+        if !legacy_retirement_scope(admitted.token_generation, baseline.token_generation) {
+            return Some(admitted);
+        }
+    }
+    Some(baseline)
+}
+
+// Rule — A retirement without saved admission must still observe the exact current scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_unadmitted_scope_rule(observed, previous, result)))]
+pub fn retirement_unadmitted_scope(
+    observed: Option<RetirementVersion>,
+    previous: RetirementVersion,
+) -> bool {
+    match observed {
+        Some(observed) => same_owner_scope(&observed.scope, &previous.scope),
+        None => false,
+    }
+}
+
+// Rule — A provider refusal renews the matching observation first, otherwise the versioned baseline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_refusal_authority_rule(observed, baseline, result)))]
+pub fn retirement_refusal_authority(
+    observed: Option<RetirementVersion>,
+    baseline: RetirementVersion,
+) -> Option<RetirementVersion> {
+    if let Some(observed) = observed {
+        if same_owner_scope(&observed.scope, &baseline.scope) {
+            return Some(observed);
+        }
+    }
+    if baseline.token_generation.is_some() {
+        Some(baseline)
+    } else {
+        None
     }
 }
 

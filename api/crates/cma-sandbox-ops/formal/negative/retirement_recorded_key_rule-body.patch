@@ -1,0 +1,7 @@
+--- a/src/credential_material_rules.rs
++++ b/src/credential_material_rules.rs
+@@ -422,3 +422,3 @@
+     if let Some(pending) = pending {
+-        if pending == key {
++        if pending != key {
+             return true;

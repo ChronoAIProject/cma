@@ -46,10 +46,33 @@ fn material_digest_matches_rule() {
 
 #[test]
 fn material_owner_rule() {
-    assert!(material_owner("s", "s", "owner", "owner", true));
-    assert!(!material_owner("s", "s", "foreign", "owner", true));
-    assert!(!material_owner("s", "s", "owner", "owner", false));
-    assert!(!material_owner("s", "foreign", "owner", "owner", true));
+    let managed = MaterialOwner {
+        sandbox: "s",
+        owner: "owner",
+        source: CredentialSourceIdentity::Managed,
+    };
+    assert!(material_owner(managed, managed));
+    assert!(!material_owner(
+        MaterialOwner {
+            owner: "foreign",
+            ..managed
+        },
+        managed
+    ));
+    assert!(!material_owner(
+        MaterialOwner {
+            source: CredentialSourceIdentity::Provided { digest: "fixture" },
+            ..managed
+        },
+        managed
+    ));
+    assert!(!material_owner(
+        MaterialOwner {
+            sandbox: "foreign",
+            ..managed
+        },
+        managed
+    ));
 }
 
 #[test]
@@ -443,6 +466,177 @@ fn retirement_replacement_rule() {
     assert_eq!(
         retirement_replacement(None::<()>, observed, renewal),
         Err(renewal)
+    );
+}
+
+#[test]
+fn retirement_issuance_rule() {
+    let exact = IssuanceIdentity::Prepared {
+        provider_identity: "provider".into(),
+        request_digest: "fixture".into(),
+    };
+    let classify = |recorded, identity, state, provider| {
+        retirement_issuance(recorded, ("s", "owner"), identity, state, provider)
+    };
+    assert_eq!(
+        classify(
+            ("s", "owner", 8),
+            &exact,
+            IssuanceState::Accepted,
+            "provider"
+        ),
+        RetirementIssuance::ReadMaterial(8)
+    );
+    assert_eq!(
+        classify(
+            ("s", "owner", 8),
+            &exact,
+            IssuanceState::Unknown,
+            "provider"
+        ),
+        RetirementIssuance::NoAuthority
+    );
+    assert_eq!(
+        classify(("s", "owner", 8), &exact, IssuanceState::Unknown, "other"),
+        RetirementIssuance::WrongProvider
+    );
+    assert_eq!(
+        classify(("s", "other", 8), &exact, IssuanceState::Unknown, "other"),
+        RetirementIssuance::Foreign
+    );
+    assert_eq!(
+        classify(
+            ("s", "owner", 8),
+            &IssuanceIdentity::LegacyUnobserved,
+            IssuanceState::Accepted,
+            "provider"
+        ),
+        RetirementIssuance::NoAuthority
+    );
+}
+
+#[test]
+fn retirement_key_matches_rule() {
+    assert!(retirement_key_matches(("key", 7), "key", Some(7)));
+    assert!(!retirement_key_matches(("key", 6), "key", Some(7)));
+    assert!(retirement_key_matches(("key", 6), "key", None));
+    assert!(!retirement_key_matches(("other", 7), "key", None));
+}
+
+#[test]
+fn retirement_recorded_key_rule() {
+    assert!(retirement_recorded_key(Some("key"), None, &[], "key"));
+    assert!(retirement_recorded_key(None, Some("key"), &[], "key"));
+    assert!(retirement_recorded_key(
+        None,
+        None,
+        &["other", "key"],
+        "key"
+    ));
+    assert!(!retirement_recorded_key(
+        None,
+        None,
+        &["other", "key-extra"],
+        "key"
+    ));
+}
+
+#[test]
+fn retirement_debt_rule() {
+    assert_eq!(
+        retirement_debt(("s", "owner", "key"), ("s", "owner", "key")),
+        Some(true)
+    );
+    assert_eq!(
+        retirement_debt(("s", "owner", "other"), ("s", "owner", "key")),
+        Some(false)
+    );
+    assert_eq!(
+        retirement_debt(("s", "other", "key"), ("s", "owner", "key")),
+        None
+    );
+    assert_eq!(
+        retirement_debt(("other", "owner", "key"), ("s", "owner", "key")),
+        None
+    );
+}
+
+fn retirement_versions() -> (RetirementVersion, RetirementVersion) {
+    let current = RetirementVersion {
+        grant: [1; 16],
+        scope: [2; 32],
+        granted_at_ms: 11,
+        token_generation: Some(7),
+    };
+    let historical = RetirementVersion {
+        grant: [9; 16],
+        granted_at_ms: 4,
+        token_generation: None,
+        ..current
+    };
+    (historical, current)
+}
+
+#[test]
+fn retirement_baseline_rule() {
+    let (historical, current) = retirement_versions();
+    assert_eq!(
+        retirement_baseline(Some(historical), None),
+        Some(historical)
+    );
+    assert_eq!(
+        retirement_baseline(Some(historical), Some(current)),
+        Some(RetirementVersion {
+            granted_at_ms: 4,
+            ..current
+        })
+    );
+    let mut foreign = historical;
+    foreign.scope[31] = 8;
+    assert_eq!(
+        retirement_baseline(Some(foreign), Some(current)),
+        Some(current)
+    );
+}
+
+#[test]
+fn retirement_missing_token_rule() {
+    let (historical, current) = retirement_versions();
+    assert_eq!(
+        retirement_missing_token(Some(historical), Some(current)),
+        Some(current)
+    );
+    assert_eq!(
+        retirement_missing_token(Some(current), Some(historical)),
+        Some(current)
+    );
+    assert_eq!(retirement_missing_token(None, Some(current)), Some(current));
+    assert_eq!(retirement_missing_token(Some(current), None), None);
+}
+
+#[test]
+fn retirement_unadmitted_scope_rule() {
+    let (historical, current) = retirement_versions();
+    assert!(retirement_unadmitted_scope(Some(historical), current));
+    assert!(!retirement_unadmitted_scope(None, current));
+    let mut foreign = historical;
+    foreign.scope[31] = 8;
+    assert!(!retirement_unadmitted_scope(Some(foreign), current));
+}
+
+#[test]
+fn retirement_refusal_authority_rule() {
+    let (historical, current) = retirement_versions();
+    assert_eq!(
+        retirement_refusal_authority(Some(historical), current),
+        Some(historical)
+    );
+    assert_eq!(retirement_refusal_authority(None, historical), None);
+    let mut foreign = historical;
+    foreign.scope[31] = 8;
+    assert_eq!(
+        retirement_refusal_authority(Some(foreign), current),
+        Some(current)
     );
 }
 

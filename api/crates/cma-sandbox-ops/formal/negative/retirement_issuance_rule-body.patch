@@ -1,0 +1,7 @@
+--- a/src/credential_material_rules.rs
++++ b/src/credential_material_rules.rs
+@@ -387,3 +387,3 @@
+             } else if matches!(state, IssuanceState::Accepted) {
+-                RetirementIssuance::ReadMaterial(recorded.2)
++                RetirementIssuance::ReadMaterial(recorded.2.saturating_add(1))
+             } else {

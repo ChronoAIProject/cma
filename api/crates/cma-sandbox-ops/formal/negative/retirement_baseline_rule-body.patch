@@ -1,0 +1,7 @@
+--- a/src/credential_material_rules.rs
++++ b/src/credential_material_rules.rs
+@@ -458,3 +458,3 @@
+         if same_owner_scope(&previous.scope, &current.scope) {
+-            current.granted_at_ms = previous.granted_at_ms;
++            current.granted_at_ms = previous.granted_at_ms.saturating_add(1);
+         }

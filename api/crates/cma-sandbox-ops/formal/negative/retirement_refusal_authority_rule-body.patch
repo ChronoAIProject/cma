@@ -1,0 +1,7 @@
+--- a/src/credential_material_rules.rs
++++ b/src/credential_material_rules.rs
+@@ -499,3 +499,3 @@
+         if same_owner_scope(&observed.scope, &baseline.scope) {
+-            return Some(observed);
++            return Some(baseline);
+         }
