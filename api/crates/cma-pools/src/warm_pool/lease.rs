@@ -11,6 +11,7 @@ include!("lease_spec.rs");
 use std::time::Duration;
 
 pub mod custody;
+pub mod provider_authority;
 
 use serde::{Deserialize, Serialize};
 

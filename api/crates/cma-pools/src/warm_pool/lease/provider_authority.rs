@@ -11,7 +11,13 @@
 use crate::custody::{current_fence, decide, remaining_ms, Refusal};
 use crate::warm_pool::{PoolOpLease, WarmPoolTarget};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("provider_authority_spec.rs");
+
 /// One read of the durable target before the provider, and what it allows.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct Authority<R, E, S> {
     /// The read this authority came from.
     pub source: &'static str,
@@ -34,6 +40,7 @@ impl<R, E, S> Authority<R, E, S> {
     pub const AFTER_PERMIT_REFUSAL: &'static str = "store_read_after_permit_refusal";
 
     /// Interpret the completed read using the target and fence on that same row.
+    // formal: core — Project the durable read into checked authority facts and retain its payload. | warm_pool::lease::provider_authority::observe_provider_authority
     pub fn read(
         read: Result<Option<R>, E>,
         read_at: S,
@@ -59,24 +66,49 @@ impl<R, E, S> Authority<R, E, S> {
     }
 
     /// This authority, refused for `refusal` unless the read already refused.
-    pub fn refused(mut self, refusal: Refusal) -> Self {
-        self.refusal = prefer_read_refusal(self.refusal, refusal);
-        self
+    // formal: core — Dispatch the exact authority and fallback to the checked refusal selection. | warm_pool::lease::provider_authority::refuse_authority
+    pub fn refused(self, refusal: Refusal) -> Self {
+        refuse_authority(self, refusal)
     }
 
     /// The verdict's label: `held`, or the refusal.
+    // formal: core — Return the checked custody label for this refusal. | warm_pool::lease::provider_authority::authority_verdict
     pub fn verdict(&self) -> &'static str {
         authority_verdict(self.refusal)
     }
 }
 
-struct AuthorityFacts {
-    refusal: Option<Refusal>,
-    current_fence: Option<u64>,
-    remaining_ms: Option<i64>,
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures authority_refusal_rule(authority, refusal, result)))]
+pub fn refuse_authority<R, E, S>(
+    mut authority: Authority<R, E, S>,
+    refusal: Refusal,
+) -> Authority<R, E, S> {
+    authority.refusal = match authority.refusal {
+        Some(prior) => Some(prior),
+        None => Some(refusal),
+    };
+    authority
 }
 
-fn observe_provider_authority<E>(
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures authority_verdict_rule(refusal, result)))]
+pub fn authority_verdict(refusal: Option<Refusal>) -> &'static str {
+    match refusal {
+        None => "held",
+        Some(refusal) => refusal.as_str(),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct AuthorityFacts {
+    pub refusal: Option<Refusal>,
+    pub current_fence: Option<u64>,
+    pub remaining_ms: Option<i64>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures authority_observation_rule(observation, lease, now_ms, result),
+))]
+pub fn observe_provider_authority<E>(
     observation: Result<Option<(&WarmPoolTarget, u64)>, &E>,
     lease: &PoolOpLease,
     now_ms: i64,
@@ -94,29 +126,27 @@ fn observe_provider_authority<E>(
         },
         Ok(Some((target, last_fence))) => {
             let held = target.op_lease.as_ref();
+            let refusal = match decide(Some((target, last_fence)), lease, now_ms) {
+                Ok(()) => None,
+                Err(reason) => Some(reason),
+            };
+            let remaining_ms = match held {
+                None => None,
+                Some(lease) => Some(remaining_ms(lease.lease_until_ms, now_ms)),
+            };
             AuthorityFacts {
-                refusal: decide(Some((target, last_fence)), lease, now_ms).err(),
+                refusal,
                 current_fence: Some(current_fence(last_fence, held)),
-                remaining_ms: held.map(|lease| remaining_ms(lease.lease_until_ms, now_ms)),
+                remaining_ms,
             }
         }
     }
 }
 
-fn split_authority_read<R, E>(read: Result<Option<R>, E>) -> (Option<R>, Option<E>) {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures authority_read_payload_rule(read, result)))]
+pub fn split_authority_read<R, E>(read: Result<Option<R>, E>) -> (Option<R>, Option<E>) {
     match read {
         Ok(record) => (record, None),
         Err(error) => (None, Some(error)),
-    }
-}
-
-fn prefer_read_refusal(prior: Option<Refusal>, fallback: Refusal) -> Option<Refusal> {
-    prior.or(Some(fallback))
-}
-
-fn authority_verdict(refusal: Option<Refusal>) -> &'static str {
-    match refusal {
-        None => "held",
-        Some(refusal) => refusal.as_str(),
     }
 }

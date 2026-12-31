@@ -26,6 +26,102 @@ mod released_runtime;
 mod warm_pool;
 
 #[test]
+fn provider_authority_keeps_receipt_and_refusal_order() {
+    use cma_pools::custody::Refusal;
+    use cma_pools::provider_authority::Authority;
+    use cma_pools::warm_pool::{PoolOpLease, WarmPoolMode, WarmPoolStatus, WarmPoolTarget};
+
+    struct Record {
+        target: WarmPoolTarget,
+        last_fence: u64,
+        revision: u64,
+    }
+    fn projection(record: &Record) -> (&WarmPoolTarget, u64) {
+        (&record.target, record.last_fence)
+    }
+    let lease = PoolOpLease::successor(
+        None,
+        "op".into(),
+        PoolOpKind::ResizePool,
+        "member".into(),
+        0,
+    )
+    .unwrap();
+    type Read = Authority<Record, u8, u64>;
+    let failed = Read::read(Err(7), 11, Read::BEFORE_PROVIDER, &lease, 10, projection)
+        .refused(Refusal::MutationPending);
+    assert_eq!(failed.source, "store_read_before_provider");
+    assert_eq!(failed.read_at, 11);
+    assert_eq!(failed.verdict(), "read_failed");
+    assert_eq!(failed.error, Some(7));
+    assert!(failed.record.is_none());
+    assert_eq!((failed.current_fence, failed.remaining_ms), (None, None));
+
+    let absent = Read::read(
+        Ok(None),
+        12,
+        Read::AFTER_PERMIT_REFUSAL,
+        &lease,
+        10,
+        projection,
+    );
+    assert_eq!(absent.source, "store_read_after_permit_refusal");
+    assert_eq!(absent.verdict(), "target_absent");
+    assert!(absent.record.is_none() && absent.error.is_none());
+
+    let record = Record {
+        target: WarmPoolTarget {
+            pool_id: "pool".into(),
+            shard_id: 0,
+            lane_machine: false,
+            mode: WarmPoolMode::OperatorCustom,
+            status: WarmPoolStatus::Active,
+            isolation_profile_sha256: "a".repeat(64),
+            target_replicas: 1,
+            operator_replicas: Some(1),
+            active_claims: 0,
+            release_seq: 1,
+            retire_eligible_after_ms: None,
+            last_detached_at_ms: 0,
+            idle_ttl_ms: None,
+            op_lease: Some(lease.clone()),
+        },
+        last_fence: 1,
+        revision: 19,
+    };
+    let held = Read::read(
+        Ok(Some(record)),
+        13,
+        Read::BEFORE_PROVIDER,
+        &lease,
+        2500,
+        projection,
+    );
+    assert_eq!(held.verdict(), "held");
+    assert_eq!(held.current_fence, Some(1));
+    assert_eq!(held.remaining_ms, Some(2500));
+    let refused = held.refused(Refusal::AdmissionRefused);
+    assert_eq!(refused.verdict(), "admission_refused");
+    assert_eq!(refused.read_at, 13);
+    assert_eq!(refused.record.as_ref().unwrap().revision, 19);
+
+    let mut retired = refused.record.unwrap();
+    retired.target.status = WarmPoolStatus::Retired;
+    retired.last_fence = 17;
+    let refused = Read::read(
+        Ok(Some(retired)),
+        14,
+        Read::BEFORE_PROVIDER,
+        &lease,
+        5001,
+        projection,
+    );
+    assert_eq!(refused.verdict(), "retired");
+    assert_eq!(refused.current_fence, Some(17));
+    assert_eq!(refused.remaining_ms, Some(-1));
+}
+
+#[test]
 fn release_step_labels_and_deadlines_are_stable() {
     assert_eq!(LaneStep::Current.label(), "current");
     assert_eq!(LaneStep::Lost.label(), "lost");

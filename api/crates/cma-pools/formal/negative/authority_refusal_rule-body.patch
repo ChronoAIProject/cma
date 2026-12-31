@@ -1,0 +1,6 @@
+--- a/src/warm_pool/lease/provider_authority.rs
++++ b/src/warm_pool/lease/provider_authority.rs
+@@ -87,2 +87,2 @@
+-        Some(prior) => Some(prior),
++        Some(_) => Some(refusal),
+         None => Some(refusal),

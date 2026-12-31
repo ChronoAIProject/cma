@@ -18,6 +18,7 @@ use cma_pools::promotion_writes::{
     distinct_predecessor, observed_drain_status, plan_activation, plan_drain, plan_writes,
     valid_request, ActivationRefusal, PromotionDrain, PromotionWrite,
 };
+use cma_pools::provider_authority::{authority_verdict, observe_provider_authority, refuse_authority, split_authority_read, Authority};
 use cma_pools::release_step::{active_candidate_deadline_ms, next_sleep_ms, LaneStep};
 use cma_pools::released_runtime::{
     CandidateState, PromotionEvidence, ReleasedLane, ReleasedLaneRecord, ReleasedRuntimeRefusal,
@@ -140,6 +141,73 @@ pub fn check_legacy_drain() {
     let active = legacy_pool_can_drain(1, "old", Some((1, "old")));
     let different = legacy_pool_can_drain(1, "old", Some((0, "new")));
     assert(empty && !absent && !inactive && active && different); // checks legacy_drain_rule with check_legacy_drain in legacy_pool_drain_preserves_nonzero_demand_until_a_distinct_selection
+}
+
+pub fn check_authority_observation(target: &WarmPoolTarget, lease: &PoolOpLease)
+    requires target.status is Retired, target.op_lease.is_none(),
+{
+    let failed = observe_provider_authority(Err(&7u8), lease, 10);
+    let absent = observe_provider_authority::<u8>(Ok(None), lease, 10);
+    assert(failed.refusal == Some(Refusal::ReadFailed) && absent.refusal == Some(Refusal::TargetAbsent)); // checks authority_observation_rule with check_authority_observation in provider_authority_keeps_receipt_and_refusal_order
+    assert(failed.current_fence.is_none() && failed.remaining_ms.is_none());
+    assert(absent.current_fence.is_none() && absent.remaining_ms.is_none());
+    let retired = observe_provider_authority::<u8>(Ok(Some((target, 17))), lease, 10);
+    assert(retired.refusal == Some(Refusal::Retired));
+    assert(retired.current_fence == Some(17) && retired.remaining_ms.is_none());
+}
+
+pub fn check_authority_payload<R, E>(record: R, error: E) {
+    let failed = split_authority_read::<u8, _>(Err(7u64));
+    assert(failed.0.is_none() && failed.1 == Some(7)); // checks authority_read_payload_rule with check_authority_payload in provider_authority_keeps_receipt_and_refusal_order
+    let absent = split_authority_read::<u8, u64>(Ok(None));
+    assert(absent.0.is_none() && absent.1.is_none());
+    let present = split_authority_read::<_, E>(Ok(Some(record)));
+    assert(present.0 == Some(record) && present.1.is_none());
+    let rejected = split_authority_read::<R, _>(Err(error));
+    assert(rejected.0.is_none() && rejected.1 == Some(error));
+}
+
+pub fn check_authority_refusal<R, E, S>(authority: Authority<R, E, S>, fallback: Refusal) {
+    let before = Authority::<u8, u64, i64> {
+        source: "read",
+        refusal: Some(Refusal::ReadFailed),
+        record: None,
+        error: Some(7),
+        current_fence: None,
+        remaining_ms: None,
+        read_at: 11,
+    };
+    let refused = refuse_authority(before, Refusal::AdmissionRefused);
+    assert(refused.refusal == Some(Refusal::ReadFailed)); // checks authority_refusal_rule with check_authority_refusal in provider_authority_keeps_receipt_and_refusal_order
+    assert(refused.error == Some(7) && refused.read_at == 11);
+    let result = refuse_authority(authority, fallback);
+    assert(match authority.refusal {
+        None => result.refusal == Some(fallback),
+        Some(previous) => result.refusal == Some(previous),
+    });
+    assert(result.record == authority.record && result.error == authority.error
+        && result.source@ == authority.source@ && result.read_at == authority.read_at
+        && result.current_fence == authority.current_fence
+        && result.remaining_ms == authority.remaining_ms);
+}
+
+pub fn check_authority_verdict(authority: &Authority<u8, u64, i64>) {
+    let held = Authority::<u8, u64, i64> {
+        source: "read",
+        refusal: None,
+        record: Some(9),
+        error: None,
+        current_fence: Some(1),
+        remaining_ms: Some(5000),
+        read_at: 11,
+    };
+    let tag = authority_verdict(held.refusal);
+    assert(tag@ == "held"@); // checks authority_verdict_rule with check_authority_verdict in provider_authority_keeps_receipt_and_refusal_order
+    let refused = refuse_authority(held, Refusal::AdmissionRefused);
+    let tag = authority_verdict(refused.refusal);
+    assert(tag@ == "admission_refused"@);
+    let tag = authority_verdict(authority.refusal);
+    assert((tag@ == "held"@) == authority.refusal.is_none());
 }
 
 pub fn check_custody_label() {

@@ -1,0 +1,6 @@
+--- a/src/warm_pool/lease/provider_authority.rs
++++ b/src/warm_pool/lease/provider_authority.rs
+@@ -149,2 +149,2 @@
+         Ok(record) => (record, None),
+-        Err(error) => (None, Some(error)),
++        Err(_) => (None, None),

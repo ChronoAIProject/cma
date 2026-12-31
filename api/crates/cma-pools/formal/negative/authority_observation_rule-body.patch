@@ -1,0 +1,6 @@
+--- a/src/warm_pool/lease/provider_authority.rs
++++ b/src/warm_pool/lease/provider_authority.rs
+@@ -118,2 +118,2 @@
+-            refusal: Some(Refusal::ReadFailed),
++            refusal: Some(Refusal::TargetAbsent),
+             current_fence: None,

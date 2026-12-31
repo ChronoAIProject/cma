@@ -10,7 +10,7 @@ pub mod prepare_reconcile;
 pub mod prepared_completion;
 mod prepared_pass;
 pub mod promotion_writes;
-pub mod provider_authority;
+pub use warm_pool::lease::provider_authority;
 mod proof_annotations;
 pub mod release_step;
 pub mod released_runtime;
