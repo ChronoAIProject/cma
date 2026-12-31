@@ -24,7 +24,9 @@ struct Fixture {
     replacement_boot: Option<&'static str>,
     undispatched_until: Option<Instant>,
     replace_after_ack: bool,
-    startup_grant: Option<(Instant, Instant)>,
+    startup_grant_until: Option<Instant>,
+    committed_delay: Duration,
+    proof_read_delay: Duration,
     post_ack_release: Option<tokio::sync::Notify>,
     admitted: Option<OperationContext>,
     calls: Mutex<Vec<&'static str>>,
@@ -39,6 +41,9 @@ impl ReceiverGrantStore for Fixture {
         request: CustodyRequest<'_>,
     ) -> Result<Option<ReceiverGrant>, SandboxStoreError> {
         self.calls.lock().unwrap().push("committed");
+        if !self.committed_delay.is_zero() {
+            tokio::time::sleep(self.committed_delay).await;
+        }
         let CustodyRequest::Operation(ctx) = request else {
             panic!("expected an operation")
         };
@@ -47,15 +52,15 @@ impl ReceiverGrantStore for Fixture {
                 ReceiverTarget::image_update_original(ctx, parent, original, ctx.runtime_generation)
             } else {
                 ReceiverTarget::allocated_operation(ctx, parent)
+                    .or_else(|| ReceiverTarget::cold_native_create(ctx, parent))
             }
         });
         Ok(target.map(|target| ReceiverGrant {
             target,
             write_fence: ctx.lease.op_fence,
-            until: self.startup_grant.map_or_else(
-                || Instant::now() + Duration::from_secs(4),
-                |(before, _)| before,
-            ),
+            until: self
+                .startup_grant_until
+                .unwrap_or_else(|| Instant::now() + Duration::from_secs(4)),
         }))
     }
 
@@ -66,7 +71,9 @@ impl ReceiverGrantStore for Fixture {
     ) -> Result<Option<Instant>, SandboxStoreError> {
         self.calls.lock().unwrap().push("undispatched");
         assert_eq!(ctx.lease.op_kind, MajorOpKind::ProvisionSandbox);
-        assert_eq!(ctx.lease.phase, OpExecPhase::FencingRollback);
+        if self.undispatched_until.is_some() {
+            assert_eq!(ctx.lease.phase, OpExecPhase::FencingRollback);
+        }
         Ok(self.undispatched_until)
     }
 
@@ -85,20 +92,6 @@ impl ReceiverGrantStore for Fixture {
             .filter(|ctx| ctx.sandbox_id == sandbox.id))
     }
 
-    async fn refresh_startup_grant(
-        &self,
-        _scope: &WorkScope<'_>,
-        _request: CustodyRequest<'_>,
-        grant: &ReceiverGrant,
-    ) -> Result<Option<Instant>, SandboxStoreError> {
-        if let Some((before, after)) = self.startup_grant {
-            self.calls.lock().unwrap().push("refresh");
-            assert_eq!(grant.until, before);
-            return Ok(Some(after));
-        }
-        Ok(Some(grant.until))
-    }
-
     async fn renew_grant(
         &self,
         _: &WorkScope<'_>,
@@ -115,6 +108,9 @@ impl ReceiverGrantStore for Fixture {
         grant: &ReceiverGrant,
     ) -> Result<Option<Instant>, SandboxStoreError> {
         self.calls.lock().unwrap().push("readback");
+        if !self.proof_read_delay.is_zero() {
+            tokio::time::sleep(self.proof_read_delay).await;
+        }
         let after_ack = self.acknowledged.lock().unwrap().is_some();
         if let Some(release) = self.post_ack_release.as_ref().filter(|_| after_ack) {
             release.notified().await;
@@ -133,9 +129,9 @@ impl SandboxEpochReceiver for Fixture {
         startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge, SandboxStoreError> {
         self.calls.lock().unwrap().push("challenge");
-        assert_eq!(handle.as_str(), "prepared-runtime");
-        let lease = if self.startup_grant.is_some() {
-            assert!(startup_receiver, "opt in after the grant has been extended");
+        let binding = self.parent.as_ref().unwrap().runtime.as_ref().unwrap();
+        assert_eq!(handle.as_str(), binding.runtime_id);
+        let lease = if startup_receiver && self.startup_grant_until.is_some() {
             SandboxReceiverLease::Startup
         } else {
             SandboxReceiverLease::Standard
@@ -537,30 +533,71 @@ async fn provisioning_workspace_refreshes_before_opted_in_receiver_challenge() {
         buckets: &[sandbox_shard_id(ctx.sandbox_id.as_str())],
         placement_revision: 1,
     };
+    // Both offers use the observed grant without refreshing it.
+    for (headroom_ms, expected) in [
+        (3_999, SandboxReceiverLease::Standard),
+        (4_000, SandboxReceiverLease::Startup),
+    ] {
+        let started = Instant::now();
+        let port = Arc::new(Fixture {
+            parent: Some(parent.clone()),
+            admitted: Some(ctx.clone()),
+            startup_grant_until: Some(started + Duration::from_millis(headroom_ms)),
+            ..Fixture::default()
+        });
+        let confirmed = DurableSandboxReceiverCustody::new(port.clone(), port.clone())
+            .confirm_renewable_workspace_receiver(&scope, &parent)
+            .await
+            .unwrap()
+            .expect("the observed grant covers the selected receiver offer")
+            .receiver;
+        assert_eq!(confirmed.lease, expected);
+        assert_eq!(
+            confirmed.valid_until,
+            started + Duration::from_millis(expected.millis()),
+        );
+        assert_eq!(
+            *port.calls.lock().unwrap(),
+            [
+                "admitted",
+                "committed",
+                "challenge",
+                "readback",
+                "acknowledged",
+                "readback"
+            ],
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn cold_create_with_slow_reads_confirms_the_standard_receiver() {
+    let (_, mut parent) = prepared();
+    let ctx = operation(parent.id.clone(), MajorOpKind::ProvisionSandbox, None);
+    parent.hydrate_operation_lease(Some(ctx.lease.clone()));
+    parent.runtime.as_mut().unwrap().runtime_id = "agent-sandbox:member:sandbox-uid".into();
     let started = Instant::now();
     let port = Arc::new(Fixture {
-        parent: Some(parent.clone()),
-        admitted: Some(ctx.clone()),
-        startup_grant: Some((
-            started + Duration::from_millis(2_500),
-            started + Duration::from_secs(5),
-        )),
+        parent: Some(parent),
+        startup_grant_until: Some(started + Duration::from_secs(3)),
+        committed_delay: Duration::from_millis(600),
+        proof_read_delay: Duration::from_millis(400),
         ..Fixture::default()
     });
-    let confirmed = DurableSandboxReceiverCustody::new(port.clone(), port.clone())
-        .confirm_renewable_workspace_receiver(&scope, &parent)
-        .await
-        .unwrap()
-        .expect("the refreshed Create operation covers the startup offer")
-        .receiver;
-    assert_eq!(confirmed.lease, SandboxReceiverLease::Startup);
-    assert_eq!(confirmed.valid_until, started + Duration::from_secs(3));
+    let Some(SandboxOperationAuthority::Receiver(confirmed)) = confirm(&port, &ctx).await else {
+        panic!("the ordinary receiver exchange fits its original acquisition budget");
+    };
+    assert_eq!(confirmed.lease, SandboxReceiverLease::Standard);
+    assert_eq!(
+        confirmed.valid_until,
+        started + Duration::from_millis(1_600)
+    );
+    assert_eq!(started.elapsed(), Duration::from_millis(1_400));
     assert_eq!(
         *port.calls.lock().unwrap(),
         [
-            "admitted",
+            "undispatched",
             "committed",
-            "refresh",
             "challenge",
             "readback",
             "acknowledged",
@@ -584,7 +621,7 @@ async fn provisioning_workspace_startup_receiver_refuses_completion_at_the_acqui
         let fixture = Arc::new(Fixture {
             parent: Some(parent.clone()),
             admitted: Some(ctx.clone()),
-            startup_grant: Some((until, until)),
+            startup_grant_until: Some(until),
             post_ack_release: Some(tokio::sync::Notify::new()),
             ..Fixture::default()
         });
