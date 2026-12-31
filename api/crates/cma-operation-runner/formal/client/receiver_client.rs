@@ -1,4 +1,5 @@
 use cma_operation_runner::receiver::{agent_stop_workspace, agent_worker_route, native_claim_home_policy, AgentWorkerRoute};
+use cma_operation_runner::receiver::startup_direct_confirmation;
 use cma_sandbox_domain::status::WorkspaceStatus;
 use cma_runtime_wire::home_volume::{HomeVolumeMode, HomeVolumePolicy};
 use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVersion, QuiescenceTarget};
@@ -407,6 +408,18 @@ pub fn check_startup_lease_successor(lease: &LeaseObservation<'_>) {
     let observed = startup_lease_is_successor(lease);
     assert((lease.origin != lease.fence || lease.phase is Executing)
         ==> (observed <==> lease.origin < lease.fence));
+}
+
+pub fn check_startup_direct_confirmation(lease: &LeaseObservation<'_>, reply: &Result<u8, u8>) {
+    let original = LeaseObservation { fence: 7, origin: 7, ..*lease };
+    let successor = LeaseObservation { fence: 8, ..original };
+    let success = startup_direct_confirmation(&successor, &Ok::<u8, u8>(3));
+    let failed = startup_direct_confirmation(&successor, &Err::<u8, u8>(4));
+    assert(!failed); // checks startup_direct_confirmation_result with check_startup_direct_confirmation in receiver_cases::direct_open_confirms_only_a_successful_successor
+    let fresh = startup_direct_confirmation(&original, &Ok::<u8, u8>(3));
+    assert(success && !fresh);
+    let confirm = startup_direct_confirmation(lease, reply);
+    assert(confirm <==> lease.fence > lease.origin && reply is Ok);
 }
 
 pub fn check_startup_provenance(

@@ -1,4 +1,4 @@
-use cma_operation_runner::receiver::startup_lease_is_successor;
+use cma_operation_runner::receiver::{startup_direct_confirmation, startup_lease_is_successor};
 use cma_sandbox_ops::agent_worker::direct_open_rules::direct_open_hydration;
 use layer2_core::sandbox::store::AgentStartupClaim;
 use layer3_adapter::wire::v4::{OpenAgentCompleteRequest, OpenAgentCompleteResponse};
@@ -16,7 +16,7 @@ impl AgentOperationClaim {
     /// and Mongo authority proof without `pods.exec` (Layer 4 verifies exact
     /// runtime provenance on the fenced v4 `open_agent_complete` RPC) and retry
     /// once before falling back to `inspect_claimed_runtime`.
-    // formal: blocked — Use startup_lease_is_successor before Open and direct_open_hydration on the unavailable reply before awaiting hydration.
+    // formal: blocked — Use startup_lease_is_successor before Open, direct_open_hydration before hydration, and startup_direct_confirmation on the actual reply before the scope check and handoff write.
     pub(super) async fn try_direct_open(
         &self,
         worker: &AgentWorker,
@@ -41,7 +41,8 @@ impl AgentOperationClaim {
         else {
             return Ok(None);
         };
-        let takeover = startup_lease_is_successor(&self.context.lease.observe());
+        let lease = self.context.lease.observe();
+        let takeover = startup_lease_is_successor(&lease);
         let adapter = worker.dependencies.adapter.as_ref();
         let started = tokio::time::Instant::now();
         let attempt = async {
@@ -88,7 +89,7 @@ impl AgentOperationClaim {
         }
         timing.completed("open_context");
         worker.observe_runtime_startup(&startup.sandbox, started, &reply);
-        if takeover && reply.is_ok() {
+        if startup_direct_confirmation(&lease, &reply) {
             if !scope_is_current() {
                 return Err(AgentOpenError::Superseded);
             }

@@ -190,6 +190,15 @@ pub fn startup_lease_is_successor(lease: &LeaseObservation<'_>) -> bool {
     lease.fence > lease.origin
 }
 
+/// Rule — A successful direct Open from a successor lease requires inspection handoff confirmation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_direct_confirmation_result(lease, reply, result)))]
+pub fn startup_direct_confirmation<Receipt, Error>(
+    lease: &LeaseObservation<'_>,
+    reply: &Result<Receipt, Error>,
+) -> bool {
+    startup_lease_is_successor(lease) && reply.is_ok()
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum DisplacedClaimAction {

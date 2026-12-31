@@ -177,6 +177,12 @@ pub open spec fn startup_lease_successor_result(lease: &LeaseObservation<'_>, re
     &&& (result ==> lease.origin < lease.fence)
 }
 
+pub open spec fn startup_direct_confirmation_result<Receipt, Error>(
+    lease: &LeaseObservation<'_>, reply: &Result<Receipt, Error>, result: bool,
+) -> bool {
+    result <==> lease.origin < lease.fence && reply is Ok
+}
+
 pub open spec fn startup_provenance_result(
     claim: ReceiverClaim<'_>, workspace: &str, home: &str,
     observed: StartupProvenance<'_>, authority: u64, accepted: bool,

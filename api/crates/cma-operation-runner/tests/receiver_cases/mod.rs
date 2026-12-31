@@ -2,6 +2,7 @@ use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVers
 use cma_operation_runner::receiver::{active_grant_numbers_match, active_image_update_source_matches, allocated_home_route, takeover_operation_scope, undispatched_create_scope, AllocatedHomeRoute};
 use cma_operation_runner::receiver::{operation_grant_route, OperationGrantRoute};
 use cma_operation_runner::receiver::{agent_stop_workspace, agent_worker_route, AgentWorkerRoute};
+use cma_operation_runner::receiver::startup_direct_confirmation;
 use cma_sandbox_domain::status::WorkspaceStatus;
 use cma_operation_runner::receiver::renewing_send::{
     receiver_renewal_completion, receiver_reply_can_publish, ReceiverRenewalCompletion,
@@ -382,6 +383,28 @@ fn startup_successor_fence_comes_from_the_retained_lease() {
     assert!(!startup_lease_is_successor(&original.observe()));
     let successor = original.take_over("successor".into(), 200).unwrap();
     assert!(startup_lease_is_successor(&successor.observe()));
+}
+
+#[test]
+fn direct_open_confirms_only_a_successful_successor() {
+    let mut original = ActiveOpLease::successor(
+        None,
+        "op".into(),
+        MajorOpKind::StartAgent,
+        "member".into(),
+        100,
+    )
+    .unwrap();
+    let success = Ok::<u8, u8>(3);
+    let failed = Err::<u8, u8>(4);
+    for phase in [OpExecPhase::Executing, OpExecPhase::FencingRollback] {
+        original.phase = phase;
+        let successor = original.take_over("successor".into(), 200).unwrap();
+        assert!(!startup_direct_confirmation(&original.observe(), &success));
+        assert!(!startup_direct_confirmation(&original.observe(), &failed));
+        assert!(startup_direct_confirmation(&successor.observe(), &success));
+        assert!(!startup_direct_confirmation(&successor.observe(), &failed));
+    }
 }
 
 #[test]

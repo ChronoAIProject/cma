@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -182,3 +182,3 @@
+ ) -> bool {
+-    result <==> lease.origin < lease.fence && reply is Ok
++    (lease.origin < lease.fence && reply is Ok) ==> result
+ }

@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -198,3 +198,3 @@
+ ) -> bool {
+-    startup_lease_is_successor(lease) && reply.is_ok()
++    startup_lease_is_successor(lease) && reply.is_err()
+ }
