@@ -1237,6 +1237,8 @@ mod work_claim_authority;
 mod snapshot_batch_page;
 #[path = "boundary/workspace_orphan_deferral.rs"]
 mod workspace_orphan_deferral;
+#[path = "boundary/writer_floor.rs"]
+mod writer_floor;
 
 #[path = "boundary/image_update_ingress.rs"]
 mod image_update_ingress;

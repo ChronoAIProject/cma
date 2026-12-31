@@ -1619,3 +1619,36 @@ items = [
     "workspace_orphan_deferral::rules::orphan_parent",
     "workspace_orphan_deferral::rules::orphan_next_revision",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Verify and retain the original credential-collection writer floors using caller-owned indexes and sessions."
+items = [
+    "work_schema::writer_floor",
+    "work_schema::writer_floor::COLLECTION",
+    "work_schema::writer_floor::verify",
+    "work_schema::writer_floor::observe_floor",
+    "work_schema::writer_floor::floor_document",
+    "work_schema::writer_floor::retain_rows",
+    "work_schema::writer_floor::retain_runtime_migration",
+    "work_schema::writer_floor::retain_runtime_image_origin",
+    "work_schema::writer_floor::retain_managed_machine_origin",
+    "work_schema::writer_floor::rules",
+    "work_schema::writer_floor::rules::WriterFloor",
+    "work_schema::writer_floor::rules::WriterFloor::Ordinary",
+    "work_schema::writer_floor::rules::WriterFloor::RuntimeMigration",
+    "work_schema::writer_floor::rules::WriterFloor::RuntimeImageOrigin",
+    "work_schema::writer_floor::rules::WriterFloor::ManagedMachineOrigin",
+    "work_schema::writer_floor::rules::FloorRecord",
+    "work_schema::writer_floor::rules::FloorRecord::id",
+    "work_schema::writer_floor::rules::FloorRecord::version",
+    "work_schema::writer_floor::rules::FloorRecord::protocol",
+    "work_schema::writer_floor::rules::FloorRecord::generation",
+    "work_schema::writer_floor::rules::StartupFloor",
+    "work_schema::writer_floor::rules::StartupFloor::Accepted",
+    "work_schema::writer_floor::rules::StartupFloor::Malformed",
+    "work_schema::writer_floor::rules::StartupFloor::CheckProtectedRows",
+    "work_schema::writer_floor::rules::writer_floor_record",
+    "work_schema::writer_floor::rules::startup_floor",
+    "work_schema::writer_floor::rules::retention_reads_before_upsert",
+]

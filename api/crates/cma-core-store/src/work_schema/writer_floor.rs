@@ -7,11 +7,14 @@ use mongodb::{
 };
 
 pub const COLLECTION: &str = "sandbox_credentials";
-const FLOOR: &str = "ordinary-work-writer-floor-v1";
-const RUNTIME_MIGRATION_FLOOR: &str = "runtime-migration-writer-floor-v1";
-const RUNTIME_IMAGE_ORIGIN_FLOOR: &str = "runtime-image-origin-writer-floor-v1";
-const MANAGED_MACHINE_ORIGIN_FLOOR: &str = "managed-machine-origin-writer-floor-v1";
 
+pub mod rules;
+use rules::{
+    retention_reads_before_upsert, startup_floor, writer_floor_record, StartupFloor, WriterFloor,
+};
+
+/// Verify the four supported floors in startup order using the caller's version index.
+// formal: core — Refuse malformed floors and check protected work only for absent floors. | BSON and MongoDB driver | Preserve the indexed witness, short circuit order and exact per-floor refusals. | rules::writer_floor_record, rules::startup_floor
 pub async fn verify(
     database: &mongodb::Database,
     renewed_version: i64,
@@ -20,10 +23,16 @@ pub async fn verify(
     machine_origin_version: i64,
     any_version: impl AsyncFn(&'static str, Document) -> Result<bool, StoreError>,
 ) -> Result<(), StoreError> {
+    use WriterFloor::{ManagedMachineOrigin, Ordinary, RuntimeImageOrigin, RuntimeMigration};
+
     let rows = database.collection::<Document>(COLLECTION);
+    let ordinary = writer_floor_record(Ordinary).id;
+    let migration = writer_floor_record(RuntimeMigration).id;
+    let image = writer_floor_record(RuntimeImageOrigin).id;
+    let machine = writer_floor_record(ManagedMachineOrigin).id;
     if any_version(
         COLLECTION,
-        doc! {"document_schema_version":renewed_version,"_id":{"$nin":[FLOOR,RUNTIME_MIGRATION_FLOOR,RUNTIME_IMAGE_ORIGIN_FLOOR,MANAGED_MACHINE_ORIGIN_FLOOR]}},
+        doc! {"document_schema_version":renewed_version,"_id":{"$nin":[ordinary,migration,image,machine]}},
     )
     .await?
     {
@@ -31,50 +40,49 @@ pub async fn verify(
             "credential writer floor is not recognized".into(),
         ));
     }
-    if let Some(row) = rows
-        .find_one(doc! {"_id":FLOOR})
+    let ordinary_row = rows
+        .find_one(doc! {"_id":ordinary})
         .await
-        .map_err(|_| StoreError::Unavailable("credential writer floor unavailable".into()))?
-    {
-        if row != floor_document() {
+        .map_err(|_| StoreError::Unavailable("credential writer floor unavailable".into()))?;
+    match observe_floor(Ordinary, ordinary_row) {
+        StartupFloor::Accepted => {}
+        StartupFloor::Malformed => {
             return Err(StoreError::Malformed(
                 "credential writer floor is not recognized".into(),
             ));
         }
-    } else {
-        // Loss or downgrade of the sentinel cannot make existing protected
-        // work or an unresolved issuance look like a never-activated database.
-        let issuance = database
-            .collection::<Document>("sandbox_credential_issuance")
-            .find_one(doc! {})
-            .hint(Hint::Name("_id_".into()))
-            .projection(doc! {"_id": 1})
-            .max_time(std::time::Duration::from_secs(2))
-            .await
-            .map_err(|_| StoreError::Unavailable("work writer floor unavailable".into()))?;
-        if issuance.is_some()
-            || has_version(&any_version, "sandboxes", renewed_version).await?
-            || has_version(&any_version, "workspaces", renewed_version).await?
-        {
-            return Err(StoreError::Malformed(
-                "retained work writer floor is missing".into(),
-            ));
+        StartupFloor::CheckProtectedRows => {
+            // Loss or downgrade of the sentinel cannot make existing protected
+            // work or an unresolved issuance look like a never-activated database.
+            let issuance = database
+                .collection::<Document>("sandbox_credential_issuance")
+                .find_one(doc! {})
+                .hint(Hint::Name("_id_".into()))
+                .projection(doc! {"_id": 1})
+                .max_time(std::time::Duration::from_secs(2))
+                .await
+                .map_err(|_| StoreError::Unavailable("work writer floor unavailable".into()))?;
+            if issuance.is_some()
+                || has_version(&any_version, "sandboxes", renewed_version).await?
+                || has_version(&any_version, "workspaces", renewed_version).await?
+            {
+                return Err(StoreError::Malformed(
+                    "retained work writer floor is missing".into(),
+                ));
+            }
         }
     }
-    let migration_floor = rows
-        .find_one(doc! {"_id":RUNTIME_MIGRATION_FLOOR})
-        .await
-        .map_err(|_| {
-            StoreError::Unavailable("runtime migration writer floor unavailable".into())
-        })?;
-    match migration_floor {
-        Some(row) if row == runtime_migration_floor_document() => {}
-        Some(_) => {
+    let migration_row = rows.find_one(doc! {"_id":migration}).await.map_err(|_| {
+        StoreError::Unavailable("runtime migration writer floor unavailable".into())
+    })?;
+    match observe_floor(RuntimeMigration, migration_row) {
+        StartupFloor::Accepted => {}
+        StartupFloor::Malformed => {
             return Err(StoreError::Malformed(
                 "runtime migration writer floor is not recognized".into(),
-            ))
+            ));
         }
-        None => {
+        StartupFloor::CheckProtectedRows => {
             if has_version(&any_version, "sandboxes", migration_version).await? {
                 return Err(StoreError::Malformed(
                     "runtime migration writer floor is missing".into(),
@@ -82,23 +90,16 @@ pub async fn verify(
             }
         }
     }
-    for (id, envelope, expected) in [
-        (
-            RUNTIME_IMAGE_ORIGIN_FLOOR,
-            image_origin_version,
-            runtime_image_origin_floor_document(),
-        ),
-        (
-            MANAGED_MACHINE_ORIGIN_FLOOR,
-            machine_origin_version,
-            managed_machine_origin_floor_document(),
-        ),
+    for (floor, envelope) in [
+        (RuntimeImageOrigin, image_origin_version),
+        (ManagedMachineOrigin, machine_origin_version),
     ] {
-        verify_image_floor(&any_version, &rows, id, envelope, expected).await?;
+        verify_image_floor(&any_version, &rows, floor, envelope).await?;
     }
     Ok(())
 }
 
+// formal: no decision — Pass the literal version selector to the caller’s indexed witness.
 async fn has_version(
     any_version: &impl AsyncFn(&'static str, Document) -> Result<bool, StoreError>,
     collection: &'static str,
@@ -107,21 +108,21 @@ async fn has_version(
     any_version(collection, doc! {"document_schema_version": version}).await
 }
 
+// formal: core — Distinguish an exact BSON row, malformed row and absent row. | BSON and MongoDB driver | Read the protected Sandbox version only when this floor is absent. | rules::writer_floor_record, rules::startup_floor
 async fn verify_image_floor(
     any_version: &impl AsyncFn(&'static str, Document) -> Result<bool, StoreError>,
     rows: &Collection<Document>,
-    id: &str,
+    floor: WriterFloor,
     envelope: i64,
-    expected: Document,
 ) -> Result<(), StoreError> {
-    match rows
-        .find_one(doc! {"_id": id})
-        .await
-        .map_err(|_| image_origin_unavailable())?
-    {
-        Some(row) if row == expected => Ok(()),
-        Some(_) => Err(StoreError::Malformed(format!("{id} is not recognized"))),
-        None => {
+    let id = writer_floor_record(floor).id;
+    let row = rows.find_one(doc! {"_id": id}).await.map_err(|_| {
+        StoreError::Unavailable("runtime image origin writer floor unavailable".into())
+    })?;
+    match observe_floor(floor, row) {
+        StartupFloor::Accepted => Ok(()),
+        StartupFloor::Malformed => Err(StoreError::Malformed(format!("{id} is not recognized"))),
+        StartupFloor::CheckProtectedRows => {
             if has_version(any_version, "sandboxes", envelope).await? {
                 return Err(StoreError::Malformed(format!("{id} is missing")));
             }
@@ -130,96 +131,78 @@ async fn verify_image_floor(
     }
 }
 
-fn image_origin_unavailable() -> StoreError {
-    StoreError::Unavailable("runtime image origin writer floor unavailable".into())
+/// Classify one observed floor with the existing exact BSON document comparison.
+// formal: core — Distinguish missing evidence from a malformed floor. | BSON Document | Compare the entire observed document before applying the proved startup gate. | rules::startup_floor, rules::writer_floor_record
+pub fn observe_floor(floor: WriterFloor, row: Option<Document>) -> StartupFloor {
+    startup_floor(row.map(|row| row == floor_document(floor)))
 }
 
-fn floor_document() -> Document {
-    // This known collection is checked by old binaries at startup. The sentinel
-    // survives aggregate deletion, so rolling back cannot erase the writer floor.
-    doc! {"_id":FLOOR,"document_schema_version":3_i64,"protocol":"ordinary-work-renewed-v1"}
+/// The original credential-collection sentinel, with BSON Int64 fields.
+// formal: core — Build the exact stored floor row. | BSON Document | Render only the proved identity, version, protocol and optional generation. | rules::writer_floor_record
+pub fn floor_document(floor: WriterFloor) -> Document {
+    let record = writer_floor_record(floor);
+    let mut document = doc! {
+        "_id": record.id,
+        "document_schema_version": record.version,
+        "protocol": record.protocol,
+    };
+    if let Some(generation) = record.generation {
+        document.insert("generation", generation);
+    }
+    document
 }
 
+// formal: core — Retain the ordinary floor on the caller's transaction. | MongoDB driver | Use the ordinary floor's exact document and read-before-upsert choice. | rules::writer_floor_record, rules::retention_reads_before_upsert
 pub async fn retain_rows(
     rows: &Collection<Document>,
     session: &mut ClientSession,
 ) -> Result<(), mongodb::error::Error> {
-    if rows
-        .find_one(floor_document())
-        .session(&mut *session)
-        .await?
-        .is_some()
-    {
-        return Ok(());
-    }
-    rows.update_one(floor_document(), doc! {"$setOnInsert":floor_document()})
-        .upsert(true)
-        .session(session)
-        .await?;
-    Ok(())
+    retain_floor(rows, session, WriterFloor::Ordinary).await
 }
 
-fn runtime_migration_floor_document() -> Document {
-    // A separate index key lets this floor coexist with the ordinary-work
-    // marker (no generation) and the turn-timeout marker (generation -1).
-    // The v3 marker still fences rollback after the last migrated Sandbox retires.
-    doc! {"_id":RUNTIME_MIGRATION_FLOOR,"document_schema_version":3_i64,"protocol":"custom-runtime-authority-v1",
-    "generation":-2_i64}
-}
-
+// formal: core — Retain the scoped migration floor on the caller's transaction. | MongoDB driver | Use the original separate marker and immediate upsert. | rules::writer_floor_record, rules::retention_reads_before_upsert
 pub async fn retain_runtime_migration(
     rows: &Collection<Document>,
     session: &mut ClientSession,
 ) -> Result<(), mongodb::error::Error> {
-    rows.update_one(
-        runtime_migration_floor_document(),
-        doc! {"$setOnInsert":runtime_migration_floor_document()},
-    )
-    .upsert(true)
-    .session(session)
-    .await?;
-    Ok(())
+    retain_floor(rows, session, WriterFloor::RuntimeMigration).await
 }
 
-fn runtime_image_origin_floor_document() -> Document {
-    doc! {"_id":RUNTIME_IMAGE_ORIGIN_FLOOR,"document_schema_version":3_i64,
-    "protocol":"runtime-image-origin-v1","generation":-3_i64}
-}
-
-fn managed_machine_origin_floor_document() -> Document {
-    doc! {"_id":MANAGED_MACHINE_ORIGIN_FLOOR,"document_schema_version":3_i64,
-    "protocol":"managed-machine-origin-v1","generation":-4_i64}
-}
-
+// formal: core — Retain the runtime image floor on the caller's transaction. | MongoDB driver | Use the image floor's exact document and read-before-upsert choice. | rules::writer_floor_record, rules::retention_reads_before_upsert
 pub async fn retain_runtime_image_origin(
     rows: &Collection<Document>,
     session: &mut ClientSession,
 ) -> Result<(), mongodb::error::Error> {
-    retain_image_floor(rows, session, runtime_image_origin_floor_document()).await
+    retain_floor(rows, session, WriterFloor::RuntimeImageOrigin).await
 }
 
+// formal: core — Retain the managed Machine floor on the caller's transaction. | MongoDB driver | Use the Machine floor's exact document and read-before-upsert choice. | rules::writer_floor_record, rules::retention_reads_before_upsert
 pub async fn retain_managed_machine_origin(
     rows: &Collection<Document>,
     session: &mut ClientSession,
 ) -> Result<(), mongodb::error::Error> {
-    retain_image_floor(rows, session, managed_machine_origin_floor_document()).await
+    retain_floor(rows, session, WriterFloor::ManagedMachineOrigin).await
 }
 
-async fn retain_image_floor(
+// formal: core — Retain the floor in one caller session. | MongoDB driver | When the plan requires a read, only absence triggers the exact upsert. | rules::writer_floor_record, rules::retention_reads_before_upsert
+async fn retain_floor(
     rows: &Collection<Document>,
     session: &mut ClientSession,
-    floor: Document,
+    floor: WriterFloor,
 ) -> Result<(), mongodb::error::Error> {
-    if rows
-        .find_one(floor.clone())
-        .session(&mut *session)
-        .await?
-        .is_none()
+    let document = floor_document(floor);
+    if retention_reads_before_upsert(floor)
+        && rows
+            .find_one(document.clone())
+            .session(&mut *session)
+            .await?
+            .is_some()
     {
-        rows.update_one(floor.clone(), doc! {"$setOnInsert":floor})
-            .upsert(true)
-            .session(session)
-            .await?;
+        return Ok(());
     }
+    rows.update_one(document.clone(), doc! {"$setOnInsert":document})
+        .upsert(true)
+        .session(session)
+        .await?;
     Ok(())
 }
