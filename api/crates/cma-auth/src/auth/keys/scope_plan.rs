@@ -1,5 +1,6 @@
 //! Exact configured-route authority comes from NyxID, never the service catalogue.
 use super::*;
+use crate::bot_key_rules::{approval_service_grant, ApprovalGrant, ApprovalService};
 use layer2_core::resource_access::ResourceOwner;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -47,24 +48,30 @@ pub(super) struct ScopePlan {
     durable_operations: Vec<Value>,
 }
 
-pub(super) struct ApprovalGrant<'a> {
-    pub owned: bool,
-    pub automatic: bool,
-    pub nodes: &'a [String],
-}
-
 impl ScopePlan {
     /// Read a single connection from the validated plan, including its own route nodes.
+    // formal: core — Preserve the exact observed connection and principal fields for grant selection. | bot_key_rules::approval_service_grant
     pub(super) fn approval_grant(&self, id: &str) -> Option<ApprovalGrant<'_>> {
-        let service = self.services.iter().find(|s| s.user_service_id == id)?;
-        Some(ApprovalGrant {
-            owned: service.resource_owner == self.intended_key_owner,
-            automatic: service.auto_connected,
-            nodes: match &service.node_grant {
-                NodeGrant::NotRequired => &[],
-                NodeGrant::Required { node_ids } => node_ids,
-            },
-        })
+        let services: Vec<_> = self
+            .services
+            .iter()
+            .map(|service| ApprovalService {
+                id: &service.user_service_id,
+                owner_id: &service.resource_owner.id,
+                owner_kind: &service.resource_owner.kind,
+                automatic: service.auto_connected,
+                route_nodes: match &service.node_grant {
+                    NodeGrant::NotRequired => None,
+                    NodeGrant::Required { node_ids } => Some(node_ids),
+                },
+            })
+            .collect();
+        approval_service_grant(
+            id,
+            &self.intended_key_owner.id,
+            &self.intended_key_owner.kind,
+            &services,
+        )
     }
 
     pub(super) fn apply(&self, body: &mut Value) {

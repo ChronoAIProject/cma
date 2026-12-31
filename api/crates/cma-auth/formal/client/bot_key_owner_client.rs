@@ -132,4 +132,41 @@ pub fn check_grant_digest_fields(scopes: &str, services: &[&str], nodes: &[&str]
         && fields.flags@[1] == 0); // checks provider_grant_digest_fields_rule with check_grant_digest_fields in bot_key_owner::fingerprint_has_original_grant_order
 }
 
+
+pub fn check_approval_service_grant(nodes: &[String]) {
+    let other = ApprovalService {
+        id: "other", owner_id: "org", owner_kind: "organization", automatic: false, route_nodes: None,
+    };
+    let first = ApprovalService {
+        id: "service", owner_id: "org", owner_kind: "personal", automatic: true, route_nodes: Some(nodes),
+    };
+    let later = ApprovalService {
+        id: "service", owner_id: "org", owner_kind: "organization", automatic: false, route_nodes: None,
+    };
+    let rows = [other, first, later];
+    let found = approval_service_grant("service", "org", "organization", &rows);
+    let missing = approval_service_grant("missing", "org", "organization", &rows);
+    proof {
+        reveal_strlit("org");
+        reveal_strlit("other");
+        reveal_strlit("service");
+        reveal_strlit("personal");
+        reveal_strlit("organization");
+        reveal_strlit("missing");
+    }
+    assert(missing is None && (found matches Some(grant)
+        && !grant.owned && grant.automatic && grant.nodes@ == nodes@)); // checks approval_service_grant_rule with check_approval_service_grant in bot_key_owner::approval_scope_uses_the_first_matching_connection_and_exact_nodes
+}
+
+pub fn check_approval_key_coverage() {
+    let limits = ApprovalKeyLimits {
+        service_ids: &[], node_ids: &[], all_services: true, all_nodes: false, auto_connected: false,
+    };
+    let owned = ApprovalGrant { owned: true, automatic: false, nodes: &[] };
+    let foreign = ApprovalGrant { owned: false, automatic: false, nodes: &[] };
+    let accepted = approval_key_covers(&limits, "service", &owned);
+    let refused = approval_key_covers(&limits, "service", &foreign);
+    assert(accepted && !refused); // checks approval_key_coverage_rule with check_approval_key_coverage in bot_key_owner::approval_scope_uses_the_first_matching_connection_and_exact_nodes
+}
+
 }

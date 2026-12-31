@@ -210,3 +210,83 @@ pub fn provider_grant_digest_fields<'a, 'b>(
         flags: [all_services as u8, all_nodes as u8],
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ApprovalService<'a> {
+    pub id: &'a str,
+    pub owner_id: &'a str,
+    pub owner_kind: &'a str,
+    pub automatic: bool,
+    pub route_nodes: Option<&'a [String]>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ApprovalGrant<'a> {
+    pub owned: bool,
+    pub automatic: bool,
+    pub nodes: &'a [String],
+}
+
+// Rule — Use the first exact connection and retain only its owner, automatic flag and route nodes.
+#[cfg_attr(verus_keep_ghost, verus_spec(grant =>
+    ensures approval_service_grant_rule(id, owner_id, owner_kind, rows@, grant),
+))]
+pub fn approval_service_grant<'a>(
+    id: &str,
+    owner_id: &str,
+    owner_kind: &str,
+    rows: &[ApprovalService<'a>],
+) -> Option<ApprovalGrant<'a>> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= rows.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] rows@[i].id@ != id@,
+        decreases rows.len() - index,
+    ))]
+    while index < rows.len() {
+        let row = &rows[index];
+        if row.id == id {
+            return Some(ApprovalGrant {
+                owned: row.owner_id == owner_id && row.owner_kind == owner_kind,
+                automatic: row.automatic,
+                nodes: row.route_nodes.unwrap_or(&[]),
+            });
+        }
+        index += 1;
+    }
+    None
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ApprovalKeyLimits<'a> {
+    pub service_ids: &'a [String],
+    pub node_ids: &'a [String],
+    pub all_services: bool,
+    pub all_nodes: bool,
+    pub auto_connected: bool,
+}
+
+// Rule — Permit an exact service or a covered owned service, with every required node admitted.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures approval_key_coverage_rule(limits, id, grant, accepted),
+))]
+pub fn approval_key_covers(
+    limits: &ApprovalKeyLimits<'_>,
+    id: &str,
+    grant: &ApprovalGrant<'_>,
+) -> bool {
+    let service = limits.service_ids.iter().any(
+        #[cfg_attr(verus_keep_ghost, verus_spec(found: bool => ensures found == (observed@ == id@)))]
+        |observed: &String| -> bool { observed.as_str() == id },
+    ) || (grant.owned && (limits.all_services || (limits.auto_connected && grant.automatic)));
+    service && (limits.all_nodes || grant.nodes.iter().all(
+        #[cfg_attr(verus_keep_ghost, verus_spec(found: bool => ensures found == approval_id_present(limits.node_ids@, node@)))]
+        |node: &String| -> bool {
+            limits.node_ids.iter().any(
+                #[cfg_attr(verus_keep_ghost, verus_spec(found: bool => ensures found == (observed@ == node@)))]
+                |observed: &String| -> bool { observed.as_str() == node.as_str() },
+            )
+        },
+    ))
+}

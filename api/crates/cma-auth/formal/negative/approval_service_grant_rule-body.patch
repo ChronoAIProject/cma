@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules.rs
++++ b/src/bot_key_rules.rs
+@@ -251,3 +251,3 @@
+                 owned: row.owner_id == owner_id && row.owner_kind == owner_kind,
+-                automatic: row.automatic,
++                automatic: false,
+                 nodes: row.route_nodes.unwrap_or(&[]),

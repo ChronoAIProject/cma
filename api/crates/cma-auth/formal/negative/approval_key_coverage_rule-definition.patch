@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules_spec.rs
++++ b/src/bot_key_rules_spec.rs
+@@ -138,3 +138,3 @@
+         ==> approval_id_present(limits.node_ids@, #[trigger] grant.nodes@[i]@);
+-    accepted <==> service && nodes
++    accepted ==> service && nodes
+ }

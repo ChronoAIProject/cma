@@ -1,5 +1,6 @@
 //! Check the approving key against the owner’s connections at decision time.
 use super::*;
+use crate::bot_key_rules::{approval_key_covers, ApprovalKeyLimits};
 use layer2_core::{resource_access::ResourceOwner, SubjectId};
 use std::collections::BTreeSet;
 
@@ -36,20 +37,22 @@ impl ApprovalKey {
             && unique(&self.allowed_node_ids)
     }
 
+    // formal: core — Use the exact addressed grant and the key's observed service and node lists. | bot_key_rules::approval_key_covers | bot_key_rules::approval_service_grant
     pub(super) fn covers(&self, plan: &scope_plan::ScopePlan, id: &str) -> bool {
         let Some(grant) = plan.approval_grant(id) else {
             return false;
         };
-        let service = self.allowed_service_ids.iter().any(|s| s == id)
-            || (grant.owned
-                && (self.allow_all_services
-                    || (self.allow_auto_connected_services && grant.automatic)));
-        service
-            && (self.allow_all_nodes
-                || grant
-                    .nodes
-                    .iter()
-                    .all(|node| self.allowed_node_ids.contains(node)))
+        approval_key_covers(
+            &ApprovalKeyLimits {
+                service_ids: &self.allowed_service_ids,
+                node_ids: &self.allowed_node_ids,
+                all_services: self.allow_all_services,
+                all_nodes: self.allow_all_nodes,
+                auto_connected: self.allow_auto_connected_services,
+            },
+            id,
+            &grant,
+        )
     }
 }
 

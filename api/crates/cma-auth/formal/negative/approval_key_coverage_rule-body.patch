@@ -1,0 +1,7 @@
+--- a/src/bot_key_rules.rs
++++ b/src/bot_key_rules.rs
+@@ -281,3 +281,3 @@
+         |observed: &String| -> bool { observed.as_str() == id },
+-    ) || (grant.owned && (limits.all_services || (limits.auto_connected && grant.automatic)));
++    ) || limits.all_services || (grant.owned && limits.auto_connected && grant.automatic);
+     service && (limits.all_nodes || grant.nodes.iter().all(

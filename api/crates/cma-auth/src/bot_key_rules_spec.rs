@@ -102,4 +102,41 @@ pub open spec fn provider_grant_digest_fields_rule(
     &&& fields.flags@[1] == (if all_nodes { 1u8 } else { 0u8 })
 }
 
+
+pub open spec fn approval_first_service(rows: Seq<ApprovalService>, id: &str, index: int) -> bool {
+    &&& 0 <= index < rows.len()
+    &&& rows[index].id@ == id@
+    &&& forall|i: int| 0 <= i < index ==> #[trigger] rows[i].id@ != id@
+}
+
+pub open spec fn approval_service_grant_rule(
+    id: &str, owner_id: &str, owner_kind: &str,
+    rows: Seq<ApprovalService>, grant: Option<ApprovalGrant>,
+) -> bool {
+    match grant {
+        None => !(exists|i: int| 0 <= i < rows.len() && #[trigger] rows[i].id@ == id@),
+        Some(grant) => exists|i: int| approval_first_service(rows, id, i)
+            && grant.owned == (rows[i].owner_id@ == owner_id@ && rows[i].owner_kind@ == owner_kind@)
+            && grant.automatic == rows[i].automatic
+            && match rows[i].route_nodes {
+                Some(nodes) => grant.nodes@ == nodes@,
+                None => grant.nodes@.len() == 0,
+            },
+    }
+}
+
+pub open spec fn approval_id_present(ids: Seq<String>, id: Seq<char>) -> bool {
+    exists|i: int| 0 <= i < ids.len() && #[trigger] ids[i]@ == id
+}
+
+pub open spec fn approval_key_coverage_rule(
+    limits: &ApprovalKeyLimits, id: &str, grant: &ApprovalGrant, accepted: bool,
+) -> bool {
+    let service = approval_id_present(limits.service_ids@, id@)
+        || (grant.owned && (limits.all_services || (grant.automatic && limits.auto_connected)));
+    let nodes = limits.all_nodes || forall|i: int| 0 <= i < grant.nodes@.len()
+        ==> approval_id_present(limits.node_ids@, #[trigger] grant.nodes@[i]@);
+    accepted <==> service && nodes
+}
+
 }

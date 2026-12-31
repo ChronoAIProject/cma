@@ -1,0 +1,6 @@
+--- a/src/bot_key_rules_spec.rs
++++ b/src/bot_key_rules_spec.rs
+@@ -119,3 +119,2 @@
+             && grant.owned == (rows[i].owner_id@ == owner_id@ && rows[i].owner_kind@ == owner_kind@)
+-            && grant.automatic == rows[i].automatic
+             && match rows[i].route_nodes {

@@ -159,3 +159,57 @@ fn fingerprint_has_original_grant_order() {
     assert!(fields.id_lists[1].is_empty());
     assert_eq!(fields.flags, [0, 1]);
 }
+
+#[test]
+fn approval_scope_uses_the_first_matching_connection_and_exact_nodes() {
+    use cma_auth::bot_key_rules::{
+        approval_key_covers, approval_service_grant, ApprovalKeyLimits, ApprovalService,
+    };
+
+    let route_nodes = ["node-1".to_owned()];
+    let services = [
+        ApprovalService {
+            id: "other",
+            owner_id: "owner",
+            owner_kind: "organization",
+            automatic: false,
+            route_nodes: None,
+        },
+        ApprovalService {
+            id: "service",
+            owner_id: "owner",
+            owner_kind: "personal",
+            automatic: true,
+            route_nodes: Some(&route_nodes),
+        },
+        ApprovalService {
+            id: "service",
+            owner_id: "owner",
+            owner_kind: "organization",
+            automatic: false,
+            route_nodes: None,
+        },
+    ];
+    let grant = approval_service_grant("service", "owner", "organization", &services).unwrap();
+    assert!(!grant.owned);
+    assert!(grant.automatic);
+    assert_eq!(grant.nodes, ["node-1"]);
+    assert!(approval_service_grant("missing", "owner", "organization", &services).is_none());
+
+    let service_ids = ["service".to_owned()];
+    let mut limits = ApprovalKeyLimits {
+        service_ids: &service_ids,
+        node_ids: &[],
+        all_services: false,
+        all_nodes: false,
+        auto_connected: false,
+    };
+    assert!(!approval_key_covers(&limits, "service", &grant));
+    limits.node_ids = &route_nodes;
+    assert!(approval_key_covers(&limits, "service", &grant));
+    limits.service_ids = &[];
+    limits.all_services = true;
+    assert!(!approval_key_covers(&limits, "service", &grant));
+    let grant = approval_service_grant("other", "owner", "organization", &services).unwrap();
+    assert!(approval_key_covers(&limits, "other", &grant));
+}
