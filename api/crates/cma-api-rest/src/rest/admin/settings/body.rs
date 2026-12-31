@@ -287,11 +287,13 @@ pub(crate) struct PatchRequest {
 }
 
 impl PatchRequest {
-    // formal: core — Validate all named fields in their refusal order, then apply only supplied values using the Agent-open retention rule. | money_rules::settings_patch
-    pub(super) fn apply(
-        mut self,
-        mut settings: PlatformSettings,
-    ) -> Result<PlatformSettings, Failure> {
+    // formal: core — Validate the submitted fields and retain the result for the revision-fenced edit. | money_rules::settings_patch
+    pub(super) fn into_edit(
+        self,
+    ) -> (
+        u64,
+        impl FnOnce(&PlatformSettings) -> Result<PlatformSettings, Failure>,
+    ) {
         let fields = SettingsPatchPresence {
             concurrency: patch_presence(&self.concurrency),
             model_budget: patch_presence(&self.model_budget),
@@ -303,13 +305,19 @@ impl PatchRequest {
             triggers: patch_presence(&self.triggers),
             marketplace: patch_presence(&self.marketplace),
         };
-        match settings_patch(fields) {
-            Ok(()) => (),
+        let validation = settings_patch(fields);
+        // Surface a validation refusal only after the service admits the revision.
+        (self.expected_revision, move |current| match validation {
+            Ok(()) => Ok(self.apply(current.clone())),
             Err(PatchRefusal::Null(path)) => {
-                return Err(Failure::Invalid(Some((path.into(), path.into()))))
+                Err(Failure::Invalid(Some((path.into(), path.into()))))
             }
-            Err(PatchRefusal::Empty) => return Err(Failure::Invalid(None)),
-        }
+            Err(PatchRefusal::Empty) => Err(Failure::Invalid(None)),
+        })
+    }
+
+    // formal: core — Apply the admitted patch and retain the exact omitted Agent-open value. | money_rules::agent_open_patch
+    fn apply(mut self, mut settings: PlatformSettings) -> PlatformSettings {
         if let PatchField::Value(limits) = &mut self.concurrency {
             limits.agent_open_concurrency = Some(agent_open_patch(
                 limits.agent_open_concurrency,
@@ -325,7 +333,7 @@ impl PatchRequest {
         apply(self.limits, &mut settings.limits);
         apply(self.triggers, &mut settings.triggers);
         apply(self.marketplace, &mut settings.marketplace);
-        Ok(settings)
+        settings
     }
 }
 

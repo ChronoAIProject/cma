@@ -221,7 +221,7 @@ pub(crate) async fn always_on(
     Path(id): Path<String>,
     Json(body): Json<AdminAlwaysOnRequest>,
 ) -> Result<Json<SandboxView>, CollectionProblem> {
-    let sandbox = state
+    let sandbox = match state
         .sandboxes
         .set_always_on(
             &caller,
@@ -229,7 +229,11 @@ pub(crate) async fn always_on(
             body.expected_revision,
             body.always_on,
         )
-        .await?;
+        .await
+    {
+        Ok(sandbox) => sandbox,
+        Err(error) => return Err(CollectionProblem::from(error)),
+    };
     Ok(Json(SandboxView::from(&sandbox)))
 }
 
@@ -291,7 +295,10 @@ pub(crate) async fn overview(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
 ) -> Result<Json<SandboxOverviewView>, CollectionProblem> {
-    let counts = state.sandboxes.sandbox_overview(&caller).await?;
+    let counts = match state.sandboxes.sandbox_overview(&caller).await {
+        Ok(counts) => counts,
+        Err(error) => return Err(CollectionProblem::from(error)),
+    };
     Ok(Json(SandboxOverviewView {
         observed_at: layer2_core::now_rfc3339(),
         running: counts.running,
@@ -309,11 +316,10 @@ pub(crate) async fn read(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
 ) -> Result<Json<SandboxDetailView>, ProtectedProblem> {
-    let value = state
-        .sandboxes
-        .read_sandbox(&caller, &SandboxId(id))
-        .await
-        .map_err(ProtectedProblem::sandbox)?;
+    let value = match state.sandboxes.read_sandbox(&caller, &SandboxId(id)).await {
+        Ok(value) => value,
+        Err(error) => return Err(ProtectedProblem::sandbox(error)),
+    };
     let names = super::super::public_names::resolve(
         &state.users,
         std::slice::from_ref(&value.sandbox.owner),
@@ -402,12 +408,14 @@ async fn reviewed_retirement_receipt(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path((id, batch, member)): Path<(String, String, String)>,
 ) -> Result<Json<ReviewedRetirementReceipt>, ProtectedProblem> {
-    state
+    match state
         .sandboxes
         .reviewed_retirement_receipt(&caller, &SandboxId(id), &batch, &member)
         .await
-        .map(Json)
-        .map_err(ProtectedProblem::sandbox)
+    {
+        Ok(receipt) => Ok(Json(receipt)),
+        Err(error) => Err(ProtectedProblem::sandbox(error)),
+    }
 }
 
 // formal: core — Convert the capability outcome and decoded input to the protected route's typed refusals. | operator_rules::operator_body

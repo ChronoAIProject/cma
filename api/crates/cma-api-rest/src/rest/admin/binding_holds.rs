@@ -131,29 +131,28 @@ fn view(
     value: BindingHoldOverview,
     names: &std::collections::BTreeMap<String, String>,
 ) -> BindingHoldOverviewView {
+    let mut reports = Vec::with_capacity(value.reports.len());
+    for report in value.reports {
+        let mut holds = Vec::with_capacity(report.sample.holds.len());
+        for hold in report.sample.holds {
+            holds.push(hold_view(hold, names));
+        }
+        reports.push(BindingHoldReportView {
+            reporter: report.reporter,
+            sample: BindingHoldSampleView {
+                observed_at: report.sample.observed_at,
+                truncated: report.sample.truncated,
+                holds,
+            },
+        });
+    }
     BindingHoldOverviewView {
         observed_at: value.observed_at,
         observed_sandboxes: value.observed_sandboxes,
         registered_reporters: value.registered_reporters,
         unavailable_reporters: value.unavailable_reporters,
         truncated: value.truncated,
-        reports: value
-            .reports
-            .into_iter()
-            .map(|report| BindingHoldReportView {
-                reporter: report.reporter,
-                sample: BindingHoldSampleView {
-                    observed_at: report.sample.observed_at,
-                    truncated: report.sample.truncated,
-                    holds: report
-                        .sample
-                        .holds
-                        .into_iter()
-                        .map(|hold| hold_view(hold, names))
-                        .collect(),
-                },
-            })
-            .collect(),
+        reports,
     }
 }
 
@@ -162,11 +161,12 @@ fn hold_view(
     hold: BindingHold,
     names: &std::collections::BTreeMap<String, String>,
 ) -> BindingHoldView {
+    let owner_name = match names.get(hold.owner.as_str()) {
+        Some(name) if binding_name_allowed(name) => Some(name.clone()),
+        _ => None,
+    };
     BindingHoldView {
-        owner_name: names
-            .get(hold.owner.as_str())
-            .filter(|name| binding_name_allowed(name))
-            .cloned(),
+        owner_name,
         sandbox_id: hold.sandbox_id.0,
         owner: hold.owner.0,
         reason: hold.reason,

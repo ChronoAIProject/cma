@@ -165,7 +165,7 @@ async fn stop(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     body: Result<Json<ChangeRequest>, JsonRejection>,
 ) -> Result<Json<AdmissionView>, Failure> {
-    change(&state, &caller, body, true).await
+    change(&state, &caller, body, true)?.await
 }
 
 #[utoipa::path(post, path = "/api/v1/admin/admission/resume", tag = "administration", request_body = ChangeRequest, responses(
@@ -179,16 +179,16 @@ async fn resume(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     body: Result<Json<ChangeRequest>, JsonRejection>,
 ) -> Result<Json<AdmissionView>, Failure> {
-    change(&state, &caller, body, false).await
+    change(&state, &caller, body, false)?.await
 }
 
 // formal: core — Apply the proved authority/service/body precedence and exact stop or resume plan. | money_rules::spend_admission
-async fn change(
-    state: &AdminState,
-    caller: &layer2_core::Caller,
+fn change<'a>(
+    state: &'a AdminState,
+    caller: &'a layer2_core::Caller,
     body: Result<Json<ChangeRequest>, JsonRejection>,
     stopped: bool,
-) -> Result<Json<AdmissionView>, Failure> {
+) -> Result<impl std::future::Future<Output = Result<Json<AdmissionView>, Failure>> + 'a, Failure> {
     let (service, Json(body)) = match spend_admission(
         caller.require(Capability::ConfigurePlatform),
         state.admission_control.as_ref(),
@@ -207,15 +207,18 @@ async fn change(
             )
         }
     };
-    let control = match operator_admission_command(stopped, body.expected_revision, &body.reason) {
-        OperatorAdmissionCommand::Stop { revision, reason } => {
-            service.stop(caller, revision, reason).await?
-        }
-        OperatorAdmissionCommand::Resume { revision, reason } => {
-            service.resume(caller, revision, reason).await?
-        }
-    };
-    Ok(Json(AdmissionView::new(control, service)))
+    let command = operator_admission_command(stopped, body.expected_revision, body.reason);
+    Ok(async move {
+        let control = match command {
+            OperatorAdmissionCommand::Stop { revision, reason } => {
+                service.stop(caller, revision, &reason).await?
+            }
+            OperatorAdmissionCommand::Resume { revision, reason } => {
+                service.resume(caller, revision, &reason).await?
+            }
+        };
+        Ok(Json(AdmissionView::new(control, service)))
+    })
 }
 
 struct Failure(CoreError);

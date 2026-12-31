@@ -141,26 +141,29 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>(
 }
 
 // formal: core — Resolve setting-change names only with audit authority and at least one retained change. | admin_access_rules::audit_names
-pub(super) async fn view(
+pub(super) fn view<'a>(
     stored: StoredPlatformSettings,
-    service: &PlatformSettingsService,
-    users: &Option<Arc<UserDirectory>>,
+    service: &'a PlatformSettingsService,
+    users: &'a Option<Arc<UserDirectory>>,
     caller: &Caller,
-) -> SettingsView {
+) -> impl std::future::Future<Output = SettingsView> + 'a {
     let allowed = caller.require(Capability::ReadActivityLog).is_ok();
-    let names = if audit_names(allowed, stored.changes.len()) {
-        let mut subjects: Vec<_> = stored
-            .changes
-            .values()
-            .map(|change| change.actor.clone())
-            .collect();
-        subjects.sort_by(|a, b| a.0.cmp(&b.0));
-        subjects.dedup();
-        crate::rest::public_names::resolve(users, &subjects).await
-    } else {
-        Default::default()
-    };
-    SettingsView::new(stored, service, allowed, &names)
+    let resolve_names = audit_names(allowed, stored.changes.len());
+    async move {
+        let names = if resolve_names {
+            let mut subjects: Vec<_> = stored
+                .changes
+                .values()
+                .map(|change| change.actor.clone())
+                .collect();
+            subjects.sort_by(|a, b| a.0.cmp(&b.0));
+            subjects.dedup();
+            crate::rest::public_names::resolve(users, &subjects).await
+        } else {
+            Default::default()
+        };
+        SettingsView::new(stored, service, allowed, &names)
+    }
 }
 
 #[utoipa::path(get, path = "/api/v1/admin/settings", tag = "administration", responses((status = 200, body = SettingsView), (status = 403, body = crate::rest::ProblemDocument)))]
@@ -223,11 +226,8 @@ pub(crate) async fn patch(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     SettingsJson(body): SettingsJson<PatchRequest>,
 ) -> Result<Json<SettingsView>, Failure> {
-    let stored = service
-        .edit_platform(&caller, body.expected_revision, |current| {
-            body.apply(current.clone())
-        })
-        .await?;
+    let (revision, edit) = body.into_edit();
+    let stored = service.edit_platform(&caller, revision, edit).await?;
     Ok(Json(view(stored, &service, &users, &caller).await))
 }
 
