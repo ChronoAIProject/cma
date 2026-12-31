@@ -93,4 +93,14 @@ pub fn check_relay_peer_authority() {
     assert(exact && !wrong_source && !wrong_scope && !wrong_subject); // checks relay_peer_authority_rule with check_relay_peer_authority in standing_selection::peer_authority_requires_retained_source_and_the_exact_caller
 }
 
+
+pub fn check_relay_read() {
+    let current = relay_read(Ok::<Option<u64>, u64>(Some(3)));
+    let missing = relay_read(Ok::<Option<u64>, u64>(None));
+    let unavailable = relay_read(Err::<Option<u64>, u64>(7));
+    assert((current matches RelayRead::Current(value) && value == 3)
+        && missing is Missing
+        && (unavailable matches RelayRead::Unavailable(error) && error == 7)); // checks relay_read_rule with check_relay_read in standing_selection::relay_store_read_keeps_presence_absence_and_the_original_error
+}
+
 }

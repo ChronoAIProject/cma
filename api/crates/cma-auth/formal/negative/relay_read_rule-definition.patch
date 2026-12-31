@@ -1,0 +1,7 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -175,3 +175,3 @@
+         RelayRead::Missing => observed is Ok && observed->Ok_0 is None,
+-        RelayRead::Unavailable(error) => observed is Err && observed->Err_0 == error,
++        RelayRead::Unavailable(_) => observed is Err,
+     }

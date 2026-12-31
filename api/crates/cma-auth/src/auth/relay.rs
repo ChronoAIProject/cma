@@ -4,7 +4,9 @@ use super::{
     identity_lifetime, persistence::*, session_routes, AuthMode, AuthState,
 };
 use crate::rules::{relay_ingress_recent, relay_target_matches};
-use crate::standing_rules::{relay_authority_matches, relay_entry, RelayEntry};
+use crate::standing_rules::{
+    relay_authority_matches, relay_entry, relay_read, RelayEntry, RelayRead,
+};
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use layer2_core::resource_access::{CallerContext, CredentialSource};
 use std::{sync::Arc, time::SystemTime};
@@ -71,6 +73,8 @@ impl BrowserRelayProof {
         )
     }
 
+    // The retained login and current verification key are rechecked before the latest clock and epoch check.
+    // formal: core — Apply the initial and final context checks around the retained session read. | standing_rules::relay_read
     pub(super) async fn current_session(
         &self,
         auth: &AuthState,
@@ -78,13 +82,13 @@ impl BrowserRelayProof {
     ) -> Result<SubjectAuthState, StatusCode> {
         valid(context)?;
         let subject = &context.caller.subject;
-        let (login, state) = auth
-            .store
-            .browser_session(&self.login)
-            .await
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-            .ok_or(StatusCode::UNAUTHORIZED)?;
-        let state = state.ok_or(StatusCode::UNAUTHORIZED)?;
+        let (login, state) = match relay_read(auth.store.browser_session(&self.login).await) {
+            RelayRead::Current((login, Some(state))) => (login, state),
+            RelayRead::Current((_, None)) | RelayRead::Missing => {
+                return Err(StatusCode::UNAUTHORIZED)
+            }
+            RelayRead::Unavailable(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
+        };
         if !live_login_matches(&login, &self.login, subject)
             || !subject_matches(&state, subject, &self.key)
             || !identity_lifetime::current(auth, &self.verification)
@@ -336,26 +340,30 @@ async fn login_expiry(
     login: &SecretDigest,
     subject: &layer2_core::SubjectId,
 ) -> Result<SystemTime, StatusCode> {
-    auth.store
-        .browser_login(login)
-        .await
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .filter(|current| live_login_matches(current, login, subject))
-        .map(|current| current.expires_at)
-        .ok_or(StatusCode::UNAUTHORIZED)
+    let current = match relay_read(auth.store.browser_login(login).await) {
+        RelayRead::Current(login) => login,
+        RelayRead::Missing => return Err(StatusCode::UNAUTHORIZED),
+        RelayRead::Unavailable(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
+    };
+    if live_login_matches(&current, login, subject) {
+        Ok(current.expires_at)
+    } else {
+        Err(StatusCode::UNAUTHORIZED)
+    }
 }
 
+// Also applies rules::relay_verification_key_matches.
+// formal: core — Read the original subject and preserve missing and unavailable before checking its usable key. | standing_rules::relay_read
 async fn subject_custody(
     auth: &AuthState,
     subject: &layer2_core::SubjectId,
     key: &cookie_authorization::VerificationKey,
 ) -> Result<SubjectAuthState, StatusCode> {
-    let state = auth
-        .store
-        .subject(subject)
-        .await
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let state = match relay_read(auth.store.subject(subject).await) {
+        RelayRead::Current(state) => state,
+        RelayRead::Missing => return Err(StatusCode::UNAUTHORIZED),
+        RelayRead::Unavailable(_) => return Err(StatusCode::SERVICE_UNAVAILABLE),
+    };
     if !subject_matches(&state, subject, key) {
         return Err(StatusCode::UNAUTHORIZED);
     }

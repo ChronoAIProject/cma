@@ -168,4 +168,13 @@ pub open spec fn relay_peer_authority_rule<Time>(
     accepted <==> source is Retained && current@ =~= requested@ && published =~= expected
 }
 
+
+pub open spec fn relay_read_rule<T, E>(observed: Result<Option<T>, E>, read: RelayRead<T, E>) -> bool {
+    match read {
+        RelayRead::Current(value) => observed == Ok(Some(value)),
+        RelayRead::Missing => observed is Ok && observed->Ok_0 is None,
+        RelayRead::Unavailable(error) => observed is Err && observed->Err_0 == error,
+    }
+}
+
 }

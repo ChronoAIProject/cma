@@ -1,0 +1,10 @@
+--- a/src/standing_rules.rs
++++ b/src/standing_rules.rs
+@@ -336,4 +336,4 @@
+         Ok(None) => RelayRead::Missing,
+-        Err(error) => RelayRead::Unavailable(error),
+-    }
+-}
++        Err(_) => RelayRead::Missing,
++    }
++}

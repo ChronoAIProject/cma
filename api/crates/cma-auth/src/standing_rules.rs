@@ -318,3 +318,22 @@ pub fn relay_peer_authority_matches<Time>(
     matches!(source, CredentialSource::Retained)
         && relay_authority_matches(current, requested, Some(published), expected)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RelayRead<T, E> {
+    Current(T),
+    Missing,
+    Unavailable(E),
+}
+
+// Rule — A relay store read preserves a present record, distinguishes absence, and returns its original error.
+#[cfg_attr(verus_keep_ghost, verus_spec(read =>
+    ensures relay_read_rule(observed, read),
+))]
+pub fn relay_read<T, E>(observed: Result<Option<T>, E>) -> RelayRead<T, E> {
+    match observed {
+        Ok(Some(value)) => RelayRead::Current(value),
+        Ok(None) => RelayRead::Missing,
+        Err(error) => RelayRead::Unavailable(error),
+    }
+}

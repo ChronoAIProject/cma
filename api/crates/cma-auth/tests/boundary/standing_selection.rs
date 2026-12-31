@@ -196,3 +196,21 @@ fn peer_authority_requires_retained_source_and_the_exact_caller() {
         &[]
     ));
 }
+
+#[test]
+fn relay_store_read_keeps_presence_absence_and_the_original_error() {
+    use cma_auth::standing_rules::{relay_read, RelayRead};
+
+    assert!(matches!(
+        relay_read(Ok::<_, u64>(Some(3))),
+        RelayRead::Current(3)
+    ));
+    assert!(matches!(
+        relay_read(Ok::<Option<u64>, u64>(None)),
+        RelayRead::Missing
+    ));
+    assert!(matches!(
+        relay_read(Err::<Option<u64>, _>(7)),
+        RelayRead::Unavailable(7)
+    ));
+}
