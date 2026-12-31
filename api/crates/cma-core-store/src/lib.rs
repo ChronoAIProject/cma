@@ -36,7 +36,7 @@ pub mod child_writer_claim_diagnostics;
 pub mod creation_evidence;
 pub mod delete_publication;
 pub mod legacy_finalization;
-mod legacy_history;
+pub mod legacy_history;
 pub mod legacy_reuse_lifecycle;
 pub mod legacy_sandbox;
 pub mod message_feedback;
