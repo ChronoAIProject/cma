@@ -1,2 +1,3 @@
 crate	boundary-test	proved	models
+cma-allocator-qualification	cargo nextest run -p cma-allocator-qualification --test boundary --locked	22	-
 cma-resource-execution-protocol	cargo nextest run -p cma-resource-execution-protocol --test boundary --locked	50	-

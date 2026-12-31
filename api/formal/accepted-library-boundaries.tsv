@@ -1,0 +1,2 @@
+crate	function	file	fingerprint	reason	review
+cma-allocator-qualification	Block::drop	api/crates/cma-allocator-qualification/src/lib.rs	7ffbfe8f3111f968a422642762e42795f5ebf60e0c32aa544954b5bf2130dc5c	The allocator consumes the live pointer and layout before the atomic count publication. Both calls are library effects.	reports/astra-proof-review-2.md
