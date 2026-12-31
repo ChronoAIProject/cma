@@ -4,7 +4,7 @@ use crate::sandbox::ProviderRequest;
 
 use super::{
     lifecycle::ActiveOpLease,
-    Sandbox, SandboxModelError, SandboxStatus,
+    Sandbox, SandboxModelError,
 };
 
 mod initial;

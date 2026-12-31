@@ -443,11 +443,11 @@ pub fn launch_replay_is_admitted(
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_runtime_candidate_rule(start, home, attachment, result)))]
-pub fn launch_runtime_candidate<'a, Home, Attachment>(
+pub fn launch_runtime_candidate<'a, 'b, Home, Attachment>(
     start: Option<LaunchRuntimeStart<'a>>,
     home: Option<&'a Home>,
-    attachment: Option<&'a Attachment>,
-) -> Option<(&'a RuntimeBinding, &'a Home, &'a Attachment)> {
+    attachment: Option<&'b Attachment>,
+) -> Option<(&'a RuntimeBinding, &'a Home, &'b Attachment)> {
     let LaunchRuntimeStart { runtime, high_water } = start?;
     let home = home?;
     let attachment = attachment?;
