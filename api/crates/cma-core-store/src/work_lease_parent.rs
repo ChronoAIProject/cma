@@ -1,25 +1,31 @@
 //! Fence the original parent in the transaction renewing Workspace custody.
 
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{SandboxStatus, Workspace};
-use mongodb::bson::doc;
+use layer2_core::sandbox::{Sandbox, SandboxStatus, Workspace};
+use mongodb::{
+    bson::{doc, Document},
+    ClientSession, Collection,
+};
 
-use super::sandbox_mongo::{signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
-use super::sandboxes::read_sandbox;
-use super::work_publication::FenceError;
+use crate::{sandbox_storage::signed, DOCUMENT_SCHEMA_VERSION};
 
-pub(super) async fn fence_parent_transaction(
-    store: &MongoSandboxStore,
+pub async fn fence_parent_transaction<E>(
+    rows: &Collection<Document>,
     claimed: &Workspace,
-    session: &mut mongodb::ClientSession,
-) -> Result<bool, FenceError> {
-    let parent = store
-        .sandboxes
+    session: &mut ClientSession,
+    create_owns_workspace: fn(&Document, &Workspace) -> bool,
+    read_sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
+    constrain_filter: fn(Document, &str) -> Result<Document, SandboxStoreError>,
+) -> Result<bool, E>
+where
+    E: From<mongodb::error::Error> + From<SandboxStoreError>,
+{
+    let parent = rows
         .find_one(doc! {"_id":claimed.sandbox_id.as_str()})
         .session(&mut *session)
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
-    if MongoSandboxStore::create_owns_workspace(&parent, claimed) {
+    if create_owns_workspace(&parent, claimed) {
         return Ok(false);
     }
     let parent = read_sandbox(&parent)?;
@@ -31,22 +37,18 @@ pub(super) async fn fence_parent_transaction(
     {
         return Ok(false);
     }
-    let locked = store
-        .sandboxes
+    let locked = rows
         .update_one(
-            crate::store::work_schema::query(crate::store::work_publication::parent(
-                crate::store::work_publication::sandbox(
-                    doc! {
-                        "_id":parent.id.as_str(), "document_schema_version":DOCUMENT_SCHEMA_VERSION,
-                        "revision":signed(parent.revision,"renewal parent revision")
-                            .map_err(|_| SandboxStoreError::Conflict)?,
-                        "$or":[{"runtime_writer_claim_fence":{"$exists":false}},
-                            {"runtime_writer_claim_fence":{"$type":"long","$lt":i64::MAX}}],
-                    },
-                    parent.id.as_str(),
-                )?,
+            constrain_filter(
+                doc! {
+                    "_id":parent.id.as_str(), "document_schema_version":DOCUMENT_SCHEMA_VERSION,
+                    "revision":signed(parent.revision,"renewal parent revision")
+                        .map_err(|_| SandboxStoreError::Conflict)?,
+                    "$or":[{"runtime_writer_claim_fence":{"$exists":false}},
+                        {"runtime_writer_claim_fence":{"$type":"long","$lt":i64::MAX}}],
+                },
                 parent.id.as_str(),
-            )?),
+            )?,
             doc! {"$inc":{"runtime_writer_claim_fence":1_i64}},
         )
         .session(&mut *session)
