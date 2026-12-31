@@ -1,8 +1,5 @@
-use cma_sandbox_contract::{
-    codex::connections::{
-        CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES, PUBLIC_CODEX_SERVICE,
-    },
-    provider_selection::AgentProvider,
+use cma_sandbox_contract::provider_selection::{
+    AgentProvider, CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES, PUBLIC_CODEX_SERVICE,
 };
 
 #[test]
