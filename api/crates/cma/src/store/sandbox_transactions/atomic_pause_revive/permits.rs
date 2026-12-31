@@ -227,7 +227,12 @@ impl MongoSandboxStore {
             if !retained_snapshot_matches(&row, expected)? {
                 return Ok(Confirmed::Superseded);
             }
-            if row.get_str("runtime_image").ok() != Some(source.runtime_version.as_str()) {
+            if cma_core_store::rules::retained_text(
+                row.get_str("runtime_image").ok(),
+                &source.runtime_version,
+            )
+            .is_err()
+            {
                 return Err(corrupt(
                     "transition image disagrees with the retained runtime".into(),
                 ));
