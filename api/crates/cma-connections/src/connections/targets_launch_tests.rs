@@ -8,21 +8,10 @@ use layer2_core::{
 };
 
 use super::{
-    AgentAccessError, Caller, Capability, ConnectionError, ConnectionLaunchFacts,
-    ConnectionLaunchLookup, ConnectionSandboxStore, ConnectionTarget, ConnectionTargets, LaunchId,
-    SandboxId, SandboxProfileContent, ServiceId, StoredConnectionTargets, SubjectId, TriggerId,
+    Caller, Capability, ConnectionError, ConnectionLaunchFacts, ConnectionLaunchLookup,
+    ConnectionTarget, ConnectionTargets, LaunchId, SandboxId, SandboxProfileContent, ServiceId,
+    StoredConnectionTargets, SubjectId, TriggerId,
 };
-
-#[async_trait::async_trait]
-impl ConnectionSandboxStore for InMemorySandboxStore {
-    async fn access_request_connection_services(
-        &self,
-        _: &SubjectId,
-        _: &str,
-    ) -> Result<Vec<ServiceId>, AgentAccessError> {
-        panic!("launch targets do not read access requests")
-    }
-}
 
 type LaunchResult = Result<Option<ConnectionLaunchFacts>, ConnectionError>;
 type ProfileResult = Result<Option<SandboxProfileContent>, ConnectionError>;
@@ -95,7 +84,8 @@ async fn services(
     });
     let source = StoredConnectionTargets {
         resources: resources.clone(),
-        sandbox_model: Arc::new(InMemorySandboxStore::default()),
+        provenance: Arc::new(InMemorySandboxStore::default()),
+        access_requests: Arc::new(super::access_tests::UnusedAccessRequests),
         sandbox_profiles: Arc::new(InMemoryProfileStore::default()),
         launches: launches.clone(),
         baseline: Arc::new(super::profile_tests::PolicyReads::default()),

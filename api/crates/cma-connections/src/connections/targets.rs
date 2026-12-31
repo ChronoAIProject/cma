@@ -11,14 +11,14 @@ use layer2_core::{
     Caller, Capability, SandboxId, ServiceId,
 };
 
-use layer2_core::{sandbox::agent_access::AgentAccessError, SubjectId};
+use layer2_core::SubjectId;
 
 use super::browser::ConnectionError;
 use super::target_baseline;
 use super::target_resources::{
     agent_services, sandbox_services, workspace_services, ConnectionResourceLookup,
 };
-use super::{ConnectionBaselineLookup, ConnectionProfileLookup};
+use super::{ConnectionAccessRequestLookup, ConnectionBaselineLookup, ConnectionProfileLookup};
 use crate::rules::{
     self, ConnectionTargetKind, ConnectionTargetRecord, LaunchGrantSource, RepositoryTargetRoute,
     TargetCapability,
@@ -57,15 +57,6 @@ pub trait ConnectionTargets: Send + Sync {
     }
 }
 
-#[async_trait::async_trait]
-pub trait ConnectionSandboxStore: AgentProvenanceStore {
-    async fn access_request_connection_services(
-        &self,
-        owner: &SubjectId,
-        id: &str,
-    ) -> Result<Vec<ServiceId>, AgentAccessError>;
-}
-
 /// The binding and immutable Trigger revision from an owner-scoped Launch.
 pub struct ConnectionLaunchFacts {
     pub sandbox: Option<SandboxId>,
@@ -90,7 +81,8 @@ pub trait ConnectionLaunchLookup: Send + Sync {
 }
 
 pub struct StoredConnectionTargets {
-    pub sandbox_model: Arc<dyn ConnectionSandboxStore>,
+    pub provenance: Arc<dyn AgentProvenanceStore>,
+    pub access_requests: Arc<dyn ConnectionAccessRequestLookup>,
     pub resources: Arc<dyn ConnectionResourceLookup>,
     pub sandbox_profiles: Arc<dyn ConnectionProfileLookup>,
     pub launches: Arc<dyn ConnectionLaunchLookup>,
@@ -123,7 +115,7 @@ impl ConnectionTargets for StoredConnectionTargets {
         match rules::repository_target_route(scope) {
             RepositoryTargetRoute::ResolveScope((id, services)) => {
                 scope::resolve(
-                    self.sandbox_model.as_ref(),
+                    self.provenance.as_ref(),
                     self.baseline.as_ref(),
                     caller,
                     id,
@@ -156,7 +148,7 @@ impl ConnectionTargets for StoredConnectionTargets {
         require_capability(caller, rules::connection_target_capability(kind))?;
         match target {
             ConnectionTarget::AgentServiceAccess { id, services } => scope::resolve(
-                self.sandbox_model.as_ref(),
+                self.provenance.as_ref(),
                 self.baseline.as_ref(),
                 caller,
                 id,
@@ -164,22 +156,11 @@ impl ConnectionTargets for StoredConnectionTargets {
             )
             .await
             .map(|target| target.services),
-            ConnectionTarget::AgentAccessRequest { id } => self
-                .sandbox_model
-                .access_request_connection_services(&caller.subject, id)
-                .await
-                .map_err(|error| match error {
-                    layer2_core::sandbox::agent_access::AgentAccessError::NotFound => {
-                        ConnectionError::NotFound
-                    }
-                    layer2_core::sandbox::agent_access::AgentAccessError::Conflict => {
-                        ConnectionError::Changed
-                    }
-                    layer2_core::sandbox::agent_access::AgentAccessError::Forbidden => {
-                        ConnectionError::Forbidden
-                    }
-                    _ => ConnectionError::Unavailable,
-                }),
+            ConnectionTarget::AgentAccessRequest { id } => rules::access_request_read(
+                self.access_requests
+                    .access_request_services(&caller.subject, id)
+                    .await,
+            ),
             ConnectionTarget::SandboxProfile { profile } => {
                 let visible = self
                     .sandbox_profiles
@@ -254,6 +235,10 @@ fn require_capability(
 
 #[path = "targets_scope.rs"]
 pub(super) mod scope;
+
+#[cfg(test)]
+#[path = "targets_access_tests.rs"]
+mod access_tests;
 
 #[cfg(test)]
 #[path = "targets_launch_tests.rs"]

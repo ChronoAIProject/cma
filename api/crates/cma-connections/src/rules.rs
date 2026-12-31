@@ -2424,3 +2424,35 @@ pub fn optional_initial_repository_selection<'a, T>(
         None => None,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccessRequestReadError {
+    AccountDeletionInProgress,
+    NotFound,
+    Forbidden,
+    OwnerAuthorityRequired,
+    ServiceConnectionRequired,
+    Invalid,
+    Conflict,
+    StaleGithubApproval,
+    CatalogUnlisted,
+    CatalogChanged,
+    CatalogSlugCollision,
+    CatalogUnavailable,
+    Unavailable,
+}
+
+/// Carry the approved observations or return the browser's corresponding refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures access_request_read_rule(observed, result)))]
+pub fn access_request_read<T>(
+    observed: Result<T, AccessRequestReadError>,
+) -> Result<T, ConnectionError> {
+    match observed {
+        Ok(services) => Ok(services),
+        Err(AccessRequestReadError::NotFound) => Err(ConnectionError::NotFound),
+        Err(AccessRequestReadError::Conflict) => Err(ConnectionError::Changed),
+        Err(AccessRequestReadError::Forbidden) => Err(ConnectionError::Forbidden),
+        Err(_) => Err(ConnectionError::Unavailable),
+    }
+}

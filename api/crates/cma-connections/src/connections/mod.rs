@@ -9,6 +9,7 @@ mod runtime;
 pub mod subscription_store;
 mod subscription_tokens;
 mod subscriptions;
+mod target_access_requests;
 mod target_baseline;
 mod target_profiles;
 mod target_resources;
@@ -25,6 +26,7 @@ pub use runtime::{
 };
 pub use subscription_tokens::SubscriptionTokens;
 pub use subscriptions::CodexSubscriptions;
+pub use target_access_requests::ConnectionAccessRequestLookup;
 pub use target_baseline::ConnectionBaselineLookup;
 pub use target_profiles::{ConnectionProfileFacts, ConnectionProfileLookup};
 pub use target_resources::{
@@ -32,8 +34,8 @@ pub use target_resources::{
     ConnectionWorkspaceFacts,
 };
 pub use targets::{
-    ConnectionLaunchFacts, ConnectionLaunchLookup, ConnectionSandboxStore, ConnectionTarget,
-    ConnectionTargets, RepositoryTarget, StoredConnectionTargets,
+    ConnectionLaunchFacts, ConnectionLaunchLookup, ConnectionTarget, ConnectionTargets,
+    RepositoryTarget, StoredConnectionTargets,
 };
 
 // formal: blocked — Map proved totals to the adapter's typed allocation plan. | admitted_record_copy_preserves_every_optional_field_and_authority

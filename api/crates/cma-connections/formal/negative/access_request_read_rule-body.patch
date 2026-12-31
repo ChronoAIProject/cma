@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2454,3 +2454,3 @@
+         Err(AccessRequestReadError::Conflict) => Err(ConnectionError::Changed),
+-        Err(AccessRequestReadError::Forbidden) => Err(ConnectionError::Forbidden),
++        Err(AccessRequestReadError::Forbidden) => Err(ConnectionError::Invalid),
+         Err(_) => Err(ConnectionError::Unavailable),

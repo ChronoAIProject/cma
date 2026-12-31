@@ -2138,4 +2138,18 @@ pub fn check_optional_initial_repository_selection() {
     assert(exact == Some(&original) && wrong_id is None && wrong_service is None && not_selected is None && not_retained is None); // checks optional_initial_repository_selection_rule with check_optional_initial_repository_selection in prerequisite::prerequisite_matches_both_repository_selectors_before_requesting_scope
 }
 
+pub fn access_requests_keep_approved_services_and_distinguish_refusals(services: u64) {
+    let approved = access_request_read(Ok(services));
+    assert(approved == Ok(services)); // checks access_request_read_rule with access_requests_keep_approved_services_and_distinguish_refusals in connections::targets::access_tests::access_request_checks_capability_before_reading_and_keeps_service_order
+
+    let absent = access_request_read(Err::<u64, _>(AccessRequestReadError::NotFound));
+    assert(absent == Err(ConnectionError::NotFound));
+    let changed = access_request_read(Err::<u64, _>(AccessRequestReadError::Conflict));
+    assert(changed == Err(ConnectionError::Changed));
+    let forbidden = access_request_read(Err::<u64, _>(AccessRequestReadError::Forbidden));
+    assert(forbidden == Err(ConnectionError::Forbidden)); // checks access_request_read_rule with access_requests_keep_approved_services_and_distinguish_refusals in connections::targets::access_tests::access_request_preserves_each_refusal_at_the_browser_boundary
+    let unavailable = access_request_read(Err::<u64, _>(AccessRequestReadError::OwnerAuthorityRequired));
+    assert(unavailable == Err(ConnectionError::Unavailable));
+}
+
 }

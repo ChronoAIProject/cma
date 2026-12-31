@@ -136,7 +136,8 @@ fn targets(
     policy: Arc<PolicyReads>,
 ) -> StoredConnectionTargets {
     StoredConnectionTargets {
-        sandbox_model: Arc::new(InMemorySandboxStore::default()),
+        provenance: Arc::new(InMemorySandboxStore::default()),
+        access_requests: Arc::new(super::access_tests::UnusedAccessRequests),
         resources: Arc::new(Lookup::new([])),
         sandbox_profiles: profiles,
         launches: Arc::new(UnusedLaunchLookup),

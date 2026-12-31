@@ -1361,4 +1361,18 @@ pub open spec fn optional_initial_repository_selection_rule<T>(
     }
 }
 
+pub open spec fn access_request_read_rule<T>(
+    observed: Result<T, AccessRequestReadError>, result: Result<T, ConnectionError>,
+) -> bool {
+    &&& (result is Ok) <==> (observed is Ok)
+    &&& (result is Ok) ==> result->Ok_0 == observed->Ok_0
+    &&& (result == Err(ConnectionError::NotFound)) <==> (observed == Err(AccessRequestReadError::NotFound))
+    &&& (result == Err(ConnectionError::Changed)) <==> (observed == Err(AccessRequestReadError::Conflict))
+    &&& (result == Err(ConnectionError::Forbidden)) <==> (observed == Err(AccessRequestReadError::Forbidden))
+    &&& (result == Err(ConnectionError::Unavailable)) <==> (observed is Err
+        && observed != Err(AccessRequestReadError::NotFound)
+        && observed != Err(AccessRequestReadError::Conflict)
+        && observed != Err(AccessRequestReadError::Forbidden))
+}
+
 }

@@ -13,15 +13,17 @@ mod rules;
 include!("lib_spec.rs");
 
 pub use connections::{
-    router, subscription_store, BrowserConnections, CodexSubscriptions, ConnectionAgentFacts,
-    ConnectionBaselineLookup, ConnectionError, ConnectionLaunchFacts, ConnectionLaunchLookup,
-    ConnectionPrerequisite, ConnectionProfileFacts, ConnectionProfileLookup,
-    ConnectionResourceLookup, ConnectionSandboxFacts, ConnectionSandboxStore, ConnectionTarget,
+    router, subscription_store, BrowserConnections, CodexSubscriptions,
+    ConnectionAccessRequestLookup, ConnectionAgentFacts, ConnectionBaselineLookup, ConnectionError,
+    ConnectionLaunchFacts, ConnectionLaunchLookup, ConnectionPrerequisite, ConnectionProfileFacts,
+    ConnectionProfileLookup, ConnectionResourceLookup, ConnectionSandboxFacts, ConnectionTarget,
     ConnectionTargets, ConnectionWorkspaceFacts, ConsentCaller, InitialRepositoryRequirement,
     RepositoryTarget, RuntimeSubscriptionAgent, RuntimeSubscriptionLookup,
     RuntimeSubscriptionLookupError, RuntimeSubscriptionSandbox, RuntimeSubscriptions,
     SandboxPrerequisiteFacts, StoredConnectionTargets, SubscriptionError, SubscriptionTokens,
 };
+
+pub use rules::AccessRequestReadError;
 
 pub mod github;
 
