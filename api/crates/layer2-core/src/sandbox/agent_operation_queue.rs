@@ -1,3 +1,6 @@
+use cma_conversation_domain::queued_dispatch_recovery::{
+    queued_dispatch_recovery, DispatchOperation, QueuedDispatch, QueuedDispatchRecovery,
+};
 use layer3_adapter::{ContentBlock, ConversationInput};
 
 use crate::{seconds_from_rfc3339, AgentId, RuntimeCapability};
@@ -192,47 +195,57 @@ fn require_stale_queue_dispatch(
     if sandbox.status != SandboxStatus::Active {
         return Err(AgentOperationError::StaleWorkAuthority);
     }
-    let queue_index = agent
-        .conversation
+    let conversation = &agent.conversation;
+    let queue_index = conversation
         .queued_messages
         .iter()
-        .position(|message| message.sequence == queued_message_sequence)
-        .ok_or_else(|| AgentOperationError::InvalidRequest("queued message is absent".into()))?;
-    let queued = &agent.conversation.queued_messages[queue_index];
-    let operation = agent
-        .conversation
-        .operation
-        .as_ref()
-        .ok_or(AgentOperationError::Conflict)?;
-    let first_unsettled = agent
-        .conversation
+        .position(|message| message.sequence == queued_message_sequence);
+    let first_unsettled = conversation
         .queued_messages
         .iter()
         .position(|message| message.state != QueuedMessageState::Delivered);
-    let matching_intent = matches!(
-        &operation.intent,
-        AgentOperationIntent::SendMessage { payload_sha256 }
-            if payload_sha256 == &queued.payload_sha256
+    let message = queue_index.map(|index| {
+        let queued = &conversation.queued_messages[index];
+        QueuedDispatch {
+            first_unsettled: first_unsettled == Some(index),
+            fenced: queued.state == QueuedMessageState::DispatchFenced,
+            payload_sha256: &queued.payload_sha256,
+            fenced_at: queued.dispatch_fenced_at.as_deref(),
+        }
+    });
+    let operation = conversation
+        .operation
+        .as_ref()
+        .map(|operation| DispatchOperation {
+            fenced: operation.state == super::AgentOperationDelivery::DispatchFenced,
+            in_active_turn: conversation.active_turn == Some(operation.turn_sequence),
+            payload_sha256: match &operation.intent {
+                AgentOperationIntent::SendMessage { payload_sha256 } => Some(payload_sha256),
+                _ => None,
+            },
+            fenced_at: &operation.dispatch_fenced_at,
+            fenced_seconds: seconds_from_rfc3339(&operation.dispatch_fenced_at),
+        });
+    let recovery = queued_dispatch_recovery(
+        agent.status == AgentStatus::Working,
+        message,
+        operation,
+        seconds_from_rfc3339(at),
+        QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS,
     );
-    let fenced_at = seconds_from_rfc3339(&operation.dispatch_fenced_at)
-        .ok_or_else(|| AgentOperationError::Corrupt("operation fence time is invalid".into()))?;
-    let observed_at = seconds_from_rfc3339(at)
-        .ok_or_else(|| AgentOperationError::InvalidRequest("recovery time is invalid".into()))?;
-    let stale = fenced_at
-        .checked_add(QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS)
-        .is_some_and(|deadline| observed_at >= deadline);
-    if agent.status != AgentStatus::Working
-        || agent.conversation.active_turn != Some(operation.turn_sequence)
-        || operation.state != super::AgentOperationDelivery::DispatchFenced
-        || queued.state != QueuedMessageState::DispatchFenced
-        || queued.dispatch_fenced_at.as_deref() != Some(operation.dispatch_fenced_at.as_str())
-        || first_unsettled != Some(queue_index)
-        || !matching_intent
-        || !stale
-    {
-        return Err(AgentOperationError::Conflict);
+    match (recovery, queue_index) {
+        (QueuedDispatchRecovery::Recover, Some(index)) => Ok(index),
+        (QueuedDispatchRecovery::Absent | QueuedDispatchRecovery::Recover, _) => Err(
+            AgentOperationError::InvalidRequest("queued message is absent".into()),
+        ),
+        (QueuedDispatchRecovery::Conflict, _) => Err(AgentOperationError::Conflict),
+        (QueuedDispatchRecovery::InvalidFence, _) => Err(AgentOperationError::Corrupt(
+            "operation fence time is invalid".into(),
+        )),
+        (QueuedDispatchRecovery::InvalidObservation, _) => Err(
+            AgentOperationError::InvalidRequest("recovery time is invalid".into()),
+        ),
     }
-    Ok(queue_index)
 }
 
 fn require_queue_dispatchable(
