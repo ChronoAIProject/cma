@@ -1,0 +1,6 @@
+--- a/src/completeness_prefix_spec.rs
++++ b/src/completeness_prefix_spec.rs
+@@ -23,2 +23,1 @@
+-    (result == Some(capture.end) <==> owns_revision && finished && in_source)
+-        && (result is Some ==> result.unwrap() == capture.end)
++    result is Some ==> (result.unwrap() == capture.end && owns_revision && finished && in_source)

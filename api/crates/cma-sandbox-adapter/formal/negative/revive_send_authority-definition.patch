@@ -1,0 +1,7 @@
+--- a/src/receiver_renewal.rs
++++ b/src/receiver_renewal.rs
+@@ -120,3 +120,3 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+-    result == revive_send_authority(remaining_ns, placed)
++    result == revive_send_authority(remaining_ns, placed) || (remaining_ns == 0 && placed)
+ ))]
