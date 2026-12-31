@@ -19,6 +19,7 @@ export default defineConfig(({ command, mode }) => {
   const recovery = replicaRecoveryEnabled(process.env);
   const inputRefusal = inputRefusalRecoveryEnabled(process.env);
   let htmlEntry: string | undefined;
+  let base = '/';
   return {
     // `npm run dev:fixtures` only: answers /auth and /api locally (build/devFixtures.ts).
     plugins: [
@@ -26,6 +27,9 @@ export default defineConfig(({ command, mode }) => {
       {
         name: 'cma-agent-route-preload',
         apply: 'build',
+        configResolved(config) {
+          base = config.base;
+        },
         transformIndexHtml: {
           order: 'post',
           handler(_html, { bundle }) {
@@ -48,14 +52,14 @@ export default defineConfig(({ command, mode }) => {
             };
             visit(route.fileName);
             return [
-              ...Array.from(modules, (content) => ({
+              ...Array.from(modules, (file) => ({
                 tag: 'meta',
-                attrs: { name: 'cma-agent-route-module', content },
+                attrs: { name: 'cma-agent-route-module', content: base + file },
                 injectTo: 'head' as const,
               })),
-              ...Array.from(styles, (content) => ({
+              ...Array.from(styles, (file) => ({
                 tag: 'meta',
-                attrs: { name: 'cma-agent-route-style', content },
+                attrs: { name: 'cma-agent-route-style', content: base + file },
                 injectTo: 'head' as const,
               })),
             ];
