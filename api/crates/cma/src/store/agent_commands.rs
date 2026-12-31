@@ -15,7 +15,6 @@ mod indexes;
 mod interrupting_message;
 #[cfg(test)]
 mod lane_record_tests;
-mod pickup;
 pub(in crate::store) mod queued_cancellation;
 mod queued_input;
 pub(in crate::store) mod reconcile;
@@ -36,7 +35,7 @@ pub(in crate::store) mod worker_apply;
 
 pub(super) use indexes::ensure_indexes;
 pub(super) use lane_records::read as read_command_lane;
-pub(in crate::store) use pickup::pending_interrupt_index;
+pub(in crate::store) use cma_core_store::agent_commands::pickup::pending_interrupt_index;
 #[cfg(test)]
 pub(super) use records::document as command_document;
 pub(super) use records::read as read_command;
@@ -99,7 +98,38 @@ impl From<super::agent_conversation_store::ApplyError> for ApplyError {
     }
 }
 
+use cma_core_store::agent_commands::{pickup::ControlCursor, pickup_page::InterruptEvidence};
+
+impl InterruptEvidence for MongoSandboxStore {
+    async fn read_checked_command(
+        &self,
+        row: &mongodb::bson::Document,
+    ) -> Result<AdmittedAgentCommand, CommandLedgerError> {
+        targeted_control::read_checked_command(self, row).await
+    }
+}
+
 impl MongoSandboxStore {
+    pub(crate) async fn pending_interrupts(
+        &self,
+        owners: Option<Vec<String>>,
+        after: Option<ControlCursor>,
+        limit: u16,
+    ) -> Result<
+        (Vec<layer2_core::sandbox::agent_io::ScheduledAgentCommand>, Option<ControlCursor>),
+        CommandLedgerError,
+    > {
+        self.core()
+            .pending_interrupt_page(
+                owners,
+                after,
+                limit,
+                crate::worker_supervision::DISCOVERY_DEADLINE,
+                self,
+            )
+            .await
+    }
+
     async fn response_identity_conflicts(
         &self,
         request: &CommandReservation,
