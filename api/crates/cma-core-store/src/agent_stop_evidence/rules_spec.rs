@@ -44,10 +44,10 @@ pub open spec fn stop_acknowledged_rule(
     result <==> {
         &&& proved is Some
         &&& crate::agent_restart_predecessor::rules::evidence_rule(&proved->0, &stored.evidence, true)
-        &&& crate::agent_control_lineage::rules::stored_text_rule(reason, "owner", true)
-        &&& agent.status is Stopped ==> crate::agent_control_lineage::rules::stored_text_rule(agent.stopped_at, stored.evidence.completed, true)
+        &&& crate::agent_control_lineage::rules::lineage_text_rule(reason, "owner", true)
+        &&& agent.status is Stopped ==> crate::agent_control_lineage::rules::lineage_text_rule(agent.stopped_at, stored.evidence.completed, true)
         &&& stored.worktree@ == agent.worktree@
-        &&& crate::agent_control_lineage::rules::stored_text_rule(agent.conversation, stored.conversation, true)
+        &&& crate::agent_control_lineage::rules::lineage_text_rule(agent.conversation, stored.conversation, true)
     }
 }
 
@@ -65,11 +65,11 @@ pub open spec fn rollback_reserved_rule(reservation: &RollbackReservation<'_>, l
 pub open spec fn owner_rest_rule(agent: &StoppedAgent<'_>, conversation: &KeptConversation<'_>, completed: StopTime<'_>, result: bool) -> bool {
     result <==> {
         &&& agent.status is Stopped
-        &&& crate::agent_control_lineage::rules::stored_text_rule(agent.reason, "owner", true)
+        &&& crate::agent_control_lineage::rules::lineage_text_rule(agent.reason, "owner", true)
         &&& agent.requested is None && agent.operation is None
-        &&& crate::agent_control_lineage::rules::stored_text_rule(agent.stopped_at, completed.text, true)
+        &&& crate::agent_control_lineage::rules::lineage_text_rule(agent.stopped_at, completed.text, true)
         &&& conversation.trimmed@.len() > 0
-        &&& crate::agent_control_lineage::rules::stored_text_rule(agent.conversation, conversation.text, true)
+        &&& crate::agent_control_lineage::rules::lineage_text_rule(agent.conversation, conversation.text, true)
     }
 }
 

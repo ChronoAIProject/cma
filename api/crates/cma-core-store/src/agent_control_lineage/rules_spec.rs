@@ -1,10 +1,10 @@
 verus! {
 
-pub open spec fn stored_text_rule(stored: Option<&str>, text: &str, result: bool) -> bool {
+pub open spec fn lineage_text_rule(stored: Option<&str>, text: &str, result: bool) -> bool {
     result <==> stored is Some && stored->0@ == text@
 }
 
-pub open spec fn stored_number_rule(stored: Option<i64>, number: u64, result: bool) -> bool {
+pub open spec fn lineage_number_rule(stored: Option<i64>, number: u64, result: bool) -> bool {
     result <==> stored is Some && stored->0 == number
 }
 
@@ -13,11 +13,11 @@ pub open spec fn deleted_row_rule(
 ) -> bool {
     result <==> {
         &&& status is Deleted && deleted is Some
-        &&& stored_text_rule(row.agent, agent.agent, true)
-        &&& stored_text_rule(row.owner, agent.owner, true)
-        &&& stored_text_rule(row.sandbox, agent.sandbox, true)
-        &&& stored_text_rule(row.workspace, agent.workspace, true)
-        &&& stored_text_rule(row.worktree, agent.worktree, true)
+        &&& lineage_text_rule(row.agent, agent.agent, true)
+        &&& lineage_text_rule(row.owner, agent.owner, true)
+        &&& lineage_text_rule(row.sandbox, agent.sandbox, true)
+        &&& lineage_text_rule(row.workspace, agent.workspace, true)
+        &&& lineage_text_rule(row.worktree, agent.worktree, true)
     }
 }
 
@@ -28,10 +28,10 @@ pub open spec fn delete_operation_rule(
         &&& lease.kind is DeleteAgent && lease.phase is Executing
         &&& lease.id@.len() > 0
         &&& 0 < lease.origin <= lease.fence
-        &&& stored_number_rule(stored_revision, revision, true)
-        &&& stored_text_rule(settled.operation, lease.id, true)
-        &&& stored_number_rule(settled.fence, lease.fence, true)
-        &&& stored_number_rule(settled.generation, revision, true)
+        &&& lineage_number_rule(stored_revision, revision, true)
+        &&& lineage_text_rule(settled.operation, lease.id, true)
+        &&& lineage_number_rule(settled.fence, lease.fence, true)
+        &&& lineage_number_rule(settled.generation, revision, true)
     }
 }
 
@@ -92,7 +92,7 @@ pub open spec fn parent_lineage_rule(agent: &ControlSubject<'_>, parents: &Paren
     let tree = parents.worktree;
     result <==> {
         &&& (tree.id@, tree.workspace@, tree.sandbox@, tree.owner@) == (agent.worktree@, agent.workspace@, agent.sandbox@, agent.owner@)
-        &&& stored_text_rule(tree.agent, agent.agent, true)
+        &&& lineage_text_rule(tree.agent, agent.agent, true)
         &&& (parents.workspace.0@, parents.workspace.1@, parents.workspace.2@) == (agent.workspace@, agent.sandbox@, agent.owner@)
         &&& (parents.sandbox.0@, parents.sandbox.1@) == (agent.sandbox@, agent.owner@)
     }
@@ -100,8 +100,8 @@ pub open spec fn parent_lineage_rule(agent: &ControlSubject<'_>, parents: &Paren
 
 pub open spec fn startup_settled(reservation: &StartupReservation<'_>, previous: u64, settled: Option<&SettledOperation<'_>>) -> bool {
     &&& settled is Some && reservation.operation is Some
-    &&& stored_text_rule(settled->0.operation, reservation.operation->0, true)
-    &&& stored_number_rule(settled->0.fence, previous, true)
+    &&& lineage_text_rule(settled->0.operation, reservation.operation->0, true)
+    &&& lineage_number_rule(settled->0.fence, previous, true)
 }
 
 pub open spec fn startup_authority_rule(
@@ -112,7 +112,7 @@ pub open spec fn startup_authority_rule(
         Some(reservation) => {
             if previous > i64::MAX {
                 result is OutOfRange
-            } else if !stored_number_rule(reservation.write_fence, previous, true) {
+            } else if !lineage_number_rule(reservation.write_fence, previous, true) {
                 result is Absent
             } else if startup_settled(reservation, previous, settled) && reservation.authority is Some && reservation.authority->0 >= 0 {
                 result matches StartupAuthority::Held(fence) && fence == reservation.authority->0

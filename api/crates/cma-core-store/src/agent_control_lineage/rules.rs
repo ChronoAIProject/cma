@@ -104,7 +104,7 @@ pub enum StartupAuthority {
 }
 
 // Rule — A stored text is this one only when it is present and equal.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_text_rule(stored, text, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lineage_text_rule(stored, text, result)))]
 pub fn stored_text(stored: Option<&str>, text: &str) -> bool {
     match stored {
         Some(stored) => stored == text,
@@ -113,7 +113,7 @@ pub fn stored_text(stored: Option<&str>, text: &str) -> bool {
 }
 
 // Rule — A stored number is this one only when it is present and equal.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_number_rule(stored, number, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lineage_number_rule(stored, number, result)))]
 pub fn stored_number(stored: Option<i64>, number: u64) -> bool {
     match stored {
         Some(stored) => stored >= 0 && stored as u64 == number,

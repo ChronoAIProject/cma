@@ -66,7 +66,7 @@ pub fn custody_named(lease: &LeaseObservation<'_>) -> bool {
 }
 
 // Rule — A child control needs the exact expected child, a Workspace that is being removed, and that running removal.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures child_admission_rule(child, removal, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_child_rule(child, removal, result)))]
 pub fn child_admitted(child: &ChildPosition, removal: &LeaseObservation<'_>) -> bool {
     child.current.1 == child.expected.1
         && same_status(child.current.0, child.expected.0)

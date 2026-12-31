@@ -10,7 +10,7 @@ fn a_stored_text_is_present_and_equal(text: &str, other: &str)
     let same = stored_text(Some(text), text);
     let foreign = stored_text(Some(other), text);
     let missing = stored_text(None, text);
-    assert(same && !foreign && !missing); // checks stored_text_rule with control_lineage_client::a_stored_text_is_present_and_equal in control_lineage::a_settled_delete_needs_every_column_of_its_agent
+    assert(same && !foreign && !missing); // checks lineage_text_rule with control_lineage_client::a_stored_text_is_present_and_equal in control_lineage::a_settled_delete_needs_every_column_of_its_agent
 }
 
 fn a_stored_number_is_present_and_equal() {
@@ -18,7 +18,7 @@ fn a_stored_number_is_present_and_equal() {
     let other = stored_number(Some(8), 9);
     let negative = stored_number(Some(-1), u64::MAX);
     let missing = stored_number(None, 9);
-    assert(same && !other && !negative && !missing); // checks stored_number_rule with control_lineage_client::a_stored_number_is_present_and_equal in control_lineage::a_settled_delete_needs_its_exact_operation
+    assert(same && !other && !negative && !missing); // checks lineage_number_rule with control_lineage_client::a_stored_number_is_present_and_equal in control_lineage::a_settled_delete_needs_its_exact_operation
 }
 
 fn a_deleted_row_names_its_agent(id: &str, other: &str)

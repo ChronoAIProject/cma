@@ -4,4 +4,4 @@
              if previous > i64::MAX {
 -                result is OutOfRange
 +                result is OutOfRange || result is Conflict
-             } else if !stored_number_rule(reservation.write_fence, previous, true) {
+             } else if !lineage_number_rule(reservation.write_fence, previous, true) {

@@ -38,7 +38,7 @@ pub open spec fn open_recorded_rule<F: FnOnce() -> bool>(slot: &str, agent: &str
 pub open spec fn next_open(accepted: &AcceptedRestart<'_>, open: &RecordedOpen<'_>) -> bool {
     &&& accepted.incarnation > 1 && open.incarnation == Some(accepted.incarnation)
     &&& accepted.origin is Some
-    &&& crate::agent_control_lineage::rules::stored_text_rule(open.resume, accepted.origin->0.conversation, true)
+    &&& crate::agent_control_lineage::rules::lineage_text_rule(open.resume, accepted.origin->0.conversation, true)
 }
 
 #[verifier::prophetic]
@@ -88,8 +88,8 @@ pub open spec fn teardown_requested_rule<F: FnOnce() -> bool>(
         &&& request.status is Restarting
         &&& accepted.revision <= request.expected && request.expected + 1 == request.revision
         &&& match request.reason {
-            Some(asked) => crate::agent_control_lineage::rules::stored_text_rule(reason, asked, true),
-            None => crate::agent_control_lineage::rules::stored_text_rule(reason, "owner", true),
+            Some(asked) => crate::agent_control_lineage::rules::lineage_text_rule(reason, asked, true),
+            None => crate::agent_control_lineage::rules::lineage_text_rule(reason, "owner", true),
         }
         &&& request.restart@ == accepted.operation@
     };

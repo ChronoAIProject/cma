@@ -8,7 +8,7 @@ pub open spec fn child_custody_rule(lease: &LeaseObservation<'_>, result: bool) 
     }
 }
 
-pub open spec fn child_admission_rule(child: &ChildPosition, removal: &LeaseObservation<'_>, result: bool) -> bool {
+pub open spec fn removal_child_rule(child: &ChildPosition, removal: &LeaseObservation<'_>, result: bool) -> bool {
     result <==> {
         &&& child.current == child.expected
         &&& child.workspace is Removing

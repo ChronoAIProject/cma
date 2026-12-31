@@ -31,7 +31,7 @@ fn only_the_expected_child_is_admitted(id: &str, owner: &str)
     let moved = child_admitted(&ChildPosition { current: (AgentStatus::Stopping, 7), ..child }, &removal);
     let ready = child_admitted(&ChildPosition { workspace: WorkspaceStatus::Ready, ..child }, &removal);
     let foreign = child_admitted(&child, &LeaseObservation { kind: MajorOpKind::StopAgent, ..removal });
-    assert(exact && !later && !moved && !ready && !foreign); // checks child_admission_rule with workspace_control_client::only_the_expected_child_is_admitted in workspace_control::a_child_control_needs_the_exact_child_and_the_running_removal
+    assert(exact && !later && !moved && !ready && !foreign); // checks removal_child_rule with workspace_control_client::only_the_expected_child_is_admitted in workspace_control::a_child_control_needs_the_exact_child_and_the_running_removal
 }
 
 fn a_missing_operation_is_not_current() {

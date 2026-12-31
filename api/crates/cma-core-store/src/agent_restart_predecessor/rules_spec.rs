@@ -20,7 +20,7 @@ pub open spec fn record_admitted_rule(
 ) -> bool {
     let evidence = accepted.origin->0.evidence;
     let requested = stop is Some ==> {
-        &&& crate::agent_control_lineage::rules::stored_text_rule(stop->0.reason, "owner", true)
+        &&& crate::agent_control_lineage::rules::lineage_text_rule(stop->0.reason, "owner", true)
         &&& stop->0.subject.agent@ == evidence.agent@ && stop->0.subject.workspace@ == evidence.workspace@
         &&& stop->0.subject.sandbox@ == evidence.sandbox@ && stop->0.subject.worktree@ == accepted.worktree@
         &&& times_rule(stop->0.requested_at, evidence.completed_at, true)
@@ -58,7 +58,7 @@ pub open spec fn record_matches_rule(record: &RestartRecord<'_>, accepted: &Acce
 
 pub open spec fn stop_consumed_rule(stop: &ConsumedStop<'_>, agent: &RestartAgent<'_>, revision: i64, result: bool) -> bool {
     result <==> {
-        &&& crate::agent_control_lineage::rules::stored_text_rule(stop.reason, "owner", true)
+        &&& crate::agent_control_lineage::rules::lineage_text_rule(stop.reason, "owner", true)
         &&& crate::agent_control_receipt::rules::receipt_subject_rule(&stop.subject, &agent.subject, stop.revision, agent.revision, true)
         &&& stop.revision < revision
     }
@@ -79,8 +79,8 @@ pub open spec fn consumed_operation_rule(
     };
     let numbered = {
         &&& record.stop is Some
-        &&& crate::agent_control_lineage::rules::stored_text_rule(record.close.0, close.0, true)
-        &&& crate::agent_control_lineage::rules::stored_text_rule(record.close.1, close.1, true)
+        &&& crate::agent_control_lineage::rules::lineage_text_rule(record.close.0, close.0, true)
+        &&& crate::agent_control_lineage::rules::lineage_text_rule(record.close.1, close.1, true)
     };
     match result {
         Some(operation) => if record.evidence is Some {
@@ -102,7 +102,7 @@ pub open spec fn record_standing_rule(
 ) -> bool {
     let consistent = {
         &&& 0 <= record.revision <= agent.revision
-        &&& crate::agent_control_lineage::rules::stored_text_rule(agent.conversation, record.conversation, true)
+        &&& crate::agent_control_lineage::rules::lineage_text_rule(agent.conversation, record.conversation, true)
         &&& record.trimmed@.len() > 0
         &&& record.generation > 0
         &&& 0 < record.closed && record.closed + 1 == record.restarted
@@ -135,7 +135,7 @@ pub open spec fn restart_runs(agent: &RestartAgent<'_>, lease: &LeaseObservation
     &&& 0 < accepted.revision <= agent.revision
     &&& accepted.incarnation > 1 && agent.incarnation is Some && agent.incarnation->0 + 1 == accepted.incarnation
     &&& origin.trimmed@.len() > 0
-    &&& crate::agent_control_lineage::rules::stored_text_rule(agent.conversation, origin.conversation, true)
+    &&& crate::agent_control_lineage::rules::lineage_text_rule(agent.conversation, origin.conversation, true)
     &&& evidence.agent@ == agent.subject.agent@ && evidence.workspace@ == agent.subject.workspace@
     &&& evidence.sandbox@ == agent.subject.sandbox@
     &&& later_runtime_rule(&origin.runtime, &evidence, true)

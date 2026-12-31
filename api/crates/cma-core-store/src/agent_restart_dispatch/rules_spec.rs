@@ -8,7 +8,7 @@ pub open spec fn origin_rule(origin: &EffectOrigin<'_>, stop: &StoppedRuntime<'_
         &&& origin.generation == stop.generation
         &&& origin.home@ == stop.home@
         &&& origin.boot@ == stop.boot@
-        &&& crate::agent_control_lineage::rules::stored_text_rule(origin.workspace, workspace, true)
+        &&& crate::agent_control_lineage::rules::lineage_text_rule(origin.workspace, workspace, true)
     }
 }
 
@@ -18,8 +18,8 @@ pub open spec fn reopened(
     &&& effect.key@ == key@ && effect.attachment_key@ == key@
     &&& effect.slot@ == agent@ && effect.attachment_slot@ == agent@
     &&& effect.conversation@ == conversation@
-    &&& crate::agent_control_lineage::rules::stored_text_rule(effect.resume, conversation, true)
-    &&& crate::agent_control_lineage::rules::stored_text_rule(digest, effect.payload, true)
+    &&& crate::agent_control_lineage::rules::lineage_text_rule(effect.resume, conversation, true)
+    &&& crate::agent_control_lineage::rules::lineage_text_rule(digest, effect.payload, true)
 }
 
 #[verifier::prophetic]
@@ -43,7 +43,7 @@ pub open spec fn dispatch_rule<F: FnOnce() -> bool>(
         &&& lease.origin <= effect.write_fence <= lease.fence
         &&& effect.origin.fence == lease.origin
         &&& effect.origin.sandbox@ == agent.sandbox@
-        &&& crate::agent_control_lineage::rules::stored_text_rule(effect.origin.workspace, agent.workspace, true)
+        &&& crate::agent_control_lineage::rules::lineage_text_rule(effect.origin.workspace, agent.workspace, true)
         &&& effect.stream != Some(0u128)
         &&& agent.conversation is Some
     };
@@ -84,9 +84,9 @@ pub open spec fn first_open_rule(
     let opened = {
         &&& origin_rule(&witness.origin, stop, agent.workspace, true)
         &&& witness.operation@.len() > 0
-        &&& crate::agent_control_lineage::rules::stored_number_rule(witness.fence, witness.origin.fence, true)
-        &&& crate::agent_control_lineage::rules::stored_text_rule(witness.created, agent.created, true)
-        &&& crate::agent_control_lineage::rules::stored_text_rule(witness.request, proof.request, true)
+        &&& crate::agent_control_lineage::rules::lineage_number_rule(witness.fence, witness.origin.fence, true)
+        &&& crate::agent_control_lineage::rules::lineage_text_rule(witness.created, agent.created, true)
+        &&& crate::agent_control_lineage::rules::lineage_text_rule(witness.request, proof.request, true)
         &&& witness.origin.fence <= proof.authority < stop.fence
         &&& proof.agent@ == agent.id@ && proof.key@ == key@
         &&& proof.conversation@ == stop.conversation@
