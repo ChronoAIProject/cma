@@ -285,3 +285,38 @@ fn callback_releases_only_the_successful_attempt() {
         None
     );
 }
+
+#[test]
+fn callback_token_keeps_exact_fields_and_refuses_invalid_responses() {
+    use cma_auth::login_callback_rules::{select_callback_token, CallbackToken};
+
+    let accepted = select_callback_token::<()>(Ok(CallbackToken {
+        access_token: " access ".to_owned(),
+        refresh_token: Some(" refresh ".to_owned()),
+        expires_in: Some(17),
+    }))
+    .expect("nonblank access token");
+    assert_eq!(accepted.access_token, " access ");
+    assert_eq!(accepted.refresh_token.as_deref(), Some(" refresh "));
+    assert_eq!(accepted.expires_in, Some(17));
+
+    let absent = select_callback_token::<()>(Ok(CallbackToken {
+        access_token: "a".to_owned(),
+        refresh_token: None,
+        expires_in: None,
+    }))
+    .expect("optional fields can be absent");
+    assert_eq!(absent.access_token, "a");
+    assert_eq!(absent.refresh_token, None);
+    assert_eq!(absent.expires_in, None);
+
+    for blank in ["", " \u{2003}\t"] {
+        assert!(select_callback_token::<()>(Ok(CallbackToken {
+            access_token: blank.to_owned(),
+            refresh_token: Some("refresh".to_owned()),
+            expires_in: Some(17),
+        }))
+        .is_none());
+    }
+    assert!(select_callback_token(Err("invalid token response")).is_none());
+}

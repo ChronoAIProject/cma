@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules.rs
++++ b/src/login_callback_rules.rs
+@@ -279,3 +279,3 @@
+     match decoded {
+-        Ok(token) if cma_types::nonblank(&token.access_token) => Some(token),
++        Ok(token) => Some(token),
+         _ => None,

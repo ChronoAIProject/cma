@@ -263,3 +263,21 @@ pub fn callback_release<T, E>(
         None
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CallbackToken {
+    pub access_token: String,
+    pub refresh_token: Option<String>,
+    pub expires_in: Option<u64>,
+}
+
+// Rule — Keep all decoded token fields only when the access token contains nonblank text.
+#[cfg_attr(verus_keep_ghost, verus_spec(selected =>
+    ensures login_callback_token_rule(decoded, selected),
+))]
+pub fn select_callback_token<E>(decoded: Result<CallbackToken, E>) -> Option<CallbackToken> {
+    match decoded {
+        Ok(token) if cma_types::nonblank(&token.access_token) => Some(token),
+        _ => None,
+    }
+}

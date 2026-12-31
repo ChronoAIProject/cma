@@ -156,3 +156,4 @@ actor_wakeup_rules::wakeup_holder_allowed	deciding	statement	Apply the holder te
 actor_wakeup_rules::wakeup_acknowledgment	deciding	statement	Store the exact receipt only after validating its text.	Retain the original text and construct the acknowledged state.	proof	wakeup_acknowledgment_rule
 actor_wakeup_rules::wakeup_same_state	deciding	statement	Recognize only full equality for an idempotent wakeup state.	Every state field is compared when variants agree.	proof	wakeup_equal_state
 actor_wakeup_rules::wakeup_change	deciding	statement	Reject a foreign notification before idempotence or checking the exact lease holder.	The exact selected lease deadline goes to the caller's clock check.	proof	wakeup_change_rule
+login_callback_rules::select_callback_token	deciding	statement	Accept only a decoded nonblank access token and preserve every decoded field.	Decode errors and Unicode-whitespace-only access tokens give no token.	proof	login_callback_token_rule

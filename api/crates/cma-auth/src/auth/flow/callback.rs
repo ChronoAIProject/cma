@@ -4,8 +4,9 @@ use crate::login_callback_rules::{
     accept_consumed_attempt, callback_explicit_start, callback_has_silent_state,
     callback_lifetime_seconds, callback_release, callback_target, plan_callback_cleanup,
     select_callback_code, select_callback_custody, select_callback_entry,
-    select_callback_registration, select_callback_write, CallbackCode, CallbackCustody,
-    CallbackEntry, CallbackRegistration, CallbackWrite, ConsumedAttempt, ExplicitStart,
+    select_callback_registration, select_callback_token, select_callback_write, CallbackCode,
+    CallbackCustody, CallbackEntry, CallbackRegistration, CallbackToken, CallbackWrite,
+    ConsumedAttempt, ExplicitStart,
 };
 use crate::standing_rules::{account_standing_verdict, StandingVerdict};
 
@@ -202,7 +203,7 @@ async fn complete_callback(
         Ok(response) => response,
         Err(error) => return provider_failure("identity_token_exchange_failed", error.to_string()),
     };
-    if !response.status().is_success() {
+    if !crate::service_consent_rules::consent_json_status(response.status().as_u16()) {
         return provider_failure(
             "identity_token_exchange_failed",
             format!(
@@ -211,9 +212,16 @@ async fn complete_callback(
             ),
         );
     }
-    let token = match response.json::<TokenResponse>().await {
-        Ok(token) if cma_types::nonblank(&token.access_token) => token,
-        _ => return provider_failure("identity_token_exchange_failed", "invalid token response"),
+    let decoded = response
+        .json::<TokenResponse>()
+        .await
+        .map(|token| CallbackToken {
+            access_token: token.access_token,
+            refresh_token: token.refresh_token,
+            expires_in: token.expires_in,
+        });
+    let Some(token) = select_callback_token(decoded) else {
+        return provider_failure("identity_token_exchange_failed", "invalid token response");
     };
     let lifetime = Duration::from_secs(callback_lifetime_seconds(token.expires_in));
     let (subject, permission_names, profile) =

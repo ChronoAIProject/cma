@@ -129,4 +129,26 @@ pub fn check_callback_release(completion: Result<(), u64>, target: Option<&str>,
     assert((released matches Some((destination, start)) ==> completion is Ok && start == time && (target matches Some(original) ==> destination@ == original@)) && (success matches Some((destination, start)) && destination@ == "/usage"@ && start == Some(17u64)) && failed is None && (silent matches Some((destination, start)) && destination@ == "/"@ && start is None)); // checks login_callback_release_rule with login_callback_code_client::check_callback_release in sign_in_boundary::callback_releases_only_the_successful_attempt
 }
 
+pub fn check_callback_token(decoded: Result<CallbackToken, u64>) {
+    let actual = select_callback_token(decoded);
+    let accepted = select_callback_token::<u64>(Ok(CallbackToken {
+        access_token: " access ".to_owned(),
+        refresh_token: Some(" refresh ".to_owned()),
+        expires_in: Some(17),
+    }));
+    let whitespace = select_callback_token::<u64>(Ok(CallbackToken {
+        access_token: "\u{2003}".to_owned(),
+        refresh_token: Some("refresh".to_owned()),
+        expires_in: Some(17),
+    }));
+    let failed = select_callback_token::<u64>(Err(23));
+    proof {
+        reveal_strlit(" access ");
+        reveal_strlit("\u{2003}");
+        assert(" access "@[1] == 'a' && !'a'.is_whitespace());
+        assert("\u{2003}"@.len() == 1 && "\u{2003}"@[0] == '\u{2003}' && '\u{2003}'.is_whitespace());
+    }
+    assert((actual matches Some(token) ==> (decoded matches Ok(original) && token.access_token@ == original.access_token@ && token.refresh_token == original.refresh_token && token.expires_in == original.expires_in)) && (accepted matches Some(token) && token.access_token@ == " access "@ && (token.refresh_token matches Some(refresh) && refresh@ == " refresh "@) && token.expires_in == Some(17)) && whitespace is None && failed is None); // checks login_callback_token_rule with login_callback_code_client::check_callback_token in sign_in_boundary::callback_token_keeps_exact_fields_and_refuses_invalid_responses
+}
+
 }

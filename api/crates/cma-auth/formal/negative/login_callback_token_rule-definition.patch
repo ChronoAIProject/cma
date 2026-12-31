@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules_spec.rs
++++ b/src/login_callback_rules_spec.rs
+@@ -133,3 +133,3 @@
+     match selected {
+-        Some(token) => decoded == Ok(token)
++        Some(token) => decoded is Ok
+             && cma_types::resource_access::has_non_whitespace(token.access_token@),

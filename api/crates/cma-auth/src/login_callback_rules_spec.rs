@@ -127,4 +127,17 @@ pub open spec fn login_callback_release_rule<T, E>(
     }
 }
 
+pub open spec fn login_callback_token_rule<E>(
+    decoded: Result<CallbackToken, E>, selected: Option<CallbackToken>,
+) -> bool {
+    match selected {
+        Some(token) => decoded == Ok(token)
+            && cma_types::resource_access::has_non_whitespace(token.access_token@),
+        None => match decoded {
+            Ok(token) => !cma_types::resource_access::has_non_whitespace(token.access_token@),
+            Err(_) => true,
+        },
+    }
+}
+
 }
