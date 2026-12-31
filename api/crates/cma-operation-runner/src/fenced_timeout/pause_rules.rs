@@ -422,3 +422,24 @@ pub fn pause_suspend_source<'a, H>(
     let home = home.ok_or(PauseSuspendSourceError::MissingHome)?;
     Ok((runtime, home))
 }
+
+/// Suspension can be refused by the original Home validation or by a changed binding generation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PauseSuspendError<E> {
+    Home(E),
+    CustodyLost,
+}
+
+// Rule — Preserve the original Home validation error ahead of a missing or changed Pause generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pause_suspend_eligibility_result(home, generation, claimed, result)))]
+pub fn pause_suspend_eligibility<E>(
+    home: Result<(), E>,
+    generation: Option<u64>,
+    claimed: u64,
+) -> Result<(), PauseSuspendError<E>> {
+    match home {
+        Err(error) => Err(PauseSuspendError::Home(error)),
+        Ok(()) if pause_generation(generation, claimed) => Ok(()),
+        Ok(()) => Err(PauseSuspendError::CustodyLost),
+    }
+}

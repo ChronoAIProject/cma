@@ -4,9 +4,9 @@ use cma_operation_runner::fenced_timeout::{
     pause::{confirm_retained_cancellation, suspend_retained, PauseObservation, RetainedPausePort},
     pause_rules::{
         pause_action, pause_cancellation_binding, pause_cancellation_runtime_ready,
-        pause_cancellation_snapshot_matches, pause_generation, pause_publication_receipt,
-        pause_snapshot_read, pause_suspend_source, PauseAction, PauseCancellationRuntime,
-        PauseCancellationSnapshot, PauseSuspendSourceError,
+        pause_cancellation_snapshot_matches, pause_publication_receipt, pause_snapshot_read,
+        pause_suspend_eligibility, pause_suspend_source, PauseAction, PauseCancellationRuntime,
+        PauseCancellationSnapshot, PauseSuspendError, PauseSuspendSourceError,
     },
 };
 use layer2_core::sandbox::store::SandboxStore;
@@ -154,7 +154,7 @@ impl<'a> RetainedPausePort for PauseEffects<'a> {
 }
 
 impl<'a> PauseEffects<'a> {
-    // formal: core — Select the original source before checking Home and generation, then read its permit and roster. | fenced_timeout::pause_rules::pause_suspend_source
+    // formal: core — Preserve Home failure ahead of stale custody before reading the permit and roster. | fenced_timeout::pause_rules::pause_suspend_eligibility
     async fn prepare_suspend(&self) -> std::result::Result<PauseInputs<'a>, RetainedEffectError> {
         let sandbox = self.sandbox;
         let ctx = self.ctx;
@@ -167,11 +167,17 @@ impl<'a> PauseEffects<'a> {
                     };
                     AdapterError::Rejected(message.into())
                 })?;
-        home.validate_for(sandbox)
-            .map_err(|error| AdapterError::Rejected(error.to_string()))?;
-        if !pause_generation(runtime.provision_generation, ctx.runtime_generation) {
-            return Err(RetainedEffectError::CustodyLost);
-        }
+        pause_suspend_eligibility(
+            home.validate_for(sandbox),
+            runtime.provision_generation,
+            ctx.runtime_generation,
+        )
+        .map_err(|failure| match failure {
+            PauseSuspendError::Home(error) => {
+                RetainedEffectError::from(AdapterError::Rejected(error.to_string()))
+            }
+            PauseSuspendError::CustodyLost => RetainedEffectError::CustodyLost,
+        })?;
         let adoption =
             retained_runtime_request(sandbox, runtime, &self.worker.config.deployment_id)?;
         let (permit, agents) = tokio::try_join!(

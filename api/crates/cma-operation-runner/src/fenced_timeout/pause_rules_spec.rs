@@ -176,4 +176,20 @@ pub open spec fn pause_suspend_source_result<H>(
     }
 }
 
+pub open spec fn pause_suspend_eligibility_result<E>(
+    home: Result<(), E>,
+    generation: Option<u64>,
+    claimed: u64,
+    result: Result<(), PauseSuspendError<E>>,
+) -> bool {
+    match home {
+        Err(error) => result == Err(PauseSuspendError::Home(error)),
+        Ok(()) => if generation == Some(claimed) {
+            result == Ok(())
+        } else {
+            result == Err(PauseSuspendError::CustodyLost)
+        },
+    }
+}
+
 }

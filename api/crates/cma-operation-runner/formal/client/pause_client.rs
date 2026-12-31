@@ -5,8 +5,8 @@ use cma_operation_runner::fenced_timeout::{
 use cma_operation_runner::fenced_timeout::pause_rules::{
     pause_cancellation_after_fence, pause_cancellation_binding, pause_restore_plan,
     pause_restore_step, pause_snapshot_read,
-    pause_suspend_source, ParkedAgent, ParkedAgentRecord, PauseCancellationInspection,
-    PauseRestoreStep, PauseSuspendSourceError,
+    pause_suspend_eligibility, pause_suspend_source, ParkedAgent, ParkedAgentRecord,
+    PauseCancellationInspection, PauseRestoreStep, PauseSuspendError, PauseSuspendSourceError,
 };
 use cma_operation_runner::fenced_timeout::{
     pause_rules::{pause_cancellation_permit, pause_cancellation_snapshot_matches, pause_publication_receipt, PauseCancellationPermit, PauseCancellationRuntime, PauseCancellationSnapshot},
@@ -273,6 +273,26 @@ pub fn check_pause_snapshot_read(
     assert(loaded == Ok(47));
     assert(missing == Err(PhaseBError::CustodyLost));
     assert(failed == Err(PhaseBError::RetryAfter(1)));
+}
+
+pub fn check_pause_suspend_eligibility(home: Result<(), u64>, generation: Option<u64>, claimed: u64) {
+    let selected = pause_suspend_eligibility(home, generation, claimed);
+    let eligible = pause_suspend_eligibility::<u64>(Ok(()), Some(8), 8);
+    let missing = pause_suspend_eligibility::<u64>(Ok(()), None, 8);
+    let stale = pause_suspend_eligibility::<u64>(Ok(()), Some(7), 8);
+    let invalid = pause_suspend_eligibility(Err(47u64), Some(7), 8);
+    let ghost expected = match home {
+        Err(error) => Err(PauseSuspendError::Home(error)),
+        Ok(()) => if generation == Some(claimed) {
+            Ok(())
+        } else {
+            Err(PauseSuspendError::CustodyLost)
+        },
+    };
+    let ghost exact = selected == expected
+        && eligible == Ok(()) && missing == Err(PauseSuspendError::CustodyLost)
+        && stale == Err(PauseSuspendError::CustodyLost) && invalid == Err(PauseSuspendError::Home(47));
+    assert(exact); // checks pause_suspend_eligibility_result with pause_client::check_pause_suspend_eligibility in fenced_timeout::retained_pause::pause_suspend_checks_home_before_generation
 }
 
 pub fn check_pause_suspend_source(

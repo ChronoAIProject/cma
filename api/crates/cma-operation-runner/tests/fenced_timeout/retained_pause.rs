@@ -1194,3 +1194,29 @@ fn pause_cancellation_borrows_only_the_original_generation() {
     };
     assert!(pause_cancellation_binding(Some(&unnumbered), 8).is_none());
 }
+
+#[test]
+fn pause_suspend_checks_home_before_generation() {
+    use cma_operation_runner::fenced_timeout::pause_rules::{
+        pause_suspend_eligibility, PauseSuspendError,
+    };
+
+    assert!(pause_suspend_eligibility::<&str>(Ok(()), Some(8), 8).is_ok());
+    for generation in [None, Some(7), Some(9)] {
+        assert!(matches!(
+            pause_suspend_eligibility::<&str>(Ok(()), generation, 8),
+            Err(PauseSuspendError::CustodyLost)
+        ));
+    }
+    for generation in [None, Some(7), Some(8)] {
+        let rejected_home = String::from("Home attachment changed");
+        let original = rejected_home.as_ptr();
+        let Err(PauseSuspendError::Home(error)) =
+            pause_suspend_eligibility(Err(rejected_home), generation, 8)
+        else {
+            panic!("the actual Home error must take precedence");
+        };
+        assert_eq!(error, "Home attachment changed");
+        assert_eq!(error.as_ptr(), original);
+    }
+}
