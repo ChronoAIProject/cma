@@ -109,6 +109,85 @@ pub fn removal_child_belongs(
         && child.owner == workspace.owner
 }
 
+/// One Agent ID and the scope of that same child record.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug)]
+pub struct RemovalChild<'a> {
+    pub id: &'a str,
+    pub scope: RemovalChildScope<'a>,
+}
+
+/// Rule — Accept an exact, nonrepeating ordering of the source rows only when every child belongs to the Workspace and the resulting IDs strictly ascend.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures removal_child_slots_result(workspace, children@, order@, &result)))]
+pub fn removal_child_slots<'a>(
+    workspace: RemovalChildScope<'_>,
+    children: &[RemovalChild<'a>],
+    order: &[usize],
+) -> Option<Vec<&'a str>> {
+    if children.len() != order.len() {
+        return None;
+    }
+
+    let mut used = vec![false; children.len()];
+    let mut slots: Vec<&'a str> = Vec::with_capacity(children.len());
+    let mut at = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            at <= order.len(),
+            children.len() == order.len(),
+            checked_removal_prefix(workspace, children@, order@, at as int),
+            slots_match_order(children@, order@, slots@, at as int),
+            removal_seen(used@, order@, at as int, children.len() as int),
+        decreases order.len() - at,
+    ))]
+    while at < order.len() {
+        let index = order[at];
+        if index >= children.len() || used[index] {
+            return None;
+        }
+        let child = children[index];
+        if !removal_child_belongs(workspace, child.scope) {
+            return None;
+        }
+        if at > 0 {
+            let previous = slots[at - 1].as_bytes();
+            let current = child.id.as_bytes();
+            let mut byte = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    byte <= previous.len(), byte <= current.len(),
+                    same_byte_prefix(previous@, current@, byte as int),
+                decreases previous.len() - byte,
+            ))]
+            while byte < previous.len() && byte < current.len() && previous[byte] == current[byte] {
+                byte += 1;
+            }
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                removal_compare_at_boundary(previous@, current@, byte as int);
+            }
+            if byte == current.len() || (byte < previous.len() && previous[byte] > current[byte]) {
+                return None;
+            }
+        }
+
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost previous = used@; }
+        used[index] = true;
+        slots.push(child.id);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            removal_seen_after_insert(previous, used@, order@, at as int, children.len() as int);
+        }
+        at += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        removal_order_covers_source(order@, children.len());
+    }
+    Some(slots)
+}
+
 /// Fields that can keep a Deleted Agent from being settled.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug)]

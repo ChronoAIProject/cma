@@ -1,12 +1,10 @@
-use std::collections::BTreeSet;
 use std::future::Future;
 use std::time::{Duration, SystemTime};
 
 use cma_operation_runner::fenced_timeout::rollback_phase;
 use cma_operation_runner::removal::{
-    classify_removal_reply, offline_removal_allowed, removal_child_belongs, removal_finality_budget_ms,
-    removal_request_allowed,
-    RemovalChildScope, RemovalPublication, RemovalSendFailure,
+    classify_removal_reply, offline_removal_allowed, removal_child_slots, removal_finality_budget_ms,
+    removal_request_allowed, RemovalChild, RemovalChildScope, RemovalPublication, RemovalSendFailure,
 };
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
@@ -20,6 +18,19 @@ use crate::sandbox::lifecycle_diagnostics::{End, Operation};
 use super::support::WorkerFailure;
 use super::WorkspaceWorker;
 
+// formal: blocked — The standard sort proposes index order. removal_child_slots checks the entire proposal and retains the original IDs. | removal_agent_slots_preserve_the_original_inventory
+fn removal_agent_slots<'a>(
+    workspace: RemovalChildScope<'_>,
+    children: &[RemovalChild<'a>],
+) -> Result<Vec<&'a str>, SandboxStoreError> {
+    let mut order: Vec<_> = (0..children.len()).collect();
+    order.sort_unstable_by_key(|&index| children[index].id);
+    removal_child_slots(workspace, children, &order).ok_or_else(|| {
+        SandboxStoreError::Corrupt("Workspace removal child inventory is inconsistent".into())
+    })
+}
+
+// formal: blocked — Project child records, call removal_request_allowed and removal_child_slots, and use the existing typed wire envelope. | removal_agent_slots_preserve_the_original_inventory
 pub(super) fn removal_request(
     workspace: &Workspace,
     parent: &Sandbox,
@@ -37,20 +48,18 @@ pub(super) fn removal_request(
         sandbox_id: parent.id.as_str(),
         owner: parent.owner.as_str(),
     };
-    let mut owned = BTreeSet::new();
-    for child in children {
-        let child_scope = RemovalChildScope {
-            workspace_id: child.workspace_id.as_str(),
-            sandbox_id: child.sandbox_id.as_str(),
-            owner: child.owner.as_str(),
-        };
-        if !removal_child_belongs(workspace_scope, child_scope) || !owned.insert(child.id.as_str())
-        {
-            return Err(SandboxStoreError::Corrupt(
-                "Workspace removal child inventory is inconsistent".into(),
-            ));
-        }
-    }
+    let child_records: Vec<_> = children
+        .iter()
+        .map(|child| RemovalChild {
+            id: child.id.as_str(),
+            scope: RemovalChildScope {
+                workspace_id: child.workspace_id.as_str(),
+                sandbox_id: child.sandbox_id.as_str(),
+                owner: child.owner.as_str(),
+            },
+        })
+        .collect();
+    let owned = removal_agent_slots(workspace_scope, &child_records)?;
     let request = RemoveWorkspacePayload {
         rt_op_id: lease
             .effect_keys(workspace.id.as_str())
@@ -115,6 +124,33 @@ fn validate_removal_receipt(
 mod tests {
     use super::*;
     use layer3_adapter::wire::v4::RemoveWorkspaceReceipt;
+
+    #[test]
+    fn removal_agent_slots_preserve_the_original_inventory() {
+        let scope = RemovalChildScope {
+            workspace_id: "workspace",
+            sandbox_id: "sandbox",
+            owner: "owner",
+        };
+        let child = |id| RemovalChild { id, scope };
+
+        let children = [child("é"), child("a-b"), child("a"), child("z")];
+        assert_eq!(removal_agent_slots(scope, &children).unwrap(), ["a", "a-b", "z", "é"]);
+        assert!(removal_agent_slots(scope, &[]).unwrap().is_empty());
+        for malformed in [
+            [child("same"), child("same")],
+            [child("a"), RemovalChild {
+                id: "b",
+                scope: RemovalChildScope { owner: "foreign", ..scope },
+            }],
+        ] {
+            assert!(matches!(
+                removal_agent_slots(scope, &malformed),
+                Err(SandboxStoreError::Corrupt(message))
+                    if message == "Workspace removal child inventory is inconsistent",
+            ));
+        }
+    }
 
     #[test]
     fn removal_receipt_must_match_the_claimed_operation_and_incarnation() {

@@ -1,0 +1,7 @@
+--- a/src/removal_spec.rs
++++ b/src/removal_spec.rs
+@@ -219,3 +219,3 @@
+     &&& (*result is Some ==> forall|index: usize| index < children.len() ==> #[trigger] order.contains(index))
+-    &&& (*result matches Some(slots) ==> slots_match_order(children, order, slots@, order.len() as int))
++    &&& (*result matches Some(slots) ==> slots@.len() == order.len())
+ }

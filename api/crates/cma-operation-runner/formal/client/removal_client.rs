@@ -58,6 +58,21 @@ pub fn check_removal_publication(
         && receipt.receipt.workspace_id@ == request.request.workspace_id@);
 }
 
+pub fn check_removal_child_slots<'a>(
+    workspace: RemovalChildScope<'a>, children: &[RemovalChild<'a>], order: &[usize], id: &'a str,
+) {
+    let slots = removal_child_slots(workspace, children, order);
+    assert(slots matches Some(ids) ==> forall|p: int| 0 <= p < order.len() ==> (#[trigger] ids@[p]) == children@[order@[p] as int].id); // checks removal_child_slots_result with check_removal_child_slots in removal_receipt::child_inventory_returns_every_exact_slot_once
+    assert(slots is Some ==> forall|index: usize| index < children.len() ==> #[trigger] order@.contains(index));
+    assert(children.len() != order.len() ==> slots is None);
+
+    let child = RemovalChild { id, scope: workspace };
+    let single = removal_child_slots(workspace, &[child], &[0]);
+    assert(single is Some);
+    let repeated = removal_child_slots(workspace, &[child, child], &[0, 0]);
+    assert(repeated is None);
+}
+
 pub fn check_removal_child_scope(
     workspace: RemovalChildScope<'_>, child: RemovalChildScope<'_>,
 )
