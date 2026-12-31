@@ -13,7 +13,7 @@ use super::{
     rollback_target_is_quiescent, wall_budget_open, PhaseBAction, RollbackAllocation,
     RollbackAuthority, RollbackCauseKind, RollbackFinality, RollbackReceiver,
 };
-use super::{OperationContext, QuiescenceTarget};
+use super::{OperationContext, QuiescenceTarget, StartupReadyAction};
 use cma_kit_mongo::transactions::CommitResolution;
 use cma_sandbox_domain::lease::{LeaseObservation, MajorOpKind, OpExecPhase};
 use serde::{Deserialize, Serialize};
@@ -312,6 +312,27 @@ pub enum Confirmed<T> {
     Replayed(T),
     StaleFence,
     Superseded,
+}
+
+/// The two Ready publication failures reported as unavailable by the Store adapter.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupReadyRefusal {
+    Aborted,
+    Unresolved,
+}
+
+/// Rule — The first Ready commit applies, replay stays replayed, and each refusal keeps its exact outcome.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_ready_confirmation_result(action, result)))]
+pub fn startup_ready_confirmation(action: StartupReadyAction) -> Result<Confirmed<()>, StartupReadyRefusal> {
+    match action {
+        StartupReadyAction::ActivateThenNotify => Ok(Confirmed::Applied(())),
+        StartupReadyAction::Activate => Ok(Confirmed::Replayed(())),
+        StartupReadyAction::StaleFence => Ok(Confirmed::StaleFence),
+        StartupReadyAction::Superseded => Ok(Confirmed::Superseded),
+        StartupReadyAction::ReportAborted => Err(StartupReadyRefusal::Aborted),
+        StartupReadyAction::ReportUnresolved => Err(StartupReadyRefusal::Unresolved),
+    }
 }
 
 /// Rule — Only a committed readback under current scope can replay the observed receipt.

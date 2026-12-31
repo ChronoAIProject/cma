@@ -20,11 +20,32 @@ use cma_operation_runner::fenced_timeout::{
     StartupReadCompletion, StartupRollbackAdmission, StartupRollbackFailureEvidence, StartupWriteCompletion,
 };
 use cma_operation_runner::ownership::OwnerIdentity as StartupStoreOwnerIdentity;
+use cma_operation_runner::fenced_timeout::{
+    startup_ready_confirmation, StartupReadyAction, StartupReadyRefusal,
+};
 
 use cma_sandbox_domain::lease::{LeaseObservation as StartupLeaseObservation, OpExecPhase as StartupRollbackPhase};
 use cma_kit_mongo::transactions::CommitResolution as StartupCommitResolution;
 
 verus! {
+
+pub fn check_startup_ready_confirmation(action: StartupReadyAction) {
+    let outcome = startup_ready_confirmation(action);
+    let applied = startup_ready_confirmation(StartupReadyAction::ActivateThenNotify);
+    let replayed = startup_ready_confirmation(StartupReadyAction::Activate);
+    let stale = startup_ready_confirmation(StartupReadyAction::StaleFence);
+    let replaced = startup_ready_confirmation(StartupReadyAction::Superseded);
+    let aborted = startup_ready_confirmation(StartupReadyAction::ReportAborted);
+    let unresolved = startup_ready_confirmation(StartupReadyAction::ReportUnresolved);
+    let ghost writes = applied == Ok(StartupReadbackConfirmed::Applied(()))
+        && replayed == Ok(StartupReadbackConfirmed::Replayed(()));
+    let ghost refusals = stale == Ok(StartupReadbackConfirmed::StaleFence)
+        && replaced == Ok(StartupReadbackConfirmed::Superseded)
+        && aborted == Err(StartupReadyRefusal::Aborted)
+        && unresolved == Err(StartupReadyRefusal::Unresolved);
+    let ghost original = (outcome matches Ok(StartupReadbackConfirmed::Applied(()))) <==> action is ActivateThenNotify;
+    assert(writes && refusals && original); // checks startup_ready_confirmation_result with check_startup_ready_confirmation in fenced_timeout::driver::startup_ready_confirmation_preserves_first_commit_and_replay
+}
 
 pub fn check_startup_read_completion<T, E>(attempt: StartupTransactionOutcome<T, E>) {
     let ghost original = attempt;

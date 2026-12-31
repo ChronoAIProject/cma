@@ -20,6 +20,24 @@ use std::{collections::VecDeque, sync::Mutex};
 use tokio::time::Instant;
 
 #[test]
+fn startup_ready_confirmation_preserves_first_commit_and_replay() {
+    use cma_operation_runner::fenced_timeout::{
+        startup_ready_action, startup_ready_confirmation, AgentStartupPublication, StartupReadyRefusal,
+    };
+
+    for (publication, expected) in [
+        (AgentStartupPublication::Committed, Ok(Confirmed::Applied(()))),
+        (AgentStartupPublication::Replayed, Ok(Confirmed::Replayed(()))),
+        (AgentStartupPublication::StaleFence, Ok(Confirmed::StaleFence)),
+        (AgentStartupPublication::Superseded, Ok(Confirmed::Superseded)),
+        (AgentStartupPublication::KnownAborted, Err(StartupReadyRefusal::Aborted)),
+        (AgentStartupPublication::Unresolved, Err(StartupReadyRefusal::Unresolved)),
+    ] {
+        assert_eq!(startup_ready_confirmation(startup_ready_action(publication)), expected);
+    }
+}
+
+#[test]
 fn startup_rollback_lease_requires_settlement_and_current_scope() {
     use cma_operation_runner::fenced_timeout::{
         startup_read_completion, startup_rollback_lease_in_scope, StartupReadCompletion,

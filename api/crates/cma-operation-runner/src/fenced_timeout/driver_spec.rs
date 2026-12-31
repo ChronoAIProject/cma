@@ -279,6 +279,19 @@ pub open spec fn startup_retry_within_deadline_result(
     result <==> ready_at_ms <= deadline_ms
 }
 
+pub open spec fn startup_ready_confirmation_result(
+    action: StartupReadyAction, result: Result<Confirmed<()>, StartupReadyRefusal>,
+) -> bool {
+    match result {
+        Ok(Confirmed::Applied(())) => action is ActivateThenNotify,
+        Ok(Confirmed::Replayed(())) => action is Activate,
+        Ok(Confirmed::StaleFence) => action is StaleFence,
+        Ok(Confirmed::Superseded) => action is Superseded,
+        Err(StartupReadyRefusal::Aborted) => action is ReportAborted,
+        Err(StartupReadyRefusal::Unresolved) => action is ReportUnresolved,
+    }
+}
+
 pub open spec fn startup_readback_confirmation_result<T, E>(
     commit: CommitResolution<E>, scope_current: bool, receipt: T, result: Option<Confirmed<T>>,
 ) -> bool {

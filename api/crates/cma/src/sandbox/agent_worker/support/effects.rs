@@ -6,9 +6,11 @@ use cma_operation_runner::fenced_timeout::{
     advance_wall_time_ms, phase_b_budget_ms, startup_active_watch, startup_custody_disposition,
     startup_custody_plan,
     startup_lineage_rejection_outcome, startup_purge_action,
-    startup_ready_action, startup_receipt_to_attach, startup_receipt_to_record, startup_rollback_watch,
+    startup_ready_action, startup_ready_confirmation, startup_receipt_to_attach,
+    startup_receipt_to_record, startup_rollback_watch,
     startup_watch_allows_effect, wall_budget_open,
     StartupCustodyDisposition, StartupCustodyRead, StartupPurgeAction, StartupReadyAction,
+    StartupReadyRefusal,
 };
 use cma_operation_runner::receiver::{
     agent_candidate_claim_matches, agent_worker_status_matches, startup_receiver_owner_matches,
@@ -386,6 +388,7 @@ impl AgentOperationClaim {
     }
 }
 
+// formal: blocked — Sample custody before staging and before the Store write. Apply startup_ready_action and startup_ready_confirmation to the exact Store result. | sandbox::agent_worker_tests::first_message_contention_tests::completed_open_cannot_publish_after_parent_or_lease_custody_changes
 async fn publish_startup_receipt(
     worker: &AgentWorker,
     startup: &AgentStartupClaim,
@@ -410,23 +413,28 @@ async fn publish_startup_receipt(
     let started = Instant::now();
     let now = rfc3339_at(SystemTime::now());
     let store = &worker.dependencies.store;
-    let res = store.publish_startup_ready(startup, proof, &now).await?;
-    let err = |m: &str| Err(SandboxStoreError::Unavailable(m.into()));
-    match startup_ready_action(res) {
+    let receipt = store.publish_startup_ready(startup, proof, &now).await?;
+    let action = startup_ready_action(receipt);
+    match action {
         StartupReadyAction::ActivateThenNotify => {
             let _ = staged.map(StagedReceiver::activate);
             worker.startup_ready_committed(startup, started);
-            Ok(Confirmed::Applied(()))
         }
         StartupReadyAction::Activate => {
             let _ = staged.map(StagedReceiver::activate);
-            Ok(Confirmed::Replayed(()))
         }
-        StartupReadyAction::StaleFence => Ok(Confirmed::StaleFence),
-        StartupReadyAction::Superseded => Ok(Confirmed::Superseded),
-        StartupReadyAction::ReportAborted => err("Agent startup publication was aborted"),
-        StartupReadyAction::ReportUnresolved => err(UNKNOWN_COMMIT),
+        StartupReadyAction::StaleFence
+        | StartupReadyAction::Superseded
+        | StartupReadyAction::ReportAborted
+        | StartupReadyAction::ReportUnresolved => {}
     }
+    startup_ready_confirmation(action).map_err(|refusal| {
+        let message = match refusal {
+            StartupReadyRefusal::Aborted => "Agent startup publication was aborted",
+            StartupReadyRefusal::Unresolved => UNKNOWN_COMMIT,
+        };
+        SandboxStoreError::Unavailable(message.into())
+    })
 }
 
 struct StagedReceiver<'a>(&'a LiveAgentRegistry, Option<LiveAgentAttachment>);
