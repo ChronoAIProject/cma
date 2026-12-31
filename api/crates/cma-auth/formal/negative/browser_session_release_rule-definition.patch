@@ -1,14 +1,7 @@
 --- a/src/standing_rules_spec.rs
 +++ b/src/standing_rules_spec.rs
-@@ -361,6 +361,6 @@
+@@ -361,3 +361,3 @@
          BrowserSessionRelease::WithReceipt { request, receipt } =>
 -            verified == Some((request, Some(receipt))),
--    }
--}
--
--}
 +            verified matches Some((original, Some(_))) && request == original,
-+    }
-+}
-+
-+}
+     }
