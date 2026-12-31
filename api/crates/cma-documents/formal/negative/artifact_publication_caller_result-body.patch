@@ -1,0 +1,8 @@
+--- a/src/agent_artifact_authority.rs
++++ b/src/agent_artifact_authority.rs
+@@ -90,4 +90,4 @@
+     let valid_principal = same_caller && principal();
+     let observed_actor = actor();
+-    permits_artifact_publication(same_caller, valid_principal, observed_actor, caller.0)
++    permits_artifact_publication(same_caller, !valid_principal, observed_actor, caller.0)
+ }

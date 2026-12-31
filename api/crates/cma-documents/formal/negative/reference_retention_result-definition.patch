@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -121,3 +121,3 @@
+     match result {
+-        Some(true) => kept.len() < 32 && !seen,
++        Some(true) => kept.len() < 32,
+         Some(false) => kept.len() <= 32 && seen,

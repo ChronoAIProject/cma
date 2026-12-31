@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::ids::AgentCommandId;
 
 use super::answer_deliverables::{
-    AnswerDeliverableReading, DeliverableResource, DeliverableStatus,
+    AnswerDeliverableReading, DeliverableResource,
 };
 use super::{AgentOperationError, AgentPlanStep};
 
@@ -295,18 +295,17 @@ impl TaskAcceptance {
 
     pub(super) fn accept_delivery(&mut self, reading: &AnswerDeliverableReading, at: &str) -> bool {
         use TaskAcceptanceReason::{RequiredDeliverablesMissing, RequiredStepsIncomplete};
-        if self.turn_sequence != reading.turn_sequence
-            || !matches!(
+        if !cma_documents::deliverable_receipt::may_record_delivery(
+            self.turn_sequence,
+            reading.turn_sequence,
+            matches!(
                 self.verdict,
                 TaskAcceptanceVerdict::NeedsAttention(
                     RequiredDeliverablesMissing | RequiredStepsIncomplete
                 )
-            )
-            || !matches!(
-                reading.item.status,
-                DeliverableStatus::Ready | DeliverableStatus::VersionChanged
-            )
-        {
+            ),
+            reading.item.status,
+        ) {
             return false;
         }
         let Some(required) = self.requirements.iter().find(|item| {
@@ -330,7 +329,12 @@ impl TaskAcceptance {
     pub(super) fn confirmed(&self, reading: &AnswerDeliverableReading) -> bool {
         self.turn_sequence == reading.turn_sequence
             && self.deliveries.values().any(|receipt| {
-                receipt.answer_id == reading.answer_id && receipt.delivery_id == reading.item.id
+                cma_documents::deliverable_receipt::deliverable_receipt_matches(
+                    &receipt.answer_id,
+                    &receipt.delivery_id,
+                    &reading.answer_id,
+                    &reading.item.id,
+                )
             })
     }
 

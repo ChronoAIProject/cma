@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_authority.rs
++++ b/src/agent_artifact_authority.rs
+@@ -33,3 +33,3 @@
+     caller_matches
+-        && valid_principal
++        && caller_matches
+         && match actor {

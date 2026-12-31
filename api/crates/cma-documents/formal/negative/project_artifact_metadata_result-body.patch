@@ -1,0 +1,7 @@
+--- a/src/agent_artifact_records.rs
++++ b/src/agent_artifact_records.rs
+@@ -27,3 +27,3 @@
+     match observed {
+-        Err(error) => Err(error),
++        Err(_) => Ok(None),
+         Ok(None) => Ok(None),

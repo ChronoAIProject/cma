@@ -132,9 +132,7 @@ impl DocumentService {
         caller: &Caller,
         subject: &str,
     ) -> Result<(), DocumentError> {
-        if !valid_recipient(caller, subject) {
-            return crate::rules::grant_admission(caller.subject.as_str(), subject, false, false);
-        }
+        crate::rules::grant_subject(caller.subject.as_str(), subject)?;
         let subject = SubjectId::new(subject);
         let erasing = match self.standing.as_deref() {
             Some(standing) => standing.authoritative(&subject).await?,
@@ -158,11 +156,6 @@ impl DocumentService {
     fn recipient_directory(&self) -> Result<&dyn DocumentRecipientDirectory, DocumentError> {
         crate::rules::directory_port(self.directory.as_deref())
     }
-}
-
-// formal: core — Supply subject spelling, byte length and exact self-match. | rules::recipient_text
-fn valid_recipient(caller: &Caller, subject: &str) -> bool {
-    crate::rules::recipient_text(subject, caller.subject.as_str())
 }
 
 // formal: no decision — Log the lookup failure and return the fixed directory-unavailable error.

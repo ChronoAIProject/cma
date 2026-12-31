@@ -1,0 +1,8 @@
+--- a/src/answer_deliverables/status_spec.rs
++++ b/src/answer_deliverables/status_spec.rs
+@@ -18,4 +18,4 @@
+         Err(DeliverableError::Document(error)) =>
+-            result == if error is NotFound { DeliverableStatus::Denied } else { DeliverableStatus::Unavailable },
++            result is Unavailable || (error is NotFound && result is Denied),
+         Err(DeliverableError::Artifact(error)) =>
+             (result is Denied && artifact_refused.ensures((error,), true))

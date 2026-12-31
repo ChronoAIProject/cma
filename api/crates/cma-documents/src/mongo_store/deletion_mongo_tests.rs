@@ -1,5 +1,54 @@
 use super::*;
 
+#[test]
+fn deletion_obligation_encodes_the_exact_tombstone_and_ready_activation() {
+    use crate::document_artifacts::{DocumentDeletionReceipt, DocumentTombstone};
+    use crate::mongo_store::deletion::obligation;
+
+    let prior = DocumentTombstone {
+        owner_hash: "owner-hash".into(),
+        request_hash: "request-hash".into(),
+        expected_revision: 7,
+        receipt: DocumentDeletionReceipt {
+            id: "doc_example".into(),
+            revision: 8,
+            deleted_at: "2026-01-01T00:00:00Z".into(),
+        },
+    };
+    let activation_id = "12345678-1234-1234-abcd-123456789abc";
+    let inventory = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let activation = doc! {
+        "document_schema_version": 1_i64,
+        "kind": "activation",
+        "phase": "ready",
+        "activation_id": activation_id,
+        "inventory_sha256": inventory,
+        "baseline_rows": 2_i64,
+        "next_row": 2_i64,
+    };
+    assert_eq!(
+        obligation(&prior, &activation),
+        Ok(doc! {
+            "_id": "deletion:owner-hash:doc_example",
+            "document_schema_version": 1_i64,
+            "kind": "deletion",
+            "owner_hash": "owner-hash",
+            "document_id": "doc_example",
+            "request_hash": "request-hash",
+            "revision": 8_i64,
+            "deleted_at": "2026-01-01T00:00:00Z",
+            "activation_id": activation_id,
+            "inventory_sha256": inventory,
+        }),
+    );
+    let mut malformed = activation;
+    malformed.insert("inventory_sha256", 1_i64);
+    assert_eq!(
+        obligation(&prior, &malformed),
+        Err(DocumentError::Unavailable)
+    );
+}
+
 #[tokio::test]
 #[ignore = "requires disposable MongoDB replica set with test failpoints"]
 async fn document_deletion_retains_ordered_revision_and_mutation_audit() {
@@ -9,7 +58,7 @@ async fn document_deletion_retains_ordered_revision_and_mutation_audit() {
         MongoDocumentStore::new(database.clone(), Arc::new(TestHooks)).with_source_commits(true);
     store.ensure_indexes().await.unwrap();
     let quota = store.quota(true);
-    activate(&quota, &database, &[]).await;
+    let inventory = activate(&quota, &database, &[]).await;
     let service = service(&store, Arc::new(Blobs::default()), true)
         .with_directory(memory::recipient_directory(&["guest"]))
         .with_deletion_enabled(true);
@@ -96,6 +145,28 @@ async fn document_deletion_retains_ordered_revision_and_mutation_audit() {
         Err(error) => assert_eq!(error, DocumentError::Unavailable),
     }
     assert_eq!(tombstone.receipt, receipt);
+    let marker_id = format!("deletion:{}:{}", tombstone.owner_hash, id);
+    let marker = quota
+        .rows
+        .find_one(doc! {"_id": &marker_id})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        marker,
+        doc! {
+            "_id": &marker_id,
+            "document_schema_version": 1_i64,
+            "kind": "deletion",
+            "owner_hash": &tombstone.owner_hash,
+            "document_id": id,
+            "request_hash": &tombstone.request_hash,
+            "revision": receipt.revision as i64,
+            "deleted_at": &receipt.deleted_at,
+            "activation_id": &inventory.activation,
+            "inventory_sha256": &inventory.digest,
+        }
+    );
     assert_eq!(
         mongodb::bson::serialize_to_bson(&audit).unwrap(),
         mongodb::bson::serialize_to_bson(&live).unwrap()

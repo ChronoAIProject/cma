@@ -1,0 +1,7 @@
+--- a/src/deliverable_read_target.rs
++++ b/src/deliverable_read_target.rs
+@@ -40,3 +40,3 @@
+     if recorded_size == 0 {
+-        1
++        0
+     } else {

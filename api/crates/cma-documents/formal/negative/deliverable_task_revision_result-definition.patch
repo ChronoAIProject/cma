@@ -1,0 +1,7 @@
+--- a/src/deliverable_receipt_spec.rs
++++ b/src/deliverable_receipt_spec.rs
+@@ -32,3 +32,3 @@
+         Some(next) => next as int == revision as int + 1,
+-        None => revision == u64::MAX,
++        None => true,
+     }

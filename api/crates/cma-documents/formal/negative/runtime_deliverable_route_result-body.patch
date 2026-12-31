@@ -1,0 +1,7 @@
+--- a/src/deliverable_runtime_authority.rs
++++ b/src/deliverable_runtime_authority.rs
+@@ -53,3 +53,3 @@
+         RuntimeDeliverable::File(path) => Some(RuntimeDeliverableRoute::File(path)),
+-        RuntimeDeliverable::Artifact(id) => Some(RuntimeDeliverableRoute::Artifact(id)),
++        RuntimeDeliverable::Artifact(id) => Some(RuntimeDeliverableRoute::File(id)),
+         RuntimeDeliverable::Document => None,

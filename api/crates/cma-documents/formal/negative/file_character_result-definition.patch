@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -48,3 +48,3 @@
+ pub open spec fn file_character_result(character: char, result: char) -> bool {
+-    result == if unsafe_filename(character) { '_' } else { character }
++    !unsafe_filename(character) ==> result == character
+ }

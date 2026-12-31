@@ -1,0 +1,8 @@
+--- a/src/deliverable_receipt_spec.rs
++++ b/src/deliverable_receipt_spec.rs
+@@ -5,4 +5,3 @@
+ ) -> bool {
+-    &&& ((result is Retry) <==> (observed is Conflict && attempt < 3))
+-    &&& ((result is Exhausted) <==> (observed is Conflict && attempt >= 3))
++    &&& ((result is Retry || result is Exhausted) <==> (observed is Conflict))
+     &&& ((result is ReadBack) <==> (observed is Saved))

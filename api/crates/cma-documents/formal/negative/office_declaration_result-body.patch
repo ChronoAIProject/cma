@@ -1,0 +1,7 @@
+--- a/src/media_rules.rs
++++ b/src/media_rules.rs
+@@ -174,3 +174,3 @@
+ ) -> Option<OfficeDeclaration> {
+-    if declared_office_part(previous.is_some(), actual, expected) {
++    if declared_office_part(false, actual, expected) {
+         Some(OfficeDeclaration(()))

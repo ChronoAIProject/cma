@@ -1,0 +1,7 @@
+--- a/src/deliverable_path_policy.rs
++++ b/src/deliverable_path_policy.rs
+@@ -72,3 +72,3 @@
+     let at_home = path.len() == sandbox_home.len() && byte_prefix(path, sandbox_home);
+-    if path.is_empty() || dot || dot_slash || at_root || at_home {
++    if path.is_empty() || dot || dot_slash || at_home {
+         return DeliverablePathRoute::RefuseRoot;

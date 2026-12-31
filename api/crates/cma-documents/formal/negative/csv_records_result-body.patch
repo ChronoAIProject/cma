@@ -1,0 +1,7 @@
+--- a/src/media_rules.rs
++++ b/src/media_rules.rs
+@@ -194,3 +194,3 @@
+ pub fn csv_records(first_parsed: bool, remaining_parsed: bool) -> bool {
+-    first_parsed && remaining_parsed
++    first_parsed
+ }

@@ -1,0 +1,7 @@
+--- a/src/answer_deliverables/status.rs
++++ b/src/answer_deliverables/status.rs
+@@ -44,3 +44,3 @@
+         DeliverableRuntimeRefusal::Unavailable => DeliverableError::Unavailable,
+-        DeliverableRuntimeRefusal::NotFound => DeliverableError::NotFound,
++        DeliverableRuntimeRefusal::NotFound => DeliverableError::Unavailable,
+     }

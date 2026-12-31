@@ -1,0 +1,7 @@
+--- a/src/deliverable_runtime_authority_spec.rs
++++ b/src/deliverable_runtime_authority_spec.rs
+@@ -28,3 +28,3 @@
+     let runtime = runtime_binding_key(requested.runtime);
+-    result == (conversation is Some && runtime is Some
++    result ==> (conversation is Some && runtime is Some
+         && runtime_ancestry_key(requested) == runtime_ancestry_key(actual)

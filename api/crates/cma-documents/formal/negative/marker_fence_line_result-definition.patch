@@ -1,0 +1,6 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -227,3 +227,2 @@
+     exists|indent: int| #[trigger] marker_first_nonblank(line, indent)
+-        && marker_fence_after_indent(fence, line.skip(indent), result)
+ }

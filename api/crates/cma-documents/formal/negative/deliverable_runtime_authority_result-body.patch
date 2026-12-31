@@ -1,0 +1,9 @@
+--- a/src/deliverable_runtime_authority.rs
++++ b/src/deliverable_runtime_authority.rs
+@@ -72,5 +72,5 @@
+         && requested_runtime.runtime_version == actual_runtime.runtime_version
+         && requested_runtime.bound_at == actual_runtime.bound_at
+-        && boot_matches
++        && !boot_matches
+         && generation_matches
+ }

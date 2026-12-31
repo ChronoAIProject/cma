@@ -1,0 +1,8 @@
+--- a/src/agent_artifact_authority.rs
++++ b/src/agent_artifact_authority.rs
+@@ -125,2 +125,5 @@
+ ) -> Result<(), ArtifactAuthorityError<E>> {
++    if matches!(order, Ordering::Equal) {
++        return Ok(());
++    }
+     check_artifact_publication_window(!matches!(order, Ordering::Less), capability)

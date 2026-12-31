@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -67,3 +67,3 @@
+ pub open spec fn reference_owner_result(actual: &str, requested: &str, result: bool) -> bool {
+-    result == (actual@ == requested@)
++    (actual@ == requested@) ==> result
+ }

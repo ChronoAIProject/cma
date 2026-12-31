@@ -1,0 +1,7 @@
+--- a/src/deliverable_receipt.rs
++++ b/src/deliverable_receipt.rs
+@@ -19,3 +19,3 @@
+ ) -> bool {
+-    task_turn == reading_turn && pending_deliverables && may_confirm_deliverable(status)
++    task_turn == reading_turn && may_confirm_deliverable(status)
+ }

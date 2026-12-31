@@ -1,0 +1,7 @@
+--- a/src/deliverable_receipt.rs
++++ b/src/deliverable_receipt.rs
+@@ -41,3 +41,3 @@
+ ) -> bool {
+-    stored_id == requested_id && stored_turn == answer_turn
++    stored_id == requested_id || stored_turn == answer_turn
+ }

@@ -1,0 +1,7 @@
+--- a/src/deliverable_read_target_spec.rs
++++ b/src/deliverable_read_target_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn deliverable_file_read_limit_result(recorded_size: u64, limit: u64) -> bool {
+-    limit >= 1 && limit >= recorded_size && (limit == 1 || limit == recorded_size)
++    limit >= 1 && limit >= recorded_size
+ }

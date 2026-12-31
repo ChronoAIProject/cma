@@ -1,0 +1,7 @@
+--- a/src/deliverable_lookup.rs
++++ b/src/deliverable_lookup.rs
+@@ -54,3 +54,3 @@
+                 }
+-                return Some(index);
++                return Some(index + 1);
+             }

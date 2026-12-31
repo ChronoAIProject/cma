@@ -1,0 +1,7 @@
+--- a/src/answer_deliverables/status.rs
++++ b/src/answer_deliverables/status.rs
+@@ -62,3 +62,3 @@
+         Err(DeliverableError::File(error)) => {
+-            let missing = matches!(classify(error), ObservedDeliverableFailure::FileMissing);
++            let missing = matches!(classify(error), ObservedDeliverableFailure::FileAccessRefused);
+             deliverable_fallback(relative, Some(prefix), missing)

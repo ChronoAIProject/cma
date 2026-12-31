@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -114,3 +114,3 @@
+ pub fn file_name_fits(current: usize, next: usize) -> bool {
+-    current <= 150 && next <= 150 - current
++    current <= 150 && next < 150 - current
+ }

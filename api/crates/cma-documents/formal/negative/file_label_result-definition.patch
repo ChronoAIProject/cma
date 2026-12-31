@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules_spec.rs
++++ b/src/deliverable_reference_rules_spec.rs
+@@ -170,3 +170,3 @@
+ pub open spec fn file_label_result(raw: &str, result: String) -> bool {
+-    file_label_text_result(raw@, result@)
++    file_label_text_result(raw@, result@) || result@ == "deliverable"@
+ }

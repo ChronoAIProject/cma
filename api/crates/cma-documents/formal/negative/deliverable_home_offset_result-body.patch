@@ -1,0 +1,7 @@
+--- a/src/deliverable_path_policy.rs
++++ b/src/deliverable_path_policy.rs
+@@ -32,3 +32,3 @@
+     {
+-        Some(6)
++        Some(5)
+     } else {

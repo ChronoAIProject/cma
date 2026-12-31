@@ -1,7 +1,7 @@
 --- a/src/rules/document_effects.rs
 +++ b/src/rules/document_effects.rs
-@@ -102,3 +102,3 @@
+@@ -96,3 +96,3 @@
  pub fn recipient_lookup<T>(erasing: bool, port: Option<T>) -> Result<T, DocumentError> {
--    if erasing {
-+    if !erasing {
-         return Err(DocumentError::ShareRecipientUnavailable);
+-    super::grant_recipient_standing(erasing)?;
++    super::grant_recipient_standing(!erasing)?;
+     super::directory_port(port)

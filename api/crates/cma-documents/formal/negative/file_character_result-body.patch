@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -105,3 +105,3 @@
+     if matches!(character, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}' | '/' | '\\') {
+-        '_'
++        character
+     } else {

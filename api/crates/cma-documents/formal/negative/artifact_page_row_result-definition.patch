@@ -1,0 +1,8 @@
+--- a/src/agent_artifact_policy_spec.rs
++++ b/src/agent_artifact_policy_spec.rs
+@@ -40,4 +40,4 @@
+         true,
+     );
+-    result == if same_binding && advances { Ok(()) } else { Err(DocumentError::Corrupt) }
++    (same_binding && advances) ==> result == Ok(())
+ }

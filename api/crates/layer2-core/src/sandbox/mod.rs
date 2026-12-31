@@ -20,6 +20,7 @@ mod agent;
 pub mod agent_access;
 pub mod agent_access_catalog;
 pub mod agent_access_tool;
+#[path = "artifact_access.rs"]
 pub mod agent_artifacts;
 pub mod agent_attachments;
 pub mod agent_browser_control;
@@ -80,6 +81,7 @@ mod agent_runtime;
 mod agent_service;
 mod agent_work;
 mod agent_worktree_recovery;
+#[path = "deliverable_ports.rs"]
 pub mod answer_deliverables;
 mod owner_agent_restart;
 pub use agent_service::{AgentRestartControl, AgentRestartObservation, AgentRestartService};
