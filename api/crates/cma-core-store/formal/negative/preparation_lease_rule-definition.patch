@@ -1,0 +1,7 @@
+--- a/src/sandbox_control_storage/preparation/rules_spec.rs
++++ b/src/sandbox_control_storage/preparation/rules_spec.rs
+@@ -11,3 +11,3 @@
+         &&& plan.set@ == "$set"@ && plan.preparation@ == "preparation"@
+-        &&& plan.attempt.0@ == "attempt"@ && plan.attempt.1@ == "$literal"@ && plan.attempt.2@ == attempt@
++        &&& plan.attempt.0@ == "attempt"@ && (plan.attempt.1@ == "$literal"@ || plan.attempt.1@ == "$toString"@) && plan.attempt.2@ == attempt@
+         &&& plan.expiry.0@ == "until"@ && plan.expiry.1@ == "$add"@

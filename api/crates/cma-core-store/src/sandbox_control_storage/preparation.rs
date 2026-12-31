@@ -5,41 +5,51 @@ use mongodb::bson::{doc, Document};
 
 pub mod rules;
 
-use rules::{held_preparation, PreparationAuthority};
+use rules::{held_preparation, preparation_available, preparation_lease, PreparationAuthority};
 
-const LEASE_MS: i64 = 15_000;
-
-// formal: no decision — Encode the fixed available-preparation query with MongoDB server time.
+// formal: core — Render the checked queued and due alternatives on MongoDB server time. | BSON query | Keep the inclusive expiry boundary. | sandbox_control_storage::preparation::rules::preparation_available
 pub fn available() -> Document {
+    let plan = preparation_available();
+    let (queued, required) = plan.queued;
+    let (preparation, exists, missing) = plan.missing;
+    let (expr, at_or_before, expiry, now) = plan.expiry;
     doc! {
-        "queued": true,
-        "$or": [
-            { "preparation": { "$exists": false } },
-            { "$expr": { "$lte": ["$preparation.until", "$$NOW"] } },
+        queued: required,
+        (plan.either): [
+            { preparation: { exists: missing } },
+            { expr: { at_or_before: [expiry, now] } },
         ],
     }
 }
 
-// formal: no decision — Encode the supplied literal attempt in the fixed server-time lease update.
+// formal: core — Render the checked literal attempt and server-time lease update. | BSON update pipeline | Keep the original millisecond duration and store the attempt as data. | sandbox_control_storage::preparation::rules::preparation_lease
 pub fn lease(attempt: &str) -> Vec<Document> {
-    vec![doc! { "$set": { "preparation": {
-        "attempt": { "$literal": attempt },
-        "until": { "$add": ["$$NOW", LEASE_MS] },
+    let plan = preparation_lease(attempt);
+    let (attempt, literal, holder) = plan.attempt;
+    let (until, add, now, duration) = plan.expiry;
+    vec![doc! { (plan.set): { (plan.preparation): {
+        attempt: { literal: holder },
+        until: { add: [now, duration] },
     } } }]
 }
 
-// formal: core — Bind the exact queued revision and optional preparation attempt. | BSON query | Emit the selected unreserved or live-holder predicate. | rules::held_preparation
+// formal: core — Bind the exact queued revision and optional preparation attempt. | BSON query | Emit the selected unreserved or live-holder predicate. | sandbox_control_storage::preparation::rules::held_preparation
 pub fn held(id: &SandboxCommandId, attempt: Option<&str>) -> Document {
     let plan = held_preparation(id.as_str(), attempt);
-    let mut filter =
-        doc! { "_id": plan.command_id, "revision": plan.revision, "queued": plan.queued };
+    let mut filter = doc! {
+        (plan.id_field): plan.command_id,
+        (plan.revision_field): plan.revision,
+        (plan.queued_field): plan.queued,
+    };
     match plan.authority {
         PreparationAuthority::LiveAttempt(attempt) => {
-            filter.insert("preparation.attempt", attempt);
-            filter.insert("$expr", doc! { "$gt": ["$preparation.until", "$$NOW"] });
+            let (expr, after, expiry, now) = plan.expiry;
+            filter.insert(plan.attempt_field, attempt);
+            filter.insert(expr, doc! { after: [expiry, now] });
         }
         PreparationAuthority::Unreserved => {
-            filter.insert("preparation", doc! { "$exists": false });
+            let (preparation, exists, missing) = plan.missing;
+            filter.insert(preparation, doc! { exists: missing });
         }
     }
     filter

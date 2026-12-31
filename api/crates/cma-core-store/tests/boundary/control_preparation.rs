@@ -1,6 +1,33 @@
-use cma_core_store::sandbox_control_storage::preparation::held;
+use cma_core_store::sandbox_control_storage::preparation::{available, held, lease};
 use layer2_core::ids::SandboxCommandId;
 use mongodb::bson::doc;
+
+#[test]
+fn availability_includes_the_exact_server_expiry() {
+    assert_eq!(
+        available(),
+        doc! {
+            "queued": true,
+            "$or": [
+                {"preparation": {"$exists": false}},
+                {"$expr": {"$lte": ["$preparation.until", "$$NOW"]}},
+            ],
+        }
+    );
+}
+
+#[test]
+fn lease_writes_the_literal_attempt_and_original_duration() {
+    for holder in ["$worker", ""] {
+        assert_eq!(
+            lease(holder),
+            vec![doc! {"$set": {"preparation": {
+                "attempt": {"$literal": holder},
+                "until": {"$add": ["$$NOW", 15_000_i64]},
+            }}}]
+        );
+    }
+}
 
 #[test]
 fn preserves_the_literal_holder_and_held_revision() {
