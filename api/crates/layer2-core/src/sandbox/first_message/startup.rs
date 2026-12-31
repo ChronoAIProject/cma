@@ -4,6 +4,12 @@ use cma_sandbox_domain::first_message_shape::{
     FirstMessageStartupStep,
 };
 
+/// Both answers of the startup rules for one stored record.
+struct StartupDecision {
+    unattempted: bool,
+    step: FirstMessageStartupStep,
+}
+
 impl FirstMessageRecord {
     pub fn refuse_budget(
         &mut self,
@@ -42,7 +48,7 @@ impl FirstMessageRecord {
         self.validate()?;
         // A bound creation command can finish before startup does. Keep its
         // terminal evidence while allowing the Agent's failure to publish.
-        match first_message_startup_step(&self.delivery_shape()) {
+        match self.startup_decision().step {
             FirstMessageStartupStep::Retain => return Ok(()),
             FirstMessageStartupStep::Fail => {}
             FirstMessageStartupStep::Refuse => {
@@ -78,14 +84,14 @@ impl FirstMessageRecord {
             })
     }
 
-    // formal: core — Pass every attempt field of this record. | first message record without a verified export | The rule needs all eight fields empty. | cma_sandbox_domain::first_message_shape::first_message_unattempted
+    // formal: core — Return the attempt answer for every attempt field of this record. | first message record without a verified export | The rule needs all eight fields empty. | cma_sandbox_domain::first_message_shape::first_message_unattempted
     fn unattempted(&self) -> bool {
-        first_message_unattempted(&self.delivery_shape())
+        self.startup_decision().unattempted
     }
 
-    // formal: core — Pass the stored state as the state of the same name, with every attempt field and the terminal evidence. | first message record without a verified export | Each of the seven stored states has exactly one state in the rule. | cma_sandbox_domain::first_message_shape::first_message_startup_step
-    fn delivery_shape(&self) -> FirstMessageShape<'_> {
-        FirstMessageShape {
+    // formal: core — Pass the stored state as the state of the same name, with every attempt field and the terminal evidence, and return both answers. | first message record without a verified export | Each of the seven stored states has exactly one state in the rule. | cma_sandbox_domain::first_message_shape::first_message_startup_step
+    fn startup_decision(&self) -> StartupDecision {
+        let record = FirstMessageShape {
             state: match self.state {
                 FirstMessageDelivery::Queued => shape::FirstMessageDelivery::Queued,
                 FirstMessageDelivery::DispatchFenced => shape::FirstMessageDelivery::DispatchFenced,
@@ -118,6 +124,10 @@ impl FirstMessageRecord {
                     retryable: failure.retryable,
                     occurred_at: &failure.occurred_at,
                 }),
+        };
+        StartupDecision {
+            unattempted: first_message_unattempted(&record),
+            step: first_message_startup_step(&record),
         }
     }
 }
