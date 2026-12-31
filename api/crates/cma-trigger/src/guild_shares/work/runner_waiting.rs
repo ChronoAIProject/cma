@@ -10,8 +10,8 @@ use super::{count, ending, GuildRunRound, GuildRunner, PAUSE};
 use crate::{
     guild_shares::{
         launch::{
-            GuildLaunchFinish, GuildLaunchOutcome, GuildLaunchStartError, GuildLaunchUseState,
-            ROUND_ROWS,
+            GuildLaunchFinish, GuildLaunchOutcome, GuildLaunchReadiness, GuildLaunchStartError,
+            GuildLaunchUseState, ROUND_ROWS,
         },
         work::{
             runs::{GuildRun, GuildRunEnd},
@@ -19,14 +19,14 @@ use crate::{
             task_parts::clipped,
             waits::{
                 GuildAccessAsked, GuildAccessStanding, GuildResumeAnswer, GuildWait,
-                GuildWaitOpening, MAX_WAITED_REQUESTS,
+                GuildWaitOpening, ACCESS_WAIT_SECONDS, MAX_WAITED_REQUESTS,
             },
         },
         GuildShareError,
     },
     rules::{
-        guild_access_settled, guild_access_step, GuildAccessStep, GuildAccessWait,
-        GuildResumeStanding,
+        guild_access_settled, guild_access_step, guild_access_until, guild_ticket_need,
+        guild_ticket_wait, GuildAccessStep, GuildAccessWait, GuildResumeStanding, GuildTicketNeed,
     },
 };
 use std::time::Duration;
@@ -42,10 +42,13 @@ const SERVICES_BYTES: usize = 512;
 /// What an Agent is told when its work can wait, below the line that
 /// names its turn.
 const CAN_WAIT: &str = "\nIf you cannot do the task without access that this Agent's owner has to \
-give, ask for it and end this turn. Ask for this task even if you asked for the same access \
-before and have no answer yet. CMA keeps the ticket waiting instead of posting a result, and \
-gives you the task again as a new message once the owner has answered. Do not work on the task \
-before that message, even if you are told that the access is ready.";
+give, request it with agent_key_scope_revision and end this turn. guild_ask is not a way to get \
+access: the ticket originator cannot give it. If you also have a question about the task itself, \
+ask it with guild_ask in the same turn, before you request the access. Request the access for \
+this task even if you requested the same access before and have no answer yet. CMA keeps the \
+ticket waiting instead of posting a result, and gives you the task again as a new message once \
+the owner has answered. Do not work on the task before that message, even if you are told that \
+the access is ready.";
 
 impl GuildRunner {
     /// The requests of a turn that finished by itself, when the Agent is
@@ -100,7 +103,8 @@ impl GuildRunner {
         Ok(Some(GuildRunEnd::WaitingForAccess { requests }))
     }
 
-    /// Writes down what the work waits for, as it was decided. Written
+    /// Writes down what the work waits for, as it was decided, and until
+    /// when. Waiting for the same requests again adds no time. Written
     /// again it changes nothing, and one that was over by then is over
     /// again at the next look.
     pub(super) async fn begins_wait(
@@ -117,7 +121,22 @@ impl GuildRunner {
             run_id: hold.run_id.clone(),
             requests: requests.to_vec(),
         };
-        self.access.waits.open(&work).await
+        let until = self.wait_ends(run, requests).await?;
+        self.access.waits.open(&work, until).await
+    }
+
+    /// When the wait for these requests is over. They were made at the
+    /// same times whenever this is asked, so it is the same time too.
+    // formal: core — Project the times of the requests on record into the end of their wait. | rules::guild_access_until
+    pub(super) async fn wait_ends(
+        &self,
+        run: &GuildRun,
+        requests: &[String],
+    ) -> Result<u64, GuildShareError> {
+        let asked = self.access.requests.standing(&run.share_id, requests);
+        let times: Vec<u64> = asked.await?.iter().map(|one| one.asked_at).collect();
+        // No answer can come to requests that are not on record any more.
+        Ok(guild_access_until(&times, ACCESS_WAIT_SECONDS).unwrap_or(run.now))
     }
 
     /// What the Agent is told about access, in this service's own words:
@@ -185,7 +204,22 @@ impl GuildRunner {
             .iter()
             .any(|one| one.standing == GuildAccessStanding::Expired);
         let ended = match self.launches.outcome(&work.share_id, &work.run_id).await {
-            Ok(outcome) => outcome.is_none_or(|outcome| outcome.grant_ended),
+            Ok(Some(outcome)) => outcome.grant_ended,
+            // The attempt was given back before its Agent had it, so no
+            // use names a grant. A refusal here is one for good.
+            Ok(None) => {
+                let ready = self
+                    .launches
+                    .ready(&work.share_id, &work.guild_workspace_id);
+                match ready.await {
+                    Ok(ready) => ready != GuildLaunchReadiness::Ready,
+                    Err(GuildLaunchStartError::ShareNotFound) => true,
+                    Err(GuildLaunchStartError::Unavailable) => {
+                        return Err(GuildShareError::Unavailable)
+                    }
+                    Err(_) => false,
+                }
+            }
             Err(GuildLaunchStartError::ShareNotFound) => true,
             Err(_) => return Err(GuildShareError::Unavailable),
         };
@@ -220,6 +254,37 @@ impl GuildRunner {
             GuildResumeAnswer::Later(Some(asked)) => Look::Again(asked),
             _ => Look::Again(LOOK_AGAIN),
         })
+    }
+}
+
+/// What work that is given again still waits for, or `None` when its
+/// Agent can have it. The workspace keeps the requests of a wait it was
+/// told of. It gives such work only when that wait has ended there, which
+/// a person can do too.
+// formal: core — Project the stored wait, its requests and the open question into the exact decision and name what is waited for. | rules::guild_ticket_wait, rules::guild_ticket_need
+pub(super) fn still_waits(
+    task: &GuildTask,
+    wait: Option<&GuildWait>,
+    asked: &[GuildAccessAsked],
+) -> Option<GuildRunEnd> {
+    let requests = wait.map(|wait| wait.work.requests.as_slice());
+    let requests = requests.unwrap_or_default();
+    let ids: Vec<_> = requests.iter().map(String::as_str).collect();
+    let standing: Vec<_> = asked
+        .iter()
+        .map(|one| (one.id.as_str(), one.open()))
+        .collect();
+    let kept: Vec<_> = task.waited_for.iter().map(String::as_str).collect();
+    let access = wait.map(|wait| guild_ticket_wait(&ids, &standing, &kept, wait.now, wait.until));
+    let question = task.open_question.as_ref();
+    match (guild_ticket_need(access, question.is_some()), question) {
+        (GuildTicketNeed::Access, _) => Some(GuildRunEnd::WaitingForAccess {
+            requests: requests.to_vec(),
+        }),
+        (GuildTicketNeed::Answer, Some(ask_id)) => Some(GuildRunEnd::WaitingForAnswer {
+            ask_id: ask_id.clone(),
+        }),
+        (GuildTicketNeed::Answer | GuildTicketNeed::Nothing, _) => None,
     }
 }
 

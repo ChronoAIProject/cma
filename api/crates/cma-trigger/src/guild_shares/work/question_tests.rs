@@ -24,7 +24,7 @@ impl World {
             .question_reference()
     }
 
-    async fn question(&self, text: &str) -> Result<(), Error> {
+    pub(super) async fn question(&self, text: &str) -> Result<(), Error> {
         self.runner()
             .ask_question(&caller(), &self.reference().await, text)
             .await

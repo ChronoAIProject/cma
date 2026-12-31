@@ -13,7 +13,8 @@ use crate::guild_shares::{launch::GuildLaunchUse, GuildShareError, GuildShareId}
 use async_trait::async_trait;
 use std::{fmt, sync::Arc, time::Duration};
 
-/// The longest the work waits for an answer. A request without an answer ends sooner by
+/// The longest the work waits for an answer, from the first of the requests
+/// it waits for. A request without an answer ends sooner by
 /// itself, and this holds when one does not end. The Agent is then told
 /// that there is no answer, and says what it can do without it.
 pub const ACCESS_WAIT_SECONDS: u64 = 7 * 86_400;
@@ -43,6 +44,8 @@ pub struct GuildAccessAsked {
     pub standing: GuildAccessStanding,
     /// The turn that asked was told how it came out.
     pub told: bool,
+    /// When it was made, in seconds.
+    pub asked_at: u64,
 }
 
 /// What an Agent asks its owner for is between the two.
@@ -88,7 +91,7 @@ pub struct GuildWaitOpening {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GuildWait {
     pub work: GuildWaitOpening,
-    /// The store's time when the record was claimed, in seconds.
+    /// The time when the record was claimed or read, in seconds.
     pub now: u64,
     /// When the work goes on without an answer.
     pub until: u64,
@@ -108,8 +111,16 @@ impl GuildWait {
 /// Failures are `GuildShareError::Unavailable`, as for held work.
 #[async_trait]
 pub trait GuildWaitStore: Send + Sync {
-    /// Writes the wait down, due at once, unless its attempt has one.
-    async fn open(&self, work: &GuildWaitOpening) -> Result<(), GuildShareError>;
+    /// Writes the wait down, due at once and over at `until`, unless its
+    /// attempt has one.
+    async fn open(&self, work: &GuildWaitOpening, until: u64) -> Result<(), GuildShareError>;
+    /// The wait that one of `runs` of the share ended with, the one with
+    /// the latest deadline first. It is only read.
+    async fn of(
+        &self,
+        share: &GuildShareId,
+        runs: &[String],
+    ) -> Result<Option<GuildWait>, GuildShareError>;
     /// Claims the wait that has been due longest and that nobody holds a
     /// claim on.
     async fn claim(&self) -> Result<Option<GuildWait>, GuildShareError>;
@@ -176,9 +187,16 @@ mod memory {
         rows: Mutex<BTreeMap<String, Row>>,
         now: Mutex<u64>,
         down: Mutex<bool>,
+        unknown: Mutex<usize>,
     }
 
     impl InMemoryGuildWaitStore {
+        /// So many of the next waits are written, and their writer does
+        /// not hear of it.
+        pub fn lose_writes(&self, writes: usize) {
+            *self.unknown.lock().unwrap() = writes;
+        }
+
         pub fn set_now(&self, seconds: u64) {
             *self.now.lock().unwrap() = seconds;
         }
@@ -196,6 +214,12 @@ mod memory {
             rows.values().map(|row| row.wait.work.clone()).collect()
         }
 
+        /// When each wait is over, by the ids of the attempts.
+        pub fn ends(&self) -> Vec<u64> {
+            let rows = self.rows.lock().unwrap();
+            rows.values().map(|row| row.wait.until).collect()
+        }
+
         fn up(&self) -> Result<u64, GuildShareError> {
             match *self.down.lock().unwrap() {
                 true => Err(GuildShareError::Unavailable),
@@ -206,21 +230,45 @@ mod memory {
 
     #[async_trait]
     impl GuildWaitStore for InMemoryGuildWaitStore {
-        async fn open(&self, work: &GuildWaitOpening) -> Result<(), GuildShareError> {
+        async fn open(&self, work: &GuildWaitOpening, until: u64) -> Result<(), GuildShareError> {
             let now = self.up()?;
             let mut rows = self.rows.lock().unwrap();
             rows.entry(work.run_id.clone()).or_insert_with(|| Row {
                 wait: GuildWait {
                     work: work.clone(),
                     now,
-                    until: now + ACCESS_WAIT_SECONDS,
+                    until,
                     refusals: 0,
                     claim: 0,
                 },
                 due_at: now,
                 claimed_until: now,
             });
+            let mut unknown = self.unknown.lock().unwrap();
+            if *unknown > 0 {
+                *unknown -= 1;
+                return Err(GuildShareError::Unavailable);
+            }
             Ok(())
+        }
+
+        async fn of(
+            &self,
+            share: &GuildShareId,
+            runs: &[String],
+        ) -> Result<Option<GuildWait>, GuildShareError> {
+            if runs.is_empty() {
+                return Ok(None);
+            }
+            let now = self.up()?;
+            let rows = self.rows.lock().unwrap();
+            let waits = runs.iter().filter_map(|run| rows.get(run));
+            let waits = waits.map(|row| &row.wait);
+            let wait = waits.filter(|wait| &wait.work.share_id == share);
+            Ok(wait.max_by_key(|wait| wait.until).cloned().map(|mut wait| {
+                wait.now = now;
+                wait
+            }))
         }
 
         async fn claim(&self) -> Result<Option<GuildWait>, GuildShareError> {

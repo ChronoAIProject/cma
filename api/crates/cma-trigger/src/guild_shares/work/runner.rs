@@ -52,6 +52,7 @@ mod holding;
 pub(super) mod questions;
 #[path = "runner_waiting.rs"]
 mod waiting;
+use waiting::still_waits;
 
 /// Time between two looks at work that is held.
 const PAUSE: Duration = Duration::from_secs(5);
@@ -433,14 +434,22 @@ impl GuildRunner {
                 }
             },
         };
-        if let Some(ask_id) = task.open_question {
-            return self
-                .decided(
-                    &run,
-                    super::runs::GuildRunEnd::WaitingForAnswer { ask_id },
-                    None,
-                )
-                .await;
+        // Given again, the work is not started while it still waits: by
+        // this side's own record of the wait, and by its open question.
+        // Where waiting is off, that record is read only for work that the
+        // workspace says has waited, and other work does not depend on it.
+        let share = &run.share_id;
+        let waits = self.access.begin || !task.waited_for.is_empty();
+        let earlier: &[String] = if waits { &task.earlier } else { &[] };
+        let Ok(wait) = self.access.waits.of(share, earlier).await else {
+            return self.holding(&run, QUEUED, Next::Unanswered(None)).await;
+        };
+        let requests: &[String] = wait.as_ref().map_or(&[], |wait| &wait.work.requests);
+        let Ok(asked) = self.access.requests.standing(share, requests).await else {
+            return self.holding(&run, QUEUED, Next::Unanswered(None)).await;
+        };
+        if let Some(end) = still_waits(&task, wait.as_ref(), &asked) {
+            return self.decided(&run, end, None).await;
         }
         if run.now + HOLD_SECONDS / 3 > run.held_until() {
             // The Agent is not started on work the workspace may stop

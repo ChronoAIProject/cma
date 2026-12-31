@@ -113,6 +113,7 @@ fn a_task_with_every_part_too_long_fits_one_message_and_keeps_what_matters_most(
     let huge = GuildTask {
         originator: None,
         open_question: None,
+        earlier: Vec::new(),
         title: long(4 * 1024),
         goal: goal.clone(),
         acceptance: (0..1_000)

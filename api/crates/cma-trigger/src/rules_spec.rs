@@ -936,6 +936,40 @@ pub open spec fn guild_access_step_result(wait: Option<GuildAccessWait>, undecid
     &&& (result is Resume) == (wait is Some && (!undecided || wait->0.ended || wait->0.now >= wait->0.until))
 }
 
+pub open spec fn guild_request_kept(kept: Seq<&str>, id: Seq<char>) -> bool {
+    exists|j:int| 0 <= j < kept.len() && (#[trigger] kept[j])@ == id
+}
+
+pub open spec fn guild_request_open(standing: Seq<(&str, bool)>, id: Seq<char>) -> bool {
+    exists|j:int| 0 <= j < standing.len() && (#[trigger] standing[j]).0@ == id && standing[j].1
+}
+
+pub open spec fn guild_ticket_wait_result(requests: &[&str], standing: &[(&str, bool)], kept: &[&str], now: u64, until: u64, result: GuildTicketWait) -> bool {
+    &&& result.owed == (exists|i:int| 0 <= i < requests@.len() && guild_request_open(standing@, (#[trigger] requests@[i])@))
+    &&& result.let_go == (requests@.len() > 0 && forall|i:int| 0 <= i < requests@.len() ==> guild_request_kept(kept@, (#[trigger] requests@[i])@))
+    &&& result.now == now && result.until == until
+}
+
+pub open spec fn guild_wait_end(asked: u64, longest: u64) -> int {
+    if asked + longest > u64::MAX { u64::MAX as int } else { asked + longest }
+}
+
+pub open spec fn guild_access_until_result(asked: &[u64], longest: u64, result: Option<u64>) -> bool {
+    &&& (result is None) == (asked@.len() == 0)
+    &&& result is Some ==> (exists|i:int| 0 <= i < asked@.len() && result->0 == guild_wait_end(#[trigger] asked@[i], longest))
+        && forall|i:int| 0 <= i < asked@.len() ==> result->0 <= guild_wait_end(#[trigger] asked@[i], longest)
+}
+
+pub open spec fn guild_ticket_need_result(wait: Option<GuildTicketWait>, question: bool, result: GuildTicketNeed) -> bool {
+    let access = wait is Some && wait->0.owed && !wait->0.let_go && wait->0.now < wait->0.until;
+    &&& (result is Access) == access
+    &&& (result is Nothing) == (!access && !question)
+}
+
+pub open spec fn guild_question_held_back_result(told: bool, open: bool, result: bool) -> bool {
+    result == (told && open)
+}
+
 pub open spec fn guild_access_told_result(granted: bool, noticed: Option<u64>, turn: Option<u64>, result: bool) -> bool {
     result == (granted && turn is Some && noticed == turn)
 }

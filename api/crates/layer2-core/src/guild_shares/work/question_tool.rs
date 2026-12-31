@@ -14,6 +14,8 @@ pub enum GuildQuestionError {
     GrantEnded,
     Invalid,
     Conflict,
+    /// The turn's own request for access has no answer yet.
+    AccessOpen,
     Screen,
     Limit,
     Lost,

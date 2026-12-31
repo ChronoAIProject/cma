@@ -1286,6 +1286,71 @@ pub fn check_guild_access_step() {
     assert(expired is Resume);
 }
 
+pub fn check_guild_ticket_wait() {
+    let two: &[&str] = &["aar_1", "aar_2"];
+    let standing: &[(&str, bool)] = &[("aar_2", true), ("aar_1", false)];
+    let one: &[&str] = &["aar_1", "aar_1"];
+    assert("aar_1"@ != "aar_2"@ && "aar_9"@ != "aar_1"@ && "aar_9"@ != "aar_2"@) by(compute);
+    assert(!guild_request_kept(one@, two@[1]@));
+    assert(standing@[0].0@ == two@[1]@ && standing@[0].1);
+    assert(guild_request_open(standing@, two@[1]@));
+    let half = guild_ticket_wait(two, standing, one, 9, 10);
+    assert(!half.let_go); // checks guild_ticket_wait_result with check_guild_ticket_wait in guild_ticket_is_let_go_only_with_every_request
+    assert(half.owed);
+    let all: &[&str] = &["aar_2", "aar_1"];
+    assert(all@[1]@ == two@[0]@ && all@[0]@ == two@[1]@);
+    assert forall|i: int| 0 <= i < two@.len() implies guild_request_kept(all@, (#[trigger] two@[i])@) by {
+        assert(i == 0 || i == 1);
+    }
+    let whole = guild_ticket_wait(two, standing, all, 9, 10);
+    assert(whole.let_go && whole.owed);
+    // An open request of other work is not what this ticket waits for.
+    let foreign: &[(&str, bool)] = &[("aar_9", true), ("aar_1", false)];
+    assert forall|i: int| 0 <= i < two@.len() implies !guild_request_open(foreign@, (#[trigger] two@[i])@) by {
+        assert(i == 0 || i == 1);
+    }
+    let other = guild_ticket_wait(two, foreign, one, 9, 10);
+    assert(!other.owed);
+    let none = guild_ticket_wait(&[], standing, all, 9, 10);
+    assert(!none.owed && !none.let_go && none.now == 9 && none.until == 10);
+}
+
+pub fn check_guild_access_until() {
+    let asked: &[u64] = &[50, 20, 70];
+    assert(asked@[1] == 20);
+    let until = guild_access_until(asked, 100);
+    assert(until == Some(120u64)); // checks guild_access_until_result with check_guild_access_until in guild_wait_counts_from_its_first_request
+    let nothing = guild_access_until(&[], 100);
+    assert(nothing is None);
+}
+
+pub fn check_guild_ticket_need() {
+    let waiting = GuildTicketWait { owed: true, let_go: false, now: 9, until: 10 };
+    let both = guild_ticket_need(Some(waiting), true);
+    assert(both is Access); // checks guild_ticket_need_result with check_guild_ticket_need in guild_ticket_is_given_out_when_nothing_is_open
+    let access = guild_ticket_need(Some(waiting), false);
+    assert(access is Access);
+    let decided = guild_ticket_need(Some(GuildTicketWait { owed: false, let_go: false, now: 9, until: 10 }), true);
+    assert(decided is Answer);
+    let expired = guild_ticket_need(Some(GuildTicketWait { owed: true, let_go: false, now: 10, until: 10 }), true);
+    assert(expired is Answer);
+    let let_go = guild_ticket_need(Some(GuildTicketWait { owed: true, let_go: true, now: 9, until: 10 }), false);
+    assert(let_go is Nothing);
+    let asked = guild_ticket_need(Some(GuildTicketWait { owed: true, let_go: true, now: 9, until: 10 }), true);
+    assert(asked is Answer);
+    let nothing = guild_ticket_need(None, false);
+    assert(nothing is Nothing);
+}
+
+pub fn check_guild_question_held_back() {
+    let waits = guild_question_held_back(true, true);
+    assert(waits); // checks guild_question_held_back_result with check_guild_question_held_back in guild_question_is_held_back_while_its_turns_request_is_open
+    let answered = guild_question_held_back(true, false);
+    assert(!answered);
+    let untold = guild_question_held_back(false, true);
+    assert(!untold);
+}
+
 pub fn check_guild_access_told() {
     let exact = guild_access_told(true, Some(3), Some(3));
     assert(exact); // checks guild_access_told_result with check_guild_access_told in guild_requests_belong_to_the_turn_that_made_them
