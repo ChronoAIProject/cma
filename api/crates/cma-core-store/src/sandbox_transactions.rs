@@ -10,6 +10,9 @@ pub mod operator_retirement_rules;
 pub mod pause_publication;
 #[doc(hidden)]
 pub mod pause_source;
+pub mod revive_command_settlement;
+#[doc(hidden)]
+pub mod revive_command_settlement_rules;
 #[doc(hidden)]
 pub mod stop_settlement;
 #[doc(hidden)]

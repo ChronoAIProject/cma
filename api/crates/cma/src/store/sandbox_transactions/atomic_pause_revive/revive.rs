@@ -20,8 +20,9 @@ use super::{
     ReviveCredentialRenewal,
 };
 use cma_core_store::retained_provider_readback::revive_readback::read_revive_authority;
-#[path = "revive/command_settlement.rs"]
-mod command_settlement;
+use cma_core_store::sandbox_transactions::revive_command_settlement::{
+    settle_published_revive_commands, PublishedRevive,
+};
 
 impl MongoSandboxStore {
     /// Stage the same-image first leg of a scoped retained runtime grant.
@@ -310,8 +311,18 @@ impl MongoSandboxStore {
             }
             self.clear_retained_reopen_tombstones(session, next, ctx.lease.op_fence, &tombstones)
                 .await?;
-            self.settle_published_revive_commands(session, ctx, &mutation, &row)
-                .await?;
+            settle_published_revive_commands(
+                self,
+                session,
+                PublishedRevive {
+                    sandbox_id: &ctx.sandbox_id,
+                    op_id: &ctx.lease.op_id,
+                    op_fence: ctx.lease.op_fence,
+                },
+                &mutation,
+                &row,
+            )
+            .await?;
             crate::store::sandbox_usage::save::record_saved(self, session, next, current.revision)
                 .await?;
             for event in mutation.events {

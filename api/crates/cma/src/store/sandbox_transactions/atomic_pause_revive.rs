@@ -10,10 +10,15 @@ use cma_core_store::retained_provider_readback::revive_readback::{
 };
 pub(crate) use cma_core_store::retained_provider_readback::ReviveBatchDispatch;
 use cma_core_store::retained_provider_readback::ReviveCredentialRenewal;
+use cma_core_store::sandbox_transactions::revive_command_settlement::{
+    PublishedRevive, RevivedCommandWrites,
+};
 use futures_util::future::BoxFuture;
+use layer2_core::sandbox::agent_io::CommandFailure;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, Sandbox, SandboxReviveCause};
+use layer2_core::AgentId;
 use layer3_adapter::wire::v4::RetainedDirectoryTombstone;
 use mongodb::bson::{self, Bson, Document};
 use mongodb::ClientSession;
@@ -203,6 +208,61 @@ fn revive_predecessor(
             Ok(Some(prior))
         }
         other => Ok(other.cloned()),
+    }
+}
+
+impl RevivedCommandWrites for MongoSandboxStore {
+    fn settle_trigger<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+        revive: PublishedRevive<'a>,
+        parent: &'a Document,
+        published_at: &'a str,
+    ) -> BoxFuture<'a, Result<(), ApplyError>> {
+        use crate::store::agent_commands::binding::ReviveTriggerOutcome;
+        Box::pin(async move {
+            self.settle_revive_trigger(
+                session,
+                command_revive(revive),
+                parent,
+                ReviveTriggerOutcome::Published(published_at),
+            )
+            .await
+            .map_err(command_apply_error)
+        })
+    }
+
+    fn settle_agent<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+        revive: PublishedRevive<'a>,
+        agent: &'a AgentId,
+        failure: Option<CommandFailure>,
+    ) -> BoxFuture<'a, Result<(), ApplyError>> {
+        use crate::store::agent_commands::binding::ReviveSettlement;
+        let outcome = failure.map_or(ReviveSettlement::Runnable, ReviveSettlement::Failed);
+        Box::pin(async move {
+            self.settle_revive(
+                session,
+                command_revive(revive),
+                agent,
+                SandboxStatus::Active,
+                outcome,
+            )
+            .await
+            .map(|_| ())
+            .map_err(command_apply_error)
+        })
+    }
+}
+
+fn command_revive(
+    revive: PublishedRevive<'_>,
+) -> crate::store::agent_commands::binding::CommandReviveOperation<'_> {
+    crate::store::agent_commands::binding::CommandReviveOperation {
+        sandbox_id: revive.sandbox_id,
+        op_id: revive.op_id,
+        op_fence: revive.op_fence,
     }
 }
 

@@ -1250,3 +1250,5 @@ mod lifecycle_cleanup;
 mod lifecycle_publication;
 #[path = "boundary/operator_retirement.rs"]
 mod operator_retirement;
+#[path = "boundary/revive_command_settlement.rs"]
+mod revive_command_settlement;
