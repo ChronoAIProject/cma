@@ -1097,6 +1097,18 @@ items = [
     "agent_capacity_recovery::carrier_discriminators::recovery_open_step_matches",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the required nullable recovery carrier value and preserve its original typed payload."
+items = [
+    "agent_capacity_recovery::carrier_nullable",
+    "agent_capacity_recovery::carrier_nullable::recovery_carrier_nullable",
+    "agent_capacity_recovery::carrier_nullable::NullableField",
+    "agent_capacity_recovery::carrier_nullable::NullableField::Null",
+    "agent_capacity_recovery::carrier_nullable::NullableField::Value",
+    "agent_capacity_recovery::carrier_nullable::NullableField::Invalid",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

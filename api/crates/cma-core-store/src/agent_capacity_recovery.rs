@@ -3,6 +3,7 @@
 pub mod carrier_discriminators;
 pub mod carrier_envelope;
 pub mod carrier_fields;
+pub mod carrier_nullable;
 pub mod carrier_replace;
 pub mod carrier_scalars;
 pub mod current_result;

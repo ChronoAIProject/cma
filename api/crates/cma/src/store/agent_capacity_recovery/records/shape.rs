@@ -8,6 +8,7 @@ use cma_core_store::{
         },
         carrier_envelope::recovery_carrier_format_matches,
         carrier_fields::recovery_carrier_fields_match,
+        carrier_nullable::{recovery_carrier_nullable, NullableField},
         carrier_scalars::{recovery_carrier_long_fits, recovery_carrier_text_fits},
     },
     rules::lower_hex_64,
@@ -60,21 +61,15 @@ pub(super) fn validate(row: &Document) -> Checked {
     long(work, "revision", 1, i64::MAX)?;
     long(work, "attempts", 0, i64::from(u32::MAX))?;
     long(work, "next_fence", 1, i64::MAX)?;
-    match work.get("lease") {
-        Some(Bson::Null) => {}
-        Some(Bson::Document(lease)) => {
-            fields(lease, &["holder", "fence", "expires_at"], &[])?;
-            text(lease, "holder", 1, 256)?;
-            long(lease, "fence", 1, i64::MAX)?;
-            time(lease, "expires_at")?;
-        }
-        _ => return Err(invalid()),
+    if let Some(lease) = nullable(work.get("lease"), Bson::as_document)? {
+        fields(lease, &["holder", "fence", "expires_at"], &[])?;
+        text(lease, "holder", 1, 256)?;
+        long(lease, "fence", 1, i64::MAX)?;
+        time(lease, "expires_at")?;
     }
     time(work, "ready_at")?;
-    match work.get("completed_at") {
-        Some(Bson::Null) => {}
-        Some(Bson::String(_)) => time(work, "completed_at")?,
-        _ => return Err(invalid()),
+    if nullable(work.get("completed_at"), Bson::as_str)?.is_some() {
+        time(work, "completed_at")?;
     }
     let result = object(row, "result")?;
     fields(
@@ -139,10 +134,8 @@ fn target(row: &Document) -> Checked {
     long(row, "conversation_generation", 1, i64::MAX)?;
     text(row, "home_identity", 1, 16_384)?;
     digest(row, "input_sha256")?;
-    match row.get("active_turn") {
-        Some(Bson::Null) => {}
-        Some(Bson::Int64(_)) => long(row, "active_turn", 1, SEQUENCE)?,
-        _ => return Err(invalid()),
+    if nullable(row.get("active_turn"), Bson::as_i64)?.is_some() {
+        long(row, "active_turn", 1, SEQUENCE)?;
     }
     let runtime = object(row, "runtime")?;
     fields(
@@ -187,6 +180,20 @@ fn fields(row: &Document, required: &[&str], optional: &[&str]) -> Checked {
         return Err(invalid());
     }
     Ok(())
+}
+
+// formal: core — Qualify explicit null or the original typed BSON value. | cma_core_store::agent_capacity_recovery::carrier_nullable::recovery_carrier_nullable
+fn nullable<'a, T>(
+    value: Option<&'a Bson>,
+    read: impl FnOnce(&'a Bson) -> Option<T>,
+) -> Checked<Option<T>> {
+    let field = match value {
+        Some(Bson::Null) => NullableField::Null,
+        observed => observed
+            .and_then(read)
+            .map_or(NullableField::Invalid, NullableField::Value),
+    };
+    recovery_carrier_nullable(field).map_err(|()| invalid())
 }
 
 fn object<'a>(row: &'a Document, key: &str) -> Checked<&'a Document> {
