@@ -1241,6 +1241,8 @@ mod workspace_orphan_deferral;
 mod writer_floor;
 #[path = "boundary/active_receiver_renewal.rs"]
 mod active_receiver_renewal;
+#[path = "boundary/workspace_numbered_renewal.rs"]
+mod workspace_numbered_renewal;
 
 #[path = "boundary/image_update_ingress.rs"]
 mod image_update_ingress;

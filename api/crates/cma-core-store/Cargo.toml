@@ -1687,3 +1687,32 @@ items = [
     "work_schema::active_receiver_renewal::rules::renew_readback_proves_applied",
     "work_schema::active_receiver_renewal::rules::receiver_revision_fields",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Renew the exact numbered Workspace lease and ordinary claim within the caller transaction."
+items = [
+    "workspace_numbered_renewal",
+    "workspace_numbered_renewal::renew_workspace_operation",
+    "workspace_numbered_renewal::operation_binding_matches",
+    "workspace_numbered_renewal::live_workspace_operation_claim",
+    "workspace_numbered_renewal::rules",
+    "workspace_numbered_renewal::rules::ClaimFenceFields",
+    "workspace_numbered_renewal::rules::ClaimFenceFields::current",
+    "workspace_numbered_renewal::rules::ClaimFenceFields::claimed_current",
+    "workspace_numbered_renewal::rules::ClaimFenceFields::admitted",
+    "workspace_numbered_renewal::rules::ClaimFenceFields::claimed_admitted",
+    "workspace_numbered_renewal::rules::ClaimFenceFields::origin",
+    "workspace_numbered_renewal::rules::WorkspaceClaimLabels",
+    "workspace_numbered_renewal::rules::WorkspaceClaimLabels::creating",
+    "workspace_numbered_renewal::rules::WorkspaceClaimLabels::removing",
+    "workspace_numbered_renewal::rules::WorkspaceClaimLabels::phases",
+    "workspace_numbered_renewal::rules::LiveClaimFields",
+    "workspace_numbered_renewal::rules::LiveClaimFields::fences",
+    "workspace_numbered_renewal::rules::LiveClaimFields::holders",
+    "workspace_numbered_renewal::rules::LiveClaimFields::expiry",
+    "workspace_numbered_renewal::rules::LiveClaimFields::clock",
+    "workspace_numbered_renewal::rules::claim_fence_fields",
+    "workspace_numbered_renewal::rules::claim_labels",
+    "workspace_numbered_renewal::rules::live_claim_fields",
+]

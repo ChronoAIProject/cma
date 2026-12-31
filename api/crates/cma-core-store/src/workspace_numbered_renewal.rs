@@ -16,6 +16,10 @@ use crate::{
     work_lease_renewal::{rules::renewal_expiry_millis, RenewalError},
 };
 
+pub mod rules;
+use rules::{claim_fence_fields, claim_labels, live_claim_fields};
+
+// formal: core — Renew the exact numbered operation and ordinary claim in one collection write. | BSON and MongoDB session | Preserve the caller's guard, checked date, retained operation coordinates and exact driver errors. | renewal_expiry_millis, rules::claim_fence_fields, rules::claim_labels, rules::live_claim_fields
 pub async fn renew_workspace_operation(
     rows: &Collection<Document>,
     claimed: &Workspace,
@@ -95,11 +99,13 @@ pub async fn renew_workspace_operation(
     Ok(Some(WorkLeaseGrant::new(until.to_owned(), remaining)?))
 }
 
-fn operation_fence_matches_claim() -> mongodb::bson::Document {
-    let active = "$op_lease.admitted_fence";
-    let bound = "$workspace_operation_claim.admitted_fence";
-    let fence = "$op_lease.op_fence";
-    let origin = "$workspace_operation_claim.originating_fence";
+// formal: core — Render the original positive, bounded and mirrored custody fences. | BSON Document | Use the proved current, admission and origin coordinates in their original tests. | rules::claim_fence_fields
+fn operation_fence_matches_claim() -> Document {
+    let fields = claim_fence_fields();
+    let active = fields.admitted;
+    let bound = fields.claimed_admitted;
+    let fence = fields.current;
+    let origin = fields.origin;
     let valid_origin = |field| {
         doc! {"$and": [
             {"$in": [{"$type": field}, ["int", "long"]]},
@@ -109,9 +115,9 @@ fn operation_fence_matches_claim() -> mongodb::bson::Document {
     };
     doc! {"$and": [
         {"$in": [{"$type": fence}, ["int", "long"]]},
-        {"$in": [{"$type": "$workspace_operation_claim.op_fence"}, ["int", "long"]]},
+        {"$in": [{"$type": fields.claimed_current}, ["int", "long"]]},
         {"$gt": [fence, 0_i64]},
-        {"$eq": [fence, "$workspace_operation_claim.op_fence"]},
+        {"$eq": [fence, fields.claimed_current]},
         valid_origin(origin),
         {"$eq": [{"$ifNull": [active, fence]}, origin]},
         {"$or": [
@@ -126,7 +132,9 @@ fn operation_fence_matches_claim() -> mongodb::bson::Document {
 
 /// The persisted operation must still match the identity captured at acquisition.
 /// Ordinary custody can already be restaged inside the takeover transaction.
-pub fn operation_binding_matches() -> mongodb::bson::Document {
+// formal: core — Match the captured operation and permitted Workspace states. | BSON Document | Keep both lifecycle cases, original phase order and exact binding mirrors. | rules::claim_fence_fields, rules::claim_labels
+pub fn operation_binding_matches() -> Document {
+    let labels = claim_labels();
     doc! {"$and": [
         {"$eq": [{"$type": "$op_lease"}, "object"]},
         {"$eq": [{"$type": "$workspace_operation_claim"}, "object"]},
@@ -139,23 +147,25 @@ pub fn operation_binding_matches() -> mongodb::bson::Document {
         {"$eq": ["$op_lease.op_id", "$workspace_operation_claim.op_id"]},
         {"$eq": ["$op_lease.op_kind", "$workspace_operation_claim.op_kind"]},
         {"$or": [
-            {"$and": [{"$eq": ["$status", "preparing"]}, {"$eq": ["$op_lease.op_kind", "create_workspace"]}]},
-            {"$and": [{"$eq": ["$status", "removing"]}, {"$eq": ["$op_lease.op_kind", "remove_workspace"]}]},
+            {"$and": [{"$eq": ["$status", labels.creating.0]}, {"$eq": ["$op_lease.op_kind", labels.creating.1]}]},
+            {"$and": [{"$eq": ["$status", labels.removing.0]}, {"$eq": ["$op_lease.op_kind", labels.removing.1]}]},
         ]},
         operation_fence_matches_claim(),
         {"$eq": ["$op_lease.owner_member", "$workspace_operation_claim.owner_member"]},
         {"$eq": ["$op_lease.phase", "$workspace_operation_claim.phase"]},
-        {"$in": ["$op_lease.phase", ["executing", "fencing_rollback"]]},
+        {"$in": ["$op_lease.phase", [labels.phases[0], labels.phases[1]]]},
         {"$eq": ["$op_lease.deadline_at_ms", "$workspace_operation_claim.deadline_at_ms"]},
         {"$gt": ["$workspace_operation_claim.work_fence", 0_i64]},
     ]}
 }
 
-pub fn live_workspace_operation_claim() -> mongodb::bson::Document {
+// formal: core — Require the bound operation to retain the live ordinary claim. | BSON Document | Match both recorded coordinates and a strict server-time expiry. | rules::live_claim_fields
+pub fn live_workspace_operation_claim() -> Document {
+    let fields = live_claim_fields();
     doc! {"$and": [
         operation_binding_matches(),
-        {"$eq": ["$workspace_operation_claim.work_fence", "$record.work.lease.fence"]},
-        {"$eq": ["$op_lease.owner_member", "$record.work.lease.holder"]},
-        {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+        {"$eq": [fields.fences.0, fields.fences.1]},
+        {"$eq": [fields.holders.0, fields.holders.1]},
+        {"$gt": [fields.expiry, {"$toLong": fields.clock}]},
     ]}
 }
