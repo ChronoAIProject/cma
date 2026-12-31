@@ -1,21 +1,90 @@
+use cma_sandbox_domain::status::SandboxStatus;
+use cma_sandbox_ops::credential_material_rules::{CredentialAuthorityIdentity, CredentialSourceIdentity};
 use cma_sandbox_ops::worker::credential_rules::*;
+use cma_types::content_digest::order::{first_difference, lex_less};
+use vstd::prelude::*;
 
 verus! {
-pub fn check_pending_replacement_rule(leased: bool, managed: bool, generation: u64, pending: u64, key: &str, previous: Option<&str>) {
-    let eligible = pending_replacement(leased, managed, generation, pending, previous, key);
-    assert(eligible ==> !leased && managed && generation == pending);
-    let eligible = pending_replacement(false, true, 7, 7, Some("old"), "new");
-    assert(eligible);
-    let refused = pending_replacement(false, true, 7, 7, Some("same"), "same");
-    assert(!refused); // checks pending_replacement_rule with check_pending_replacement_rule in credential::pending_replacement_rule
+pub fn check_pending_replacement_rule(
+    lease: Option<&u64>,
+    source: CredentialSourceIdentity<'_>,
+    generation: u64,
+    pending: Option<CredentialAuthorityIdentity<'_>>,
+    previous_key: Option<&str>,
+) {
+    let scope = pending_replacement(lease, source, generation, pending, previous_key);
+    assert(scope.is_some() ==> lease.is_none() && pending.is_some());
+    assert(scope.is_some() ==> scope.unwrap()@ == pending.unwrap().grant_fingerprint@);
+    let stored = example_authority();
+    let eligible = pending_replacement(None::<&u64>, CredentialSourceIdentity::Managed, 7, Some(stored), Some("old"));
+    assert(eligible.is_some() && eligible.unwrap()@ == "grant"@);
+    let refused = pending_replacement(None::<&u64>, CredentialSourceIdentity::Managed, 7, Some(stored), Some("new"));
+    assert(refused.is_none()); // checks pending_replacement_rule with check_pending_replacement_rule in credential::pending_replacement_rule
+    let leased = pending_replacement(Some(&5u64), CredentialSourceIdentity::Managed, 7, Some(stored), None);
+    assert(leased.is_none());
+    let supplied = pending_replacement(None::<&u64>, CredentialSourceIdentity::Provided { digest: "digest" }, 7, Some(stored), None);
+    assert(supplied.is_none());
 }
-pub fn check_credential_delivery_rule(active: bool, bound: bool, exact: bool, generation: u64, pending: u64, current_time: bool) {
-    let allowed = credential_delivery(active, bound, exact, generation, pending, None, "new", current_time);
-    assert(allowed ==> active && bound && exact && generation == pending && current_time);
-    let allowed = credential_delivery(true, true, true, 7, 7, Some("old"), "new", true);
-    assert(allowed);
-    let refused = credential_delivery(true, true, false, 7, 7, Some("old"), "new", true);
-    assert(!refused); // checks credential_delivery_rule with check_credential_delivery_rule in credential::credential_delivery_rule
+
+fn example_authority() -> (authority: CredentialAuthorityIdentity<'static>)
+    ensures authority.generation == 7, authority.provider_key_id@ == "new"@,
+        authority.provider_state_version == 3, authority.issued_at@ == "issued"@,
+        authority.expires_at@ == "expiry"@, authority.grant_fingerprint@ == "grant"@
+{
+    CredentialAuthorityIdentity {
+        generation: 7, provider_key_id: "new", provider_state_version: 3,
+        issued_at: "issued", expires_at: "expiry", grant_fingerprint: "grant",
+    }
+}
+
+pub fn check_credential_delivery_rule(
+    evidence: CredentialDeliveryEvidence<'_, u64>,
+    supplied: CredentialAuthorityIdentity<'_>,
+    at: &[u8],
+) {
+    let ghost expected_runtime = evidence.runtime;
+    let ghost pending = evidence.pending;
+    let selected = credential_delivery(evidence, supplied, at);
+    assert(selected.is_some() ==> selected == expected_runtime && pending.is_some());
+    let approved = example_authority();
+    let runtime = 23u64;
+    let allowed = credential_delivery(CredentialDeliveryEvidence {
+        status: SandboxStatus::Active, runtime: Some(&runtime), generation: 7,
+        pending: Some(approved), previous_key: Some("old"), updated_at: &[49u8],
+    }, approved, &[49u8]);
+    assert(allowed.is_some() && *allowed.unwrap() == 23);
+    let wrong_version = CredentialAuthorityIdentity { provider_state_version: 2, ..approved };
+    let refused = credential_delivery(CredentialDeliveryEvidence {
+        status: SandboxStatus::Active, runtime: Some(&runtime), generation: 7,
+        pending: Some(approved), previous_key: Some("old"), updated_at: &[49u8],
+    }, wrong_version, &[49u8]);
+    assert(refused.is_none()); // checks credential_delivery_rule with check_credential_delivery_rule in credential::credential_delivery_rule
+    let proposed = &[48u8];
+    let retained = &[49u8];
+    assert(first_difference(proposed@, retained@, 0));
+    assert(lex_less(proposed@, retained@));
+    let stale = credential_delivery(CredentialDeliveryEvidence {
+        status: SandboxStatus::Active, runtime: Some(&runtime), generation: 7,
+        pending: Some(approved), previous_key: Some("old"), updated_at: retained,
+    }, approved, proposed);
+    assert(stale.is_none());
+}
+pub fn check_credential_publication_rule(source: CredentialSourceIdentity<'_>, previous: Option<&str>) {
+    let publication = credential_publication(source, previous);
+    assert(source is Managed || source is ManagedConnection ==> publication is Managed);
+    let absent = credential_publication(CredentialSourceIdentity::Binding { id: "id", endpoint: None }, None);
+    assert(absent is MissingPrevious); // checks credential_publication_rule with check_credential_publication_rule in credential::credential_delivery_rule
+    let old = credential_publication(CredentialSourceIdentity::Provided { digest: "hash" }, Some("before"));
+    assert(match old { CredentialPublication::Supplied(key) => key@ == "before"@, _ => false });
+}
+
+pub fn check_credential_retains_debt_rule(previous: &str, debt: &str) {
+    let retain = credential_retains_debt(previous, debt);
+    assert(retain ==> previous@ != debt@);
+    let retired = credential_retains_debt("retired", "retired");
+    assert(!retired); // checks credential_retains_debt_rule with check_credential_retains_debt_rule in credential::credential_delivery_rule
+    let other = credential_retains_debt("retired", "different");
+    assert(other);
 }
 pub fn check_credential_scope_rule(pending: &str, effective: &str) {
     let allowed = credential_scope(pending, effective);
