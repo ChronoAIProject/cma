@@ -17,7 +17,8 @@ pub use context::{
 };
 pub use cma_operation::outcome::{startup_ready_action, AgentStartupPublication, StartupReadyAction};
 pub use driver::{
-    constructed, native_retry_published, quiescence_evidence_matches, refreshed_timeout_custody,
+    constructed, native_retry_published, outcome_refuses_custody, quiescence_evidence_matches,
+    refreshed_timeout_custody,
     require_startup_open_material, require_startup_open_pin, retry_wake_ms, rollback_fence_cause,
     rollback_finality_read, startup_agent_slot, startup_attempt_completion, startup_confirm_rollback_cause,
     startup_deadline_guard, startup_fence_allows_effect, startup_lease_phase,

@@ -895,6 +895,18 @@ pub enum Outcome {
     Superseded,
 }
 
+/// Rule — A driver refuses custody only for a stale fence or superseded scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(refused => ensures outcome_custody_refusal(outcome, refused)))]
+pub fn outcome_refuses_custody(outcome: Outcome) -> bool {
+    match outcome {
+        Outcome::StaleFence | Outcome::Superseded => true,
+        Outcome::Published
+        | Outcome::RolledBack
+        | Outcome::RetryScheduled
+        | Outcome::AwaitingQuiescence => false,
+    }
+}
+
 /// The result that takes precedence after the startup driver finishes.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]

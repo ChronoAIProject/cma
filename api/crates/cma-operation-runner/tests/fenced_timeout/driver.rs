@@ -226,6 +226,22 @@ fn startup_open_preserves_each_receipt_and_refusal() {
 }
 
 #[test]
+fn only_custody_refusals_return_idle() {
+    use cma_operation_runner::fenced_timeout::outcome_refuses_custody;
+
+    for (outcome, refused) in [
+        (Outcome::Published, false),
+        (Outcome::RolledBack, false),
+        (Outcome::RetryScheduled, false),
+        (Outcome::AwaitingQuiescence, false),
+        (Outcome::StaleFence, true),
+        (Outcome::Superseded, true),
+    ] {
+        assert_eq!(outcome_refuses_custody(outcome), refused);
+    }
+}
+
+#[test]
 fn startup_stop_takes_precedence_over_ready_attachment() {
     use cma_operation_runner::fenced_timeout::{startup_attempt_completion, StartupAttemptCompletion};
 

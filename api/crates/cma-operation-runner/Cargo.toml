@@ -1900,6 +1900,7 @@ items = [
     "fenced_timeout::Outcome::RolledBack",
     "fenced_timeout::Outcome::StaleFence",
     "fenced_timeout::Outcome::Superseded",
+    "fenced_timeout::outcome_refuses_custody",
     "fenced_timeout::QuiescenceAuthority",
     "fenced_timeout::QuiescenceAuthority::action_key",
     "fenced_timeout::QuiescenceAuthority::owner_epoch",

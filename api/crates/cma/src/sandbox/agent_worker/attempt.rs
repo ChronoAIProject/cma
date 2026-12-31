@@ -236,7 +236,8 @@ impl AgentWorker {
                     if !scope_is_current() {
                         return Ok(ScheduleOutcome::Idle);
                     }
-                    use crate::sandbox::worker::fenced_timeout::{ExecError, Outcome};
+                    use cma_operation_runner::fenced_timeout::outcome_refuses_custody;
+                    use crate::sandbox::worker::fenced_timeout::ExecError;
                     timing.operation = Some(claim.context.lease.op_kind);
                     let executing = tokio::time::Instant::now();
                     let execute = || claim.execute(self, operations, &scope_is_current);
@@ -249,9 +250,10 @@ impl AgentWorker {
                         };
                         attempt.store(Origin::Execute, error)
                     })?;
-                    Ok(match outcome {
-                        Outcome::StaleFence | Outcome::Superseded => ScheduleOutcome::Idle,
-                        _ => ScheduleOutcome::Completed,
+                    Ok(if outcome_refuses_custody(outcome) {
+                        ScheduleOutcome::Idle
+                    } else {
+                        ScheduleOutcome::Completed
                     })
                 }),
             ))

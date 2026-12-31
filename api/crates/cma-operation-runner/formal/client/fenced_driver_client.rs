@@ -1,5 +1,6 @@
 use cma_operation_runner::fenced_timeout::{
-    refreshed_timeout_custody, require_startup_open_material, require_startup_open_pin,
+    outcome_refuses_custody, refreshed_timeout_custody, require_startup_open_material,
+    require_startup_open_pin,
     rollback_fence_cause, rollback_finality_read,
     startup_agent_slot, startup_confirm_rollback_cause, startup_fence_allows_effect,
     startup_lease_phase, startup_notice_action,
@@ -111,6 +112,16 @@ pub fn check_startup_open_action(observed: Result<u8, StartupOpenFailure<u8, u8,
     assert(failed == StartupOpenAction::Return(Err(StartupPhaseError::RetryAfter(9))));
     assert(held == StartupOpenAction::RecordHold);
     assert(replaced == StartupOpenAction::Stop(Ok(TimeoutOutcome::Superseded), StartupPhaseError::CustodyLost));
+}
+
+pub fn check_outcome_custody_refusal(outcome: TimeoutOutcome) {
+    let refused = outcome_refuses_custody(outcome);
+    let stale = outcome_refuses_custody(TimeoutOutcome::StaleFence);
+    let superseded = outcome_refuses_custody(TimeoutOutcome::Superseded);
+    let rolled_back = outcome_refuses_custody(TimeoutOutcome::RolledBack);
+    let ghost accountable = outcome is Published || outcome is RolledBack
+        || outcome is RetryScheduled || outcome is AwaitingQuiescence;
+    assert(stale && superseded && !rolled_back && (accountable <==> !refused)); // checks outcome_custody_refusal with check_outcome_custody_refusal in fenced_timeout::driver::only_custody_refusals_return_idle
 }
 
 pub fn check_startup_attempt_completion<S>(stop: Option<S>, outcome: TimeoutOutcome) {

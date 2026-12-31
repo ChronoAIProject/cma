@@ -324,6 +324,10 @@ pub open spec fn startup_retry_attempt_result(attempt: u32, plan: StartupRetryAt
     &&& plan.next as int - plan.current as int == plan.increment as int
 }
 
+pub open spec fn outcome_custody_refusal(outcome: Outcome, refused: bool) -> bool {
+    refused <==> outcome is StaleFence || outcome is Superseded
+}
+
 pub open spec fn startup_attempt_completion_result<S>(
     stopped: Option<S>, outcome: Outcome, result: StartupAttemptCompletion<S>,
 ) -> bool {
