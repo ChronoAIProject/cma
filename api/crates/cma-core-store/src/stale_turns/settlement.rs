@@ -28,13 +28,14 @@ use super::{
 use crate::agent_commands::records;
 use crate::agent_log_codec::{log_id, read_entry};
 use crate::agent_log_segments::{
-    envelope::read_format, transaction_scope::TransactionScope, TransactionLogError,
+    read_format, transaction_scope::TransactionScope, TransactionLogError,
 };
 use crate::conversation_checkpoint_storage;
 use crate::transaction_terminal::publication::{commit_transaction, CommitOutcome};
 use crate::transaction_terminal::GuardedTerminal as _;
+use crate::worktrees::rules::cas_matched_one;
 use crate::DOCUMENT_SCHEMA_VERSION;
-use cma_kit_mongo::{bson_values::signed, transactions::is_transient};
+use cma_kit_mongo::{signed, transactions::is_transient};
 
 pub mod rules;
 use rules::{
@@ -188,7 +189,7 @@ impl<P: SettlementPort> SettlementStore<'_, P> {
         }
     }
 
-    // formal: core — Compare every observed record, fence the parent, end the turn and write its receipt, all in one transaction. | MongoDB transaction and domain equality | The application validates the budget row before and after its writer. Also decided by stale_turns::settlement::rules::settled_revision. | stale_turns::settlement::rules::source_is_unsettled
+    // formal: core — Compare every observed record, fence the parent, end the turn and write its receipt, all in one transaction. | MongoDB transaction and domain equality | The application validates the budget row before and after its writer. Also decided by stale_turns::settlement::rules::settled_revision, worktrees::rules::cas_matched_one. | stale_turns::settlement::rules::source_is_unsettled
     async fn apply(
         &self,
         proof: &StaleTurnSettlement,
@@ -226,7 +227,7 @@ impl<P: SettlementPort> SettlementStore<'_, P> {
             )
             .await
             .map_err(TransactionLogError::Driver)?;
-        if locked.matched_count != 1 {
+        if !cas_matched_one(locked.matched_count) {
             return Err(CONFLICT);
         }
         if let Some(stop) = proof.interrupt() {
@@ -324,7 +325,7 @@ impl<P: SettlementPort> SettlementStore<'_, P> {
             )
             .await
             .map_err(TransactionLogError::Driver)?;
-        if updated.matched_count != 1 {
+        if !cas_matched_one(updated.matched_count) {
             return Err(CONFLICT);
         }
         Ok(())
