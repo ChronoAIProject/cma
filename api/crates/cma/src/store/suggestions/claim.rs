@@ -2,7 +2,6 @@
 use super::*;
 use crate::store::sandbox_mongo::TRANSACTION_ATTEMPTS;
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use context::ContextError;
 
 pub(super) async fn acquire(
     store: &MongoSandboxStore,
@@ -88,7 +87,9 @@ async fn apply(
     };
     let mut work = decode(&row).map_err(ContextError::Domain)?;
     selected.get_or_insert_with(|| work.id.clone());
-    let current = context::current_transaction(store, &work, session, false).await?;
+    let current = current_lineage(store, &work, session, false)
+        .await?
+        .is_some();
     let claimed = work.claim(current, now_ms);
     store
         .suggestions

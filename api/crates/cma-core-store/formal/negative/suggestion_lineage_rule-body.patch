@@ -1,0 +1,7 @@
+--- a/src/suggestions/context/rules.rs
++++ b/src/suggestions/context/rules.rs
+@@ -26,3 +26,3 @@
+     match (agent, parent) {
+-        (Some(agent), Some(parent)) => agent != 0 && parent != 0,
++        (Some(agent), Some(parent)) => agent != 0 || parent != 0,
+         _ => false,

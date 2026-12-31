@@ -1,0 +1,7 @@
+--- a/src/suggestions/context/rules_spec.rs
++++ b/src/suggestions/context/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn suggestion_lineage_rule(agent: Option<u64>, parent: Option<u64>, runs: bool) -> bool {
+-    runs <==> agent.is_some() && agent != Some(0u64) && parent.is_some() && parent != Some(0u64)
++    runs ==> agent.is_some() && agent != Some(0u64) && parent.is_some() && parent != Some(0u64)
+ }

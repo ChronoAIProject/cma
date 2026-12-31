@@ -1,0 +1,7 @@
+--- a/src/suggestions/context/rules.rs
++++ b/src/suggestions/context/rules.rs
+@@ -62,3 +62,3 @@
+     match last {
+-        Some(sequence) => sequence == head,
++        Some(sequence) => sequence <= head,
+         None => false,

@@ -1235,6 +1235,9 @@ mod agent_tool_open_identity;
 #[path = "boundary/suggestions.rs"]
 mod suggestions;
 
+#[path = "boundary/suggestion_context.rs"]
+mod suggestion_context;
+
 #[path = "boundary/open_reply_loss.rs"]
 mod open_reply_loss;
 

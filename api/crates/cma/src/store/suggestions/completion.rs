@@ -3,11 +3,9 @@ use super::*;
 use crate::store::sandbox_mongo::TRANSACTION_ATTEMPTS;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::{
-    side_write_with_generation_where, RuntimeGenerationField, TransitionOutcome,
+    side_write_with_generation_where, GuardedWriteError, RuntimeGenerationField, TransitionOutcome,
 };
-use cma_core_store::suggestions::{parent::ParentFenceInput, rules::ParentFenceRefusal};
-use context::ContextError;
-use layer2_core::sandbox::Sandbox;
+use cma_core_store::suggestions::parent::ParentFenceInput;
 
 pub(super) async fn publish(
     store: &MongoSandboxStore,
@@ -81,7 +79,7 @@ pub(super) async fn publish(
 async fn observe_parent_for_hold(
     store: &MongoSandboxStore,
     claim: &SuggestionWork,
-) -> Result<Option<layer2_core::sandbox::Sandbox>, AgentReadError> {
+) -> Result<Option<Sandbox>, AgentReadError> {
     // Release this read-only snapshot before the operator hold can wait.
     let mut session = store
         .client
@@ -89,7 +87,7 @@ async fn observe_parent_for_hold(
         .snapshot(true)
         .await
         .map_err(unavailable)?;
-    context::current_lineage(store, claim, &mut session, true)
+    current_lineage(store, claim, &mut session, true)
         .await
         .map(|lineage| lineage.map(|(_, parent)| parent))
         .map_err(ContextError::into_read_error)
@@ -114,7 +112,7 @@ async fn apply(
     if work.status != SuggestionStatus::Running || work != *claim {
         return Ok(false);
     }
-    let lineage = context::current_lineage(store, &work, session, false).await?;
+    let lineage = current_lineage(store, &work, session, false).await?;
     if let Some((agent, parent)) = &lineage {
         if !fence_parent(store, &work, parent, &mut *session).await? {
             return Ok(false);
@@ -140,7 +138,7 @@ async fn apply(
             doc! {"$inc": {"suggestion_completion_fence": 1_i64}},
         )
         .await
-        .map_err(context::guard_error)?;
+        .map_err(guard_error)?;
         if guarded != TransitionOutcome::Applied {
             return Ok(false);
         }
@@ -165,10 +163,10 @@ async fn apply(
     Ok(true)
 }
 
-impl From<ParentFenceRefusal> for ContextError {
-    // formal: no decision — Preserve the fixed storage-unavailable boundary error.
-    fn from(refusal: ParentFenceRefusal) -> Self {
-        Self::Domain(unavailable(refusal))
+fn guard_error(error: GuardedWriteError) -> ContextError {
+    match error {
+        GuardedWriteError::Mongo(error) => ContextError::Driver(error),
+        GuardedWriteError::Invalid(error) => ContextError::Domain(unavailable(error)),
     }
 }
 
@@ -205,7 +203,7 @@ async fn fence_parent(
                         fence.update,
                     )
                     .await
-                    .map_err(context::guard_error)?;
+                    .map_err(guard_error)?;
                     Ok(result == TransitionOutcome::Applied)
                 })
             },

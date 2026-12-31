@@ -1,0 +1,7 @@
+--- a/src/suggestions/context/rules_spec.rs
++++ b/src/suggestions/context/rules_spec.rs
+@@ -27,3 +27,3 @@
+ ) -> bool {
+-    accepted <==> same_agent && (previous.is_some() ==> sequence as int == previous.unwrap() as int + 1)
++    accepted ==> same_agent && (previous.is_some() ==> sequence as int == previous.unwrap() as int + 1)
+ }

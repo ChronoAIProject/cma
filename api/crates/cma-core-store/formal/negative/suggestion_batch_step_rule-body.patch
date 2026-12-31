@@ -1,0 +1,7 @@
+--- a/src/suggestions/context/rules.rs
++++ b/src/suggestions/context/rules.rs
+@@ -54,3 +54,3 @@
+         None => same_agent,
+-        Some(previous) => same_agent && previous < u64::MAX && sequence == previous + 1,
++        Some(previous) => same_agent && previous < u64::MAX && sequence > previous,
+     }
