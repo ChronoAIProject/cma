@@ -1,0 +1,8 @@
+--- a/src/binding/model_identity_spec.rs
++++ b/src/binding/model_identity_spec.rs
+@@ -167,4 +167,3 @@
+     valid == (borrowed && binding.state is Ready && binding.work is Idle && binding.previous is None
+-        && retained_runtime_configuration_rule(current, profile, true)
+-        && binding.key_sha256@ == key@)
++        && retained_runtime_configuration_rule(current, profile, true))
+ }

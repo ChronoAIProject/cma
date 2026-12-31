@@ -1,3 +1,4 @@
+use cma_sandbox_domain::binding::model::{next_retained_binding_revision, retained_binding_reconfigure_allowed};
 use cma_sandbox_domain::binding::endpoint::valid_tool_endpoint;
 use cma_sandbox_domain::binding::{model::{retained_binding_fields_allowed, retained_binding_lifecycle_allowed}, validation::valid_tagged_sha256};
 use cma_sandbox_domain::binding::model::{
@@ -119,6 +120,17 @@ pub fn check_retained_binding_fields(binding: &ProviderBinding) {
     assert(valid ==> binding.workspace_id.0@.len() > 0); // checks retained_binding_fields_rule with provider_binding_equality_client::check_retained_binding_fields in binding_provider_equality::provider_binding_validates_original_profile_and_hierarchy
     assert(valid ==> binding.profile.owner.0@ == binding.owner.0@
         && binding.profile.profile_digest@ == binding.profile_digest@);
+}
+
+pub fn check_retained_binding_reconfigure(binding: &ProviderBinding, profile: &BindingProfilePlan, key: &str) {
+    let valid = retained_binding_reconfigure_allowed(binding, profile, key);
+    assert(valid ==> binding.key_sha256@ == key@); // checks retained_binding_reconfigure_rule with provider_binding_equality_client::check_retained_binding_reconfigure in binding_provider_equality::borrowed_binding_reconfigure_preserves_runtime_and_revision_order
+    assert(valid ==> binding.state is Ready && binding.work is Idle && binding.previous is None);
+}
+
+pub fn check_retained_binding_revision(current: u64) {
+    let next = next_retained_binding_revision(current);
+    assert(match next { Some(revision) => revision as int == current as int + 1, None => current == u64::MAX }); // checks retained_binding_revision_rule with provider_binding_equality_client::check_retained_binding_revision in binding_provider_equality::borrowed_binding_reconfigure_preserves_runtime_and_revision_order
 }
 
 }

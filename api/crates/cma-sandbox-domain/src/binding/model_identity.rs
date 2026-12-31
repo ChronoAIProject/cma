@@ -5,8 +5,8 @@ use cma_types::{
 use serde::{Deserialize, Serialize};
 
 use super::profile::{
-    same_binding_negotiation, same_binding_profile, valid_queue_lifetime, BindingFieldRefusal,
-    BindingProfilePlan,
+    same_binding_negotiation, same_binding_profile, same_retained_runtime_configuration,
+    valid_queue_lifetime, BindingFieldRefusal, BindingProfilePlan,
 };
 use super::retained_authority::{BindingGenerationGuard, ConversationResetFormat};
 use super::validation::{
@@ -322,4 +322,42 @@ pub fn retained_binding_fields_allowed(binding: &ProviderBinding) -> bool {
     same_binding_negotiation(&[], &[], &binding.refused, &profile.refused)
         && !binding.sandbox_id.as_str().is_empty()
         && !binding.workspace_id.as_str().is_empty()
+}
+
+/// A metadata update must leave the existing runtime and credential authority intact.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures retained_binding_reconfigure_rule(binding, profile, key, valid)))]
+pub fn retained_binding_reconfigure_allowed(
+    binding: &ProviderBinding,
+    profile: &BindingProfilePlan,
+    key: &str,
+) -> bool {
+    if binding.existing_agent.is_some() {
+        let current = &binding.profile;
+        let original_digest = match &current.configuration_digest {
+            Some(digest) => digest.as_str(),
+            None => current.profile_digest.as_str(),
+        };
+        let requested_digest = match &profile.configuration_digest {
+            Some(digest) => digest.as_str(),
+            None => profile.profile_digest.as_str(),
+        };
+        if original_digest != requested_digest
+            || (current.queue_lifetime_seconds == profile.queue_lifetime_seconds
+                && current.verified_sender_context_enabled()
+                    == profile.verified_sender_context_enabled())
+        {
+            return false;
+        }
+    }
+    matches!(binding.state, BindingState::Ready)
+        && matches!(binding.work, BindingWork::Idle)
+        && binding.previous.is_none()
+        && same_retained_runtime_configuration(&binding.profile, profile)
+        && binding.key_sha256.as_str() == key
+}
+
+/// Advance exactly one revision, refusing an exhausted counter.
+#[cfg_attr(verus_keep_ghost, verus_spec(next => ensures retained_binding_revision_rule(current, next)))]
+pub fn next_retained_binding_revision(current: u64) -> Option<u64> {
+    current.checked_add(1)
 }

@@ -4,7 +4,7 @@ use super::retained_authority::binding_generation_guard_rule;
 use super::validation::{binding_digest_byte, binding_id_byte, tagged_binding_digest_rule};
 use vstd::utf8::encode_utf8;
 
-use super::profile::{binding_profile_equality_rule, honoured_fields_match, refused_fields_match};
+use super::profile::{binding_profile_equality_rule, binding_sender_context_rule, honoured_fields_match, refused_fields_match, retained_runtime_configuration_rule};
 use crate::profiles::agent::retained_optional_text;
 
 verus! {
@@ -146,6 +146,34 @@ pub open spec fn retained_binding_fields_rule(binding: &ProviderBinding, valid: 
         && refused_fields_match(binding.refused@, profile.refused@)
         && binding.sandbox_id.0@.len() > 0
         && binding.workspace_id.0@.len() > 0)
+}
+
+pub open spec fn binding_configuration_text(profile: &BindingProfilePlan) -> Seq<char> {
+    match &profile.configuration_digest {
+        Some(value) => value@,
+        None => profile.profile_digest@,
+    }
+}
+
+pub open spec fn retained_binding_reconfigure_rule(
+    binding: &ProviderBinding, profile: &BindingProfilePlan, key: &str, valid: bool,
+) -> bool {
+    let current = &binding.profile;
+    let unchanged_input = current.queue_lifetime_seconds == profile.queue_lifetime_seconds
+        && (binding_sender_context_rule(current, true) == binding_sender_context_rule(profile, true));
+    let borrowed = binding.existing_agent is Some ==> (
+        binding_configuration_text(current) == binding_configuration_text(profile) && !unchanged_input
+    );
+    valid == (borrowed && binding.state is Ready && binding.work is Idle && binding.previous is None
+        && retained_runtime_configuration_rule(current, profile, true)
+        && binding.key_sha256@ == key@)
+}
+
+pub open spec fn retained_binding_revision_rule(current: u64, next: Option<u64>) -> bool {
+    match next {
+        Some(revision) => revision as int == current as int + 1,
+        None => current == u64::MAX,
+    }
 }
 
 }

@@ -4769,6 +4769,8 @@ items = [
     "binding::model::same_provider_binding",
     "binding::model::retained_binding_lifecycle_allowed",
     "binding::model::retained_binding_fields_allowed",
+    "binding::model::retained_binding_reconfigure_allowed",
+    "binding::model::next_retained_binding_revision",
     "binding::model::ProviderBinding::require_credential_admission",
     "binding::model::ProviderBinding::require_credential_retirement",
     "binding::model::ProviderBinding::require_generation",

@@ -9,8 +9,10 @@ pub use super::validation::{valid_id, BINDING_CONFORMANCE_LEVEL};
 pub const EXISTING_AGENT_CONVERSATION: &str = "existing_agent";
 
 pub use super::model_identity::{
-    retained_binding_fields_allowed, retained_binding_lifecycle_allowed, same_provider_binding,
-    BindingState, BindingWork, ExistingBindingAgent, PreviousBindingEnvironment, ProviderBinding,
+    next_retained_binding_revision, retained_binding_fields_allowed,
+    retained_binding_lifecycle_allowed, retained_binding_reconfigure_allowed,
+    same_provider_binding, BindingState, BindingWork, ExistingBindingAgent,
+    PreviousBindingEnvironment, ProviderBinding,
 };
 
 impl ProviderBinding {
@@ -110,24 +112,14 @@ impl ProviderBinding {
 
     /// Metadata and input policy updates retain the generation. Runtime configuration
     /// updates require a separately proved continuity-preserving operation.
-    // formal: open — Prove exact retained identity, unchanged key and metadata-only replacement.
+    // formal: core — Check retained reconfiguration authority before copying metadata and advancing. | binding::model_identity::retained_binding_reconfigure_allowed
     pub fn reconfigure(
         &self,
         profile: BindingProfilePlan,
         key_sha256: String,
         at: String,
     ) -> Result<Self, String> {
-        if (self.existing_agent.is_some()
-            && (self.profile.configuration_digest() != profile.configuration_digest()
-                || (self.profile.queue_lifetime_seconds == profile.queue_lifetime_seconds
-                    && self.profile.verified_sender_context_enabled()
-                        == profile.verified_sender_context_enabled())))
-            || self.state != BindingState::Ready
-            || self.work != BindingWork::Idle
-            || self.previous.is_some()
-            || !self.retains_runtime_configuration(&profile)
-            || self.key_sha256 != key_sha256
-        {
+        if !retained_binding_reconfigure_allowed(self, &profile, key_sha256.as_str()) {
             return Err("binding update cannot preserve its retained runtime configuration".into());
         }
         let mut next = self.clone();
@@ -139,12 +131,10 @@ impl ProviderBinding {
         Ok(next)
     }
 
-    // formal: open — Prove the checked successor and time update before revalidation.
+    // formal: core — Apply the checked successor and requested timestamp before revalidation. | binding::model_identity::next_retained_binding_revision
     pub fn advance_revision(&mut self, at: String) -> Result<(), String> {
-        self.revision = self
-            .revision
-            .checked_add(1)
-            .ok_or("binding revision exhausted")?;
+        self.revision =
+            next_retained_binding_revision(self.revision).ok_or("binding revision exhausted")?;
         self.updated_at = at;
         self.validate()
     }

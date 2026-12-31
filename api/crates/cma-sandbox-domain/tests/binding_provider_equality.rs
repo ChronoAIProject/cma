@@ -318,3 +318,53 @@ fn provider_binding_validates_original_profile_and_hierarchy() {
         Err("invalid provider binding record".into())
     );
 }
+
+#[test]
+fn borrowed_binding_reconfigure_preserves_runtime_and_revision_order() {
+    let mut original = binding();
+    original.level = 1;
+    original.key_sha256 = "a".repeat(64);
+    original.profile_digest = format!("sha256:{}", "b".repeat(64));
+    original.profile.profile_digest = original.profile_digest.clone();
+    original.profile.configuration_digest = Some(format!("sha256:{}", "c".repeat(64)));
+    original.honoured.clone_from(&original.profile.honoured);
+    assert!(original.validate().is_ok());
+
+    let time = "2026-01-01T00:00:01Z".to_owned();
+    let mut metadata = original.profile.clone();
+    metadata.name = "new name".into();
+    assert!(original
+        .reconfigure(metadata.clone(), original.key_sha256.clone(), time.clone())
+        .is_err());
+    metadata.queue_lifetime_seconds = Some(20);
+    assert!(original
+        .reconfigure(metadata.clone(), "x".repeat(64), time.clone())
+        .is_err());
+    let updated = original
+        .reconfigure(metadata.clone(), original.key_sha256.clone(), time.clone())
+        .unwrap();
+    assert_eq!(updated.profile.name, "new name");
+    assert_eq!(updated.generation, original.generation);
+    assert_eq!(updated.revision, original.revision + 1);
+    assert_eq!(updated.updated_at, time);
+
+    metadata.configuration_digest = Some(format!("sha256:{}", "d".repeat(64)));
+    assert!(original
+        .reconfigure(metadata, original.key_sha256.clone(), time.clone())
+        .is_err());
+
+    let mut exhausted = original.clone();
+    exhausted.revision = u64::MAX;
+    assert_eq!(
+        exhausted.advance_revision(time),
+        Err("binding revision exhausted".into())
+    );
+    assert_eq!(exhausted.updated_at, original.updated_at);
+    let old_revision = original.revision;
+    assert_eq!(
+        original.advance_revision("invalid".into()),
+        Err("invalid provider binding record".into())
+    );
+    assert_eq!(original.revision, old_revision + 1);
+    assert_eq!(original.updated_at, "invalid");
+}
