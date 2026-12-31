@@ -1,4 +1,6 @@
 mod queued_message_equality_client;
+mod retained_launch_protocol_client;
+mod trigger_first_message_binding_client;
 mod agent_conversation_settings_client;
 mod workspace_bootstrap_client;
 mod agent_preference_record_client;

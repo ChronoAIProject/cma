@@ -98,6 +98,7 @@ fn retained_trigger_binding_keeps_its_wire_fields_and_onboarding_key() {
         "queue_deadline": "2026-01-02T03:09:05Z"
     });
     let binding: TriggerFirstMessageBinding = serde_json::from_value(wire.clone()).unwrap();
+    assert!(!binding.is_onboarding_setup());
     assert_eq!(binding.document_key(), "launch-original");
     assert_eq!(binding.agent_id().as_str(), "agent-original");
     assert_eq!(binding.sandbox_id().as_str(), "sandbox-original");
@@ -110,6 +111,17 @@ fn retained_trigger_binding_keeps_its_wire_fields_and_onboarding_key() {
     assert!(binding.is_onboarding_setup());
     assert_eq!(binding.document_key(), "onboarding:agent-original");
     assert_eq!(serde_json::to_value(&binding).unwrap(), wire);
+    for (field, value, is_setup) in [
+        ("operation_id", json!("other"), true),
+        ("purpose", json!("task"), false),
+        ("desktop", json!(false), true),
+    ] {
+        let mut changed = wire.clone();
+        changed["onboarding"][field] = value;
+        let changed: TriggerFirstMessageBinding = serde_json::from_value(changed).unwrap();
+        assert_ne!(binding, changed, "{field}");
+        assert_eq!(changed.is_onboarding_setup(), is_setup, "{field}");
+    }
     let mut invalid_purpose = wire.clone();
     invalid_purpose["onboarding"]["purpose"] = json!("Setup");
     let error = serde_json::from_value::<TriggerFirstMessageBinding>(invalid_purpose)

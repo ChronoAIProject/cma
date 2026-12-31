@@ -5,12 +5,63 @@ use serde::{Deserialize, Serialize};
 use crate::first_message::FirstMessagePurpose;
 use crate::retained_launch_protocol::LaunchInputProtocol;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename = "Onboarding", deny_unknown_fields)]
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("trigger_first_message_binding_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Eq)]
 pub struct TriggerFirstMessageOnboarding {
     pub operation_id: String,
     pub purpose: FirstMessagePurpose,
     pub desktop: bool,
+}
+
+impl PartialEq for TriggerFirstMessageOnboarding {
+    // formal: core — Compare the original operation, purpose and desktop flag. | trigger_first_message_binding::same_first_message_onboarding
+    fn eq(&self, other: &Self) -> bool {
+        same_first_message_onboarding(self, other)
+    }
+}
+
+// Rule — Exact retained onboarding includes the original operation, purpose and desktop flag.
+#[cfg_attr(verus_keep_ghost, verus_spec(equal => ensures first_message_onboarding_equality_rule(left, right, equal)))]
+pub fn same_first_message_onboarding(
+    left: &TriggerFirstMessageOnboarding,
+    right: &TriggerFirstMessageOnboarding,
+) -> bool {
+    left.operation_id.as_str() == right.operation_id.as_str()
+        && left.purpose as u8 == right.purpose as u8
+        && left.desktop == right.desktop
+}
+
+// Rule — Only a retained onboarding record with Setup purpose takes the setup route.
+#[cfg_attr(verus_keep_ghost, verus_spec(setup => ensures first_message_onboarding_setup_rule(onboarding, setup)))]
+pub fn first_message_onboarding_is_setup(onboarding: Option<FirstMessagePurpose>) -> bool {
+    matches!(onboarding, Some(FirstMessagePurpose::Setup))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "TriggerFirstMessageOnboarding", rename = "Onboarding", deny_unknown_fields)]
+struct TriggerFirstMessageOnboardingWire {
+    operation_id: String,
+    purpose: FirstMessagePurpose,
+    desktop: bool,
+}
+
+impl Serialize for TriggerFirstMessageOnboarding {
+    // formal: no decision — Encode the retained Onboarding fields through Serde.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        TriggerFirstMessageOnboardingWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for TriggerFirstMessageOnboarding {
+    // formal: no decision — Decode the retained Onboarding fields through Serde.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        TriggerFirstMessageOnboardingWire::deserialize(deserializer)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,12 +140,9 @@ impl TriggerFirstMessageBinding {
         self.0.onboarding.is_some()
     }
 
-    // formal: open — Prove that only onboarding with setup purpose selects initialization.
+    // formal: core — Select the route from the actual borrowed onboarding purpose. | trigger_first_message_binding::first_message_onboarding_is_setup
     pub fn is_onboarding_setup(&self) -> bool {
-        self.0
-            .onboarding
-            .as_ref()
-            .is_some_and(|source| source.purpose == FirstMessagePurpose::Setup)
+        first_message_onboarding_is_setup(self.0.onboarding.as_ref().map(|source| source.purpose))
     }
 
     // formal: open — Prove the launch and onboarding document-key namespaces before rendering.

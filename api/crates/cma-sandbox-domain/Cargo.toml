@@ -3038,6 +3038,14 @@ items = [
     "retained_launch_protocol::LaunchInputProtocol::from_retained_fields",
     "retained_launch_protocol::LaunchInputProtocol::initiation_sha256",
     "retained_launch_protocol::LaunchInputProtocol::binds_launch",
+    "retained_launch_protocol::LaunchInputProtocolView",
+    "retained_launch_protocol::LaunchInputProtocolView::schema_version",
+    "retained_launch_protocol::LaunchInputProtocolView::launch_id",
+    "retained_launch_protocol::LaunchInputProtocolView::command_fingerprint",
+    "retained_launch_protocol::LaunchInputProtocolView::created_at",
+    "retained_launch_protocol::LaunchInputProtocolView::initiation_sha256",
+    "retained_launch_protocol::launch_protocol_binds",
+    "retained_launch_protocol::same_launch_input_protocol",
 ]
 
 [[package.metadata.cma.does]]
@@ -3164,6 +3172,8 @@ items = [
     "trigger_first_message_binding::TriggerFirstMessageOnboarding::operation_id",
     "trigger_first_message_binding::TriggerFirstMessageOnboarding::purpose",
     "trigger_first_message_binding::TriggerFirstMessageOnboarding::desktop",
+    "trigger_first_message_binding::first_message_onboarding_is_setup",
+    "trigger_first_message_binding::same_first_message_onboarding",
 ]
 
 [[package.metadata.cma.does]]

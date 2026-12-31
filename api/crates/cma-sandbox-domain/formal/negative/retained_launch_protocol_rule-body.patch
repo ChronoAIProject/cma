@@ -1,0 +1,6 @@
+--- a/src/retained_launch_protocol.rs
++++ b/src/retained_launch_protocol.rs
+@@ -92,3 +92,2 @@
+         && left.created_at == right.created_at
+-        && left.initiation_sha256 == right.initiation_sha256
+ }
