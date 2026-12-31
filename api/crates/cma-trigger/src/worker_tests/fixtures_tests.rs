@@ -52,6 +52,7 @@ pub(super) fn stamp(minute: u64) -> String {
 pub(super) enum WorkerCall {
     ReadSandbox(SandboxId),
     ReadWorkspace(WorkspaceId),
+    ReadRequirements(SubjectId, Vec<ServiceId>),
     ReadAgent(AgentId),
     ReadAdmittedAgent(LaunchId),
     ReadLaunch(LaunchId, SubjectId),
@@ -308,6 +309,7 @@ pub(super) struct FakeDriver {
     agent_failure_once: Mutex<Option<LaunchResourceError>>,
     sandbox_failure_once: Mutex<Option<LaunchResourceError>>,
     workspace_failure_once: Mutex<Option<LaunchResourceError>>,
+    requirements_once: Mutex<Option<Vec<ServiceRequirement>>>,
     publisher_recheck: Mutex<Option<PublisherRecheck>>,
     recording: Option<WorkerCalls>,
 }
@@ -340,6 +342,7 @@ impl FakeDriver {
             agent_failure_once: Mutex::new(None),
             sandbox_failure_once: Mutex::new(None),
             workspace_failure_once: Mutex::new(None),
+            requirements_once: Mutex::new(None),
             publisher_recheck: Mutex::new(None),
             recording: None,
         });
@@ -392,6 +395,10 @@ impl FakeDriver {
 
     pub(super) fn set_requirement(&self, service: ServiceId, state: ServiceRequirementState) {
         self.requirements.lock().unwrap().insert(service, state);
+    }
+
+    pub(super) fn set_next_requirements(&self, observed: Vec<ServiceRequirement>) {
+        *self.requirements_once.lock().unwrap() = Some(observed);
     }
 
     pub(super) fn set_crash_once(&self, kind: layer2_core::trigger_domain::LaunchEffectKind) {
@@ -647,9 +654,18 @@ impl LaunchResourceDriver for FakeDriver {
 
     async fn requirements(
         &self,
-        _owner: &SubjectId,
+        owner: &SubjectId,
         services: &[ServiceId],
     ) -> Result<Vec<ServiceRequirement>, LaunchResourceError> {
+        if let Some(calls) = &self.recording {
+            calls.lock().unwrap().push(WorkerCall::ReadRequirements(
+                owner.clone(),
+                services.to_vec(),
+            ));
+        }
+        if let Some(observed) = self.requirements_once.lock().unwrap().take() {
+            return Ok(observed);
+        }
         let states = self.requirements.lock().unwrap();
         Ok(services
             .iter()

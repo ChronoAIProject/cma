@@ -873,6 +873,75 @@ async fn service_grant_failure_blocks_rechecks_and_repairs_the_same_sandbox() {
 }
 
 #[tokio::test]
+async fn service_grant_repair_refuses_unlisted_and_crossed_service_evidence() {
+    for listed in [false, true] {
+        let selected = ServiceId::new("source-control");
+        let other = ServiceId::new("foreign-service");
+        let mut harness = Harness::new(
+            LaunchAuthorityClass::Visitor,
+            LaunchResolution::pending(),
+            vec![ServiceRequirement {
+                service: if listed {
+                    selected.clone()
+                } else {
+                    other.clone()
+                },
+                state: ServiceRequirementState::Satisfied,
+            }],
+            false,
+        );
+        let calls = harness.record_worker_calls();
+        harness.run(1).await;
+        let before = harness.launch();
+        let sandbox_id = before.resolution.sandbox.id().unwrap().clone();
+        harness.driver.mutate_sandbox(&sandbox_id, |sandbox| {
+            sandbox.status = SandboxStatus::Failed;
+            sandbox.failure = Some(TypedFailure {
+                class: "service_not_granted".into(),
+                detail: selected.to_string(),
+            });
+        });
+        harness
+            .driver
+            .set_next_requirements(vec![ServiceRequirement {
+                service: other,
+                state: ServiceRequirementState::Satisfied,
+            }]);
+        calls.lock().unwrap().clear();
+
+        harness.run(2).await;
+
+        let stored = harness.launch();
+        let mut expected = vec![WorkerCall::ReadSandbox(sandbox_id)];
+        if listed {
+            expected.push(WorkerCall::ReadRequirements(
+                before.owner,
+                vec![selected.clone()],
+            ));
+            assert_eq!(
+                stored.blocked_reason,
+                Some(LaunchBlockedReason::ConnectionRequired { service: selected }),
+            );
+            assert_eq!(
+                stored.requirements.services[0].state,
+                ServiceRequirementState::Unknown
+            );
+        } else {
+            expected.push(WorkerCall::RecordFailure(
+                "sandbox_service_failure_invalid".into(),
+            ));
+            assert_eq!(stored.state, LaunchState::FailedTerminal);
+            assert_eq!(
+                stored.failure.unwrap().code,
+                "sandbox_service_failure_invalid"
+            );
+        }
+        assert_eq!(*calls.lock().unwrap(), expected);
+        assert_eq!(harness.driver.calls().len(), 1);
+    }
+}
+
+#[tokio::test]
 async fn orchestration_pause_reblocks_and_resumes_at_the_same_boundary() {
     let harness = Harness::pending();
     harness.driver.set_paused(true);

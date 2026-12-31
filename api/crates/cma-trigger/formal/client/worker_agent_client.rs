@@ -166,9 +166,10 @@ pub fn check_worker_wait_sandbox_progress(status: SandboxStatus, failure: Option
     assert("x"@ =~= seq!['x']) by(compute);
     assert(vstd::utf8::encode_utf8("x"@).len() == 1) by(compute);
     assert(!'x'.is_whitespace());
+    assert('x' as u32 == 120) by(compute);
     let repair = worker_wait_sandbox_progress(SandboxStatus::Failed, false, Some(("service_not_granted", "x")));
     let observed = worker_wait_sandbox_progress(status, false, failure);
-    assert(repair == WaitSandboxProgress::RepairGrant("x") && match observed { WaitSandboxProgress::RepairGrant(id) => failure is Some && id@ == (failure->0).1@, _ => true }); // checks worker_wait_sandbox_progress_result with check_worker_wait_sandbox_progress in sandbox_wait_repairs_only_the_exact_admitted_service_refusal
+    assert((match repair { WaitSandboxProgress::RepairGrant(id) => id@ == "x"@, _ => false }) && match observed { WaitSandboxProgress::RepairGrant(id) => failure is Some && id@ == (failure->0).1@, _ => true }); // checks worker_wait_sandbox_progress_result with check_worker_wait_sandbox_progress in sandbox_wait_repairs_only_the_exact_admitted_service_refusal
     let retired = worker_wait_sandbox_progress(SandboxStatus::Retired, false, Some(("service_not_granted", "x")));
     assert(retired is Fail);
     let reused = worker_wait_sandbox_progress(SandboxStatus::Failed, true, Some(("service_not_granted", "x")));
@@ -210,13 +211,12 @@ pub fn check_worker_service_repair_observation(service: &str, observed: Option<(
         reveal_strlit("other");
     }
     let crossed = worker_service_repair_observation::<u32>("source-control", Some(("other", WorkerServiceStatus::Satisfied)));
-    assert(crossed == WorkerServiceRepair::Block(None)); // checks worker_service_repair_observation_result with check_worker_service_repair_observation in sandbox_service_repair_preserves_only_the_matching_observation
+    let action = worker_service_repair_observation(service, observed);
+    assert(crossed == WorkerServiceRepair::Block(None) && (action is Repair ==> observed is Some && (observed->0).0@ == service@ && (observed->0).1 is Satisfied)); // checks worker_service_repair_observation_result with check_worker_service_repair_observation in sandbox_service_repair_preserves_only_the_matching_observation
     let original = worker_service_repair_observation::<u32>("source-control", Some(("source-control", WorkerServiceStatus::Satisfied)));
     assert(original is Repair);
     let unmet = worker_service_repair_observation("source-control", Some(("source-control", WorkerServiceStatus::Unmet(23u32))));
     assert(unmet == WorkerServiceRepair::Block(Some(23)));
-    let action = worker_service_repair_observation(service, observed);
-    assert(action is Repair ==> observed is Some && (observed->0).0@ == service@ && (observed->0).1 is Satisfied);
 }
 
 pub fn check_worker_assigned_resource(assignment: WorkerResourceAssignment<u32>) {
