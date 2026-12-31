@@ -8,6 +8,9 @@ pub mod command_successor;
 #[doc(hidden)]
 pub mod command_successor_rules;
 pub mod image_update_admission;
+pub mod image_update_followup;
+#[doc(hidden)]
+pub mod image_update_followup_rules;
 #[doc(hidden)]
 pub mod image_update_permit;
 pub mod launch_repair_readback;

@@ -13,8 +13,6 @@ mod admission;
 pub(in crate::store) use cma_core_store::sandbox_transactions::image_update_admission::receiver_epoch;
 mod dispatch;
 pub(crate) use dispatch::ImageUpdateBatchDispatch;
-mod followup;
-pub(in crate::store) use followup::ImageUpdateFollowup;
 #[cfg(test)]
 mod late_target_tests;
 #[cfg(test)]

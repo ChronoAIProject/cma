@@ -5,22 +5,28 @@
 //! dispatcher. Every attempt is fenced by the Revive lease and the retained
 //! target, so the Revive publisher and the reconciler may both attempt it.
 
-use super::{read_sandbox, signed, ApplyError, MongoSandboxStore};
-use crate::store::agent_log_segments::transaction_scope::TransactionScope;
-use crate::store::sandbox_mongo::{commit_transaction, is_transient, CommitOutcome};
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use super::image_update_followup_rules::{
+    followup_aborts, followup_may_attempt, followup_member_named, followup_next,
+    followup_owner_epoch, followup_target, FollowupNext, FollowupRefusal, FollowupResult,
+    StoredOwnerEpoch,
+};
+use super::ApplyError;
+use crate::sandbox_storage::operation_readback::OperationCommitReadback;
+use crate::transaction_terminal::publication::{commit_transaction, CommitOutcome};
+use crate::transaction_terminal::GuardedTerminal as _;
+use crate::CoreStore;
+use cma_kit_mongo::{signed, transactions::is_transient};
+use futures_util::future::BoxFuture;
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::SandboxStatus;
+use layer2_core::sandbox::{lifecycle::ActiveOpLease, Sandbox, SandboxStatus};
 use layer2_core::SandboxId;
-use mongodb::bson::{doc, Bson};
+use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::ReadConcern;
-
-/// Bounded retries for transient transaction failures only.
-const TRANSIENT_ATTEMPTS: usize = 3;
+use mongodb::ClientSession;
 
 /// The result of one follow-up continuation.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum ImageUpdateFollowup {
+pub enum ImageUpdateFollowup {
     /// No Active Sandbox retains an admitted follow-up target.
     NotPending,
     /// Admitted Agent or Workspace work has not settled, a spend stop is in
@@ -36,21 +42,55 @@ enum Attempt {
     Retry,
 }
 
-impl MongoSandboxStore {
+/// The owner, epoch and time of one admission.
+#[derive(Debug, Clone, Copy)]
+pub struct FollowupAdmission<'a> {
+    pub owner_member: &'a str,
+    pub owner_epoch: u64,
+    pub admitted_at_ms: i64,
+}
+
+/// The staged Sandbox and its lease, or nothing when no target is pending.
+pub type StagedFollowup = Result<Option<(Sandbox, ActiveOpLease)>, ApplyError>;
+
+/// The caller's decoder, clock, admission step and wake.
+pub trait ImageUpdateFollowupStore: OperationCommitReadback {
+    fn decode_sandbox(&self, row: &Document) -> Result<Sandbox, SandboxStoreError>;
+
+    /// Read the database clock that times the admission.
+    fn server_time_ms(&self) -> BoxFuture<'_, Result<i64, SandboxStoreError>>;
+
+    /// Start the transaction and stage the update in it. The outer error
+    /// means that the transaction did not start.
+    fn stage_followup<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+        expected: &'a Sandbox,
+        admission: FollowupAdmission<'a>,
+    ) -> BoxFuture<'a, mongodb::error::Result<StagedFollowup>>;
+
+    fn wake_admission(&self);
+}
+
+impl CoreStore {
     /// Admit Op 8 for the target retained by a published Op 7.
-    pub(crate) async fn continue_image_update_followup(
+    // formal: blocked — Require an owner, then repeat a transient attempt within its bound. | MongoDB driver and async trait | Decided by sandbox_transactions::image_update_followup_rules::followup_member_named and sandbox_transactions::image_update_followup_rules::followup_may_attempt. | image_update_followup::an_unread_sandbox_is_not_continued
+    pub async fn continue_image_update_followup(
         &self,
+        records: &impl ImageUpdateFollowupStore,
         sandbox_id: &SandboxId,
         owner_member: &str,
     ) -> Result<ImageUpdateFollowup, SandboxStoreError> {
-        if owner_member.is_empty() {
+        if !followup_member_named(owner_member) {
             return Err(SandboxStoreError::InvalidTransaction(
                 "image update follow-up requires an owning member",
             ));
         }
-        for _ in 0..TRANSIENT_ATTEMPTS {
+        let mut started = 0;
+        while followup_may_attempt(started) {
+            started += 1;
             if let Attempt::Done(outcome) = self
-                .attempt_image_update_followup(sandbox_id, owner_member)
+                .attempt_image_update_followup(records, sandbox_id, owner_member)
                 .await?
             {
                 return Ok(outcome);
@@ -59,13 +99,15 @@ impl MongoSandboxStore {
         Ok(ImageUpdateFollowup::Deferred)
     }
 
+    // formal: blocked — Read the retained target, stage its admission and settle the commit. | MongoDB driver, BSON, async trait and Sandbox aggregate | Decided by sandbox_transactions::image_update_followup_rules::followup_target, sandbox_transactions::image_update_followup_rules::followup_owner_epoch, sandbox_transactions::image_update_followup_rules::followup_next and sandbox_transactions::image_update_followup_rules::followup_aborts. | image_update_followup::an_unread_sandbox_is_not_continued
     async fn attempt_image_update_followup(
         &self,
+        records: &impl ImageUpdateFollowupStore,
         sandbox_id: &SandboxId,
         owner_member: &str,
     ) -> Result<Attempt, SandboxStoreError> {
         let Some(row) = self
-            .sandboxes
+            .sandboxes()
             .find_one(doc! { "_id": sandbox_id.as_str() })
             .read_concern(ReadConcern::majority())
             .await
@@ -73,90 +115,74 @@ impl MongoSandboxStore {
         else {
             return Ok(Attempt::Done(ImageUpdateFollowup::NotPending));
         };
-        let expected = read_sandbox(&row)?;
-        let Some(target_image) = expected
-            .pending_followup_update()
-            .filter(|_| expected.status == SandboxStatus::Active)
-            .map(str::to_owned)
+        let expected = records.decode_sandbox(&row)?;
+        let Some(target_image) =
+            followup_target(expected.status, expected.pending_followup_update()).map(str::to_owned)
         else {
             return Ok(Attempt::Done(ImageUpdateFollowup::NotPending));
         };
         // Admission rechecks this epoch inside the transaction.
-        let owner_epoch = match row.get("owner_epoch") {
-            Some(Bson::Int32(epoch)) => u64::try_from(*epoch).ok().filter(|epoch| *epoch > 0),
-            Some(Bson::Int64(epoch)) => u64::try_from(*epoch).ok().filter(|epoch| *epoch > 0),
-            None => Some(1),
-            _ => None,
+        let owner_epoch = followup_owner_epoch(stored_owner_epoch(&row))
+            .ok_or_else(|| SandboxStoreError::Corrupt("invalid retained receiver epoch".into()))?;
+        let admission = FollowupAdmission {
+            owner_member,
+            owner_epoch,
+            admitted_at_ms: records.server_time_ms().await?,
+        };
+        let client = self.database().client();
+        let mut session = client.start_session().await.map_err(unavailable)?;
+        let (result, staged) = observe_staged(
+            records
+                .stage_followup(&mut session, &expected, admission)
+                .await,
+        );
+        if followup_aborts(result) {
+            session.abort_guarded().await.map_err(unavailable)?;
         }
-        .ok_or_else(|| SandboxStoreError::Corrupt("invalid retained receiver epoch".into()))?;
-        let admitted_at_ms = self
-            .sandbox_phases(SandboxStatus::Active.as_str())
-            .server_time_ms()
-            .await?;
-        let mut session = self.client.start_session().await.map_err(unavailable)?;
-        let scope = match TransactionScope::start(&mut session).await {
-            Ok(scope) => scope,
-            Err(error) if is_transient(&error) => return Ok(Attempt::Retry),
-            Err(error) => return Err(unavailable(error)),
-        };
-        let staged = self
-            .stage_image_update_followup(
-                scope,
-                &expected,
-                owner_member,
-                owner_epoch,
-                admitted_at_ms,
-            )
-            .await;
-        let (transaction, rotating, lease) = match staged {
-            Ok(Some(staged)) => staged,
-            Ok(None) => {
-                session.abort_guarded().await.map_err(unavailable)?;
-                return Ok(Attempt::Done(ImageUpdateFollowup::NotPending));
+        let (rotating, lease) = match (followup_next(result), staged) {
+            (FollowupNext::Commit, Ok(Some(staged))) => staged,
+            (FollowupNext::Retry, _) => return Ok(Attempt::Retry),
+            (FollowupNext::Defer, Err(reason)) => {
+                tracing::info!(
+                    sandbox_id = %sandbox_id,
+                    target_image = %target_image,
+                    reason = %reason,
+                    "image update follow-up deferred until admitted work settles"
+                );
+                return Ok(Attempt::Done(ImageUpdateFollowup::Deferred));
             }
-            Err(error) => {
-                session.abort_guarded().await.map_err(unavailable)?;
-                return match error {
-                    ApplyError::Driver(error) if is_transient(&error) => Ok(Attempt::Retry),
-                    ApplyError::Driver(error) => Err(unavailable(error)),
-                    ApplyError::Domain(
-                        reason @ (SandboxStoreError::Conflict
-                        | SandboxStoreError::LifecycleBusy { .. }
-                        | SandboxStoreError::Budget(_)),
-                    ) => {
-                        tracing::info!(
-                            sandbox_id = %sandbox_id,
-                            target_image = %target_image,
-                            reason = %reason,
-                            "image update follow-up deferred until admitted work settles"
-                        );
-                        Ok(Attempt::Done(ImageUpdateFollowup::Deferred))
-                    }
-                    ApplyError::Domain(error) => Err(error),
-                };
-            }
+            (_, Err(error)) => return Err(error),
+            (_, Ok(_)) => return Ok(Attempt::Done(ImageUpdateFollowup::NotPending)),
         };
-        match commit_transaction(transaction).await {
-            CommitOutcome::Committed => {}
-            CommitOutcome::Unknown(error) => {
+        let (result, error) = match commit_transaction(&mut session).await {
+            CommitOutcome::Committed => (FollowupResult::Committed, None),
+            CommitOutcome::Unknown(error) => (FollowupResult::CommitUnknown, Some(error)),
+            CommitOutcome::Retry(error) => (FollowupResult::CommitAborted, Some(error)),
+            CommitOutcome::Failed(error) => (FollowupResult::CommitUnresolved, Some(error)),
+        };
+        match (followup_next(result), error) {
+            (FollowupNext::Complete, _) => {}
+            (FollowupNext::Confirm, Some(error)) => {
                 let fence = signed(lease.op_fence, "follow-up update fence")
                     .map_err(SandboxStoreError::Corrupt)?;
-                self.read_sandbox_operation_commit(
-                    transaction,
-                    doc! {
-                        "_id": sandbox_id.as_str(),
-                        "status": SandboxStatus::Rotating.as_str(),
-                        "op_lease.op_id": &lease.op_id,
-                        "op_lease.op_fence": fence,
-                    },
-                    error,
-                )
-                .await?;
+                records
+                    .read_operation_commit(
+                        &session,
+                        doc! {
+                            "_id": sandbox_id.as_str(),
+                            "status": SandboxStatus::Rotating.as_str(),
+                            "op_lease.op_id": &lease.op_id,
+                            "op_lease.op_fence": fence,
+                        },
+                        error,
+                    )
+                    .await?;
             }
-            CommitOutcome::Retry(_) => return Ok(Attempt::Retry),
-            CommitOutcome::Failed(error) => return Err(unavailable(error)),
+            (FollowupNext::Retry, _) => return Ok(Attempt::Retry),
+            (_, Some(error)) => return Err(unavailable(error)),
+            (_, None) => return Err(SandboxStoreError::Conflict),
         }
-        self.sandbox_admitted.notify_one();
+        records.wake_admission();
         tracing::info!(
             sandbox_id = %sandbox_id,
             operation_id = %lease.op_id,
@@ -169,6 +195,54 @@ impl MongoSandboxStore {
     }
 }
 
+/// Observe the stored receiver epoch. A BSON null is a value of another type.
+// formal: blocked — Observe the driver's BSON variant and keep its full signed value. | BSON | The observed variant is judged by sandbox_transactions::image_update_followup_rules::followup_owner_epoch. | image_update_followup::a_stored_epoch_keeps_its_type_and_sign
+pub fn stored_owner_epoch(row: &Document) -> StoredOwnerEpoch {
+    match row.get("owner_epoch") {
+        None => StoredOwnerEpoch::Missing,
+        Some(Bson::Int32(epoch)) => StoredOwnerEpoch::Signed(i64::from(*epoch)),
+        Some(Bson::Int64(epoch)) => StoredOwnerEpoch::Signed(*epoch),
+        Some(_) => StoredOwnerEpoch::Other,
+    }
+}
+
+/// Name the result of one staged admission and keep its original error.
+// formal: blocked — Observe the driver's transient label and the variant of the refusal. | MongoDB driver error and SandboxStoreError | The observed result is judged by sandbox_transactions::image_update_followup_rules::followup_next and sandbox_transactions::image_update_followup_rules::followup_aborts. | image_update_followup::a_staged_result_keeps_its_original_error
+#[allow(clippy::type_complexity)]
+pub fn observe_staged(
+    staged: mongodb::error::Result<StagedFollowup>,
+) -> (
+    FollowupResult,
+    Result<Option<(Sandbox, ActiveOpLease)>, SandboxStoreError>,
+) {
+    match staged {
+        Err(error) => (
+            FollowupResult::StartFailed {
+                transient: is_transient(&error),
+            },
+            Err(unavailable(error)),
+        ),
+        Ok(Err(ApplyError::Driver(error))) => (
+            FollowupResult::StageFailed {
+                transient: is_transient(&error),
+            },
+            Err(unavailable(error)),
+        ),
+        Ok(Err(ApplyError::Domain(error))) => {
+            let refusal = match &error {
+                SandboxStoreError::Conflict => FollowupRefusal::Conflict,
+                SandboxStoreError::LifecycleBusy { .. } => FollowupRefusal::LifecycleBusy,
+                SandboxStoreError::Budget(_) => FollowupRefusal::Budget,
+                _ => FollowupRefusal::Other,
+            };
+            (FollowupResult::StageRefused(refusal), Err(error))
+        }
+        Ok(Ok(None)) => (FollowupResult::NotPending, Ok(None)),
+        Ok(Ok(staged)) => (FollowupResult::Staged, Ok(staged)),
+    }
+}
+
+// formal: no decision — Keep the driver's error text.
 fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }

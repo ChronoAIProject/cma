@@ -1,21 +1,21 @@
 #[path = "boundary/agent_access_owner_authority.rs"]
 mod agent_access_owner_authority;
-#[path = "boundary/legacy_work_step.rs"]
-mod legacy_work_step;
-#[path = "boundary/checkpoint_capture.rs"]
-mod checkpoint_capture;
-#[path = "boundary/guarded.rs"]
-mod guarded;
-#[path = "boundary/initial_worktree_claim.rs"]
-mod initial_worktree_claim;
-#[path = "boundary/child_writer_claim_diagnostics.rs"]
-mod child_writer_claim_diagnostics;
 #[path = "boundary/agent_access_worker.rs"]
 mod agent_access_worker;
 #[path = "boundary/agent_log_capture_rules.rs"]
 mod agent_log_capture_rules;
 #[path = "boundary/agent_log_strand_c.rs"]
 mod agent_log_strand_c;
+#[path = "boundary/checkpoint_capture.rs"]
+mod checkpoint_capture;
+#[path = "boundary/child_writer_claim_diagnostics.rs"]
+mod child_writer_claim_diagnostics;
+#[path = "boundary/guarded.rs"]
+mod guarded;
+#[path = "boundary/initial_worktree_claim.rs"]
+mod initial_worktree_claim;
+#[path = "boundary/legacy_work_step.rs"]
+mod legacy_work_step;
 #[path = "boundary/reconciliation_reason.rs"]
 mod reconciliation_reason;
 #[path = "boundary/restart_acceptance_receipt.rs"]
@@ -1293,6 +1293,8 @@ mod message_feedback;
 
 #[path = "boundary/image_update_admission.rs"]
 mod image_update_admission;
+#[path = "boundary/image_update_followup.rs"]
+mod image_update_followup;
 
 #[path = "boundary/delete_offline_path.rs"]
 mod delete_offline_path;

@@ -12,14 +12,57 @@ use cma_core_store::guarded::{
 use cma_core_store::sandbox_transactions::image_update_admission::{
     self, rules::AdmissionFence, ImageAdmissionWrite,
 };
+use cma_core_store::sandbox_transactions::image_update_followup::{
+    FollowupAdmission, ImageUpdateFollowupStore, StagedFollowup,
+};
+use futures_util::future::BoxFuture;
 use layer2_core::sandbox::lifecycle::{
     admit, ActiveOpLease, AdmissionDecision, AdmissionRequest, AdmissionState, MajorOpKind,
     SandboxStatus as OperationStatus,
 };
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Sandbox, SandboxEventKind, SandboxReviveCause, SandboxStatus};
-use mongodb::bson::{self, doc, Bson};
+use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::ClientSession;
+
+impl ImageUpdateFollowupStore for MongoSandboxStore {
+    fn decode_sandbox(&self, row: &Document) -> Result<Sandbox, SandboxStoreError> {
+        read_sandbox(row)
+    }
+
+    fn server_time_ms(&self) -> BoxFuture<'_, Result<i64, SandboxStoreError>> {
+        Box::pin(async move {
+            self.sandbox_phases(SandboxStatus::Active.as_str())
+                .server_time_ms()
+                .await
+        })
+    }
+
+    fn stage_followup<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+        expected: &'a Sandbox,
+        admission: FollowupAdmission<'a>,
+    ) -> BoxFuture<'a, mongodb::error::Result<StagedFollowup>> {
+        Box::pin(async move {
+            let scope = TransactionScope::start(session).await?;
+            let staged = self
+                .stage_image_update_followup(
+                    scope,
+                    expected,
+                    admission.owner_member,
+                    admission.owner_epoch,
+                    admission.admitted_at_ms,
+                )
+                .await;
+            Ok(staged.map(|staged| staged.map(|(_, rotating, lease)| (rotating, lease))))
+        })
+    }
+
+    fn wake_admission(&self) {
+        self.sandbox_admitted.notify_one();
+    }
+}
 
 impl MongoSandboxStore {
     /// Stage the exact Active admission and child parking in one scope.
