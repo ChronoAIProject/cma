@@ -2,9 +2,12 @@ use cma_kit_mongo::{read_record, record_bson};
 
 use crate::DOCUMENT_SCHEMA_VERSION;
 use layer2_core::sandbox::control::{SandboxControlError, SandboxControlRecord};
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, Bson, Document};
 use mongodb::options::IndexOptions;
 use mongodb::IndexModel;
+
+pub mod rules;
+use rules::{control_index_agrees, IndexValue};
 
 // formal: blocked — Encode the command record and exact indexed projections. | BSON and Sandbox control record | sandbox_controls_index_record_disagreement_and_forged_reservation_fail_closed
 pub fn document(record: &SandboxControlRecord) -> Result<Document, SandboxControlError> {
@@ -22,18 +25,27 @@ pub fn document(record: &SandboxControlRecord) -> Result<Document, SandboxContro
     })
 }
 
-// formal: blocked — Reject any disagreement between the stored record and the indexed fields. | BSON and Sandbox control record | sandbox_controls_index_record_disagreement_and_forged_reservation_fail_closed
+// formal: core — Reject any disagreement between the decoded record and its indexed fields. | BSON Document and retained record codec | Compare the original typed index projections after record validation. | rules::control_index_agrees
 pub fn read(value: &Document) -> Result<SandboxControlRecord, SandboxControlError> {
     let record: SandboxControlRecord =
         read_record(value, DOCUMENT_SCHEMA_VERSION).map_err(|_| SandboxControlError::Corrupt)?;
     let expected = document(&record)?;
-    if expected
-        .iter()
-        .any(|(key, field)| key != "record" && value.get(key) != Some(field))
-    {
+    if expected.iter().any(|(key, field)| {
+        !control_index_agrees(key, index_value(value.get(key)), index_value(Some(field)))
+    }) {
         return Err(SandboxControlError::Corrupt);
     }
     Ok(record)
+}
+
+// formal: no decision — Project the existing indexed BSON string, signed long or boolean tag.
+fn index_value(value: Option<&Bson>) -> IndexValue<'_> {
+    match value {
+        Some(Bson::String(text)) => IndexValue::Text(text),
+        Some(Bson::Int64(number)) => IndexValue::Signed(*number),
+        Some(Bson::Boolean(flag)) => IndexValue::Flag(*flag),
+        _ => IndexValue::Unusable,
+    }
 }
 
 // formal: blocked — Preserve the control ledger index names, key order, uniqueness and partial filters. | MongoDB index models | sandbox_control_indexes_preserve_order_keys_and_partial_filters

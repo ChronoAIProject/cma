@@ -728,3 +728,6 @@ mod failed_admission;
 
 #[path = "boundary/exclusive_sessions.rs"]
 mod exclusive_sessions;
+
+#[path = "boundary/control_records.rs"]
+mod control_records;
