@@ -3,11 +3,31 @@
 pub use cma_sandbox_domain::{
     first_message_shape::FirstMessageDelivery, lease::MajorOpKind, OpExecPhase,
 };
+use cma_types::admission::CapacityKind;
+use cma_usage::{admission::AdmissionRefusal, budget::BudgetError};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FirstMessageRefusal {
+    Budget(BudgetError),
+    SessionCapacity,
+    Invalid,
+}
+
+// Rule — Keep the exact budget refusal or active-session limit when retaining a first-message failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_message_refusal_rule(refusal, result)))]
+pub fn first_message_refusal(refusal: AdmissionRefusal) -> FirstMessageRefusal {
+    match refusal {
+        AdmissionRefusal::Budget(reason) => FirstMessageRefusal::Budget(reason),
+        AdmissionRefusal::Capacity(CapacityKind::ActiveSessions) => FirstMessageRefusal::SessionCapacity,
+        _ => FirstMessageRefusal::Invalid,
+    }
+}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]

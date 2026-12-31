@@ -1,4 +1,37 @@
 #[test]
+fn first_message_refusal_keeps_the_admitted_reason() {
+    use cma_conversation_service::first_message::rules::{
+        first_message_refusal, FirstMessageRefusal,
+    };
+    use cma_types::admission::CapacityKind;
+    use cma_usage::{admission::AdmissionRefusal, budget::BudgetError};
+
+    for reason in [
+        BudgetError::OwnerExhausted,
+        BudgetError::TurnExhausted,
+        BudgetError::Unavailable,
+        BudgetError::InvalidPolicy,
+        BudgetError::PlatformExhausted,
+    ] {
+        assert_eq!(
+            first_message_refusal(AdmissionRefusal::Budget(reason)),
+            FirstMessageRefusal::Budget(reason)
+        );
+    }
+    assert_eq!(
+        first_message_refusal(AdmissionRefusal::Capacity(CapacityKind::ActiveSessions)),
+        FirstMessageRefusal::SessionCapacity
+    );
+    for refused in [
+        AdmissionRefusal::Capacity(CapacityKind::Registrations),
+        AdmissionRefusal::Capacity(CapacityKind::RetainedHomes),
+        AdmissionRefusal::Paused,
+    ] {
+        assert_eq!(first_message_refusal(refused), FirstMessageRefusal::Invalid);
+    }
+}
+
+#[test]
 fn first_message_requires_exact_current_authority() {
     use cma_conversation_service::first_message::rules::{
         first_message_fence, first_message_route, first_message_worker, Dispatch, DispatchPlan,

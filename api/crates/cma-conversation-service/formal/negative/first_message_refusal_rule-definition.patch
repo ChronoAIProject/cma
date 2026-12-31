@@ -1,0 +1,7 @@
+--- a/src/first_message/rules_spec.rs
++++ b/src/first_message/rules_spec.rs
+@@ -5,3 +5,3 @@
+         FirstMessageRefusal::Budget(reason) => refusal == AdmissionRefusal::Budget(reason),
+-        FirstMessageRefusal::SessionCapacity => refusal == AdmissionRefusal::Capacity(CapacityKind::ActiveSessions),
++        FirstMessageRefusal::SessionCapacity => refusal == AdmissionRefusal::Capacity(CapacityKind::ActiveSessions) || refusal == AdmissionRefusal::Capacity(CapacityKind::RetainedHomes),
+         FirstMessageRefusal::Invalid => !(refusal is Budget) && refusal != AdmissionRefusal::Capacity(CapacityKind::ActiveSessions),

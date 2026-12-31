@@ -1,5 +1,13 @@
 verus! {
 
+pub open spec fn first_message_refusal_rule(refusal: AdmissionRefusal, result: FirstMessageRefusal) -> bool {
+    match result {
+        FirstMessageRefusal::Budget(reason) => refusal == AdmissionRefusal::Budget(reason),
+        FirstMessageRefusal::SessionCapacity => refusal == AdmissionRefusal::Capacity(CapacityKind::ActiveSessions),
+        FirstMessageRefusal::Invalid => !(refusal is Budget) && refusal != AdmissionRefusal::Capacity(CapacityKind::ActiveSessions),
+    }
+}
+
 pub open spec fn first_message_worker_rule(worker: Worker<'_>, lease: Option<Lease<'_>>, result: bool) -> bool {
     match lease {
         None => !result,

@@ -681,6 +681,8 @@ dependencies = [
  "cma-conversation-types",
  "cma-kit-http",
  "cma-sandbox-domain",
+ "cma-types",
+ "cma-usage",
  "futures-util",
  "http-body-util",
  "layer2-core",

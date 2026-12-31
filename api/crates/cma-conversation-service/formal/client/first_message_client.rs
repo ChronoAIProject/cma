@@ -3,11 +3,25 @@ use vstd::prelude::*;
 use cma_conversation_service::first_message::rules::{trigger_delivery, TriggerFence, TriggerOperation, TriggerProjection};
 use cma_conversation_service::first_message::rules::{
     first_message_fence, first_message_route, first_message_sequence, first_message_settlement,
-    first_message_worker, ActiveWork, FirstMessageDelivery, Dispatch, DispatchPlan, Lease, MajorOpKind,
-    OpExecPhase, SendResult, SequencePlan, Settlement, Worker,
+    first_message_refusal, first_message_worker, ActiveWork, Dispatch, DispatchPlan,
+    FirstMessageDelivery, FirstMessageRefusal, Lease, MajorOpKind, OpExecPhase, SendResult,
+    SequencePlan, Settlement, Worker,
 };
+use cma_types::admission::CapacityKind;
+use cma_usage::{admission::AdmissionRefusal, budget::BudgetError};
 
 verus! {
+
+pub fn check_first_message_refusal(refusal: AdmissionRefusal) {
+    let home = first_message_refusal(AdmissionRefusal::Capacity(CapacityKind::RetainedHomes));
+    assert(home is Invalid); // checks first_message_refusal_rule with first_message_client::check_first_message_refusal in first_message::first_message_refusal_keeps_the_admitted_reason
+    let session = first_message_refusal(AdmissionRefusal::Capacity(CapacityKind::ActiveSessions));
+    assert(session is SessionCapacity);
+    let budget = first_message_refusal(AdmissionRefusal::Budget(BudgetError::TurnExhausted));
+    assert(budget == FirstMessageRefusal::Budget(BudgetError::TurnExhausted));
+    let actual = first_message_refusal(refusal);
+    assert(actual is SessionCapacity <==> refusal == AdmissionRefusal::Capacity(CapacityKind::ActiveSessions));
+}
 
 pub fn check_first_message_worker(worker: Worker<'_>, lease: Option<Lease<'_>>) {
     let holder = Worker { holder: "A", fence: 7 };

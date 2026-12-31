@@ -14,6 +14,8 @@ axum = { workspace = true }
 cma-kit-http = { path = "../cma-kit-http" }
 cma-conversation-types = { workspace = true }
 cma-sandbox-domain = { workspace = true }
+cma-types = { workspace = true }
+cma-usage = { workspace = true }
 layer2-core = { workspace = true }
 reqwest = { workspace = true }
 ring = { workspace = true }
@@ -176,6 +178,11 @@ items = [
     "first_message",
     "first_message::rules",
     "first_message::rules::Worker",
+    "first_message::rules::first_message_refusal",
+    "first_message::rules::FirstMessageRefusal",
+    "first_message::rules::FirstMessageRefusal::Budget",
+    "first_message::rules::FirstMessageRefusal::SessionCapacity",
+    "first_message::rules::FirstMessageRefusal::Invalid",
     "first_message::rules::Worker::holder",
     "first_message::rules::Worker::fence",
     "first_message::rules::Lease",

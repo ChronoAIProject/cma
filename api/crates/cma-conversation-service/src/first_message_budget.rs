@@ -1,11 +1,14 @@
 use super::*;
+use crate::first_message::rules::{first_message_refusal, FirstMessageRefusal};
+use cma_usage::admission::AdmissionRefusal;
 
 impl AgentOperationService {
+    // formal: core — Keep the current worker and store the exact admitted budget or active-session refusal. | first_message::rules::first_message_refusal
     pub(super) async fn refuse_first_message_admission(
         &self,
         current: &Agent,
         authority: &AgentWorkAuthority,
-        reason: crate::admission::AdmissionRefusal,
+        reason: AdmissionRefusal,
     ) -> Result<FirstMessageDispatchOutcome, AgentOperationError> {
         require_work_authority(current, authority)?;
         let at = now_rfc3339();
@@ -15,14 +18,10 @@ impl AgentOperationService {
             .first_message
             .as_mut()
             .ok_or_else(|| AgentOperationError::Corrupt("first message disappeared".into()))?;
-        match reason {
-            crate::admission::AdmissionRefusal::Budget(reason) => {
-                record.refuse_budget(reason, at.clone())
-            }
-            crate::admission::AdmissionRefusal::Capacity(
-                crate::admission::CapacityKind::ActiveSessions,
-            ) => record.refuse_session_capacity(at.clone()),
-            _ => {
+        match first_message_refusal(reason) {
+            FirstMessageRefusal::Budget(reason) => record.refuse_budget(reason, at.clone()),
+            FirstMessageRefusal::SessionCapacity => record.refuse_session_capacity(at.clone()),
+            FirstMessageRefusal::Invalid => {
                 return Err(AgentOperationError::Corrupt(
                     "invalid first message refusal".into(),
                 ))
