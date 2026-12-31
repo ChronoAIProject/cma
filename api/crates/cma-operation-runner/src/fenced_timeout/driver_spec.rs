@@ -172,6 +172,22 @@ pub open spec fn startup_open_transition_witness_result<W>(
     &&& (result.0.1 is Some ==> result.0.1 == Some(witness))
 }
 
+pub open spec fn startup_open_pin_completion_result<W, E>(
+    attempt: StartupTransactionOutcome<(Confirmed<()>, Option<W>), E>,
+    result: StartupOpenPinCompletion<W, E>,
+) -> bool {
+    match result {
+        StartupOpenPinCompletion::Confirmed(confirmed) =>
+            attempt matches StartupTransactionOutcome::Settled((saved, _)) && confirmed == saved,
+        StartupOpenPinCompletion::Readback(witness) =>
+            attempt matches StartupTransactionOutcome::Unknown((_, Some(saved)), _) && witness == saved,
+        StartupOpenPinCompletion::DriverError(error) =>
+            (attempt matches StartupTransactionOutcome::Exhausted(saved) && error == saved)
+                || (attempt matches StartupTransactionOutcome::Unknown((_, None), saved) && error == saved),
+        StartupOpenPinCompletion::Deadline => attempt is Deadline,
+    }
+}
+
 pub open spec fn startup_readback_confirmation_result<T, E>(
     commit: CommitResolution<E>, scope_current: bool, receipt: T, result: Option<Confirmed<T>>,
 ) -> bool {

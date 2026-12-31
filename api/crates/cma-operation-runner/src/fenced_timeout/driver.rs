@@ -426,6 +426,45 @@ pub fn startup_open_transition_witness<W>(
     }
 }
 
+/// Settlement evidence from the existing startup transaction driver.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum StartupTransactionOutcome<T, E> {
+    Settled(T),
+    Unknown(T, E),
+    Exhausted(E),
+    Deadline,
+}
+
+/// The effect that follows the attempted Open pin transaction.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupOpenPinCompletion<W, E> {
+    Confirmed(Confirmed<()>),
+    Readback(W),
+    DriverError(E),
+    Deadline,
+}
+
+/// Rule — An unknown Open commit can request readback only with its exact witness.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_open_pin_completion_result(attempt, result)))]
+pub fn startup_open_pin_completion<W, E>(
+    attempt: StartupTransactionOutcome<(Confirmed<()>, Option<W>), E>,
+) -> StartupOpenPinCompletion<W, E> {
+    match attempt {
+        StartupTransactionOutcome::Settled((confirmation, _)) => {
+            StartupOpenPinCompletion::Confirmed(confirmation)
+        }
+        StartupTransactionOutcome::Unknown((_, Some(witness)), _) => {
+            StartupOpenPinCompletion::Readback(witness)
+        }
+        StartupTransactionOutcome::Exhausted(error)
+        | StartupTransactionOutcome::Unknown((_, None), error) => {
+            StartupOpenPinCompletion::DriverError(error)
+        }
+        StartupTransactionOutcome::Deadline => StartupOpenPinCompletion::Deadline,
+    }
+}
+
 /// Rule — Only a successful read with pinned Open material may proceed to the live scope check.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_open_material_result(observed, result)))]
 pub fn require_startup_open_material<M, E>(

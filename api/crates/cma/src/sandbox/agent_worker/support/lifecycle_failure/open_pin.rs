@@ -1,12 +1,13 @@
 use super::*;
 use crate::store::agent_ownership::FenceError;
-use crate::store::agent_worker_transaction::startup_transaction::{self, Outcome, WriteError};
+use crate::store::agent_worker_transaction::startup_transaction::{self, WriteError};
 use crate::store::startup_open::{
     record_skills, resolved_skills, RECORD_SKILLS, RESOLVED_SKILLS, SKILL_FAILURE,
 };
 use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
 use cma_operation_runner::fenced_timeout::{
-    startup_open_transition_witness, startup_store_context_matches, startup_store_owner_matches,
+    startup_open_pin_completion, startup_open_transition_witness, startup_store_context_matches,
+    startup_store_owner_matches, StartupOpenPinCompletion,
 };
 use cma_operation_runner::ownership::OwnerIdentity;
 use layer2_core::agent_ownership::execution_authority;
@@ -45,14 +46,15 @@ impl ScopedTimeout<'_> {
             },
         )
         .await?;
-        match attempt {
-            Outcome::Settled((confirmed, _)) => Ok(confirmed),
-            Outcome::Deadline => Err(startup_transaction::deadline_error()),
-            Outcome::Exhausted(error) => Err(startup_transaction::driver_error(error)),
-            Outcome::Unknown((_, Some(witness)), _) => {
+        match startup_open_pin_completion(attempt) {
+            StartupOpenPinCompletion::Confirmed(confirmed) => Ok(confirmed),
+            StartupOpenPinCompletion::Deadline => Err(startup_transaction::deadline_error()),
+            StartupOpenPinCompletion::DriverError(error) => {
+                Err(startup_transaction::driver_error(error))
+            }
+            StartupOpenPinCompletion::Readback(witness) => {
                 self.reconcile_update(context, witness).await
             }
-            Outcome::Unknown((_, None), error) => Err(startup_transaction::driver_error(error)),
         }
     }
 

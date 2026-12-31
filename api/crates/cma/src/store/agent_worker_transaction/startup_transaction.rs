@@ -12,17 +12,13 @@ use crate::store::{
     transaction_terminal::{run_admitted_until_settled, AdmittedTransaction},
 };
 use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_operation_runner::fenced_timeout::StartupTransactionOutcome;
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{execution_authority, STORE_DEADLINE_MS};
 use std::time::Duration;
 use tokio::time::{timeout_at, Instant};
 
-pub(crate) enum Outcome<T> {
-    Settled(T),
-    Unknown(T, mongodb::error::Error),
-    Exhausted(mongodb::error::Error),
-    Deadline,
-}
+pub(crate) type Outcome<T> = StartupTransactionOutcome<T, mongodb::error::Error>;
 
 enum Attempt<T> {
     Settled(T),
