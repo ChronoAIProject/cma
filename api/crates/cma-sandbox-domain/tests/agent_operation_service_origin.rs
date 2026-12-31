@@ -1,0 +1,67 @@
+use cma_sandbox_domain::agent_operation::{AgentOperationIntent, AgentOperationRecord};
+use cma_sandbox_domain::agent_setting_record::AgentSettings;
+use cma_sandbox_domain::profiles::{PermissionLevel, ThinkingEffort};
+use cma_sandbox_domain::SandboxModelError;
+
+#[test]
+fn service_origin_keeps_parsed_url_and_raw_spelling_rules() {
+    let construct = |origin: &str| {
+        AgentOperationRecord::new(
+            1,
+            2,
+            3,
+            AgentOperationIntent::RefreshContext {
+                service_origin: Some(origin.into()),
+                revision: 1,
+                readiness_receipt: "a".repeat(64),
+                guidance: "guidance".into(),
+                previous_guidance: vec![],
+                settings: AgentSettings {
+                    model: "model".into(),
+                    reasoning_effort: ThinkingEffort::Low,
+                    permission_mode: PermissionLevel::Guarded,
+                    system_prompt: None,
+                },
+                working_directory: None,
+            },
+            "2026-01-02T03:04:05Z".into(),
+        )
+    };
+
+    let maximum = format!("https://example.com/{}", "./".repeat(1014));
+    assert_eq!(maximum.len(), 2048);
+    for origin in [
+        "HTTPS://Example.COM",
+        "https://example.com:444/",
+        "https://example.com/./",
+        maximum.as_str(),
+    ] {
+        let record = construct(origin).unwrap();
+        assert!(
+            matches!(record.intent, AgentOperationIntent::RefreshContext {
+            service_origin: Some(retained), ..
+        } if retained == origin)
+        );
+    }
+    for origin in [
+        "http://example.com",
+        "https://name@example.com",
+        "https://:pass@example.com",
+        "https://example.com/path",
+        "https://example.com/?",
+        "https://example.com/#",
+        " https://example.com",
+        "https://example.com ",
+        "not a URL",
+    ] {
+        assert_eq!(
+            construct(origin),
+            Err(SandboxModelError::invalid_value("agent.operation.intent")),
+            "{origin:?}",
+        );
+    }
+    assert_eq!(
+        construct(&(maximum + ".")),
+        Err(SandboxModelError::invalid_value("agent.operation.intent")),
+    );
+}

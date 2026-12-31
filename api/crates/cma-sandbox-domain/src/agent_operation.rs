@@ -15,6 +15,7 @@ use crate::agent_setting_record::AgentSettings;
 
 pub mod admission;
 pub mod failure;
+pub mod service_origin;
 
 pub use cma_conversation_types::sandbox::{AgentApprovalDecision, AgentOperationKind};
 
@@ -396,17 +397,20 @@ fn hex_sha256(value: &[u8]) -> String {
     format!("{:x}", Sha256::digest(value))
 }
 
-// formal: open — Prove the policy over parsed URL components and the original input.
+// formal: core — Forward the original spelling and URL parser fields to the checked origin rule. | agent_operation::service_origin::valid_operation_service_origin
 fn valid_service_origin(origin: &str) -> bool {
     url::Url::parse(origin).is_ok_and(|url| {
-        url.scheme() == "https"
-            && url.host_str().is_some()
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.path() == "/"
-            && url.query().is_none()
-            && url.fragment().is_none()
-            && origin.len() <= 2048
-            && origin.trim() == origin
+        service_origin::valid_operation_service_origin(
+            origin,
+            service_origin::ServiceOriginParts {
+                scheme: url.scheme(),
+                host: url.host_str(),
+                username: url.username(),
+                password: url.password(),
+                path: url.path(),
+                query: url.query(),
+                fragment: url.fragment(),
+            },
+        )
     })
 }
