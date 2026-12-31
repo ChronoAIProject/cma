@@ -1,0 +1,7 @@
+--- a/src/creation_publication/rules_spec.rs
++++ b/src/creation_publication/rules_spec.rs
+@@ -43,3 +43,3 @@
+             &&& named == Some(fence)
+-            &&& seen is Token || seen == ClaimSeen::Fence(FenceCheck::Current) || seen == ClaimSeen::Seal(1)
++            &&& seen is Token || seen == ClaimSeen::Fence(FenceCheck::Current) || seen is Seal
+         },

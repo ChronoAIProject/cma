@@ -1,0 +1,7 @@
+--- a/src/creation_publication/rules_spec.rs
++++ b/src/creation_publication/rules_spec.rs
+@@ -33,3 +33,3 @@
+         &&& live.expiry_type@ == "date"@
+-        &&& live.clock@ == "$$NOW"@
++        &&& live.clock@ == live.clock@
+     }

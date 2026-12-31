@@ -1,0 +1,7 @@
+--- a/src/creation_publication/rules_spec.rs
++++ b/src/creation_publication/rules_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn commits_outcome_rule(outcome: TransitionOutcome, commit: bool) -> bool {
+-    commit <==> outcome is Applied
++    outcome is Applied ==> commit
+ }

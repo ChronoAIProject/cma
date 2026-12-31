@@ -1,0 +1,7 @@
+--- a/src/creation_publication/rules.rs
++++ b/src/creation_publication/rules.rs
+@@ -35,3 +35,3 @@
+         if token[index] == b':' {
+-            return Some(index);
++            return Some(index - 1);
+         }

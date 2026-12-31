@@ -1,0 +1,7 @@
+--- a/src/creation_publication/rules_spec.rs
++++ b/src/creation_publication/rules_spec.rs
+@@ -80,3 +80,3 @@
+             &&& fence == Some(own)
+-            &&& own_lease(origin, lease)
++            &&& origin is Lifecycle
+             &&& lease == Some((id, token))

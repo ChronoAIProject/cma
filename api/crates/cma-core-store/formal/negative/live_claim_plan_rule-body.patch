@@ -1,0 +1,7 @@
+--- a/src/creation_publication/rules.rs
++++ b/src/creation_publication/rules.rs
+@@ -74,3 +74,3 @@
+         expiry_type: "date",
+-        clock: "$$NOW",
++        clock: "$$CLUSTER_TIME",
+     })

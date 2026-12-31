@@ -1,0 +1,7 @@
+--- a/src/creation_publication/rules_spec.rs
++++ b/src/creation_publication/rules_spec.rs
+@@ -61,3 +61,3 @@
+         CommitResolution::Retry(error) => confirmed == Err::<(), E>(error),
+-        CommitResolution::Unknown(error) => confirmed == Err::<(), E>(error),
++        CommitResolution::Unknown(error) => true,
+         CommitResolution::Failed(error) => confirmed == Err::<(), E>(error),

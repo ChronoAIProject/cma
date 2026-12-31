@@ -1,0 +1,7 @@
+--- a/src/creation_publication/rules.rs
++++ b/src/creation_publication/rules.rs
+@@ -171,3 +171,3 @@
+ pub fn settlement_attempt(attempt: u32) -> bool {
+-    attempt < 4
++    attempt <= 4
+ }

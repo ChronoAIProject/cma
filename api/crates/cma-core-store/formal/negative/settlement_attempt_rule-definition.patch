@@ -1,0 +1,7 @@
+--- a/src/creation_publication/rules_spec.rs
++++ b/src/creation_publication/rules_spec.rs
+@@ -92,3 +92,3 @@
+ pub open spec fn settlement_attempt_rule(attempt: u32, more: bool) -> bool {
+-    more <==> attempt < 4
++    attempt < 4 ==> more
+ }

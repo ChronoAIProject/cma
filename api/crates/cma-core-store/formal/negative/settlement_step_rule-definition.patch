@@ -1,0 +1,7 @@
+--- a/src/creation_publication/rules_spec.rs
++++ b/src/creation_publication/rules_spec.rs
+@@ -105,3 +105,3 @@
+         SettlementEnd::Sent(CommitResolution::Retry(_)) => step is Again,
+-        SettlementEnd::Sent(CommitResolution::Unknown(error)) => step == SettlementStep::<W, E>::Unacknowledged(error),
++        SettlementEnd::Sent(CommitResolution::Unknown(error)) => step is Unacknowledged || step is Again,
+         SettlementEnd::Sent(CommitResolution::Failed(error)) => step == SettlementStep::<W, E>::Unavailable(error),

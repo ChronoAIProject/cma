@@ -1,0 +1,7 @@
+--- a/src/creation_publication/rules.rs
++++ b/src/creation_publication/rules.rs
+@@ -45,3 +45,3 @@
+     match fence {
+-        Some(fence) if !holder.is_empty() && fence > 0 => Some(fence),
++        Some(fence) if !holder.is_empty() && fence >= 0 => Some(fence),
+         _ => None,
