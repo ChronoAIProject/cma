@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::agent_work::{last_allocated_work_fence, ordinary_work_owner_matches};
 use crate::execution::ProvisioningExecution;
 use crate::lease::ActiveOpLease;
 use crate::store::work_lease::WorkAuthorityProtocol;
@@ -40,9 +41,9 @@ pub struct WorkspaceWorkState {
 
 impl WorkspaceWorkState {
     /// Return the last allocated fence, including on a terminal Workspace.
-    // formal: open — Prove the last nonzero fence or its absence.
+    // formal: core — Pass the original next fence to the nonzero predecessor rule. | agent_work::fence::last_allocated_work_fence
     pub fn last_fence(&self) -> Option<u64> {
-        self.next_fence.checked_sub(1).filter(|fence| *fence > 0)
+        last_allocated_work_fence(self.next_fence)
     }
 
     pub fn new(ready_at: String) -> Self {
@@ -69,11 +70,13 @@ impl WorkspaceWorkState {
         self.op_lease = lease;
     }
 
-    // formal: open — Prove exact holder and fence equality on the existing lease.
+    // formal: core — Pass the original ordinary lease holder and fence. | agent_work::fence::ordinary_work_owner_matches
     pub fn owns(&self, holder: &str, fence: u64) -> bool {
-        self.lease
-            .as_ref()
-            .is_some_and(|lease| lease.holder == holder && lease.fence == fence)
+        ordinary_work_owner_matches(
+            self.lease.as_ref().map(|lease| (lease.holder.as_str(), lease.fence)),
+            holder,
+            fence,
+        )
     }
 
     /// Reset scheduling at a numbered operation's admission or settlement.

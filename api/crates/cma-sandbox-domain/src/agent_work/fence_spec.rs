@@ -18,4 +18,21 @@ pub open spec fn work_control_fence_rule(
     }
 }
 
+
+pub open spec fn ordinary_work_owner_rule(
+    lease: Option<(&str, u64)>, holder: &str, fence: u64, matches: bool,
+) -> bool {
+    matches <==> match lease {
+        Some((retained_holder, retained_fence)) => retained_holder@ == holder@ && retained_fence == fence,
+        None => false,
+    }
+}
+
+pub open spec fn last_work_fence_rule(next: u64, result: Option<u64>) -> bool {
+    match result {
+        None => next <= 1,
+        Some(fence) => fence > 0 && fence as int + 1 == next as int,
+    }
+}
+
 }

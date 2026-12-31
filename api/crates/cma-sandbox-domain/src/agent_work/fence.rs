@@ -27,3 +27,22 @@ pub fn work_control_fence(operation: u64, next_work: u64, successor: u64) -> Opt
     }
     Some(fence)
 }
+
+/// Match both fields of a present ordinary lease.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches => ensures ordinary_work_owner_rule(lease, holder, fence, matches)))]
+pub fn ordinary_work_owner_matches(lease: Option<(&str, u64)>, holder: &str, fence: u64) -> bool {
+    match lease {
+        Some((retained_holder, retained_fence)) => retained_holder == holder && retained_fence == fence,
+        None => false,
+    }
+}
+
+/// Zero is never an allocated fence, including in a retained record with next fence one.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures last_work_fence_rule(next, result)))]
+pub fn last_allocated_work_fence(next: u64) -> Option<u64> {
+    if next > 1 {
+        Some(next - 1)
+    } else {
+        None
+    }
+}

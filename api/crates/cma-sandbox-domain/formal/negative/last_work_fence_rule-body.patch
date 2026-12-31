@@ -1,0 +1,7 @@
+--- a/src/agent_work/fence.rs
++++ b/src/agent_work/fence.rs
+@@ -42,3 +42,3 @@
+ pub fn last_allocated_work_fence(next: u64) -> Option<u64> {
+-    if next > 1 {
++    if next > 2 {
+         Some(next - 1)
