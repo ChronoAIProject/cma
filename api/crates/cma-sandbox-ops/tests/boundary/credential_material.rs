@@ -396,6 +396,45 @@ fn issuance_record_keeps_durable_wire_forms() {
 }
 
 #[test]
+fn issuance_resume_reads_the_retained_record_and_live_sandbox() {
+    use IssuanceResume::{Foreign, New, Observe, Replay, Uncertain};
+
+    let (mut sandbox, _) = super::runtime_authority_fixture();
+    sandbox.credential.key_generation = 6;
+    let mut record = CredentialIssuance {
+        operation_id: "original".into(),
+        sandbox_id: sandbox.id.clone(),
+        owner: sandbox.owner.clone(),
+        generation: 7,
+        identity: IssuanceIdentity::LegacyUnobserved,
+        owner_authority: None,
+        original_holder: "holder".into(),
+        original_fence: 12,
+        created_at: "2026-12-31T02:00:00Z".into(),
+        next_check_at: "2026-12-31T02:00:30Z".into(),
+        state: IssuanceState::Unknown,
+    };
+    assert_eq!(record.resume(&sandbox, "original", 7, true), Uncertain);
+    assert_eq!(record.resume(&sandbox, "original", 7, false), Observe);
+    assert_eq!(record.resume(&sandbox, "successor", 8, true), Uncertain);
+
+    record.state = IssuanceState::Accepted;
+    assert_eq!(record.resume(&sandbox, "original", 7, true), Replay);
+    assert_eq!(record.resume(&sandbox, "foreign", 7, true), Uncertain);
+    assert_eq!(record.resume(&sandbox, "foreign", 7, false), Replay);
+    assert_eq!(record.resume(&sandbox, "successor", 8, true), Uncertain);
+    sandbox.credential.key_generation = record.generation;
+    assert_eq!(record.resume(&sandbox, "successor", 8, true), New);
+
+    let mut foreign = record.clone();
+    foreign.sandbox_id.0.push_str("-other");
+    assert_eq!(foreign.resume(&sandbox, "original", 7, true), Foreign);
+    foreign.sandbox_id = record.sandbox_id.clone();
+    foreign.owner.0.push_str("-other");
+    assert_eq!(foreign.resume(&sandbox, "original", 7, true), Foreign);
+}
+
+#[test]
 fn issuance_scope_current_rule() {
     assert!(issuance_scope_current(8, 7, true));
     assert!(!issuance_scope_current(7, 7, true));
