@@ -1,5 +1,5 @@
 use cma_core_store::sandbox_storage::desktop_lease_evidence::rules::{
-    desktop_evidence_clock, desktop_lease_clear, desktop_lease_expiry, desktop_lease_identity, desktop_lease_milliseconds, desktop_lease_shape, desktop_scan_row, ObservedVersion,
+    desktop_evidence_clock, desktop_lease_clear, desktop_lease_expiry, desktop_lease_identity, desktop_lease_milliseconds, desktop_lease_shape, desktop_query_readiness, desktop_row_refusal, desktop_scan_row, ObservedVersion,
 };
 use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
@@ -97,5 +97,27 @@ verus! {
             && (candidate.spec_bytes().len() != 20 ==> observed is None)
             && (observed matches Some(millis) ==> millis >= 0 && millis % 1000 == 0);
         assert(exact); // checks desktop_evidence_clock_rule with desktop_lease_evidence_client::linked_desktop_evidence_clock in desktop_lease_evidence::source_clock_validates_utc_and_preserves_exact_milliseconds
+    }
+
+    pub fn linked_desktop_query_readiness(now: i64, invalid: u32, open: u32) {
+        let missed = desktop_query_readiness(None,
+            || -> (value: bool) requires false, ensures value, { true }, invalid, open);
+        let held = desktop_query_readiness(Some(29),
+            || -> (value: bool) ensures value, { true }, invalid, open);
+        let ready = desktop_query_readiness(Some(now),
+            || -> (value: bool) ensures !value, { false }, invalid, open);
+        assert(missed == Err(invalid) && held == Err(open) && ready == Ok(now)); // checks desktop_query_readiness_rule with desktop_lease_evidence_client::linked_desktop_query_readiness in desktop_lease_evidence::rejects_an_invalid_clock_before_observing_local_sessions
+    }
+
+    pub fn linked_desktop_row_refusal(expired: Option<bool>, live: u32, unclear: u32) {
+        let classified = desktop_row_refusal(expired, live, unclear);
+        let cleared = desktop_row_refusal(Some(true), 13u32, 17u32);
+        let held = desktop_row_refusal(Some(false), 13u32, 17u32);
+        let missing = desktop_row_refusal(None, 13u32, 17u32);
+        let ghost exact = ((classified is None) <==> expired == Some(true))
+            && (expired == Some(false) ==> classified == Some(live))
+            && (expired is None ==> classified == Some(unclear))
+            && cleared is None && held == Some(13) && missing == Some(17);
+        assert(exact); // checks desktop_row_refusal_rule with desktop_lease_evidence_client::linked_desktop_row_refusal in desktop_lease_evidence::only_an_expired_row_allows_the_scan_to_continue
     }
 }

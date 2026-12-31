@@ -113,3 +113,32 @@ pub fn desktop_lease_clear<T>(refusal: Option<T>) -> bool {
 pub fn desktop_evidence_clock(stamp: &str) -> Option<i64> {
     desktop_lease_milliseconds(seconds_from_rfc3339(stamp)?)
 }
+
+/// Qualify the clock before observing whether the requested Sandbox has a local session.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires clock.is_some() ==> local_session.requires(()),
+    ensures desktop_query_readiness_rule(clock, local_session, invalid_clock, open_session, result)
+))]
+pub fn desktop_query_readiness<E>(
+    clock: Option<i64>,
+    local_session: impl FnOnce() -> bool,
+    invalid_clock: E,
+    open_session: E,
+) -> Result<i64, E> {
+    let now = clock.ok_or(invalid_clock)?;
+    if local_session() {
+        Err(open_session)
+    } else {
+        Ok(now)
+    }
+}
+
+/// Continue only past an expired row. A live or unclear row keeps its original refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures desktop_row_refusal_rule(expired, live, unclear, result)))]
+pub fn desktop_row_refusal<E>(expired: Option<bool>, live: E, unclear: E) -> Option<E> {
+    match expired {
+        Some(true) => None,
+        Some(false) => Some(live),
+        None => Some(unclear),
+    }
+}

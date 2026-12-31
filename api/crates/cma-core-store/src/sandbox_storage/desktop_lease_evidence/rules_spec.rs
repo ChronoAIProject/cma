@@ -57,4 +57,23 @@ verus! {
         &&& (result matches Some(millis) ==> (millis >= 0 && millis % 1000 == 0
             && utc_text_result(stamp, Some(millis as u64 / 1000))))
     }
+
+    #[verifier::prophetic]
+    pub open spec fn desktop_query_readiness_rule<E, F: FnOnce() -> bool>(
+        clock: Option<i64>, local_session: F, invalid_clock: E, open_session: E, result: Result<i64, E>,
+    ) -> bool {
+        match clock {
+            None => result == Err(invalid_clock),
+            Some(now) => exists |open: bool| #[trigger] local_session.ensures((), open)
+                && if open { result == Err(open_session) } else { result == Ok(now) },
+        }
+    }
+
+    pub open spec fn desktop_row_refusal_rule<E>(
+        expired: Option<bool>, live: E, unclear: E, result: Option<E>,
+    ) -> bool {
+        &&& ((result is None) <==> expired == Some(true))
+        &&& (expired == Some(false) ==> result == Some(live))
+        &&& (expired is None ==> result == Some(unclear))
+    }
 }

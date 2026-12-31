@@ -14,7 +14,8 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 pub mod rules;
 use rules::{
     desktop_evidence_clock as stamp_ms, desktop_lease_clear, desktop_lease_expiry,
-    desktop_lease_identity, desktop_lease_shape, desktop_scan_row, LeaseShape, ObservedVersion,
+    desktop_lease_identity, desktop_lease_shape, desktop_query_readiness, desktop_row_refusal,
+    desktop_scan_row, LeaseShape, ObservedVersion,
 };
 
 pub const EXPIRY_INDEX: &str = "sandbox_session_expiry";
@@ -36,19 +37,22 @@ impl CoreStore {
         Ok(desktop_lease_clear(refusal))
     }
 
-    // formal: blocked — Observe the clock, local session and MongoDB cursor in the original order. Call desktop_scan_row before decoding every row.
+    // formal: core — Apply the checked clock and local-session gate before querying the existing cursor. | MongoDB cursor and local session registry | Keep cursor and row decoder errors and stop at the first checked refusal. | sandbox_storage::desktop_lease_evidence::rules::desktop_query_readiness
     pub async fn desktop_lease_refusal(
         &self,
         sandbox: &SandboxId,
         observed_at: &str,
         session: &mut ClientSession,
     ) -> mongodb::error::Result<Option<Refusal>> {
-        let Some(observed_at_ms) = stamp_ms(observed_at) else {
-            return Ok(blocked("invalid_observation", Refusal::InvalidActivityTime));
+        let observed_at_ms = match desktop_query_readiness(
+            stamp_ms(observed_at),
+            || has_open_desktop_session(sandbox),
+            ("invalid_observation", Refusal::InvalidActivityTime),
+            ("local_session", Refusal::OpenSession),
+        ) {
+            Ok(observed_at_ms) => observed_at_ms,
+            Err((reason, refusal)) => return Ok(blocked(reason, refusal)),
         };
-        if has_open_desktop_session(sandbox) {
-            return Ok(blocked("local_session", Refusal::OpenSession));
-        }
         // An expiry predicate could omit corrupt rows. Bound the complete metadata
         // set instead, with the extra row proving when the limit was exceeded.
         let mut rows = self
@@ -66,15 +70,12 @@ impl CoreStore {
             };
             seen = next;
             let row = rows.deserialize_current()?;
-            match expired(&row, sandbox, observed_at_ms) {
-                Some(true) => {}
-                Some(false) => return Ok(blocked("live_lease", Refusal::OpenSession)),
-                None => {
-                    return Ok(blocked(
-                        "indeterminate_lease",
-                        Refusal::SessionEvidenceUnclear,
-                    ))
-                }
+            if let Some((reason, refusal)) = desktop_row_refusal(
+                expired(&row, sandbox, observed_at_ms),
+                ("live_lease", Refusal::OpenSession),
+                ("indeterminate_lease", Refusal::SessionEvidenceUnclear),
+            ) {
+                return Ok(blocked(reason, refusal));
             }
         }
         Ok(None)

@@ -121,3 +121,41 @@ fn source_clock_validates_utc_and_preserves_exact_milliseconds() {
         assert_eq!(desktop_evidence_clock(invalid), None);
     }
 }
+
+#[test]
+fn rejects_an_invalid_clock_before_observing_local_sessions() {
+    use cma_core_store::sandbox_storage::desktop_lease_evidence::rules::desktop_query_readiness;
+
+    assert_eq!(
+        desktop_query_readiness(
+            None,
+            || panic!("invalid clock observed session"),
+            "clock",
+            "open"
+        ),
+        Err("clock")
+    );
+    assert_eq!(
+        desktop_query_readiness(Some(29), || true, "clock", "open"),
+        Err("open")
+    );
+    assert_eq!(
+        desktop_query_readiness(Some(29), || false, "clock", "open"),
+        Ok(29)
+    );
+}
+
+#[test]
+fn only_an_expired_row_allows_the_scan_to_continue() {
+    use cma_core_store::sandbox_storage::desktop_lease_evidence::rules::desktop_row_refusal;
+
+    assert_eq!(desktop_row_refusal(Some(true), "live", "unclear"), None);
+    assert_eq!(
+        desktop_row_refusal(Some(false), "live", "unclear"),
+        Some("live")
+    );
+    assert_eq!(
+        desktop_row_refusal(None, "live", "unclear"),
+        Some("unclear")
+    );
+}
