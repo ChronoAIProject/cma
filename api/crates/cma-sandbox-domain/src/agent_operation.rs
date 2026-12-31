@@ -13,7 +13,7 @@ use crate::agent_operation_delivery::{
 };
 use crate::agent_setting_record::AgentSettings;
 
-const MAX_APPROVAL_ID_BYTES: usize = 512;
+pub mod admission;
 pub mod failure;
 
 pub use cma_conversation_types::sandbox::{AgentApprovalDecision, AgentOperationKind};
@@ -65,17 +65,16 @@ impl AgentOperationIntent {
         }
     }
 
-    // formal: open — Prove the exact approval-ID refusal and constructor projection.
+    // formal: core — Preserve the approved identifier and chosen decision in the retained variant. | agent_operation::admission::admit_operation_approval
     pub fn answer_approval(
         approval_id: String,
         decision: AgentApprovalDecision,
     ) -> Result<Self, SandboxModelError> {
-        let intent = Self::AnswerApproval {
+        let (approval_id, decision) = admission::admit_operation_approval(approval_id, decision)?;
+        Ok(Self::AnswerApproval {
             approval_id,
             decision,
-        };
-        intent.validate()?;
-        Ok(intent)
+        })
     }
 
     // formal: open — Prove every payload variant maps to its operation kind.
@@ -130,9 +129,7 @@ impl AgentOperationIntent {
             }
             Self::Interrupt => true,
             Self::AnswerApproval { approval_id, .. } => {
-                !approval_id.trim().is_empty()
-                    && approval_id.len() <= MAX_APPROVAL_ID_BYTES
-                    && !approval_id.chars().any(char::is_control)
+                admission::valid_operation_approval_id(approval_id)
             }
         };
         valid
@@ -389,12 +386,9 @@ impl AgentOperationRecord {
     }
 }
 
-// formal: open — Prove the exact 64-byte lowercase hex language.
+// formal: core — Check the retained digest with the shared lowercase hexadecimal rule. | agent_operation::admission::valid_operation_digest
 fn valid_sha256(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    admission::valid_operation_digest(value)
 }
 
 // formal: no decision — Render the sha2::Sha256 library digest in lowercase hexadecimal.
