@@ -1,0 +1,5 @@
+--- a/src/title_sanitize_spec.rs
++++ b/src/title_sanitize_spec.rs
+@@ -42,1 +42,1 @@
+-    is_break <==> character == '\r' || character == '\n'
++    true

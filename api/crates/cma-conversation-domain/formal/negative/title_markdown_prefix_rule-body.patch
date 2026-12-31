@@ -1,0 +1,5 @@
+--- a/src/title_sanitize.rs
++++ b/src/title_sanitize.rs
+@@ -116,1 +116,1 @@
+-        Some('>' | '-' | '+' | '*') => Some(1),
++        Some('>' | '-' | '+' | '*') => Some(2),

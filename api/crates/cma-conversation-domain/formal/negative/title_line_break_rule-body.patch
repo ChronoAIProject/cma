@@ -1,0 +1,5 @@
+--- a/src/title_sanitize.rs
++++ b/src/title_sanitize.rs
+@@ -81,1 +81,1 @@
+-    matches!(character, '\r' | '\n')
++    matches!(character, '\n')

@@ -93,3 +93,10 @@ pub use agent_interface_capabilities::{
     project_agent_interface_capabilities, AgentInterfaceCapabilities,
     AgentInterfaceCapabilitySource,
 };
+
+mod title_sanitize;
+pub use title_sanitize::{
+    is_decorative_symbol, is_ornament, is_wrapper_pair, sanitized_title, title_control,
+    title_has_visible_text, title_hash, title_line_break, title_markdown_prefix,
+    title_markdown_suffix, title_stable, title_wrapper_bounds,
+};

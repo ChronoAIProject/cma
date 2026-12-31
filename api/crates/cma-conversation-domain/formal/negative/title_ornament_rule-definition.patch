@@ -1,0 +1,7 @@
+--- a/src/title_sanitize_spec.rs
++++ b/src/title_sanitize_spec.rs
+@@ -32,3 +32,3 @@
+     let markup = matches!(character, '#' | '*' | '_' | '~' | '=' | '|' | '>' | '`' | '"' | '\'');
+-    ornament == (character.is_whitespace() || title_decorative_symbols(character) || markup)
++    ornament ==> (character.is_whitespace() || title_decorative_symbols(character) || markup)
+ }

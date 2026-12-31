@@ -1,0 +1,7 @@
+--- a/src/title_sanitize_spec.rs
++++ b/src/title_sanitize_spec.rs
+@@ -27,3 +27,3 @@
+ pub open spec fn title_decorative_symbol_rule(character: char, decorative: bool) -> bool {
+-    decorative == title_decorative_symbols(character)
++    decorative == title_decorative_symbols(character) || (character == '#' && decorative)
+ }

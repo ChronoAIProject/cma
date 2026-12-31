@@ -1,0 +1,7 @@
+--- a/src/title_sanitize_spec.rs
++++ b/src/title_sanitize_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn title_visible_text_rule(value: &str, visible: bool) -> bool {
+-    visible <==> exists |i: int| 0 <= i < value@.len()
++    visible ==> exists |i: int| 0 <= i < value@.len()
+         && title_ornament_rule(#[trigger] value@[i], false)

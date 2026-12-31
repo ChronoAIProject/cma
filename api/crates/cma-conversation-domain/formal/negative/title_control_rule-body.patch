@@ -1,0 +1,5 @@
+--- a/src/title_sanitize.rs
++++ b/src/title_sanitize.rs
+@@ -86,1 +86,1 @@
+-    matches!(character as u32, 0..=31 | 127..=159)
++    matches!(character as u32, 0..=31 | 127..=160)

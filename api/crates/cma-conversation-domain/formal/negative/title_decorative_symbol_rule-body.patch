@@ -1,0 +1,7 @@
+--- a/src/title_sanitize.rs
++++ b/src/title_sanitize.rs
+@@ -125,3 +125,3 @@
+             | '\u{2727}'
+-            | '\u{2728}'
++            | '\u{2729}'
+     )

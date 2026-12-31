@@ -166,6 +166,24 @@ items = [
     "project_agent_interface_capabilities",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Normalize titles using their first visible line, original Markdown delimiters and scalar limit."
+items = [
+    "sanitized_title",
+    "title_line_break",
+    "title_control",
+    "title_hash",
+    "title_stable",
+    "title_markdown_prefix",
+    "title_markdown_suffix",
+    "title_wrapper_bounds",
+    "is_wrapper_pair",
+    "is_decorative_symbol",
+    "is_ornament",
+    "title_has_visible_text",
+]
+
 [[package.metadata.cma.does_not]]
 check = "clippy"
 text = "Keep ambient observations and operations outside the conversation decisions."

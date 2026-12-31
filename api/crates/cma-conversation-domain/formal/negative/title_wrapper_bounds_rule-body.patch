@@ -1,0 +1,5 @@
+--- a/src/title_sanitize.rs
++++ b/src/title_sanitize.rs
+@@ -138,1 +138,1 @@
+-    if last_offset >= width && is_wrapper_pair(first, last) {
++    if last_offset >= width {

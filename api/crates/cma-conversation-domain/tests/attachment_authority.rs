@@ -94,3 +94,8 @@ mod reply_preview;
 
 #[path = "boundary/agent_interface_capabilities.rs"]
 mod agent_interface_capabilities;
+
+#[path = "boundary/title_sanitize.rs"]
+mod title_sanitize;
+#[path = "boundary/title_edges.rs"]
+mod title_edges;

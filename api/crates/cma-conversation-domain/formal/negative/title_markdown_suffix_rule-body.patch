@@ -1,0 +1,5 @@
+--- a/src/title_sanitize.rs
++++ b/src/title_sanitize.rs
+@@ -129,1 +129,1 @@
+-        length.checked_sub(hashes)
++        length.checked_sub(1)
