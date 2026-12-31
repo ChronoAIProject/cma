@@ -1,21 +1,24 @@
 //! Normalize reported file diffs into the existing bounded textual output surface.
-use crate::ToolCallContent;
+use agent_client_protocol_schema::v1::ToolCallContent;
 use similar::{ChangeTag, TextDiff};
 use std::fmt::Write as _;
 
-const LIMIT: usize = 16 * 1024;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("tool_diff_spec.rs");
+
 struct BoundedText {
     text: String,
     truncated: bool,
 }
+
 impl std::fmt::Write for BoundedText {
+    // formal: core — Append only the exact prefix that fits and signal truncation. | Formatting boundary | The writer applies the proved UTF-8 append plan to the original input and used length. | tool_diff::diff_append
     fn write_str(&mut self, value: &str) -> std::fmt::Result {
-        let mut end = value.len().min(LIMIT.saturating_sub(self.text.len()));
-        while !value.is_char_boundary(end) {
-            end -= 1;
-        }
-        self.text.push_str(&value[..end]);
-        if end < value.len() {
+        let plan = diff_append(value.as_bytes(), self.text.len());
+        self.text.push_str(&value[..plan.bytes]);
+        if plan.truncated {
             self.truncated = true;
             Err(std::fmt::Error)
         } else {
@@ -24,10 +27,12 @@ impl std::fmt::Write for BoundedText {
     }
 }
 
-pub(crate) fn reported_diffs(content: &[ToolCallContent]) -> Option<String> {
+// formal: core — Render all selected file diffs with the original independent budget. | Diff library and clock | The diff producer and clock supply the file observations, and the proved mode selects the aggregate report. | tool_diff::diff_report_mode
+pub fn reported_diffs(content: &[ToolCallContent]) -> Option<String> {
     reported_diffs_with_budget(content, || std::time::Duration::from_millis(50))
 }
 
+// formal: core — Report counts only from complete observations and retain every selected diff. | ACP, diff library, clock and formatted output | Map original library observations to the report mode and exact count rules and emit the fixed messages. | tool_diff::diff_report_mode
 fn reported_diffs_with_budget(
     content: &[ToolCallContent],
     mut budget: impl FnMut() -> std::time::Duration,
@@ -44,89 +49,195 @@ fn reported_diffs_with_budget(
                 .deadline(deadline)
                 .diff_lines(value.old_text.as_deref().unwrap_or(""), &value.new_text);
             let exact = std::time::Instant::now() < deadline;
-            let mut added = 0_u64;
-            let mut removed = 0_u64;
+            let mut lines = DiffLineCounts {
+                added: 0,
+                removed: 0,
+            };
             for change in diff.iter_all_changes() {
-                match change.tag() {
-                    ChangeTag::Insert => added += 1,
-                    ChangeTag::Delete => removed += 1,
-                    ChangeTag::Equal => (),
-                }
+                let change = match change.tag() {
+                    ChangeTag::Insert => DiffLineChange::Add,
+                    ChangeTag::Delete => DiffLineChange::Remove,
+                    ChangeTag::Equal => DiffLineChange::Same,
+                };
+                lines = diff_line(lines, change).expect("diff line count fits u64");
             }
-            (
-                serde_json::to_string(&value.path.to_string_lossy())
-                    .expect("file path is serializable"),
-                diff,
-                added,
-                removed,
-                exact,
-            )
+            let path = serde_json::to_string(&value.path.to_string_lossy())
+                .expect("file path is serializable");
+            ((path, diff), FileDiffCounts { lines, exact })
         })
         .collect();
-    if diffs.is_empty() {
-        return None;
-    }
+
     let mut output = BoundedText {
         text: String::new(),
         truncated: false,
     };
-    if diffs.iter().all(|(_, _, _, _, exact)| *exact) {
-        let added: u64 = diffs.iter().map(|(_, _, added, _, _)| added).sum();
-        let removed: u64 = diffs.iter().map(|(_, _, _, removed, _)| removed).sum();
-        let _ = writeln!(output, "File changes: {} +{added} −{removed}", diffs.len());
-    } else {
-        let _ = writeln!(output, "File changes: {} counts unavailable", diffs.len());
+    match diff_report_mode(&diffs) {
+        DiffReportMode::Empty => return None,
+        DiffReportMode::Exact => {
+            let totals = diff_total_lines(&diffs).expect("total diff line count fits u64");
+            let _ = writeln!(
+                output,
+                "File changes: {} +{} −{}",
+                diffs.len(),
+                totals.added,
+                totals.removed
+            );
+        }
+        DiffReportMode::Incomplete => {
+            let _ = writeln!(output, "File changes: {} counts unavailable", diffs.len());
+        }
     }
-    for (path, _, added, removed, exact) in &diffs {
-        if *exact {
-            let _ = writeln!(output, "File: {path} +{added} −{removed}");
+    for ((path, _), counts) in &diffs {
+        if counts.exact {
+            let _ = writeln!(
+                output,
+                "File: {path} +{} −{}",
+                counts.lines.added, counts.lines.removed
+            );
         } else {
             let _ = writeln!(output, "File: {path} counts unavailable");
         }
     }
-    for (path, diff, _, _, _) in &diffs {
+    for ((path, diff), _) in &diffs {
         let _ = write!(output, "{}", diff.unified_diff().header(path, path));
     }
-    // The core's unchanged 16 KiB budget remains authoritative, including its
-    // existing truncation flag. Four-byte UTF-8 boundaries cannot hide overflow.
     if output.truncated {
         output.text.push_str("\n[truncated]");
     }
     Some(output.text)
 }
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const DIFF_TEXT_LIMIT: usize = 16 * 1024;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    fn fields(values: serde_json::Value) -> crate::ToolCallUpdateFields {
-        serde_json::from_value(serde_json::json!({"content":values})).unwrap()
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DiffAppend {
+    pub bytes: usize,
+    pub truncated: bool,
+}
+
+// Rule — Return the longest prefix within the remaining budget that ends on a UTF-8 boundary.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan =>
+    ensures diff_append_rule(input@, written, plan),
+))]
+pub fn diff_append(input: &[u8], written: usize) -> DiffAppend {
+    let budget = DIFF_TEXT_LIMIT.saturating_sub(written);
+    let max_end = input.len().min(budget);
+    let mut end = max_end;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            input@.len() == input.len(),
+            max_end == min(input@.len() as int, max(0, 16384 - (written as int))),
+            end <= max_end <= input.len(),
+            forall|n: int| end < n <= max_end ==> !diff_char_boundary(input@, n),
+        decreases end
+    ))]
+    while end > 0 && end < input.len() && 0x80 <= input[end] && input[end] <= 0xBF {
+        end -= 1;
     }
-    #[test]
-    fn projects_added_updated_and_deleted_files_with_exact_line_counts() {
-        let fields = fields(serde_json::json!([
-            {"type":"diff","path":"/home/cma/app.js","oldText":"same\nold\n","newText":"same\nnew\nextra\n"},
-            {"type":"diff","path":"/home/cma/new.txt","newText":"created\n"},
-            {"type":"diff","path":"/home/cma/old.txt","oldText":"removed\n","newText":""}
-        ]));
-        let values = crate::reported_tool_text(&fields);
-        let text = values[0].as_ref();
-        assert!(text.starts_with("File changes: 3 +3 −2\n"));
-        assert!(text.contains("File: \"/home/cma/app.js\" +2 −1\n"));
-        assert!(text.contains("-old\n+new\n+extra\n"));
-        assert!(text.contains("+created\n"));
-        assert!(text.contains("-removed\n"));
+    DiffAppend {
+        bytes: end,
+        truncated: end < input.len(),
     }
-    #[test]
-    fn preserves_text_and_signals_bounded_diff_truncation() {
-        let fields = fields(serde_json::json!([
-            {"type":"content","content":{"type":"text","text":"original output"}},
-            {"type":"diff","path":"/home/cma/large.txt","newText":"line\n".repeat(10000)}
-        ]));
-        let values = crate::reported_tool_text(&fields);
-        assert!(values[0].starts_with("File changes: 1 +10000 −0"));
-        assert!(values[0].len() > LIMIT && values[0].len() < LIMIT + 20);
-        assert_eq!(values[1], "original output");
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct DiffLineCounts {
+    pub added: u64,
+    pub removed: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum DiffLineChange {
+    Add,
+    Remove,
+    Same,
+}
+
+// Rule — Count exactly the inserted or deleted line observed by the diff library.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures diff_line_rule(before, change, result),
+))]
+pub fn diff_line(before: DiffLineCounts, change: DiffLineChange) -> Option<DiffLineCounts> {
+    let mut result = before;
+    match change {
+        DiffLineChange::Add => match before.added.checked_add(1) {
+            Some(added) => result.added = added,
+            None => return None,
+        },
+        DiffLineChange::Remove => match before.removed.checked_add(1) {
+            Some(removed) => result.removed = removed,
+            None => return None,
+        },
+        DiffLineChange::Same => {}
     }
+    Some(result)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct FileDiffCounts {
+    pub lines: DiffLineCounts,
+    pub exact: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DiffReportMode {
+    Empty,
+    Exact,
+    Incomplete,
+}
+
+// Rule — Totals are publishable only if at least one diff exists and every observed count is exact.
+#[cfg_attr(verus_keep_ghost, verus_spec(mode =>
+    ensures diff_report_mode_rule(files@, mode),
+))]
+pub fn diff_report_mode<T>(files: &[(T, FileDiffCounts)]) -> DiffReportMode {
+    if files.is_empty() {
+        return DiffReportMode::Empty;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= files.len(),
+            forall|n: int| 0 <= n < index ==> #[trigger] files@[n].1.exact,
+        decreases files.len() - index,
+    ))]
+    while index < files.len() {
+        if !files[index].1.exact {
+            return DiffReportMode::Incomplete;
+        }
+        index += 1;
+    }
+    DiffReportMode::Exact
+}
+
+// Rule — Total the two observed counters over the same file sequence, or refuse an overflowing sum.
+#[cfg_attr(verus_keep_ghost, verus_spec(total =>
+    ensures diff_total_lines_rule(files@, total),
+))]
+pub fn diff_total_lines<T>(files: &[(T, FileDiffCounts)]) -> Option<DiffLineCounts> {
+    let mut total = DiffLineCounts {
+        added: 0,
+        removed: 0,
+    };
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= files.len(),
+            (total.added as int, total.removed as int) == diff_counts_through(files@, index as int),
+            forall|n: int| 0 <= n <= index ==> #[trigger] diff_counts_fit(files@, n),
+        decreases files.len() - index,
+    ))]
+    while index < files.len() {
+        let lines = files[index].1.lines;
+        let added = total.added.checked_add(lines.added)?;
+        let removed = total.removed.checked_add(lines.removed)?;
+        total = DiffLineCounts { added, removed };
+        index += 1;
+    }
+    Some(total)
 }
 
 #[cfg(test)]
@@ -134,7 +245,7 @@ mod budget_tests {
     use super::*;
     #[test]
     fn degraded_file_has_no_exact_totals_and_does_not_spend_the_next_files_budget() {
-        let fields: crate::ToolCallUpdateFields =
+        let fields: agent_client_protocol_schema::v1::ToolCallUpdateFields =
             serde_json::from_value(serde_json::json!({"content":[
                 {"type":"diff", "path":"first", "oldText":"a\nb\nc\n", "newText":"a\nx\nc\n"},
                 {"type":"diff", "path":"second", "oldText":"before\n", "newText":"after\n"}

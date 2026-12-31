@@ -26,3 +26,6 @@ mod deliverable_output;
 
 #[path = "boundary/runtime_startup.rs"]
 mod runtime_startup;
+
+#[path = "boundary/tool_diff.rs"]
+mod tool_diff;

@@ -1,0 +1,7 @@
+--- a/src/tool_diff.rs
++++ b/src/tool_diff.rs
+@@ -169,3 +169,3 @@
+         DiffLineChange::Remove => match before.removed.checked_add(1) {
+-            Some(removed) => result.removed = removed,
++            Some(removed) => result.added = removed,
+             None => return None,

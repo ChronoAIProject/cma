@@ -1,0 +1,7 @@
+--- a/src/tool_diff.rs
++++ b/src/tool_diff.rs
+@@ -239,3 +239,3 @@
+     }
+-    Some(total)
++    Some(DiffLineCounts { added: total.added, removed: total.added })
+ }

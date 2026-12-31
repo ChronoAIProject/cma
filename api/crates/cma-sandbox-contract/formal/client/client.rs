@@ -13,6 +13,7 @@ mod deliverable_output_client;
 mod file_read_diagnostics_client;
 mod file_receiver_retry_client;
 mod provider_selection_client;
+mod tool_diff_client;
 mod workspace_prepare_observation_client;
 
 verus! {
