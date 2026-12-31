@@ -34,6 +34,7 @@ pub mod agent_log_transcript;
 pub mod agent_observation_lease;
 pub mod agent_observation_refresh_round;
 pub mod agent_output_generation;
+pub mod agent_receiver_pause;
 pub mod agent_restart_dispatch;
 pub mod agent_restart_predecessor;
 pub mod agent_restart_receipt;

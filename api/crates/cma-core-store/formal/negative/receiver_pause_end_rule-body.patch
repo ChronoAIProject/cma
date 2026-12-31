@@ -1,0 +1,6 @@
+--- a/src/agent_receiver_pause/rules.rs
++++ b/src/agent_receiver_pause/rules.rs
+@@ -296,3 +296,2 @@
+         && same_digest(kept.digest, stored.digest)
+-        && same_digest(kept.receipt, stored.receipt)
+ }
