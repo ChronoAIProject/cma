@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/policy_fence.rs
++++ b/src/agent_capacity_recovery/policy_fence.rs
+@@ -24,3 +24,3 @@
+ pub fn recovery_share_count_fits(count: usize, limit: usize) -> bool {
+-    count <= limit
++    count < limit
+ }
