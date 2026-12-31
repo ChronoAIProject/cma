@@ -1,27 +1,41 @@
-//! Attribution and receipts for the separate command ledger. These are server
-//! records, never accepted in place of authenticated command authorization.
+//! Server-created descriptions and acceptance facts for the command ledger.
 
-use crate::sandbox::agent_io::AgentCommandPolicy as _;
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
-use crate::ids::{AgentCommandId, AgentResponseId};
-use crate::sandbox::AgentOperationError;
-use crate::AgentId;
+use cma_types::ids::{AgentCommandId, AgentResponseId};
+use cma_types::AgentId;
 
-use super::{AgentCommand, AGENT_IO_SCHEMA_VERSION};
+use super::interaction_continuation::ExternalEventContinuation;
+use super::{AgentAuthorizationRevision, AgentCommand, AgentCommandSource, ExternalEventContext};
 
-pub use crate::resource_access::{ResourceActor as AgentActor, ResourceOwner as AgentOwner};
+pub use cma_types::resource_access::{ResourceActor as AgentActor, ResourceOwner as AgentOwner};
 
-pub use cma_conversation_types::sandbox::agent_io::{
-    AgentAuthorizationRevision, AgentCommandSource, AgentResponseStatus, AgentSourceKind,
-    GUILD_LAUNCH_AUTHORITY_PREFIX,
-};
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgentCommandEnvelope {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub continuation: Option<super::ExternalEventContinuation>,
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    serde(
+        deny_unknown_fields,
+        bound(
+            deserialize = "Context: Deserialize<'de>, Metadata: Deserialize<'de> + Default, Proof: Deserialize<'de>"
+        )
+    )
+)]
+pub struct AgentCommandEnvelope<
+    Context = ExternalEventContext,
+    Metadata = BTreeMap<String, String>,
+    Proof = serde_json::Value,
+> {
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub continuation: Option<ExternalEventContinuation<Proof>>,
     pub schema_version: u16,
     pub command_id: AgentCommandId,
     pub agent_id: AgentId,
@@ -31,92 +45,14 @@ pub struct AgentCommandEnvelope {
     pub correlation_id: String,
     pub request_fingerprint: String,
     pub authorization: AgentAuthorizationRevision,
-    pub command: AgentCommand,
-}
-
-impl AgentCommandEnvelope {
-    /// The actor of such a command is the owner, as for the owner's own
-    /// input, so only this authority tells the two apart.
-    pub fn has_guild_launch_authority(&self) -> bool {
-        self.authorization.has_guild_launch_authority()
-    }
-
-    pub fn guild_launch_grant(&self) -> Option<&str> {
-        self.authorization.guild_launch_grant()
-    }
-
-    pub fn has_startup_command_authority(&self) -> bool {
-        self.authorization.has_startup_command_authority()
-    }
-
-    pub fn startup_command_operation(&self) -> Option<&str> {
-        self.authorization.startup_command_operation()
-    }
-
-    pub fn is_first_message(&self) -> bool {
-        cma_conversation_types::sandbox::agent_io::is_first_message(&self.actor, self.source.kind)
-    }
-
-    pub fn is_ordinary_append(&self) -> bool {
-        self.is_interactive_followup()
-            && matches!(
-                self.command,
-                AgentCommand::Message {
-                    order: super::AgentInputOrder::Append,
-                    ..
-                }
-            )
-    }
-
-    pub fn is_interactive_followup(&self) -> bool {
-        self.continuation.is_none()
-            && matches!(
-                self.source.kind,
-                AgentSourceKind::UserInterface | AgentSourceKind::Api
-            )
-            && matches!(
-                self.command,
-                AgentCommand::Message {
-                    order: super::AgentInputOrder::Append
-                        | super::AgentInputOrder::InterruptAfterTurn { .. },
-                    ..
-                }
-            )
-    }
-
-    /// Integrity checking is not authorization. Only the authorization service
-    /// may select these identity fields before the ledger writes this record.
-    pub fn validate_integrity(&self) -> Result<(), AgentOperationError> {
-        if self.continuation.as_ref().is_some_and(|proof| proof.validate().is_err()
-            || self.authorization.grant_revision != Some(proof.binding_generation)
-            || !self.authorization.authority_id.starts_with("binding:")
-            || !matches!(&self.command, AgentCommand::Message { input, order: super::AgentInputOrder::Append, metadata }
-                if input.external_event().is_none() && metadata.is_empty())) {
-            return Err(AgentOperationError::Corrupt("input continuation provenance is invalid".into()));
-        }
-        if self.schema_version != AGENT_IO_SCHEMA_VERSION
-            || self.command_id.as_str().is_empty()
-            || self.agent_id.as_str().is_empty()
-            || self.correlation_id.trim().is_empty()
-            || self.correlation_id.len() > 256
-            || self.authorization.authority_id.trim().is_empty()
-            || self.authorization.policy_revision == 0
-            || self.authorization.grant_revision == Some(0)
-            || !self.authorization.valid_replay_principal()
-            || self.request_fingerprint != self.command.fingerprint()?
-        {
-            return Err(AgentOperationError::Corrupt(
-                "command envelope integrity is invalid".into(),
-            ));
-        }
-        Ok(())
-    }
+    pub command: AgentCommand<Context, Metadata>,
 }
 
 /// Immutable acceptance facts. Delivery confirmation is separate from turn
 /// completion, and a live stream is not evidence that this receipt was stored.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AdmissionReceipt {
     pub envelope: AgentCommandEnvelope,
     pub response_id: Option<AgentResponseId>,
@@ -125,26 +61,61 @@ pub struct AdmissionReceipt {
     pub event_cursor: u64,
 }
 
-impl AdmissionReceipt {
-    pub fn validate_integrity(&self) -> Result<(), AgentOperationError> {
-        self.envelope.validate_integrity()?;
-        if self.agent_order == 0
-            || crate::seconds_from_rfc3339(&self.admitted_at).is_none()
-            || (matches!(self.envelope.command, AgentCommand::Message { .. })
-                && self.response_id.is_none())
-            || self
-                .response_id
-                .as_ref()
-                .is_some_and(|id| id.as_str().is_empty())
-        {
-            return Err(AgentOperationError::Corrupt(
-                "admission receipt integrity is invalid".into(),
-            ));
+impl AgentCommandEnvelope {
+    // formal: core — Identify the retained Guild launch authority. | UTF-8 bytes | Use the authorization of this envelope. | sandbox::agent_io::command_authority::guild_authority_suffix
+    pub fn has_guild_launch_authority(&self) -> bool {
+        self.authorization.has_guild_launch_authority()
+    }
+
+    // formal: core — Borrow the original Guild grant. | UTF-8 bytes | Use the authorization of this envelope. | sandbox::agent_io::command_authority::guild_authority_suffix
+    pub fn guild_launch_grant(&self) -> Option<&str> {
+        self.authorization.guild_launch_grant()
+    }
+
+    // formal: core — Identify the retained startup namespace. | UTF-8 bytes | Use the authorization of this envelope. | sandbox::agent_io::command_authority::startup_authority_present
+    pub fn has_startup_command_authority(&self) -> bool {
+        self.authorization.has_startup_command_authority()
+    }
+
+    // formal: core — Borrow the original startup operation. | UTF-8 bytes | Use the authorization of this envelope. | sandbox::agent_io::command_authority::startup_operation_suffix
+    pub fn startup_command_operation(&self) -> Option<&str> {
+        self.authorization.startup_command_operation()
+    }
+
+    // formal: core — Classify the first message from the retained actor and source. | serde_json::Value and BTreeMap | Pass both original fields to the checked selector. | sandbox::agent_io::first_message::is_first_message
+    pub fn is_first_message(&self) -> bool {
+        super::is_first_message(&self.actor, self.source.kind)
+    }
+
+    // formal: core — Select ordinary appends. | serde_json::Value and BTreeMap | Forward the original continuation, source and command. | sandbox::agent_io::admission_selectors::ordinary_append
+    pub fn is_ordinary_append(&self) -> bool {
+        super::admission_selectors::ordinary_append(
+            &self.continuation,
+            self.source.kind,
+            &self.command,
+        )
+    }
+
+    // formal: core — Select interactive follow-ups. | serde_json::Value and BTreeMap | Forward the original continuation, source and command. | sandbox::agent_io::admission_selectors::interactive_followup
+    pub fn is_interactive_followup(&self) -> bool {
+        super::admission_selectors::interactive_followup(
+            &self.continuation,
+            self.source.kind,
+            &self.command,
+        )
+    }
+
+    // formal: core — Give server provenance precedence over supplied metadata. | BTreeMap | Collect the proved pairs, clone the selected message map or return an empty map. | sandbox::agent_io::admission_metadata::response_metadata_plan
+    pub fn response_metadata(&self) -> BTreeMap<String, String> {
+        use super::admission_metadata::{response_metadata_plan, ResponseMetadata};
+
+        match response_metadata_plan(self) {
+            ResponseMetadata::Continuation(fields) => fields
+                .into_iter()
+                .map(|(key, value)| (key.into(), value.into()))
+                .collect(),
+            ResponseMetadata::Message(metadata) => metadata.clone(),
+            ResponseMetadata::Empty => BTreeMap::new(),
         }
-        Ok(())
     }
 }
-
-#[cfg(test)]
-#[path = "replay_principal_tests.rs"]
-mod replay_principal_tests;

@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/admission_selectors_spec.rs
++++ b/src/sandbox/agent_io/admission_selectors_spec.rs
+@@ -16,3 +16,3 @@
+     let append = *command matches AgentCommand::Message { order: AgentInputOrder::Append, .. };
+-    result == (interactive_followup_rule(continuation, source, command, true) && append)
++    result ==> (interactive_followup_rule(continuation, source, command, true) && append)
+ }

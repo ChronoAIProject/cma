@@ -3,6 +3,7 @@ use serde_json::Value;
 use std::fmt::Debug;
 
 mod boundary {
+    mod admission;
     mod events;
     mod independent;
     mod interaction;

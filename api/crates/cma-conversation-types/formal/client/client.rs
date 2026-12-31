@@ -108,3 +108,5 @@ include!("first_message_client.rs");
 include!("interaction_input_client.rs");
 
 include!("interaction_command_client.rs");
+
+include!("admission_records_client.rs");
