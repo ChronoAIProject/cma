@@ -197,3 +197,45 @@ fn operation_confirmations_keep_the_original_stamps_and_refusals() {
     );
     assert_eq!(observed, prior);
 }
+
+#[test]
+fn operation_terminal_delivery_preserves_original_failure_and_refusals() {
+    let mut pre_write = send();
+    let mut invalid = ambiguous();
+    invalid.occurred_at = "invalid".into();
+    assert_eq!(
+        pre_write.mark_pre_write_failed(invalid.clone()),
+        Err(SandboxModelError::invalid_value("agent.operation"))
+    );
+    assert_eq!(pre_write.state, AgentOperationDelivery::PreWriteFailed);
+    assert_eq!(pre_write.failed_at.as_deref(), Some("invalid"));
+    assert_eq!(pre_write.failure, Some(invalid));
+
+    let mut recovery = send();
+    let first_failure = ambiguous();
+    recovery.require_recovery(first_failure.clone()).unwrap();
+    assert_eq!(recovery.state, AgentOperationDelivery::RecoveryRequired);
+    assert_eq!(recovery.failed_at.as_deref(), Some(LATER));
+    assert_eq!(recovery.failure, Some(first_failure));
+
+    let prior = recovery.clone();
+    let new_failure = AgentOperationFailure::new("lost", "runtime removed", FIRST).unwrap();
+    assert_eq!(
+        recovery.require_recovery(new_failure.clone()),
+        Err(SandboxModelError::invalid_value("agent.operation.state"))
+    );
+    assert_eq!(recovery, prior);
+    recovery.retire_lost_runtime(new_failure.clone()).unwrap();
+    assert_eq!(recovery.state, AgentOperationDelivery::RuntimeLost);
+    assert_eq!(recovery.failed_at.as_deref(), Some(FIRST));
+    assert_eq!(recovery.failure, Some(new_failure.clone()));
+
+    let mut confirmed = send();
+    confirmed.mark_write_confirmed(LATER.into()).unwrap();
+    let prior = confirmed.clone();
+    assert_eq!(
+        confirmed.retire_lost_runtime(new_failure),
+        Err(SandboxModelError::invalid_value("agent.operation.state"))
+    );
+    assert_eq!(confirmed, prior);
+}

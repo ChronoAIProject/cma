@@ -1,0 +1,16 @@
+--- a/src/agent_operation/terminal_delivery_spec.rs
++++ b/src/agent_operation/terminal_delivery_spec.rs
+@@ -11,13 +11,12 @@
+         &&& result == Ok::<(), SandboxModelError>(())
+         &&& new.0 == match disposition {
+             OperationTerminalDisposition::PreWriteFailed => AgentOperationDelivery::PreWriteFailed,
+             OperationTerminalDisposition::RecoveryRequired => AgentOperationDelivery::RecoveryRequired,
+             OperationTerminalDisposition::RuntimeLost => AgentOperationDelivery::RuntimeLost,
+         }
+-        &&& new.1 is Some && new.1->0@ == observed.occurred_at@
+         &&& new.2 == Some(observed)
+     } else {
+         &&& new == old
+         &&& result == Err::<(), SandboxModelError>(SandboxModelError::InvalidValue { field: "agent.operation.state" })
+     }
+ }

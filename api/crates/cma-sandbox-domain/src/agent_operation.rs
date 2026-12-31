@@ -20,6 +20,7 @@ pub mod intent_text;
 pub mod intent_validation;
 pub mod record_validation;
 pub mod service_origin;
+pub mod terminal_delivery;
 
 pub use cma_conversation_types::sandbox::{AgentApprovalDecision, AgentOperationKind};
 
@@ -266,27 +267,33 @@ impl AgentOperationRecord {
         self.validate()
     }
 
-    // formal: open — Prove failure-field publication and its mutation timing.
+    // formal: core — Apply the checked pre-write failure before validating the resulting record. | agent_operation::terminal_delivery::record_operation_terminal_delivery
     pub fn mark_pre_write_failed(
         &mut self,
         failure: AgentOperationFailure,
     ) -> Result<(), SandboxModelError> {
-        self.require_fenced()?;
-        self.state = AgentOperationDelivery::PreWriteFailed;
-        self.failed_at = Some(failure.occurred_at.clone());
-        self.failure = Some(failure);
+        terminal_delivery::record_operation_terminal_delivery(
+            terminal_delivery::OperationTerminalDisposition::PreWriteFailed,
+            &mut self.state,
+            &mut self.failed_at,
+            &mut self.failure,
+            failure,
+        )?;
         self.validate()
     }
 
-    // formal: open — Prove recovery-field publication and its mutation timing.
+    // formal: core — Apply the checked recovery requirement before validating the resulting record. | agent_operation::terminal_delivery::record_operation_terminal_delivery
     pub fn require_recovery(
         &mut self,
         failure: AgentOperationFailure,
     ) -> Result<(), SandboxModelError> {
-        self.require_fenced()?;
-        self.state = AgentOperationDelivery::RecoveryRequired;
-        self.failed_at = Some(failure.occurred_at.clone());
-        self.failure = Some(failure);
+        terminal_delivery::record_operation_terminal_delivery(
+            terminal_delivery::OperationTerminalDisposition::RecoveryRequired,
+            &mut self.state,
+            &mut self.failed_at,
+            &mut self.failure,
+            failure,
+        )?;
         self.validate()
     }
 
@@ -333,27 +340,20 @@ impl AgentOperationRecord {
     }
 
     /// Retire an unresolved write when its runtime is gone, preserving uncertainty.
-    // formal: open — Prove loss publication following the dispatch-blocking guard.
+    // formal: core — Apply checked runtime loss before validating the resulting record. | agent_operation::terminal_delivery::record_operation_terminal_delivery
     pub fn retire_lost_runtime(
         &mut self,
         failure: AgentOperationFailure,
     ) -> Result<(), SandboxModelError> {
-        if !self.blocks_dispatch() {
-            return Err(SandboxModelError::invalid_value("agent.operation.state"));
-        }
-        self.state = AgentOperationDelivery::RuntimeLost;
-        self.failed_at = Some(failure.occurred_at.clone());
-        self.failure = Some(failure);
+        terminal_delivery::record_operation_terminal_delivery(
+            terminal_delivery::OperationTerminalDisposition::RuntimeLost,
+            &mut self.state,
+            &mut self.failed_at,
+            &mut self.failure,
+            failure,
+        )?;
         self.validate()
     }
-
-    // formal: core — permits_operation_delivery determines whether a dispatch can fail or require recovery.
-    fn require_fenced(&self) -> Result<(), SandboxModelError> {
-        permits_operation_delivery(self.state, OperationDeliveryAction::FailOrRequireRecovery)
-            .then_some(())
-            .ok_or_else(|| SandboxModelError::invalid_value("agent.operation.state"))
-    }
-
 }
 
 // formal: core — Check the retained digest with the shared lowercase hexadecimal rule. | agent_operation::admission::valid_operation_digest
