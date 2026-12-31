@@ -2318,3 +2318,95 @@ fn receipt_reconciliation_keeps_original_witness() {
         }
     ));
 }
+
+#[test]
+fn writer_admission_keeps_namespace_and_fences() {
+    use cma_core_store::agent_log_segments::writer_admission::rules::*;
+    use cma_core_store::agent_log_storage::publication_admission::rules::{
+        AdmissionKind, GateName, GateProof,
+    };
+
+    let worker_key = "pending-worker:v1:example";
+    let ordinary =
+        admission_plan("example", AdmissionEntry::Ordinary(AdmissionKind::Rollover)).unwrap();
+    assert_eq!(
+        (
+            ordinary.kind,
+            ordinary.writer,
+            ordinary.permit_existing,
+            ordinary.format
+        ),
+        (AdmissionKind::Rollover, GateName::Segments, true, 1)
+    );
+    assert!(matches!(ordinary.recovery, RecoveryFence::Skip));
+    let recovery = admission_plan(
+        "example",
+        AdmissionEntry::Ordinary(AdmissionKind::CapacityRecovery),
+    )
+    .unwrap();
+    assert!(matches!(
+        recovery.recovery,
+        RecoveryFence::FenceAndStore(GateName::CapacityRecovery)
+    ));
+    let worker = admission_plan(worker_key, AdmissionEntry::PendingWorker).unwrap();
+    assert_eq!(
+        (
+            worker.kind,
+            worker.writer,
+            worker.permit_existing,
+            worker.format
+        ),
+        (AdmissionKind::Activation, GateName::Segments, false, 1)
+    );
+    assert!(matches!(
+        worker.recovery,
+        RecoveryFence::FenceOnly(GateName::CapacityRecovery)
+    ));
+    assert!(admission_plan(
+        worker_key,
+        AdmissionEntry::Ordinary(AdmissionKind::Activation)
+    )
+    .is_none());
+    assert!(admission_plan("pending-worker:v1", AdmissionEntry::PendingWorker).is_none());
+    assert!(admission_plan("example", AdmissionEntry::PendingWorker).is_none());
+
+    let lookup = admission_lookup("receipt-id");
+    assert_eq!(
+        (
+            lookup.collection,
+            lookup.id_field,
+            lookup.id,
+            lookup.snapshot
+        ),
+        ("agent_log_admissions", "_id", "receipt-id", false)
+    );
+    assert!(matches!(
+        existing_admission(&worker, Some(9u8)),
+        ExistingAdmission::Conflict
+    ));
+    assert!(matches!(
+        existing_admission::<u8>(&worker, None),
+        ExistingAdmission::Fence
+    ));
+    assert!(matches!(
+        existing_admission(&ordinary, Some(9u8)),
+        ExistingAdmission::Existing(9)
+    ));
+    let proof = GateProof {
+        name: GateName::CapacityRecovery,
+        revision: 11,
+    };
+    assert_eq!(stored_recovery_proof(&worker.recovery, Some(proof)), None);
+    assert_eq!(stored_recovery_proof(&ordinary.recovery, Some(proof)), None);
+    assert_eq!(
+        stored_recovery_proof(&recovery.recovery, Some(proof)),
+        Some(proof)
+    );
+    assert_eq!(signed_admission_position(0, 0), Some((0, 0)));
+    assert_eq!(
+        signed_admission_position(i64::MAX as u64, 5),
+        Some((i64::MAX, 5))
+    );
+    assert_eq!(signed_admission_position(5, i64::MAX as u64 + 1), None);
+    assert_eq!(signed_admission_position(u64::MAX, 5), None);
+}

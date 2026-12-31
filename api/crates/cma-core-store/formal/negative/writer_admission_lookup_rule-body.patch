@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_admission_rules.rs
++++ b/src/agent_log_segments/writer_admission_rules.rs
+@@ -78,3 +78,3 @@
+         id,
+-        snapshot: false,
++        snapshot: true,
+     }

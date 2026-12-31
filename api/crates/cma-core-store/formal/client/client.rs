@@ -837,3 +837,5 @@ mod create_terminal_custody_client;
 mod checkpoint_part_layout_client;
 
 mod agent_tool_open_identity_client;
+
+mod writer_admission_client;
