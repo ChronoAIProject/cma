@@ -1,0 +1,7 @@
+--- a/src/provider/home_snapshot_view_policy_spec.rs
++++ b/src/provider/home_snapshot_view_policy_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn distinct_home_view_name_rule(name: &str, source: &str, distinct: bool) -> bool {
+-    distinct == (name@ != source@)
++    distinct == (name@ == source@)
+ }

@@ -22,6 +22,8 @@ mod snapshots;
 
 #[path = "home_snapshot_views.rs"]
 mod snapshot_views;
+#[path = "home_snapshot_job_authority_fields.rs"]
+mod export_authority_fields;
 
 #[path = "home_snapshot_jobs_caller.rs"]
 mod snapshot_jobs;

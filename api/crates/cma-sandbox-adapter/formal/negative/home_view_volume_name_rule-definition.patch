@@ -1,0 +1,7 @@
+--- a/src/provider/home_snapshot_view_policy_spec.rs
++++ b/src/provider/home_snapshot_view_policy_spec.rs
+@@ -48,3 +48,3 @@
+ pub open spec fn home_view_volume_name_rule(value: Seq<char>, valid: bool) -> bool {
+-    valid == (value.len() > 0 && !whitespace(value[0]) && !whitespace(value[value.len() - 1])
++    valid == (value.len() > 0 && !whitespace(value[0])
+         && forall |i: int| 0 <= i < value.len() ==> !home_view_control_scalar(#[trigger] value[i]))

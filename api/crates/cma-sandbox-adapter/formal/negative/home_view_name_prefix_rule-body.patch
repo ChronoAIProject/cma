@@ -1,0 +1,7 @@
+--- a/src/provider/home_snapshot_view_policy.rs
++++ b/src/provider/home_snapshot_view_policy.rs
+@@ -11,3 +11,3 @@
+     } else {
+-        Some(&digest[..52])
++        Some(&digest[..51])
+     }

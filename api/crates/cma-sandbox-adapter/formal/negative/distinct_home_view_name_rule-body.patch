@@ -1,0 +1,7 @@
+--- a/src/provider/home_snapshot_view_policy.rs
++++ b/src/provider/home_snapshot_view_policy.rs
+@@ -17,3 +17,3 @@
+ pub fn distinct_home_view_name(name: &str, source: &str) -> bool {
+-    name != source
++    name == source
+ }

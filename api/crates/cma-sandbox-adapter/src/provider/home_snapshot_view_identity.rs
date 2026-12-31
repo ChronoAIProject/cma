@@ -1,157 +1,231 @@
-use k8s_openapi::api::core::v1::PersistentVolumeClaim;
+use k8s_openapi::api::core::v1::{
+    PersistentVolumeClaim, PersistentVolumeClaimSpec, TypedLocalObjectReference,
+    VolumeResourceRequirements,
+};
+use kube::ResourceExt;
 use serde_json::json;
 
-use crate::{
-    AdapterError, HomeSnapshotExportRequest, HomeSnapshotViewObservation, HomeSnapshotViewReceipt,
-    Result,
+use super::home_export_job_shape::{export_shapes_match, ExportShapeField};
+use super::home_snapshot_view_policy::{
+    distinct_home_view_name, home_view_annotations_match, home_view_binding,
+    home_view_metadata_matches, home_view_name_prefix, home_view_policy_matches,
+    home_view_volume_name_valid, HomeViewBinding, HomeViewMetadata, HomeViewReference,
 };
 
-pub(super) const LABEL: &str = "cma/home-view-managed-by";
+pub const LABEL: &str = "cma/home-view-managed-by";
 const REQUEST: &str = "cma/home-view-request";
 const DIGEST: &str = "cma/home-view-request-sha256";
 
-pub(super) fn name(request: &HomeSnapshotExportRequest) -> Result<String> {
-    Ok(format!("cma-view-{}", &request.computed_sha256()?[..52]))
+pub struct HomeViewClaimInputs<'a> {
+    pub namespace: &'a str,
+    pub controller: &'a str,
+    pub digest: &'a str,
+    pub source_pvc: &'a str,
+    pub request_json: &'a str,
+    pub storage_class: &'a str,
+    pub capacity_gib: u32,
+    pub snapshot_reference: &'a str,
 }
 
-pub(super) fn recorded_request(claim: &PersistentVolumeClaim) -> Result<HomeSnapshotExportRequest> {
-    serde_json::from_str(
-        claim
-            .metadata
-            .annotations
-            .as_ref()
-            .and_then(|values| values.get(REQUEST))
-            .ok_or_else(invalid)?,
-    )
-    .map_err(|_| invalid())
+#[derive(Debug)]
+pub enum HomeViewIdentityError<E> {
+    Conflict,
+    Record(E),
 }
 
-pub(super) fn desired(
-    namespace: &str,
-    controller: &str,
-    request: &HomeSnapshotExportRequest,
-) -> Result<PersistentVolumeClaim> {
-    request.validate()?;
-    super::super::identity::validate_scope(namespace, controller)?;
-    super::super::identity::validate_policy(&request.snapshot.home.request.policy)?;
-    let name = name(request)?;
-    if name == request.snapshot.home.receipt.storage_reference {
-        return Err(invalid());
+#[derive(Debug)]
+pub struct InvalidHomeView;
+
+#[derive(Debug)]
+pub enum HomeViewObservationError {
+    Releasing,
+    Conflict,
+}
+
+// formal: core — Render the restored view name from the exact original 52-byte prefix. | provider::home_snapshot_view_policy::home_view_name_prefix
+pub fn home_view_name(digest: &str) -> Option<String> {
+    let prefix = home_view_name_prefix(digest.as_bytes())?;
+    let prefix = std::str::from_utf8(prefix).ok()?;
+    Some(format!("cma-view-{prefix}"))
+}
+
+// formal: core — Construct the original manifest with a distinct restored view name. | provider::home_snapshot_view_policy::distinct_home_view_name
+pub fn desired_home_view(
+    inputs: HomeViewClaimInputs<'_>,
+) -> Result<PersistentVolumeClaim, InvalidHomeView> {
+    let name = home_view_name(inputs.digest).ok_or(InvalidHomeView)?;
+    if !distinct_home_view_name(&name, inputs.source_pvc) {
+        return Err(InvalidHomeView);
     }
     serde_json::from_value(json!({
         "apiVersion":"v1", "kind":"PersistentVolumeClaim",
         "metadata":{
-            "namespace":namespace, "name":name,
-            "labels":{LABEL:controller},
-            "annotations":{
-                REQUEST:serde_json::to_string(request).map_err(|_| invalid())?,
-                DIGEST:request.computed_sha256()?
-            }
+            "namespace":inputs.namespace, "name":name,
+            "labels":{LABEL:inputs.controller},
+            "annotations":{REQUEST:inputs.request_json, DIGEST:inputs.digest}
         },
         "spec":{
             "accessModes":["ReadWriteOncePod"], "volumeMode":"Filesystem",
-            "storageClassName":request.snapshot.home.request.policy.storage_class,
-            "resources":{"requests":{"storage":format!("{}Gi",request.snapshot.home.request.policy.capacity_gib)}},
+            "storageClassName":inputs.storage_class,
+            "resources":{"requests":{"storage":format!("{}Gi",inputs.capacity_gib)}},
             "dataSource":{
-                "apiGroup":"snapshot.storage.k8s.io", "kind":"VolumeSnapshot",
-                "name":request.observation.receipt.snapshot_reference
+                "apiGroup":"snapshot.storage.k8s.io","kind":"VolumeSnapshot",
+                "name":inputs.snapshot_reference
             }
         }
-    })).map_err(|_| invalid())
+    }))
+    .map_err(|_| InvalidHomeView)
 }
 
-pub(super) fn receipt(
-    namespace: &str,
+// formal: no decision — Borrow the exact original recorded request annotation.
+pub fn recorded_home_view_request(claim: &PersistentVolumeClaim) -> Option<&str> {
+    claim.annotations().get(REQUEST).map(String::as_str)
+}
+
+// formal: core — Verify identity and execution policy against the exact canonical PVC. | provider::home_export_job_shape::export_shapes_match
+pub fn validate_home_view<'a, E>(
+    expected: &PersistentVolumeClaim,
+    actual: &'a PersistentVolumeClaim,
     controller: &str,
-    request: &HomeSnapshotExportRequest,
-    claim: &PersistentVolumeClaim,
-) -> Result<HomeSnapshotViewReceipt> {
-    let desired = desired(namespace, controller, request)?;
-    let expected = desired.spec.as_ref().ok_or_else(invalid)?;
-    let spec = claim.spec.as_ref().ok_or_else(invalid)?;
-    let metadata = &claim.metadata;
-    if metadata.name != desired.metadata.name
-        || metadata.namespace != desired.metadata.namespace
-        || metadata
-            .owner_references
-            .as_ref()
-            .is_some_and(|owners| !owners.is_empty())
-        || metadata
-            .labels
-            .as_ref()
-            .and_then(|labels| labels.get(LABEL))
-            .map(String::as_str)
-            != Some(controller)
-        || recorded_request(claim)? != *request
-        || metadata
-            .annotations
-            .as_ref()
-            .and_then(|values| values.get(DIGEST))
-            != Some(&request.computed_sha256()?)
-        || spec.access_modes != expected.access_modes
-        || spec
-            .volume_mode
-            .as_deref()
-            .is_some_and(|mode| mode != "Filesystem")
-        || spec.storage_class_name != expected.storage_class_name
-        || spec.resources != expected.resources
-        || spec.data_source != expected.data_source
-        || spec.selector.is_some()
-        || spec.volume_attributes_class_name.is_some()
-        || spec.data_source_ref.as_ref().is_some_and(|source| {
-            source.api_group.as_deref() != Some("snapshot.storage.k8s.io")
-                || source.kind != "VolumeSnapshot"
-                || source.name != request.observation.receipt.snapshot_reference
-                || source
-                    .namespace
-                    .as_deref()
-                    .is_some_and(|value| value != namespace)
-        })
-    {
-        return Err(invalid());
+    matches_request: impl FnOnce() -> Result<(), E>,
+) -> Result<&'a str, HomeViewIdentityError<E>> {
+    let expected_spec = expected
+        .spec
+        .as_ref()
+        .ok_or(HomeViewIdentityError::Conflict)?;
+    let actual_spec = actual
+        .spec
+        .as_ref()
+        .ok_or(HomeViewIdentityError::Conflict)?;
+    let actual_controller = actual.labels().get(LABEL).map(String::as_str);
+    if !home_view_metadata_matches(
+        HomeViewMetadata {
+            namespace: expected.metadata.namespace.as_deref(),
+            name: expected.metadata.name.as_deref(),
+            controller: Some(controller),
+            owner_count: 0,
+        },
+        HomeViewMetadata {
+            namespace: actual.metadata.namespace.as_deref(),
+            name: actual.metadata.name.as_deref(),
+            controller: actual_controller,
+            owner_count: actual
+                .metadata
+                .owner_references
+                .as_deref()
+                .unwrap_or_default()
+                .len(),
+        },
+    ) {
+        return Err(HomeViewIdentityError::Conflict);
     }
-    let receipt = HomeSnapshotViewReceipt {
-        request_sha256: request.computed_sha256()?,
-        volume_reference: name(request)?,
-        volume_generation: metadata.uid.clone().ok_or_else(invalid)?,
-    };
-    receipt.validate_for(request)?;
-    Ok(receipt)
+    matches_request().map_err(HomeViewIdentityError::Record)?;
+    if !home_view_annotations_match(
+        expected.annotations().get(DIGEST).map(String::as_str),
+        actual.annotations().get(DIGEST).map(String::as_str),
+    ) || !export_shapes_match(&claim_shape(expected_spec), &claim_shape(actual_spec))
+        || !home_view_policy_matches(
+            actual_spec.volume_mode.as_deref(),
+            actual_spec.selector.is_some(),
+            actual_spec.volume_attributes_class_name.as_deref(),
+            expected.metadata.namespace.as_deref(),
+            expected_spec.data_source.as_ref().map(project_local_source),
+            actual_spec
+                .data_source_ref
+                .as_ref()
+                .map(|reference| HomeViewReference {
+                    group: reference.api_group.as_deref(),
+                    kind: &reference.kind,
+                    name: &reference.name,
+                    namespace: reference.namespace.as_deref(),
+                }),
+        )
+    {
+        return Err(HomeViewIdentityError::Conflict);
+    }
+    actual
+        .metadata
+        .uid
+        .as_deref()
+        .ok_or(HomeViewIdentityError::Conflict)
 }
 
-pub(super) fn observe(
-    receipt: HomeSnapshotViewReceipt,
-    claim: &PersistentVolumeClaim,
-) -> Result<HomeSnapshotViewObservation> {
-    if claim.metadata.deletion_timestamp.is_some() {
-        return Err(AdapterError::Unavailable(
-            "snapshot export view release is pending".into(),
-        ));
+// formal: no decision — Project the typed local source and its three exact fields.
+fn project_local_source(source: &TypedLocalObjectReference) -> HomeViewReference<'_> {
+    let TypedLocalObjectReference {
+        api_group,
+        kind,
+        name,
+    } = source;
+    HomeViewReference {
+        group: api_group.as_deref(),
+        kind,
+        name,
+        namespace: None,
     }
+}
+
+// formal: no decision — Project the original access modes, storage, resources and local source.
+fn claim_shape(spec: &PersistentVolumeClaimSpec) -> Vec<ExportShapeField<'_>> {
+    use ExportShapeField::{Count, Presence, Text};
+
+    let mut fields = Vec::new();
+    fields.push(Presence(spec.access_modes.is_some()));
+    if let Some(modes) = spec.access_modes.as_deref() {
+        fields.push(Count(modes.len()));
+        fields.extend(modes.iter().map(|name| Text(name)));
+    }
+    fields.extend([
+        Presence(spec.storage_class_name.is_some()),
+        Text(spec.storage_class_name.as_deref().unwrap_or_default()),
+    ]);
+    fields.push(Presence(spec.resources.is_some()));
+    if let Some(VolumeResourceRequirements { limits, requests }) = spec.resources.as_ref() {
+        for map in [limits, requests] {
+            fields.push(Presence(map.is_some()));
+            if let Some(map) = map {
+                fields.push(Count(map.len()));
+                for (name, quantity) in map {
+                    fields.extend([Text(name), Text(&quantity.0)]);
+                }
+            }
+        }
+    }
+    fields.push(Presence(spec.data_source.is_some()));
+    if let Some(source) = spec.data_source.as_ref() {
+        let source = project_local_source(source);
+        fields.extend([
+            Presence(source.group.is_some()),
+            Text(source.group.unwrap_or_default()),
+            Text(source.kind),
+            Text(source.name),
+        ]);
+    }
+    fields
+}
+
+// formal: core — Return only the exact valid backing volume, preserving deletion precedence. | provider::home_snapshot_view_policy::home_view_binding
+pub fn observe_home_view(
+    claim: &PersistentVolumeClaim,
+) -> Result<Option<&str>, HomeViewObservationError> {
     let phase = claim
         .status
         .as_ref()
         .and_then(|status| status.phase.as_deref());
-    let bound_volume = match phase {
-        None | Some("Pending") => None,
-        Some("Bound") => Some(
-            claim
-                .spec
-                .as_ref()
-                .and_then(|spec| spec.volume_name.clone())
-                .filter(|name| {
-                    !name.is_empty() && name.trim() == name && !name.chars().any(char::is_control)
-                })
-                .ok_or_else(invalid)?,
-        ),
-        _ => return Err(invalid()),
-    };
-    Ok(HomeSnapshotViewObservation {
-        receipt,
-        bound_volume,
-    })
-}
-
-pub(super) fn invalid() -> AdapterError {
-    AdapterError::Rejected("snapshot export view storage identity is inconsistent".into())
+    let volume = claim
+        .spec
+        .as_ref()
+        .and_then(|spec| spec.volume_name.as_deref());
+    match home_view_binding(claim.metadata.deletion_timestamp.is_some(), phase, volume) {
+        HomeViewBinding::Releasing => Err(HomeViewObservationError::Releasing),
+        HomeViewBinding::Conflict => Err(HomeViewObservationError::Conflict),
+        HomeViewBinding::Pending => Ok(None),
+        HomeViewBinding::Bound(name) => {
+            let text = name.chars().collect::<Vec<_>>();
+            if !home_view_volume_name_valid(&text) {
+                return Err(HomeViewObservationError::Conflict);
+            }
+            Ok(Some(name))
+        }
+    }
 }

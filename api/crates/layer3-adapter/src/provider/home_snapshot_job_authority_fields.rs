@@ -53,7 +53,7 @@ impl<'a> JobFields<'a> {
         }
     }
 
-    // formal: blocked — Borrow the exact Home policy after projecting its Wire mode. | Runtime Wire HomeVolumeMode and Sandbox Adapter home_claim_mode_tag | Preserve all three observed modes and every other policy field. | provider::home_volumes::snapshot_jobs::identity::authority::raw_home_modes_keep_exact_tags
+    // formal: blocked — Borrow the exact Home policy after projecting its Wire mode. | Runtime Wire HomeVolumeMode and Sandbox Adapter home_claim_mode_tag | Preserve all three observed modes and every other policy field. | provider::home_volumes::export_authority_fields::raw_home_modes_keep_exact_tags
     fn home_policy(&mut self, policy: &'a HomeVolumePolicy) {
         let HomeVolumePolicy {
             mode,
@@ -282,16 +282,10 @@ impl<'a> JobFields<'a> {
     }
 }
 
-// formal: no decision — Project every typed exporter request field, including the original capture timestamp.
-pub(super) fn export_job_authority_fields(
-    request: &HomeSnapshotExportJobRequest,
+// formal: no decision — Project every typed snapshot export field, including the original capture timestamp.
+pub(super) fn export_authority_fields(
+    export: &HomeSnapshotExportRequest,
 ) -> Vec<ExportShapeField<'_>> {
-    let HomeSnapshotExportJobRequest {
-        export,
-        view,
-        attempt,
-        image,
-    } = request;
     let HomeSnapshotExportRequest {
         snapshot,
         observation,
@@ -319,12 +313,6 @@ pub(super) fn export_job_authority_fields(
         snapshot_reference,
         snapshot_generation,
     } = receipt;
-    let HomeSnapshotViewReceipt {
-        request_sha256: view_digest,
-        volume_reference,
-        volume_generation,
-    } = view;
-
     let mut fields = JobFields(Vec::new());
     fields.0.extend([
         Text(capture_id),
@@ -336,11 +324,6 @@ pub(super) fn export_job_authority_fields(
         Text(snapshot_generation),
         Flag(*ready),
         Unsigned(*runtime_generation),
-        Text(view_digest),
-        Text(volume_reference),
-        Text(volume_generation),
-        Unsigned(*attempt),
-        Text(image),
     ]);
     fields.home_request(home_request);
     fields.home_receipt(home_receipt);
@@ -357,7 +340,33 @@ pub(super) fn export_job_authority_fields(
     fields.0
 }
 
-// formal: blocked — Preserve the source port variant and exact payload. | Kubernetes IntOrString | Numeric and named ports remain distinct even if they have the same printed value. | provider::home_volumes::snapshot_jobs::identity::authority::raw_network_ports_keep_variants_and_payloads
+// formal: no decision — Project the original export and every exporter job attempt field.
+pub(super) fn export_job_authority_fields(
+    request: &HomeSnapshotExportJobRequest,
+) -> Vec<ExportShapeField<'_>> {
+    let HomeSnapshotExportJobRequest {
+        export,
+        view,
+        attempt,
+        image,
+    } = request;
+    let HomeSnapshotViewReceipt {
+        request_sha256,
+        volume_reference,
+        volume_generation,
+    } = view;
+    let mut fields = export_authority_fields(export);
+    fields.extend([
+        Text(request_sha256),
+        Text(volume_reference),
+        Text(volume_generation),
+        Unsigned(*attempt),
+        Text(image),
+    ]);
+    fields
+}
+
+// formal: blocked — Preserve the source port variant and exact payload. | Kubernetes IntOrString | Numeric and named ports remain distinct even if they have the same printed value. | provider::home_volumes::export_authority_fields::raw_network_ports_keep_variants_and_payloads
 fn network_port_field(port: &IntOrString) -> ExportShapeField<'_> {
     match port {
         IntOrString::Int(port) => Number(i64::from(*port)),
@@ -385,7 +394,7 @@ fn raw_network_ports_keep_variants_and_payloads() {
     ));
 }
 
-// formal: blocked — Preserve the three actual Wire Home modes. | Runtime Wire HomeVolumeMode | Map each mode to the corresponding Adapter variant before its checked tag. | provider::home_volumes::snapshot_jobs::identity::authority::raw_home_modes_keep_exact_tags
+// formal: blocked — Preserve the three actual Wire Home modes. | Runtime Wire HomeVolumeMode | Map each mode to the corresponding Adapter variant before its checked tag. | provider::home_volumes::export_authority_fields::raw_home_modes_keep_exact_tags
 fn project_home_claim_mode(mode: HomeVolumeMode) -> HomeClaimMode {
     match mode {
         HomeVolumeMode::LegacySnapshot => HomeClaimMode::LegacySnapshot,

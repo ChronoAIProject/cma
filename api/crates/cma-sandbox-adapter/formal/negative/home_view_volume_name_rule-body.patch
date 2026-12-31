@@ -1,0 +1,7 @@
+--- a/src/provider/home_snapshot_view_policy.rs
++++ b/src/provider/home_snapshot_view_policy.rs
+@@ -79,3 +79,3 @@
+     }
+-    true
++    false
+ }

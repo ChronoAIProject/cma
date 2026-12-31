@@ -1,0 +1,7 @@
+--- a/src/provider/home_snapshot_view_policy_spec.rs
++++ b/src/provider/home_snapshot_view_policy_spec.rs
+@@ -68,3 +68,3 @@
+ pub open spec fn home_view_annotation_rule(expected: Option<&str>, observed: Option<&str>, matches: bool) -> bool {
+-    matches == home_view_optional_text(expected, observed)
++    matches == ((expected is Some) == (observed is Some))
+ }

@@ -13,8 +13,7 @@ use crate::{
     HomeSnapshotExportJobRequest, Result,
 };
 
-#[path = "home_snapshot_job_authority_fields.rs"]
-mod authority;
+use super::super::export_authority_fields::export_job_authority_fields;
 
 // formal: no decision — Decode the exact original recorded typed job.
 pub(super) fn recorded_request(pod: &Pod) -> Result<HomeSnapshotExportJobRequest> {
@@ -32,8 +31,8 @@ pub(super) fn receipt(
     validate_export_pod(&desired, pod, controller, || {
         let recorded = recorded_request(pod)?;
         if !export_shapes_match(
-            &authority::export_job_authority_fields(request),
-            &authority::export_job_authority_fields(&recorded),
+            &export_job_authority_fields(request),
+            &export_job_authority_fields(&recorded),
         ) {
             return Err(invalid());
         }

@@ -1,0 +1,7 @@
+--- a/src/provider/home_snapshot_view_policy_spec.rs
++++ b/src/provider/home_snapshot_view_policy_spec.rs
+@@ -83,3 +83,3 @@
+     matches == ((mode is None || mode->Some_0@ == "Filesystem"@)
+-        && !selector_present && attributes is None && correct_source)
++        && attributes is None && correct_source)
+ }
