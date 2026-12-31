@@ -1,63 +1,45 @@
-//! Stage the same-image parent revival in the Workspace admission transaction.
+//! Revive the paused parent of a new Workspace in the admission transaction.
 
-use super::*;
-use crate::store::sandbox_controls::atomic_pause_revive::SameImageRevive;
-use crate::store::sandbox_mongo::unsigned;
-use crate::store::sandbox_transactions::ApplyError as LifecycleApplyError;
-use layer2_core::sandbox::Sandbox;
-use layer2_core::{sandbox_shard_id, DeterministicKeyTree};
-use mongodb::bson::Document;
+use layer2_core::sandbox::store::SandboxStoreError;
+use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind, SandboxStatus};
+use layer2_core::DeterministicKeyTree;
+use mongodb::bson::{doc, Document};
+use mongodb::{ClientSession, Collection};
 
-pub(super) async fn stage_workspace_revival(
-    store: &MongoSandboxStore,
-    session: &mut mongodb::ClientSession,
+use crate::sandbox_storage::unsigned;
+use crate::workspace_admission_retry::ApplyError;
+
+/// The operation that revives the parent, one for each Workspace and parent revision.
+pub struct WorkspaceRevival {
+    pub operation_id: String,
+    pub owner_epoch: u64,
+}
+
+pub fn prepare_workspace_revival(
     sandbox: &Sandbox,
     row: &Document,
-    admission: &WorkspaceAdmission,
-    cause: SandboxReviveCause,
-) -> Result<SandboxEvent, ApplyError> {
-    let shard = sandbox_shard_id(sandbox.id.as_str());
-    let member = store
-        .sandbox_admission_routing()
-        .and_then(|routing| routing.snapshot(tokio::time::Instant::now()))
-        .and_then(|view| {
-            view.owner_of(shard)
-                .map(|member| member.instance_id.clone())
-        })
-        .ok_or_else(|| {
-            ApplyError::Domain(SandboxStoreError::Unavailable(
-                "Workspace revival placement is unavailable".into(),
-            ))
-        })?;
-    let owner_epoch = crate::store::receiver_incarnation::read_epoch(row)
-        .map_err(ApplyError::Domain)?
-        .map_or(0, |epoch| epoch as u64);
-    let operation_id = DeterministicKeyTree::new(
-        sandbox.id.as_str(),
-        admission.workspace.id.as_str(),
-        sandbox.revision,
-    )
-    .supervisor_operation_key("workspace-admission.revive")
-    .to_string();
-    let (reviving, _) = store
-        .admit_same_image_revive(
-            session,
-            sandbox,
-            SameImageRevive {
-                operation_id: &operation_id,
-                owner_member: &member,
-                owner_epoch,
-                cause,
-                at: &admission.event_at,
-                pending_followup_update: None,
-            },
-        )
-        .await
-        .map_err(|error| match error {
-            LifecycleApplyError::Domain(error) => ApplyError::Domain(error),
-            LifecycleApplyError::Driver(error) => ApplyError::Driver(error),
-        })?;
+    workspace_id: &str,
+    read_epoch: fn(&Document) -> Result<Option<i64>, SandboxStoreError>,
+) -> Result<WorkspaceRevival, SandboxStoreError> {
+    let owner_epoch = read_epoch(row)?.map_or(0, |epoch| epoch as u64);
+    let operation_id =
+        DeterministicKeyTree::new(sandbox.id.as_str(), workspace_id, sandbox.revision)
+            .supervisor_operation_key("workspace-admission.revive")
+            .to_string();
+    Ok(WorkspaceRevival {
+        operation_id,
+        owner_epoch,
+    })
+}
 
+pub async fn record_workspace_revival(
+    sandboxes: &Collection<Document>,
+    session: &mut ClientSession,
+    sandbox: &Sandbox,
+    row: &Document,
+    revived: SandboxStatus,
+    event_at: &str,
+) -> Result<SandboxEvent, ApplyError> {
     // Revive already appended the status event. Keep creation activity and
     // the event receipt in the same transaction as the Workspace insert.
     let conflict = || ApplyError::Domain(SandboxStoreError::SequenceConflict);
@@ -66,11 +48,10 @@ pub(super) async fn stage_workspace_revival(
         .ok()
         .and_then(|seq| seq.checked_add(1))
         .ok_or_else(conflict)?;
-    let updated = store
-        .sandboxes
+    let updated = sandboxes
         .update_one(
             doc! { "_id": sandbox.id.as_str(), "status": "reviving", "last_seq": seq },
-            doc! { "$set": { "record.last_activity_at": &admission.event_at } },
+            doc! { "$set": { "record.last_activity_at": event_at } },
         )
         .session(&mut *session)
         .await
@@ -82,10 +63,10 @@ pub(super) async fn stage_workspace_revival(
         sandbox_id: sandbox.id.clone(),
         seq: unsigned(seq, "sandbox event sequence")
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
-        appended_at: admission.event_at.clone(),
+        appended_at: event_at.to_owned(),
         kind: SandboxEventKind::StatusChanged {
             from: sandbox.status,
-            to: reviving.status,
+            to: revived,
         },
     })
 }
