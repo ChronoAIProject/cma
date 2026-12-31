@@ -59,9 +59,14 @@ impl RequestModelPolicy {
         )
     }
 
+    // formal: blocked — The owner policy resolves its timezone through Jiff before valuation. | budget::request_model::requested_model_admission_rule, rules::admitted_budget_quote, budget::request_model::quote_validated
     pub fn quote(&self, policy: &BudgetPolicy, request: &ModelRequest) -> Result<u64, BudgetError> {
-        self.validate()?;
-        policy.validate()?;
+        let model = self.validate();
+        let owner = match model {
+            Ok(()) => Some(policy.validate()),
+            Err(_) => None,
+        };
+        crate::rules::admitted_budget_quote(model, owner)?;
         quote_validated(
             self,
             policy,

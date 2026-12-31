@@ -2288,4 +2288,29 @@ pub fn check_configured_owner(owners: &[&str], owner: &str) {
     assert(found == Some(1) && missing is None);
 }
 
+pub fn check_budget_policy_entry(kind: BudgetPolicyEntry, prior: &[&str], id: &str) {
+    let observed = budget_policy_entry_allowed(kind, prior, id);
+    if !prior.is_empty() && prior[0] == id {
+        assert(!observed); // checks budget_policy_entry_rule with check_budget_policy_entry in budget_settings_preserve_completeness_uniqueness_and_limits
+    }
+    proof {
+        reveal_strlit("");
+        assert(""@.len() == 0);
+    }
+    let empty: &[&str] = &[];
+    assert(empty@.len() == 0);
+    let nameless_owner = budget_policy_entry_allowed(BudgetPolicyEntry::Owner, empty, "");
+    let first_model = budget_policy_entry_allowed(BudgetPolicyEntry::Model, empty, "model-a");
+    assert(!nameless_owner && first_model);
+}
+
+pub fn check_admitted_budget_quote(first: cma_platform::budget::BudgetError) {
+    use cma_platform::budget::BudgetError;
+    let refused = admitted_budget_quote(Err(first), Some(Err(BudgetError::OwnerExhausted)));
+    assert(refused == Err(first)); // checks admitted_budget_quote_rule with check_admitted_budget_quote in budget_quote_binds_model_fingerprint_and_token_units
+    let accepted = admitted_budget_quote(Ok(()), Some(Ok(())));
+    let absent = admitted_budget_quote(Ok(()), None);
+    assert(accepted == Ok(()) && absent == Err(BudgetError::InvalidPolicy));
+}
+
 }

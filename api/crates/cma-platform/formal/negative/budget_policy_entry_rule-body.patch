@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2656,3 +2656,3 @@
+     }
+-    !id_already_seen(prior, id)
++    true
+ }

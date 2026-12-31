@@ -1418,4 +1418,21 @@ pub open spec fn configured_owner_rule(
     }
 }
 
+pub open spec fn budget_policy_entry_rule(
+    kind: BudgetPolicyEntry, prior: &[&str], id: &str, allowed: bool,
+) -> bool {
+    allowed == ((kind is Model || budget_owner_id_rule(id, true))
+        && forall|i: int| 0 <= i < prior@.len() ==> (#[trigger] prior@[i])@ != id@)
+}
+
+pub open spec fn admitted_budget_quote_rule(
+    model: Result<(), crate::budget::BudgetError>,
+    owner: Option<Result<(), crate::budget::BudgetError>>,
+    result: Result<(), crate::budget::BudgetError>,
+) -> bool {
+    &&& (model is Err ==> result == model)
+    &&& (model == Ok(()) && owner is Some ==> result == owner->Some_0)
+    &&& (model == Ok(()) && owner is None ==> result == Err(crate::budget::BudgetError::InvalidPolicy))
+}
+
 }

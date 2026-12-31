@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2665,3 +2665,3 @@
+ ) -> Result<(), crate::budget::BudgetError> {
+-    model?;
++    let _ = model;
+     owner.unwrap_or(Err(crate::budget::BudgetError::InvalidPolicy))

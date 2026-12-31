@@ -2640,3 +2640,29 @@ pub fn configured_owner_index(owners: &[&str], owner: &str) -> Option<usize> {
     }
     None
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BudgetPolicyEntry {
+    Model,
+    Owner,
+}
+
+/// Owner policy names must be nonblank, and neither sequence permits a repeated exact identifier.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_policy_entry_rule(kind, prior, id, result)))]
+pub fn budget_policy_entry_allowed(kind: BudgetPolicyEntry, prior: &[&str], id: &str) -> bool {
+    if matches!(kind, BudgetPolicyEntry::Owner) && !budget_owner_id_valid(id) {
+        return false;
+    }
+    !id_already_seen(prior, id)
+}
+
+/// Preserve the first admission error before valuing any request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admitted_budget_quote_rule(model, owner, result)))]
+pub fn admitted_budget_quote(
+    model: Result<(), crate::budget::BudgetError>,
+    owner: Option<Result<(), crate::budget::BudgetError>>,
+) -> Result<(), crate::budget::BudgetError> {
+    model?;
+    owner.unwrap_or(Err(crate::budget::BudgetError::InvalidPolicy))
+}

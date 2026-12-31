@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1423,4 +1423,4 @@
+ ) -> bool {
+-    allowed == ((kind is Model || budget_owner_id_rule(id, true))
+-        && forall|i: int| 0 <= i < prior@.len() ==> (#[trigger] prior@[i])@ != id@)
++    ((kind is Model || budget_owner_id_rule(id, true))
++        && forall|i: int| 0 <= i < prior@.len() ==> (#[trigger] prior@[i])@ != id@) ==> allowed
+ }

@@ -263,10 +263,11 @@ impl BudgetSettings {
         )
     }
 
+    // formal: blocked — Jiff and time provide timezone and period resolution in the supplied budget policies. | rules::budget_policy_entry_allowed, rules::budget_has_required_policies, rules::budget_model_count_allowed, rules::budget_owner_count_allowed
     pub fn validate(&self) -> Result<(), BudgetError> {
         use crate::rules::{
             budget_has_required_policies, budget_model_count_allowed, budget_owner_count_allowed,
-            budget_owner_id_valid, id_already_seen,
+            budget_policy_entry_allowed, BudgetPolicyEntry,
         };
         if !budget_model_count_allowed(self.request_models.len()) {
             return Err(BudgetError::InvalidPolicy);
@@ -275,7 +276,7 @@ impl BudgetSettings {
         for model in &self.request_models {
             model.validate()?;
             let name = model.model.as_str();
-            if id_already_seen(&models, name) {
+            if !budget_policy_entry_allowed(BudgetPolicyEntry::Model, &models, name) {
                 return Err(BudgetError::InvalidPolicy);
             }
             models.push(name);
@@ -300,7 +301,7 @@ impl BudgetSettings {
         let mut owners = Vec::with_capacity(self.owners.len());
         for entry in &self.owners {
             let owner = entry.owner.as_str();
-            if !budget_owner_id_valid(owner) || id_already_seen(&owners, owner) {
+            if !budget_policy_entry_allowed(BudgetPolicyEntry::Owner, &owners, owner) {
                 return Err(BudgetError::InvalidPolicy);
             }
             owners.push(owner);

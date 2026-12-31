@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1432,3 +1432,3 @@
+ ) -> bool {
+-    &&& (model is Err ==> result == model)
++    &&& (model is Err ==> (result == model || result == Err(crate::budget::BudgetError::OwnerExhausted)))
+     &&& (model == Ok(()) && owner is Some ==> result == owner->Some_0)
