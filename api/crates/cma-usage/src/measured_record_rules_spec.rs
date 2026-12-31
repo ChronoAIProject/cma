@@ -1,4 +1,4 @@
-use crate::sandbox_metrics::measured_evidence::measured_batch_scope::digest_text_rule;
+use crate::completeness_contract::digest_valid;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
@@ -53,7 +53,7 @@ pub open spec fn measured_stream_rule(
     stored_key: &str, fields: &MeasuredStreamFields<'_>, accepted: bool,
 ) -> bool {
     let prior = match fields.previous {
-        Some(value) => fields.sequence > 0 && digest_text_rule(value.spec_bytes(), true),
+        Some(value) => fields.sequence > 0 && digest_valid(value@),
         None => fields.sequence == 0,
     };
     accepted <==> measured_key_rule(stored_key.spec_bytes(), fields.namespace.spec_bytes(), fields.source.spec_bytes(), true)

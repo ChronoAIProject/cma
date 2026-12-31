@@ -176,7 +176,7 @@ fn uuid(value: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures digest_decision_rule(value@, result)))]
-fn digest(value: &str) -> bool {
+pub(crate) fn digest(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.len() != 64 {
         return false;

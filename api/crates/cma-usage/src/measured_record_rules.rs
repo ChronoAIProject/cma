@@ -1,4 +1,4 @@
-use crate::sandbox_metrics::measured_evidence::measured_batch_scope::digest_text;
+use crate::completeness_contract::digest;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -170,7 +170,7 @@ pub fn measured_stream_admitted(stored_key: &str, fields: &MeasuredStreamFields<
         return false;
     }
     match fields.previous {
-        Some(value) => digest_text(value.as_bytes()),
+        Some(value) => digest(value),
         None => true,
     }
 }

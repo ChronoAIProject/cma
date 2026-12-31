@@ -3,7 +3,7 @@ use crate::measured_record_rules::{
     current_measured_schema, measured_id, measured_schema_version, measured_stream_admitted,
     MeasuredStreamFields,
 };
-use crate::sandbox_metrics::{measured_evidence::measured_batch_scope::digest_text, Binding};
+use crate::{completeness_contract, sandbox_metrics::Binding};
 use mongodb::bson::{self, doc, Bson, DateTime, Document};
 use serde::{Deserialize, Serialize};
 
@@ -142,9 +142,9 @@ pub fn uuid(value: &str) -> bool {
     measured_id(value)
 }
 
-// formal: core — Delegate the canonical lowercase digest grammar. | sandbox_metrics::measured_evidence::measured_batch_scope::digest_text
+// formal: core — Delegate the canonical lowercase digest grammar. | completeness_contract::digest
 pub fn digest(value: &str) -> bool {
-    digest_text(value.as_bytes())
+    completeness_contract::digest(value)
 }
 
 // formal: no decision — Store the original bytes in a generic BSON binary value.
