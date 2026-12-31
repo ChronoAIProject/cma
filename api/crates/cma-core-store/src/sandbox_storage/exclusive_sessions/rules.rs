@@ -44,6 +44,25 @@ pub fn exclusive_parent_fence(previous: Option<u64>) -> ParentFence {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ExclusiveParentError<E> {
+    Driver(E),
+    Missing,
+}
+
+/// Only an updated parent supplies the clock and epoch. Preserve lookup failures exactly.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exclusive_parent_result_rule(observed, result)))]
+pub fn exclusive_parent_result<T, E>(
+    observed: Result<Option<T>, E>,
+) -> Result<T, ExclusiveParentError<E>> {
+    match observed {
+        Ok(Some(row)) => Ok(row),
+        Ok(None) => Err(ExclusiveParentError::Missing),
+        Err(error) => Err(ExclusiveParentError::Driver(error)),
+    }
+}
+
 /// Read a signed BSON long, preserving zero for validation of the full authority.
 #[cfg_attr(verus_keep_ghost, verus_spec(epoch => ensures exclusive_observed_epoch_rule(stored, epoch)))]
 pub fn exclusive_observed_epoch(stored: Option<i64>) -> Option<u64> {

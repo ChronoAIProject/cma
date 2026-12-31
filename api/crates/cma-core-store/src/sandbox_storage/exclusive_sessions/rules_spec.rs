@@ -20,6 +20,16 @@ verus! {
         }
     }
 
+    pub open spec fn exclusive_parent_result_rule<T, E>(
+        observed: Result<Option<T>, E>, result: Result<T, ExclusiveParentError<E>>,
+    ) -> bool {
+        match result {
+            Ok(row) => observed == Ok(Some(row)),
+            Err(ExclusiveParentError::Missing) => observed == Ok(None),
+            Err(ExclusiveParentError::Driver(error)) => observed == Err(error),
+        }
+    }
+
     pub open spec fn exclusive_observed_epoch_rule(stored: Option<i64>, epoch: Option<u64>) -> bool {
         &&& (epoch is Some) == (stored matches Some(value) && value >= 0)
         &&& epoch matches Some(value) ==> stored matches Some(original) && original as int == value as int

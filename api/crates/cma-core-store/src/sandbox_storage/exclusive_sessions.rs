@@ -15,10 +15,10 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 pub mod rules;
 use rules::{
     exclusive_admission, exclusive_authority_filter, exclusive_claim_evidence,
-    exclusive_fresh_write, exclusive_parent_write, exclusive_reclaim_query,
-    exclusive_release_result, exclusive_renewal, exclusive_renewal_write, exclusive_retained_row,
-    exclusive_stamp_millis, ExclusiveAdmission, ExclusiveClaimEvidenceError, ExclusiveReclaim,
-    ParentFence,
+    exclusive_fresh_write, exclusive_parent_result, exclusive_parent_write,
+    exclusive_reclaim_query, exclusive_release_result, exclusive_renewal, exclusive_renewal_write,
+    exclusive_retained_row, exclusive_stamp_millis, ExclusiveAdmission,
+    ExclusiveClaimEvidenceError, ExclusiveParentError, ExclusiveReclaim, ParentFence,
 };
 
 pub enum ExclusiveSessionError {
@@ -43,15 +43,19 @@ impl CoreStore {
         );
         // Both session admission and maintenance write this document in their
         // snapshot transaction. A phantom session cannot slip between proof and pause.
-        let row = self
+        let observed = self
             .sandboxes()
             .find_one_and_update(work_query(filter), update)
             .projection(projection)
             .return_document(ReturnDocument::After)
             .session(&mut *session)
-            .await
-            .map_err(ExclusiveSessionError::Driver)?
-            .ok_or(ExclusiveSessionError::Domain(SandboxStoreError::Conflict))?;
+            .await;
+        let row = exclusive_parent_result(observed).map_err(|error| match error {
+            ExclusiveParentError::Driver(error) => ExclusiveSessionError::Driver(error),
+            ExclusiveParentError::Missing => {
+                ExclusiveSessionError::Domain(SandboxStoreError::Conflict)
+            }
+        })?;
         let evidence = exclusive_claim_evidence(row.get_i64("desktop_session_epoch").ok(), || {
             row.get_datetime("authority_now")
                 .ok()

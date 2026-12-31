@@ -31,6 +31,21 @@ verus! {
         assert(initial == ParentFence::Advance && expected && one == ParentFence::Keep(1)); // checks exclusive_parent_fence_rule with exclusive_sessions_client::linked_exclusive_parent_fence in exclusive_sessions::exclusive_parent_fence_preserves_the_previous_epoch
     }
 
+    pub fn linked_exclusive_parent_result(observed: Result<Option<u64>, u32>) {
+        let result = exclusive_parent_result(observed);
+        let present = exclusive_parent_result(Ok::<_, u32>(Some(17u64)));
+        let missing = exclusive_parent_result(Ok::<Option<u64>, u32>(None));
+        let failed = exclusive_parent_result(Err::<Option<u64>, _>(31u32));
+        let ghost exact = match observed {
+            Ok(Some(row)) => result == Ok(row),
+            Ok(None) => result == Err(ExclusiveParentError::Missing),
+            Err(error) => result == Err(ExclusiveParentError::Driver(error)),
+        };
+        let ghost concrete = present == Ok(17) && missing == Err(ExclusiveParentError::Missing)
+            && failed == Err(ExclusiveParentError::Driver(31));
+        assert(exact && concrete); // checks exclusive_parent_result_rule with exclusive_sessions_client::linked_exclusive_parent_result in exclusive_sessions::only_the_updated_parent_supplies_epoch_and_clock
+    }
+
     pub fn linked_exclusive_observed_epoch(value: i64) {
         let decoded = exclusive_observed_epoch(Some(value));
         let zero = exclusive_observed_epoch(Some(0));

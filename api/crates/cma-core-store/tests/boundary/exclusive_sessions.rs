@@ -31,6 +31,28 @@ fn exclusive_parent_fence_preserves_the_previous_epoch() {
 }
 
 #[test]
+fn only_the_updated_parent_supplies_epoch_and_clock() {
+    use cma_core_store::sandbox_storage::exclusive_sessions::rules::{
+        exclusive_parent_result, ExclusiveParentError,
+    };
+    use mongodb::bson::doc;
+
+    let row = doc! { "desktop_session_epoch": 7_i64, "authority_now": "clock" };
+    assert_eq!(
+        exclusive_parent_result(Ok::<_, &str>(Some(row.clone()))),
+        Ok(row)
+    );
+    assert_eq!(
+        exclusive_parent_result::<u64, &str>(Ok(None)),
+        Err(ExclusiveParentError::Missing)
+    );
+    assert_eq!(
+        exclusive_parent_result::<u64, &str>(Err("read failed")),
+        Err(ExclusiveParentError::Driver("read failed"))
+    );
+}
+
+#[test]
 fn exclusive_observed_epoch_requires_a_nonnegative_signed_value() {
     assert_eq!(exclusive_observed_epoch(None), None);
     assert_eq!(exclusive_observed_epoch(Some(-1)), None);
