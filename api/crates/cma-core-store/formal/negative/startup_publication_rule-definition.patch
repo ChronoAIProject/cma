@@ -1,0 +1,6 @@
+--- a/src/create_rollback/rules_spec.rs
++++ b/src/create_rollback/rules_spec.rs
+@@ -65,3 +65,2 @@
+         steps@[0] == Some(StartupPublication::WriteAgent(write))
+-            && steps@[1] == Some(StartupPublication::AppendParentEvent(event))
+             && (match steps@[2] {

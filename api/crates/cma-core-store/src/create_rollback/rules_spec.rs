@@ -58,4 +58,16 @@ verus! {
                 || settled_revision > i64::MAX as u64 || current_revision > i64::MAX as u64,
         }
     }
+
+    pub open spec fn startup_publication_rule<W, E, C>(
+        write: W, event: E, command: Option<C>, steps: [Option<StartupPublication<W, E, C>>; 3],
+    ) -> bool {
+        steps@[0] == Some(StartupPublication::WriteAgent(write))
+            && steps@[1] == Some(StartupPublication::AppendParentEvent(event))
+            && (match steps@[2] {
+                Some(StartupPublication::SettleCommand(receipt)) => command == Some(receipt),
+                None => command is None,
+                _ => false,
+            })
+    }
 }
