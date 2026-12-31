@@ -1,13 +1,12 @@
 //! Adapt the Mongo Sandbox model to the Trigger crate's Launch discovery ports.
 
-use cma_trigger::discovery::{query_error, AdmissionKeyReader, LaunchContextDiscovery};
+use cma_trigger::discovery::{AdmissionKeyReader, LaunchContextDiscovery};
 use layer2_core::ids::{SandboxProfileId, WorkspaceProfileId};
 use layer2_core::sandbox::{Agent, AgentOrigin, Sandbox, Workspace};
 use layer2_core::trigger_domain::{Launch, LaunchContextReader, LaunchResolutionError, TriggerId};
 use layer2_core::{AgentId, SandboxId, SubjectId};
 
 use super::sandbox_mongo::MongoSandboxStore;
-mod admitted_agent;
 
 #[async_trait::async_trait]
 impl AdmissionKeyReader for MongoSandboxStore {
@@ -17,7 +16,16 @@ impl AdmissionKeyReader for MongoSandboxStore {
         origin: &AgentOrigin,
         key: &str,
     ) -> Result<Option<Agent>, LaunchResolutionError> {
-        admitted_agent::read_key(self, launch, origin, key).await
+        cma_trigger::admitted_agent_readback::read_key(
+            &self.agent_reuse_bindings,
+            &self.agents,
+            launch,
+            origin,
+            key,
+            super::sandbox_mongo::DOCUMENT_SCHEMA_VERSION,
+            super::agents::read_agent,
+        )
+        .await
     }
 }
 
@@ -77,8 +85,4 @@ impl LaunchContextReader for MongoSandboxStore {
             .newest_live_trigger_agent(owner, trigger_id)
             .await
     }
-}
-
-fn corrupt(detail: &str) -> LaunchResolutionError {
-    LaunchResolutionError::Corrupt(detail.into())
 }

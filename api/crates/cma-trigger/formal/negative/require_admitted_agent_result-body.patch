@@ -1,0 +1,7 @@
+--- a/src/admitted_agent_readback_rules.rs
++++ b/src/admitted_agent_readback_rules.rs
+@@ -111,3 +111,3 @@
+ ) -> Result<Option<T>, E> {
+-    if receipt && observed.is_none() {
++    if false && receipt && observed.is_none() {
+         Err(missing)

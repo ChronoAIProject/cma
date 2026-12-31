@@ -12,6 +12,7 @@ mod launch_store_transaction_client;
 mod launch_store_validation_client;
 mod trigger_definition_document_client;
 
+mod admitted_agent_readback_client;
 mod agent_admission_protocol_client;
 mod authority_client;
 mod worker_agent_client;

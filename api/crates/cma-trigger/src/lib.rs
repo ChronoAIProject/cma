@@ -4,6 +4,8 @@
 #[cfg(test)]
 extern crate self as cma_trigger;
 
+pub mod admitted_agent_readback;
+pub mod admitted_agent_readback_rules;
 pub mod agent_admission_protocol;
 pub mod agent_admission_protocol_rules;
 pub mod authority;

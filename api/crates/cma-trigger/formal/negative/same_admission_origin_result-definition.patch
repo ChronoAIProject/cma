@@ -1,0 +1,7 @@
+--- a/src/admitted_agent_readback_rules_spec.rs
++++ b/src/admitted_agent_readback_rules_spec.rs
+@@ -22,3 +22,3 @@
+         (WorkspaceProfile(a), WorkspaceProfile(b)) => a == b,
+-        (Trigger(t, l), Trigger(u, m)) => t@ == u@ && l@ == m@,
++        (Trigger(t, l), Trigger(u, m)) => (t@ == u@ && l@ == m@) || result,
+         _ => false,

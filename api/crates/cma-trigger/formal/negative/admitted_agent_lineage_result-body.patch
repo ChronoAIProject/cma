@@ -1,0 +1,7 @@
+--- a/src/admitted_agent_readback_rules.rs
++++ b/src/admitted_agent_readback_rules.rs
+@@ -99,3 +99,3 @@
+     match receipt {
+-        Some(row) => row.agent == Some(agent.id) && row.sandbox == Some(agent.sandbox),
++        Some(row) => row.agent == Some(agent.id),
+         None => agent.key == key && same_admission_origin(origin, agent.origin),

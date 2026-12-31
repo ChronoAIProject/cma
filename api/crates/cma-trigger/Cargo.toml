@@ -2449,6 +2449,51 @@ items = [
     "launch_home_transfer_rules::require_launch_home_write",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Resolve the exact committed Launch Agent from the original admission evidence."
+items = [
+    "admitted_agent_readback",
+    "admitted_agent_readback::read_key",
+    "admitted_agent_readback_rules",
+    "admitted_agent_readback_rules::AdmissionKeyIdentity",
+    "admitted_agent_readback_rules::AdmissionKeyIdentity::id",
+    "admitted_agent_readback_rules::AdmissionKeyIdentity::owner",
+    "admitted_agent_readback_rules::AdmissionKeyIdentity::key",
+    "admitted_agent_readback_rules::StoredAdmissionKeyIdentity",
+    "admitted_agent_readback_rules::StoredAdmissionKeyIdentity::id",
+    "admitted_agent_readback_rules::StoredAdmissionKeyIdentity::owner",
+    "admitted_agent_readback_rules::StoredAdmissionKeyIdentity::key",
+    "admitted_agent_readback_rules::StoredAdmissionKeyIdentity::fingerprint",
+    "admitted_agent_readback_rules::AdmissionAgentParent",
+    "admitted_agent_readback_rules::AdmissionAgentParent::owner",
+    "admitted_agent_readback_rules::AdmissionAgentParent::sandbox",
+    "admitted_agent_readback_rules::AdmissionAgentParent::workspace",
+    "admitted_agent_readback_rules::AdmissionAgentIdentity",
+    "admitted_agent_readback_rules::AdmissionAgentIdentity::id",
+    "admitted_agent_readback_rules::AdmissionAgentIdentity::owner",
+    "admitted_agent_readback_rules::AdmissionAgentIdentity::sandbox",
+    "admitted_agent_readback_rules::AdmissionAgentIdentity::workspace",
+    "admitted_agent_readback_rules::AdmissionAgentIdentity::key",
+    "admitted_agent_readback_rules::AdmissionAgentIdentity::origin",
+    "admitted_agent_readback_rules::AdmissionAgentReceipt",
+    "admitted_agent_readback_rules::AdmissionAgentReceipt::agent",
+    "admitted_agent_readback_rules::AdmissionAgentReceipt::sandbox",
+    "admitted_agent_readback_rules::AdmissionAgentOrigin",
+    "admitted_agent_readback_rules::AdmissionAgentOrigin::Manual",
+    "admitted_agent_readback_rules::AdmissionAgentOrigin::Lifecycle",
+    "admitted_agent_readback_rules::AdmissionAgentOrigin::Lifecycle::0",
+    "admitted_agent_readback_rules::AdmissionAgentOrigin::WorkspaceProfile",
+    "admitted_agent_readback_rules::AdmissionAgentOrigin::WorkspaceProfile::0",
+    "admitted_agent_readback_rules::AdmissionAgentOrigin::Trigger",
+    "admitted_agent_readback_rules::AdmissionAgentOrigin::Trigger::0",
+    "admitted_agent_readback_rules::AdmissionAgentOrigin::Trigger::1",
+    "admitted_agent_readback_rules::admitted_agent_receipt",
+    "admitted_agent_readback_rules::same_admission_origin",
+    "admitted_agent_readback_rules::admitted_agent_lineage",
+    "admitted_agent_readback_rules::require_admitted_agent",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "MongoDB collection operations, public route projection, runtime execution, and worker process scheduling belong to the corresponding store, API, runtime, and composition owners."

@@ -1,0 +1,7 @@
+--- a/src/admitted_agent_readback_rules.rs
++++ b/src/admitted_agent_readback_rules.rs
+@@ -61,3 +61,3 @@
+         observed.id == Some(expected.id),
+-        observed.owner == Some(expected.owner),
++        true,
+         observed.key == Some(expected.key),

@@ -1,5 +1,7 @@
 use cma_trigger::rules::*;
 
+#[path = "admitted_agent_readback.rs"]
+mod admitted_agent_readback;
 #[path = "agent_admission_protocol.rs"]
 mod agent_admission_protocol;
 #[path = "guild_shares.rs"]
