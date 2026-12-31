@@ -62,4 +62,27 @@ pub fn check_snapshot_expiry(command_code: Option<i32>) {
     assert(actual == (command_code == Some(239i32)) && expired && !snapshot_unavailable && !change_stream_history_lost && !absent); // checks snapshot_expiry_rule as backfill-expiry with check_snapshot_expiry in backfill::snapshot_expiry_uses_only_the_command_code
 }
 
+pub fn check_snapshot_page_plan(cursor: Option<i64>) {
+    use cma_kit_mongo::snapshot_read::snapshot_page_plan;
+    let actual = snapshot_page_plan(cursor);
+    let first = snapshot_page_plan::<i64>(None);
+    let next = snapshot_page_plan(Some(18i64));
+    let ghost order = actual.sort == ("sort", "_id", 1) && actual.hint == ("hint", "_id", 1);
+    let ghost bounds = actual.resume == match cursor {
+        Some(value) => Some(("min", value, "skip", 1)),
+        None => None,
+    };
+    assert(order && bounds && first.resume is None && next.resume == Some(("min", 18i64, "skip", 1i64))); // checks snapshot_page_rule as snapshot-page-plan with check_snapshot_page_plan in backfill::snapshot_page_pins_time_and_preserves_opaque_cursor
+}
+
+pub fn check_snapshot_find_plan(collection: &str, count: i64, time: u64) {
+    use cma_kit_mongo::snapshot_read::snapshot_find_plan;
+    let actual = snapshot_find_plan(collection, count, time);
+    let sample = snapshot_find_plan("other", 7, 29u64);
+    let ghost options = actual.collection == ("find", collection) && actual.filter == "filter"
+        && actual.limit == ("limit", count) && actual.batch == ("batchSize", count)
+        && actual.single_batch == ("singleBatch", true) && actual.deadline == ("maxTimeMS", 5000);
+    assert(options && actual.snapshot == ("readConcern", "level", "snapshot", "atClusterTime", time) && sample.collection == ("find", "other") && sample.batch == ("batchSize", 7) && sample.snapshot.4 == 29); // checks snapshot_find_rule as snapshot-find-plan with check_snapshot_find_plan in backfill::snapshot_batch_checks_cursor_shape_bound_and_documents
+}
+
 }

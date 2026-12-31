@@ -141,9 +141,13 @@ async fn snapshot_batch_checks_cursor_shape_bound_and_documents() {
             Err(SnapshotReadError::InvalidReply)
         );
     }
-    for _ in 0..8 {
+    for limit in [1, 1, 2, 2, 2, 2, 2, 1] {
         let command = commands.try_recv().unwrap();
         assert_eq!(command.get_str("find").unwrap(), "rows");
+        assert_eq!(command.get_i64("limit").unwrap(), limit);
+        assert_eq!(command.get_i64("batchSize").unwrap(), limit);
+        assert!(command.get_bool("singleBatch").unwrap());
+        assert_eq!(command.get_i64("maxTimeMS").unwrap(), 5000);
         assert_eq!(
             command.get_document("readConcern").unwrap(),
             &doc! {

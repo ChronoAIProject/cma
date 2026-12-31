@@ -1,0 +1,5 @@
+--- a/src/snapshot_read.rs
++++ b/src/snapshot_read.rs
+@@ -190,1 +190,1 @@
+-        deadline: ("maxTimeMS", 5000),
++        deadline: ("maxTimeMS", 5001),
