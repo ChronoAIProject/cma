@@ -887,6 +887,8 @@ items = [
     "rest::openapi::agent_delegations::__path_operation",
     "rest::openapi::agent_manager_document",
     "rest::openapi::document",
+    "rest::openapi::focused_document",
+    "rest::openapi::focused_operations",
     "rest::openapi_cache",
     "rest::openapi_cache::warm",
     "rest::pagination",
