@@ -30,6 +30,10 @@ use tokio::sync::Notify;
 
 use crate::ids::{AgentCommandId, AgentResponseId};
 
+#[path = "agent_reads_tests/resource_access_tests/service_tests/reads/response_observation_fixture.rs"]
+mod response_observation;
+pub use response_observation::CountedAccess;
+
 pub const NOW: &str = "2026-09-05T00:00:00Z";
 
 pub fn caller(subject: &str, allowed: bool) -> Caller {

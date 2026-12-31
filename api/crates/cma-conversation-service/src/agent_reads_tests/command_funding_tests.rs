@@ -148,7 +148,7 @@ async fn model_credit_application_dispatch_and_recovery_share_the_admitted_phase
             .with_model_credit_required(true)
             .with_model_funding(Some(funding.clone()));
         let caller = context("owner");
-        let admit = |key| {
+        let submit_command = |key| {
             commands.admit(
                 &caller,
                 "selected-credential",
@@ -157,7 +157,7 @@ async fn model_credit_application_dispatch_and_recovery_share_the_admitted_phase
             )
         };
         assert!(matches!(
-            admit("funded-turn").await,
+            submit_command("funded-turn").await,
             Err(CommandAdmissionError::Input(
                 AgentOperationError::ModelFunding(FundingError::Insufficient)
             ))
@@ -169,8 +169,8 @@ async fn model_credit_application_dispatch_and_recovery_share_the_admitted_phase
             .items
             .is_empty());
         ledger.lock().unwrap().add(&payer, 5);
-        let accepted = admit("funded-turn").await.unwrap();
-        let replay = admit("funded-turn").await.unwrap();
+        let accepted = submit_command("funded-turn").await.unwrap();
+        let replay = submit_command("funded-turn").await.unwrap();
         assert_eq!(accepted.receipt.command_id, replay.receipt.command_id);
         assert_eq!(*ledger.lock().unwrap().available(&payer), 0);
 
@@ -311,7 +311,7 @@ async fn model_credit_releases_definitive_refusal_and_keeps_the_same_key_winner_
         .is_empty());
     assert_eq!(*ledger.lock().unwrap().available(&payer), 5);
 
-    let admit = || {
+    let submit_command = || {
         commands.admit(
             &caller,
             "selected-credential",
@@ -319,8 +319,8 @@ async fn model_credit_releases_definitive_refusal_and_keeps_the_same_key_winner_
             submission("reusable-funding-key"),
         )
     };
-    let (left, right) = tokio::join!(admit(), admit());
-    let replay = admit().await.unwrap();
+    let (left, right) = tokio::join!(submit_command(), submit_command());
+    let replay = submit_command().await.unwrap();
     for result in [left, right] {
         assert_eq!(result.unwrap().receipt, replay.receipt);
     }

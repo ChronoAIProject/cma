@@ -33,7 +33,7 @@ pub(super) async fn fixture(status: AgentStatus) -> (Arc<InMemorySandboxStore>, 
     (store, agent, parent)
 }
 
-pub(super) async fn admit(
+pub(super) async fn reserve_command_fixture(
     store: &InMemorySandboxStore,
     agent: &Agent,
     parent: &Sandbox,
@@ -51,8 +51,8 @@ pub(super) async fn admit(
 #[tokio::test]
 async fn competing_workers_take_one_lane_and_expiry_fences_every_old_write() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    admit(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
-    admit(&store, &agent, &parent, "two", AgentCommand::message("two")).await;
+    reserve_command_fixture(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
+    reserve_command_fixture(&store, &agent, &parent, "two", AgentCommand::message("two")).await;
     let now = layer2_core::now_rfc3339();
     let (a, b) = tokio::join!(
         store.claim_next_command(request(&agent, "a", &now)),
@@ -130,14 +130,14 @@ async fn competing_workers_take_one_lane_and_expiry_fences_every_old_write() {
 #[tokio::test]
 async fn busy_messages_wait_while_control_keeps_its_original_turn() {
     let (store, agent, parent) = fixture(AgentStatus::Working).await;
-    admit(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
+    reserve_command_fixture(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
     let now = layer2_core::now_rfc3339();
     assert!(store
         .claim_next_command(request(&agent, "a", &now))
         .await
         .unwrap()
         .is_none());
-    let control = admit(&store, &agent, &parent, "two", AgentCommand::Interrupt).await;
+    let control = reserve_command_fixture(&store, &agent, &parent, "two", AgentCommand::Interrupt).await;
     assert_eq!(control.target_turn, agent.conversation.active_turn);
     let selected = store
         .claim_next_command(request(&agent, "a", &now))
@@ -187,7 +187,7 @@ async fn expired_work_is_refused_without_dispatch_and_keeps_its_receipt() {
 #[tokio::test]
 async fn dispatch_commits_exact_command_before_runtime_input_and_cannot_be_replayed() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let admitted = admit(
+    let admitted = reserve_command_fixture(
         &store,
         &agent,
         &parent,
@@ -283,7 +283,7 @@ async fn dispatch_commits_exact_command_before_runtime_input_and_cannot_be_repla
 async fn substituted_input_or_metadata_rolls_back_both_agent_and_ledger() {
     for metadata_only in [false, true] {
         let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-        admit(
+        reserve_command_fixture(
             &store,
             &agent,
             &parent,
@@ -340,7 +340,7 @@ async fn substituted_input_or_metadata_rolls_back_both_agent_and_ledger() {
 #[tokio::test]
 async fn changed_turn_rejects_a_claimed_control_without_touching_the_new_turn() {
     let (store, agent, parent) = fixture(AgentStatus::Working).await;
-    admit(&store, &agent, &parent, "one", AgentCommand::Interrupt).await;
+    reserve_command_fixture(&store, &agent, &parent, "one", AgentCommand::Interrupt).await;
     let claimed = store
         .claim_next_command(request(&agent, "a", &layer2_core::now_rfc3339()))
         .await
@@ -372,7 +372,7 @@ async fn changed_turn_rejects_a_claimed_control_without_touching_the_new_turn() 
 #[tokio::test]
 async fn expired_or_replaced_claim_never_reaches_runtime() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    admit(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
+    reserve_command_fixture(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
     let past = layer2_core::rfc3339_at(SystemTime::now() - Duration::from_secs(60));
     let old = store
         .claim_next_command(request(&agent, "a", &past))

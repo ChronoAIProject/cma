@@ -27,6 +27,19 @@ pub use super::lifecycle_test_support::{checkpoint, lease, retained_launch_home,
 pub use super::runtime_recovery_agents::recover_agent;
 pub use super::runtime_update_test_support::{image, native};
 
+impl turn_timeout::TurnTimeout {
+    /// Construct a timeout through the ordinary admission entry point in fixtures.
+    pub fn accept_for_test(
+        binding: turn_timeout::TurnTimeoutBinding,
+        action_id: String,
+        cause: turn_timeout::TurnTimeoutCause,
+        waiting_since_ms: i64,
+        deadline_at_ms: i64,
+    ) -> Result<Self, turn_timeout::TurnTimeoutError> {
+        Self::admit(binding, action_id, cause, waiting_since_ms, deadline_at_ms)
+    }
+}
+
 pub fn streaming_progress(
     command: &super::agent_io::AdmittedAgentCommand,
     head: &super::agent_io::CommandReconcileHead,

@@ -87,19 +87,12 @@ async fn admission_assigns_attribution_and_retries_preserve_receipt_after_agent_
         order: AgentInputOrder::Append,
         metadata: Default::default(),
     };
+    let submit = |source, request| {
+        service.admit(&owner, "selected-credential", source, request)
+    };
     let (a, b) = tokio::join!(
-        service.admit(
-            &owner,
-            "selected-credential",
-            CommandSubmissionSource::Api,
-            submission("one")
-        ),
-        service.admit(
-            &owner,
-            "selected-credential",
-            CommandSubmissionSource::UserInterface,
-            retry
-        ),
+        submit(CommandSubmissionSource::Api, submission("one")),
+        submit(CommandSubmissionSource::UserInterface, retry),
     );
     let a = a.unwrap();
     assert_eq!(a, b.unwrap());

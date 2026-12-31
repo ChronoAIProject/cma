@@ -96,7 +96,7 @@ async fn cold_revival_keeps_new_interactive_messages_alive_without_resetting_old
     let (store, access, authority, _, old) = pending().await;
     let activation = proof(&access, &old).await;
     let service = AgentCommandService::new(store.clone(), Arc::new(access), authority);
-    let admit = |source, key| {
+    let submit_command = |source, key| {
         let service = service.clone();
         async move {
             service
@@ -110,15 +110,15 @@ async fn cold_revival_keeps_new_interactive_messages_alive_without_resetting_old
                 .unwrap()
         }
     };
-    let first = admit(CommandSubmissionSource::UserInterface, "paused").await;
+    let first = submit_command(CommandSubmissionSource::UserInterface, "paused").await;
     let SandboxLifecycleCommandResult::Accepted(reviving) =
         store.schedule_command_revival(activation).await.unwrap()
     else {
         panic!("expected revival to start")
     };
     assert_eq!(reviving.sandbox.status, SandboxStatus::Reviving);
-    let second = admit(CommandSubmissionSource::Api, "reviving").await;
-    let replay = admit(CommandSubmissionSource::UserInterface, "paused").await;
+    let second = submit_command(CommandSubmissionSource::Api, "reviving").await;
+    let replay = submit_command(CommandSubmissionSource::UserInterface, "paused").await;
     assert_eq!(first.receipt, replay.receipt);
     for receipt in [first.receipt, second.receipt] {
         let saved = store

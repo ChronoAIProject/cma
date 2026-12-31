@@ -52,7 +52,7 @@ async fn ordinary_discovery_skips_foreign_work_only_while_ownership_is_confirmed
     remote.run_scheduled(&due.items[0].id).await.unwrap();
 
     for key in ["first", "second"] {
-        admit(&store, &agent, &parent, key, AgentCommand::message(key)).await;
+        reserve_command_fixture(&store, &agent, &parent, key, AgentCommand::message(key)).await;
     }
     assert_eq!(
         local
@@ -110,7 +110,7 @@ async fn ordinary_discovery_skips_foreign_work_only_while_ownership_is_confirmed
 async fn worker_dispatched_cooldown_and_head_fallback_preserve_full_reconciliation() {
     for delay in [Duration::ZERO, Duration::from_secs(1)] {
         let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-        let admitted = admit(
+        let admitted = reserve_command_fixture(
             &store,
             &agent,
             &parent,
@@ -157,7 +157,7 @@ async fn worker_dispatched_cooldown_and_head_fallback_preserve_full_reconciliati
             usize::from(!delay.is_zero())
         );
         let current = store.get_agent(&agent.id).await.unwrap().unwrap();
-        let queued = admit(
+        let queued = reserve_command_fixture(
             &store,
             &current,
             &parent,
@@ -299,7 +299,7 @@ async fn only_the_confirmed_owner_discovers_an_expired_targeted_stop() {
 #[tokio::test(start_paused = true)]
 async fn interrupt_lookahead_returns_the_pending_target_before_unrelated_head_io() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let source = admit(
+    let source = reserve_command_fixture(
         &store,
         &agent,
         &parent,
@@ -319,7 +319,7 @@ async fn interrupt_lookahead_returns_the_pending_target_before_unrelated_head_io
         .await
         .unwrap();
     let current = store.get_agent(&agent.id).await.unwrap().unwrap();
-    let stop = admit(&store, &current, &parent, "stop", AgentCommand::Interrupt).await;
+    let stop = reserve_command_fixture(&store, &current, &parent, "stop", AgentCommand::Interrupt).await;
     let observed = Arc::new(UncertainStore {
         inner: store,
         fail_reads: AtomicBool::new(false),

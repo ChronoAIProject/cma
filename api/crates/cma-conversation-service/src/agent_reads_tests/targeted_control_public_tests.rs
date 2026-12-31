@@ -1,7 +1,6 @@
 use super::*;
 
-#[path = "../../../layer2-core/src/sandbox/agent_reads_tests/resource_access_tests/service_tests/reads/response_observation_fixture.rs"]
-mod snapshots;
+use layer2_core::sandbox::command_test_support::CountedAccess;
 
 #[tokio::test(start_paused = true)]
 async fn paired_interruption_rechecks_both_permissions_on_one_committed_snapshot() {
@@ -9,7 +8,7 @@ async fn paired_interruption_rechecks_both_permissions_on_one_committed_snapshot
         let (store, _, authority, target) = fixture().await;
         let entered = Arc::new(Notify::new());
         let resume = Arc::new(Notify::new());
-        let counted = Arc::new(snapshots::CountedAccess {
+        let counted = Arc::new(CountedAccess {
             inner: store.clone(),
             calls: AtomicUsize::new(0),
             gate: Some((entered.clone(), resume.clone())),

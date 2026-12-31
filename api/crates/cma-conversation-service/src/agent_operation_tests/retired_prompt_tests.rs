@@ -2,11 +2,11 @@ use super::*;
 
 #[tokio::test]
 async fn legacy_retired_prompt_recovery_projects_failure_once_and_preserves_admission() {
-    use super::command_work_tests::{admit, fixture, request};
+    use super::command_work_tests::{fixture, request, reserve_command_fixture};
     use layer2_core::sandbox::agent_io::*;
     use layer2_core::sandbox::store::AgentConversationMutation;
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let admitted = admit(
+    let admitted = reserve_command_fixture(
         &store,
         &agent,
         &parent,

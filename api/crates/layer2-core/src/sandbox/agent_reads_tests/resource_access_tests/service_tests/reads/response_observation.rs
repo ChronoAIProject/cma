@@ -1,8 +1,6 @@
 use super::*;
-#[path = "response_observation_fixture.rs"]
-mod fixture;
 use crate::sandbox::{AgentEventStreamAuthorization, AgentResponseObservation};
-use fixture::CountedAccess;
+use crate::sandbox::command_test_support::CountedAccess;
 #[path = "response_observation_log.rs"]
 mod log;
 use log::CountedLog;

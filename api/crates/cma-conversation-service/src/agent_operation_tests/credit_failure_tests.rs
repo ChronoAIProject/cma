@@ -4,7 +4,7 @@ use layer3_adapter::{
     ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, TurnStopReason,
 };
 
-use super::super::command_work_tests::{admit, fixture, request};
+use super::super::command_work_tests::{fixture, request, reserve_command_fixture};
 use super::super::fixtures::*;
 use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::agent_operation_test_support::{fold_update, FoldedConversationUpdate};
@@ -63,7 +63,7 @@ fn first_message_credit_failure_retains_its_type_and_cannot_be_replayed() {
 #[tokio::test]
 async fn credit_failure_keeps_receipt_and_effects_and_allows_explicit_continuation() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let admitted = admit(
+    let admitted = reserve_command_fixture(
         &store,
         &agent,
         &parent,
@@ -128,7 +128,7 @@ async fn credit_failure_keeps_receipt_and_effects_and_allows_explicit_continuati
     let ready = store.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(ready.status, AgentStatus::Ready);
     let parent = store.get_sandbox(&parent.id).await.unwrap().unwrap();
-    let replay = admit(
+    let replay = reserve_command_fixture(
         &store,
         &ready,
         &parent,
@@ -155,7 +155,7 @@ async fn credit_failure_keeps_receipt_and_effects_and_allows_explicit_continuati
 
     // Restored funding is represented by the next explicit request succeeding.
     // A top-up itself must not enqueue or replay any old command.
-    let next = admit(
+    let next = reserve_command_fixture(
         &store,
         &ready,
         &parent,

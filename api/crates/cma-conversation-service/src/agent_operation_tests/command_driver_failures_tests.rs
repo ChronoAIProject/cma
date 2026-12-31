@@ -39,7 +39,7 @@ async fn queue_timeout_is_terminal_without_checking_authority_or_starting_prepar
 #[tokio::test]
 async fn pause_after_claim_cannot_copy_a_durable_command_into_the_legacy_queue() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    admit(
+    reserve_command_fixture(
         &store,
         &agent,
         &parent,
@@ -231,7 +231,7 @@ impl AgentCommandExecution for LostSnapshot {
 #[tokio::test]
 async fn failed_settlement_read_cannot_establish_absence_of_dispatch() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let admitted = admit(
+    let admitted = reserve_command_fixture(
         &store,
         &agent,
         &parent,
@@ -277,7 +277,7 @@ async fn failed_settlement_read_cannot_establish_absence_of_dispatch() {
 #[tokio::test(start_paused = true)]
 async fn lost_renewal_reply_stops_execution_and_rereads_before_releasing_unbound_work() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let admitted = admit(
+    let admitted = reserve_command_fixture(
         &store,
         &agent,
         &parent,
@@ -320,7 +320,7 @@ async fn lost_renewal_reply_stops_execution_and_rereads_before_releasing_unbound
 async fn personal_command_cannot_bind_an_organization_with_the_same_owner_subject() {
     use layer2_core::resource_access::*;
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    admit(
+    reserve_command_fixture(
         &store,
         &agent,
         &parent,

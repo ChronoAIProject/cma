@@ -9,7 +9,7 @@ async fn running(
     CommandLease,
 ) {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let admitted = admit(
+    let admitted = reserve_command_fixture(
         &store,
         &agent,
         &parent,

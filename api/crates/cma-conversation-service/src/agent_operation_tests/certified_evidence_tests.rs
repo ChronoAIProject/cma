@@ -10,7 +10,7 @@ struct Case {
 impl Case {
     async fn new() -> Self {
         let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-        admit(
+        reserve_command_fixture(
             &store,
             &agent,
             &parent,

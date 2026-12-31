@@ -4,8 +4,8 @@ use std::time::SystemTime;
 #[tokio::test]
 async fn work_discovery_validates_lookahead_and_keeps_blocked_commands_in_stable_pages() {
     let (store, agent, parent) = fixture(AgentStatus::Paused).await;
-    let a = admit(&store, &agent, &parent, "a", AgentCommand::message("a")).await;
-    let b = admit(&store, &agent, &parent, "b", AgentCommand::message("b")).await;
+    let a = reserve_command_fixture(&store, &agent, &parent, "a", AgentCommand::message("a")).await;
+    let b = reserve_command_fixture(&store, &agent, &parent, "b", AgentCommand::message("b")).await;
     let first = store
         .command_work_page(&PageRequest::new(1, None).unwrap())
         .await
@@ -61,7 +61,7 @@ async fn retry_attachment_uses_bounded_controls_and_wakeable_ui_fallback() {
         .save_agent(expected_revision, agent.clone())
         .await
         .unwrap();
-    let control = admit(
+    let control = reserve_command_fixture(
         &store,
         &agent,
         &parent,
@@ -105,7 +105,7 @@ async fn retry_attachment_uses_bounded_controls_and_wakeable_ui_fallback() {
     );
 
     let (store, ready_agent, parent) = fixture(AgentStatus::Ready).await;
-    let ui_message = admit(
+    let ui_message = reserve_command_fixture(
         &store,
         &ready_agent,
         &parent,

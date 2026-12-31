@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use layer3_adapter::ConversationInputSender;
 
-use super::command_work_tests::{admit, fixture, request};
+use super::command_work_tests::{fixture, request, reserve_command_fixture};
 use super::fixtures::*;
 use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
@@ -30,7 +30,7 @@ impl AgentCommandAuthorizer for Authorizer {
 #[tokio::test]
 async fn no_runtime_or_ledger_effect_precedes_current_authorization() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    admit(
+    reserve_command_fixture(
         &store,
         &agent,
         &parent,
@@ -138,7 +138,7 @@ impl AgentCommandAuthorizer for ReleasingAuthorizer {
 #[tokio::test]
 async fn lease_loss_during_provider_io_is_fenced_before_runtime_input() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    admit(
+    reserve_command_fixture(
         &store,
         &agent,
         &parent,

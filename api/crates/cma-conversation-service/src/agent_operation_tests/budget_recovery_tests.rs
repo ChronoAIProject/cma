@@ -1,7 +1,7 @@
 use crate::AgentOperationService;
 use std::sync::{Arc, Mutex};
 
-use super::super::command_work_tests::{admit, fixture, request};
+use super::super::command_work_tests::{fixture, request, reserve_command_fixture};
 use super::super::fixtures::*;
 use layer2_core::budget::{BudgetError, BudgetStop, SpendSource};
 use layer2_core::sandbox::agent_io::*;
@@ -28,7 +28,7 @@ impl SpendSource for Source {
 #[tokio::test]
 async fn budget_stop_waits_for_terminal_evidence_and_preserves_the_failed_receipt() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let admitted = admit(
+    let admitted = reserve_command_fixture(
         &store,
         &agent,
         &parent,
@@ -101,7 +101,7 @@ async fn budget_stop_waits_for_terminal_evidence_and_preserves_the_failed_receip
     assert_eq!(failed.status, AgentResponseStatus::Failed);
     assert_eq!(failed.receipt, admitted.receipt);
     let ready = store.get_agent(&agent.id).await.unwrap().unwrap();
-    let replay = admit(
+    let replay = reserve_command_fixture(
         &store,
         &ready,
         &parent,
@@ -122,7 +122,7 @@ async fn budget_stop_waits_for_terminal_evidence_and_preserves_the_failed_receip
         if content == "Completed output.")
     ));
     *source.0.lock().unwrap() = None;
-    let next = admit(
+    let next = reserve_command_fixture(
         &store,
         &ready,
         &parent,
@@ -191,7 +191,7 @@ fn unattempted_first_message_budget_refusal_is_terminal_and_not_replayable() {
 #[tokio::test]
 async fn terminal_evidence_after_a_platform_stop_fails_the_turn_with_platform_budget_exhausted() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let admitted = admit(
+    let admitted = reserve_command_fixture(
         &store,
         &agent,
         &parent,

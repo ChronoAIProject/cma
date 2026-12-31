@@ -220,7 +220,7 @@ async fn interrupt_timing_records_post_commit_delays_and_cancellation_once() {
 #[tokio::test]
 async fn preparation_diagnostics_are_bounded_and_never_format_private_errors_or_commands() {
     let (store, agent, parent) = fixture(AgentStatus::Paused).await;
-    let command = admit(
+    let command = reserve_command_fixture(
         &store,
         &agent,
         &parent,
@@ -296,7 +296,7 @@ async fn prerequisite_refusals_log_precise_causes_but_record_only_legacy_codes()
         ),
     ] {
         let (store, agent, parent) = fixture(AgentStatus::Paused).await;
-        let mut command = admit(
+        let mut command = reserve_command_fixture(
             &store,
             &agent,
             &parent,

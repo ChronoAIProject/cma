@@ -1,5 +1,5 @@
 use crate::AgentOperationService;
-use super::command_work_tests::{admit, fixture, request};
+use super::command_work_tests::{fixture, request, reserve_command_fixture};
 use super::fixtures::*;
 use layer2_core::sandbox::{agent_io::*, store::*, turn_timeout::*, *};
 use layer3_adapter::{ContentBlock, ContentChunk, ConversationUpdate, SessionUpdate};
@@ -11,7 +11,7 @@ async fn armed() -> (
     String,
 ) {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let first = admit(
+    let first = reserve_command_fixture(
         &store,
         &agent,
         &parent,
@@ -42,7 +42,7 @@ async fn armed() -> (
     let now = layer2_core::now_rfc3339();
     let now_ms = layer2_core::seconds_from_rfc3339(&now).unwrap() as i64 * 1_000;
     current.conversation.turn_timeout = Some(
-        TurnTimeout::admit(
+        TurnTimeout::accept_for_test(
             TurnTimeoutBinding {
                 agent_id: current.id.clone(),
                 creation_key: current.creation_key.clone(),

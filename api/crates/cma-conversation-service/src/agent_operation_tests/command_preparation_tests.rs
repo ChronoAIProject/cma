@@ -69,7 +69,7 @@ async fn preparation_refusal_is_terminal_but_transient_errors_and_timeout_keep_o
         (CommandPreparationError::TimedOut, true),
     ] {
         let (store, agent, parent) = fixture(AgentStatus::Paused).await;
-        let admitted = admit(
+        let admitted = reserve_command_fixture(
             &store,
             &agent,
             &parent,
@@ -127,7 +127,7 @@ async fn preparation_refusal_is_terminal_but_transient_errors_and_timeout_keep_o
 #[tokio::test]
 async fn another_workers_claim_fences_a_late_preparation_refusal() {
     let (store, agent, parent) = fixture(AgentStatus::Paused).await;
-    let admitted = admit(
+    let admitted = reserve_command_fixture(
         &store,
         &agent,
         &parent,

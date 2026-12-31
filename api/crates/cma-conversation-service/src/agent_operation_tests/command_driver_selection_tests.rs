@@ -1,4 +1,4 @@
-use super::command_work_tests::{admit, fixture, request};
+use super::command_work_tests::{fixture, request, reserve_command_fixture};
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::store::InMemorySandboxStore;
@@ -62,7 +62,7 @@ impl AgentCommandExecution for SelectiveExecution {
 #[tokio::test]
 async fn ready_later_candidate_cannot_claim_an_unchecked_earlier_command() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let first = admit(
+    let first = reserve_command_fixture(
         &store,
         &agent,
         &parent,
@@ -70,7 +70,7 @@ async fn ready_later_candidate_cannot_claim_an_unchecked_earlier_command() {
         AgentCommand::message("first"),
     )
     .await;
-    let later = admit(
+    let later = reserve_command_fixture(
         &store,
         &agent,
         &parent,
@@ -118,7 +118,7 @@ async fn ready_later_candidate_cannot_claim_an_unchecked_earlier_command() {
 #[tokio::test]
 async fn readiness_cannot_survive_an_intervening_claim_and_release_revision() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let command = admit(
+    let command = reserve_command_fixture(
         &store,
         &agent,
         &parent,

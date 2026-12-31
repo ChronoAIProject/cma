@@ -88,7 +88,7 @@ async fn interrupt_rechecks_transient_readiness_before_expiry_and_dispatches_onc
 async fn scheduled_retries_release_the_slot_without_caching_authority_or_claims() {
     for status in [AgentStatus::Ready, AgentStatus::Paused] {
         let (store, agent, parent) = fixture(status).await;
-        let admitted = admit(
+        let admitted = reserve_command_fixture(
             &store,
             &agent,
             &parent,
@@ -151,7 +151,7 @@ async fn scheduled_retries_release_the_slot_without_caching_authority_or_claims(
 #[tokio::test(start_paused = true)]
 async fn transient_authority_preserves_receipt_and_retries_after_bounded_pacing() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let admitted = admit(
+    let admitted = reserve_command_fixture(
         &store,
         &agent,
         &parent,
@@ -203,7 +203,7 @@ async fn transient_authority_preserves_receipt_and_retries_after_bounded_pacing(
 #[tokio::test(start_paused = true)]
 async fn cancellation_of_waiting_preparation_keeps_work_queued_and_rechecks_revocation() {
     let (store, agent, parent) = fixture(AgentStatus::Paused).await;
-    let admitted = admit(
+    let admitted = reserve_command_fixture(
         &store,
         &agent,
         &parent,
@@ -386,7 +386,7 @@ async fn pending_attachment_releases_claim_waits_and_dispatches_original_or_expi
             other.worktree_id = WorktreeId("wkt_other_ready".into());
             other.creation_key = "manual:other".into();
             store.create_agent(other.clone()).await.unwrap();
-            let unrelated = admit(
+            let unrelated = reserve_command_fixture(
                 &store,
                 &other,
                 &parent,
@@ -453,7 +453,7 @@ async fn attachment_retry_never_releases_a_bound_dispatch_or_lost_claim() {
     ] {
         let bound = matches!(behavior, Behavior::AttachmentRetryAfterBinding);
         let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-        let original = admit(
+        let original = reserve_command_fixture(
             &store,
             &agent,
             &parent,

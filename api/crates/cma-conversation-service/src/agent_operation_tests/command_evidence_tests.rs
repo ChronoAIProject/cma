@@ -4,7 +4,7 @@ use layer3_adapter::{
     ToolCallUpdate, ToolCallUpdateFields, TurnStopReason,
 };
 
-use super::command_work_tests::{admit, fixture, request};
+use super::command_work_tests::{fixture, request, reserve_command_fixture};
 use super::fixtures::*;
 use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore};
@@ -26,7 +26,7 @@ async fn ended_interrupt_requires_its_exact_terminal_and_expired_dispatch() {
     use std::sync::Arc;
     for ambiguous in [false, true] {
         let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-        let original = admit(
+        let original = reserve_command_fixture(
             &store,
             &agent,
             &parent,
@@ -48,7 +48,7 @@ async fn ended_interrupt_requires_its_exact_terminal_and_expired_dispatch() {
             .await
             .unwrap();
         let working = store.get_agent(&agent.id).await.unwrap().unwrap();
-        admit(&store, &working, &parent, "stop", AgentCommand::Interrupt).await;
+        reserve_command_fixture(&store, &working, &parent, "stop", AgentCommand::Interrupt).await;
         let command = claimed(&store, &agent).await;
         let entered = Arc::new(tokio::sync::Notify::new());
         let arrived = entered.clone();
@@ -191,7 +191,7 @@ async fn task_acceptance_survives_turn_completion_without_the_required_output() 
             }],
         },
     });
-    let admitted = admit(&store, &agent, &parent, "task", command).await;
+    let admitted = reserve_command_fixture(&store, &agent, &parent, "task", command).await;
     let work = claimed(&store, &agent).await;
     let (sender, inputs) = recording_sender(Ok(()));
     let service = AgentOperationService::new(
@@ -226,7 +226,7 @@ async fn task_acceptance_survives_turn_completion_without_the_required_output() 
 async fn a_restart_reconstructs_delivery_then_turn_completion_without_changing_admission() {
     for reason in [TurnStopReason::EndTurn, TurnStopReason::Cancelled] {
         let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-        let admitted = admit(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
+        let admitted = reserve_command_fixture(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
         let work = claimed(&store, &agent).await;
         let (sender, inputs) = recording_sender(Ok(()));
         let service = AgentOperationService::new(
@@ -269,7 +269,7 @@ async fn a_restart_reconstructs_delivery_then_turn_completion_without_changing_a
 #[tokio::test]
 async fn ambiguous_dispatch_stays_unresolved_until_runtime_evidence_arrives() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let admitted = admit(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
+    let admitted = reserve_command_fixture(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
     let work = claimed(&store, &agent).await;
     let (sender, inputs) = recording_sender(Err(AdapterError::Rejected("receipt lost".into())));
     let service = AgentOperationService::new(
@@ -304,7 +304,7 @@ async fn ambiguous_dispatch_stays_unresolved_until_runtime_evidence_arrives() {
 #[tokio::test]
 async fn pre_write_failure_is_terminal_and_never_returns_to_the_queue() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let admitted = admit(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
+    let admitted = reserve_command_fixture(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
     let work = claimed(&store, &agent).await;
     let (sender, inputs) = recording_sender(Ok(()));
     let service = AgentOperationService::new(
@@ -340,7 +340,7 @@ async fn pre_write_failure_is_terminal_and_never_returns_to_the_queue() {
 #[tokio::test]
 async fn approval_wait_and_control_completion_are_recovered_independently() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let admitted = admit(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
+    let admitted = reserve_command_fixture(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
     let work = claimed(&store, &agent).await;
     let (sender, _) = recording_sender(Ok(()));
     let service = AgentOperationService::new(
@@ -383,7 +383,7 @@ async fn approval_wait_and_control_completion_are_recovered_independently() {
     );
     for (index, approval_id) in ["approval-one", "approval-two"].into_iter().enumerate() {
         let waiting = store.get_agent(&agent.id).await.unwrap().unwrap();
-        let answer = admit(
+        let answer = reserve_command_fixture(
             &store,
             &waiting,
             &parent,
@@ -421,7 +421,7 @@ async fn approval_wait_and_control_completion_are_recovered_independently() {
 #[tokio::test]
 async fn observing_an_older_command_does_not_release_a_newer_control_claim() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let admitted = admit(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
+    let admitted = reserve_command_fixture(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
     let work = claimed(&store, &agent).await;
     let (sender, _) = recording_sender(Ok(()));
     let service = AgentOperationService::new(
@@ -437,7 +437,7 @@ async fn observing_an_older_command_does_not_release_a_newer_control_claim() {
         .await
         .unwrap();
     let working = store.get_agent(&agent.id).await.unwrap().unwrap();
-    admit(
+    reserve_command_fixture(
         &store,
         &working,
         &parent,
@@ -450,7 +450,7 @@ async fn observing_an_older_command_does_not_release_a_newer_control_claim() {
         .reconcile_command(&admitted.receipt.envelope.command_id)
         .await
         .unwrap();
-    admit(
+    reserve_command_fixture(
         &store,
         &working,
         &parent,
@@ -475,7 +475,7 @@ async fn observing_an_older_command_does_not_release_a_newer_control_claim() {
 #[tokio::test]
 async fn missing_or_wrong_command_evidence_cannot_publish_an_outcome() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let admitted = admit(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
+    let admitted = reserve_command_fixture(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
     let work = claimed(&store, &agent).await;
     let (sender, _) = recording_sender(Ok(()));
     let service = AgentOperationService::new(
@@ -514,7 +514,7 @@ async fn missing_or_wrong_command_evidence_cannot_publish_an_outcome() {
 async fn runtime_retirement_preserves_uncertain_writes_when_it_interrupts_the_turn() {
     for ambiguous in [false, true] {
         let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-        let admitted = admit(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
+        let admitted = reserve_command_fixture(&store, &agent, &parent, "one", AgentCommand::message("one")).await;
         let work = claimed(&store, &agent).await;
         let result = if ambiguous {
             Err(AdapterError::Rejected("receipt lost".into()))

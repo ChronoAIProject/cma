@@ -161,7 +161,7 @@ async fn model_credit_lost_admission_reply_retains_exact_committed_hold() {
         .with_model_credit_required(true)
         .with_model_funding(Some(funding.clone()));
     let caller = context("owner");
-    let admit = || {
+    let submit_command = || {
         commands.admit(
             &caller,
             "selected-credential",
@@ -169,7 +169,7 @@ async fn model_credit_lost_admission_reply_retains_exact_committed_hold() {
             submission("unknown-admission"),
         )
     };
-    let admitted = admit().await.unwrap();
+    let admitted = submit_command().await.unwrap();
     assert_eq!(command_store.reservation_attempts.load(Ordering::SeqCst), 1);
     let page = PageRequest::default();
     assert_eq!(
@@ -177,7 +177,7 @@ async fn model_credit_lost_admission_reply_retains_exact_committed_hold() {
         vec![admitted.receipt.command_id.clone()]
     );
     assert_eq!(*ledger.lock().unwrap().available(&payer), 0);
-    let replay = admit().await.unwrap();
+    let replay = submit_command().await.unwrap();
     assert_eq!(replay, admitted);
     assert_eq!(command_store.reservation_attempts.load(Ordering::SeqCst), 1);
 
@@ -213,7 +213,7 @@ async fn model_credit_exact_retry_recovers_pending_identity_after_unavailable_ad
     .with_model_credit_required(true)
     .with_model_funding(Some(funding.clone()));
     let caller = context("owner");
-    let admit = |request| {
+    let submit_command = |request| {
         commands.admit(
             &caller,
             "selected-credential",
@@ -223,7 +223,7 @@ async fn model_credit_exact_retry_recovers_pending_identity_after_unavailable_ad
     };
     let key = "recover-unavailable-command";
     assert!(matches!(
-        admit(submission(key)).await,
+        submit_command(submission(key)).await,
         Err(CommandAdmissionError::Ledger(
             CommandLedgerError::Unavailable
         ))
@@ -245,7 +245,7 @@ async fn model_credit_exact_retry_recovers_pending_identity_after_unavailable_ad
     let mut stale = submission(key);
     stale.expected_agent_revision = Some(agent.revision + 1);
     assert!(matches!(
-        admit(stale).await,
+        submit_command(stale).await,
         Err(CommandAdmissionError::Ledger(CommandLedgerError::Conflict))
     ));
     assert_eq!(*ledger.lock().unwrap().available(&payer), 0);
@@ -257,24 +257,24 @@ async fn model_credit_exact_retry_recovers_pending_identity_after_unavailable_ad
     let mut changed = submission(key);
     changed.command = AgentCommand::message("a different request");
     assert!(matches!(
-        admit(changed).await,
+        submit_command(changed).await,
         Err(CommandAdmissionError::Input(
             AgentOperationError::ModelFunding(FundingError::CheckpointChanged)
         ))
     ));
     gateway.credential_generation.store(2, Ordering::SeqCst);
     assert!(matches!(
-        admit(submission(key)).await,
+        submit_command(submission(key)).await,
         Err(CommandAdmissionError::Input(
             AgentOperationError::ModelFunding(FundingError::BindingChanged)
         ))
     ));
     gateway.credential_generation.store(1, Ordering::SeqCst);
 
-    let recovered = admit(submission(key)).await.unwrap();
+    let recovered = submit_command(submission(key)).await.unwrap();
     assert_eq!(&recovered.receipt.command_id, id);
     assert_eq!(
-        admit(submission(key)).await.unwrap().receipt,
+        submit_command(submission(key)).await.unwrap().receipt,
         recovered.receipt
     );
     assert_eq!(store.command_work_page(&page).await.unwrap().items.len(), 1);

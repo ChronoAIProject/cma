@@ -170,7 +170,7 @@ async fn verify_followup_dispatch(elapsed: u64) {
     let service = AgentCommandService::new(store.clone(), access.clone(), authority);
     let owner = context("owner");
     let request = submission("long-turn-followup");
-    let admit = || {
+    let submit_command = || {
         service.admit(
             &owner,
             "selected-credential",
@@ -178,7 +178,7 @@ async fn verify_followup_dispatch(elapsed: u64) {
             request.clone(),
         )
     };
-    let accepted = admit().await.unwrap();
+    let accepted = submit_command().await.unwrap();
     let id = &accepted.receipt.command_id;
     let original = store.get_command(id).await.unwrap().unwrap();
     let start = layer2_core::seconds_from_rfc3339(&original.receipt.admitted_at).unwrap();
@@ -214,7 +214,7 @@ async fn verify_followup_dispatch(elapsed: u64) {
     agent.conversation.active_turn = None;
     agent.revision += 1;
     store.save_agent(revision, agent.clone()).await.unwrap();
-    let repeated = admit().await.unwrap();
+    let repeated = submit_command().await.unwrap();
     assert_eq!(repeated.receipt, accepted.receipt);
     assert_eq!(repeated.queue_deadline, original.queue_deadline);
     let claimed = store

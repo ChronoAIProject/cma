@@ -6,7 +6,7 @@ use std::time::Duration;
 use layer3_adapter::{AdapterError, ConversationUpdate, PromptResponse, TurnStopReason};
 use tokio::sync::Notify;
 
-use super::command_work_tests::{admit, fixture, request};
+use super::command_work_tests::{fixture, request, reserve_command_fixture};
 use super::fixtures::*;
 use layer2_core::sandbox::agent_io::*;
 use layer2_core::sandbox::store::{AgentLogStore, AgentStore, PageRequest};
@@ -153,7 +153,7 @@ async fn peer_without_agent_ownership_leaves_queued_command_for_the_owner() {
     };
 
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let admitted = admit(
+    let admitted = reserve_command_fixture(
         &store,
         &agent,
         &parent,
@@ -220,7 +220,7 @@ async fn peer_without_agent_ownership_leaves_queued_command_for_the_owner() {
 async fn concurrent_workers_and_restarts_send_exactly_once_and_recover_completion() {
     for ambiguous in [false, true] {
         let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-        let admitted = admit(
+        let admitted = reserve_command_fixture(
             &store,
             &agent,
             &parent,
@@ -275,7 +275,7 @@ async fn concurrent_workers_and_restarts_send_exactly_once_and_recover_completio
 async fn binding_wins_over_refusal_and_timeout_after_runtime_acceptance() {
     for behavior in [Behavior::RejectAfterBinding, Behavior::HangAfterBinding] {
         let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-        let admitted = admit(
+        let admitted = reserve_command_fixture(
             &store,
             &agent,
             &parent,
@@ -319,7 +319,7 @@ async fn binding_wins_over_refusal_and_timeout_after_runtime_acceptance() {
 #[tokio::test(start_paused = true)]
 async fn timed_out_unbound_work_renews_then_releases_and_can_be_reclaimed() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let admitted = admit(
+    let admitted = reserve_command_fixture(
         &store,
         &agent,
         &parent,
@@ -374,7 +374,7 @@ async fn timed_out_unbound_work_renews_then_releases_and_can_be_reclaimed() {
 #[tokio::test(start_paused = true)]
 async fn lost_lease_cancels_the_attempt_without_dispatch_or_stale_refusal() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let admitted = admit(
+    let admitted = reserve_command_fixture(
         &store,
         &agent,
         &parent,
@@ -409,7 +409,7 @@ async fn lost_lease_cancels_the_attempt_without_dispatch_or_stale_refusal() {
 async fn revocation_refuses_paused_or_busy_work_without_revive_or_dispatch() {
     for status in [AgentStatus::Paused, AgentStatus::Working] {
         let (store, agent, parent) = fixture(status).await;
-        let admitted = admit(
+        let admitted = reserve_command_fixture(
             &store,
             &agent,
             &parent,
@@ -448,7 +448,7 @@ async fn revocation_refuses_paused_or_busy_work_without_revive_or_dispatch() {
 #[tokio::test]
 async fn another_replica_claiming_during_check_prevents_preparation_from_stale_discovery() {
     let (store, agent, parent) = fixture(AgentStatus::Ready).await;
-    let admitted = admit(
+    let admitted = reserve_command_fixture(
         &store,
         &agent,
         &parent,
@@ -487,7 +487,7 @@ async fn briefly_occupied_lane_leaves_time_to_interrupt_the_original_turn() {
         .unwrap();
     let agent = store.get_agent(&ready.id).await.unwrap().unwrap();
     let turn = agent.conversation.active_turn.unwrap();
-    admit(&store, &agent, &parent, "earlier", AgentCommand::Interrupt).await;
+    reserve_command_fixture(&store, &agent, &parent, "earlier", AgentCommand::Interrupt).await;
     let earlier = store
         .claim_next_command(request(&agent, "other", &layer2_core::now_rfc3339()))
         .await
