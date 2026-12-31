@@ -4251,6 +4251,7 @@ items = [
     "budget_period_storage::PeriodState::ledger",
     "budget_period_storage::PeriodState::counters",
     "budget_period_storage::PeriodState::document",
+    "budget_period_storage::PeriodState::root",
     "budget_period_storage::PeriodStorageError",
     "budget_period_storage::PeriodStorageError::Driver",
     "budget_period_storage::PeriodStorageError::Driver::0",

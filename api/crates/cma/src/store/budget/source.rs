@@ -88,7 +88,7 @@ impl MongoSandboxStore {
             .await
             .map_err(|_| BudgetError::Unavailable)?
         {
-            Some(document) => super::period_storage::PeriodState::root(&document)
+            Some(document) => super::period_storage::PeriodState::root(&document, &period_key, decode)
                 .map_err(|_| BudgetError::Unavailable)?
                 .ledger
                 .closures

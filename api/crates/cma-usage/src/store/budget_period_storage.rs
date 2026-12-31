@@ -58,7 +58,7 @@ impl PeriodState {
     }
 
     // formal: core — Project the actual BSON layout and key before accepting the decoded root. | budget_period_storage_rules::budget_period_root_identity
-    fn root<E>(
+    pub fn root<E>(
         document: &Document,
         period_key: &impl Fn(u64) -> String,
         decode: impl FnOnce(&Document) -> Result<PlatformPeriodLedger, E>,
