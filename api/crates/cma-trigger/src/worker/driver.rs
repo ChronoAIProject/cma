@@ -45,6 +45,7 @@ impl<T> LaunchProfileStore for T where
 
 mod effect;
 pub use effect::LaunchResourceEffect;
+mod provider;
 mod validation;
 use validation::validate_profile_digests;
 
@@ -279,72 +280,9 @@ impl LaunchResourceDriver for ServiceLaunchResourceDriver {
             .map_err(resolution_error)
     }
 
+    // formal: core — Dispatch the original provider effect and return its checked refusal or result. | rules::worker_sandbox_failure
     async fn apply(&self, effect: LaunchResourceEffect) -> Result<String, LaunchResourceError> {
-        match effect {
-            LaunchResourceEffect::CreateSandbox {
-                caller,
-                authority,
-                request,
-            } => self
-                .sandboxes
-                .create_for_launch(&caller, authority, request)
-                .await
-                .map(|sandbox| sandbox.id.to_string())
-                .map_err(sandbox_service_error),
-            LaunchResourceEffect::ReviveSandbox {
-                caller,
-                sandbox_id,
-                launch_id,
-                reused,
-            } => self
-                .sandboxes
-                .revive_for_launch(&caller, &sandbox_id, &launch_id, reused)
-                .await
-                .map(|outcome| outcome.sandbox.id.to_string())
-                .map_err(sandbox_service_error),
-            LaunchResourceEffect::RepairSandboxServiceGrant {
-                caller,
-                sandbox_id,
-                launch_id,
-            } => self
-                .sandboxes
-                .repair_service_grant_for_launch(&caller, &sandbox_id, &launch_id)
-                .await
-                .map(|outcome| outcome.sandbox.id.to_string())
-                .map_err(sandbox_service_error),
-            LaunchResourceEffect::CreateWorkspace {
-                caller,
-                authority,
-                sandbox_id,
-                request,
-                launch_id,
-            } => self
-                .workspaces
-                .create_for_launch(&caller, authority, &sandbox_id, request, launch_id)
-                .await
-                .map(|workspace| workspace.id.to_string())
-                .map_err(workspace_service_error),
-            LaunchResourceEffect::CreateAgent {
-                caller,
-                authority,
-                workspace_id,
-                request,
-                reuse_existing,
-                initiation,
-            } => self
-                .agents
-                .create_or_reuse_for_attributed_launch(
-                    &caller,
-                    authority,
-                    &workspace_id,
-                    request,
-                    reuse_existing,
-                    initiation.map(|initiation| *initiation),
-                )
-                .await
-                .map(|agent| agent.id.to_string())
-                .map_err(agent_service_error),
-        }
+        provider::dispatch_effect(self, effect).await
     }
 }
 
