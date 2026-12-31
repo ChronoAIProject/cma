@@ -977,3 +977,9 @@ mod agent_log_codec_key;
 
 #[path = "boundary/operation_claims.rs"]
 mod operation_claims;
+
+#[path = "boundary/agent_log_codec_turn.rs"]
+mod agent_log_codec_turn;
+
+#[path = "boundary/agent_log_codec_historical.rs"]
+mod agent_log_codec_historical;
