@@ -2,6 +2,11 @@ use super::*;
 use crate::sandbox::agent_event_read_diagnostics as diagnostics;
 use crate::sandbox::agent_io::{AgentEvent, AgentEventKind};
 use crate::sandbox::AgentLogKind;
+use cma_conversation_domain::log_projection::valid_steering_successor;
+use cma_conversation_domain::output_pages::valid_output_source_row;
+use cma_conversation_domain::replay_bounds::{
+    replay_is_complete, replay_row_count, replay_row_fits, replay_suffix_start, valid_replay_limit,
+};
 use serde::Serialize;
 
 /// Current safe coordinates. Runtime generation is for the server's live guard.
@@ -163,7 +168,7 @@ impl AgentReadService {
     ) -> Result<AgentReplayWindow, AgentReadError> {
         self.read_event_window(
             authorization,
-            through.saturating_sub(u64::from(limit)),
+            replay_suffix_start(through, limit),
             Some(through),
             limit,
             true,
@@ -182,7 +187,7 @@ impl AgentReadService {
         diagnostics::phase("event_window_authority");
         let result = authorization
             .bounded(async {
-                if !(1..=200).contains(&limit) {
+                if !valid_replay_limit(limit) {
                     return Err(AgentReadError::InvalidPage);
                 }
                 let snapshot = self
@@ -226,10 +231,8 @@ impl AgentReadService {
         } = request;
         let header = header(agent)?;
         let through = through.unwrap_or(header.head);
-        if after > through || through > header.head {
-            return Err(AgentReadError::InvalidPage);
-        }
-        let count = (through - after).min(u64::from(limit)) as u16;
+        let count = replay_row_count(after, through, header.head, limit)
+            .ok_or(AgentReadError::InvalidPage)?;
         let mut projected = std::collections::VecDeque::with_capacity(usize::from(count));
         let mut bytes = if suffix { 16 * 1024 } else { 2048 };
         let mut seen = 0_u64;
@@ -237,25 +240,22 @@ impl AgentReadService {
         let mut previous_fence: Option<(u64, String)> = None;
         let mut full = false;
         let mut visit = |entry: AgentLogEntry| {
-            seen += 1;
-            if entry.agent_id != agent.id || entry.seq != source_after + seen {
+            let same_agent = entry.agent_id == agent.id;
+            if !valid_output_source_row(source_after, seen, entry.seq, same_agent) {
                 return Err(SandboxStoreError::SequenceConflict);
             }
+            seen += 1;
             let steering_operation = if matches!(entry.kind, AgentLogKind::OwnerMessage { .. }) {
-                match previous_fence.take() {
-                    Some((sequence, ref at))
-                        if sequence.checked_add(1) == Some(entry.seq)
-                            && at == &entry.appended_at =>
-                    {
-                        Some(sequence)
-                    }
-                    Some(_) => {
-                        return Err(SandboxStoreError::Corrupt(
-                            "steering message has no matching operation fence".into(),
-                        ))
-                    }
-                    None => None,
+                let fence = previous_fence.take();
+                let issued = fence
+                    .as_ref()
+                    .map(|(sequence, at)| (*sequence, at.as_str()));
+                if !valid_steering_successor(issued, entry.seq, &entry.appended_at, true) {
+                    return Err(SandboxStoreError::Corrupt(
+                        "steering message has no matching operation fence".into(),
+                    ));
                 }
+                fence.map(|(sequence, _)| sequence)
             } else {
                 None
             };
@@ -296,14 +296,14 @@ impl AgentReadService {
                 + 512
                 + command_candidate.as_ref().map_or(0, String::len);
             if suffix {
-                while bytes + size > 4 * 1024 * 1024 {
+                while !replay_row_fits(bytes, size) {
                     let Some((removed, _)) = projected.pop_front() else {
                         break;
                     };
                     bytes -= removed;
                 }
             }
-            if bytes + size > 4 * 1024 * 1024 {
+            if !replay_row_fits(bytes, size) {
                 if projected.is_empty() {
                     return Err(SandboxStoreError::Corrupt(
                         "event exceeds the replay byte bound".into(),
@@ -340,7 +340,7 @@ impl AgentReadService {
         .await
         .map_err(log_store_error)
         .inspect_err(diagnostics::failed)?;
-        if seen != u64::from(count) + u64::from(after > 0) {
+        if !replay_is_complete(after, count, seen) {
             return Err(corrupt("agent log ended before its high-water mark"));
         }
         if !shared_tail_proof {

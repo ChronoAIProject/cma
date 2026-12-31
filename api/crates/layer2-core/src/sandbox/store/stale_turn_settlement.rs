@@ -1,4 +1,7 @@
 //! Build a terminal mutation from an exact, durably drained producer seal.
+use cma_conversation_domain::turn_custody::{
+    blocks_stale_turn, is_unconfirmed_message, stops_turn, TurnOperation,
+};
 use layer3_adapter::{
     stale_turn::{SealedOutput, StaleTurnSeal, StaleTurnTarget},
     AgentSlot, ConversationUpdate, RuntimeHandle,
@@ -35,6 +38,14 @@ pub struct StaleTurnSettlement {
     checkpoint: AgentMessageCheckpoint,
 }
 
+fn position(operation: &AgentOperationRecord) -> TurnOperation {
+    TurnOperation {
+        sequence: operation.sequence,
+        turn: operation.turn_sequence,
+        generation: operation.runtime_generation,
+    }
+}
+
 impl StaleTurnSettlement {
     /// A missing acknowledgement is not evidence of a failed send. It only
     /// qualifies this exact operation for a refusal by the original producer.
@@ -43,6 +54,11 @@ impl StaleTurnSettlement {
             return false;
         };
         let pending = AgentOperationDelivery::DispatchFenced;
+        let sent = TurnOperation {
+            sequence: dispatch.operation_sequence,
+            turn: dispatch.turn_sequence,
+            generation: dispatch.runtime_generation,
+        };
         dispatch.delivery == pending
             && command
                 .work
@@ -50,11 +66,9 @@ impl StaleTurnSettlement {
                 .as_ref()
                 .is_none_or(|o| o.delivery == pending)
             && agent.conversation.operation.as_ref().is_some_and(|op| {
-                op.sequence == dispatch.operation_sequence
-                    && op.intent.kind() == AgentOperationKind::SendMessage
-                    && op.state == pending
-                    && op.turn_sequence == dispatch.turn_sequence
-                    && op.runtime_generation == dispatch.runtime_generation
+                let unconfirmed =
+                    op.intent.kind() == AgentOperationKind::SendMessage && op.state == pending;
+                is_unconfirmed_message(position(op), sent, unconfirmed)
             })
     }
 
@@ -100,15 +114,6 @@ impl StaleTurnSettlement {
         turn: u64,
         generation: u64,
     ) -> bool {
-        if operation.turn_sequence != turn || operation.runtime_generation != generation {
-            return true;
-        }
-        if operation.sequence == dispatch.operation_sequence {
-            return operation.intent.kind() != AgentOperationKind::SendMessage;
-        }
-        if operation.sequence < dispatch.operation_sequence {
-            return true;
-        }
         let is_turn_control = matches!(
             operation.intent.kind(),
             AgentOperationKind::Interrupt
@@ -121,7 +126,18 @@ impl StaleTurnSettlement {
                 | AgentOperationDelivery::ExecutionObserved
                 | AgentOperationDelivery::PreWriteFailed
         );
-        !(is_turn_control && settled)
+        let dispatched = TurnOperation {
+            sequence: dispatch.operation_sequence,
+            turn,
+            generation,
+        };
+        let sends_message = operation.intent.kind() == AgentOperationKind::SendMessage;
+        blocks_stale_turn(
+            position(operation),
+            dispatched,
+            sends_message,
+            is_turn_control && settled,
+        )
     }
 
     /// A missing write acknowledgment may be resolved by a producer seal only
@@ -292,6 +308,11 @@ impl StaleTurnSettlement {
         interrupt: Option<crate::ids::AgentCommandId>,
     ) -> Result<Self, SandboxStoreError> {
         let target = Self::receipt_target(&snapshot, &parent, &command, &ownership)?;
+        let stopped = TurnOperation {
+            sequence: target.operation_sequence,
+            turn: target.turn_sequence,
+            generation: target.conversation_generation,
+        };
         if interrupt.is_some()
             && !snapshot
                 .agent
@@ -299,11 +320,9 @@ impl StaleTurnSettlement {
                 .operation
                 .as_ref()
                 .is_some_and(|op| {
-                    op.intent.kind() == AgentOperationKind::Interrupt
-                        && op.state == AgentOperationDelivery::WriteConfirmed
-                        && op.sequence > target.operation_sequence
-                        && op.turn_sequence == target.turn_sequence
-                        && op.runtime_generation == target.conversation_generation
+                    let confirmed = op.intent.kind() == AgentOperationKind::Interrupt
+                        && op.state == AgentOperationDelivery::WriteConfirmed;
+                    stops_turn(position(op), stopped, confirmed)
                 })
         {
             return Err(SandboxStoreError::Conflict);

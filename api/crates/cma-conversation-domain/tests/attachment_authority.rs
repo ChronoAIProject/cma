@@ -140,6 +140,12 @@ mod output_evidence;
 mod output_pages;
 #[path = "boundary/queued_dispatch.rs"]
 mod queued_dispatch;
+#[path = "boundary/recheck_pace.rs"]
+mod recheck_pace;
+#[path = "boundary/replay_bounds.rs"]
+mod replay_bounds;
+#[path = "boundary/source_cache.rs"]
+mod source_cache;
 #[path = "boundary/suggestions.rs"]
 mod suggestions;
 #[path = "boundary/task_activity.rs"]
@@ -154,5 +160,7 @@ mod title_transcript;
 mod transcript_page;
 #[path = "boundary/transcript_rows.rs"]
 mod transcript_rows;
+#[path = "boundary/turn_custody.rs"]
+mod turn_custody;
 #[path = "boundary/turn_points.rs"]
 mod turn_points;

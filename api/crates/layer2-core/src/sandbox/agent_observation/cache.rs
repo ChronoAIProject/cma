@@ -2,11 +2,10 @@
 //! are applied by each reader after retrieval, including cache hits.
 use super::*;
 use crate::sandbox::{store::SandboxStoreError, Agent, AgentLogEntry};
+use cma_conversation_domain::source_cache::{cacheable_page, evicts_cached_page};
+pub use cma_conversation_domain::source_cache::{MAX_CACHED_BYTES, MAX_PAGE_BYTES};
 use std::{any::Any, collections::VecDeque};
 
-pub const MAX_CACHED_BYTES: usize = 64 * 1024 * 1024;
-pub const MAX_PAGE_BYTES: usize = 4 * 1024 * 1024;
-const MAX_PAGES: usize = 256;
 pub(in crate::sandbox) struct SourcePage {
     pub entries: Option<Arc<Vec<AgentLogEntry>>>,
     // Retain serialization while the caller consumes a reusable page.
@@ -36,7 +35,7 @@ impl Cache {
                 self.bytes -= size;
             }
         }
-        while self.bytes + bytes > MAX_CACHED_BYTES || self.pages.len() >= MAX_PAGES {
+        while evicts_cached_page(self.bytes, bytes, self.pages.len()) {
             let Some((_, _, size)) = self.pages.pop_front() else {
                 break;
             };
@@ -111,11 +110,7 @@ impl AgentObservationService {
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let page = Arc::new(page);
         if let Some(key) = key {
-            if bytes <= MAX_PAGE_BYTES
-                && page.len() <= 201
-                && authority.current()
-                && self.store.ready()
-            {
+            if cacheable_page(bytes, page.len()) && authority.current() && self.store.ready() {
                 self.cache.lock().unwrap().insert(key, page.clone(), bytes);
             }
         }

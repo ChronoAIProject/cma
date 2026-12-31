@@ -1,6 +1,9 @@
 //! Incremental, verified history. A cursor retains semantic facts, never authority.
 use super::*;
 use crate::sandbox::AgentLogProjectionState;
+use cma_conversation_domain::replay_bounds::{
+    replay_is_complete, replay_row_count, replay_row_fits, MAX_REPLAY_ROWS,
+};
 
 #[derive(Clone, Default)]
 pub struct AgentHistoryCursor {
@@ -94,52 +97,44 @@ impl AgentReadService {
         }
         let through = through.unwrap_or(agent.conversation.last_seq);
         let after = cursor.sequence();
-        if after > through || through > agent.conversation.last_seq {
-            return Err(AgentReadError::InvalidPage);
-        }
-        let count = (through - after).min(200);
+        let head = agent.conversation.last_seq;
+        let count = replay_row_count(after, through, head, MAX_REPLAY_ROWS)
+            .ok_or(AgentReadError::InvalidPage)?;
         let mut history = Vec::new();
         let mut seen = 0;
         let mut bytes = 0;
         let mut full = false;
-        self.visit_observed_page(
-            agent,
-            after,
-            through,
-            count.max(1) as u16,
-            true,
-            &mut |entry| {
-                // This port includes its proof-only predecessor.
-                if after > 0 && seen == 0 {
-                    seen += 1;
-                    if entry.seq != after || entry.agent_id != agent.id {
-                        return Err(SandboxStoreError::SequenceConflict);
-                    }
-                    return Ok(());
-                }
+        self.visit_observed_page(agent, after, through, count.max(1), true, &mut |entry| {
+            // This port includes its proof-only predecessor.
+            if after > 0 && seen == 0 {
                 seen += 1;
-                if full {
-                    return Ok(());
+                if entry.seq != after || entry.agent_id != agent.id {
+                    return Err(SandboxStoreError::SequenceConflict);
                 }
-                let size = serde_json::to_vec(&entry)
-                    .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?
-                    .len();
-                if !history.is_empty() && bytes + size > 4 * 1024 * 1024 {
-                    full = true;
-                    return Ok(());
-                }
-                cursor
-                    .projection
-                    .observe(agent, &entry, AgentLogProjectionState::queued_owner(&entry))
-                    .map_err(SandboxStoreError::Corrupt)?;
-                bytes += size;
-                history.push(AgentVisibleLogEntry::from_entry(entry, personal));
-                Ok(())
-            },
-        )
+                return Ok(());
+            }
+            seen += 1;
+            if full {
+                return Ok(());
+            }
+            let size = serde_json::to_vec(&entry)
+                .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?
+                .len();
+            if !history.is_empty() && !replay_row_fits(bytes, size) {
+                full = true;
+                return Ok(());
+            }
+            cursor
+                .projection
+                .observe(agent, &entry, AgentLogProjectionState::queued_owner(&entry))
+                .map_err(SandboxStoreError::Corrupt)?;
+            bytes += size;
+            history.push(AgentVisibleLogEntry::from_entry(entry, personal));
+            Ok(())
+        })
         .await
         .map_err(log_store_error)?;
-        if seen != count + u64::from(after > 0) {
+        if !replay_is_complete(after, count, seen) {
             return Err(corrupt("history ended before its captured head"));
         }
         if cursor.sequence() == agent.conversation.last_seq {

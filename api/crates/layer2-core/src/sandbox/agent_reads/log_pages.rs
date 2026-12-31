@@ -1,4 +1,5 @@
 use super::*;
+use cma_conversation_domain::replay_bounds::log_page_next;
 
 impl AgentReadService {
     pub async fn log(
@@ -57,8 +58,6 @@ impl AgentReadService {
 }
 
 pub(super) fn next_cursor(entries: &[AgentLogEntry], through: u64, limit: u16) -> Option<u64> {
-    entries
-        .last()
-        .filter(|entry| entry.seq < through || entries.len() == usize::from(limit))
-        .map(|entry| entry.seq)
+    let last = entries.last().map(|entry| entry.seq);
+    log_page_next(last, entries.len(), through, limit)
 }

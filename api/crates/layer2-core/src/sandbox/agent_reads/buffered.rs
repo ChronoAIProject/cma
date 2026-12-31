@@ -2,6 +2,8 @@
 use super::*;
 use crate::diagnostic_context::DiagnosticContext;
 use crate::sandbox::agent_io::{AgentCommandService, AgentEventKind};
+use cma_conversation_domain::replay_bounds::{replay_turn_start, valid_replay_limit};
+use cma_conversation_domain::turn_points::matches_turn_point;
 
 /// The transport chooses coordinates only after seeing the current header.
 /// Opaque cursor validation stays outside core without reopening authority.
@@ -42,16 +44,15 @@ impl AgentReadService {
                             through: header.head, header, entries: Vec::new(),
                         }));
                     };
-                    if turn == 0 || turn > header.head {
-                        return Err(corrupt("active turn is outside the captured history"));
-                    }
+                    let after = replay_turn_start(turn, header.head)
+                        .ok_or_else(|| corrupt("active turn is outside the captured history"))?;
                     (window::WindowRead {
-                        after: turn - 1, through: Some(turn), limit: 1,
+                        after, through: Some(turn), limit: 1,
                         suffix: false, shared_tail_proof: true,
                     }, false, Some(turn))
                 }
                 AgentBufferedEventRequest::Page { after, through, limit, message_bindings } => {
-                    if !(1..=200).contains(&limit) {
+                    if !valid_replay_limit(limit) {
                         return Err(AgentReadError::InvalidPage);
                     }
                     (window::WindowRead {
@@ -63,10 +64,14 @@ impl AgentReadService {
             let window = context.clone().with_phase("history_page")
                 .scope(self.project_event_window(authorization, &agent, request)).await?;
             if let Some(turn) = active_turn {
-                if window.entries.len() != 1
-                    || window.entries[0].sequence != turn
-                    || !matches!(window.entries[0].kind, Some(AgentEventKind::TurnStarted { turn_sequence }) if turn_sequence == turn)
-                {
+                let started = match window.entries.as_slice() {
+                    [entry] if entry.sequence == turn => match entry.kind {
+                        Some(AgentEventKind::TurnStarted { turn_sequence }) => Some(turn_sequence),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if !matches_turn_point(turn, started, true) {
                     return Err(corrupt("active turn does not identify a turn start"));
                 }
             }
