@@ -803,3 +803,6 @@ mod recovery_current_result;
 
 #[path = "boundary/recovery_receipt_binding.rs"]
 mod recovery_receipt_binding;
+
+#[path = "boundary/capacity_source_receipt.rs"]
+mod capacity_source_receipt;

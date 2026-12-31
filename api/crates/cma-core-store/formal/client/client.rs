@@ -720,3 +720,5 @@ mod result_rules_client;
 mod current_result_client;
 
 mod receipt_binding_client;
+
+mod capacity_source_receipt_client;

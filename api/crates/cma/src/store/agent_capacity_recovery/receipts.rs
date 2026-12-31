@@ -7,7 +7,9 @@ use cma_core_store::agent_capacity_recovery::{
     },
     receipt_binding::{recovery_receipt_lineage_matches, recovery_receipt_source_matches},
     result_rules::{recovery_identity_matches, RecoveryIdentity},
+    source_receipt::{source_head, source_predecessor},
 };
+use cma_core_store::agent_log_segments::writer_reconcile::rules::ReceiptHead;
 use layer2_core::sandbox::{
     agent_capacity_recovery::state::{RecoveryPhase, RecoveryRequest},
     store::SandboxStoreError,
@@ -214,6 +216,7 @@ async fn publication(
     Ok(Publication::read(row)?)
 }
 
+// formal: core — Select the seal read and verify the addressed predecessor in the same transaction. | cma_core_store::agent_capacity_recovery::source_receipt::source_head
 async fn require_source(
     store: &MongoSandboxStore,
     captured: &CapturedLog,
@@ -221,33 +224,20 @@ async fn require_source(
     scope: &mut TransactionScope<'_>,
 ) -> Result<(), TransactionLogError> {
     let head = captured.active_head();
-    if head.incarnation != receipt.incarnation
-        || head.last_seq < receipt.last_seq
-        || head.revision < receipt.head_revision
-        || head.active_ordinal < receipt.active_ordinal
-        || (head.revision == receipt.head_revision && head.last_seq != receipt.last_seq)
-        || (head.active_ordinal == receipt.active_ordinal
-            && head.previous_seal != receipt.previous_seal)
-    {
+    let ordinal = match source_head(receipt, head) {
+        ReceiptHead::Invalid => return Err(SandboxStoreError::Conflict.into()),
+        ReceiptHead::Current => return Ok(()),
+        ReceiptHead::Predecessor(ordinal) => ordinal,
+    };
+    let id = Seal::identity(&head.agent_id, &head.incarnation, ordinal);
+    let row = scope
+        .find_one(&store.segment_logs.seals, doc! {"_id": id})
+        .await
+        .map_err(TransactionLogError::Driver)?
+        .ok_or(SandboxStoreError::Conflict)?;
+    let seal = Seal::read(row)?;
+    if !source_predecessor(receipt, head, ordinal, &seal) {
         return Err(SandboxStoreError::Conflict.into());
-    }
-    if receipt.active_ordinal > 0 {
-        let ordinal = receipt.active_ordinal - 1;
-        let id = Seal::identity(&head.agent_id, &head.incarnation, ordinal);
-        let row = scope
-            .find_one(&store.segment_logs.seals, doc! {"_id": id})
-            .await
-            .map_err(TransactionLogError::Driver)?
-            .ok_or(SandboxStoreError::Conflict)?;
-        let seal = Seal::read(row)?;
-        if seal.agent_id != head.agent_id
-            || seal.incarnation != head.incarnation
-            || seal.ordinal != ordinal
-            || receipt.previous_seal.as_ref() != Some(&seal.seal_digest)
-            || receipt.expected_seq < seal.end_seq
-        {
-            return Err(SandboxStoreError::Conflict.into());
-        }
     }
     Ok(())
 }
