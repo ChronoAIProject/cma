@@ -1,7 +1,7 @@
 use cma_core_store::sandbox_transactions::operation_claim_rules::{
     claim_custody_admitted, claim_cutoff, claim_policy_admits, claim_termination, claimed_epoch,
     claimed_fence, confirmed_renewal, lease_claim, lease_release_admitted, lost_issuance_admitted,
-    named_member, released_phases, renewed_until, ClaimPolicy, LeaseClaim, LostIssuance, OtherFence,
+    named_member, released_phases, renewal_retry_phase, renewed_until, ClaimPolicy, LeaseClaim, LostIssuance, OtherFence,
 };
 use cma_kit_mongo::guarded::PreemptionOutcome;
 use cma_operation_runner::fenced_timeout::Confirmed;
@@ -105,6 +105,14 @@ verus! {
         let shorter = confirmed_renewal(stored, 59, 60, same);
         let foreign = confirmed_renewal(stored, 60, 60, other);
         assert(exact == Some(stored) && shorter is None && foreign is None); // checks confirmed_renewal_rule with operation_claim_client::a_renewal_is_the_same_longer_lease in sandbox_operation_claims::a_renewal_is_the_same_longer_lease
+    }
+
+    pub fn a_refused_renewal_tries_the_rollback() {
+        let superseded = renewal_retry_phase(&Confirmed::Superseded, OpExecPhase::Executing);
+        let rollback = renewal_retry_phase(&Confirmed::Superseded, OpExecPhase::FencingRollback);
+        let stale = renewal_retry_phase(&Confirmed::StaleFence, OpExecPhase::Executing);
+        let applied = renewal_retry_phase(&Confirmed::Applied(()), OpExecPhase::Executing);
+        assert(superseded == Some(OpExecPhase::FencingRollback) && rollback is None && stale is None && applied is None); // checks renewal_retry_rule with operation_claim_client::a_refused_renewal_tries_the_rollback in sandbox_operation_claims::a_refused_renewal_also_tries_the_rollback
     }
 
     pub fn only_a_held_sandbox_lease_is_released(holder: &str)

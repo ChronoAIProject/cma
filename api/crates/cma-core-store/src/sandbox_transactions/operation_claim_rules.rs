@@ -182,6 +182,15 @@ pub fn confirmed_renewal<R>(
     }
 }
 
+/// Rule — Only a superseded renewal of an executing attempt is tried once more, in the rollback that began meanwhile.
+#[cfg_attr(verus_keep_ghost, verus_spec(retry => ensures renewal_retry_rule(outcome, phase, retry)))]
+pub fn renewal_retry_phase(outcome: &Confirmed<()>, phase: OpExecPhase) -> Option<OpExecPhase> {
+    match (outcome, phase) {
+        (Confirmed::Superseded, OpExecPhase::Executing) => Some(OpExecPhase::FencingRollback),
+        _ => None,
+    }
+}
+
 /// Rule — Only a Sandbox operation with a named holder gives up its lease.
 #[cfg_attr(verus_keep_ghost, verus_spec(admitted => ensures lease_release_rule(is_sandbox, holder, admitted)))]
 pub fn lease_release_admitted(is_sandbox: bool, holder: &str) -> bool {

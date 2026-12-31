@@ -4,7 +4,7 @@ use cma_core_store::sandbox_storage::receiver_incarnation_readback::EXECUTING;
 use cma_core_store::sandbox_transactions::operation_claim_rules::{
     claim_custody_admitted, claim_policy_admits, claim_termination, claimed_epoch, claimed_fence,
     confirmed_renewal, lease_claim, lease_release_admitted, lost_issuance_admitted, named_member,
-    released_phases, renewed_until, ClaimPolicy, LeaseClaim, OtherFence,
+    released_phases, renewal_retry_phase, renewed_until, ClaimPolicy, LeaseClaim, OtherFence,
 };
 use cma_core_store::sandbox_transactions::operation_claims::{
     claimable_row, claimed_operation, owned_renewal, released_lease, ClaimStore, LostIssuance,
@@ -238,6 +238,34 @@ fn a_renewal_is_the_same_longer_lease() {
     }
     assert_eq!(confirmed_renewal(4, 60, 60, |stored| *stored == 4), Some(4));
     assert_eq!(confirmed_renewal(4, 60, 60, |stored| *stored == 5), None);
+}
+
+#[test]
+fn a_refused_renewal_also_tries_the_rollback() {
+    use OpExecPhase::{Executing, FencingRollback};
+    assert_eq!(
+        renewal_retry_phase(&Confirmed::Superseded, Executing),
+        Some(FencingRollback)
+    );
+    assert_eq!(
+        renewal_retry_phase(&Confirmed::Superseded, FencingRollback),
+        None
+    );
+    for outcome in [
+        Confirmed::Applied(()),
+        Confirmed::Replayed(()),
+        Confirmed::StaleFence,
+    ] {
+        assert_eq!(renewal_retry_phase(&outcome, Executing), None);
+    }
+}
+
+#[tokio::test]
+async fn an_unanswered_renewal_confirms_no_lease() {
+    let store = Unanswered::new(None).await;
+    let renewed = store.phases().renew_operation_lease(&revive(), 1).await;
+    assert!(matches!(renewed, Err(SandboxStoreError::Unavailable(_))));
+    assert!(!store.measured().is_empty());
 }
 
 #[tokio::test]

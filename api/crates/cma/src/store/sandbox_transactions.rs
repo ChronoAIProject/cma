@@ -252,7 +252,7 @@ mod phase_store {
     use cma_core_store::sandbox_transactions::{
         operation_claims::ClaimStore,
         operation_phase::{MeasuredPhase, RollbackMarker, SandboxPhaseStore, SandboxPhases},
-        phase_write::{PhaseWrite, TransactionMeasurement},
+        phase_write::TransactionMeasurement,
         phase_write_rules::MeasuredOutcome,
         receiver_incarnation::{ReceiverIncarnation, ReceiverIncarnationTarget, ReceiverStore},
     };
@@ -463,26 +463,6 @@ mod phase_store {
         }
     }
 
-    impl MongoSandboxPhases<'_> {
-        pub(in crate::store::sandbox_transactions) async fn run_phase_write<T: Send>(
-            &self,
-            ctx: &OperationContext,
-            phase: TransactionPhase,
-            write: impl for<'tx> Fn(
-                    &'tx Self,
-                    &'tx OperationContext,
-                    &'tx mut ClientSession,
-                ) -> BoxFuture<'tx, Result<Confirmed<T>, ApplyError>>
-                + Send,
-        ) -> Result<PhaseWrite<T, Transaction>, SandboxStoreError> {
-            let measure = || Transaction::begin(ctx.lease.op_kind, phase);
-            self.store
-                .core()
-                .run_phase_write(self, ctx, measure, write)
-                .await
-        }
-    }
-
     #[async_trait::async_trait]
     impl TimeoutPersistence for MongoSandboxPhases<'_> {
         type Error = SandboxStoreError;
@@ -512,98 +492,6 @@ mod phase_store {
 
         fn arm_retry_wake(&self, wake_at: tokio::time::Instant, ready_at_ms: i64) {
             self.0.arm_retry_wake(wake_at, ready_at_ms);
-        }
-    }
-}
-
-mod operation_renewal {
-    use super::atomic_retire::guard_error;
-    use super::phase_store::MongoSandboxPhases;
-    use super::*;
-    use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
-    use crate::telemetry::work::lifecycle::TransactionPhase;
-    use cma_core_store::guarded::{check_fence, FenceCheck};
-    use cma_core_store::sandbox_transactions::phase_write::{finish_readback, PhaseWrite};
-    use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
-
-    impl MongoSandboxPhases<'_> {
-        pub(crate) async fn renew_operation_lease(
-            &self,
-            ctx: &OperationContext,
-            now_ms: i64,
-        ) -> Result<Confirmed<ActiveOpLease>, SandboxStoreError> {
-            match self
-                .run_phase_write(ctx, TransactionPhase::Admission, |phases, ctx, session| {
-                    Box::pin(phases.renew_in_session(ctx, now_ms, session))
-                })
-                .await?
-            {
-                PhaseWrite::Known(result) => Ok(result),
-                PhaseWrite::Unknown {
-                    session,
-                    error,
-                    applied: renewed,
-                    measurement,
-                } => {
-                    let result = async {
-                        let mut receipt = ctx.clone();
-                        receipt.lease = renewed.clone();
-                        let mut predicate = self.filters(&receipt, renewed.phase, true)?;
-                        predicate.insert("op_lease.lease_until_ms", renewed.lease_until_ms);
-                        self.store
-                            .read_sandbox_operation_commit(&session, predicate, error)
-                            .await?;
-                        Ok(Confirmed::Replayed(renewed))
-                    }
-                    .await;
-                    finish_readback(measurement, result)
-                }
-            }
-        }
-
-        async fn renew_in_session(
-            &self,
-            ctx: &OperationContext,
-            now_ms: i64,
-            session: &mut mongodb::ClientSession,
-        ) -> Result<Confirmed<ActiveOpLease>, ApplyError> {
-            let collection = &self.store.sandboxes;
-            match check_fence(collection, session, ctx.resource_id(), ctx.lease.op_fence)
-                .await
-                .map_err(guard_error)?
-            {
-                FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
-                FenceCheck::Superseded => return Ok(Confirmed::Superseded),
-                FenceCheck::Current => {}
-            }
-            let Some(mut renewed) = ctx.lease.renew(now_ms) else {
-                return Ok(Confirmed::Superseded);
-            };
-            let mut predicate = self
-                .filters(ctx, renewed.phase, true)
-                .map_err(ApplyError::Domain)?;
-            predicate.insert("op_lease.lease_until_ms", ctx.lease.lease_until_ms);
-            let mutation = doc! { "$set": { "op_lease.lease_until_ms": renewed.lease_until_ms } };
-            let mut outcome = self
-                .write_phase_where_in_session(ctx, session, predicate, mutation.clone())
-                .await?;
-            if outcome == Confirmed::Superseded && renewed.phase == OpExecPhase::Executing {
-                // A concurrent R1 can preserve the lease while advancing its phase.
-                let mut rollback = self
-                    .filters(ctx, OpExecPhase::FencingRollback, true)
-                    .map_err(ApplyError::Domain)?;
-                rollback.insert("op_lease.lease_until_ms", ctx.lease.lease_until_ms);
-                outcome = self
-                    .write_phase_where_in_session(ctx, session, rollback, mutation)
-                    .await?;
-                renewed.phase = OpExecPhase::FencingRollback;
-            }
-            Ok(match outcome {
-                Confirmed::Applied(()) => Confirmed::Applied(renewed),
-                Confirmed::Replayed(()) => Confirmed::Replayed(renewed),
-                Confirmed::StaleFence => Confirmed::StaleFence,
-                Confirmed::Superseded => Confirmed::Superseded,
-            })
         }
     }
 }

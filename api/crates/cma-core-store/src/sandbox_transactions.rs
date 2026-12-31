@@ -24,6 +24,7 @@ pub mod operation_claims;
 pub mod operation_phase;
 #[doc(hidden)]
 pub mod operation_phase_rules;
+pub mod operation_renewal;
 pub mod operator_retirement;
 #[doc(hidden)]
 pub mod operator_retirement_rules;

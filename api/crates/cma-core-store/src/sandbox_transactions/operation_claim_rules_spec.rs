@@ -84,6 +84,13 @@ pub open spec fn confirmed_renewal_rule<R, F: FnOnce(&R) -> bool>(
     }
 }
 
+pub open spec fn renewal_retry_rule(
+    outcome: &Confirmed<()>, phase: OpExecPhase, retry: Option<OpExecPhase>,
+) -> bool {
+    &&& retry is Some <==> *outcome is Superseded && phase is Executing
+    &&& retry matches Some(next) ==> next is FencingRollback
+}
+
 pub open spec fn lease_release_rule(is_sandbox: bool, holder: &str, admitted: bool) -> bool {
     admitted <==> is_sandbox && holder@.len() > 0
 }
