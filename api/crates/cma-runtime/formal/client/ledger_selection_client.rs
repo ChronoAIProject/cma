@@ -23,11 +23,11 @@ pub fn check_guard_inode_set() {
 
 pub fn check_guard_opening() {
     let expected = [1u8, 2];
-    let other = [1u8, 3];
+    let other = [1u8];
     let expected = expected.as_slice();
     let other = other.as_slice();
     assert(same_bytes(expected@, expected@));
-    assert(other@[1] != expected@[1]);
+    assert(other@.len() == 1 && expected@.len() == 2);
     assert(!same_bytes(other@, expected@));
     let new = guard_opening(Some(expected), expected, 3, 3, 4);
     let same = guard_opening(Some(expected), expected, 4, 3, 4);

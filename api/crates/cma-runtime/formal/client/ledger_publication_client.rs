@@ -64,9 +64,16 @@ pub fn check_publication_digest() {
 }
 
 pub fn check_conversion_recovery() {
-    let pending = conversion_recovery(false, true, true, 1u8, 2, 3, &[1], &[2]);
-    let stable = conversion_recovery(true, false, true, 1u8, 2, 3, &[2], &[2]);
-    let duplicate = conversion_recovery(true, true, true, 1u8, 2, 3, &[1], &[2]);
+    let observed = [1u8];
+    let target = [2u8, 3];
+    let observed = observed.as_slice();
+    let target = target.as_slice();
+    assert(observed@.len() == 1 && target@.len() == 2);
+    assert(!same_bytes(observed@, target@));
+    assert(same_bytes(target@, target@));
+    let pending = conversion_recovery(false, true, true, 1u8, 2, 3, observed, target);
+    let stable = conversion_recovery(true, false, true, 1u8, 2, 3, target, target);
+    let duplicate = conversion_recovery(true, true, true, 1u8, 2, 3, observed, target);
     assert((match pending { ConversionRecovery::VerifyPredecessor(paths) => paths.source == 3 && paths.target == 2 && paths.retire_source_to == Some(1) && paths.publish_target_to == Some(3), _ => false }) && stable is InspectTemporary && duplicate is Hold); // checks conversion_recovery_rule with ledger_publication_client::check_conversion_recovery in ledger_publication::conversion_recovers_only_the_three_original_layouts
 }
 
