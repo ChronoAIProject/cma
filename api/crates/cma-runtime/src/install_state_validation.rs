@@ -7,6 +7,7 @@ use cma_runtime::admission::{
     SetupCommand,
 };
 use cma_runtime::enforcement;
+use cma_runtime::install_replay_plan::install_directory_allowed;
 use cma_runtime::install_state_rules::{
     install_byte_bound, install_file_bound, install_staged_suffix, MAX_STATE_BYTES,
 };
@@ -16,7 +17,6 @@ use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::install::{InheritedInstallProof, InstallCompletion, InstallIntent};
 use crate::install_state::{state_io, validate_request, InstallRecord, RECORD_VERSION};
-use crate::paths::path_is_directory;
 
 const STAGING_DIRECTORY: &str = ".install-publication";
 
@@ -156,6 +156,7 @@ fn read_state_bytes(file: &mut File) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
+// formal: core — Validate the observed staging directory and resume the checked byte suffix. | install_staged_suffix
 pub(crate) fn stage_record(config: &RuntimeConfig, record: &InstallRecord) -> Result<PathBuf> {
     let bytes = serde_json::to_vec(record).map_err(|error| invalid(error.to_string()))?;
     if !install_byte_bound(bytes.len() as u64) {
@@ -166,7 +167,10 @@ pub(crate) fn stage_record(config: &RuntimeConfig, record: &InstallRecord) -> Re
     let staging = config.checkpoint_root.join(STAGING_DIRECTORY);
     crate::fs_durability::create_dir_all(&staging)
         .map_err(|error| state_io("create installation publication directory", error))?;
-    if !path_is_directory(&staging) {
+    let observed = std::fs::symlink_metadata(&staging)
+        .ok()
+        .map(|metadata| (metadata.is_dir(), metadata.file_type().is_symlink()));
+    if !install_directory_allowed(observed) {
         return Err(invalid(
             "installation publication path is not a real directory",
         ));

@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -53,3 +53,3 @@
+     pub open spec fn install_candidates_rule(records: Seq<InstallRecordView>, canonical: usize, result: bool) -> bool {
+-        result <==> (forall|i: int| 0 <= i < records.len() && i != canonical
++        result ==> (forall|i: int| 0 <= i < records.len() && i != canonical
+             ==> allowed_install_candidate(records[canonical as int], #[trigger] records[i]))

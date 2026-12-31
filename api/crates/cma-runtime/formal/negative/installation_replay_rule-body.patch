@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan.rs
++++ b/src/install_replay_plan.rs
+@@ -172,3 +172,3 @@
+     if !install_candidates_allowed(records, canonical) {
+-        return InstallationReplay::MismatchedRequest;
++        return InstallationReplay::ConflictingReplacements;
+     }

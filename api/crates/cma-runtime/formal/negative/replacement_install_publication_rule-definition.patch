@@ -1,0 +1,10 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -95,2 +95,3 @@
+     pub open spec fn replacement_install_publication_rule<E>(link: InstallLink<E>, result: ReplacementInstallPublication<E>) -> bool {
++        link is Occupied || {
+         &&& (result is Rename <==> link is Created)
+@@ -101,2 +102,3 @@
+             _ => true,
++        }
+         }

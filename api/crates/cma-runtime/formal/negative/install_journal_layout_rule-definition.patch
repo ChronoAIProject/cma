@@ -1,0 +1,10 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -28,2 +28,3 @@
+     pub open spec fn install_journal_layout_rule(entries: Seq<InstallFile>, result: InstallJournalLayout) -> bool {
++        entries.len() == 2 || {
+         let duplicated = exists|first: int, second: int| install_duplicate_canonical(entries, first, second);
+@@ -40,2 +41,3 @@
+             _ => true,
++        }
+         }

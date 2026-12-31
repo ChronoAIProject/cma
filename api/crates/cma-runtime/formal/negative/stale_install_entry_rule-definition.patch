@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -81,3 +81,3 @@
+     pub open spec fn stale_install_entry_rule(index: usize, canonical: usize, latest: usize, result: bool) -> bool {
+-        result <==> index != canonical && index != latest
++        result ==> index != canonical && index != latest
+     }

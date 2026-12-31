@@ -225,6 +225,7 @@ pub fn install_command_matches(left: &[SetupCommand<'_>], right: &[SetupCommand<
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub enum InstallOutcomeView<'a> {
     Started,
     Completed {
@@ -312,6 +313,7 @@ pub fn install_outcome_matches(
 
 /// Borrow all fields of a decoded record that determine whether publication is a replay.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub struct InstallRecordView<'a> {
     pub version: u8,
     pub sandbox: &'a [u8],

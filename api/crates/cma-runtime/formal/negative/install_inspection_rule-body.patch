@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan.rs
++++ b/src/install_replay_plan.rs
+@@ -270,3 +270,3 @@
+         InstallFile::Canonical => InstallInspection::Published(record),
+-        InstallFile::Temporary => InstallInspection::RecoveryPending,
++        InstallFile::Temporary => InstallInspection::Published(record),
+     }

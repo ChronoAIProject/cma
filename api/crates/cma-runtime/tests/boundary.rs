@@ -1914,3 +1914,6 @@ mod slot_receipt_rules;
 
 #[path = "boundary/retained_trash_source.rs"]
 mod retained_trash_source;
+
+#[path = "boundary/install_replay_plan.rs"]
+mod install_replay_plan;

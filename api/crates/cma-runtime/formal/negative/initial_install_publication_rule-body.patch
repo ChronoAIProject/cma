@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan.rs
++++ b/src/install_replay_plan.rs
+@@ -214,3 +214,3 @@
+         InstallLink::Created => InitialInstallPublication::RemoveStage { published: true },
+-        InstallLink::Occupied => InitialInstallPublication::RemoveStage { published: false },
++        InstallLink::Occupied => InitialInstallPublication::RemoveStage { published: true },
+         InstallLink::Failed(error) => InitialInstallPublication::Report(error),

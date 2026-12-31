@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan.rs
++++ b/src/install_replay_plan.rs
+@@ -231,3 +231,3 @@
+         InstallLink::Created => ReplacementInstallPublication::Rename,
+-        InstallLink::Occupied => ReplacementInstallPublication::VerifyRetainedStage,
++        InstallLink::Occupied => ReplacementInstallPublication::Rename,
+         InstallLink::Failed(error) => ReplacementInstallPublication::Report(error),

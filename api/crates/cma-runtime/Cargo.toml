@@ -51,6 +51,55 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Plan installation journal publication and replacement recovery."
+items = [
+    "install_replay_plan",
+    "install_replay_plan::install_journal_layout",
+    "install_replay_plan::install_candidate_allowed",
+    "install_replay_plan::install_candidates_allowed",
+    "install_replay_plan::install_candidates_agree",
+    "install_replay_plan::installation_replay",
+    "install_replay_plan::stale_install_entry",
+    "install_replay_plan::initial_install_publication",
+    "install_replay_plan::replacement_install_publication",
+    "install_replay_plan::install_scan_file",
+    "install_replay_plan::install_inspection",
+    "install_replay_plan::install_directory_allowed",
+    "install_replay_plan::InstallJournalLayout",
+    "install_replay_plan::InstallJournalLayout::Empty",
+    "install_replay_plan::InstallJournalLayout::DuplicateCanonical",
+    "install_replay_plan::InstallJournalLayout::MissingCanonical",
+    "install_replay_plan::InstallJournalLayout::Canonical",
+    "install_replay_plan::InstallJournalLayout::Replacement",
+    "install_replay_plan::InstallationReplay",
+    "install_replay_plan::InstallationReplay::Promote",
+    "install_replay_plan::InstallationReplay::DiscardDuplicate",
+    "install_replay_plan::InstallationReplay::MismatchedRequest",
+    "install_replay_plan::InstallationReplay::ConflictingReplacements",
+    "install_replay_plan::InstallationReplay::ConflictingCanonical",
+    "install_replay_plan::InstallLink",
+    "install_replay_plan::InstallLink::Created",
+    "install_replay_plan::InstallLink::Occupied",
+    "install_replay_plan::InstallLink::Failed",
+    "install_replay_plan::InitialInstallPublication",
+    "install_replay_plan::InitialInstallPublication::RemoveStage",
+    "install_replay_plan::InitialInstallPublication::Report",
+    "install_replay_plan::ReplacementInstallPublication",
+    "install_replay_plan::ReplacementInstallPublication::Rename",
+    "install_replay_plan::ReplacementInstallPublication::VerifyRetainedStage",
+    "install_replay_plan::ReplacementInstallPublication::Report",
+    "install_replay_plan::InstallScanFile",
+    "install_replay_plan::InstallScanFile::LedgerMarker",
+    "install_replay_plan::InstallScanFile::RetirementMarker",
+    "install_replay_plan::InstallScanFile::State",
+    "install_replay_plan::InstallScanFile::Unknown",
+    "install_replay_plan::InstallInspection",
+    "install_replay_plan::InstallInspection::Published",
+    "install_replay_plan::InstallInspection::RecoveryPending",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Check retained Workspace and Agent trash source evidence."
 items = [
     "retained_trash_source",

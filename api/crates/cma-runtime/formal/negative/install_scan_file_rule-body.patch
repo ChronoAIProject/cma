@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan.rs
++++ b/src/install_replay_plan.rs
+@@ -248,3 +248,3 @@
+     if exact_bytes(name, ledger) {
+-        InstallScanFile::LedgerMarker
++        InstallScanFile::RetirementMarker
+     } else if exact_bytes(name, retirement) {

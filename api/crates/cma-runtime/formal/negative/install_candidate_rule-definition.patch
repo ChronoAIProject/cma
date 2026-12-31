@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -49,3 +49,3 @@
+     pub open spec fn install_candidate_rule(current: &InstallRecordView, replacement: &InstallRecordView, result: bool) -> bool {
+-        result <==> allowed_install_candidate(*current, *replacement)
++        result ==> allowed_install_candidate(*current, *replacement)
+     }

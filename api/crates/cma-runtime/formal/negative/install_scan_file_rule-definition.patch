@@ -1,0 +1,10 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -105,2 +105,3 @@
+     pub open spec fn install_scan_file_rule(name: Seq<u8>, ledger: Seq<u8>, retirement: Seq<u8>, result: InstallScanFile) -> bool {
++        same_bytes(name, ledger) || {
+         let ledger_marker = same_bytes(name, ledger);
+@@ -114,2 +115,3 @@
+             _ => true,
++        }
+         }

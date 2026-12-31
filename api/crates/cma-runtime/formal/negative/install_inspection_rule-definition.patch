@@ -1,0 +1,9 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -118,4 +118,6 @@
+     pub open spec fn install_inspection_rule<R>(kind: InstallFile, record: R, result: InstallInspection<R>) -> bool {
++        kind == InstallFile::Temporary || {
+         &&& (result is RecoveryPending <==> kind == InstallFile::Temporary)
+         &&& (kind == InstallFile::Canonical ==> result == InstallInspection::Published(record))
++        }
+     }

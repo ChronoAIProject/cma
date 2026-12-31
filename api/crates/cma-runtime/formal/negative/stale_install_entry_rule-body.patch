@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan.rs
++++ b/src/install_replay_plan.rs
+@@ -193,3 +193,3 @@
+ pub fn stale_install_entry(index: usize, canonical: usize, latest: usize) -> bool {
+-    index != canonical && index != latest
++    index != canonical
+ }

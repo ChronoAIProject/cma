@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -123,3 +123,3 @@
+     pub open spec fn install_directory_rule(observed: Option<(bool, bool)>, result: bool) -> bool {
+-        result <==> observed == Some((true, false))
++        observed == Some((true, false)) ==> result
+     }

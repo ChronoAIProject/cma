@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan.rs
++++ b/src/install_replay_plan.rs
+@@ -75,3 +75,3 @@
+         (Some(canonical), None) => InstallJournalLayout::Canonical(canonical),
+-        (Some(canonical), Some(latest)) => InstallJournalLayout::Replacement { canonical, latest },
++        (Some(_), Some(_)) => InstallJournalLayout::MissingCanonical,
+     }

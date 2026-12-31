@@ -1180,3 +1180,4 @@ mod retained_exclusions_client;
 
 mod slot_receipt_rules_client;
 mod retained_trash_source_client;
+mod install_replay_plan_client;

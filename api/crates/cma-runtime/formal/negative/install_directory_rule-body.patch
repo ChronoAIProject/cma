@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan.rs
++++ b/src/install_replay_plan.rs
+@@ -277,3 +277,3 @@
+ pub fn install_directory_allowed(observed: Option<(bool, bool)>) -> bool {
+-    matches!(observed, Some((true, false)))
++    matches!(observed, Some((true, false) | (false, true)))
+ }

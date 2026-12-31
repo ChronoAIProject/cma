@@ -1,9 +1,15 @@
 use cma_runtime::admission::{install_input, InstallInput, InstallPhase, SetupCommand};
+use cma_runtime::install_replay_plan::{
+    initial_install_publication, install_directory_allowed, install_inspection, install_journal_layout,
+    install_scan_file, installation_replay, replacement_install_publication, stale_install_entry,
+    InitialInstallPublication, InstallInspection, InstallJournalLayout, InstallLink, InstallScanFile,
+    InstallationReplay, ReplacementInstallPublication,
+};
 use cma_runtime::install_state_rules::{
-    install_entry_bound, install_filename, install_initial_allowed, install_reconcile,
-    install_record_matches, install_recovery, install_replacement_request, install_terminal,
+    install_entry_bound, install_filename, install_initial_allowed, install_record_matches,
+    install_recovery, install_terminal,
     legacy_partial_decode, legacy_partial_discard, InstallFile, InstallOutcomeView,
-    InstallReconcile, InstallRecordView, InstallRecovery, InstallRecoveryInput, InstallRequestView,
+    InstallRecordView, InstallRecovery, InstallRecoveryInput, InstallRequestView,
     STATE_FILE, TEMP_PREFIX, TEMP_SUFFIX,
 };
 use std::path::{Path, PathBuf};
@@ -16,7 +22,6 @@ use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::install::{InheritedInstallProof, InstallCompletion, InstallIntent};
 use crate::install_state_validation::{command_views, read_record, read_state_file, stage_record};
-use crate::paths::path_is_directory;
 
 pub(crate) const RECORD_VERSION: u8 = 2;
 const STATE_DIRECTORY: &str = "runtime-state";
@@ -64,6 +69,7 @@ pub(crate) enum RecoveryState {
 }
 
 impl InstallRecord {
+    // formal: no decision — Copy the request and Sandbox into the fixed Started record.
     pub(crate) fn started(config: &RuntimeConfig, request: &InstallIntent) -> Self {
         Self::Started {
             version: RECORD_VERSION,
@@ -72,6 +78,7 @@ impl InstallRecord {
         }
     }
 
+    // formal: no decision — Copy the request and Sandbox and retain the supplied completion.
     pub(crate) fn completed(
         config: &RuntimeConfig,
         request: &InstallIntent,
@@ -85,6 +92,7 @@ impl InstallRecord {
         }
     }
 
+    // formal: no decision — Copy the request, Sandbox and observed failure into the fixed Failed record.
     pub(crate) fn failed(
         config: &RuntimeConfig,
         request: &InstallIntent,
@@ -100,6 +108,7 @@ impl InstallRecord {
         }
     }
 
+    // formal: no decision — Copy the request and Sandbox into the fixed Indeterminate record.
     pub(crate) fn indeterminate(config: &RuntimeConfig, request: &InstallIntent) -> Self {
         Self::Indeterminate {
             version: RECORD_VERSION,
@@ -217,6 +226,7 @@ pub(crate) fn recover(config: &RuntimeConfig) -> Result<RecoveryState> {
     }
 }
 
+// formal: core — Validate the scan before applying the checked installation reconciliation. | installation_replay
 pub(crate) fn load(config: &RuntimeConfig) -> Result<Option<InstallRecord>> {
     let Some(files) = scan(config, true)? else {
         return Ok(None);
@@ -228,6 +238,7 @@ pub(crate) fn load(config: &RuntimeConfig) -> Result<Option<InstallRecord>> {
 }
 
 /// Inspect published installation authority without recovering journals or running work.
+// formal: core — Validate the observed files and expose authority only for the checked published variant. | install_inspection
 pub(crate) fn inspect(config: &RuntimeConfig) -> Result<Option<InstallRecord>> {
     let Some(files) = scan(config, false)? else {
         return Ok(None);
@@ -235,18 +246,20 @@ pub(crate) fn inspect(config: &RuntimeConfig) -> Result<Option<InstallRecord>> {
     let mut canonical = None;
     for file in files {
         crate::install_state_validation::validate_record(config, &file.record)?;
-        if file.kind == InstallFile::Canonical {
-            canonical = Some(file.record);
-        } else {
-            return Err(RuntimeError::unavailable(
-                "install_state_recovery_pending",
-                "installation state publication requires journal recovery",
-            ));
+        match install_inspection(file.kind, file.record) {
+            InstallInspection::Published(record) => canonical = Some(record),
+            InstallInspection::RecoveryPending => {
+                return Err(RuntimeError::unavailable(
+                    "install_state_recovery_pending",
+                    "installation state publication requires journal recovery",
+                ));
+            }
         }
     }
     Ok(canonical)
 }
 
+// formal: core — Publish the checked Started intent and handle the observed link outcome. | initial_install_publication
 pub(crate) fn write_initial(config: &RuntimeConfig, record: &InstallRecord) -> Result<bool> {
     crate::install_state_validation::validate_record(config, record)?;
     if !install_initial_allowed(record.phase()) {
@@ -254,15 +267,19 @@ pub(crate) fn write_initial(config: &RuntimeConfig, record: &InstallRecord) -> R
     }
     let directory = ensure_state_directory(config)?;
     let writing = stage_record(config, record)?;
-    let published = match crate::fs_durability::hard_link(&writing, &directory.join(STATE_FILE)) {
-        Ok(()) => true,
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
-        Err(error) => return Err(state_io("publish installation intent", error)),
-    };
-    remove_temporary(&writing)?;
-    Ok(published)
+    let link = observe_install_link(&writing, &directory.join(STATE_FILE));
+    match initial_install_publication(link) {
+        InitialInstallPublication::RemoveStage { published } => {
+            remove_temporary(&writing)?;
+            Ok(published)
+        }
+        InitialInstallPublication::Report(error) => {
+            Err(state_io("publish installation intent", error))
+        }
+    }
 }
 
+// formal: core — Check replacement authority and apply the observed link disposition. | replacement_install_publication
 pub(crate) fn replace(config: &RuntimeConfig, record: &InstallRecord) -> Result<()> {
     crate::install_state_validation::validate_record(config, record)?;
     if !install_terminal(record.phase()) {
@@ -274,9 +291,9 @@ pub(crate) fn replace(config: &RuntimeConfig, record: &InstallRecord) -> Result<
         .ok_or_else(|| invalid("historical installation authority cannot be replaced"))?;
     let temporary = replacement_path(&directory, operation);
     let writing = stage_record(config, record)?;
-    match crate::fs_durability::hard_link(&writing, &temporary) {
-        Ok(()) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+    match replacement_install_publication(observe_install_link(&writing, &temporary)) {
+        ReplacementInstallPublication::Rename => {}
+        ReplacementInstallPublication::VerifyRetainedStage => {
             if !records_match(&read_record(&temporary)?, record) {
                 return Err(invalid(
                     "staged installation outcome names a different receipt",
@@ -285,11 +302,22 @@ pub(crate) fn replace(config: &RuntimeConfig, record: &InstallRecord) -> Result<
             crate::fs_durability::sync_parent(&temporary)
                 .map_err(|error| state_io("sync staged installation outcome", error))?;
         }
-        Err(error) => return Err(state_io("prepare installation state replacement", error)),
+        ReplacementInstallPublication::Report(error) => {
+            return Err(state_io("prepare installation state replacement", error));
+        }
     }
     crate::fs_durability::rename(&temporary, &directory.join(STATE_FILE))
         .map_err(|error| state_io("publish installation state", error))?;
     remove_temporary(&writing)
+}
+
+// formal: no decision — Project the filesystem result and native AlreadyExists tag.
+fn observe_install_link(source: &Path, target: &Path) -> InstallLink<std::io::Error> {
+    match crate::fs_durability::hard_link(source, target) {
+        Ok(()) => InstallLink::Created,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => InstallLink::Occupied,
+        Err(error) => InstallLink::Failed(error),
+    }
 }
 
 struct StateFile {
@@ -303,7 +331,9 @@ fn scan(config: &RuntimeConfig, recover_legacy_partial: bool) -> Result<Option<V
     match std::fs::symlink_metadata(&directory) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(state_io("inspect installation state directory", error)),
-        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+        Ok(metadata)
+            if install_directory_allowed(Some((metadata.is_dir(), metadata.file_type().is_symlink()))) =>
+        {}
         Ok(_) => return Err(invalid("installation state path is not a real directory")),
     }
     let mut files = Vec::new();
@@ -318,15 +348,24 @@ fn scan(config: &RuntimeConfig, recover_legacy_partial: bool) -> Result<Option<V
             .file_name()
             .into_string()
             .map_err(|_| invalid("installation state filename is not UTF-8"))?;
-        if name == crate::ledger_format::BARRIER {
-            crate::ledger_format::installation_marker(config)?;
-            continue;
-        }
-        if name == crate::retirement_format::BARRIER {
-            crate::retirement_format::installation_marker(config)?;
-            continue;
-        }
-        let kind = classify(&name)?;
+        let kind = match install_scan_file(
+            name.as_bytes(),
+            crate::ledger_format::BARRIER.as_bytes(),
+            crate::retirement_format::BARRIER.as_bytes(),
+        ) {
+            InstallScanFile::LedgerMarker => {
+                crate::ledger_format::installation_marker(config)?;
+                continue;
+            }
+            InstallScanFile::RetirementMarker => {
+                crate::retirement_format::installation_marker(config)?;
+                continue;
+            }
+            InstallScanFile::State(kind) => kind,
+            InstallScanFile::Unknown => {
+                return Err(invalid("installation state directory contains an unknown file"));
+            }
+        };
         let path = entry.path();
         let bytes = read_state_file(&path)?;
         let record = match serde_json::from_slice(&bytes) {
@@ -356,78 +395,78 @@ fn scan(config: &RuntimeConfig, recover_legacy_partial: bool) -> Result<Option<V
     Ok(Some(files))
 }
 
+// formal: core — Build the checked replacement plan from the decoded scan and apply its ordered filesystem effects. | installation_replay
 fn reconcile(config: &RuntimeConfig, files: Vec<StateFile>) -> Result<Option<InstallRecord>> {
-    let mut canonical = None;
-    let mut temporary = Vec::new();
-    for file in files {
-        match file.kind {
-            InstallFile::Canonical if canonical.is_none() => canonical = Some(file),
-            InstallFile::Canonical => return Err(invalid("installation state is duplicated")),
-            InstallFile::Temporary => temporary.push(file),
+    let kinds: Vec<_> = files.iter().map(|file| file.kind).collect();
+    let (canonical, latest) = match install_journal_layout(&kinds) {
+        InstallJournalLayout::DuplicateCanonical => {
+            return Err(invalid("installation state is duplicated"));
         }
-    }
-    let Some(mut canonical) = canonical else {
-        return if temporary.is_empty() {
-            Ok(None)
-        } else {
-            Err(invalid(
+        InstallJournalLayout::MissingCanonical => {
+            return Err(invalid(
                 "installation state replacement has no canonical record",
-            ))
-        };
-    };
-    if temporary.is_empty() {
-        return Ok(Some(canonical.record));
-    }
-    if temporary.iter().any(|candidate| {
-        !install_replacement_request(
-            canonical.record.install_request().map(request_view),
-            candidate.record.install_request().map(request_view),
-            candidate.record.phase(),
-        )
-    }) {
-        return Err(invalid(
-            "installation state replacement does not follow its canonical record",
-        ));
-    }
-    let replacement = temporary.pop().expect("temporary state is non-empty");
-    if temporary
-        .iter()
-        .any(|candidate| !records_match(&candidate.record, &replacement.record))
-    {
-        return Err(invalid(
-            "installation state has conflicting durable replacements",
-        ));
-    }
-    let action = install_reconcile(
-        record_view(&canonical.record, &record_commands(&canonical.record)),
-        record_view(&replacement.record, &record_commands(&replacement.record)),
-    );
-    match action {
-        InstallReconcile::Promote => {
-            crate::fs_durability::rename(&replacement.path, &state_path(config))
-                .map_err(|error| state_io("recover installation state replacement", error))?;
-            canonical.record = replacement.record;
+            ));
         }
-        InstallReconcile::DiscardDuplicate => remove_temporary(&replacement.path)?,
-        InstallReconcile::Conflict => {
+        InstallJournalLayout::Empty => return Ok(None),
+        InstallJournalLayout::Canonical(index) => {
+            return Ok(files.into_iter().nth(index).map(|file| file.record));
+        }
+        InstallJournalLayout::Replacement { canonical, latest } => (canonical, latest),
+    };
+    let commands: Vec<_> = files
+        .iter()
+        .map(|file| record_commands(&file.record))
+        .collect();
+    let records: Vec<_> = files
+        .iter()
+        .zip(&commands)
+        .map(|(file, commands)| record_view(&file.record, commands))
+        .collect();
+    let kept = match installation_replay(&records, canonical, latest) {
+        InstallationReplay::MismatchedRequest => {
+            return Err(invalid(
+                "installation state replacement does not follow its canonical record",
+            ));
+        }
+        InstallationReplay::ConflictingReplacements => {
+            return Err(invalid(
+                "installation state has conflicting durable replacements",
+            ));
+        }
+        InstallationReplay::ConflictingCanonical => {
             return Err(invalid(
                 "terminal installation state conflicts with a replacement",
             ));
         }
+        InstallationReplay::Promote { from, keep } => {
+            crate::fs_durability::rename(&files[from].path, &state_path(config))
+                .map_err(|error| state_io("recover installation state replacement", error))?;
+            keep
+        }
+        InstallationReplay::DiscardDuplicate { remove, keep } => {
+            remove_temporary(&files[remove].path)?;
+            keep
+        }
+    };
+    for (index, file) in files.iter().enumerate() {
+        if stale_install_entry(index, canonical, latest) {
+            remove_temporary(&file.path)?;
+        }
     }
-    for stale in temporary {
-        remove_temporary(&stale.path)?;
-    }
-    Ok(Some(canonical.record))
+    Ok(files.into_iter().nth(kept).map(|file| file.record))
 }
 
+// formal: core — Create the state directories and accept the published directory through the checked file type. | install_directory_allowed
 fn ensure_state_directory(config: &RuntimeConfig) -> Result<PathBuf> {
     crate::fs_durability::create_dir_all(&config.checkpoint_root)
         .map_err(|error| state_io("create installation state root", error))?;
     let directory = state_directory(config);
     crate::fs_durability::create_dir_all(&directory)
         .map_err(|error| state_io("create installation state directory", error))?;
-    if !path_is_directory(&directory) {
+    let observed = std::fs::symlink_metadata(&directory)
+        .ok()
+        .map(|metadata| (metadata.is_dir(), metadata.file_type().is_symlink()));
+    if !install_directory_allowed(observed) {
         return Err(invalid(
             "installation state directory is not a real directory",
         ));
@@ -447,10 +486,12 @@ fn remove_temporary(path: &Path) -> Result<()> {
         .map_err(|error| state_io("remove recovered installation state", error))
 }
 
+// formal: no decision — Join the supplied checkpoint root to the journal directory.
 fn state_directory(config: &RuntimeConfig) -> PathBuf {
     config.checkpoint_root.join(STATE_DIRECTORY)
 }
 
+// formal: no decision — Join the journal directory to the fixed canonical filename.
 fn state_path(config: &RuntimeConfig) -> PathBuf {
     state_directory(config).join(STATE_FILE)
 }

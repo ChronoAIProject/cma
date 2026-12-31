@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -58,3 +58,3 @@
+     pub open spec fn install_candidates_agree_rule(records: Seq<InstallRecordView>, canonical: usize, latest: usize, result: bool) -> bool {
+-        result <==> (forall|i: int| 0 <= i < records.len() && i != canonical && i != latest
++        result ==> (forall|i: int| 0 <= i < records.len() && i != canonical && i != latest
+             ==> same_install_record(#[trigger] records[i], records[latest as int]))

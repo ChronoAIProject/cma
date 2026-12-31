@@ -1,0 +1,10 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -85,2 +85,3 @@
+     pub open spec fn initial_install_publication_rule<E>(link: InstallLink<E>, result: InitialInstallPublication<E>) -> bool {
++        link is Occupied || {
+         &&& (result == (InitialInstallPublication::RemoveStage { published: true }) <==> link is Created)
+@@ -91,2 +92,3 @@
+             _ => true,
++        }
+         }

@@ -1,0 +1,7 @@
+--- a/src/install_replay_plan.rs
++++ b/src/install_replay_plan.rs
+@@ -93,3 +93,3 @@
+     };
+-    install_replacement_request(current.request, replacement.request, phase)
++    install_replacement_request(current.request, replacement.request, crate::admission::InstallPhase::Started)
+ }

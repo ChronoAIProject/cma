@@ -1,0 +1,10 @@
+--- a/src/install_replay_plan_spec.rs
++++ b/src/install_replay_plan_spec.rs
+@@ -68,2 +68,3 @@
+         let duplicate = same_install_record(current, records[latest as int]);
++        !admitted || {
+         &&& (result == InstallationReplay::MismatchedRequest <==> !admitted)
+@@ -77,2 +78,3 @@
+             _ => true,
++        }
+         }
