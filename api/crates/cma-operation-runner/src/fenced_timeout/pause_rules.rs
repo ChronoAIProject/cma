@@ -104,6 +104,53 @@ pub fn pause_fences(roster: &[AgentStatus]) -> Vec<usize> {
         }
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
+            proof fn advance_pause_fences(
+                roster: Seq<AgentStatus>, index: usize, previous: Seq<usize>, selected: Seq<usize>,
+            )
+                requires
+                    index < roster.len(),
+                    pause_fences_prefix(roster, index as int, previous),
+                    selected == if roster[index as int] is Paused { previous.push(index) } else { previous },
+                ensures pause_fences_prefix(roster, index as int + 1, selected),
+            {
+                assert forall|position: int| 0 <= position < selected.len() implies
+                    (#[trigger] selected[position] < index + 1
+                        && roster[selected[position] as int] is Paused) by {
+                    if position < previous.len() {
+                        assert(selected[position] == previous[position]);
+                    } else {
+                        assert(selected[position] == index);
+                    }
+                };
+                assert forall|i: usize| (i as int) <= index implies
+                    (#[trigger] selected.contains(i) <==> roster[i as int] is Paused) by {
+                    if selected.contains(i) {
+                        let position = choose|p: int| 0 <= p < selected.len() && selected[p] == i;
+                        assert(roster[selected[position] as int] is Paused);
+                    }
+                    if roster[i as int] is Paused {
+                        let position = if i == index {
+                            previous.len() as int
+                        } else {
+                            assert(previous.contains(i));
+                            choose|p: int| 0 <= p < previous.len() && previous[p] == i
+                        };
+                        assert(0 <= position < selected.len() && selected[position] == i);
+                    }
+                };
+                assert forall|i: int| 0 < i < selected.len() implies
+                    selected[i - 1] < #[trigger] selected[i] by {
+                    if i < previous.len() {
+                        assert(selected[i - 1] == previous[i - 1]);
+                        assert(selected[i] == previous[i]);
+                    } else {
+                        assert(selected[i - 1] == previous[i - 1]);
+                        assert(selected[i] == index);
+                        assert(previous[i - 1] < index);
+                    }
+                };
+            }
+
             advance_pause_fences(roster@, index, previous, selected@);
         }
         index += 1;
