@@ -9,9 +9,10 @@ include!("revive_stop_spec.rs");
 
 use super::{
     revive_rules::{
-        revive_continues_image_update, revive_original_stop, revive_resume_read,
-        revive_resume_route, revive_rollback_lookup, ReviveOriginalStop, ReviveResumeRead,
-        ReviveResumeRoute, ReviveRollbackAction,
+        revive_continues_image_update, revive_original_stop, revive_replacement_step,
+        revive_resume_fence, revive_resume_read, revive_resume_route, revive_rollback_lookup,
+        ReviveOriginalStop, ReviveReplacementObservation, ReviveReplacementStep, ReviveResumeFence,
+        ReviveResumeRead, ReviveResumeRoute, ReviveRollbackAction,
     },
     Confirmed, OperationContext, Outcome,
 };
@@ -145,7 +146,7 @@ pub async fn confirm_revive_stop<P: ReviveRollbackPort + ReviveStopAuthority>(
         .map(|target| ConfirmedReviveStop { context, target }))
 }
 
-// formal: blocked — The async store and provider ports execute revive_rollback_lookup and revive_original_stop, returning only the exact runtime whose suspension was confirmed. | fenced_timeout::retained_revive::revive_rollback_requires_physical_absence
+// formal: blocked — The async store and provider ports execute revive_rollback_lookup, revive_resume_fence, revive_original_stop and revive_replacement_step in order, returning only the physically confirmed target. | fenced_timeout::retained_revive::revive_rollback_requires_physical_absence
 pub async fn stop_revive<P: ReviveRollbackPort>(
     port: &P,
     original: P::Target,
@@ -154,10 +155,10 @@ pub async fn stop_revive<P: ReviveRollbackPort>(
         ReviveRollbackAction::Refused => return Ok(None),
         ReviveRollbackAction::VerifyOriginal => false,
         ReviveRollbackAction::FenceResume(permit) => {
-            if !port.fence_resume(&original, permit).await? {
-                return Ok(None);
+            match revive_resume_fence(port.fence_resume(&original, permit).await?) {
+                ReviveResumeFence::Yield => return Ok(None),
+                ReviveResumeFence::VerifyOriginal => true,
             }
-            true
         }
     };
 
@@ -168,17 +169,28 @@ pub async fn stop_revive<P: ReviveRollbackPort>(
     }
 
     let replacement = port.replacement(&original);
-    if port.verify_suspended(&replacement).await.is_err() {
-        let Some(permit) = port.reserve_suspend(&replacement).await? else {
-            return Ok(None);
+    let mut observed =
+        ReviveReplacementObservation::InitialStop(port.verify_suspended(&replacement).await);
+    loop {
+        observed = match revive_replacement_step(observed) {
+            ReviveReplacementStep::AlreadyStopped => return Ok(Some(replacement)),
+            ReviveReplacementStep::ReserveSuspend => {
+                ReviveReplacementObservation::Reservation(port.reserve_suspend(&replacement).await?)
+            }
+            ReviveReplacementStep::CheckPlacement(permit) => {
+                ReviveReplacementObservation::Placement {
+                    permit,
+                    current: port.check_rollback_placement()?,
+                }
+            }
+            ReviveReplacementStep::StopReplacement(permit) => {
+                port.stop_replacement(&replacement, permit).await?;
+                port.verify_suspended(&replacement).await?;
+                return Ok(Some(replacement));
+            }
+            ReviveReplacementStep::Yield => return Ok(None),
         };
-        if !port.check_rollback_placement()? {
-            return Ok(None);
-        }
-        port.stop_replacement(&replacement, permit).await?;
-        port.verify_suspended(&replacement).await?;
     }
-    Ok(Some(replacement))
 }
 
 // formal: blocked — The async ports first await durable dispatch and then send through the live receiver. Confirmed::resolve refuses a stale or superseded write before the send. | fenced_timeout::retained_revive::revive_sends_only_the_confirmed_reopen

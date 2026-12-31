@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/revive_rules_spec.rs
++++ b/src/fenced_timeout/revive_rules_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn revive_resume_fence_result(fenced: bool, result: ReviveResumeFence) -> bool {
+-    (result is VerifyOriginal) <==> fenced
++    !fenced || ((result is VerifyOriginal) <==> fenced)
+ }

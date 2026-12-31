@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout/revive_rules.rs
++++ b/src/fenced_timeout/revive_rules.rs
+@@ -148,4 +148,4 @@
+         }
+-        ReviveReplacementObservation::Reservation(None)
+-        | ReviveReplacementObservation::Placement { current: false, .. } => ReviveReplacementStep::Yield,
++        ReviveReplacementObservation::Reservation(None) => ReviveReplacementStep::ReserveSuspend,
++        ReviveReplacementObservation::Placement { current: false, .. } => ReviveReplacementStep::Yield,
+     }

@@ -287,6 +287,7 @@ struct RecordStop {
     context: OperationContext,
     calls: Mutex<Vec<&'static str>>,
     resume: Confirmed<Option<&'static str>>,
+    fence_confirmed: bool,
     original_stopped: bool,
     replacement_stopped: Mutex<bool>,
     reserve: bool,
@@ -323,7 +324,7 @@ impl ReviveRollbackPort for RecordStop {
     ) -> Result<bool, Self::Error> {
         assert_eq!((*original, permit), ("original", "retained Resume"));
         self.record("fence retained Resume");
-        Ok(true)
+        Ok(self.fence_confirmed)
     }
 
     async fn verify_suspended(&self, target: &Self::Target) -> Result<(), Self::Error> {
@@ -411,6 +412,7 @@ async fn confirmed_revive_stop_borrows_the_exact_target_under_its_port_custody()
         context: rollback_context(),
         calls: Mutex::new(Vec::new()),
         resume: Confirmed::Applied(Some("retained Resume")),
+        fence_confirmed: true,
         original_stopped: false,
         replacement_stopped: Mutex::new(true),
         reserve: true,
@@ -435,6 +437,7 @@ async fn revive_rollback_requires_physical_absence() {
         context: rollback_context(),
         calls: Mutex::new(Vec::new()),
         resume: Confirmed::StaleFence,
+        fence_confirmed: true,
         original_stopped: false,
         replacement_stopped: Mutex::new(false),
         reserve: true,
@@ -510,6 +513,53 @@ async fn revive_rollback_requires_physical_absence() {
             "reserve rollback Suspend",
             "recheck placement",
             "suspend replacement",
+            "verify replacement",
+        ],
+    );
+}
+
+#[tokio::test]
+async fn revive_rollback_refuses_before_later_provider_effects() {
+    let mut port = RecordStop {
+        context: rollback_context(),
+        calls: Mutex::new(Vec::new()),
+        resume: Confirmed::Applied(Some("retained Resume")),
+        fence_confirmed: false,
+        original_stopped: false,
+        replacement_stopped: Mutex::new(false),
+        reserve: false,
+        placed: true,
+        stop_confirmed: false,
+    };
+    assert_eq!(stop_revive(&port, "original").await, Ok(None));
+    assert_eq!(
+        std::mem::take(&mut *port.calls.lock().unwrap()),
+        ["read retained Resume permit", "fence retained Resume"],
+    );
+
+    port.fence_confirmed = true;
+    assert_eq!(stop_revive(&port, "original").await, Ok(None));
+    assert_eq!(
+        std::mem::take(&mut *port.calls.lock().unwrap()),
+        [
+            "read retained Resume permit",
+            "fence retained Resume",
+            "verify original",
+            "construct exact replacement",
+            "verify replacement",
+            "reserve rollback Suspend",
+        ],
+    );
+
+    *port.replacement_stopped.lock().unwrap() = true;
+    assert_eq!(stop_revive(&port, "original").await, Ok(Some("replacement")));
+    assert_eq!(
+        *port.calls.lock().unwrap(),
+        [
+            "read retained Resume permit",
+            "fence retained Resume",
+            "verify original",
+            "construct exact replacement",
             "verify replacement",
         ],
     );

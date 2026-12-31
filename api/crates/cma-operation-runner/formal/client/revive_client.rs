@@ -2,6 +2,7 @@ use cma_operation_runner::fenced_timeout::{
     revive_rules::{
         revive_boot_allowed, revive_continues_image_update, revive_inspection_matches, revive_needs_dispatch_read, revive_original_stop, revive_rollback_claim, revive_rollback_lookup,
         forward_publication, revive_resume_read, revive_resume_route, ReviveResumeRead, ReviveResumeRoute,
+        revive_resume_fence, revive_replacement_step, ReviveResumeFence, ReviveReplacementObservation, ReviveReplacementStep,
         revive_rollback_publication, ReviveRollbackBinding, ReviveRollbackParent,
         ReviveRollbackPublication, ReviveRollbackSource,
         ReviveBoot, ReviveInspection, ReviveOriginalStop, ReviveRollbackAction, ReviveRollbackClaim,
@@ -69,6 +70,26 @@ pub fn check_revive_resume_route<D>(dispatch: Option<D>) {
         ReviveResumeRoute::Inspect(retained) => observed == Some(retained),
         ReviveResumeRoute::Resume => observed is None,
     });
+}
+
+pub fn check_revive_resume_fence(fenced: bool) {
+    let refused = revive_resume_fence(false);
+    assert(refused is Yield); // checks revive_resume_fence_result with revive_client::check_revive_resume_fence in fenced_timeout::retained_revive::revive_rollback_refuses_before_later_provider_effects
+    let result = revive_resume_fence(fenced);
+    assert((result is VerifyOriginal) <==> fenced);
+}
+
+pub fn check_revive_replacement_step(permit: u64) {
+    let missing = revive_replacement_step::<u64, ()>(ReviveReplacementObservation::Reservation(None));
+    assert(missing is Yield); // checks revive_replacement_step_result with revive_client::check_revive_replacement_step in fenced_timeout::retained_revive::revive_rollback_refuses_before_later_provider_effects
+    let already = revive_replacement_step::<u64, ()>(ReviveReplacementObservation::InitialStop(Ok(())));
+    let pending = revive_replacement_step::<u64, ()>(ReviveReplacementObservation::InitialStop(Err(())));
+    let reserved = revive_replacement_step::<u64, ()>(ReviveReplacementObservation::Reservation(Some(permit)));
+    let moved = revive_replacement_step::<u64, ()>(ReviveReplacementObservation::Placement { permit, current: false });
+    let authorized = revive_replacement_step::<u64, ()>(ReviveReplacementObservation::Placement { permit, current: true });
+    assert(already is AlreadyStopped && pending is ReserveSuspend && moved is Yield);
+    assert(reserved == ReviveReplacementStep::CheckPlacement(permit));
+    assert(authorized == ReviveReplacementStep::StopReplacement(permit));
 }
 
 pub fn check_revive_rollback_lookup<P>(permit: P) {
