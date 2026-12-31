@@ -44,3 +44,4 @@ bot_key_rules::provider_bot_owner_matches	deciding	statement	Select personal cre
 rules::valid_local_key_identifier	deciding	statement	Require one to 128 bytes in the local key identifier alphabet.	Use the actual name and identifier text.	proof	local_key_identifier_rule
 rules::local_key_name_fields	deciding	statement	Carry the original validated identifiers into key name rendering.	Use the actual name and identifier text.	proof	local_key_name_fields_rule
 rules::local_key_name_offset	deciding	statement	Extract only from the exact configured deployment prefix.	Use the actual name and identifier text.	proof	local_key_name_prefix_rule
+login_callback_rules::callback_release	deciding	statement	Release the original callback destination and explicit start only after actor completion succeeds.	Use the actual store completion and fields from the consumed browser attempt.	proof	login_callback_release_rule

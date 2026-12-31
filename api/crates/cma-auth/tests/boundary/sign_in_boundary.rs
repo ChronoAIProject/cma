@@ -267,3 +267,21 @@ fn callback_credit_admission_keeps_existing_owners() {
         CallbackRegistration::Failed("store")
     );
 }
+
+#[test]
+fn callback_releases_only_the_successful_attempt() {
+    use cma_auth::login_callback_rules::callback_release;
+
+    assert_eq!(
+        callback_release::<_, &str>(Ok(()), Some("/usage"), Some(17)),
+        Some(("/usage", Some(17)))
+    );
+    assert_eq!(
+        callback_release::<u64, &str>(Ok(()), None, None),
+        Some(("/", None))
+    );
+    assert_eq!(
+        callback_release(Err("superseded"), Some("/usage"), Some(17)),
+        None
+    );
+}

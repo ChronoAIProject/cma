@@ -1,0 +1,7 @@
+--- a/src/login_callback_rules_spec.rs
++++ b/src/login_callback_rules_spec.rs
+@@ -119,3 +119,3 @@
+         Some((destination, started_at)) => completion == Ok(())
+-            && login_callback_target_rule(target, destination) && started_at == explicit_start,
++            && started_at == explicit_start,
+     }

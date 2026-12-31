@@ -2,10 +2,10 @@
 use super::*;
 use crate::login_callback_rules::{
     accept_consumed_attempt, callback_explicit_start, callback_has_silent_state,
-    callback_lifetime_seconds, callback_target, plan_callback_cleanup, select_callback_code,
-    select_callback_custody, select_callback_entry, select_callback_registration,
-    select_callback_write, CallbackCode, CallbackCustody, CallbackEntry, CallbackRegistration,
-    CallbackWrite, ConsumedAttempt, ExplicitStart,
+    callback_lifetime_seconds, callback_release, callback_target, plan_callback_cleanup,
+    select_callback_code, select_callback_custody, select_callback_entry,
+    select_callback_registration, select_callback_write, CallbackCode, CallbackCustody,
+    CallbackEntry, CallbackRegistration, CallbackWrite, ConsumedAttempt, ExplicitStart,
 };
 use crate::standing_rules::{account_standing_verdict, StandingVerdict};
 
@@ -299,14 +299,17 @@ async fn complete_callback(
             return store_failure();
         }
     }
-    if auth
+    let completion = auth
         .retain_actor_login_completion(attempt, &browser_login, &subject)
-        .await
-        .is_err()
-    {
+        .await;
+    let Some((destination, explicit_started_at)) = callback_release(
+        completion,
+        attempt.return_to.as_deref(),
+        explicit_started_at,
+    ) else {
         return login_failure(StatusCode::FORBIDDEN, "actor_login_intent_expired", None);
-    }
-    let mut response = Redirect::to(callback_target(attempt.return_to.as_deref())).into_response();
+    };
+    let mut response = Redirect::to(destination).into_response();
     response.headers_mut().append(
         header::SET_COOKIE,
         issued_cookie(

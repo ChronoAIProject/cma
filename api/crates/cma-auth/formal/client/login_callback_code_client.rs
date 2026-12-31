@@ -147,4 +147,18 @@ pub fn check_callback_registration(admission: Result<RegistrationDecision, u64>)
         && (failed matches CallbackRegistration::Failed(error) && error == 19)); // checks login_callback_registration_rule with check_callback_registration in sign_in_boundary::callback_credit_admission_keeps_existing_owners
 }
 
+
+pub fn check_callback_release(completion: Result<(), u64>, target: Option<&str>, time: Option<u64>) {
+    let released = callback_release(completion, target, time);
+    let success = callback_release::<_, u64>(Ok(()), Some("/usage"), Some(17u64));
+    let failed = callback_release(Err(23u64), Some("/usage"), Some(17u64));
+    let silent = callback_release::<u64, u64>(Ok(()), None, None);
+    assert((released matches Some((destination, start)) ==>
+            completion == Ok(()) && start == time
+            && (target matches Some(original) ==> destination@ == original@))
+        && (success matches Some((destination, start)) && destination@ == "/usage"@ && start == Some(17))
+        && failed is None
+        && (silent matches Some((destination, start)) && destination@ == "/"@ && start is None)); // checks login_callback_release_rule with check_callback_release in sign_in_boundary::callback_releases_only_the_successful_attempt
+}
+
 }

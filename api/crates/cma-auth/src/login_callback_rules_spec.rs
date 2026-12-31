@@ -109,4 +109,16 @@ pub open spec fn login_callback_registration_rule<E>(
     &&& outcome matches CallbackRegistration::Failed(error) ==> admission == Err(error)
 }
 
+
+pub open spec fn login_callback_release_rule<T, E>(
+    completion: Result<(), E>, target: Option<&str>, explicit_start: Option<T>,
+    release: Option<(&str, Option<T>)>,
+) -> bool {
+    match release {
+        None => completion is Err,
+        Some((destination, started_at)) => completion == Ok(())
+            && login_callback_target_rule(target, destination) && started_at == explicit_start,
+    }
+}
+
 }

@@ -247,3 +247,18 @@ pub fn select_callback_registration<E>(
         Err(error) => CallbackRegistration::Failed(error),
     }
 }
+
+// Rule — Publish the browser cookie only after the actor-link completion succeeds.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures login_callback_release_rule(completion, target, explicit_start, result),
+))]
+pub fn callback_release<T, E>(
+    completion: Result<(), E>,
+    target: Option<&str>,
+    explicit_start: Option<T>,
+) -> Option<(&str, Option<T>)> {
+    match completion {
+        Ok(()) => Some((callback_target(target), explicit_start)),
+        Err(_) => None,
+    }
+}

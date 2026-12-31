@@ -1425,6 +1425,7 @@ items = [
     "login_callback_rules::ConsumedAttempt::StoreError",
     "login_callback_rules::ConsumedAttempt::StoreError::0",
     "login_callback_rules::select_callback_registration",
+    "login_callback_rules::callback_release",
     "login_callback_rules::CallbackRegistration",
     "login_callback_rules::CallbackRegistration::Proceed",
     "login_callback_rules::CallbackRegistration::Closed",

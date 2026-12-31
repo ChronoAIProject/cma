@@ -1,0 +1,10 @@
+--- a/src/login_callback_rules.rs
++++ b/src/login_callback_rules.rs
+@@ -261,4 +261,4 @@
+         Ok(()) => Some((callback_target(target), explicit_start)),
+-        Err(_) => None,
+-    }
+-}
++        Err(_) => Some((callback_target(target), explicit_start)),
++    }
++}
