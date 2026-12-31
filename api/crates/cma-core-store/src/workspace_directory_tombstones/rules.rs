@@ -32,7 +32,7 @@ pub fn tombstone_home_matches(expected: &str, observed: &str) -> bool {
 // https://www.unicode.org/Public/UCD/latest/ucd/UnicodeData.txt
 #[cfg_attr(verus_keep_ghost, verus_spec(control => ensures tombstone_control_rule(scalar, control)))]
 pub fn tombstone_is_control(scalar: u32) -> bool {
-    scalar < 32 || (127 <= scalar && scalar < 160)
+    matches!(scalar, 0..=31 | 127..=159)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures tombstone_component_rule(component, valid)))]
