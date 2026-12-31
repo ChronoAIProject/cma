@@ -13,7 +13,6 @@ use crate::store::agent_commands;
 use crate::store::resource_access::read_inventory_policy;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 
-pub(in crate::store) use crate::store::agent_admission::{input_evidence, ADMISSION_INPUT};
 pub(in crate::store) use first_command::command_guard_error;
 
 // formal: no decision — Lend the four collections that keep the evidence of a first command.

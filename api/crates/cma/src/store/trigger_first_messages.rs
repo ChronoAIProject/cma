@@ -25,6 +25,7 @@ use super::sandbox_mongo::MongoSandboxStore;
 use super::sandboxes::read_sandbox;
 use super::trigger_definitions::{decode_launch_aggregate, require_input_protocol_document};
 
+#[cfg(test)]
 pub(in crate::store) use cma_core_store::sandbox_storage::agent_records::TRIGGER_BINDING_FIELD as FIELD;
 pub(in crate::store) use messages::{
     bind_first_message as hydrate, require_launch_binding, COLLECTION,
