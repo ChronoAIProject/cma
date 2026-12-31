@@ -9,6 +9,9 @@ use crate::store::{
 use cma_core_store::agent_tool_open_fence::{
     tool_open_live_fence, tool_open_settled_fence, OpenLease,
 };
+use cma_core_store::agent_tool_open_identity::{
+    tool_open_conversation, tool_open_generation, tool_open_initial,
+};
 use layer2_core::profiles::content_digest;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
@@ -38,22 +41,23 @@ pub(super) fn matches_options(lineage: &ResourceLineage, request: &AgentOpenRequ
     };
     request.has_valid_sha256()
         && request.options == crate::sandbox::runtime_options(agent, &lineage.sandbox, tree)
-        && request
-            .resume_conversation
-            .as_ref()
-            .is_none_or(|id| agent.conversation.conversation_id.as_ref() == Some(id))
+        && tool_open_conversation(
+            request.resume_conversation.as_deref(),
+            agent.conversation.conversation_id.as_deref(),
+        )
 }
 
 pub(super) fn published(lineage: &ResourceLineage, request: &AgentOpenRequest) -> bool {
     lineage.agent.as_ref().is_some_and(|agent| {
         matches(lineage, request)
-            && agent.conversation.runtime_generation.is_some()
-            && agent.conversation.runtime_generation
-                == lineage
+            && tool_open_generation(
+                agent.conversation.runtime_generation,
+                lineage
                     .sandbox
                     .runtime
                     .as_ref()
-                    .and_then(|runtime| runtime.provision_generation)
+                    .and_then(|runtime| runtime.provision_generation),
+            )
     })
 }
 
@@ -62,11 +66,11 @@ pub(super) fn valid_fence(agent: &Agent, request: &AgentOpenRequest, fence: u64)
 }
 
 fn initial_attachment(agent: &Agent, request: &AgentOpenRequest) -> bool {
-    AgentProcessAction::Open.incarnation(agent.id.as_str(), &request.operation_id) == Some(1)
-        && agent.status != AgentStatus::Restarting
-        && agent
-            .operation_lease()
-            .is_none_or(|lease| lease.op_kind != MajorOpKind::RestartAgent)
+    tool_open_initial(
+        AgentProcessAction::Open.incarnation(agent.id.as_str(), &request.operation_id),
+        agent.status,
+        agent.operation_lease().map(|lease| lease.op_kind),
+    )
 }
 
 pub(super) fn live_start_fence(agent: &Agent) -> Option<u64> {

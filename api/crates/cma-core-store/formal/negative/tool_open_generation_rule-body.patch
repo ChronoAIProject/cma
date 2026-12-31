@@ -1,0 +1,7 @@
+--- a/src/agent_tool_open_identity.rs
++++ b/src/agent_tool_open_identity.rs
+@@ -26,3 +26,3 @@
+ pub fn tool_open_generation(agent: Option<u64>, sandbox: Option<u64>) -> bool {
+-    agent.is_some() && agent == sandbox
++    agent == sandbox
+ }

@@ -1,0 +1,12 @@
+--- a/src/agent_tool_open_identity_spec.rs
++++ b/src/agent_tool_open_identity_spec.rs
+@@ -12,3 +12,3 @@
+ ) -> bool {
+-    valid == match (requested, observed) {
++    (valid == match (requested, observed) {
+         (None, _) => true,
+@@ -16,3 +16,3 @@
+         _ => false,
+-    }
++    }) || (requested is Some && observed is Some)
+ }
