@@ -6,6 +6,15 @@ use axum::extract::{
 };
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use cma_runtime::conversation_admission::{
+    conversation_broadcast, conversation_entry, conversation_initial_cursor, conversation_input_lane,
+    conversation_output_mode, conversation_owner_header, conversation_reattachment,
+    conversation_requests_ack, conversation_send_completed, conversation_send_deadline,
+    conversation_send_mode, conversation_snapshot, dormant_conversation_matches,
+    ConversationAttachment, ConversationBroadcast, ConversationBroadcastStep, ConversationDeadline,
+    ConversationEntry, ConversationInput, ConversationOutputMode, ConversationReattachment,
+    ConversationSendMode, ConversationSnapshot, DormantConversation,
+};
 use cma_runtime_wire::agent::AgentSlot;
 use cma_runtime_wire::agent_capacity_recovery::RetainedOutputBoundary;
 use cma_runtime_wire::ConversationId;
@@ -62,7 +71,7 @@ pub(super) async fn conversation(
         Ok(authority) => authority,
         Err(error) => return super::runtime_failure(error),
     };
-    let requests_ack = query.output_ack.as_deref() == Some("1");
+    let requests_ack = conversation_requests_ack(query.output_ack.as_deref());
     let bridge = match supervisor.bridge(&agent_id).await {
         Some(bridge) => bridge,
         None => match supervisor.dormant_slot_identity(&agent_id).await {
@@ -70,7 +79,6 @@ pub(super) async fn conversation(
             Some((dormant_op, dormant_conversation)) => {
                 if !matches_dormant_attachment(
                     &query,
-                    requests_ack,
                     supervisor.boot_id(),
                     &agent_id,
                     &dormant_op,
@@ -92,12 +100,22 @@ pub(super) async fn conversation(
             }
         },
     };
-    let reattached_output = match (&query.boot_id, &query.rt_op_id, &query.conversation_id) {
-        (Some(boot), Some(operation), Some(conversation))
-            if boot == supervisor.boot_id()
-                && requests_ack
-                && query.capacity_recovery_challenge.is_none() =>
-        {
+    let reattached_output = match conversation_entry(
+        (
+            query.boot_id.as_deref(),
+            query.rt_op_id.as_deref(),
+            query.conversation_id.as_ref(),
+        ),
+        supervisor.boot_id(),
+        query.output_ack.as_deref(),
+        query.capacity_recovery_challenge.is_some(),
+        query.stream_id.is_some(),
+        supervisor.has_retained_home(),
+    ) {
+        ConversationEntry::Reattach {
+            operation,
+            conversation,
+        } => {
             let slot = AgentSlot::new(agent_id.clone());
             let Some(launch_operation) = supervisor
                 .slot_attachment_launch_key(&slot, operation)
@@ -105,7 +123,7 @@ pub(super) async fn conversation(
             else {
                 return reattachment_failure("operation has no confirmed attachment for this slot");
             };
-            match bridge
+            let observed = bridge
                 .reattach_output(
                     &launch_operation,
                     &slot,
@@ -114,33 +132,29 @@ pub(super) async fn conversation(
                     &authority,
                 )
                 .await
-            {
-                Ok(evidence)
-                    if query.stream_id.is_none() && evidence.boundary.acknowledged_through > 0 =>
-                {
-                    return reattachment_failure(
-                        "reattachment after an acknowledgement requires the retained stream ID",
-                    );
-                }
-                Ok(evidence) => Some(ReattachedOutput {
+                .map(|evidence| {
+                    let cursor = evidence.boundary.acknowledged_through;
+                    (evidence, cursor)
+                });
+            match conversation_reattachment(observed, query.stream_id.is_some()) {
+                ConversationReattachment::Attach(evidence) => Some(ReattachedOutput {
                     boundary: evidence.boundary,
                     acknowledged_payload_sha256: evidence
                         .acknowledged_payload_sha256
                         .map(|digest| crate::command::hex(&digest)),
                 }),
-                Err(error) => return reattachment_failure(error.to_string()),
+                ConversationReattachment::StreamRequired => {
+                    return reattachment_failure(
+                        "reattachment after an acknowledgement requires the retained stream ID",
+                    );
+                }
+                ConversationReattachment::Refuse(error) => return reattachment_failure(error.to_string()),
             }
         }
         // Capacity recovery has its own single-use proof bound to the live bridge.
         // An unindexed runtime cannot accept a v4 mutation or produce a v4 receipt.
-        (None, None, None)
-            if query.stream_id.is_none()
-                && (query.capacity_recovery_challenge.is_some() && requests_ack
-                    || !supervisor.has_retained_home()) =>
-        {
-            None
-        }
-        _ => {
+        ConversationEntry::WithoutAttachment => None,
+        ConversationEntry::Refuse => {
             return reattachment_failure(
                 "attachment requires the selected boot, mutation receipt and acknowledged output",
             );
@@ -195,26 +209,35 @@ fn agent_not_found() -> Response {
     )
 }
 
+// formal: core — Project query and owner coordinates and apply the checked dormant attachment match. | conversation_admission::dormant_conversation_matches
 fn matches_dormant_attachment(
     query: &ConversationQuery,
-    requests_ack: bool,
     boot_id: &str,
     agent_id: &str,
     dormant_op: &str,
     dormant_conversation: &ConversationId,
     authority: &OwnerSession,
 ) -> bool {
-    requests_ack
-        && query.capacity_recovery_challenge.is_none()
-        && query.stream_id.is_none()
-        && query.boot_id.as_deref() == Some(boot_id)
-        && query.rt_op_id.as_deref() == Some(dormant_op)
-        && query.conversation_id.as_ref() == Some(dormant_conversation)
-        && authority
+    dormant_conversation_matches(
+        ConversationAttachment {
+            output_ack: query.output_ack.as_deref(),
+            challenge: query.capacity_recovery_challenge.as_deref(),
+            boot: query.boot_id.as_deref(),
+            operation: query.rt_op_id.as_deref(),
+            conversation: query.conversation_id.as_ref().map(|id| id.0.as_ref()),
+            has_stream: query.stream_id.is_some(),
+        },
+        DormantConversation {
+            boot: boot_id,
+            operation: dormant_op,
+            conversation: dormant_conversation.0.as_ref(),
+            agent: agent_id,
+        },
+        authority
             .owner()
             .as_ref()
-            .map(|owner| owner.agent_id.as_str())
-            == Some(agent_id)
+            .map(|owner| owner.agent_id.as_str()),
+    )
 }
 
 fn reattachment_failure(detail: impl Into<String>) -> Response {
@@ -236,17 +259,20 @@ async fn relay_conversation(
 ) {
     // Subscribe before the first snapshot; cursor filtering makes notifications
     // observed on both sides of a snapshot harmless.
-    let reliable_live = acknowledge_output.then(|| bridge.retained_output.subscribe());
-    let legacy_live = (!acknowledge_output).then(|| bridge.subscribe());
-    let ready = if acknowledge_output {
-        Ready::agent(&agent_id).with_acknowledgement(bridge.retained_output.stream_id())
-    } else {
-        Ready::agent(&agent_id)
-    }
-    .with_owner(authority.owner());
-    let acknowledged_through = reattached_output
-        .as_ref()
-        .map_or(0, |evidence| evidence.boundary.acknowledged_through);
+    let (reliable_live, legacy_live, ready) = match conversation_output_mode(acknowledge_output) {
+        ConversationOutputMode::Acknowledged => (
+            Some(bridge.retained_output.subscribe()),
+            None,
+            Ready::agent(&agent_id).with_acknowledgement(bridge.retained_output.stream_id()),
+        ),
+        ConversationOutputMode::Legacy => (None, Some(bridge.subscribe()), Ready::agent(&agent_id)),
+    };
+    let ready = ready.with_owner(authority.owner());
+    let acknowledged_through = conversation_initial_cursor(
+        reattached_output
+            .as_ref()
+            .map(|evidence| evidence.boundary.acknowledged_through),
+    );
     let ready = match serde_json::to_string(&ConversationReady {
         ready,
         reattached_output,
@@ -298,29 +324,38 @@ async fn relay_conversation(
             }
             incoming = source.next() => match incoming {
                 Some(Ok(Message::Binary(bytes))) => match lanes::unframe(&bytes) {
-                    Some((lanes::OUTPUT_ACKNOWLEDGEMENT, payload)) if acknowledge_output => {
-                        let Ok(_permit) = authority.permit().await else { output.abort(); return; };
-                        let accepted = match lanes::output_acknowledgement(payload) {
-                            Some((stream_id, cursor)) => {
-                                bridge.retained_output.acknowledge(stream_id, cursor).await
+                    Some((lane, payload)) => match conversation_input_lane(
+                        lane, acknowledge_output, lanes::OUTPUT_ACKNOWLEDGEMENT, lanes::CONVERSATION,
+                    ) {
+                        ConversationInput::Acknowledge => {
+                            let Ok(_permit) = authority.permit().await else {
+                                output.abort();
+                                return;
+                            };
+                            let accepted = match lanes::output_acknowledgement(payload) {
+                                Some((stream_id, cursor)) => {
+                                    bridge.retained_output.acknowledge(stream_id, cursor).await
+                                }
+                                None => false,
+                            };
+                            if !accepted {
+                                tracing::warn!("invalid conversation output acknowledgement");
+                                output.abort();
+                                return;
                             }
-                            None => false,
-                        };
-                        if !accepted {
-                            tracing::warn!("invalid conversation output acknowledgement");
-                            output.abort();
-                            return;
                         }
-                    }
-                    Some((lanes::CONVERSATION, payload)) => {
-                        if authority.permit().await.is_err() || !bridge.send_owned(payload.to_vec(), authority.clone()).await {
-                            output.abort();
-                            return;
+                        ConversationInput::Agent => {
+                            if authority.permit().await.is_err()
+                                || !bridge.send_owned(payload.to_vec(), authority.clone()).await
+                            {
+                                output.abort();
+                                return;
+                            }
                         }
-                    }
-                    Some((lane, _)) => {
-                        tracing::warn!(lane, "frame arrived on an unsupported conversation lane");
-                    }
+                        ConversationInput::Unsupported(lane) => {
+                            tracing::warn!(lane, "frame arrived on an unsupported conversation lane");
+                        }
+                    },
                     None => {}
                 },
                 Some(Ok(Message::Close(_))) | None => {
@@ -350,9 +385,10 @@ async fn pump_reliable_output(
     mut sent_cursor: u64,
 ) {
     loop {
-        let snapshot = match bridge.retained_output.snapshot(sent_cursor).await {
-            Ok(snapshot) => snapshot,
-            Err(frames) => {
+        let observed = bridge.retained_output.snapshot(sent_cursor).await;
+        let snapshot = match conversation_snapshot(observed) {
+            ConversationSnapshot::Replay(snapshot) => snapshot,
+            ConversationSnapshot::SendGapAndClose(frames) => {
                 tracing::error!(%agent_id, frames, "conversation output retention exhausted");
                 let _ = send_owned(&mut sink, gap(frames), &authority).await;
                 break;
@@ -378,6 +414,7 @@ async fn pump_reliable_output(
     let _ = send_owned(&mut sink, Message::Close(None), &authority).await;
 }
 
+// formal: core — Observe the broadcast outcome and apply the checked frame, gap or close disposition. | conversation_admission::conversation_broadcast
 async fn pump_output(
     mut sink: futures_util::stream::SplitSink<WebSocket, Message>,
     live: &mut tokio::sync::broadcast::Receiver<Outbound>,
@@ -390,13 +427,18 @@ async fn pump_output(
             _ = bridge.ended() => break,
             said = live.recv() => said,
         };
-        let message = match said {
-            Ok(said) => outbound(said),
+        let observed = match said {
+            Ok(said) => ConversationBroadcast::Received(said),
             Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
                 tracing::error!(%agent_id, skipped, "conversation consumer lagged");
-                gap(usize::try_from(skipped).unwrap_or(usize::MAX))
+                ConversationBroadcast::Lagged(skipped)
             }
-            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            Err(tokio::sync::broadcast::error::RecvError::Closed) => ConversationBroadcast::Closed,
+        };
+        let message = match conversation_broadcast(observed) {
+            ConversationBroadcastStep::Send(said) => outbound(said),
+            ConversationBroadcastStep::SendGap(frames) => gap(frames),
+            ConversationBroadcastStep::Close => break,
         };
         if !send_owned(&mut sink, message, &authority).await {
             return;
@@ -405,6 +447,7 @@ async fn pump_output(
     let _ = send_owned(&mut sink, Message::Close(None), &authority).await;
 }
 
+// formal: core — Apply the checked send mode, deadline and nested write outcome after observing the permit. | conversation_admission::conversation_send_deadline
 async fn send_owned<S>(sink: &mut S, message: Message, authority: &OwnerSession) -> bool
 where
     S: futures_util::Sink<Message> + Unpin,
@@ -412,36 +455,46 @@ where
     let Ok(permit) = authority.permit().await else {
         return false;
     };
-    if authority.owner().is_none() {
+    if matches!(
+        conversation_send_mode(authority.owner().is_some()),
+        ConversationSendMode::Direct
+    ) {
         return sink.send(message).await.is_ok();
     }
-    let bounded = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
-    let until = permit
-        .deadline()
-        .map_or(bounded, |deadline| deadline.min(bounded));
-    tokio::time::timeout_at(until, sink.send(message))
+    let now = tokio::time::Instant::now();
+    let cap = std::time::Duration::from_secs(2);
+    let bounded = now + cap;
+    let deadline = permit.deadline();
+    let remaining = deadline.map(|deadline| deadline.checked_duration_since(now).map(|time| time.as_nanos()));
+    let until = match conversation_send_deadline(remaining, cap.as_nanos()) {
+        ConversationDeadline::Owner => deadline.unwrap_or(bounded),
+        ConversationDeadline::SendLimit => bounded,
+    };
+    let observed = tokio::time::timeout_at(until, sink.send(message))
         .await
-        .is_ok_and(|result| result.is_ok())
+        .map(|result| result.map_err(|_| ()))
+        .map_err(|_| ());
+    conversation_send_completed(observed)
 }
 
+// formal: core — Select the sole owner header before decoding it and render the existing refusal. | conversation_admission::conversation_owner_header
 pub(super) fn ownership_header(
     headers: &HeaderMap,
 ) -> crate::failure::Result<Option<cma_runtime_wire::owner_protocol::TransportOwner>> {
     let mut values = headers
         .get_all(cma_runtime_wire::owner_protocol::OWNER_HEADER)
         .iter();
-    let Some(value) = values.next() else {
-        return Ok(None);
-    };
+    let first = values.next();
+    let repeated = first.is_some() && values.next().is_some();
     let invalid = || {
         crate::failure::RuntimeError::rejected(
             "manager_ownership_invalid",
             "invalid ownership header",
         )
     };
-    if values.next().is_some() {
-        return Err(invalid());
-    }
+    let Some(value) = conversation_owner_header(first, repeated).map_err(|_| invalid())? else {
+        return Ok(None);
+    };
     cma_runtime_wire::owner_protocol::TransportOwner::from_header(
         value.to_str().map_err(|_| invalid())?,
     )

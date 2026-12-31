@@ -1,0 +1,5 @@
+--- a/src/link/conversation_admission.rs
++++ b/src/link/conversation_admission.rs
+@@ -112,1 +112,1 @@
+-        Some(cursor) => cursor,
++        Some(_cursor) => 0,

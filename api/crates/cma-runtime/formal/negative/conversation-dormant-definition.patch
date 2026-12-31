@@ -1,0 +1,5 @@
+--- a/src/link/conversation_admission_spec.rs
++++ b/src/link/conversation_admission_spec.rs
+@@ -33,1 +33,1 @@
+-    allowed <==> requested == original_coordinates && !query.has_stream
++    allowed ==> requested == original_coordinates && !query.has_stream

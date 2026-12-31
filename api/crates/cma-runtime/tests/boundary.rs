@@ -1943,3 +1943,6 @@ mod desktop_custody;
 
 #[path = "boundary/writer_map_rules.rs"]
 mod writer_map_rules;
+
+#[path = "boundary/conversation_admission.rs"]
+mod conversation_admission;

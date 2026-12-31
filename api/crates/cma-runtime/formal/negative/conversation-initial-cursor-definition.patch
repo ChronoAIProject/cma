@@ -1,0 +1,5 @@
+--- a/src/link/conversation_admission_spec.rs
++++ b/src/link/conversation_admission_spec.rs
+@@ -56,1 +56,1 @@
+-    &&& acknowledged is None ==> cursor == 0
++    &&& acknowledged is None && cursor == 0 ==> cursor == 0

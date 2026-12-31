@@ -1,0 +1,5 @@
+--- a/src/link/conversation_admission_spec.rs
++++ b/src/link/conversation_admission_spec.rs
+@@ -89,1 +89,1 @@
+-    &&& (reattachment is StreamRequired) <==> (observed matches Ok((_, cursor)) && cursor > 0 && !stream)
++    &&& (reattachment is StreamRequired) ==> (observed matches Ok((_, cursor)) && cursor > 0 && !stream)

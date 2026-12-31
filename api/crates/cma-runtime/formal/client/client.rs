@@ -1200,3 +1200,5 @@ mod desktop_admission_plan_client;
 mod desktop_custody_client;
 
 mod writer_map_rules_client;
+
+mod conversation_admission_client;

@@ -1,0 +1,5 @@
+--- a/src/link/conversation_admission.rs
++++ b/src/link/conversation_admission.rs
+@@ -263,1 +263,1 @@
+-        Some(Some(nanos)) if nanos < maximum => ConversationDeadline::Owner,
++        Some(Some(nanos)) if nanos <= maximum => ConversationDeadline::Owner,

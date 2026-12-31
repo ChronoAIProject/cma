@@ -55,3 +55,6 @@ pub mod desktop_custody;
 
 #[path = "writer_control_relay_maps/rules.rs"]
 pub mod writer_map_rules;
+
+#[path = "link/conversation_admission.rs"]
+pub mod conversation_admission;

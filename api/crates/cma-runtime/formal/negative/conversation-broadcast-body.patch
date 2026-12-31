@@ -1,0 +1,5 @@
+--- a/src/link/conversation_admission.rs
++++ b/src/link/conversation_admission.rs
+@@ -243,1 +243,1 @@
+-            ConversationBroadcastStep::SendGap(conversation_gap_count(skipped))
++            ConversationBroadcastStep::SendGap(conversation_gap_count(skipped.saturating_add(1)))

@@ -1,0 +1,5 @@
+--- a/src/link/conversation_admission_spec.rs
++++ b/src/link/conversation_admission_spec.rs
+@@ -114,1 +114,1 @@
+-    (deadline is SendLimit) <==> (remaining is None || (remaining matches Some(Some(nanos)) && nanos >= maximum))
++    (deadline is SendLimit) ==> (remaining is None || (remaining matches Some(Some(nanos)) && nanos >= maximum))
