@@ -50,3 +50,23 @@ pub fn tool_open_read(status: AgentStatus) -> ToolOpenRead {
 pub fn tool_open_published_row(status: AgentStatus, reuse_cleanup: bool, history_seal: bool) -> bool {
     matches!(tool_open_read(status), ToolOpenRead::Published) && !reuse_cleanup && !history_seal
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct OpenSettlement<'a> {
+    pub operation: Option<&'a str>,
+    pub fence: Option<u64>,
+    pub generation: Option<u64>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures tool_open_settlement_rule(settled, operation, fence, revision, valid)))]
+pub fn tool_open_settlement(
+    settled: OpenSettlement<'_>,
+    operation: &str,
+    fence: u64,
+    revision: u64,
+) -> bool {
+    matches!(settled.operation, Some(observed) if observed == operation)
+        && settled.fence == Some(fence)
+        && matches!(settled.generation, Some(observed) if observed <= revision)
+}

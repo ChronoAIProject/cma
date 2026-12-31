@@ -37,4 +37,14 @@ pub open spec fn tool_open_published_row_rule(
     valid == (!reuse_cleanup && !history_seal && (status is Ready || status is Working || status is WaitingApproval))
 }
 
+pub open spec fn tool_open_settlement_rule(
+    settled: OpenSettlement, operation: &str, fence: u64, revision: u64, valid: bool,
+) -> bool {
+    valid == match (settled.operation, settled.fence, settled.generation) {
+        (Some(observed_operation), Some(observed_fence), Some(generation)) =>
+            observed_operation@ == operation@ && observed_fence == fence && generation <= revision,
+        _ => false,
+    }
+}
+
 }

@@ -1,0 +1,12 @@
+--- a/src/agent_tool_open_identity_spec.rs
++++ b/src/agent_tool_open_identity_spec.rs
+@@ -42,3 +42,3 @@
+ ) -> bool {
+-    valid == match (settled.operation, settled.fence, settled.generation) {
++    (valid == match (settled.operation, settled.fence, settled.generation) {
+         (Some(observed_operation), Some(observed_fence), Some(generation)) =>
+@@ -46,3 +46,3 @@
+         _ => false,
+-    }
++    }) || (settled.generation matches Some(generation) && generation > revision)
+ }
