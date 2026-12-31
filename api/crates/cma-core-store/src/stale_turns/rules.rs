@@ -301,6 +301,29 @@ pub fn budget_transfer_cap(remaining: i64, row_cap: i64) -> i64 {
     }
 }
 
+/// The test that MongoDB applies to a whole row before it sends the row.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TransferPlan {
+    pub within: &'static str,
+    pub size: &'static str,
+    pub row: &'static str,
+    pub cap: i64,
+    pub oversized: &'static str,
+}
+
+// Rule — Send a row only up to the smaller of the budget and the row limit, and leave a larger one out.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures transfer_plan_rule(remaining, row_cap, plan)))]
+pub fn transfer_plan(remaining: i64, row_cap: i64) -> TransferPlan {
+    TransferPlan {
+        within: "$lte",
+        size: "$bsonSize",
+        row: "$$ROOT",
+        cap: budget_transfer_cap(remaining, row_cap),
+        oversized: "$$REMOVE",
+    }
+}
+
 // Rule — A row that came back without its evidence was over the limit: it is no absent record and empties the budget.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_row_rule(evidence, result)))]
 pub fn budget_row<T>(evidence: Option<T>) -> BudgetRow<T> {
@@ -487,7 +510,7 @@ pub fn owned_wraps(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PointRead {
     pub snapshot: bool,
-    pub transfer_cap: Option<i64>,
+    pub transfer: Option<TransferPlan>,
 }
 
 // Rule — Ask for the snapshot exactly when the caller does. Only a budget limits the transfer, before the row is sent.
@@ -495,8 +518,8 @@ pub struct PointRead {
 pub fn point_read(snapshot: bool, remaining: Option<i64>, row_cap: i64) -> PointRead {
     PointRead {
         snapshot,
-        transfer_cap: match remaining {
-            Some(remaining) => Some(budget_transfer_cap(remaining, row_cap)),
+        transfer: match remaining {
+            Some(remaining) => Some(transfer_plan(remaining, row_cap)),
             None => None,
         },
     }

@@ -212,10 +212,15 @@ fn owned_pages(agents: usize, agent: &str, order: i64) {
     assert(nothing is None && (any is None <==> agents == 0) && first is Some && first->Some_0.after is None && first->Some_0.status@ == "waiting_action"@ && next is Some && next->Some_0.limit == -128 && next->Some_0.after is Some && next->Some_0.after->Some_0.same_agent@ == agent@ && next->Some_0.after->Some_0.later_order.1 == order); // checks owned_page_rule with stale_turn_client::owned_pages in stale_turns::an_owned_page_without_an_agent_reads_nothing
 }
 
+fn transfer_plans(remaining: i64) {
+    let plan = transfer_plan(remaining, 9);
+    assert(plan.within@ == "$lte"@ && plan.size@ == "$bsonSize"@ && plan.row@ == "$$ROOT"@ && plan.oversized@ == "$$REMOVE"@ && plan.cap <= remaining && plan.cap <= 9 && (plan.cap == remaining || plan.cap == 9)); // checks transfer_plan_rule with stale_turn_client::transfer_plans in stale_turns::an_oversized_row_empties_the_budget
+}
+
 fn point_reads(snapshot: bool, remaining: i64) {
     let plain = point_read(snapshot, None, 9);
     let budgeted = point_read(snapshot, Some(remaining), 9);
-    assert(plain.snapshot == snapshot && plain.transfer_cap is None && budgeted.snapshot == snapshot && budgeted.transfer_cap is Some && budgeted.transfer_cap->Some_0 <= remaining && budgeted.transfer_cap->Some_0 <= 9); // checks point_read_rule with stale_turn_client::point_reads in stale_turns::a_point_read_is_limited_and_charged_only_inside_a_budget
+    assert(plain.snapshot == snapshot && plain.transfer is None && budgeted.snapshot == snapshot && budgeted.transfer is Some && budgeted.transfer->Some_0.cap <= remaining && budgeted.transfer->Some_0.cap <= 9); // checks point_read_rule with stale_turn_client::point_reads in stale_turns::a_point_read_is_limited_and_charged_only_inside_a_budget
 }
 
 fn point_rows(budget: u8, row: u64) {

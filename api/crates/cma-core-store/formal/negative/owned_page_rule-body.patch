@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules.rs
 +++ b/src/stale_turns/rules.rs
-@@ -448,3 +448,3 @@
+@@ -471,3 +471,3 @@
          after,
 -        limit: -(PAGE_ROWS as i64),
 +        limit: PAGE_ROWS as i64,

@@ -7,8 +7,8 @@ use cma_core_store::stale_turns::{
     rules::{
         budget_charge, budget_transfer_cap, lane_page, lane_status, last_page, other_lane,
         owned_after, owned_page, owned_step, owned_wraps, point_read, point_row, scan_claim,
-        scan_lease, scan_move, stored_lane, BudgetCharge, Lane, OwnedStep, OwnedWraps, PointRow,
-        ScanClaim,
+        scan_lease, scan_move, stored_lane, transfer_plan, BudgetCharge, Lane, OwnedStep,
+        OwnedWraps, PointRow, ScanClaim,
     },
     scan::{OwnedPosition, Page, Position, ScanStore},
     ScanError,
@@ -167,19 +167,18 @@ fn an_oversized_row_empties_the_budget() {
     let row = doc! {"proof_bytes": 10_i32, "evidence": {"value": 1_i32}};
     assert_eq!(budget.take_row(row).unwrap(), doc! {"value": 1_i32});
     assert_eq!(budget.remaining(), MIB - 10);
-    let limit = |cap: i64| {
-        let projection = budget.projection(cap);
-        let test = projection
-            .get_document("evidence")
-            .and_then(|field| field.get_array("$cond"))
-            .unwrap()[0]
-            .as_document()
-            .and_then(|test| test.get_array("$lte").ok())
-            .unwrap()[1]
-            .as_i64();
-        test.unwrap()
-    };
-    assert_eq!((limit(5), limit(MIB)), (5, MIB - 10));
+    for (cap, sent) in [(5, 5), (MIB, MIB - 10)] {
+        assert_eq!(
+            budget.projection(cap),
+            doc! {
+                "_id": 0,
+                "proof_bytes": {"$bsonSize": "$$ROOT"},
+                "evidence": {"$cond": [
+                    {"$lte": [{"$bsonSize": "$$ROOT"}, sent]}, "$$ROOT", "$$REMOVE",
+                ]},
+            }
+        );
+    }
     assert_eq!(budget_transfer_cap(4, 4), 4);
     assert!(matches!(
         budget.take_row(doc! {"proof_bytes": 11_i32}),
@@ -391,10 +390,12 @@ async fn an_empty_owner_page_ends_the_lane_without_the_server() {
 fn a_point_read_is_limited_and_charged_only_inside_a_budget() {
     for snapshot in [false, true] {
         let plain = point_read(snapshot, None, 7);
-        assert_eq!((plain.snapshot, plain.transfer_cap), (snapshot, None));
+        assert_eq!((plain.snapshot, plain.transfer), (snapshot, None));
         for (remaining, cap) in [(0, 0), (6, 6), (7, 7), (8, 7)] {
             let read = point_read(snapshot, Some(remaining), 7);
-            assert_eq!((read.snapshot, read.transfer_cap), (snapshot, Some(cap)));
+            assert_eq!(read.snapshot, snapshot);
+            assert_eq!(read.transfer, Some(transfer_plan(remaining, 7)));
+            assert_eq!(read.transfer.unwrap().cap, cap);
         }
     }
     assert_eq!(point_row(None::<u8>, None::<u8>), PointRow::Missing);

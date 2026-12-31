@@ -14,8 +14,8 @@ use mongodb::{
 
 use super::{
     rules::{
-        budget_charge, budget_row, budget_transfer_cap, point_read, point_row, BudgetCharge,
-        BudgetRow, PointRow,
+        budget_charge, budget_row, point_read, point_row, transfer_plan, BudgetCharge, BudgetRow,
+        PointRow, TransferPlan,
     },
     ScanError,
 };
@@ -73,9 +73,9 @@ impl ProofBudget {
         ))
     }
 
-    // formal: core — Return the row itself only up to the smaller of the budget and the row limit. | BSON | MongoDB measures the row before it sends it. | stale_turns::rules::budget_transfer_cap
+    // formal: core — Return the row itself only up to the smaller of the budget and the row limit. | BSON | MongoDB measures the row before it sends it. | stale_turns::rules::transfer_plan
     pub fn projection(&self, row_cap: i64) -> Document {
-        evidence_up_to(budget_transfer_cap(self.remaining(), row_cap))
+        evidence_within(transfer_plan(self.remaining(), row_cap))
     }
 
     // formal: core — Charge a row before its evidence is used. A row without evidence empties the budget. | BSON and standard atomics | The measured size is charged first. | stale_turns::rules::budget_row
@@ -98,13 +98,13 @@ impl ProofBudget {
 
 // Return a size marker for a record outside the cap. Do not transfer it
 // or confuse an oversized record with an absent optional record.
-// formal: blocked — Return the size of the row, and the row itself only up to the cap. | BSON | MongoDB evaluates the size test before it sends the row. | stale_turns::an_oversized_row_empties_the_budget
-fn evidence_up_to(cap: i64) -> Document {
+// formal: blocked — Write the size of the row and the size test of the plan into one projection. | BSON | The rule fixed every operand before. | stale_turns::an_oversized_row_empties_the_budget
+fn evidence_within(plan: TransferPlan) -> Document {
     doc! {
         "_id": 0,
-        "proof_bytes": {"$bsonSize": "$$ROOT"},
+        "proof_bytes": {(plan.size): plan.row},
         "evidence": {"$cond": [
-            {"$lte": [{"$bsonSize": "$$ROOT"}, cap]}, "$$ROOT", "$$REMOVE",
+            {(plan.within): [{(plan.size): plan.row}, plan.cap]}, plan.row, plan.oversized,
         ]},
     }
 }
@@ -145,8 +145,8 @@ fn point_query(
     if plan.snapshot {
         query = query.read_concern(ReadConcern::snapshot());
     }
-    if let Some(cap) = plan.transfer_cap {
-        query = query.projection(evidence_up_to(cap));
+    if let Some(transfer) = plan.transfer {
+        query = query.projection(evidence_within(transfer));
     }
     query
 }

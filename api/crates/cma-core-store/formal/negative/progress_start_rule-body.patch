@@ -1,6 +1,6 @@
 --- a/src/stale_turns/rules.rs
 +++ b/src/stale_turns/rules.rs
-@@ -576,3 +576,3 @@
+@@ -599,3 +599,3 @@
          next: turn,
 -        latest_at: 0,
 +        latest_at: 1,

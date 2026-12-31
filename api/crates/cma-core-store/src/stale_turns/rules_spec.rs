@@ -250,13 +250,21 @@ pub open spec fn owned_page_rule(
     }
 }
 
+pub open spec fn transfer_plan_rule(remaining: i64, row_cap: i64, plan: TransferPlan) -> bool {
+    &&& plan.within@ == "$lte"@
+    &&& plan.size@ == "$bsonSize"@
+    &&& plan.row@ == "$$ROOT"@
+    &&& plan.oversized@ == "$$REMOVE"@
+    &&& budget_transfer_cap_rule(remaining, row_cap, plan.cap)
+}
+
 pub open spec fn point_read_rule(
     snapshot: bool, remaining: Option<i64>, row_cap: i64, read: PointRead,
 ) -> bool {
     &&& read.snapshot == snapshot
-    &&& match read.transfer_cap {
+    &&& match read.transfer {
         None => remaining is None,
-        Some(cap) => remaining is Some && budget_transfer_cap_rule(remaining->Some_0, row_cap, cap),
+        Some(plan) => remaining is Some && transfer_plan_rule(remaining->Some_0, row_cap, plan),
     }
 }
 
