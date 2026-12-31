@@ -68,4 +68,38 @@ pub open spec fn provider_grant_id_unseen_rule(id: &str, previous: Seq<&str>, ac
     !accepted <==> (exists|i: int| 0 <= i < previous.len() && #[trigger] previous[i]@ == id@)
 }
 
+
+pub open spec fn issued_key_metadata_rule(
+    id: &str, value: &str, scopes: &str, state_version: i64, accepted: bool,
+) -> bool {
+    accepted <==> state_version >= 1 && scopes@ == "proxy read"@
+        && cma_types::text::has_non_whitespace(value@)
+        && crate::rules::provider_key_id_rule(id.spec_bytes())
+}
+
+pub open spec fn issued_grant_ids_rule(
+    expected: Option<&[&str]>, returned: Option<&[&str]>, matches: bool,
+) -> bool {
+    matches <==> (expected matches Some(expected) && returned matches Some(returned)
+        && expected@.len() == returned@.len()
+        && forall|i: int| 0 <= i < expected@.len() ==> #[trigger] expected@[i]@ == returned@[i]@)
+}
+
+pub open spec fn issued_grant_flags_rule(
+    all_services: bool, all_nodes: bool, auto_connected: bool, accepted: bool,
+) -> bool {
+    !accepted <==> (all_services || all_nodes || auto_connected)
+}
+
+pub open spec fn provider_grant_digest_fields_rule(
+    scopes: &str, services: &[&str], nodes: &[&str], all_services: bool, all_nodes: bool,
+    fields: ProviderGrantDigestFields,
+) -> bool {
+    &&& fields.scopes@ == scopes@
+    &&& fields.id_lists@[0]@ == services@
+    &&& fields.id_lists@[1]@ == nodes@
+    &&& fields.flags@[0] == (if all_services { 1u8 } else { 0u8 })
+    &&& fields.flags@[1] == (if all_nodes { 1u8 } else { 0u8 })
+}
+
 }

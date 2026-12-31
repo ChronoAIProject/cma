@@ -84,4 +84,52 @@ pub fn check_grant_duplicate(id: &str, observed: &str) {
     assert((allowed <==> id@ != observed@) && first && !duplicate && distinct); // checks provider_grant_id_unseen_rule with check_grant_duplicate in bot_key_owner::normalized_provider_ids_require_nonzero_hex_and_unique_text
 }
 
+
+pub fn check_issued_key_metadata(id: &str, value: &str, scopes: &str) {
+    let accepted = issued_key_metadata(id, value, scopes, 1);
+    let valid = issued_key_metadata("key-1", "secret", "proxy read", 1);
+    let wrong_scope = issued_key_metadata("key-1", "secret", "read proxy", 1);
+    let zero = issued_key_metadata("key-1", "secret", "proxy read", 0);
+    let blank = issued_key_metadata("key-1", "", "proxy read", 1);
+    proof {
+        reveal_strlit("key-1");
+        reveal_strlit("secret");
+        reveal_strlit("proxy read");
+        reveal_strlit("read proxy");
+        reveal_strlit("");
+        assert("secret"@[0] == 's');
+    }
+    assert((accepted ==> scopes@ == "proxy read"@) && valid && !wrong_scope && !zero && !blank); // checks issued_key_metadata_rule with check_issued_key_metadata in bot_key_owner::provider_key_requires_exact_revision_scope_and_ids
+}
+
+pub fn check_issued_ids(expected: &str, returned: &str) {
+    let observed = issued_grant_ids_match(Some(&[expected]), Some(&[returned]));
+    let left_absent = issued_grant_ids_match(None, Some(&[]));
+    let right_absent = issued_grant_ids_match(Some(&[]), None);
+    let empty = issued_grant_ids_match(Some(&[]), Some(&[]));
+    let other = issued_grant_ids_match(Some(&["a"]), Some(&["b"]));
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("b");
+    }
+    assert((observed <==> expected@ == returned@) && !left_absent && !right_absent && empty && !other); // checks issued_grant_ids_rule with check_issued_ids in bot_key_owner::provider_key_requires_exact_revision_scope_and_ids
+}
+
+pub fn check_issued_flags(service: bool, nodes: bool, automatic: bool) {
+    let accepted = issued_grant_is_bounded(service, nodes, automatic);
+    let exact = issued_grant_is_bounded(false, false, false);
+    let broad_service = issued_grant_is_bounded(true, false, false);
+    let broad_node = issued_grant_is_bounded(false, true, false);
+    let broad_auto = issued_grant_is_bounded(false, false, true);
+    assert((accepted ==> !service && !nodes && !automatic)
+        && exact && !broad_service && !broad_node && !broad_auto); // checks issued_grant_flags_rule with check_issued_flags in bot_key_owner::provider_key_requires_exact_revision_scope_and_ids
+}
+
+pub fn check_grant_digest_fields(scopes: &str, services: &[&str], nodes: &[&str]) {
+    let fields = provider_grant_digest_fields(scopes, services, nodes, true, false);
+    assert(fields.scopes@ == scopes@ && fields.id_lists@[0]@ == services@
+        && fields.id_lists@[1]@ == nodes@ && fields.flags@[0] == 1
+        && fields.flags@[1] == 0); // checks provider_grant_digest_fields_rule with check_grant_digest_fields in bot_key_owner::fingerprint_has_original_grant_order
+}
+
 }

@@ -116,3 +116,46 @@ fn normalized_provider_ids_require_nonzero_hex_and_unique_text() {
     assert!(provider_grant_id_unseen("abc", &["ABC"]));
     assert!(!provider_grant_id_unseen("abc", &["ABC", "abc"]));
 }
+
+#[test]
+fn provider_key_requires_exact_revision_scope_and_ids() {
+    use cma_auth::bot_key_rules::{
+        issued_grant_ids_match, issued_grant_is_bounded, issued_key_metadata,
+    };
+
+    assert!(issued_key_metadata("key-1", " secret ", "proxy read", 1));
+    assert!(!issued_key_metadata("key-1", "\u{2003}", "proxy read", 1));
+    assert!(!issued_key_metadata("key-1", "secret", "proxy read", 0));
+    assert!(!issued_key_metadata("key-1", "secret", "read proxy", 1));
+    assert!(!issued_key_metadata("key/1", "secret", "proxy read", 1));
+
+    assert!(issued_grant_ids_match(Some(&["a", "b"]), Some(&["a", "b"])));
+    assert!(!issued_grant_ids_match(
+        Some(&["a", "b"]),
+        Some(&["b", "a"])
+    ));
+    assert!(!issued_grant_ids_match(Some(&["a"]), Some(&[])));
+    assert!(!issued_grant_ids_match(None, Some(&[])));
+    assert!(issued_grant_ids_match(Some(&[]), Some(&[])));
+
+    assert!(issued_grant_is_bounded(false, false, false));
+    assert!(!issued_grant_is_bounded(true, false, false));
+    assert!(!issued_grant_is_bounded(false, true, false));
+    assert!(!issued_grant_is_bounded(false, false, true));
+}
+
+#[test]
+fn fingerprint_has_original_grant_order() {
+    use cma_auth::bot_key_rules::provider_grant_digest_fields;
+
+    let service = ["service-a", "service-b"];
+    let node = ["node-c"];
+    let fields = provider_grant_digest_fields("proxy read", &service, &node, true, false);
+    assert_eq!(fields.scopes, "proxy read");
+    assert_eq!(fields.id_lists[0], ["service-a", "service-b"]);
+    assert_eq!(fields.id_lists[1], ["node-c"]);
+    assert_eq!(fields.flags, [1, 0]);
+    let fields = provider_grant_digest_fields("proxy read", &service, &[], false, true);
+    assert!(fields.id_lists[1].is_empty());
+    assert_eq!(fields.flags, [0, 1]);
+}

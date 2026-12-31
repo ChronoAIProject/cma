@@ -13,6 +13,7 @@ use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 
 use super::persistence::SecretValue;
+use crate::bot_key_rules::KEY_SCOPES;
 pub use identifiers::valid_provider_key_id;
 use identifiers::{credential_of, key_name, validate_credential_id};
 
@@ -37,7 +38,6 @@ pub use scope_plan::tests::scope_plan_fixture;
 const KEYS_PATH: &str = "/api/v1/api-keys";
 const SERVICES_PATH: &str = "/api/v1/services";
 const USER_SERVICES_PATH: &str = "/api/v1/user-services";
-const KEY_SCOPES: &str = "proxy read";
 const KEY_LIFETIME: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const PROVIDER_KEY_LIST_MAX_BYTES: usize = 1024 * 1024;
 const PROVIDER_KEY_LIST_MAX_ROWS: usize = 1_000;

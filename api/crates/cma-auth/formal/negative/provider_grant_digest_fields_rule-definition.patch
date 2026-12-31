@@ -1,0 +1,8 @@
+--- a/src/bot_key_rules_spec.rs
++++ b/src/bot_key_rules_spec.rs
+@@ -97,5 +97,4 @@
+ ) -> bool {
+     &&& fields.scopes@ == scopes@
+-    &&& fields.id_lists@[0]@ == services@
+     &&& fields.id_lists@[1]@ == nodes@
+     &&& fields.flags@[0] == (if all_services { 1u8 } else { 0u8 })

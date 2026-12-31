@@ -134,3 +134,79 @@ pub fn provider_grant_id_unseen(id: &str, previous: &[&str]) -> bool {
         |observed: &&str| -> bool { *observed == id },
     )
 }
+
+pub(crate) const KEY_SCOPES: &str = "proxy read";
+
+// NyxID crates/nyxid-api/src/wire.rs ApiKeyResponse defines the issued ID, scopes and state version.
+// Rule — A returned key must have a valid provider ID, nonblank material, the requested scopes and a positive revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures issued_key_metadata_rule(id, value, scopes, state_version, accepted),
+))]
+pub fn issued_key_metadata(id: &str, value: &str, scopes: &str, state_version: i64) -> bool {
+    crate::rules::valid_provider_key_id(id)
+        && cma_types::text::nonblank(value)
+        && scopes == KEY_SCOPES
+        && state_version > 0
+}
+
+// Rule — Both successfully normalized lists must have the same IDs in the same order.
+#[cfg_attr(verus_keep_ghost, verus_spec(matches =>
+    ensures issued_grant_ids_rule(expected, returned, matches),
+))]
+pub fn issued_grant_ids_match(expected: Option<&[&str]>, returned: Option<&[&str]>) -> bool {
+    let (Some(expected), Some(returned)) = (expected, returned) else {
+        return false;
+    };
+    if expected.len() != returned.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= expected.len(),
+            expected.len() == returned.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] expected@[i]@ == returned@[i]@,
+        decreases expected.len() - index,
+    ))]
+    while index < expected.len() {
+        if expected[index] != returned[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// NyxID crates/nyxid-api/src/wire.rs ApiKeyResponse defines the three broad grant flags.
+// Rule — An issued exact grant cannot include any broad service or node authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures issued_grant_flags_rule(all_services, all_nodes, auto_connected, accepted),
+))]
+pub fn issued_grant_is_bounded(all_services: bool, all_nodes: bool, auto_connected: bool) -> bool {
+    !all_services && !all_nodes && !auto_connected
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ProviderGrantDigestFields<'a, 'b> {
+    pub scopes: &'a str,
+    pub id_lists: [&'b [&'a str]; 2],
+    pub flags: [u8; 2],
+}
+
+// Rule — Fingerprint the scopes, service IDs, node IDs and broad flags in wire order.
+#[cfg_attr(verus_keep_ghost, verus_spec(fields =>
+    ensures provider_grant_digest_fields_rule(scopes, services, nodes, all_services, all_nodes, fields),
+))]
+pub fn provider_grant_digest_fields<'a, 'b>(
+    scopes: &'a str,
+    services: &'b [&'a str],
+    nodes: &'b [&'a str],
+    all_services: bool,
+    all_nodes: bool,
+) -> ProviderGrantDigestFields<'a, 'b> {
+    ProviderGrantDigestFields {
+        scopes,
+        id_lists: [services, nodes],
+        flags: [all_services as u8, all_nodes as u8],
+    }
+}

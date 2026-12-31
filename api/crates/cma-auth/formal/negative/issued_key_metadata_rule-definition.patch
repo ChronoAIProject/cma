@@ -1,0 +1,9 @@
+--- a/src/bot_key_rules_spec.rs
++++ b/src/bot_key_rules_spec.rs
+@@ -73,5 +73,5 @@
+     id: &str, value: &str, scopes: &str, state_version: i64, accepted: bool,
+ ) -> bool {
+-    accepted <==> state_version >= 1 && scopes@ == "proxy read"@
++    accepted ==> state_version >= 1 && scopes@ == "proxy read"@
+         && cma_types::text::has_non_whitespace(value@)
+         && crate::rules::provider_key_id_rule(id.spec_bytes())

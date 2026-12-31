@@ -1,0 +1,9 @@
+--- a/src/bot_key_rules_spec.rs
++++ b/src/bot_key_rules_spec.rs
+@@ -89,5 +89,5 @@
+     all_services: bool, all_nodes: bool, auto_connected: bool, accepted: bool,
+ ) -> bool {
+-    !accepted <==> (all_services || all_nodes || auto_connected)
++    !accepted ==> (all_services || all_nodes || auto_connected)
+ }
+ 

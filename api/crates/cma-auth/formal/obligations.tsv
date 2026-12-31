@@ -50,3 +50,7 @@ bot_key_rules::bot_service_matches	deciding	statement	Match the provider source 
 bot_key_rules::bot_service_selection	deciding	statement	Select the only live match with a valid provider ID.	Use the original listing and selected owner.	proof	bot_service_selection_rule
 bot_key_rules::provider_grant_identifier	deciding	statement	Require a nonzero hexadecimal digit in each normalized provider ID.	Use the original normalized bytes.	proof	provider_grant_identifier_rule
 bot_key_rules::provider_grant_id_unseen	deciding	statement	Reject a repeated exact provider ID.	Compare the original normalized ID to the admitted IDs.	proof	provider_grant_id_unseen_rule
+bot_key_rules::issued_key_metadata	deciding	statement	Require a valid provider ID, nonblank key material, exact scopes and a positive revision.	Read the original provider response and normalized ID fields.	proof	issued_key_metadata_rule
+bot_key_rules::issued_grant_ids_match	deciding	statement	Require two normalized ID lists with equal length and an exact ID at each position.	Read the original provider response and normalized ID fields.	proof	issued_grant_ids_rule
+bot_key_rules::issued_grant_is_bounded	deciding	statement	Require every broad grant flag to be false.	Read the original provider response and normalized ID fields.	proof	issued_grant_flags_rule
+bot_key_rules::provider_grant_digest_fields	deciding	statement	Preserve the exact scopes, ordered service and node fields, and ordered flag bytes.	Read the original provider response and normalized ID fields.	proof	provider_grant_digest_fields_rule
