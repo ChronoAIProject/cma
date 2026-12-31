@@ -148,12 +148,10 @@ impl Supervisor {
                     conversation: current.conversation.is_some(),
                     writer: current.writer.is_some(),
                 };
-                if !purge_checkout_identity(observed, expected, usage)
-                    || (purge_checkout_home(&current.home_identity)
-                        && DirectoryIdentity::inspect(&config.home, &home)?.is_some())
-                {
+                if !purge_checkout_identity(observed, expected, usage) {
                     return Err(invalid_slot_record());
                 }
+                check_checkout_home(&config.home, &home, &current.home_identity)?;
                 if let Some(home_identity) = current.home_identity.take() {
                     current.home_plan_digest = None;
                     if let Some(owned) = super::super::agent::receipts::owned_if_present(
@@ -343,5 +341,52 @@ fn checkout_identity(binding: &SlotBinding) -> CheckoutIdentity<'_> {
         operation: binding.operation.as_bytes(),
         workspace: binding.workspace.as_bytes(),
         worktree: purge_worktree(&binding.worktree),
+    }
+}
+
+// formal: core — Inspect only an unbound Home and apply the checked absence rule. | slot_purge_plan::purge_unbound_home
+fn check_checkout_home(
+    root: &std::path::Path,
+    home: &std::path::Path,
+    retained: &Option<DirectoryIdentity>,
+) -> Result<()> {
+    if purge_checkout_home(retained) {
+        let observed = DirectoryIdentity::inspect(root, home)?;
+        if !purge_unbound_home(observed) {
+            return Err(invalid_slot_record());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checkout_refusal_requires_an_unbound_home_to_be_absent() {
+        let root = std::env::temp_dir().join(format!("cma-slot-checkout-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let home = root.join("home");
+
+        let absent = check_checkout_home(&root, &home, &None);
+        std::fs::create_dir(&home).unwrap();
+        let occupied = check_checkout_home(&root, &home, &None);
+        let retained = DirectoryIdentity::inspect(&root, &home).unwrap();
+        let marker = root.join("marker");
+        std::fs::write(&marker, []).unwrap();
+        let inaccessible = marker.join("home");
+        let inspection_error = check_checkout_home(&root, &inaccessible, &None);
+        let skip_inspection = check_checkout_home(&root, &inaccessible, &retained);
+        std::fs::remove_dir_all(root).unwrap();
+
+        assert!(absent.is_ok());
+        assert_eq!(occupied.unwrap_err().code, "agent_slot_identity_changed");
+        assert_eq!(
+            inspection_error.unwrap_err().code,
+            "agent_slot_record_unavailable"
+        );
+        assert!(retained.is_some());
+        assert!(skip_inspection.is_ok());
     }
 }
