@@ -18,7 +18,7 @@ use layer2_core::sandbox::Agent;
 use mongodb::bson::{doc, Document, Timestamp};
 use mongodb::{options::ReadConcern, ClientSession};
 
-mod diagnostics;
+use cma_core_store::child_writer_claim_diagnostics as diagnostics;
 
 enum ClaimError {
     Domain(AgentWorkClaimError),
