@@ -42,8 +42,7 @@ impl ResourceCommandExecution {
         let proof = observe_command_preparation(
             command,
             "command_authorization",
-            self.authority
-                .authorize_queued_command(&self.access, command),
+            self.authorize_validated_command(command),
             authorization_error_kind,
         )
         .await
@@ -94,6 +93,20 @@ impl ResourceCommandExecution {
         }
         self.inspect_target(&authority, command).await?;
         Ok(QueuedCommandAuthorization::Execute(authority))
+    }
+
+    async fn authorize_validated_command(
+        &self,
+        command: &AdmittedAgentCommand,
+    ) -> Result<QueuedCommandAuthorization, ResourceCommandAuthorizationError> {
+        if matches!(command.receipt.envelope.command, AgentCommand::Interrupt) {
+            if let Some(authority) = self.access.authorize_credit_interrupt(command).await? {
+                return Ok(QueuedCommandAuthorization::Execute(authority));
+            }
+        }
+        self.authority
+            .authorize_queued_command(&self.access, command)
+            .await
     }
 
     async fn inspect_target(
