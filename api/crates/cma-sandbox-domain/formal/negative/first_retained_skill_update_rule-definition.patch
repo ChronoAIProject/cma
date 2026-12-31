@@ -1,0 +1,6 @@
+--- a/src/binding/profile_equality_spec.rs
++++ b/src/binding/profile_equality_spec.rs
+@@ -142,3 +142,2 @@
+             && exists|index: int| #[trigger] first_changed_skill_at(left, right, index)
+-                && id@ == left.skills@[index].id.0@
+                 && old@ == retained_version_text(&left.skills@[index].version)

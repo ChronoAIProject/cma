@@ -1,4 +1,4 @@
-use cma_sandbox_domain::binding::profile::same_retained_runtime_configuration;
+use cma_sandbox_domain::binding::profile::{first_retained_skill_update, same_retained_runtime_configuration};
 use cma_sandbox_contract::provider_selection::AgentProvider;
 use cma_sandbox_domain::binding::profile::{
     same_binding_environment, same_binding_negotiation, same_binding_profile, BindingEnvironmentPlan,
@@ -99,6 +99,15 @@ pub fn check_binding_sender_context(
     let ghost exact_field = exists|i: int| 0 <= i < profile.honoured@.len()
         && (#[trigger] profile.honoured@[i])@ == "environment.verified_sender_context"@;
     assert(enabled ==> exact_field); // checks binding_sender_context_rule with binding_profile_equality_client::check_binding_sender_context in binding_profile_equality::sender_context_requires_the_exact_honoured_field
+}
+
+pub fn check_first_retained_skill_update(original: &BindingProfilePlan, requested: &BindingProfilePlan) {
+    if let Some((id, _, _)) = first_retained_skill_update(original, requested) {
+        let ghost retained_id = exists|i: int| 0 <= i < original.agent.skills@.len()
+            && (#[trigger] original.agent.skills@[i]).id.0@ == id@;
+        assert(retained_id); // checks first_retained_skill_update_rule with binding_profile_equality_client::check_first_retained_skill_update in binding_profile_equality::first_changed_skill_requires_the_entire_original_list
+        assert(original.agent.skills@.len() == requested.agent.skills@.len());
+    }
 }
 
 }

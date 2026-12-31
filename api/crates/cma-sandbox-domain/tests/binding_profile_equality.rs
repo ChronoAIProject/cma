@@ -124,3 +124,44 @@ fn pinned_runtime_configuration_uses_only_exact_runtime_fields() {
     changed.environment = None;
     assert!(!same_retained_runtime_configuration(&original, &changed));
 }
+
+#[test]
+fn first_changed_skill_requires_the_entire_original_list() {
+    use cma_sandbox_domain::binding::profile::first_retained_skill_update;
+    use cma_sandbox_domain::profiles::{SkillRef, SkillSource};
+    use cma_types::SkillId;
+
+    let mut original = profile();
+    original.agent.skills = vec![
+        SkillRef {
+            source: SkillSource::Ornn,
+            id: SkillId("first".into()),
+            version: None,
+        },
+        SkillRef {
+            source: SkillSource::Ornn,
+            id: SkillId("second".into()),
+            version: Some("v1".into()),
+        },
+    ];
+    assert_eq!(first_retained_skill_update(&original, &original), None);
+
+    let mut changed = original.clone();
+    changed.agent.skills[0].version = Some(String::new());
+    changed.agent.skills[1].version = Some("v2".into());
+    assert_eq!(
+        first_retained_skill_update(&original, &changed),
+        Some(("first".into(), String::new(), String::new())),
+    );
+
+    changed.agent.skills[1].id = SkillId("foreign".into());
+    assert_eq!(first_retained_skill_update(&original, &changed), None);
+    changed.agent.skills[1].id = original.agent.skills[1].id.clone();
+    changed.agent.skills[0].version = None;
+    assert_eq!(
+        first_retained_skill_update(&original, &changed),
+        Some(("second".into(), "v1".into(), "v2".into())),
+    );
+    changed.agent.system_prompt = "new settings".into();
+    assert_eq!(first_retained_skill_update(&original, &changed), None);
+}

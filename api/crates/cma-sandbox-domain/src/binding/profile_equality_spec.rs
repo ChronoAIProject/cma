@@ -1,5 +1,5 @@
 use crate::profiles::{
-    agent::{agent_profile_equality_rule, retained_optional_text},
+    agent::{agent_profile_equality_rule, agent_profile_settings, retained_optional_text},
     sandbox::sandbox_profile_equality_rule,
     workspace::workspace_profile_equality_rule,
 };
@@ -80,6 +80,70 @@ pub open spec fn binding_sender_context_rule(
 ) -> bool {
     enabled == (exists|index: int| 0 <= index < profile.honoured@.len()
         && (#[trigger] profile.honoured@[index])@ == VERIFIED_SENDER_CONTEXT@)
+}
+
+pub open spec fn skill_update_settings_match(
+    left: &BindingProfilePlan, right: &BindingProfilePlan,
+) -> bool {
+    let environment = match (&left.environment, &right.environment) {
+        (None, None) => true,
+        (Some(left), Some(right)) => binding_environment_equality_rule(left, right, true),
+        _ => false,
+    };
+    environment && left.session_affinity == right.session_affinity
+        && left.owner.0@ == right.owner.0@ && left.organization_owned == right.organization_owned
+        && agent_profile_settings(&left.agent) == agent_profile_settings(&right.agent)
+}
+
+pub open spec fn skill_update_slot_matches(
+    left: &AgentProfileContent, right: &AgentProfileContent, index: int,
+) -> bool {
+    (left.skills@[index].source, left.skills@[index].id.0@)
+        == (right.skills@[index].source, right.skills@[index].id.0@)
+}
+
+pub open spec fn skill_update_version_matches(
+    left: &AgentProfileContent, right: &AgentProfileContent, index: int,
+) -> bool {
+    retained_optional_text(&left.skills@[index].version)
+        == retained_optional_text(&right.skills@[index].version)
+}
+
+pub open spec fn retained_version_text(version: &Option<String>) -> Seq<char> {
+    match version {
+        Some(value) => value@,
+        None => Seq::empty(),
+    }
+}
+
+pub open spec fn skill_update_slots_match(left: &AgentProfileContent, right: &AgentProfileContent) -> bool {
+    left.skills@.len() == right.skills@.len()
+        && (forall|i: int| 0 <= i < left.skills@.len() ==> #[trigger] skill_update_slot_matches(left, right, i))
+}
+
+pub open spec fn first_changed_skill_at(left: &AgentProfileContent, right: &AgentProfileContent, index: int) -> bool {
+    0 <= index < left.skills@.len()
+        && !skill_update_version_matches(left, right, index)
+        && (forall|i: int| 0 <= i < index ==> #[trigger] skill_update_version_matches(left, right, i))
+}
+
+pub open spec fn first_retained_skill_update_rule(
+    original: &BindingProfilePlan,
+    requested: &BindingProfilePlan,
+    result: Option<(String, String, String)>,
+) -> bool {
+    let left = &original.agent;
+    let right = &requested.agent;
+    let slots = skill_update_slots_match(left, right);
+    let same = forall|i: int| 0 <= i < left.skills@.len() ==> #[trigger] skill_update_version_matches(left, right, i);
+    match result {
+        None => !skill_update_settings_match(original, requested) || !slots || same,
+        Some((id, old, new)) => skill_update_settings_match(original, requested) && slots
+            && exists|index: int| #[trigger] first_changed_skill_at(left, right, index)
+                && id@ == left.skills@[index].id.0@
+                && old@ == retained_version_text(&left.skills@[index].version)
+                && new@ == retained_version_text(&right.skills@[index].version),
+    }
 }
 
 }

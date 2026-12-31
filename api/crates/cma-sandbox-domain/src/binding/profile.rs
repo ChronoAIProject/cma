@@ -242,3 +242,100 @@ pub fn same_retained_runtime_configuration(
         && original.owner.as_str() == requested.owner.as_str()
         && original.organization_owned == requested.organization_owned
 }
+
+/// Return the first changed version only when the original skill list is still addressed.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_retained_skill_update_rule(original, requested, result)))]
+pub fn first_retained_skill_update(
+    original: &BindingProfilePlan,
+    requested: &BindingProfilePlan,
+) -> Option<(String, String, String)> {
+    let environment_matches = match (&original.environment, &requested.environment) {
+        (None, None) => true,
+        (Some(left), Some(right)) => same_binding_environment(left, right),
+        _ => false,
+    };
+    let current = &original.agent;
+    let proposed = &requested.agent;
+    if !environment_matches
+        || original.session_affinity as u8 != requested.session_affinity as u8
+        || original.owner.as_str() != requested.owner.as_str()
+        || original.organization_owned != requested.organization_owned
+        || current.isolated_agent != proposed.isolated_agent
+        || !same_location_text(&current.model, &proposed.model)
+        || current.thinking_effort as u8 != proposed.thinking_effort as u8
+        || current.permission_level as u8 != proposed.permission_level as u8
+        || current.system_prompt.as_str() != proposed.system_prompt.as_str()
+        || current.skills.len() != proposed.skills.len()
+    {
+        return None;
+    }
+
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= original.agent.skills.len(),
+            original.agent.skills.len() == requested.agent.skills.len(),
+            skill_update_settings_match(original, requested),
+            forall|i: int| 0 <= i < index ==> skill_update_slot_matches(&original.agent, &requested.agent, i),
+        decreases original.agent.skills.len() - index,
+    ))]
+    while index < original.agent.skills.len() {
+        let installed = &original.agent.skills[index];
+        let desired = &requested.agent.skills[index];
+        if installed.source as u8 != desired.source as u8
+            || installed.id.as_str() != desired.id.as_str()
+        {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(!skill_update_slot_matches(&original.agent, &requested.agent, index as int));
+                assert(!skill_update_slots_match(&original.agent, &requested.agent));
+                assert(first_retained_skill_update_rule(original, requested, None));
+            }
+            return None;
+        }
+        index += 1;
+    }
+
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(skill_update_slots_match(&original.agent, &requested.agent));
+    }
+    index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= original.agent.skills.len(),
+            original.agent.skills.len() == requested.agent.skills.len(),
+            skill_update_settings_match(original, requested),
+            skill_update_slots_match(&original.agent, &requested.agent),
+            forall|i: int| 0 <= i < index ==> skill_update_version_matches(&original.agent, &requested.agent, i),
+        decreases original.agent.skills.len() - index,
+    ))]
+    while index < original.agent.skills.len() {
+        let installed = &original.agent.skills[index];
+        let desired = &requested.agent.skills[index];
+        if !same_location_text(&installed.version, &desired.version) {
+            let old = match &installed.version {
+                Some(version) => version.as_str().to_owned(),
+                None => String::new(),
+            };
+            let new = match &desired.version {
+                Some(version) => version.as_str().to_owned(),
+                None => String::new(),
+            };
+            let id = installed.id.as_str().to_owned();
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(!skill_update_version_matches(&original.agent, &requested.agent, index as int));
+                assert(old@ == retained_version_text(&original.agent.skills@[index as int].version));
+                assert(new@ == retained_version_text(&requested.agent.skills@[index as int].version));
+                assert(first_changed_skill_at(&original.agent, &requested.agent, index as int));
+                assert(exists|i: int| #[trigger] first_changed_skill_at(&original.agent, &requested.agent, i)
+                    && id@ == original.agent.skills@[i].id.0@
+                    && old@ == retained_version_text(&original.agent.skills@[i].version)
+                    && new@ == retained_version_text(&requested.agent.skills@[i].version));
+                assert(first_retained_skill_update_rule(original, requested, Some((id, old, new))));
+            }
+            return Some((id, old, new));
+        }
+        index += 1;
+    }
+    None
+}
