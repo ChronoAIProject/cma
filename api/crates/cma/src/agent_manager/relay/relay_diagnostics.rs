@@ -1,6 +1,9 @@
 use axum::extract::Request;
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
+use cma_conversation_service::relay_diagnostic_policy::{
+    relay_diagnostic_target, DiagnosticSurface,
+};
 use layer2_core::diagnostic_context::DiagnosticContext;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
@@ -108,15 +111,7 @@ impl AuthorityCheck {
     }
 }
 
-enum Surface {
-    Environment,
-    Skills,
-    Settings,
-    FileRead,
-    FileWrite,
-    PeerLive(uuid::Uuid),
-    PeerControl,
-}
+type Surface = DiagnosticSurface<uuid::Uuid>;
 
 #[derive(Clone, Copy)]
 pub(super) enum RecoveryTrigger {
@@ -282,9 +277,10 @@ impl RelayDiagnostic {
     }
 
     pub(super) fn record_control_response(&self, response: &Response) {
-        if matches!(self.surface, Surface::PeerControl)
-            && response.status() == StatusCode::SERVICE_UNAVAILABLE
-        {
+        if matches!(
+            relay_diagnostic_target(self.surface, response.status().as_u16()),
+            Some(Surface::PeerControl)
+        ) {
             if let Some(reason) = response.extensions().get::<Refusal>() {
                 self.record(*reason);
             }
@@ -298,46 +294,36 @@ impl RelayDiagnostic {
     }
 
     pub(super) fn record_status(&self, reason: Refusal, status: StatusCode) {
-        if let Surface::PeerLive(id) = self.surface {
-            record_peer_live_response(id, "owner", status, reason);
-        } else if matches!(self.surface, Surface::PeerControl) {
-            if status == StatusCode::SERVICE_UNAVAILABLE {
-                tracing::info!(
-                    target: "cma::agent_manager::control_relay",
-                    parent: None,
-                    request_hash = self.request_hash.as_ref(),
-                    http_status = status.as_u16(),
-                    reason = reason.as_str(),
-                    authority_check = reason.authority_check(),
-                    "Agent control relay unavailable"
-                );
-            }
-        } else if matches!(self.surface, Surface::Environment) {
-            tracing::info!(
+        match relay_diagnostic_target(self.surface, status.as_u16()) {
+            None => {}
+            Some(Surface::PeerLive(id)) => record_peer_live_response(id, "owner", status, reason),
+            Some(Surface::PeerControl) => tracing::info!(
+                target: "cma::agent_manager::control_relay",
+                parent: None,
+                request_hash = self.request_hash.as_ref(),
+                http_status = status.as_u16(),
+                reason = reason.as_str(),
+                authority_check = reason.authority_check(),
+                "Agent control relay unavailable"
+            ),
+            Some(Surface::Environment) => tracing::info!(
                 target: "cma::agent_manager::environment_relay",
                 parent: None,
                 request_hash = self.request_hash.as_ref(),
                 hop_hash = self.hop_hash.as_deref(),
                 reason = reason.as_str(),
                 "Agent Environment relay refused"
-            );
-        } else if matches!(self.surface, Surface::Settings) {
-            if status == StatusCode::SERVICE_UNAVAILABLE {
-                tracing::info!(
-                    target: "cma::agent_manager::settings_relay",
-                    parent: None,
-                    request_hash = self.request_hash.as_ref(),
-                    hop_hash = self.hop_hash.as_deref(),
-                    reason = reason.as_str(),
-                    authority_check = reason.authority_check(),
-                    "Agent settings relay unavailable"
-                );
-            }
-        } else if matches!(self.surface, Surface::Skills) {
-            if status != StatusCode::SERVICE_UNAVAILABLE {
-                return;
-            }
-            tracing::info!(
+            ),
+            Some(Surface::Settings) => tracing::info!(
+                target: "cma::agent_manager::settings_relay",
+                parent: None,
+                request_hash = self.request_hash.as_ref(),
+                hop_hash = self.hop_hash.as_deref(),
+                reason = reason.as_str(),
+                authority_check = reason.authority_check(),
+                "Agent settings relay unavailable"
+            ),
+            Some(Surface::Skills) => tracing::info!(
                 target: "cma::agent_manager::skills_relay",
                 parent: None,
                 request_hash = self.request_hash.as_ref(),
@@ -346,9 +332,8 @@ impl RelayDiagnostic {
                 reason = reason.as_str(),
                 authority_check = reason.authority_check(),
                 "Agent skills relay refused"
-            );
-        } else {
-            tracing::info!(
+            ),
+            Some(Surface::FileRead | Surface::FileWrite) => tracing::info!(
                 target: "cma::agent_manager::file_relay",
                 parent: None,
                 request_hash = self.request_hash.as_ref(),
@@ -357,7 +342,7 @@ impl RelayDiagnostic {
                 reason = reason.as_str(),
                 authority_check = reason.authority_check(),
                 "Agent file relay refused"
-            );
+            ),
         }
     }
 

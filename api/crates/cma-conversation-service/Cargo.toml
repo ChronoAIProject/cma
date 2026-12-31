@@ -52,6 +52,16 @@ text = "Name relay recovery outcomes from the original optional HTTP status."
 items = [
     "relay_diagnostic_policy",
     "relay_diagnostic_policy::relay_recovery_outcome",
+    "relay_diagnostic_policy::DiagnosticSurface",
+    "relay_diagnostic_policy::DiagnosticSurface::PeerLive::0",
+    "relay_diagnostic_policy::relay_diagnostic_target",
+    "relay_diagnostic_policy::DiagnosticSurface::Environment",
+    "relay_diagnostic_policy::DiagnosticSurface::Skills",
+    "relay_diagnostic_policy::DiagnosticSurface::Settings",
+    "relay_diagnostic_policy::DiagnosticSurface::FileRead",
+    "relay_diagnostic_policy::DiagnosticSurface::FileWrite",
+    "relay_diagnostic_policy::DiagnosticSurface::PeerLive",
+    "relay_diagnostic_policy::DiagnosticSurface::PeerControl",
 ]
 
 [[package.metadata.cma.does]]

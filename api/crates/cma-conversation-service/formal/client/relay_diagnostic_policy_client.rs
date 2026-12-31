@@ -1,4 +1,6 @@
-use cma_conversation_service::relay_diagnostic_policy::relay_recovery_outcome;
+use cma_conversation_service::relay_diagnostic_policy::{
+    relay_diagnostic_target, relay_recovery_outcome, DiagnosticSurface,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -15,6 +17,19 @@ pub fn check_relay_recovery_outcome(received: u16) {
     assert(start@ == "started"@ && boundary@ == "recovered"@ && refusal@ == "refused"@); // checks relay_recovery_outcome_rule with check_relay_recovery_outcome in relay_diagnostic_policy::reports_absent_status_and_the_complete_success_range
     let observed = relay_recovery_outcome(Some(received));
     assert(observed@ == "recovered"@ <==> 200 <= received < 300);
+}
+
+
+pub fn check_relay_diagnostic_target(id: u64, status: u16) {
+    let core_control = relay_diagnostic_target::<u64>(DiagnosticSurface::PeerControl, 503);
+    let quiet_control = relay_diagnostic_target::<u64>(DiagnosticSurface::PeerControl, 429);
+    assert(core_control == Some(DiagnosticSurface::PeerControl) && quiet_control is None); // checks relay_diagnostic_target_rule with check_relay_diagnostic_target in relay_diagnostic_policy::records_the_exact_surface_and_only_503_for_three_surfaces
+    let peer = relay_diagnostic_target(DiagnosticSurface::PeerLive(id), status);
+    assert(peer == Some(DiagnosticSurface::PeerLive(id)));
+    let settings = relay_diagnostic_target::<u64>(DiagnosticSurface::Settings, status);
+    let skills = relay_diagnostic_target::<u64>(DiagnosticSurface::Skills, status);
+    assert((settings is Some) <==> status == 503);
+    assert((skills is Some) <==> status == 503);
 }
 
 }

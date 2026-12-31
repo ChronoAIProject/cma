@@ -1,0 +1,7 @@
+--- a/src/relay_diagnostic_policy_spec.rs
++++ b/src/relay_diagnostic_policy_spec.rs
+@@ -15,3 +15,3 @@
+         None => unavailable_only && status != 503,
+-        Some(selected) => selected == surface && (!unavailable_only || status == 503),
++        Some(selected) => !unavailable_only || status == 503,
+     }
