@@ -113,7 +113,7 @@ impl ReviveCredentialRenewal {
     pub fn custody_condition(sandbox: &Sandbox, generation: u64) -> Result<Document, String> {
         let scope_sha256 = Self::scope_digest(sandbox)?;
         let admitted = doc! {
-            "generation": cma_kit_mongo::bson_values::signed(generation, "credential generation")?,
+            "generation": cma_kit_mongo::signed(generation, "credential generation")?,
             "scope_sha256": scope_sha256,
         };
         let credential =
