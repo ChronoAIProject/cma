@@ -311,49 +311,35 @@ pub open spec fn waited_ms(operations: Seq<ApprovalOperation>, from: int, to: in
     }
 }
 
-pub proof fn waited_none(operations: Seq<ApprovalOperation>, from: int, left: int, right: int)
-    requires
-        from <= left <= right,
-        forall |time: int| left <= time < right ==> !#[trigger] waited_at(operations, time),
-    ensures
-        waited_ms(operations, from, right) == waited_ms(operations, from, left),
-    decreases right - left,
-{
-    if left < right {
-        waited_none(operations, from, left, right - 1);
-    }
-}
-
-pub proof fn waited_all(operations: Seq<ApprovalOperation>, from: int, left: int, right: int)
-    requires
-        from <= left <= right,
-        forall |time: int| left <= time < right ==> #[trigger] waited_at(operations, time),
-    ensures
-        waited_ms(operations, from, right) == waited_ms(operations, from, left) + (right - left),
-    decreases right - left,
-{
-    if left < right {
-        waited_all(operations, from, left, right - 1);
-    }
+/// Milliseconds before `time` in which at least one operation waited.
+pub open spec fn waited_before(operations: Seq<ApprovalOperation>, time: int) -> int {
+    waited_ms(operations, i64::MIN as int, time)
 }
 
 pub open spec fn next_wait_rule(
     operations: &[ApprovalOperation], from: i64, stretch: Option<(i64, i64)>,
 ) -> bool {
+    let waited = waited_before(operations@, from as int);
     match stretch {
         Some((start, end)) => {
             &&& from <= start < end
             &&& forall |time: int| from <= time < start ==> !#[trigger] waited_at(operations@, time)
             &&& forall |time: int| start <= time < end ==> #[trigger] waited_at(operations@, time)
+            &&& forall |time: int| from <= time <= start ==> #[trigger] waited_before(operations@, time) == waited
+            &&& forall |time: int| start <= time <= end
+                ==> #[trigger] waited_before(operations@, time) == waited + (time - start)
         },
-        None => forall |time: int| from <= time ==> !#[trigger] waited_at(operations@, time),
+        None => {
+            &&& forall |time: int| from <= time ==> !#[trigger] waited_at(operations@, time)
+            &&& forall |time: int| from <= time ==> #[trigger] waited_before(operations@, time) == waited
+        },
     }
 }
 
 pub open spec fn consumed_wait_rule(
     operations: &[ApprovalOperation], observed: i64, now: i64, consumed: i64,
 ) -> bool {
-    let exact = waited_ms(operations@, i64::MIN as int, later_time(now, observed) as int);
+    let exact = waited_before(operations@, later_time(now, observed) as int);
     consumed == if exact > i64::MAX { i64::MAX as int } else { exact }
 }
 
@@ -362,8 +348,8 @@ pub open spec fn budget_exhaustion_rule(
 ) -> bool {
     total > 0 ==> match exhausted {
         Some(time) => waited_at(operations@, time - 1)
-            && waited_ms(operations@, i64::MIN as int, time as int) == total,
-        None => waited_ms(operations@, i64::MIN as int, i64::MAX as int) < total,
+            && waited_before(operations@, time as int) == total,
+        None => waited_before(operations@, i64::MAX as int) < total,
     }
 }
 
