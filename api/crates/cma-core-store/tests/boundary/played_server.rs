@@ -99,14 +99,34 @@ pub(super) async fn start() -> (Client, Server) {
     (Client::with_options(options).unwrap(), server)
 }
 
+/// One command from the parts of its message: its document, then the rows that the driver sends beside it.
+fn command(mut parts: &[u8]) -> Document {
+    assert_eq!(parts[0], 0, "the command document comes first");
+    parts = &parts[1..];
+    let mut command = Document::from_reader(&mut parts).unwrap();
+    while let Some((kind, rest)) = parts.split_first() {
+        assert_eq!(*kind, 1, "only rows follow the command document");
+        let length = i32::from_le_bytes(rest[..4].try_into().unwrap()) as usize;
+        let (part, others) = rest.split_at(length);
+        let name = part[4..].split(|byte| *byte == 0).next().unwrap();
+        let mut rows = &part[4 + name.len() + 1..];
+        let mut sent = Vec::new();
+        while !rows.is_empty() {
+            sent.push(Document::from_reader(&mut rows).unwrap());
+        }
+        command.insert(std::str::from_utf8(name).unwrap(), sent);
+        parts = others;
+    }
+    command
+}
+
 async fn serve(mut socket: TcpStream, server: Server) {
     let mut header = [0_u8; 16];
     while socket.read_exact(&mut header).await.is_ok() {
         let length = i32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
         let mut body = vec![0; length - header.len()];
         socket.read_exact(&mut body).await.unwrap();
-        assert_eq!(body[4], 0, "the command document comes first");
-        let command = Document::from_reader(&body[5..]).unwrap();
+        let command = command(&body[4..]);
         let name = command.keys().next().unwrap().clone();
         let reply = match name.as_str() {
             "hello" | "ismaster" | "isMaster" => doc! {

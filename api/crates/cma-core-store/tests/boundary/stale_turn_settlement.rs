@@ -8,6 +8,7 @@ use cma_core_store::agent_log_segments::{
 use cma_core_store::conversation_checkpoint_storage::FIELD;
 use cma_core_store::stale_turns::proof_budget::ProofBudget;
 use cma_core_store::stale_turns::settlement::{rules::*, *};
+use cma_core_store::work_publication;
 use futures_util::future::BoxFuture;
 use layer2_core::agent_ownership::{Authority, OwnershipToken, PROTOCOL_VERSION};
 use layer2_core::ids::AgentCommandId;
@@ -529,6 +530,10 @@ async fn the_receipt_stands_on_the_settled_command() {
         assert_eq!(names, order);
 
         // The Sandbox is fenced, and the command takes the receipt at its settled revision.
+        // The scope adds the guards that it puts on every write to these collections.
+        let guarded = |name, filter: Result<Document, TransactionLogError>| {
+            work_publication::for_collection(&fixture.collection(name), filter.unwrap()).unwrap()
+        };
         let written = |command: &Document| {
             let update = command.get_array("updates").unwrap()[0].as_document();
             let update = update.unwrap();
@@ -538,17 +543,16 @@ async fn the_receipt_stands_on_the_settled_command() {
         let fence = names.iter().position(|name| *name == "update sandboxes");
         let (filter, change) = written(&commands[fence.unwrap()]);
         let parent = sandbox();
-        assert_eq!(
-            filter,
-            parent_fence_filter(parent.id.as_str(), parent.revision).unwrap()
-        );
+        let fenced = parent_fence_filter(parent.id.as_str(), parent.revision);
+        assert_eq!(filter, guarded("sandboxes", fenced));
+        assert_eq!(filter.get_i64("revision").unwrap(), 7);
+        let maintained = filter.get_document("ledger_maintenance").unwrap();
+        assert_eq!(maintained, &doc! {"$exists": false});
         assert_eq!(change, doc! {"$inc": {"stale_turn_parent_fence": 1_i64}});
         let (filter, change) = written(&commands[commands.len() - 2]);
         let revision = if stopped { 3 } else { 2 };
-        assert_eq!(
-            filter,
-            command_receipt_filter("command-1", revision).unwrap()
-        );
+        let settled = command_receipt_filter("command-1", revision);
+        assert_eq!(filter, guarded("agent_commands", settled));
         let expected = receipt(&proof, reserved.then_some(KEY));
         assert_eq!(change, doc! {"$set": {"stale_turn_publication": expected}});
         let interrupted = matches!(terminal(&proof).kind, AgentLogKind::TurnInterrupted { .. });
