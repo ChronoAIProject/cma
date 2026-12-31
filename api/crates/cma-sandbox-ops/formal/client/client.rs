@@ -722,13 +722,31 @@ pub fn check_observation_progress_rule() {
     assert(!result); // checks observation_progress_rule with check_observation_progress_rule in operation_contracts::observation_progress_rule
 }
 
-pub fn check_cleanup_lease_rule() {
-    let result = cleanup_lease("holder", "holder", 7, 7, true);
-    assert(result);
-    let result = cleanup_lease("holder", "holder", 0, 0, true);
-    assert(!result); // checks cleanup_lease_rule with check_cleanup_lease_rule in operation_contracts::cleanup_lease_rule
-    let result = cleanup_lease("holder", "holder", 7, 7, false);
-    assert(!result);
+pub fn check_cleanup_expiry_millis_rule(stored: i64) {
+    let millis = cleanup_expiry_millis(stored);
+    assert(millis.is_none() <==> stored < 0); // checks cleanup_expiry_millis_rule with check_cleanup_expiry_millis_rule in operation_contracts::cleanup_expiry_millis_rule
+    assert(millis.is_some() ==> millis.unwrap() as int == stored as int);
+    let below = cleanup_expiry_millis(-1);
+    let zero = cleanup_expiry_millis(0);
+    assert(below.is_none());
+    assert(zero == Some(0));
+}
+
+pub fn check_cleanup_lease_rule(relation: Option<std::cmp::Ordering>) {
+    use std::cmp::Ordering::{Equal, Greater, Less};
+
+    let accepted = cleanup_lease("holder", "holder", 7, 7, relation);
+    assert(accepted <==> relation == Some(Less)); // checks cleanup_lease_rule with check_cleanup_lease_rule in operation_contracts::cleanup_lease_rule
+    let live = cleanup_lease("holder", "holder", 7, 7, Some(Less));
+    let zero = cleanup_lease("holder", "holder", 0, 0, Some(Less));
+    let equal = cleanup_lease("holder", "holder", 7, 7, Some(Equal));
+    let later = cleanup_lease("holder", "holder", 7, 7, Some(Greater));
+    let missing = cleanup_lease("holder", "holder", 7, 7, None);
+    assert(live);
+    assert(!zero);
+    assert(!equal);
+    assert(!later);
+    assert(!missing);
 }
 
 pub fn check_batch_slot_rule() {

@@ -1,5 +1,7 @@
 //! Decisions made from Agent and reconciliation operation facts.
 
+use std::cmp::Ordering;
+
 use cma_sandbox_domain::{
     first_message_shape::FirstMessageDelivery,
     lease::ActiveOpLease,
@@ -45,16 +47,29 @@ pub fn observation_progress(original: (u64, u64), current: (u64, u64)) -> bool {
     current.0 >= original.0 && current.1 >= original.1
 }
 
-// Rule — Cleanup still belongs to the exact holder with positive current custody and unexpired lease.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_lease_rule(holder, owner, fence, current_fence, unexpired, result)))]
+// Rule — A persisted timestamp before the Unix epoch cannot supply cleanup lease expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_expiry_millis_rule(stored, result)))]
+pub fn cleanup_expiry_millis(stored: i64) -> Option<u64> {
+    if stored < 0 {
+        None
+    } else {
+        Some(stored as u64)
+    }
+}
+
+// Rule — Cleanup requires the exact holder, positive current custody and time strictly before expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cleanup_lease_rule(holder, owner, fence, current_fence, now_to_expiry, result)))]
 pub fn cleanup_lease(
     holder: &str,
     owner: &str,
     fence: u64,
     current_fence: u64,
-    unexpired: bool,
+    now_to_expiry: Option<Ordering>,
 ) -> bool {
-    holder == owner && fence != 0 && fence == current_fence && unexpired
+    holder == owner
+        && fence != 0
+        && fence == current_fence
+        && matches!(now_to_expiry, Some(Ordering::Less))
 }
 
 // Rule — An observed error closes admission permanently; a new operation needs a spare slot.

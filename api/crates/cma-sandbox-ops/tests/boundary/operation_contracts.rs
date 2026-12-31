@@ -37,12 +37,20 @@ fn observation_progress_rule() {
 }
 
 #[test]
+fn cleanup_expiry_millis_rule() {
+    assert_eq!(cleanup_expiry_millis(i64::MIN), None);
+    assert_eq!(cleanup_expiry_millis(-1), None);
+    assert_eq!(cleanup_expiry_millis(0), Some(0));
+    assert_eq!(cleanup_expiry_millis(i64::MAX), Some(i64::MAX as u64));
+}
+
+#[test]
 fn cleanup_lease_rule() {
-    let result = cleanup_lease("holder", "holder", 7, 7, true);
+    let result = cleanup_lease("holder", "holder", 7, 7, Some(std::cmp::Ordering::Less));
     assert!(result);
-    let result = cleanup_lease("holder", "holder", 0, 0, true);
+    let result = cleanup_lease("holder", "holder", 0, 0, Some(std::cmp::Ordering::Less));
     assert!(!result);
-    let result = cleanup_lease("holder", "holder", 7, 7, false);
+    let result = cleanup_lease("holder", "holder", 7, 7, Some(std::cmp::Ordering::Equal));
     assert!(!result);
 }
 

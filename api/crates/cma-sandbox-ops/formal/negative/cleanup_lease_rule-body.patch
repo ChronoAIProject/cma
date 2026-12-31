@@ -1,7 +1,7 @@
 --- a/src/operation_rules.rs
 +++ b/src/operation_rules.rs
-@@ -49,3 +49,3 @@
- ) -> bool {
--    holder == owner && fence != 0 && fence == current_fence && unexpired
-+    holder == owner && fence == current_fence && unexpired
+@@ -64,3 +64,3 @@
+         && fence == current_fence
+-        && matches!(now_to_expiry, Some(Ordering::Less))
++        && matches!(now_to_expiry, Some(Ordering::Less | Ordering::Equal))
  }

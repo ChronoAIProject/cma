@@ -22,6 +22,39 @@ use layer3_adapter::{AdapterError, AgentOpenRequest, AgentSlot, RuntimeOptions, 
 use super::retained_agent_fixture::agent_fixture;
 
 #[test]
+fn cleanup_retry_refuses_expiry_equality_and_negative_time() {
+    use cma_sandbox_ops::agent_worker::cleanup_retry::same_cleanup_claim;
+    use layer2_core::sandbox::AgentStatus;
+
+    let mut claimed = agent_fixture();
+    claimed.status = AgentStatus::Deleting;
+    let mut lease = ActiveOpLease::successor(
+        None,
+        "cleanup".into(),
+        MajorOpKind::DeleteAgent,
+        "worker".into(),
+        0,
+    )
+    .unwrap();
+    lease.lease_until_ms = 1;
+    claimed.hydrate_operation_lease(Some(lease.clone()));
+    let epoch = SystemTime::UNIX_EPOCH;
+    let expiry = epoch + Duration::from_millis(1);
+    assert!(same_cleanup_claim(&claimed, &claimed, "worker", epoch));
+    assert!(!same_cleanup_claim(&claimed, &claimed, "worker", expiry));
+
+    lease.lease_until_ms = -1;
+    claimed.hydrate_operation_lease(Some(lease));
+    let before_epoch = epoch - Duration::from_millis(2);
+    assert!(!same_cleanup_claim(
+        &claimed,
+        &claimed,
+        "worker",
+        before_epoch
+    ));
+}
+
+#[test]
 fn workspace_effect_deadline_rule() {
     assert_eq!(
         workspace_effect_deadline(true, i64::MAX),

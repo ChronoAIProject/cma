@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -45,3 +45,3 @@
+ pub fn cleanup_expiry_millis(stored: i64) -> Option<u64> {
+-    if stored < 0 {
++    if stored < -1 {
+         None

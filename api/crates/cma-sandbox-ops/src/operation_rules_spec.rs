@@ -16,8 +16,14 @@ pub open spec fn acquisition_delay_rule(sampled: bool, previous: Option<u64>, co
 pub open spec fn observation_progress_rule(original: (u64,u64), current: (u64,u64), result: bool) -> bool {
     result == (original.0 <= current.0 && original.1 <= current.1)
 }
-pub open spec fn cleanup_lease_rule(holder: &str, owner: &str, fence: u64, current_fence: u64, unexpired: bool, result: bool) -> bool {
-    result == (holder@ == owner@ && fence > 0 && fence == current_fence && unexpired)
+pub open spec fn cleanup_expiry_millis_rule(stored: i64, result: Option<u64>) -> bool {
+    match result {
+        None => stored < 0,
+        Some(ms) => ms as int == stored as int,
+    }
+}
+pub open spec fn cleanup_lease_rule(holder: &str, owner: &str, fence: u64, current_fence: u64, now_to_expiry: Option<Ordering>, result: bool) -> bool {
+    result == (holder@ == owner@ && fence > 0 && fence == current_fence && now_to_expiry == Some(Ordering::Less))
 }
 pub open spec fn batch_slot_rule(error_observed: bool, active: usize, limit: usize, result: bool) -> bool {
     result == (!error_observed && active < limit)
