@@ -63,6 +63,9 @@ pub open spec fn nyxid_requestable_connection_result(canonical: Option<&str>,dup
     &&& result is Some && canonical is Some ==> result->0@ == canonical->0@
     &&& result is Some && canonical is None ==> result->0@ == fallback->0@
 }
+}
+
+verus! {
 
 pub open spec fn nyxid_requestable_credential_result(
     presented: Option<&str>, result: NyxidRequestableCredential,
