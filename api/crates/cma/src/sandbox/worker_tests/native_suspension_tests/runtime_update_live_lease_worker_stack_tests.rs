@@ -92,6 +92,7 @@ impl SandboxReceiverCustody for SweepFixtureReceiver {
                     },
                 },
                 valid_until,
+                lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
             },
         )))
     }

@@ -27,8 +27,11 @@ impl SandboxAdapter for HostedAdapter {
         &self,
         handle: &RuntimeHandle,
         owner: &SandboxTransportOwner,
+        startup_receiver: bool,
     ) -> Result<SandboxOwnerChallenge> {
-        self.backend.challenge_sandbox_owner(handle, owner).await
+        self.backend
+            .challenge_sandbox_owner(handle, owner, startup_receiver)
+            .await
     }
 
     async fn confirm_sandbox_owner(

@@ -293,6 +293,7 @@ async fn confirm_fixture_operation(
                 },
             },
             valid_until: Instant::now() + valid_for,
+            lease: layer3_adapter::owner_protocol::SandboxReceiverLease::Standard,
         },
     )))
 }
