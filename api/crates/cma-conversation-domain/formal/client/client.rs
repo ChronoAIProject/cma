@@ -1,3 +1,6 @@
+mod title_fold_client;
+mod title_transcript_client;
+
 use cma_conversation_domain::{
     allows_attachment_upload, attachment_upload, attachment_write_link, is_attachment_write_link,
 };

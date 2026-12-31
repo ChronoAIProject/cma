@@ -85,3 +85,9 @@ mod checkpoint_turn;
 
 #[path = "boundary/checkpoint_transition.rs"]
 mod checkpoint_transition;
+
+#[path = "boundary/title_fold.rs"]
+mod title_fold;
+
+#[path = "boundary/title_transcript.rs"]
+mod title_transcript;

@@ -748,6 +748,8 @@ mod segment_indexed_turn;
 #[path = "boundary/segment_source_points.rs"]
 mod segment_source_points;
 
+#[path = "boundary/agent_titles.rs"]
+mod agent_titles;
 #[path = "boundary/title_evidence.rs"]
 mod title_evidence;
 

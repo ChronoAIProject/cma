@@ -65,7 +65,7 @@ impl StoredClaim {
         self.holder == request.holder() && self.token == request.token()
     }
 
-    // formal: core — Project the existing BSON millisecond timestamps and compare all claim fields. | BSON DateTime | agent_title_state::mutation::rules::claim_identity
+    // formal: core — Project the existing BSON millisecond timestamps and compare all claim fields. | BSON DateTime | Read both timestamps as signed milliseconds. | agent_title_state::mutation::rules::claim_identity
     pub fn matches_claim(&self, claim: &AgentTitleClaim) -> bool {
         mutation::rules::claim_identity(&self.identity(), &claim_identity(claim))
     }
@@ -159,16 +159,24 @@ pub fn record_title_value(agent: &Agent) -> Bson {
     optional_string(agent.title.as_deref())
 }
 
+// formal: core — Construct the canonical title and require the proved projection, source, authority, commit token and attempted lease checks on the stored columns. | BSON document and Layer 2 Agent title | Decode the original columns and pass their values; every refusal is the fixed Corrupt error. | agent_title_state::mutation::rules::stored_title_authorized
 pub fn read_title_state(
     document: &Document,
     agent: &Agent,
 ) -> Result<TitleState, AgentTitleStoreError> {
-    let projected_title = optional_stored_string(document, TITLE)?;
-    if projected_title
-        .as_deref()
-        .is_some_and(|title| agent.title.as_deref() != Some(title))
-        || projected_title.is_none() && agent.title.is_some() && document.contains_key(TITLE)
-    {
+    use mutation::rules::{
+        stored_title_authorized, title_attempted_lease, title_empty_metadata,
+        title_projection_matches, title_set_at, title_stored_source, title_user_token, Source,
+        TitleProjection,
+    };
+
+    let projection = match document.get(TITLE) {
+        None => TitleProjection::Missing,
+        Some(Bson::Null) => TitleProjection::Null,
+        Some(Bson::String(value)) => TitleProjection::Text(value),
+        Some(_) => return corrupt(),
+    };
+    if !title_projection_matches(agent.title.as_deref(), projection) {
         return corrupt();
     }
 
@@ -183,11 +191,12 @@ pub fn read_title_state(
     let set_at = optional_stored_string(document, SET_AT)?;
     let stored = match agent.title.as_ref() {
         None => {
-            if source.is_some()
-                || set_at.is_some()
-                || completed_claim.is_some()
-                || user_commit_token.is_some()
-            {
+            if !title_empty_metadata(
+                source.is_some(),
+                set_at.is_some(),
+                completed_claim.is_some(),
+                user_commit_token.is_some(),
+            ) {
                 return corrupt();
             }
             None
@@ -195,46 +204,40 @@ pub fn read_title_state(
         Some(value) => {
             let title =
                 AgentTitle::new(value.clone()).map_err(|_| AgentTitleStoreError::Corrupt)?;
-            let source = source
-                .as_deref()
-                .map(parse_source)
-                .transpose()?
-                .unwrap_or(AgentTitleSource::User);
-            let set_at = set_at.unwrap_or_else(|| agent.created_at.clone());
-            if seconds_from_rfc3339(&set_at).is_none() || lease.is_some() {
+            let source = match title_stored_source(source.as_deref())
+                .map_err(|()| AgentTitleStoreError::Corrupt)?
+            {
+                Source::User => AgentTitleSource::User,
+                Source::Generated => AgentTitleSource::Generated,
+                Source::Fallback => AgentTitleSource::Fallback,
+            };
+            let set_at = title_set_at(set_at.as_deref(), &agent.created_at);
+            if seconds_from_rfc3339(set_at).is_none() {
                 return corrupt();
             }
-            match source {
-                AgentTitleSource::User if completed_claim.is_some() => return corrupt(),
-                AgentTitleSource::Generated | AgentTitleSource::Fallback
-                    if completed_claim.is_none() || !attempted =>
-                {
-                    return corrupt();
-                }
-                AgentTitleSource::Generated
-                    if completed_claim
-                        .as_ref()
-                        .is_some_and(|claim| claim.mode == AgentTitleClaimMode::FallbackOnly) =>
-                {
-                    return corrupt();
-                }
-                _ => {}
+            if !stored_title_authorized(
+                source.into(),
+                attempted,
+                lease.is_some(),
+                completed_claim.as_ref().map(|claim| claim.mode.into()),
+            ) {
+                return corrupt();
             }
             Some(StoredAgentTitle {
                 agent_id: agent.id.clone(),
                 title,
                 source,
-                set_at,
+                set_at: set_at.to_owned(),
             })
         }
     };
-    let user_commit_token = match stored.as_ref().map(|title| title.source) {
-        Some(AgentTitleSource::User) => user_commit_token,
-        Some(_) if user_commit_token.is_some() => return corrupt(),
-        _ => None,
-    };
+    let user_commit_token = title_user_token(
+        stored.as_ref().map(|title| title.source.into()),
+        user_commit_token,
+    )
+    .map_err(|()| AgentTitleStoreError::Corrupt)?;
     let lease = lease.or(claim_data::regeneration_lease(document, stored.as_ref())?);
-    if lease.is_some() && !attempted {
+    if !title_attempted_lease(lease.is_some(), attempted) {
         return corrupt();
     }
     Ok(TitleState {
@@ -467,15 +470,6 @@ fn optional_datetime(
 
 fn optional_string(value: Option<&str>) -> Bson {
     value.map(Bson::from).unwrap_or(Bson::Null)
-}
-
-fn parse_source(value: &str) -> Result<AgentTitleSource, AgentTitleStoreError> {
-    match value {
-        "user" => Ok(AgentTitleSource::User),
-        "generated" => Ok(AgentTitleSource::Generated),
-        "fallback" => Ok(AgentTitleSource::Fallback),
-        _ => corrupt(),
-    }
 }
 
 fn parse_mode(value: &str) -> Result<AgentTitleClaimMode, AgentTitleStoreError> {

@@ -1,0 +1,5 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -63,1 +63,1 @@
+-        accepted <==> agrees
++        projected is Null || (accepted <==> agrees)
