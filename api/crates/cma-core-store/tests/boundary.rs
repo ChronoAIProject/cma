@@ -1241,3 +1241,6 @@ mod pause_publication;
 
 #[path = "boundary/retained_revive_readback.rs"]
 mod retained_revive_readback;
+
+#[path = "boundary/operator_retirement.rs"]
+mod operator_retirement;

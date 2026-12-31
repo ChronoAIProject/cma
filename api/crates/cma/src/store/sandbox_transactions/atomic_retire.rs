@@ -22,8 +22,75 @@ use crate::sandbox::native_retire::{
 use crate::store::native_retirement_action::{
     debt_writer_error, settled_home_fields, validate_expected_debts,
 };
-use crate::store::outbox_debts::{DebtResource, DebtWriter, ExpectedDebtGroups, Origin};
+use crate::store::outbox_debts::{
+    DebtResource, DebtWriter, ExpectedDebtGroups, GuardRef, Origin, WriterError,
+};
 pub(in crate::store) use crate::store::retirement_archive::retirement_allows_removal;
+use cma_core_store::sandbox_transactions::operator_retirement::{
+    CreateGuard, OperatorRetirementRecords,
+};
+
+impl OperatorRetirementRecords for MongoSandboxStore {
+    fn readable_versions(&self) -> Document {
+        crate::store::work_schema::versions()
+    }
+
+    fn decode_sandbox(&self, row: &Document) -> Result<Sandbox, SandboxStoreError> {
+        crate::store::sandboxes::read_sandbox(row)
+    }
+
+    fn has_retirement_action(&self, row: &Document) -> Result<bool, SandboxStoreError> {
+        crate::store::native_retirement_action::action_from(row).map(|action| action.is_some())
+    }
+
+    fn has_detached_authority(&self, row: &Document) -> bool {
+        row.contains_key(crate::store::warm_pools_v2::detached_home::DETACHED_AUTHORITY)
+    }
+
+    fn create_guard<'a>(
+        &'a self,
+        session: &'a mut ClientSession,
+        current: &'a Sandbox,
+        create: &'a ActiveOpLease,
+    ) -> futures_util::future::BoxFuture<'a, mongodb::error::Result<CreateGuard>> {
+        let origin = Origin {
+            resource: DebtResource::Sandbox(current.id.clone()),
+            sandbox_id: current.id.clone(),
+            owner_id: current.owner.clone(),
+            op_id: create.op_id.clone(),
+            op_fence: create.originating_fence(),
+            write_fence: create.op_fence,
+        };
+        let guard = GuardRef {
+            debt_key: origin.debt_key(layer2_core::CompensationDebtKind::CredentialRevoke),
+            mint_key: origin.key_tree().credential_issuance_key(),
+            origin,
+        };
+        Box::pin(async move {
+            match self.outbox_debts().read_guard(session, &guard).await {
+                Ok(row) => Ok(CreateGuard::Stored {
+                    debt_key: guard.debt_key,
+                    row,
+                }),
+                Err(WriterError::Missing) => Ok(CreateGuard::Missing),
+                Err(WriterError::Mongo(error)) => Err(error),
+                Err(_) => Ok(CreateGuard::Refused),
+            }
+        })
+    }
+}
+
+impl MongoSandboxStore {
+    pub(in crate::store) async fn check_operator_retirement(
+        &self,
+        session: &mut ClientSession,
+        expected: &Sandbox,
+    ) -> Result<(), ApplyError> {
+        self.core()
+            .check_operator_retirement(self, session, expected)
+            .await
+    }
+}
 
 const SEAL: &str = "retirement_seal";
 const EXPECTED_DEBTS: &str = "retirement_expected_debt_groups";

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operator_retirement_rules_spec.rs
++++ b/src/sandbox_transactions/operator_retirement_rules_spec.rs
+@@ -4,5 +4,5 @@
+     unchanged: bool, provision: bool, reuse_cleanup: bool, clear: bool,
+ ) -> bool {
+-    clear == (unchanged && !(provision || reuse_cleanup))
++    clear ==> (unchanged && !provision)
+ }
+ 

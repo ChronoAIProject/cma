@@ -3,6 +3,9 @@
 use layer2_core::sandbox::store::SandboxStoreError;
 
 pub mod channel_reuse;
+pub mod operator_retirement;
+#[doc(hidden)]
+pub mod operator_retirement_rules;
 #[doc(hidden)]
 pub mod pause_publication;
 #[doc(hidden)]

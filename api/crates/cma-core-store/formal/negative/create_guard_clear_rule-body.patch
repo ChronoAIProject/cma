@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operator_retirement_rules.rs
++++ b/src/sandbox_transactions/operator_retirement_rules.rs
+@@ -97,5 +97,5 @@
+             let same_dispatch = match &facts.marker {
+                 MintMarker::Absent => !*prepared,
+-                MintMarker::Key(key) => *prepared && *key == *debt_key,
++                MintMarker::Key(_) => *prepared,
+                 MintMarker::Invalid => false,
+             };

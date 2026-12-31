@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operator_retirement_rules_spec.rs
++++ b/src/sandbox_transactions/operator_retirement_rules_spec.rs
+@@ -16,5 +16,5 @@
+     let same_dispatch = (create.dispatch_operation matches Some(id) && id@ == create.operation@)
+         && (create.dispatch_origin matches Some(fence) && fence as int == create.origin as int);
+-    adopted == (rolling_back && create.detached_authority && same_dispatch)
++    adopted ==> (rolling_back && create.detached_authority && same_dispatch)
+ }
+ 
