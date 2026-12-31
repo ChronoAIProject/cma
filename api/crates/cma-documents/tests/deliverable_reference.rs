@@ -20,6 +20,19 @@ fn document() -> DeliverableReference {
 }
 
 #[test]
+fn delivery_identity_refuses_failed_encoding() {
+    assert_eq!(
+        rules::delivery_identity_bytes::<()>(Ok(vec![0, 255])),
+        Ok(vec![0, 255])
+    );
+    assert_eq!(rules::delivery_identity_bytes::<()>(Ok(vec![])), Ok(vec![]));
+    assert_eq!(
+        rules::delivery_identity_bytes(Err(())),
+        Err(InvalidDeliverableReference)
+    );
+}
+
+#[test]
 fn deliverable_v1_wire_is_stable() {
     let document = document();
     let revision = cma_documents::document_artifacts::DocumentRevision {

@@ -14,6 +14,22 @@ mod live_deletion_client;
 mod live_permissions_client;
 
 verus! {
+pub fn check_project_artifact_metadata(value: u8, error: u8) {
+    use cma_documents::agent_artifact_records::project_artifact_metadata;
+    let present = project_artifact_metadata::<u8, u8, u8, _>(Ok(Some(value)), |record: u8| record);
+    let absent = project_artifact_metadata::<u8, u8, u8, _>(Ok(None), |record: u8| record);
+    let failed = project_artifact_metadata::<u8, u8, u8, _>(Err(error), |record: u8| record);
+    assert(present == Ok(Some(value)) && absent == Ok(None) && failed == Err(error)); // checks project_artifact_metadata_result with check_project_artifact_metadata in artifact_metadata_preserves_absence_and_store_errors
+}
+
+pub fn check_delivery_identity_bytes() {
+    use cma_documents::deliverable_reference::InvalidDeliverableReference;
+    use cma_documents::deliverable_reference_rules::delivery_identity_bytes;
+    let received = delivery_identity_bytes::<u8>(Ok(vec![0u8, 255u8]));
+    let refused = delivery_identity_bytes(Err(7u8));
+    assert((received is Ok && received->Ok_0@ == seq![0u8, 255u8]) && refused == Err(InvalidDeliverableReference)); // checks delivery_identity_bytes_result with check_delivery_identity_bytes in delivery_identity_refuses_failed_encoding
+}
+
 pub fn check_deliverable_read_port() {
     use crate::answer_deliverables::{status::deliverable_read_port, DeliverableError};
     let available = deliverable_read_port::<_, u8, u8, u8>(Some(17u8));

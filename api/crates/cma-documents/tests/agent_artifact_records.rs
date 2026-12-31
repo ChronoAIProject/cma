@@ -136,3 +136,14 @@ fn retained_download_requires_exact_bytes_but_listing_uses_metadata() {
         assert_eq!(validate_artifact_metadata(&metadata, agent, audit), Ok(()));
     }
 }
+
+#[test]
+fn artifact_metadata_preserves_absence_and_store_errors() {
+    use cma_documents::agent_artifact_records::project_artifact_metadata;
+    let present = project_artifact_metadata::<_, _, &str, _>(Ok(Some((7, 9))), |row| row.1);
+    assert_eq!(present, Ok(Some(9)));
+    let absent = project_artifact_metadata::<u8, u8, &str, _>(Ok(None), |_| unreachable!());
+    assert_eq!(absent, Ok(None));
+    let failed = project_artifact_metadata::<u8, u8, _, _>(Err("failed"), |_| unreachable!());
+    assert_eq!(failed, Err("failed"));
+}

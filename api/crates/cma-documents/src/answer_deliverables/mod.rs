@@ -50,6 +50,7 @@ struct VerifiedContent {
 }
 
 impl<P: DeliverablePorts> AnswerDeliverableService<P> {
+    // formal: no decision — Construct the service from the supplied ports.
     pub fn new(
         reads: Arc<P::Reads>,
         artifacts: Arc<AgentArtifactService<P::Artifacts>>,
@@ -63,6 +64,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
         })
     }
 
+    // formal: no decision — Replace the document port and retain the other port handles.
     pub fn with_documents(self: &Arc<Self>, documents: Arc<DocumentService>) -> Arc<Self> {
         Arc::new(Self {
             reads: self.reads.clone(),
@@ -73,6 +75,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
         })
     }
 
+    // formal: no decision — Replace the file port and retain the other port handles.
     pub fn with_files(self: &Arc<Self>, files: Arc<P::Files>) -> Arc<Self> {
         Arc::new(Self {
             reads: self.reads.clone(),
@@ -83,6 +86,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
         })
     }
 
+    // formal: no decision — Replace the task port and retain the other port handles.
     pub fn with_task_store(self: &Arc<Self>, store: Arc<P::Tasks>) -> Arc<Self> {
         Arc::new(Self {
             reads: self.reads.clone(),
@@ -167,6 +171,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
         })
     }
 
+    // formal: core — Classify the observed status for each retained reference in answer order and recheck the same answer before returning. | answer_deliverables::status::deliverable_service_status
     pub async fn list(
         &self,
         access: &DeliverableAccess<'_, Context<P>>,
@@ -177,7 +182,8 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
         let turn_sequence = self.reads.answer_turn(&reading);
         let mut items = Vec::new();
         for reference in references {
-            let status = status::<P>(self.metadata(access, agent, &reference).await);
+            let observation = self.metadata(access, agent, &reference).await;
+            let status = deliverable_service_status(&observation, P::file_failure, P::artifact_refused);
             items.push(AnswerDeliverable {
                 id: reference.id()?,
                 reference,
@@ -196,6 +202,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
         })
     }
 
+    // formal: no decision — Forward the fixed verified read and project its item, preserving errors.
     pub async fn inspect(
         &self,
         access: &DeliverableAccess<'_, Context<P>>,
@@ -342,6 +349,7 @@ impl<P: DeliverablePorts> AnswerDeliverableService<P> {
         Ok((reference, content.bytes))
     }
 
+    // formal: core — Pass the admitted answer text and the requested Agent to the reference parser. | deliverable_reference_rules::marker_fence_line
     async fn references(
         &self,
         access: &DeliverableAccess<'_, Context<P>>,

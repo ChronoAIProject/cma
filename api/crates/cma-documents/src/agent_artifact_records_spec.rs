@@ -2,6 +2,21 @@ use crate::deliverable_reference_rules::artifact_id_result;
 use crate::rules::digest_bytes_result;
 
 verus! {
+
+#[verifier::prophetic]
+pub open spec fn project_artifact_metadata_result<T, M, E, F: FnOnce(T) -> M>(
+    observed: Result<Option<T>, E>,
+    project: F,
+    result: Result<Option<M>, E>,
+) -> bool {
+    match observed {
+        Err(error) => result == Err(error),
+        Ok(None) => result == Ok(None),
+        Ok(Some(record)) => result is Ok && result->Ok_0 is Some
+            && project.ensures((record,), result->Ok_0->Some_0),
+    }
+}
+
 pub(crate) open spec fn observe_artifact_audit_result(
     audit: ArtifactAuditView<'_>, binding: ArtifactBindingView<'_>, created_at: &str,
     result: ArtifactAuditBinding,

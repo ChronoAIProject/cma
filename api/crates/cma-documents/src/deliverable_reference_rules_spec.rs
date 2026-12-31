@@ -3,6 +3,17 @@ use vstd::std_specs::iter::IteratorSpec;
 use vstd::utf8::{encode_scalar, encode_utf8};
 
 verus! {
+
+pub open spec fn delivery_identity_bytes_result<E>(
+    encoded: Result<Vec<u8>, E>,
+    result: Result<Vec<u8>, InvalidDeliverableReference>,
+) -> bool {
+    result == match encoded {
+        Ok(bytes) => Ok(bytes),
+        Err(_) => Err(InvalidDeliverableReference),
+    }
+}
+
 pub open spec fn artifact_id_result(id: &str, result: bool) -> bool {
     let bytes = vstd::utf8::encode_utf8(id@);
     result == (bytes.len() == 68 && is_prefix(bytes, b"art_"@) && hex_result(bytes.subrange(4, 68), 64, true))

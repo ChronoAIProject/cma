@@ -1,0 +1,7 @@
+--- a/src/deliverable_reference_rules.rs
++++ b/src/deliverable_reference_rules.rs
+@@ -24,3 +24,3 @@
+         Ok(bytes) => Ok(bytes),
+-        Err(_) => Err(InvalidDeliverableReference),
++        Err(_) => Ok(Vec::new()),
+     }

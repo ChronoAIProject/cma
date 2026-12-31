@@ -361,15 +361,16 @@ pub(super) fn digest(bytes: &[u8]) -> String {
 
 #[async_trait::async_trait]
 pub trait AgentArtifactStore<A: ArtifactAccess>: Send + Sync {
+    // formal: core — Preserve the lookup error or project metadata only from the returned record. | agent_artifact_records::project_artifact_metadata
     async fn agent_artifact_metadata(
         &self,
         binding: &ArtifactBinding,
         id: &str,
     ) -> Result<Option<StoredAgentArtifactMetadata<A::Audit>>, A::StoreError> {
-        Ok(self
-            .agent_artifact(binding, id)
-            .await?
-            .map(|record| record.metadata_record()))
+        let observed = self.agent_artifact(binding, id).await;
+        crate::agent_artifact_records::project_artifact_metadata(observed, |record| {
+            record.metadata_record()
+        })
     }
 
     /// Verify the live publication fence with the immutable insert and its capacity check.

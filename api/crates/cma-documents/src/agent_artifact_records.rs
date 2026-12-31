@@ -15,6 +15,22 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("agent_artifact_records_spec.rs");
 
+/// Preserve store errors and absence. Only a returned record supplies metadata.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires match observed { Ok(Some(record)) => project.requires((record,)), _ => true },
+    ensures project_artifact_metadata_result(observed, project, result)
+))]
+pub fn project_artifact_metadata<T, M, E, F: FnOnce(T) -> M>(
+    observed: Result<Option<T>, E>,
+    project: F,
+) -> Result<Option<M>, E> {
+    match observed {
+        Err(error) => Err(error),
+        Ok(None) => Ok(None),
+        Ok(Some(record)) => Ok(Some(project(record))),
+    }
+}
+
 /// The tag is checked against `ResourceCapability::ManageSharing` in the audit adapter.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) const MANAGE_SHARING_CAPABILITY_TAG: isize = 9;

@@ -1,4 +1,5 @@
 use crate::agent_artifact_requests::{InvalidAgentArtifactRequest, MAX_ARTIFACT_PAGE};
+use crate::deliverable_reference::InvalidDeliverableReference;
 use crate::rules::{byte_prefix, digest_bytes, id_bytes, lower_hex};
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -13,6 +14,17 @@ include!("deliverable_reference_rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_ARTIFACT_BYTES: usize = 1024 * 1024;
+
+/// Rule — Only the bytes returned by the identity serializer can enter the digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures delivery_identity_bytes_result(encoded, result)))]
+pub fn delivery_identity_bytes<E>(
+    encoded: Result<Vec<u8>, E>,
+) -> Result<Vec<u8>, InvalidDeliverableReference> {
+    match encoded {
+        Ok(bytes) => Ok(bytes),
+        Err(_) => Err(InvalidDeliverableReference),
+    }
+}
 
 /// Rule — An artifact ID has the literal art_ prefix and 64 lowercase hexadecimal bytes.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_id_result(id, result)))]

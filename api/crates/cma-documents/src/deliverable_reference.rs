@@ -9,8 +9,10 @@ use rules::{ReferenceResource, MARKER_PREFIX, MARKER_SUFFIX};
 pub use cma_conversation_types::sandbox::answer_deliverables::DeliverableResource;
 pub use rules::{valid_artifact_id, MAX_ARTIFACT_BYTES};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("Invalid deliverable reference")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
+#[cfg_attr(not(verus_keep_ghost), error("Invalid deliverable reference"))]
 pub struct InvalidDeliverableReference;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,6 +27,7 @@ pub struct DeliverableReference {
 }
 
 impl DeliverableReference {
+    // formal: core — Render the document title with the shared filename rule and carry the retained revision fields. | deliverable_reference_rules::rendered_file_name
     pub fn document(
         agent_id: AgentId,
         id: String,
@@ -104,14 +107,15 @@ impl DeliverableReference {
         }
     }
 
+    // formal: core — Preserve the actual serialized identity tuple before hashing it with the shared digest. | deliverable_reference_rules::delivery_identity_bytes
     pub fn id(&self) -> Result<String, InvalidDeliverableReference> {
-        let bytes = serde_json::to_vec(&(
+        let encoded = serde_json::to_vec(&(
             &self.agent_id,
             &self.resource,
             &self.sha256,
             self.size_bytes,
-        ))
-        .map_err(|_| InvalidDeliverableReference)?;
+        ));
+        let bytes = rules::delivery_identity_bytes(encoded)?;
         Ok(format!("delivery_{}", digest(&bytes)))
     }
 }
