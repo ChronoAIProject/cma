@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/home_recovery_policy.rs
++++ b/src/agent_sandbox/pool/home_recovery_policy.rs
+@@ -24,3 +24,2 @@
+         && original_claim == observed_claim
+-        && original_uid == observed_uid
+         && match original_member {

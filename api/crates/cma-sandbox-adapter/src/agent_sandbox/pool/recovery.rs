@@ -1,64 +1,70 @@
+//! Recover the recorded home only from its original durable claim authority.
+
+use std::future::Future;
+
+use cma_runtime_wire::agent_sandbox::model::dns_label;
+use k8s_openapi::api::core::v1::PersistentVolumeClaim;
 use kube::ResourceExt;
+use serde::de::DeserializeOwned;
 
 use super::{
-    model, rejected, AgentSandboxPools, NativePoolClaim, NativePoolHomeOrigin, Result,
+    home_recovery_policy::{home_recovery_claim, home_recovery_origin},
     NATIVE_HOME_ANNOTATION,
 };
-use crate::{provider::PersistentHomeVolumes, HomeVolumeAttachment};
 
-impl AgentSandboxPools {
-    /// Read-only recovery against durable claim authority. This remains possible
-    /// after the claim and seed are deleted; it never adopts another claim's disk
-    /// and is not proof that the original member/Pod has stopped using the home.
-    pub async fn recover_home(
-        &self,
-        original: &NativePoolClaim,
-    ) -> Result<Option<HomeVolumeAttachment>> {
-        if original.request.home.policy.is_native_vct() {
-            return self.recover_native_vct(original).await;
-        }
-        let desired = model::claim_for_receipt(&self.config, original)?;
-        if original.name != desired.name_any() || !super::super::model::dns_label(&original.uid) {
-            return Err(rejected("native claim receipt is invalid"));
-        }
-        let Some(volume) = PersistentHomeVolumes::recover_native_claim(
-            &self.volumes,
-            &self.config.namespace,
-            &self.config.deployment,
-            &original.request.home,
-        )
-        .await?
-        else {
-            return Ok(None);
-        };
-        let origin: NativePoolHomeOrigin = serde_json::from_str(
-            volume
-                .annotations()
-                .get(NATIVE_HOME_ANNOTATION)
-                .ok_or_else(|| rejected("native home origin is missing"))?,
-        )
-        .map_err(|_| rejected("native home origin is invalid"))?;
-        if origin.claim.request != original.request
-            || origin.claim.name != original.name
-            || origin.claim.uid != original.uid
-            || original
-                .sandbox_name
-                .as_ref()
-                .is_some_and(|name| origin.claim.sandbox_name.as_ref() != Some(name))
-        {
-            return Err(rejected(
-                "native home does not belong to the recorded claim",
-            ));
-        }
-        let receipt = PersistentHomeVolumes::native_home_receipt(
-            &self.config.namespace,
-            &self.config.deployment,
-            &original.request.home,
-            &volume,
-        )?;
-        Ok(Some(HomeVolumeAttachment {
-            request: original.request.home.clone(),
-            receipt,
-        }))
+pub struct ClaimFields<'a, R> {
+    pub request: &'a R,
+    pub name: &'a str,
+    pub uid: &'a str,
+    pub member: Option<&'a str>,
+}
+
+pub enum HomeRecoveryError<E> {
+    Rejected(&'static str),
+    Authority(E),
+}
+
+// formal: blocked — Recover a legacy home only from the original claim request, name and UID. | Kube PVC metadata, Serde and request equality | Check the legacy claim identity before lookup, then use the exact decoded origin before requesting the receipt. Preserve the missing and malformed cases. | native_home_recovery::recovery_matches_the_persisted_origin
+pub async fn recover_legacy_home<R, O, T, E>(
+    original: ClaimFields<'_, R>,
+    desired_name: &str,
+    lookup: impl Future<Output = Result<Option<PersistentVolumeClaim>, E>>,
+    claim_fields: impl for<'a> FnOnce(&'a O) -> ClaimFields<'a, R>,
+    receipt: impl FnOnce(&PersistentVolumeClaim) -> Result<T, E>,
+) -> Result<Option<T>, HomeRecoveryError<E>>
+where
+    R: PartialEq,
+    O: DeserializeOwned,
+{
+    if !home_recovery_claim(original.name, desired_name, dns_label(original.uid)) {
+        return Err(HomeRecoveryError::Rejected(
+            "native claim receipt is invalid",
+        ));
     }
+    let Some(volume) = lookup.await.map_err(HomeRecoveryError::Authority)? else {
+        return Ok(None);
+    };
+    let encoded = volume
+        .annotations()
+        .get(NATIVE_HOME_ANNOTATION)
+        .ok_or(HomeRecoveryError::Rejected("native home origin is missing"))?;
+    let origin = serde_json::from_str(encoded)
+        .map_err(|_| HomeRecoveryError::Rejected("native home origin is invalid"))?;
+    let observed = claim_fields(&origin);
+    if !home_recovery_origin(
+        original.request == observed.request,
+        original.name,
+        observed.name,
+        original.uid,
+        observed.uid,
+        original.member,
+        observed.member,
+    ) {
+        return Err(HomeRecoveryError::Rejected(
+            "native home does not belong to the recorded claim",
+        ));
+    }
+    receipt(&volume)
+        .map(Some)
+        .map_err(HomeRecoveryError::Authority)
 }

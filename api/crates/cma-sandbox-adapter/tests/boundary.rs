@@ -31,6 +31,9 @@ mod native_connection_retry;
 #[path = "boundary/native_create_outcome.rs"]
 mod native_create_outcome;
 
+#[path = "boundary/native_home_recovery.rs"]
+mod native_home_recovery;
+
 #[path = "boundary/hosted_identity.rs"]
 mod hosted_identity;
 

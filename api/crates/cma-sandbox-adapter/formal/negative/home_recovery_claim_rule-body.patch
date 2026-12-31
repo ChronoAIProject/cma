@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_recovery_policy.rs
++++ b/src/agent_sandbox/pool/home_recovery_policy.rs
+@@ -9,3 +9,3 @@
+ pub fn home_recovery_claim(recorded_name: &str, desired_name: &str, uid_valid: bool) -> bool {
+-    recorded_name == desired_name && uid_valid
++    recorded_name == desired_name
+ }

@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/pool/home_recovery_policy_spec.rs
++++ b/src/agent_sandbox/pool/home_recovery_policy_spec.rs
+@@ -14,3 +14,2 @@
+         &&& original_claim@ == observed_claim@
+-        &&& original_uid@ == observed_uid@
+         &&& (original_member.is_none() ||
