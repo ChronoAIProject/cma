@@ -1,0 +1,9 @@
+--- a/src/retry_schedule_spec.rs
++++ b/src/retry_schedule_spec.rs
+@@ -10,5 +10,3 @@
+         && (forall |i: int| 0 <= i < observations@.len() ==>
+-            observations@[index as int] <= #[trigger] observations@[i])
+-        && (forall |i: int| 0 <= i < index ==>
+-            observations@[index as int] < #[trigger] observations@[i]))
++            observations@[index as int] <= #[trigger] observations@[i]))
+ }

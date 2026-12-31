@@ -58,3 +58,39 @@ fn delay_caps_the_draw_and_the_full_budget() {
     assert_eq!(retry_jittered_delay_ns(1_000, 900, 0), 900);
     assert_eq!(retry_jittered_delay_ns(u128::MAX, u128::MAX, 1), u128::MAX);
 }
+
+#[test]
+fn bounded_duration_preserves_seconds_and_fraction() {
+    use cma_operation_runner::retry_schedule::retry_duration_parts;
+    use std::time::Duration;
+
+    for (nanos, expected) in [
+        (0, (0, 0)),
+        (999_999_999, (0, 999_999_999)),
+        (1_000_000_001, (1, 1)),
+        (Duration::MAX.as_nanos(), (u64::MAX, 999_999_999)),
+        (Duration::MAX.as_nanos() + 1, (0, 0)),
+    ] {
+        assert_eq!(retry_duration_parts(nanos), expected);
+    }
+}
+
+#[test]
+fn jitter_draw_uses_low_bits_and_inclusive_budget() {
+    use cma_operation_runner::retry_schedule::retry_jitter_millis;
+
+    assert_eq!(retry_jitter_millis((1u128 << 64) + 4, 4), 4);
+    assert_eq!(retry_jitter_millis((1u128 << 64) + 5, 4), 0);
+    assert_eq!(retry_jitter_millis(u128::MAX, 0), 0);
+    assert_eq!(retry_jitter_millis(1_000, 1_000), 1_000);
+}
+
+#[test]
+fn eviction_uses_first_earliest_observation() {
+    use cma_operation_runner::retry_schedule::retry_oldest_entry;
+
+    assert_eq!(retry_oldest_entry(&[]), None);
+    assert_eq!(retry_oldest_entry(&[5, 1, 1, 3]), Some(1));
+    assert_eq!(retry_oldest_entry(&[5, 1, 0, -1]), Some(3));
+    assert_eq!(retry_oldest_entry(&[1, 1, 1]), Some(0));
+}

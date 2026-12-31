@@ -1,5 +1,33 @@
 verus! {
 
+pub open spec fn retry_has_capacity_result(capacity: usize, enabled: bool) -> bool {
+    !enabled <==> capacity == 0
+}
+
+pub open spec fn retry_oldest_entry_result(observations: &[i128], result: Option<usize>) -> bool {
+    &&& (result is None <==> observations@.len() == 0)
+    &&& (result matches Some(index) ==> index < observations@.len()
+        && (forall |i: int| 0 <= i < observations@.len() ==>
+            observations@[index as int] <= #[trigger] observations@[i])
+        && (forall |i: int| 0 <= i < index ==>
+            observations@[index as int] < #[trigger] observations@[i]))
+}
+
+pub open spec fn retry_duration_parts_result(nanos: u128, result: (u64, u32)) -> bool {
+    let whole = nanos / 1_000_000_000u128;
+    let fraction = nanos % 1_000_000_000u128;
+    &&& (result.0 as u128) == whole % (1u128 << 64)
+    &&& (result.1 as u128) == fraction
+    &&& result.1 < 1_000_000_000
+    &&& (whole <= u64::MAX as u128 ==> result.0 as u128 == whole)
+}
+
+pub open spec fn retry_jitter_millis_result(draw: u128, maximum_ms: u128, result: u64) -> bool {
+    let low = draw % (1u128 << 64);
+    &&& (result as int) == (low as int) % ((maximum_ms as int) + 1)
+    &&& result as u128 <= maximum_ms
+}
+
 pub open spec fn retry_failure_count_result(previous: u32, result: u32) -> bool {
     &&& previous <= result
     &&& result as int <= previous as int + 1

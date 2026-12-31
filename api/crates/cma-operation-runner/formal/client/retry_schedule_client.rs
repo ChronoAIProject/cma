@@ -2,6 +2,45 @@ use cma_operation_runner::retry_schedule::*;
 
 verus! {
 
+pub fn check_retry_has_capacity(capacity: usize) {
+    let disabled = retry_has_capacity(0);
+    let enabled = retry_has_capacity(1);
+    assert(!disabled && enabled); // checks retry_has_capacity_result with check_retry_has_capacity in retry_schedule::eviction_only_opens_at_enabled_capacity_for_a_missing_key
+    let actual = retry_has_capacity(capacity);
+    assert(capacity > 0 ==> actual);
+}
+
+pub fn check_retry_oldest_entry(observed: &[i128]) {
+    let offsets = [5i128, 1, 1, 3];
+    let none: [i128; 0] = [];
+    let oldest = retry_oldest_entry(&offsets);
+    let empty = retry_oldest_entry(&none);
+    assert(oldest == Some(1) && empty is None); // checks retry_oldest_entry_result with check_retry_oldest_entry in retry_schedule::eviction_uses_first_earliest_observation
+    let result = retry_oldest_entry(observed);
+    assert(result matches Some(index) ==> index < observed@.len());
+}
+
+pub fn check_retry_duration_parts(nanos: u128) {
+    let almost = retry_duration_parts(999_999_999);
+    let carried = retry_duration_parts(1_000_000_001);
+    assert(almost == (0u64, 999_999_999u32) && carried == (1u64, 1u32)); // checks retry_duration_parts_result with check_retry_duration_parts in retry_schedule::bounded_duration_preserves_seconds_and_fraction
+    let parts = retry_duration_parts(nanos);
+    assert(parts.1 < 1_000_000_000);
+}
+
+pub fn check_retry_jitter_millis(draw: u128, maximum_ms: u128)
+    requires maximum_ms <= 1_000,
+{
+    let draw_with_high_bits = 18_446_744_073_709_551_620u128;
+    let low = retry_jitter_millis(draw_with_high_bits, 4);
+    let zero = retry_jitter_millis(19, 0);
+    assert(draw_with_high_bits % (1u128 << 64) == 4) by (bit_vector)
+        requires draw_with_high_bits == 18_446_744_073_709_551_620u128;
+    assert(low == 4 && zero == 0); // checks retry_jitter_millis_result with check_retry_jitter_millis in retry_schedule::jitter_draw_uses_low_bits_and_inclusive_budget
+    let actual = retry_jitter_millis(draw, maximum_ms);
+    assert(actual as u128 <= maximum_ms);
+}
+
 pub fn check_retry_failure_count(previous: u32) {
     let first = retry_failure_count(0);
     assert(first == 1); // checks retry_failure_count_result with check_retry_failure_count in retry_schedule::retry_count_saturates_at_the_last_attempt
