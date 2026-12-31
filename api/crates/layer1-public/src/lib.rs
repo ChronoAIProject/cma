@@ -68,12 +68,13 @@ pub use cma_api_conversation::responses;
 #[path = "../../cma-api-conversation/src/responses/mod.rs"]
 pub mod responses;
 #[cfg(not(test))]
+#[path = "rest_facade.rs"]
 pub mod rest;
 #[cfg(test)]
 #[path = "../../cma-api-rest/src/rest/mod.rs"]
 pub mod rest;
 #[cfg(test)]
-#[path = "rest/mod.rs"]
+#[path = "rest_facade.rs"]
 mod rest_composition;
 #[cfg(test)]
 #[path = "rest/native_tests/mod.rs"]
@@ -123,8 +124,8 @@ mod idempotency_guard;
 #[cfg(test)]
 use cma_api_rest::{
     agent_access_approval, agent_artifact_rules, agent_share_link_rules, attachment_upload_rules,
-    browser_diagnostics_rules, guild_permission_rules, identity_custody,
-    image_manager_retirement_rules, previous_conflict,
+    browser_diagnostics_rules, cached_document, guild_permission_rules, identity_custody,
+    image_manager_retirement_rules, openapi_cache_rules, previous_conflict,
     request_preferences,
     tool_exit_codes, trigger_button_rules, trigger_publish_rules, ResponseBinding,
 };

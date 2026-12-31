@@ -14,6 +14,7 @@ mod browser_diagnostics_client;
 mod guild_permission_client;
 mod idempotency_guard_client;
 mod image_manager_retirement_client;
+mod openapi_cache_client;
 mod trigger_publish_client;
 
 use cma_api_rest::{

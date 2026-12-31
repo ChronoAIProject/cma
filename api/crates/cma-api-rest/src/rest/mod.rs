@@ -130,6 +130,8 @@ pub use guild_shares::{
 };
 #[cfg(test)]
 mod history_export_tests;
+mod discovery;
+pub use discovery::discovery_documents;
 pub mod image_manager_retirement;
 pub mod telemetry;
 pub mod openapi;
@@ -137,6 +139,9 @@ pub mod openapi;
 use crate::rest_composition as composition;
 #[cfg(test)]
 pub use composition::{openapi_cache, router};
+#[path = "openapi_cache.rs"]
+mod document_cache;
+pub use document_cache::OpenApiCache;
 mod openapi_shapes;
 mod organizations;
 pub mod pagination;

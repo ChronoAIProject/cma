@@ -1,0 +1,5 @@
+--- a/src/openapi_cache_rules_spec.rs
++++ b/src/openapi_cache_rules_spec.rs
+@@ -4,1 +4,1 @@
+-    result.0 == full && result.1 == focused
++    result.0 == full

@@ -1,0 +1,7 @@
+--- a/src/openapi_cache_rules.rs
++++ b/src/openapi_cache_rules.rs
+@@ -10,3 +10,3 @@
+     let first = full;
+     let second = focused;
+-    (first, second)
++    (second, first)

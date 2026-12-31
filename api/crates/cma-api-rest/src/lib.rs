@@ -29,6 +29,8 @@ pub mod image_manager_retirement_rules;
 #[doc(hidden)]
 pub mod model_lineage;
 #[doc(hidden)]
+pub mod openapi_cache_rules;
+#[doc(hidden)]
 pub mod preference;
 pub use preference::prefer_field_matches;
 mod problem_response;
