@@ -70,23 +70,27 @@ pub trait RollbackConfirmation {
 }
 
 impl RollbackConfirmation for QuiescenceProof {
+    // formal: no decision — Return the proof's own answer for this context.
     fn matches(&self, context: &OperationContext) -> bool {
         QuiescenceProof::matches(self, context)
     }
 }
 
 impl<T> RollbackConfirmation for (QuiescenceProof, T) {
+    // formal: no decision — Return the answer of the paired proof for this context.
     fn matches(&self, context: &OperationContext) -> bool {
         self.0.matches(context)
     }
 }
 
 impl QuiescenceProof {
+    // formal: core — Return a proof only when its exact evidence matches the context. | fenced_timeout::driver::quiescence_evidence_matches
     pub fn confirm(ctx: &OperationContext, evidence: QuiescenceEvidence) -> Option<Self> {
         let proof = Self(evidence);
         proof.matches(ctx).then_some(proof)
     }
 
+    // formal: no decision — Borrow the recorded evidence.
     pub fn observation(&self) -> &QuiescenceEvidence {
         &self.0
     }
@@ -345,6 +349,7 @@ pub trait TimeoutPersistence: Send + Sync {
     ) -> Result<Confirmed<()>, Self::Error>;
 
     /// Arm a local delayed wake hint after `schedule_retry` commits.
+    // formal: no decision — An adapter without a local wake does nothing.
     fn arm_retry_wake(&self, _wake_at: Instant, _ready_at_ms: i64) {}
 }
 
@@ -357,6 +362,7 @@ pub struct FencedTimeoutGuard<'a, E> {
 }
 
 impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
+    // formal: no decision — Store the supplied persistence port and clock.
     pub fn new(
         persistence: &'a dyn TimeoutPersistence<Error = E>,
         now_ms: &'a (dyn Fn() -> i64 + Send + Sync),
@@ -480,6 +486,7 @@ impl<'a, E: TimeoutError> FencedTimeoutGuard<'a, E> {
     }
 }
 
+// formal: blocked — The metrics and tracing macros are library effects. Publish one count only for a retry with a class. | fenced_timeout::driver::native_retry_counts_only_a_classified_retry
 pub fn native_retry_published(class: Option<&'static str>) {
     if let Some(class) = class {
         metrics::counter!("cma_native_create_readiness_retry_total", "class" => class).increment(1);
@@ -494,6 +501,7 @@ pub fn native_retry_published(class: Option<&'static str>) {
 /// Build a child future in this synchronous frame and box it. The awaiting
 /// async frame then holds only the box; constructing the child inline would
 /// keep its by-value construction temporaries in that frame while it polls.
+// formal: no decision — Build the supplied future and box it.
 pub fn constructed<F: Future>(child: impl FnOnce() -> F) -> std::pin::Pin<Box<F>> {
     Box::pin(child())
 }
