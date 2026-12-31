@@ -55,6 +55,12 @@ pub fn check_fence() {
     let present = fenced_delete_token_present(Some("revision"));
     let empty = fenced_delete_token_present(Some(""));
     let missing = fenced_delete_token_present(None);
+    proof {
+        reveal_strlit("revision");
+        reveal_strlit("");
+        assert("revision"@.len() == 8);
+        assert(""@.len() == 0);
+    }
     assert(present && !empty && !missing); // checks fenced_delete_token_rule with retiring_pod::check_fence in retiring_pod_fence_requires_exact_observations
 }
 
