@@ -1,0 +1,7 @@
+--- a/src/containment.rs
++++ b/src/containment.rs
+@@ -150,3 +150,3 @@
+         RetirementIntent::Inactive => RetirementStart::Inactive,
+-        RetirementIntent::Cooperative => RetirementStart::ReleaseDisplacedThenCooperate,
++        RetirementIntent::Cooperative => RetirementStart::Inactive,
+     }

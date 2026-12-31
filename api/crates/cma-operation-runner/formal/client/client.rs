@@ -810,3 +810,6 @@ mod legacy_drain_client;
 
 #[path = "contained_drain_client.rs"]
 mod contained_drain_client;
+
+#[path = "retirement_start_client.rs"]
+mod retirement_start_client;

@@ -4,7 +4,7 @@ use super::*;
 use cma_operation_runner::{
     receiver_maintenance::{
         ReceiverMaintenanceStep, ReceiverRetirementFacts, UnconfirmedRetirementCheck,
-        inactive_retirement_eligible, run_receiver_maintenance,
+        run_receiver_maintenance,
     },
     retirement::{
         InactiveRetirementPort, UnconfirmedRetirementPort,
@@ -18,9 +18,10 @@ use layer2_core::{
     sandbox::{Agent, store::SandboxStoreError},
 };
 
+#[cfg(test)]
 // formal: blocked — Project the legacy Agent's work observations to inactive_retirement_eligible. | inactive_receiver_retains_each_kind_of_pending_work
 pub(super) fn inactive_receiver(agent: &Agent) -> bool {
-    inactive_retirement_eligible(inactive_receiver_facts(agent))
+    cma_operation_runner::receiver_maintenance::inactive_retirement_eligible(inactive_receiver_facts(agent))
 }
 
 // formal: blocked — Borrow the Agent operation lease from the legacy aggregate and project its presence. | inactive_receiver_retains_each_kind_of_pending_work

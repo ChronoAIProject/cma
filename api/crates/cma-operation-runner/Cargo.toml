@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [features]
+test-support = []
 qualification-hooks = ["cma-sandbox-adapter/qualification-hooks"]
 
 [dependencies]
@@ -1056,6 +1057,22 @@ items = [
     "contained_drain::DrainSupervisor::outcome",
     "contained_drain::drain_with_membership",
     "contained_drain::join_supervisor",
+    "containment",
+    "containment::IntentTimes",
+    "containment::IntentTimes::eligible",
+    "containment::IntentTimes::remove",
+    "containment::IntentTimes::retain",
+    "containment::IntentTimes::seed_elapsed",
+    "containment::cooperative_eligibility",
+    "containment::RetirementStart",
+    "containment::RetirementStart::Keep",
+    "containment::RetirementStart::Inactive",
+    "containment::RetirementStart::ReleaseDisplacedThenCooperate",
+    "containment::retirement_start",
+    "containment::ContainmentRetirementPort",
+    "containment::ContainmentRetirementPort::cooperative_eligible",
+    "containment::ContainmentRetirementPort::release_displaced",
+    "containment::service_retirements",
     "receiver::drain_revocation",
     "receiver::drain_failure_phase",
     "receiver::DrainCause",

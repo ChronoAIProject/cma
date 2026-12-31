@@ -1,4 +1,5 @@
 //! One participating process: renew, rebalance, revoke receivers, then release.
+#[path = "agent_manager/containment_port.rs"]
 mod containment;
 #[cfg(all(test, unix))]
 mod drain {
@@ -28,6 +29,7 @@ use crate::{
 };
 use cma_operation_runner::agent_ownership::receiver_containment::ContainedHandoffs;
 use cma_operation_runner::configuration::manager_registration_plan;
+use cma_operation_runner::containment::IntentTimes;
 use cma_operation_runner::drain_episode::{DrainEpisode, DRAIN_EPISODE_CAP_NS};
 use cma_operation_runner::legacy_drain::{drain_legacy, lifecycle_drain_budget_ns};
 #[cfg(test)]
@@ -62,7 +64,7 @@ pub(crate) struct AgentManager {
     drain_episode: OnceLock<DrainEpisode>,
     contained: ContainedHandoffs,
     lifecycle: OnceLock<crate::agent_lifecycle::LifecycleDrain>,
-    containment_times: Mutex<containment::IntentTimes>,
+    containment_times: Mutex<IntentTimes>,
     supervisor: tokio::sync::Mutex<Option<tokio::task::JoinHandle<Result<(), ()>>>>,
     supervisor_outcome: OnceLock<Result<(), String>>,
 }
