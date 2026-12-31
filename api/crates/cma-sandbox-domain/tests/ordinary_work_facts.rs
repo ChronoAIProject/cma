@@ -239,3 +239,77 @@ fn last_skill_and_custody_control_scheduling() {
     work.cleanup_debt.push(AgentCleanupDebt::open("operation".into(), "a".repeat(64)));
     assert!(!work.is_settled_except_operation_lease());
 }
+
+#[test]
+fn skill_claim_refuses_before_changing_lease_or_fence() {
+    use cma_sandbox_domain::agent_skill_records::{
+        AgentSkillAdmissionOrigin, AgentSkillInstallation,
+    };
+    use cma_sandbox_domain::profiles::{SkillRef, SkillSource};
+    use cma_sandbox_domain::SandboxModelError;
+    use cma_types::SkillId;
+
+    let at = "2026-01-02T03:04:05Z";
+    let later = "2026-01-02T03:04:06Z";
+    let until = "2026-01-02T03:04:15Z";
+    let mut work = AgentWorkState::settled(at.into());
+    work.next_fence = u64::MAX;
+    let mut skill = AgentSkillInstallation::new(SkillRef {
+        source: SkillSource::Ornn,
+        id: SkillId("skill".into()),
+        version: Some("v1".into()),
+    });
+    skill.origin = Some(AgentSkillAdmissionOrigin {
+        operation_id: "install-skill:1".into(),
+        originating_fence: 1,
+    });
+    work.live_skills.push(skill);
+    let bad_claim = Err(SandboxModelError::invalid_value("agent.work.skill_lease"));
+    let before = work.clone();
+    for (holder, now, expires) in [
+        (" 	", at, until),
+        ("holder", "not a timestamp", until),
+        ("holder", at, "not a timestamp"),
+        ("holder", at, at),
+        ("holder", later, at),
+    ] {
+        assert_eq!(
+            work.claim_skill(holder.into(), now, expires.into()),
+            bad_claim
+        );
+        assert_eq!(work, before);
+    }
+    work.live_skills[0].origin = None;
+    let missing_origin = work.clone();
+    assert_eq!(
+        work.claim_skill("holder".into(), at, until.into()),
+        bad_claim
+    );
+    assert_eq!(work, missing_origin);
+    work = before;
+    work.next_fence = 4;
+    work.lease = Some(AgentWorkLease {
+        holder: "previous".into(),
+        fence: 3,
+        expires_at: later.into(),
+    });
+    let leased = work.clone();
+    assert_eq!(
+        work.claim_skill("holder".into(), at, until.into()),
+        bad_claim
+    );
+    assert_eq!(work, leased);
+    assert_eq!(
+        work.claim_skill("  holder  ".into(), later, until.into()),
+        Ok(4)
+    );
+    assert_eq!(work.next_fence, 5);
+    assert_eq!(
+        work.lease,
+        Some(AgentWorkLease {
+            holder: "  holder  ".into(),
+            fence: 4,
+            expires_at: until.into(),
+        }),
+    );
+}

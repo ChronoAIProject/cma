@@ -8,6 +8,7 @@ use super::SandboxModelError;
 mod fence;
 pub mod retained_skill;
 mod settlement;
+pub mod skill_claim;
 pub mod skill_resolution;
 pub use settlement::{ordinary_agent_settled, pending_skill_due, pending_skill_record};
 pub use fence::{last_allocated_work_fence, ordinary_work_owner_matches};
@@ -354,19 +355,22 @@ impl AgentWorkState {
     }
 
     /// Acquire a claim for the persisted pending skill without changing its effect identity.
-    // formal: open — Prove admission and preserved refusal order before the lease write.
+    // formal: core — Check retained custody and the proposed interval before assigning the next fence. | agent_work::skill_claim::skill_claim_allowed
     pub fn claim_skill(
         &mut self,
         holder: String,
         now: &str,
         expires_at: String,
     ) -> Result<u64, SandboxModelError> {
-        if holder.trim().is_empty()
-            || cma_types::seconds_from_rfc3339(now)
-                .zip(cma_types::seconds_from_rfc3339(&expires_at))
-                .is_none_or(|(now, expires)| now >= expires)
-            || !self.skill_is_due(now)
-        {
+        if !skill_claim::skill_claim_allowed(
+            self.op_lease.as_ref(),
+            &self.ready_at,
+            self.live_skills.last(),
+            self.lease.as_ref().map(|lease| lease.expires_at.as_str()),
+            &holder,
+            now,
+            &expires_at,
+        ) {
             return Err(SandboxModelError::invalid_value("agent.work.skill_lease"));
         }
         self.assign_lease(holder, expires_at)
