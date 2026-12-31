@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules_spec.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules_spec.rs
+@@ -1,5 +1,5 @@
+ verus! {
+     pub open spec fn prefetch_batch_field_rule(name: &str, field: BatchField) -> bool {
+-        (field == BatchField::Agents) == (name@ == "agents"@)
++        (name@ == "agents"@) ==> (field == BatchField::Agents)
+     }
+ 

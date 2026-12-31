@@ -1224,3 +1224,6 @@ mod retained_provider_readback;
 
 #[path = "boundary/retained_revive_agents.rs"]
 mod retained_revive_agents;
+
+#[path = "boundary/retirement_prefetch.rs"]
+mod retirement_prefetch;
