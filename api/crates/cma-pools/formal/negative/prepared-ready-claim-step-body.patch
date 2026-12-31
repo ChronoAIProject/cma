@@ -1,0 +1,7 @@
+--- a/src/prepared_ready_age.rs
++++ b/src/prepared_ready_age.rs
+@@ -76,3 +76,3 @@
+     };
+-    if lease_until > now {
++    if lease_until >= now {
+         return Busy;

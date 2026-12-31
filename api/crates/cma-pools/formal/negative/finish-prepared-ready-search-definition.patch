@@ -1,0 +1,7 @@
+--- a/src/prepared_ready_age_spec.rs
++++ b/src/prepared_ready_age_spec.rs
+@@ -28,3 +28,3 @@
+     &&& (result is Miss) <==> first_refresh is None && !busy
+-    &&& (result matches PreparedReadySearch::Refresh(request) ==> first_refresh == Some(request))
++    &&& (result is Refresh ==> first_refresh is Some)
+     &&& (result matches PreparedReadySearch::Miss(reason) ==> reason == last_miss)

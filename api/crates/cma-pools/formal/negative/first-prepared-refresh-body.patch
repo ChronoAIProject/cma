@@ -1,0 +1,7 @@
+--- a/src/prepared_ready_age.rs
++++ b/src/prepared_ready_age.rs
+@@ -104,3 +104,3 @@
+     match previous {
+-        Some(refresh) => PreparedReadyRefresh::Keep(refresh),
++        Some(_) => PreparedReadyRefresh::Record,
+         None => PreparedReadyRefresh::Record,

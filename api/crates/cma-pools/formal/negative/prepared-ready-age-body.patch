@@ -1,0 +1,7 @@
+--- a/src/prepared_ready_age.rs
++++ b/src/prepared_ready_age.rs
+@@ -29,3 +29,3 @@
+     }
+-    if now - updated <= MAX_READY_PROOF_AGE_SECONDS {
++    if now - updated < MAX_READY_PROOF_AGE_SECONDS {
+         return PreparedReadyAge::Fresh;

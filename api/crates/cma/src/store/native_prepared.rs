@@ -11,8 +11,7 @@ use mongodb::{Collection, IndexModel};
 
 mod admission;
 mod admission_health;
-#[path = "native_prepared/admission_ready_store.rs"]
-mod admission_ready;
+mod admission_ready_store;
 mod adoption;
 mod agent_open_ready;
 pub(in crate::store) use agent_open_ready::open_ready_proof_revision;

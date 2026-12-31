@@ -1,0 +1,9 @@
+--- a/src/prepared_ready_age.rs
++++ b/src/prepared_ready_age.rs
+@@ -125,3 +125,5 @@
+     if let Some(refresh) = first_refresh {
+-        return PreparedReadySearch::Refresh(refresh);
++        if !busy {
++            return PreparedReadySearch::Refresh(refresh);
++        }
+     }

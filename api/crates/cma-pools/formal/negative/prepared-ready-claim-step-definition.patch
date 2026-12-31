@@ -1,0 +1,8 @@
+--- a/src/prepared_ready_age_spec.rs
++++ b/src/prepared_ready_age_spec.rs
+@@ -14,3 +14,4 @@
+     &&& (result is Claim) <==> available && proof is Fresh && receiver is Held
+-    &&& (result matches PreparedReadyClaimStep::Claim { fence, token } ==> receiver == (PreparedReceiverObservation::Held { fence, token }))
++    &&& (result matches PreparedReadyClaimStep::Claim { fence, .. } ==>
++        (receiver matches PreparedReceiverObservation::Held { fence: current, .. } && fence == current))
+ }

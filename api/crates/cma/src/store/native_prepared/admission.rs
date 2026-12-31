@@ -52,7 +52,7 @@ pub(super) fn require_cold_workspace_pin(
 
 #[path = "cold_workspace.rs"]
 mod cold_workspace;
-use super::admission_ready::{ready_candidate, Candidate, ReadyCandidate};
+use super::admission_ready_store::{ready_candidate, Candidate, ReadyCandidate};
 use super::ReadyProofRequest;
 #[path = "admission_transfer.rs"]
 mod transfer;

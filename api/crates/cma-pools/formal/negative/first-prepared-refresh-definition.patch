@@ -1,0 +1,7 @@
+--- a/src/prepared_ready_age_spec.rs
++++ b/src/prepared_ready_age_spec.rs
+@@ -19,3 +19,3 @@
+     &&& (result is Record) <==> previous is None
+-    &&& (result matches PreparedReadyRefresh::Keep(request) ==> previous == Some(request))
++    &&& (result is Keep ==> previous is Some)
+ }

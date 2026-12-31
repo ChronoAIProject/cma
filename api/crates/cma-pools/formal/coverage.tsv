@@ -42,6 +42,18 @@ prepared_plan_set::prepared_machine_config	prepared_plan_set.rs	"#[cfg_attr(veru
 prepared_plan_set::prepared_release_plan	prepared_plan_set.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures prepared_release_plan_rule(plans, lane, result),
 ))]"	proved	Contract: prepared_release_plan_rule	prepared_release_plan_rule	check_prepared_release_plan	prepared_release_plan_rule	proof	cma-pools	prepared_lane_plans_keep_first_error_and_exact_slice	deciding
+prepared_ready_age::finish_prepared_ready_search	prepared_ready_age.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures finish_prepared_ready_search_rule(first_refresh, busy, last_miss, result),
+))]"	proved	Contract: finish_prepared_ready_search_rule	finish_prepared_ready_search_rule	check_finish_prepared_ready_search	finish-prepared-ready-search	proof	cma-pools	prepared_ready_search_retains_the_first_refresh	deciding
+prepared_ready_age::first_prepared_refresh	prepared_ready_age.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures first_prepared_refresh_rule(previous, result),
+))]"	proved	Contract: first_prepared_refresh_rule	first_prepared_refresh_rule	check_first_prepared_refresh	first-prepared-refresh	proof	cma-pools	prepared_ready_search_retains_the_first_refresh	deciding
+prepared_ready_age::plan_prepared_ready_age	prepared_ready_age.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures prepared_ready_age_rule(now, updated, refresh_available, result),
+))]"	proved	Contract: prepared_ready_age_rule	prepared_ready_age_rule	check_prepared_ready_age	prepared-ready-age	proof	cma-pools	prepared_ready_age_refuses_future_and_requires_a_stale_refresher	deciding
+prepared_ready_age::plan_prepared_ready_claim_step	prepared_ready_age.rs	"#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures prepared_ready_claim_step_rule(proof, now, lease_until, receiver, result),
+))]"	proved	Contract: prepared_ready_claim_step_rule	prepared_ready_claim_step_rule	check_prepared_ready_claim_step	prepared-ready-claim-step	proof	cma-pools	prepared_ready_claim_step_preserves_the_exact_receiver	deciding
 promotion_writes::distinct_predecessor	promotion_writes.rs	#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures promotion_predecessor(previous, candidate, r)))]	proved	Contract: promotion_predecessor	promotion_predecessor	check_distinct_predecessor	promotion_predecessor	proof	cma-pools	promotion_writes::promotion_snapshot_checks_identity_and_status_before_assigning_writes	deciding
 promotion_writes::observed_drain_status	promotion_writes.rs	#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures promotion_drain_status(id, observed, r)))]	proved	Contract: promotion_drain_status	promotion_drain_status	check_observed_drain	promotion_drain_status	proof	cma-pools	promotion_writes::promotion_snapshot_checks_identity_and_status_before_assigning_writes	deciding
 promotion_writes::plan_activation	promotion_writes.rs	#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures promotion_activation(lane, target, target_image, active_image, r)))]	proved	Contract: promotion_activation	promotion_activation	check_promotion_activation	promotion_activation	proof	cma-pools	promotion_writes::promotion_snapshot_checks_identity_and_status_before_assigning_writes	deciding

@@ -1,0 +1,8 @@
+--- a/src/prepared_ready_age_spec.rs
++++ b/src/prepared_ready_age_spec.rs
+@@ -40,3 +40,3 @@
+-    &&& result is Fresh <==> 0 <= age <= 45
++    &&& age != 45 ==> (result is Fresh <==> 0 <= age <= 45)
+     &&& result is Refresh <==> 45 < age && refresh_available
+-    &&& result is Refuse <==> age < 0 || (45 < age && !refresh_available)
++    &&& age != 45 ==> (result is Refuse <==> age < 0 || (45 < age && !refresh_available))
