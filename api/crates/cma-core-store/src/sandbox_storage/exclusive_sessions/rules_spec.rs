@@ -70,4 +70,18 @@ verus! {
                 && result == Err(original),
         }
     }
+
+    pub open spec fn exclusive_parent_write_rule<T>(
+        sandbox: &str, runtime: T, schema: i64, previous: Option<u64>, plan: ExclusiveParentWrite<T>,
+    ) -> bool {
+        &&& plan.parent.0@ == "_id"@ && plan.parent.1@ == sandbox@
+        &&& plan.status.0@ == "status"@ && plan.status.1@ == "active"@
+        &&& plan.schema.0@ == "document_schema_version"@ && plan.schema.1 == schema
+        &&& plan.runtime.0@ == "record.runtime"@ && plan.runtime.1 == runtime
+        &&& plan.increment@ == "$inc"@
+        &&& plan.activity.0@ == "desktop_activity_fence"@ && plan.activity.1 == 1
+        &&& plan.epoch.0@ == "desktop_session_epoch"@ && plan.epoch.1 == 1
+        &&& exclusive_parent_fence_rule(previous, plan.fence)
+        &&& plan.clock.0@ == "authority_now"@ && plan.clock.1@ == "$$NOW"@
+    }
 }

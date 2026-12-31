@@ -123,4 +123,22 @@ verus! {
             || -> (output: u32) ensures output == 19, { 19 });
         assert((actual is Ok <==> observed is Ok) && duplicate == Ok(()) && failed == Err(19)); // checks exclusive_release_result_rule with exclusive_sessions_client::linked_exclusive_release_result in exclusive_sessions::release_ignores_delete_count_and_routes_driver_failures
     }
+
+    pub fn linked_exclusive_parent_write(sandbox: &str, runtime: u32) {
+        let claim = exclusive_parent_write(sandbox, runtime, 1, None);
+        let renew = exclusive_parent_write("sandbox", 17u32, 1, Some(19));
+        let ghost exact =
+            claim.parent.0@ == "_id"@ && claim.parent.1@ == sandbox@
+            && claim.status.0@ == "status"@ && claim.status.1@ == "active"@
+            && claim.schema.0@ == "document_schema_version"@ && claim.schema.1 == 1
+            && claim.runtime.0@ == "record.runtime"@ && claim.runtime.1 == runtime
+            && claim.increment@ == "$inc"@
+            && claim.activity.0@ == "desktop_activity_fence"@ && claim.activity.1 == 1
+            && claim.epoch.0@ == "desktop_session_epoch"@ && claim.epoch.1 == 1
+            && claim.fence is Advance
+            && claim.clock.0@ == "authority_now"@ && claim.clock.1@ == "$$NOW"@
+            && renew.parent.1@ == "sandbox"@ && renew.runtime.1 == 17
+            && renew.fence == ParentFence::Keep(19);
+        assert(exact); // checks exclusive_parent_write_rule with exclusive_sessions_client::linked_exclusive_parent_write in exclusive_sessions::claim_and_renewal_write_the_exact_active_runtime_parent
+    }
 }

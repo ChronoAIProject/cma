@@ -15,7 +15,7 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 pub mod rules;
 use rules::{
     exclusive_admission, exclusive_authority_filter, exclusive_epoch_bson,
-    exclusive_observed_epoch, exclusive_parent_fence, exclusive_release_result, exclusive_renewal,
+    exclusive_observed_epoch, exclusive_parent_write, exclusive_release_result, exclusive_renewal,
     exclusive_retained_reclaim, exclusive_stamp_millis, ExclusiveAdmission, ExclusiveReclaim,
     ParentFence,
 };
@@ -35,26 +35,17 @@ impl CoreStore {
     ) -> Result<DesktopOwnership, ExclusiveSessionError> {
         let runtime = mongodb::bson::serialize_to_bson(&request.runtime)
             .map_err(|_| ExclusiveSessionError::Domain(SandboxStoreError::Conflict))?;
-        let mut increments = doc! { "desktop_activity_fence": 1_i64 };
-        let mut filter = doc! {
-            "_id": request.sandbox_id.as_str(), "status": "active",
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION, "record.runtime": runtime,
-        };
-        match exclusive_parent_fence(previous.map(|authority| authority.epoch)) {
-            ParentFence::Advance => {
-                increments.insert("desktop_session_epoch", 1_i64);
-            }
-            ParentFence::Keep(epoch) => {
-                // Check the renewal fence in the maintenance-serializing write itself.
-                filter.insert("desktop_session_epoch", epoch);
-            }
-        }
+        let (filter, update, projection) = parent_claim_documents(
+            request.sandbox_id.as_str(),
+            runtime,
+            previous.map(|authority| authority.epoch),
+        );
         // Both session admission and maintenance write this document in their
         // snapshot transaction. A phantom session cannot slip between proof and pause.
         let row = self
             .sandboxes()
-            .find_one_and_update(work_query(filter), doc! { "$inc": increments })
-            .projection(doc! { "desktop_session_epoch": 1, "authority_now": "$$NOW" })
+            .find_one_and_update(work_query(filter), update)
+            .projection(projection)
             .return_document(ReturnDocument::After)
             .session(&mut *session)
             .await
@@ -189,6 +180,36 @@ impl CoreStore {
             .await;
         exclusive_release_result(observed, unavailable)
     }
+}
+
+// formal: core — Render the exact Active Sandbox and runtime-binding guard with the selected epoch effect. | BSON Document | Preserve the original activity increment and server-clock projection. | sandbox_storage::exclusive_sessions::rules::exclusive_parent_write
+pub fn parent_claim_documents(
+    sandbox: &str,
+    runtime: Bson,
+    previous: Option<u64>,
+) -> (Document, Document, Document) {
+    let plan = exclusive_parent_write(sandbox, runtime, DOCUMENT_SCHEMA_VERSION, previous);
+    let (parent, id) = plan.parent;
+    let (status, active) = plan.status;
+    let (schema, version) = plan.schema;
+    let (runtime, binding) = plan.runtime;
+    let mut filter = doc! { parent: id, status: active, schema: version, runtime: binding };
+    let mut increments = doc! { (plan.activity.0): plan.activity.1 };
+    match plan.fence {
+        ParentFence::Advance => {
+            increments.insert(plan.epoch.0, plan.activity.1);
+        }
+        ParentFence::Keep(epoch) => {
+            filter.insert(plan.epoch.0, epoch);
+        }
+    }
+    let (epoch, include) = plan.epoch;
+    let (clock, value) = plan.clock;
+    (
+        filter,
+        doc! { (plan.increment): increments },
+        doc! { epoch: include, clock: value },
+    )
 }
 
 // formal: core — Render the original Desktop session authority and its signed BSON epoch. | BSON Document | Encode the supplied authority fields without changing their identity. | sandbox_storage::exclusive_sessions::rules::exclusive_authority_filter

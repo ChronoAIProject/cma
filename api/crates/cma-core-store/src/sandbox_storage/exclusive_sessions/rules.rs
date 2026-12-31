@@ -149,3 +149,37 @@ pub fn exclusive_release_result<T, E, R>(
         Err(_) => Err(unavailable()),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ExclusiveParentWrite<'a, T> {
+    pub parent: (&'static str, &'a str),
+    pub status: (&'static str, &'static str),
+    pub schema: (&'static str, i64),
+    pub runtime: (&'static str, T),
+    pub increment: &'static str,
+    pub activity: (&'static str, i64),
+    pub epoch: (&'static str, i32),
+    pub fence: ParentFence,
+    pub clock: (&'static str, &'static str),
+}
+
+/// Serialize Desktop custody on the exact Active parent and the original runtime binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures exclusive_parent_write_rule(sandbox, runtime, schema, previous, plan)))]
+pub fn exclusive_parent_write<T>(
+    sandbox: &str,
+    runtime: T,
+    schema: i64,
+    previous: Option<u64>,
+) -> ExclusiveParentWrite<'_, T> {
+    ExclusiveParentWrite {
+        parent: ("_id", sandbox),
+        status: ("status", "active"),
+        schema: ("document_schema_version", schema),
+        runtime: ("record.runtime", runtime),
+        increment: "$inc",
+        activity: ("desktop_activity_fence", 1),
+        epoch: ("desktop_session_epoch", 1),
+        fence: exclusive_parent_fence(previous),
+        clock: ("authority_now", "$$NOW"),
+    }
+}

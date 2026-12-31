@@ -140,3 +140,34 @@ fn release_ignores_delete_count_and_routes_driver_failures() {
         Err("unavailable")
     );
 }
+
+#[test]
+fn claim_and_renewal_write_the_exact_active_runtime_parent() {
+    use cma_core_store::sandbox_storage::exclusive_sessions::parent_claim_documents;
+    use mongodb::bson::{doc, Bson};
+
+    let runtime = Bson::Document(doc! { "runtime_id": "runtime", "boot_id": "boot" });
+    let mut filter = doc! {
+        "_id": "sandbox", "status": "active", "document_schema_version": 1_i64,
+        "record.runtime": runtime.clone(),
+    };
+    let projection = doc! { "desktop_session_epoch": 1, "authority_now": "$$NOW" };
+    let (claim_filter, claim_write, claim_projection) =
+        parent_claim_documents("sandbox", runtime.clone(), None);
+    assert_eq!(claim_filter, filter);
+    assert_eq!(
+        claim_write,
+        doc! { "$inc": { "desktop_activity_fence": 1_i64, "desktop_session_epoch": 1_i64 } }
+    );
+    assert_eq!(claim_projection, projection);
+
+    let (renew_filter, renew_write, renew_projection) =
+        parent_claim_documents("sandbox", runtime, Some(19));
+    filter.insert("desktop_session_epoch", 19_i64);
+    assert_eq!(renew_filter, filter);
+    assert_eq!(
+        renew_write,
+        doc! { "$inc": { "desktop_activity_fence": 1_i64 } }
+    );
+    assert_eq!(renew_projection, projection);
+}
