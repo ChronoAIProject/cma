@@ -833,3 +833,6 @@ mod recovery_carrier_nullable;
 
 #[path = "boundary/recovery_carrier_key.rs"]
 mod recovery_carrier_key;
+
+#[path = "boundary/recovery_settlement_quota.rs"]
+mod recovery_settlement_quota;

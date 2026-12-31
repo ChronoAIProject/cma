@@ -1,0 +1,8 @@
+--- a/src/agent_capacity_recovery/settlement_quota_spec.rs
++++ b/src/agent_capacity_recovery/settlement_quota_spec.rs
+@@ -5,3 +5,4 @@
+ pub open spec fn recovery_live_slot_rule(current: AgentStatus, next: AgentStatus, required: bool) -> bool {
+-    required == (agent_live(current, false) && agent_live(next, true))
++    let transition = agent_live(current, false) && agent_live(next, true);
++    if required { transition } else { !transition || current is Failed }
+ }
