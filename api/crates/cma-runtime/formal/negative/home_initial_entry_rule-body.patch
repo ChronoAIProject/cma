@@ -1,0 +1,7 @@
+--- a/src/persistent_home_rules.rs
++++ b/src/persistent_home_rules.rs
+@@ -170,3 +170,3 @@
+     if exact_bytes(name, b"workspace-removal-writer-v1.lock") {
+-        HomeInitialEntry::Writer
++        HomeInitialEntry::Directory
+     } else if exact_bytes(name, b"home-binding") {

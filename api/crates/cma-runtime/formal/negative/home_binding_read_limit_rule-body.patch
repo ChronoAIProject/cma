@@ -1,0 +1,7 @@
+--- a/src/persistent_home_rules.rs
++++ b/src/persistent_home_rules.rs
+@@ -191,3 +191,3 @@
+ pub fn home_binding_read_limit() -> u64 {
+-    HOME_BINDING_BYTES + 1
++    HOME_BINDING_BYTES
+ }

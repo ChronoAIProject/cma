@@ -1,0 +1,7 @@
+--- a/src/persistent_home_rules_spec.rs
++++ b/src/persistent_home_rules_spec.rs
+@@ -14,3 +14,3 @@
+             &&& match (actual.restore, expected.restore) {
+-                (Some(a), Some(b)) => a.1 == b.1 && same_bytes(a.0@, b.0@),
++                (Some(a), Some(b)) => same_bytes(a.0@, b.0@),
+                 _ => actual.restore.is_none() && expected.restore.is_none(),

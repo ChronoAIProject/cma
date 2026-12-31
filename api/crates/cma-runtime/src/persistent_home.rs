@@ -6,6 +6,7 @@ use cma_runtime::home_binding::{
     initial_binding_matches, plan_home_binding, HomeBindingIdentity, HomeBindingObservation,
     HomeBindingStep,
 };
+use cma_runtime::persistent_home_rules::{home_generation_matches, HomeBindingRecord};
 use cma_runtime_wire::runtime_status::RuntimeStatusRequest;
 use serde::{Deserialize, Serialize};
 
@@ -44,15 +45,31 @@ impl Binding {
         )
     }
 
+    // formal: no decision — Borrow the decoded binding fields for the exact retry comparison.
+    fn retry_record(&self) -> HomeBindingRecord<'_> {
+        HomeBindingRecord {
+            version: self.version,
+            sandbox: self.sandbox_id.as_bytes(),
+            home: self.home_identity.as_bytes(),
+            generation: self.runtime_generation,
+            restore: self
+                .restore
+                .as_ref()
+                .map(|marker| (marker.request_sha256.as_bytes(), marker.completed)),
+        }
+    }
+
+    // formal: no decision — Validate the decoded inventory and discard only the accepted value.
     pub(crate) fn validate_inventory(bytes: &[u8], config: &RuntimeConfig) -> Result<()> {
         Self::decode_inventory(bytes, config).map(|_| ())
     }
 
+    // formal: core — Require the exact inventory generation after decoding and validating the binding. | persistent_home_rules::home_generation_matches
     pub(crate) fn decode_inventory(bytes: &[u8], config: &RuntimeConfig) -> Result<Self> {
         let binding: Self =
             serde_json::from_slice(bytes).map_err(|_| invalid("home binding is malformed"))?;
         binding.validate(config)?;
-        if binding.runtime_generation != config.generation {
+        if !home_generation_matches(binding.runtime_generation, config.generation) {
             return Err(invalid(
                 "home binding generation does not match the inventory",
             ));
@@ -177,6 +194,7 @@ pub(crate) fn initialize(config: &RuntimeConfig) -> Result<Option<Binding>> {
     Ok(Some(binding))
 }
 
+// formal: core — Require the observed persistent home binding to belong to this generation. | persistent_home_rules::home_generation_matches
 pub(crate) fn verify(config: &RuntimeConfig) -> Result<Option<Binding>> {
     if config.home_identity.is_none() {
         return Ok(None);
@@ -186,7 +204,7 @@ pub(crate) fn verify(config: &RuntimeConfig) -> Result<Option<Binding>> {
     }
     let binding = io::read(config)?.ok_or_else(|| invalid("persistent home binding is missing"))?;
     binding.validate(config)?;
-    if binding.runtime_generation != config.generation {
+    if !home_generation_matches(binding.runtime_generation, config.generation) {
         return Err(invalid(
             "this runtime generation no longer owns the persistent home",
         ));

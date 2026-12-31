@@ -1,0 +1,9 @@
+--- a/src/persistent_home_rules_spec.rs
++++ b/src/persistent_home_rules_spec.rs
+@@ -67,4 +67,4 @@
+     &&& (entry is InvalidEncoding <==> name.is_none())
+-    &&& (entry is Canonical <==> name.is_some() && same_bytes(name.unwrap()@, b"binding.json"@))
+-    &&& (entry is Staged <==> name.is_some() && home_temporary_candidate(name.unwrap()@))
++    &&& (entry is Canonical <==> false)
++    &&& (entry is Staged <==> name.is_some() && (home_temporary_candidate(name.unwrap()@) || same_bytes(name.unwrap()@, b"binding.json"@)))
+     &&& (entry is Unknown <==> name.is_some()

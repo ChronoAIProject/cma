@@ -1,0 +1,9 @@
+--- a/src/persistent_home_rules_spec.rs
++++ b/src/persistent_home_rules_spec.rs
+@@ -33,4 +33,4 @@
+     &&& (action is RemoveStage <==> observed is Published)
+-    &&& (action is InspectBinding <==> observed is Exists)
+-    &&& (action is Refuse <==> observed is Failed)
++    &&& (action is InspectBinding <==> false)
++    &&& (action is Refuse <==> observed is Failed || observed is Exists)
+     &&& match (observed, action) {

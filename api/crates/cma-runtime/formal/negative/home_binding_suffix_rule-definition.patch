@@ -1,0 +1,7 @@
+--- a/src/persistent_home_rules_spec.rs
++++ b/src/persistent_home_rules_spec.rs
+@@ -46,3 +46,3 @@
+     &&& (offset.is_some() <==> matches_at(intended, staged, 0))
+-    &&& (offset.is_some() ==> offset.unwrap() == staged.len())
++    &&& (offset.is_some() ==> offset.unwrap() == 0)
+ }

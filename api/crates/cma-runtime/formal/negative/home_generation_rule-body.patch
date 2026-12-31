@@ -1,0 +1,7 @@
+--- a/src/persistent_home_rules.rs
++++ b/src/persistent_home_rules.rs
+@@ -115,3 +115,3 @@
+ pub fn home_generation_matches(observed: u64, generation: u64) -> bool {
+-    observed == generation
++    observed <= generation
+ }

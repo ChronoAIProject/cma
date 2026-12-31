@@ -1,0 +1,7 @@
+--- a/src/persistent_home_rules.rs
++++ b/src/persistent_home_rules.rs
+@@ -108,3 +108,3 @@
+ pub fn home_binding_size(observed: u64) -> bool {
+-    observed <= HOME_BINDING_BYTES
++    observed < HOME_BINDING_BYTES
+ }

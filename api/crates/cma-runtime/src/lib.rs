@@ -19,6 +19,7 @@ pub mod ledger_inspection_rules;
 pub mod ledger_store_paths;
 pub mod ledger_storage_worker;
 pub mod ledger_connection_rules;
+pub mod persistent_home_rules;
 pub mod mutation_subject;
 pub mod workspace_name;
 pub mod serving_recovery;

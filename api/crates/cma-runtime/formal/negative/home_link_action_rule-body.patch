@@ -1,0 +1,7 @@
+--- a/src/persistent_home_rules.rs
++++ b/src/persistent_home_rules.rs
+@@ -87,3 +87,3 @@
+         HomeLinkResult::Published => HomeLinkAction::RemoveStage,
+-        HomeLinkResult::Exists(error) => HomeLinkAction::InspectBinding(error),
++        HomeLinkResult::Exists(error) => HomeLinkAction::Refuse(error),
+         HomeLinkResult::Failed(error) => HomeLinkAction::Refuse(error),

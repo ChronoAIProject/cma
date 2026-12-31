@@ -1,0 +1,7 @@
+--- a/src/persistent_home_rules_spec.rs
++++ b/src/persistent_home_rules_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn home_inventory_count_rule(index: usize, fits: bool) -> bool {
+-    fits <==> index <= 31
++    fits <==> index <= 32
+ }

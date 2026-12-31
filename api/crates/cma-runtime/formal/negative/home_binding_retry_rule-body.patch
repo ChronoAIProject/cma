@@ -1,0 +1,7 @@
+--- a/src/persistent_home_rules.rs
++++ b/src/persistent_home_rules.rs
+@@ -39,3 +39,3 @@
+             (Some((left, completed)), Some((right, required))) => {
+-                completed == required && exact_bytes(left, right)
++                exact_bytes(left, right)
+             }

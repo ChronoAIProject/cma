@@ -1,0 +1,7 @@
+--- a/src/persistent_home_rules_spec.rs
++++ b/src/persistent_home_rules_spec.rs
+@@ -24,3 +24,3 @@
+ ) -> bool {
+-    &&& (effect is Link <==> initial)
++    &&& (effect is Link <==> !initial)
+     &&& (effect is Link ==> effect == HomeBindingPublish::Link(temporary, canonical))

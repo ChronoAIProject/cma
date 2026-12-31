@@ -1,0 +1,7 @@
+--- a/src/persistent_home_rules.rs
++++ b/src/persistent_home_rules.rs
+@@ -154,3 +154,3 @@
+ pub fn home_inventory_index_fits(index: usize) -> bool {
+-    index < 32
++    index <= 32
+ }

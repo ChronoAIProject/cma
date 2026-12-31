@@ -1,0 +1,9 @@
+--- a/src/persistent_home_rules_spec.rs
++++ b/src/persistent_home_rules_spec.rs
+@@ -79,4 +79,4 @@
+ pub open spec fn home_initial_entry_rule(name: Seq<u8>, entry: HomeInitialEntry) -> bool {
+-    &&& (entry is Writer <==> same_bytes(name, b"workspace-removal-writer-v1.lock"@))
+-    &&& (entry is Directory <==> same_bytes(name, b"home-binding"@))
++    &&& (entry is Writer <==> false)
++    &&& (entry is Directory <==> same_bytes(name, b"home-binding"@) || same_bytes(name, b"workspace-removal-writer-v1.lock"@))
+     &&& (entry is Occupied <==> !same_bytes(name, b"workspace-removal-writer-v1.lock"@)

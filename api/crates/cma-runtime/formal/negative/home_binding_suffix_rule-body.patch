@@ -1,0 +1,7 @@
+--- a/src/persistent_home_rules.rs
++++ b/src/persistent_home_rules.rs
+@@ -98,3 +98,3 @@
+     if bytes_at(intended, staged, 0) {
+-        Some(staged.len())
++        Some(0)
+     } else {

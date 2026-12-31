@@ -1,0 +1,7 @@
+--- a/src/persistent_home_rules_spec.rs
++++ b/src/persistent_home_rules_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn home_generation_rule(observed: u64, generation: u64, current: bool) -> bool {
+-    current <==> (observed <= generation && generation <= observed)
++    current <==> (observed <= generation)
+ }

@@ -1,0 +1,7 @@
+--- a/src/persistent_home_rules.rs
++++ b/src/persistent_home_rules.rs
+@@ -60,3 +60,3 @@
+ ) -> HomeBindingPublish<Path> {
+-    if initial {
++    if !initial {
+         HomeBindingPublish::Link(temporary, canonical)

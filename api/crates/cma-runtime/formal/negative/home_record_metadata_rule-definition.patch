@@ -1,0 +1,7 @@
+--- a/src/persistent_home_rules_spec.rs
++++ b/src/persistent_home_rules_spec.rs
+@@ -88,3 +88,3 @@
+ ) -> bool {
+-    valid <==> regular && !symlink && length <= 4096
++    valid <==> regular && length <= 4096
+ }

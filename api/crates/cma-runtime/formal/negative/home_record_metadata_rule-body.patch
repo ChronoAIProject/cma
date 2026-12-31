@@ -1,0 +1,7 @@
+--- a/src/persistent_home_rules.rs
++++ b/src/persistent_home_rules.rs
+@@ -183,3 +183,3 @@
+ pub fn home_record_metadata(regular: bool, symlink: bool, length: u64) -> bool {
+-    regular && !symlink && home_binding_size(length)
++    regular && home_binding_size(length)
+ }

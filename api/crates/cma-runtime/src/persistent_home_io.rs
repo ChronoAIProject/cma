@@ -2,6 +2,13 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 
+use cma_runtime::ledger_format_io_rules::writer_lock_size;
+use cma_runtime::persistent_home_rules::{
+    home_binding_publish, home_binding_read_limit, home_binding_retry, home_binding_size,
+    home_binding_suffix, home_initial_entry, home_inventory_index_fits, home_link_action,
+    home_record_metadata, home_temporary_name, HomeBindingPublish, HomeInitialEntry,
+    HomeLinkAction, HomeLinkResult, HomeTemporary,
+};
 use sha2::{Digest, Sha256};
 
 use super::{invalid, Binding};
@@ -10,8 +17,8 @@ use crate::failure::{Result, RuntimeError};
 
 const DIRECTORY: &str = "home-binding";
 const CANONICAL: &str = "binding.json";
-const MAX_BYTES: u64 = 4096;
 
+// formal: no decision — Join the standard home binding directory to the configured state root.
 fn directory(config: &RuntimeConfig) -> PathBuf {
     config.state_root.join(DIRECTORY)
 }
@@ -56,21 +63,23 @@ fn open_record(path: &Path) -> Result<Option<File>> {
     }
 }
 
+// formal: core — Require the file and the bytes read to fit the original home binding limit. | persistent_home_rules::home_binding_size
 fn read_bytes(file: &File) -> Result<Vec<u8>> {
     let metadata = file.metadata().map_err(unavailable)?;
-    if !metadata.is_file() || metadata.len() > MAX_BYTES {
+    if !home_record_metadata(metadata.is_file(), false, metadata.len()) {
         return Err(invalid("home binding is not a bounded regular file"));
     }
     let mut bytes = Vec::new();
-    file.take(MAX_BYTES + 1)
+    file.take(home_binding_read_limit())
         .read_to_end(&mut bytes)
         .map_err(unavailable)?;
-    if bytes.len() as u64 > MAX_BYTES {
+    if !home_binding_size(bytes.len() as u64) {
         return Err(invalid("home binding exceeds its size bound"));
     }
     Ok(bytes)
 }
 
+// formal: core — Check the original initial inventory names before evaluating the observed lock or temporary files. | persistent_home_rules::home_initial_entry
 pub(super) fn uninitialized(config: &RuntimeConfig) -> Result<bool> {
     if !check_directory(&config.state_root)? {
         return Ok(true);
@@ -80,15 +89,18 @@ pub(super) fn uninitialized(config: &RuntimeConfig) -> Result<bool> {
         // A fresh supervisor acquires this empty lock before home creation;
         // its ownership record is published only after the home binding. A
         // missing binding alongside any actual writer record still refuses.
-        if entry.file_name() == "workspace-removal-writer-v1.lock" {
-            let metadata = std::fs::symlink_metadata(entry.path()).map_err(unavailable)?;
-            if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() != 0 {
-                return Err(invalid("home initialization writer lock is unsafe"));
+        match home_initial_entry(entry.file_name().as_encoded_bytes()) {
+            HomeInitialEntry::Writer => {
+                let metadata = std::fs::symlink_metadata(entry.path()).map_err(unavailable)?;
+                if !metadata.is_file()
+                    || metadata.file_type().is_symlink()
+                    || !writer_lock_size(metadata.len())
+                {
+                    return Err(invalid("home initialization writer lock is unsafe"));
+                }
             }
-            continue;
-        }
-        if entry.file_name() != DIRECTORY {
-            return Ok(false);
+            HomeInitialEntry::Directory => {}
+            HomeInitialEntry::Occupied => return Ok(false),
         }
     }
     if check_directory(&directory(config))? {
@@ -99,6 +111,7 @@ pub(super) fn uninitialized(config: &RuntimeConfig) -> Result<bool> {
     Ok(true)
 }
 
+// formal: core — Choose link or replacement and recheck any existing initial binding before removing the stage. | persistent_home_rules::home_binding_publish
 pub(super) fn publish(config: &RuntimeConfig, record: &Binding, initial: bool) -> Result<()> {
     record.validate(config)?;
     let root = directory(config);
@@ -110,27 +123,45 @@ pub(super) fn publish(config: &RuntimeConfig, record: &Binding, initial: bool) -
     let temporary = staged_path(&root, &bytes);
     stage_exact(&temporary, &bytes)?;
     let canonical = root.join(CANONICAL);
-    if initial {
-        // Publish without replacing any concurrently established ownership.
-        if let Err(error) = crate::fs_durability::hard_link(&temporary, &canonical) {
-            if error.kind() != std::io::ErrorKind::AlreadyExists
-                || read(config)?.as_ref() != Some(record)
-            {
-                return Err(unavailable(error));
+    match home_binding_publish(initial, temporary, canonical) {
+        HomeBindingPublish::Link(temporary, canonical) => {
+            // An existing record is authoritative until its decoded content matches the request.
+            let observed = match crate::fs_durability::hard_link(&temporary, &canonical) {
+                Ok(()) => HomeLinkResult::Published,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    HomeLinkResult::Exists(error)
+                }
+                Err(error) => HomeLinkResult::Failed(error),
+            };
+            match home_link_action(observed) {
+                HomeLinkAction::RemoveStage => {}
+                HomeLinkAction::InspectBinding(error) => {
+                    let existing = read(config)?;
+                    if !home_binding_retry(
+                        existing.as_ref().map(Binding::retry_record),
+                        record.retry_record(),
+                    ) {
+                        return Err(unavailable(error));
+                    }
+                }
+                HomeLinkAction::Refuse(error) => return Err(unavailable(error)),
             }
+            crate::fs_durability::remove_file(&temporary).map_err(unavailable)
         }
-        crate::fs_durability::remove_file(&temporary).map_err(unavailable)
-    } else {
-        crate::fs_durability::rename(&temporary, &canonical).map_err(unavailable)
+        HomeBindingPublish::Replace(temporary, canonical) => {
+            crate::fs_durability::rename(&temporary, &canonical).map_err(unavailable)
+        }
     }
 }
 
+// formal: no decision — Format the digest of the intended binding bytes into the existing temporary path.
 fn staged_path(root: &Path, bytes: &[u8]) -> PathBuf {
     // Native assignment publishes its lineage before lifecycle ingress can
     // accept an operation. Its exact binding bytes are stable across retries.
     root.join(format!(".home-{:x}.tmp", Sha256::digest(bytes)))
 }
 
+// formal: core — Write only the missing suffix after checking the exact staged prefix. | persistent_home_rules::home_binding_suffix
 fn stage_exact(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true).truncate(false);
@@ -142,49 +173,44 @@ fn stage_exact(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut file = options.open(path).map_err(unavailable)?;
     file.lock().map_err(unavailable)?;
     let staged = read_bytes(&file)?;
-    if !bytes.starts_with(&staged) {
-        return Err(invalid(
-            "staged home binding does not match its intended bytes",
-        ));
-    }
+    let offset = home_binding_suffix(bytes, &staged)
+        .ok_or_else(|| invalid("staged home binding does not match its intended bytes"))?;
     // The filename pins the complete bytes. A matching prefix is an
     // interrupted write and can be completed before publishing authority.
     file.seek(SeekFrom::End(0)).map_err(unavailable)?;
-    file.write_all(&bytes[staged.len()..])
+    file.write_all(&bytes[offset..])
         .and_then(|_| file.sync_all())
         .map_err(unavailable)
 }
 
+// formal: core — Preserve first refusal and return only the recognized bounded staged files. | persistent_home_rules::home_temporary_name
 fn temporary_files(config: &RuntimeConfig) -> Result<Vec<PathBuf>> {
     let mut paths = Vec::new();
     for (count, entry) in std::fs::read_dir(directory(config))
         .map_err(unavailable)?
         .enumerate()
     {
-        if count >= 32 {
+        if !home_inventory_index_fits(count) {
             return Err(invalid("home binding directory has too many entries"));
         }
         let entry = entry.map_err(unavailable)?;
         let name = entry.file_name();
-        if name == CANONICAL {
-            continue;
-        }
-        let name = name
-            .to_str()
-            .ok_or_else(|| invalid("home binding filename is invalid"))?;
-        let id = name
-            .strip_prefix(".home-")
-            .and_then(|s| s.strip_suffix(".tmp"));
-        if !id.is_some_and(|id| {
-            matches!(id.len(), 32 | 64)
-                && id
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        }) {
-            return Err(invalid("home binding directory has an unknown entry"));
+        match home_temporary_name(name.to_str().map(str::as_bytes)) {
+            HomeTemporary::Canonical => continue,
+            HomeTemporary::Staged => {}
+            HomeTemporary::InvalidEncoding => {
+                return Err(invalid("home binding filename is invalid"));
+            }
+            HomeTemporary::Unknown => {
+                return Err(invalid("home binding directory has an unknown entry"));
+            }
         }
         let metadata = std::fs::symlink_metadata(entry.path()).map_err(unavailable)?;
-        if !metadata.is_file() || metadata.file_type().is_symlink() || metadata.len() > MAX_BYTES {
+        if !home_record_metadata(
+            metadata.is_file(),
+            metadata.file_type().is_symlink(),
+            metadata.len(),
+        ) {
             return Err(invalid(
                 "unpublished home binding is not a bounded regular file",
             ));
@@ -194,6 +220,7 @@ fn temporary_files(config: &RuntimeConfig) -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
+// formal: no decision — Remove each file selected by the checked staged inventory.
 pub(super) fn clean_temporary(config: &RuntimeConfig) -> Result<()> {
     for path in temporary_files(config)? {
         crate::fs_durability::remove_file(&path).map_err(unavailable)?;
@@ -201,6 +228,7 @@ pub(super) fn clean_temporary(config: &RuntimeConfig) -> Result<()> {
     Ok(())
 }
 
+// formal: no decision — Map the original I/O error to the home binding response.
 fn unavailable(error: std::io::Error) -> RuntimeError {
     RuntimeError::unavailable(
         "persistent_home_unavailable",

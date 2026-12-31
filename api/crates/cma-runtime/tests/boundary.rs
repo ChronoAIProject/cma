@@ -1923,3 +1923,6 @@ mod ledger_storage_worker;
 
 #[path = "boundary/ledger_connection_rules.rs"]
 mod ledger_connection_rules;
+
+#[path = "boundary/persistent_home_rules.rs"]
+mod persistent_home_rules;

@@ -1,0 +1,7 @@
+--- a/src/persistent_home_rules_spec.rs
++++ b/src/persistent_home_rules_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn home_binding_size_rule(observed: u64, valid: bool) -> bool {
+-    valid <==> observed <= 4096
++    valid <==> observed < 4096
+ }
