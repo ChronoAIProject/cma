@@ -216,29 +216,46 @@ async fn a_refused_permit_request_reads_no_row() {
 #[tokio::test]
 async fn only_an_applied_write_is_committed() {
     use cma_core_store::retained_provider_readback::settlement::settle_retained_write;
+    use cma_core_store::retained_provider_readback::settlement_rules::{staged_write, StagedWrite};
     use cma_core_store::sandbox_transactions::ApplyError;
 
-    let kept: [(
-        Result<Confirmed<u8>, ApplyError>,
-        Result<Confirmed<u8>, SandboxStoreError>,
-    ); 5] = [
-        (Ok(Confirmed::Applied(1)), Ok(Confirmed::Applied(1))),
-        (Ok(Confirmed::Replayed(2)), Ok(Confirmed::Replayed(2))),
-        (Ok(Confirmed::StaleFence), Ok(Confirmed::StaleFence)),
-        (Ok(Confirmed::Superseded), Ok(Confirmed::Superseded)),
-        (
-            Err(ApplyError::Domain(SandboxStoreError::Conflict)),
-            Err(SandboxStoreError::Conflict),
-        ),
-    ];
-    for (staged, expected) in kept {
+    let conflict = || Err(ApplyError::Domain(SandboxStoreError::Conflict));
+    assert!(matches!(
+        staged_write::<u8, ApplyError>(Ok(Confirmed::Applied(1))),
+        StagedWrite::Commit(1)
+    ));
+    assert!(matches!(
+        staged_write::<u8, ApplyError>(Ok(Confirmed::Replayed(2))),
+        StagedWrite::Abort(Ok(Confirmed::Replayed(2)))
+    ));
+    assert!(matches!(
+        staged_write::<u8, ApplyError>(Ok(Confirmed::StaleFence)),
+        StagedWrite::Abort(Ok(Confirmed::StaleFence))
+    ));
+    assert!(matches!(
+        staged_write::<u8, ApplyError>(Ok(Confirmed::Superseded)),
+        StagedWrite::Abort(Ok(Confirmed::Superseded))
+    ));
+    assert!(matches!(
+        staged_write::<u8, ApplyError>(conflict()),
+        StagedWrite::Abort(Err(ApplyError::Domain(SandboxStoreError::Conflict)))
+    ));
+
+    // The driver refuses to end a transaction that never started. No result may
+    // then be reported as settled, and nothing is read back.
+    for staged in [
+        Ok(Confirmed::Applied(1)),
+        Ok(Confirmed::Replayed(2)),
+        Ok(Confirmed::StaleFence),
+        Ok(Confirmed::Superseded),
+        conflict(),
+    ] {
         let (_, _, mut session) = unreachable_session().await;
-        session.start_transaction().await.unwrap();
         let settled = settle_retained_write(&NoRows, &mut session, staged, |_| {
-            panic!("an answered commit is not read back")
+            panic!("only an unknown commit is read back")
         })
         .await;
-        assert_eq!(settled, expected);
+        assert!(matches!(settled, Err(SandboxStoreError::Unavailable(_))));
     }
 }
 
