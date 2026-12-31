@@ -2,6 +2,10 @@
 mod reservation;
 mod service;
 
+use cma_conversation_domain::lifecycle_report::turn_is_interruptible;
+use cma_conversation_domain::queued_promotion::{
+    input_is_promotable, valid_queued_promotion, QueuedPromotion,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -11,7 +15,10 @@ use super::{
     QueuedCancellationTarget, TargetedResponse,
 };
 use crate::ids::{AgentCommandId, AgentResponseId};
-use crate::sandbox::{Agent, AgentStatus, SandboxStatus};
+use crate::sandbox::{
+    task_status::{agent_state, sandbox_state},
+    Agent, SandboxStatus,
+};
 use crate::AgentId;
 
 pub use reservation::QueuedInterruptReservation;
@@ -45,12 +52,11 @@ pub struct AdmittedQueuedInterrupt {
 }
 
 pub(super) fn active_for_queued_interrupt(agent: &Agent, parent: SandboxStatus) -> bool {
-    parent == SandboxStatus::Active
-        && matches!(
-            agent.status,
-            AgentStatus::Working | AgentStatus::WaitingApproval
-        )
-        && agent.requested_stop_reason.is_none()
+    turn_is_interruptible(
+        sandbox_state(parent),
+        agent_state(agent.status),
+        agent.requested_stop_reason.is_some(),
+    )
 }
 
 fn fingerprint(
@@ -69,10 +75,12 @@ fn fingerprint(
 
 pub(super) fn promotable_input(record: &AdmittedAgentCommand) -> bool {
     let envelope = &record.receipt.envelope;
-    queued_input_editable_actor(record)
-        && envelope.is_ordinary_append()
-        && !envelope.has_startup_command_authority()
-        && envelope.command.task_acceptance().is_none()
+    input_is_promotable(
+        queued_input_editable_actor(record),
+        envelope.is_ordinary_append(),
+        envelope.has_startup_command_authority(),
+        envelope.command.task_acceptance().is_some(),
+    )
 }
 
 fn priority_message(
@@ -103,32 +111,41 @@ impl QueuedInterruptBinding {
         let cancel = &control.record.receipt.envelope;
         let sent = &pair.message.receipt.envelope;
         let queued = &response.receipt.envelope;
-        if self.schema_version != 1
-            || self.command_id != cancel.command_id
-            || cancel.command != AgentCommand::Interrupt
-            || self.successor_command_id != sent.command_id
-            || pair.message.receipt.response_id.as_ref() != Some(&self.successor_response_id)
-            || self.successor_response_id == self.source.response_id
-            || self.successor_response_id == control.binding.response_id
-            || self.source.source_command_id != queued.command_id
-            || self.source.source_command_id == control.binding.response_command_id
-            || self.source.response_id == control.binding.response_id
-            || response.receipt.response_id.as_ref() != Some(&self.source.response_id)
-            || [queued, sent].iter().any(|other| {
-                other.command_id == cancel.command_id
-                    || other.agent_id != cancel.agent_id
-                    || other.owner != cancel.owner
-                    || other.actor != cancel.actor
-            })
-            || queued.command_id == sent.command_id
-            || response.status != AgentResponseStatus::Cancelled
-            || response.target_turn.is_some()
-            || response.work != CommandWorkState::default()
-            || self.source.expected_command_revision.checked_add(1) != Some(response.revision)
-            || response
+        let named = self.command_id == cancel.command_id
+            && cancel.command == AgentCommand::Interrupt
+            && self.successor_command_id == sent.command_id
+            && pair.message.receipt.response_id.as_ref() == Some(&self.successor_response_id)
+            && self.source.source_command_id == queued.command_id
+            && response.receipt.response_id.as_ref() == Some(&self.source.response_id);
+        let distinct = self.successor_response_id != self.source.response_id
+            && self.successor_response_id != control.binding.response_id
+            && self.source.source_command_id != control.binding.response_command_id
+            && self.source.response_id != control.binding.response_id
+            && queued.command_id != sent.command_id
+            && [queued, sent]
+                .iter()
+                .all(|other| other.command_id != cancel.command_id);
+        let same_actor = [queued, sent].iter().all(|other| {
+            other.agent_id == cancel.agent_id
+                && other.owner == cancel.owner
+                && other.actor == cancel.actor
+        });
+        let promotion = QueuedPromotion {
+            version: self.schema_version,
+            named,
+            distinct,
+            same_actor,
+            cancelled_unstarted: response.status == AgentResponseStatus::Cancelled
+                && response.target_turn.is_none()
+                && response.work == CommandWorkState::default(),
+            expected: self.source.expected_command_revision,
+            revision: response.revision,
+            edited: response
                 .queued_input
                 .as_ref()
-                .is_some_and(|edit| edit.command_revision > self.source.expected_command_revision)
+                .map(|edit| edit.command_revision),
+        };
+        if !valid_queued_promotion(promotion)
             || priority_message(response, control.binding.turn_sequence)
                 .map_err(|_| CommandLedgerError::Corrupt)?
                 != sent.command

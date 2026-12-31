@@ -9,6 +9,9 @@ use crate::sandbox::{
         AgentResponseCapture, AgentResponseLogStore,
     },
 };
+use cma_conversation_domain::response_source::{
+    output_memo_use, remembers_covered_read, OutputMemoUse,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, serde::Serialize)]
@@ -65,12 +68,14 @@ impl<'a> MemoReader<'a> {
         };
         // A bound read may reuse only a complete operation from a capture
         // certified for this binding. Never extend it with another snapshot.
-        if let Some(memo) = flight.get::<Memo>(memo_key).filter(|memo| {
-            memo.binding.as_ref() == binding
-                && (binding.is_none()
-                    || operation_key.is_some_and(|key| memo.covered_reads.contains(&key)))
-        }) {
-            if operation_key.is_some_and(|key| !memo.covered_reads.contains(&key)) {
+        let kept = flight.get::<Memo>(memo_key).map(|memo| {
+            let covered = operation_key.map(|key| memo.covered_reads.contains(&key));
+            let same_binding = memo.binding.as_ref() == binding;
+            let serves = output_memo_use(same_binding, binding.is_some(), covered);
+            (memo, serves)
+        });
+        if let Some((memo, serves)) = kept.filter(|(_, serves)| *serves != OutputMemoUse::Miss) {
+            if serves == OutputMemoUse::Compare {
                 let captured = mode
                     .open(store, agent, turn, binding)
                     .await
@@ -143,7 +148,9 @@ impl<'a> MemoReader<'a> {
         let key = self.operation_key;
         move |flight| {
             let mut memo = memo.lock().unwrap().clone();
-            if let Some(key) = key.filter(|_| memo.cacheable && memo.covered_reads.len() < 64) {
+            if let Some(key) =
+                key.filter(|_| remembers_covered_read(memo.cacheable, memo.covered_reads.len()))
+            {
                 memo.covered_reads.insert(key);
             }
             if memo.bytes() <= crate::sandbox::agent_observation::MAX_PAGE_BYTES {

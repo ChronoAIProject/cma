@@ -1,3 +1,8 @@
+use cma_conversation_domain::lifecycle_states::{AgentState, SandboxState};
+use cma_conversation_domain::task_progress::{
+    agent_task_progress, gap_damages_turn, has_open_task_work, inside_recorded_log,
+    logged_task_progress, task_in_sandbox, CompletedTurn, TaskLogEvent, TaskProgress,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{Agent, AgentLogEntry, AgentLogKind, AgentStatus, SandboxStatus};
@@ -17,24 +22,77 @@ pub enum AgentTaskStatus {
     Unknown,
 }
 
+/// Name the Sandbox status for the conversation rules, one to one.
+pub(in crate::sandbox) const fn sandbox_state(status: SandboxStatus) -> SandboxState {
+    match status {
+        SandboxStatus::Provisioning => SandboxState::Provisioning,
+        SandboxStatus::Active => SandboxState::Active,
+        SandboxStatus::Pausing => SandboxState::Pausing,
+        SandboxStatus::Paused => SandboxState::Paused,
+        SandboxStatus::Reviving => SandboxState::Reviving,
+        SandboxStatus::Rotating => SandboxState::Rotating,
+        SandboxStatus::Retiring => SandboxState::Retiring,
+        SandboxStatus::Failed => SandboxState::Failed,
+        SandboxStatus::Retired => SandboxState::Retired,
+    }
+}
+
+/// Name the Agent status for the conversation rules, one to one.
+pub(in crate::sandbox) const fn agent_state(status: AgentStatus) -> AgentState {
+    match status {
+        AgentStatus::Starting => AgentState::Starting,
+        AgentStatus::Ready => AgentState::Ready,
+        AgentStatus::Working => AgentState::Working,
+        AgentStatus::WaitingApproval => AgentState::WaitingApproval,
+        AgentStatus::Paused => AgentState::Paused,
+        AgentStatus::Stopping => AgentState::Stopping,
+        AgentStatus::Stopped => AgentState::Stopped,
+        AgentStatus::Restarting => AgentState::Restarting,
+        AgentStatus::Deleting => AgentState::Deleting,
+        AgentStatus::Failed => AgentState::Failed,
+        AgentStatus::Deleted => AgentState::Deleted,
+    }
+}
+
+impl From<TaskProgress> for AgentTaskStatus {
+    fn from(progress: TaskProgress) -> Self {
+        match progress {
+            TaskProgress::NotStarted => Self::NotStarted,
+            TaskProgress::Completed => Self::Completed,
+            TaskProgress::Working => Self::Working,
+            TaskProgress::WaitingApproval => Self::WaitingApproval,
+            TaskProgress::Starting => Self::Starting,
+            TaskProgress::Paused => Self::Paused,
+            TaskProgress::Stopped => Self::Stopped,
+            TaskProgress::Failed => Self::Failed,
+            TaskProgress::Unknown => Self::Unknown,
+        }
+    }
+}
+
+impl From<AgentTaskStatus> for TaskProgress {
+    fn from(status: AgentTaskStatus) -> Self {
+        match status {
+            AgentTaskStatus::NotStarted => Self::NotStarted,
+            AgentTaskStatus::Completed => Self::Completed,
+            AgentTaskStatus::Working => Self::Working,
+            AgentTaskStatus::WaitingApproval => Self::WaitingApproval,
+            AgentTaskStatus::Starting => Self::Starting,
+            AgentTaskStatus::Paused => Self::Paused,
+            AgentTaskStatus::Stopped => Self::Stopped,
+            AgentTaskStatus::Failed => Self::Failed,
+            AgentTaskStatus::Unknown => Self::Unknown,
+        }
+    }
+}
+
 impl AgentTaskStatus {
     pub fn in_sandbox(self, sandbox: &super::Sandbox) -> Self {
         self.for_sandbox_status(sandbox.status)
     }
 
     fn for_sandbox_status(self, status: SandboxStatus) -> Self {
-        if matches!(self, Self::Failed | Self::Stopped) {
-            return self;
-        }
-        match status {
-            SandboxStatus::Active => self,
-            SandboxStatus::Paused | SandboxStatus::Pausing => Self::Paused,
-            SandboxStatus::Failed => Self::Failed,
-            SandboxStatus::Retiring | SandboxStatus::Retired => Self::Stopped,
-            SandboxStatus::Provisioning | SandboxStatus::Reviving | SandboxStatus::Rotating => {
-                Self::Starting
-            }
-        }
+        task_in_sandbox(self.into(), sandbox_state(status)).into()
     }
 
     pub fn relevant(kind: &AgentLogKind) -> bool {
@@ -73,9 +131,7 @@ impl AgentTaskStatus {
     }
 
     pub fn observed_turn(agent: &Agent, latest: Option<&AgentLogEntry>) -> Option<u64> {
-        let entry = latest.filter(|entry| {
-            entry.agent_id == agent.id && entry.seq <= agent.conversation.last_seq
-        })?;
+        let entry = latest.filter(|entry| recorded(agent, entry))?;
         match entry.kind {
             AgentLogKind::TurnStarted { turn_sequence, .. }
             | AgentLogKind::TurnCompleted { turn_sequence }
@@ -91,81 +147,66 @@ impl AgentTaskStatus {
         gap: Option<&AgentLogEntry>,
         pending_work: bool,
     ) -> Self {
-        match agent.status {
-            AgentStatus::Starting | AgentStatus::Restarting => return Self::Starting,
-            AgentStatus::Working => return Self::Working,
-            AgentStatus::WaitingApproval => return Self::WaitingApproval,
-            AgentStatus::Paused => return Self::Paused,
-            AgentStatus::Stopping
-            | AgentStatus::Stopped
-            | AgentStatus::Deleting
-            | AgentStatus::Deleted => return Self::Stopped,
-            AgentStatus::Failed => return Self::Failed,
-            AgentStatus::Ready => (),
+        if let Some(progress) = agent_task_progress(agent_state(agent.status)) {
+            return progress.into();
         }
-        if pending_work
-            || agent.conversation.active_turn.is_some()
-            || agent
-                .conversation
-                .queued_messages
-                .iter()
-                .any(|message| message.state != super::QueuedMessageState::Delivered)
-            || agent
-                .conversation
-                .operation
-                .as_ref()
-                .is_some_and(|operation| {
-                    matches!(
-                        operation.state,
-                        super::AgentOperationDelivery::DispatchFenced
-                            | super::AgentOperationDelivery::WriteConfirmed
-                            | super::AgentOperationDelivery::RecoveryRequired
-                    )
-                })
-            || agent
-                .conversation
-                .first_message
-                .as_ref()
-                .is_some_and(|message| !message.is_terminal())
-        {
+        let conversation = &agent.conversation;
+        let queued = conversation
+            .queued_messages
+            .iter()
+            .any(|message| message.state != super::QueuedMessageState::Delivered);
+        let unconfirmed = conversation.operation.as_ref().is_some_and(|operation| {
+            matches!(
+                operation.state,
+                super::AgentOperationDelivery::DispatchFenced
+                    | super::AgentOperationDelivery::WriteConfirmed
+                    | super::AgentOperationDelivery::RecoveryRequired
+            )
+        });
+        let first = conversation.first_message.as_ref();
+        if has_open_task_work(
+            pending_work,
+            conversation.active_turn,
+            queued,
+            unconfirmed,
+            first.is_some_and(|message| !message.is_terminal()),
+        ) {
             return Self::Working;
         }
-        let Some(latest) = latest
-            .filter(|entry| entry.agent_id == agent.id && entry.seq <= agent.conversation.last_seq)
-        else {
+        let Some(latest) = latest.filter(|entry| recorded(agent, entry)) else {
             return Self::Unknown;
         };
-        match latest.kind {
-            AgentLogKind::Created { .. } => Self::NotStarted,
+        let (event, completed) = match latest.kind {
+            AgentLogKind::Created { .. } => (TaskLogEvent::Created, None),
             AgentLogKind::TurnCompleted { turn_sequence } => {
-                if gap.is_some_and(|gap| {
-                    gap.agent_id == agent.id
-                        && gap.seq > turn_sequence
-                        && gap.seq < latest.seq
-                        && matches!(gap.kind, AgentLogKind::ConversationGap { .. })
-                }) {
-                    return Self::Failed;
-                }
-                match agent
-                    .conversation
-                    .first_message
-                    .as_ref()
-                    .filter(|message| message.turn_sequence == Some(turn_sequence))
-                {
-                    Some(message) => match message.purpose {
-                        Some(super::FirstMessagePurpose::Setup) => Self::NotStarted,
-                        Some(super::FirstMessagePurpose::Task) => Self::Completed,
-                        None => Self::Unknown,
-                    },
-                    None => Self::Completed,
-                }
+                (TaskLogEvent::TurnCompleted, Some(turn_sequence))
             }
-            AgentLogKind::TurnFailed { .. } => Self::Failed,
-            AgentLogKind::TurnInterrupted { .. } => Self::Stopped,
-            AgentLogKind::TurnStarted { .. } => Self::Working,
-            _ => Self::Unknown,
-        }
+            AgentLogKind::TurnFailed { .. } => (TaskLogEvent::TurnFailed, None),
+            AgentLogKind::TurnInterrupted { .. } => (TaskLogEvent::TurnInterrupted, None),
+            AgentLogKind::TurnStarted { .. } => (TaskLogEvent::TurnStarted, None),
+            _ => (TaskLogEvent::Other, None),
+        };
+        let damaged = completed.zip(gap).is_some_and(|(turn, gap)| {
+            matches!(gap.kind, AgentLogKind::ConversationGap { .. })
+                && gap_damages_turn(gap.agent_id == agent.id, turn, gap.seq, latest.seq)
+        });
+        let purpose = first
+            .filter(|message| completed.is_some() && message.turn_sequence == completed)
+            .map_or(CompletedTurn::Later, |message| match message.purpose {
+                Some(super::FirstMessagePurpose::Setup) => CompletedTurn::Setup,
+                Some(super::FirstMessagePurpose::Task) => CompletedTurn::Task,
+                None => CompletedTurn::Unnamed,
+            });
+        logged_task_progress(event, damaged, purpose).into()
     }
+}
+
+fn recorded(agent: &Agent, entry: &AgentLogEntry) -> bool {
+    inside_recorded_log(
+        entry.agent_id == agent.id,
+        entry.seq,
+        agent.conversation.last_seq,
+    )
 }
 
 #[cfg(test)]

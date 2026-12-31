@@ -7,6 +7,7 @@ use crate::sandbox::agent_io::{
     ControlRevisionPolicy, InterruptingMessageReservation, QueuedInputRevision,
     TargetedControlBinding, TargetedControlReservation, AGENT_IO_SCHEMA_VERSION,
 };
+use crate::sandbox::AgentStatus;
 use crate::sandbox::{store::SandboxMutationGuard, tests, AgentOperationDelivery};
 use std::time::{Duration, SystemTime};
 

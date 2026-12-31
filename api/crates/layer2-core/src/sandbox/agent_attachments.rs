@@ -1,11 +1,15 @@
 //! Owner-selected files uploaded into the Agent's retained environment.
-use super::{AgentStatus, Sandbox, WorkspaceStatus, WorktreeStatus};
+use super::{task_status::agent_state, Sandbox, WorkspaceStatus, WorktreeStatus};
 use crate::{
     resource_access::{
         AuthorizedResource, CallerContext, ResourceAccessError, ResourceAccessService,
         ResourceAccessSnapshot, ResourceAccessStoreError, ResourceCapability, ResourceTarget,
     },
     AgentId, Caller,
+};
+use cma_conversation_domain::attachment_admission::{
+    attachment_fits, attachment_runtime_is_ready, attachment_target_is_ready, valid_attachment_id,
+    valid_attachment_key, valid_attachment_media_type,
 };
 use layer3_adapter::{
     AdapterError, AgentAttachmentRequest, AgentSlot, RuntimeHandle, RuntimeStatusRequest,
@@ -16,7 +20,7 @@ use std::{sync::Arc, time::Duration};
 
 mod authorization;
 
-pub const MAX_ATTACHMENT_BYTES: usize = 20 * 1024 * 1024;
+pub use cma_conversation_domain::attachment_admission::MAX_ATTACHMENT_BYTES;
 pub const ATTACHMENT_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, thiserror::Error)]
@@ -150,11 +154,7 @@ impl AgentAttachmentService {
             media_type,
         } = metadata;
         let name = sanitize_name(name)?;
-        if key.is_empty()
-            || key.len() > 255
-            || !key.bytes().all(|b| (0x21..=0x7e).contains(&b))
-            || !valid_media_type(media_type)
-        {
+        if !valid_attachment_key(key) || !valid_media_type(media_type) {
             return Err(AttachmentError::Invalid);
         }
         let authorized = self
@@ -201,11 +201,7 @@ impl AgentAttachmentService {
             .map_err(|_| AttachmentError::Conflict)?;
         if parent.command.external_event().is_none()
             || parent.continuation.is_some()
-            || !attachment_id.starts_with("att_")
-            || attachment_id.len() != 68
-            || !attachment_id[4..]
-                .bytes()
-                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            || !valid_attachment_id(&attachment_id)
             || !valid_media_type(metadata.media_type)
         {
             return Err(AttachmentError::Invalid);
@@ -231,7 +227,7 @@ impl AgentAttachmentService {
         admission: AttachmentAdmission,
         bytes: Vec<u8>,
     ) -> Result<AgentAttachment, AttachmentError> {
-        if bytes.len() > MAX_ATTACHMENT_BYTES {
+        if !attachment_fits(bytes.len()) {
             return Err(AttachmentError::TooLarge);
         }
         tokio::time::timeout_at(admission.deadline, self.upload_inner(admission, bytes))
@@ -340,11 +336,12 @@ impl AttachmentWriter for RuntimeAttachmentWriter {
         if !status.agent_attachment_upload {
             return Err(AttachmentError::Unsupported);
         }
-        if runtime.boot_id.as_deref() != Some(status.boot_id.as_str())
-            || !status.installation_ready
-            || !status.credential_ready
-            || status.restore_pending
-        {
+        if !attachment_runtime_is_ready(
+            runtime.boot_id.as_deref() == Some(status.boot_id.as_str()),
+            status.installation_ready,
+            status.credential_ready,
+            status.restore_pending,
+        ) {
             return Err(AttachmentError::NotReady);
         }
         let request = AgentAttachmentRequest {
@@ -375,24 +372,26 @@ impl AttachmentWriter for RuntimeAttachmentWriter {
 
 fn available(snapshot: &ResourceAccessSnapshot) -> Result<(), AttachmentError> {
     let lineage = &snapshot.lineage;
-    if !lineage.sandbox.status.accepts_work()
-        || !lineage.agent.as_ref().is_some_and(|a| {
-            matches!(
-                a.status,
-                AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-            ) && a.deleted_at.is_none()
-                && a.requested_stop_reason.is_none()
-                && a.stopped_at.is_none()
-        })
-        || !lineage
-            .worktree
-            .as_ref()
-            .is_some_and(|w| w.status == WorktreeStatus::Ready)
-        || !lineage
-            .workspace
-            .as_ref()
-            .is_some_and(|w| w.status == WorkspaceStatus::Ready)
-    {
+    let workspace = lineage
+        .workspace
+        .as_ref()
+        .is_some_and(|w| w.status == WorkspaceStatus::Ready);
+    let worktree = lineage
+        .worktree
+        .as_ref()
+        .is_some_and(|w| w.status == WorktreeStatus::Ready);
+    let ready = lineage.agent.as_ref().is_some_and(|agent| {
+        attachment_target_is_ready(
+            lineage.sandbox.status.accepts_work(),
+            workspace,
+            worktree,
+            agent_state(agent.status),
+            agent.deleted_at.is_some()
+                || agent.requested_stop_reason.is_some()
+                || agent.stopped_at.is_some(),
+        )
+    });
+    if !ready {
         return Err(AttachmentError::NotReady);
     }
     Ok(())
@@ -457,13 +456,5 @@ pub fn sanitize_name(value: &str) -> Result<String, AttachmentError> {
     Ok(name)
 }
 pub fn valid_media_type(value: &str) -> bool {
-    value.len() <= 127
-        && value.split_once('/').is_some_and(|(kind, subtype)| {
-            !kind.is_empty()
-                && !subtype.is_empty()
-                && kind
-                    .bytes()
-                    .chain(subtype.bytes())
-                    .all(|b| b.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&b))
-        })
+    valid_attachment_media_type(value)
 }

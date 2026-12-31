@@ -126,6 +126,8 @@ mod message_checkpoint;
 #[path = "boundary/pending_approvals.rs"]
 mod pending_approvals;
 
+#[path = "boundary/attachment_admission.rs"]
+mod attachment_admission;
 #[path = "boundary/capacity_settlement.rs"]
 mod capacity_settlement;
 #[path = "boundary/capture_replay.rs"]
@@ -140,6 +142,8 @@ mod command_evidence;
 mod dispatch_evidence;
 #[path = "boundary/feedback_page.rs"]
 mod feedback_page;
+#[path = "boundary/lifecycle_report.rs"]
+mod lifecycle_report;
 #[path = "boundary/live_fragment_text.rs"]
 mod live_fragment_text;
 #[path = "boundary/mutation_admission.rs"]
@@ -150,6 +154,8 @@ mod output_evidence;
 mod output_pages;
 #[path = "boundary/queued_dispatch.rs"]
 mod queued_dispatch;
+#[path = "boundary/queued_promotion.rs"]
+mod queued_promotion;
 #[path = "boundary/read_evidence.rs"]
 mod read_evidence;
 #[path = "boundary/receipt_position.rs"]
@@ -158,6 +164,8 @@ mod receipt_position;
 mod recheck_pace;
 #[path = "boundary/replay_bounds.rs"]
 mod replay_bounds;
+#[path = "boundary/response_source.rs"]
+mod response_source;
 #[path = "boundary/semantic_output.rs"]
 mod semantic_output;
 #[path = "boundary/source_cache.rs"]
@@ -166,6 +174,8 @@ mod source_cache;
 mod suggestions;
 #[path = "boundary/task_activity.rs"]
 mod task_activity;
+#[path = "boundary/task_progress.rs"]
+mod task_progress;
 #[path = "boundary/title_custody.rs"]
 mod title_custody;
 #[path = "boundary/title_effect_claim.rs"]
