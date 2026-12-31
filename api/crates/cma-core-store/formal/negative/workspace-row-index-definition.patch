@@ -1,0 +1,7 @@
+--- a/src/workspaces/rules_spec.rs
++++ b/src/workspaces/rules_spec.rs
+@@ -46,3 +46,3 @@
+ pub open spec fn origin_index_rule(stored: StoredColumn<i64>, value: Option<u16>, agrees: bool) -> bool {
+-    agrees <==> match value {
++    agrees ==> match value {
+         Some(index) => stored matches StoredColumn::Value(column) && column as int == index as int,

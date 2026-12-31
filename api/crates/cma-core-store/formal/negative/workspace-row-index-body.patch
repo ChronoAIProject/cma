@@ -1,0 +1,7 @@
+--- a/src/workspaces/rules.rs
++++ b/src/workspaces/rules.rs
+@@ -151,3 +151,3 @@
+     match (stored, value) {
+-        (StoredColumn::Value(stored), Some(value)) => stored == value as i64,
++        (StoredColumn::Value(stored), Some(value)) => stored >= value as i64,
+         (StoredColumn::Null, None) => true,
