@@ -7,8 +7,9 @@ use super::{
     AuthMode, AuthState,
 };
 use crate::rules::{
-    runtime_reader_audience_matches, runtime_reader_subject_matches, worker_ingress,
-    worker_verification, WorkerAudience, WorkerIngress, WorkerRequest, WorkerVerification,
+    runtime_reader_audience_matches, runtime_reader_subject_matches, worker_dispatch,
+    worker_ingress, worker_target, WorkerAudience, WorkerDispatch, WorkerIngress, WorkerRequest,
+    WorkerTarget,
 };
 use axum::{
     extract::Request,
@@ -72,16 +73,23 @@ pub(super) async fn attach(auth: &AuthState, mut request: Request, next: Next) -
     let Some(subject) = service_subject(&token) else {
         return observation.rejected(rejected(auth.http_projection, projection));
     };
-    let audit = request.uri().path() == cma_service_auth::request_audit::PATH;
+    let target = worker_target(
+        projection,
+        request.uri().path(),
+        cma_service_auth::request_audit::PATH,
+    );
     let verified = async {
-        if projection {
-            verify_projection(auth, &token, &subject).await
-        } else {
-            verify(auth, &token, &subject, audit).await
+        match target {
+            WorkerTarget::RuntimeRead => verify_projection(auth, &token, &subject).await,
+            WorkerTarget::AuditWrite => verify(auth, &token, &subject, true).await,
+            WorkerTarget::Gateway => verify(auth, &token, &subject, false).await,
         }
     };
-    match worker_verification(tokio::time::timeout(Duration::from_secs(2), verified).await) {
-        WorkerVerification::Verified(subject) => {
+    match worker_dispatch(
+        target,
+        tokio::time::timeout(Duration::from_secs(2), verified).await,
+    ) {
+        WorkerDispatch::Verified(subject, target) => {
             if let Some(response) = auth
                 .account_gate(
                     request.method().as_str(),
@@ -99,41 +107,35 @@ pub(super) async fn attach(auth: &AuthState, mut request: Request, next: Next) -
                 request.extensions_mut(),
                 IdentityMarker::Subject(subject.clone()),
             );
-            if projection {
-                auth.http_projection.attach(
+            match target {
+                WorkerTarget::RuntimeRead => auth.http_projection.attach(
                     request.extensions_mut(),
                     IdentityMarker::RuntimeSwitchReader,
-                );
-            } else if audit {
-                request
-                    .extensions_mut()
-                    .insert(VerifiedAuditWriter(subject));
-            } else {
-                auth.http_projection.attach(
+                ),
+                WorkerTarget::AuditWrite => {
+                    request
+                        .extensions_mut()
+                        .insert(VerifiedAuditWriter(subject));
+                }
+                WorkerTarget::Gateway => auth.http_projection.attach(
                     request.extensions_mut(),
                     IdentityMarker::GatewayService(subject),
-                );
+                ),
             }
             next.run(request).await
         }
-        WorkerVerification::Forbidden => observation.rejected(auth.http_projection.refusal(Refusal::Worker(
-            StatusCode::FORBIDDEN,
-            if projection {
-                "runtime_switch_forbidden"
-            } else {
-                "worker_classifier_forbidden"
-            },
-            "Current Gateway machine service authority is required.",
-        ))),
-        WorkerVerification::Unavailable => {
+        WorkerDispatch::Forbidden(code) => {
+            observation.rejected(auth.http_projection.refusal(Refusal::Worker(
+                StatusCode::FORBIDDEN,
+                code,
+                "Current Gateway machine service authority is required.",
+            )))
+        }
+        WorkerDispatch::Unavailable(code) => {
             observation.finish("unavailable", Consumer::Unknown);
             auth.http_projection.refusal(Refusal::Worker(
                 StatusCode::SERVICE_UNAVAILABLE,
-                if projection {
-                    "runtime_switch_unavailable"
-                } else {
-                    "worker_classifier_unavailable"
-                },
+                code,
                 "Gateway machine service authority is temporarily unavailable.",
             ))
         }

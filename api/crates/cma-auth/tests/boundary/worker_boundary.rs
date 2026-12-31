@@ -84,3 +84,38 @@ fn runtime_reader_requires_exact_nonempty_audience_and_text_members() {
     assert!(!runtime_reader_audience_matches(Missing, "runtime"));
     assert!(!runtime_reader_audience_matches(Text(""), ""));
 }
+
+#[test]
+fn worker_target_preserves_runtime_precedence() {
+    use cma_auth::rules::{worker_target, WorkerTarget::*};
+
+    assert_eq!(worker_target(true, "/same", "/same"), RuntimeRead);
+    assert_eq!(worker_target(false, "/same", "/same"), AuditWrite);
+    assert_eq!(worker_target(false, "/same/extra", "/same"), Gateway);
+}
+
+#[test]
+fn worker_dispatch_keeps_the_subject_route_and_refusal_code() {
+    use cma_auth::rules::{worker_dispatch, WorkerDispatch::*, WorkerTarget::*};
+
+    assert_eq!(
+        worker_dispatch::<_, u64>(AuditWrite, Ok(Ok(Some(29u64)))),
+        Verified(29, AuditWrite)
+    );
+    assert_eq!(
+        worker_dispatch::<u64, u64>(RuntimeRead, Ok(Ok(None))),
+        Forbidden("runtime_switch_forbidden")
+    );
+    assert_eq!(
+        worker_dispatch::<u64, u64>(AuditWrite, Ok(Ok(None))),
+        Forbidden("worker_classifier_forbidden")
+    );
+    assert_eq!(
+        worker_dispatch::<u64, _>(Gateway, Err(19u64)),
+        Unavailable("worker_classifier_unavailable")
+    );
+    assert_eq!(
+        worker_dispatch::<u64, u64>(RuntimeRead, Ok(Err(()))),
+        Unavailable("runtime_switch_unavailable")
+    );
+}

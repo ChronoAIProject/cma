@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -313,3 +313,3 @@
+         WorkerDispatch::Forbidden(code) => received == Ok(Ok(None))
+-            && code@ == (if runtime { "runtime_switch_forbidden"@ } else { "worker_classifier_forbidden"@ }),
++            && (code@ == "worker_classifier_forbidden"@ || (runtime && code@ == "runtime_switch_forbidden"@)),
+         WorkerDispatch::Unavailable(code) =>

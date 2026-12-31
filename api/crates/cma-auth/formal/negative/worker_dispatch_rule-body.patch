@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -521,3 +521,3 @@
+     match worker_verification(received) {
+-        WorkerVerification::Verified(subject) => WorkerDispatch::Verified(subject, target),
++        WorkerVerification::Verified(subject) => WorkerDispatch::Verified(subject, WorkerTarget::Gateway),
+         WorkerVerification::Forbidden => WorkerDispatch::Forbidden(if runtime {

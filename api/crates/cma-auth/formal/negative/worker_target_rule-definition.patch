@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -300,3 +300,3 @@
+         WorkerTarget::RuntimeRead => runtime_read,
+-        WorkerTarget::AuditWrite => !runtime_read && path@ == audit_path@,
++        WorkerTarget::AuditWrite => path@ == audit_path@,
+         WorkerTarget::Gateway => !runtime_read && path@ != audit_path@,

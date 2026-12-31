@@ -293,6 +293,31 @@ pub open spec fn worker_verification_rule<T, E>(
     }
 }
 
+pub open spec fn worker_target_rule(
+    runtime_read: bool, path: &str, audit_path: &str, target: WorkerTarget,
+) -> bool {
+    match target {
+        WorkerTarget::RuntimeRead => runtime_read,
+        WorkerTarget::AuditWrite => !runtime_read && path@ == audit_path@,
+        WorkerTarget::Gateway => !runtime_read && path@ != audit_path@,
+    }
+}
+
+pub open spec fn worker_dispatch_rule<T, E>(
+    target: WorkerTarget, received: Result<Result<Option<T>, ()>, E>, dispatch: WorkerDispatch<T>,
+) -> bool {
+    let runtime = target is RuntimeRead;
+    match dispatch {
+        WorkerDispatch::Verified(subject, actual_target) =>
+            received == Ok(Ok(Some(subject))) && actual_target == target,
+        WorkerDispatch::Forbidden(code) => received == Ok(Ok(None))
+            && code@ == (if runtime { "runtime_switch_forbidden"@ } else { "worker_classifier_forbidden"@ }),
+        WorkerDispatch::Unavailable(code) =>
+            (received is Err || (received matches Ok(read) && read is Err))
+            && code@ == (if runtime { "runtime_switch_unavailable"@ } else { "worker_classifier_unavailable"@ }),
+    }
+}
+
 pub open spec fn runtime_reader_subject_rule(bound: &str, requested: &str) -> bool {
     bound@ == requested@
 }

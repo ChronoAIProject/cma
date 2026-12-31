@@ -479,6 +479,60 @@ pub fn worker_verification<T, E>(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorkerTarget {
+    RuntimeRead,
+    AuditWrite,
+    Gateway,
+}
+
+// Rule — The admitted runtime route wins; otherwise only the exact audit path authorizes an audit write.
+#[cfg_attr(verus_keep_ghost, verus_spec(target =>
+    ensures worker_target_rule(runtime_read, path, audit_path, target),
+))]
+pub fn worker_target(runtime_read: bool, path: &str, audit_path: &str) -> WorkerTarget {
+    if runtime_read {
+        WorkerTarget::RuntimeRead
+    } else if path == audit_path {
+        WorkerTarget::AuditWrite
+    } else {
+        WorkerTarget::Gateway
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorkerDispatch<T> {
+    Verified(T, WorkerTarget),
+    Forbidden(&'static str),
+    Unavailable(&'static str),
+}
+
+// Rule — Carry the original verified subject and route, or issue the exact refusal for that route.
+#[cfg_attr(verus_keep_ghost, verus_spec(dispatch =>
+    ensures worker_dispatch_rule(target, received, dispatch),
+))]
+pub fn worker_dispatch<T, E>(
+    target: WorkerTarget,
+    received: Result<Result<Option<T>, ()>, E>,
+) -> WorkerDispatch<T> {
+    let runtime = matches!(target, WorkerTarget::RuntimeRead);
+    match worker_verification(received) {
+        WorkerVerification::Verified(subject) => WorkerDispatch::Verified(subject, target),
+        WorkerVerification::Forbidden => WorkerDispatch::Forbidden(if runtime {
+            "runtime_switch_forbidden"
+        } else {
+            "worker_classifier_forbidden"
+        }),
+        WorkerVerification::Unavailable => WorkerDispatch::Unavailable(if runtime {
+            "runtime_switch_unavailable"
+        } else {
+            "worker_classifier_unavailable"
+        }),
+    }
+}
+
 // Rule — The configured runtime reader must name the exact requested subject.
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
     ensures allowed == runtime_reader_subject_rule(bound, requested),

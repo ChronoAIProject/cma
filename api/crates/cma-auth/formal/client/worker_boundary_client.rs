@@ -80,4 +80,20 @@ pub fn check_runtime_reader_audience(audience: WorkerAudience, expected: &str) {
     assert((actual ==> expected@.len() > 0) && string && list && !mixed && !empty && !missing && !unconfigured); // checks runtime_reader_audience_rule with worker_boundary_client::check_runtime_reader_audience in worker_boundary::runtime_reader_requires_exact_nonempty_audience_and_text_members
 }
 
+pub fn check_worker_target(path: &str, audit_path: &str) {
+    let actual = worker_target(false, path, audit_path);
+    let shared_path = worker_target(true, "/same", "/same");
+    let write = worker_target(false, "/same", "/same");
+    let other = worker_target(false, "/same/extra", "/same");
+    assert((actual is AuditWrite <==> path@ == audit_path@) && shared_path is RuntimeRead && write is AuditWrite && other is Gateway); // checks worker_target_rule with worker_boundary_client::check_worker_target in worker_boundary::worker_target_preserves_runtime_precedence
+}
+
+pub fn check_worker_dispatch(target: WorkerTarget, received: Result<Result<Option<u64>, ()>, u64>) {
+    let actual = worker_dispatch(target, received);
+    let admitted = worker_dispatch::<_, u64>(WorkerTarget::AuditWrite, Ok(Ok(Some(29u64))));
+    let forbidden = worker_dispatch::<u64, u64>(WorkerTarget::RuntimeRead, Ok(Ok(None)));
+    let unavailable = worker_dispatch::<u64, _>(WorkerTarget::Gateway, Err(19u64));
+    assert((actual matches WorkerDispatch::Verified(subject, route) ==> received == Ok(Ok(Some(subject))) && route == target) && admitted == WorkerDispatch::Verified(29u64, WorkerTarget::AuditWrite) && (forbidden matches WorkerDispatch::Forbidden(code) && code@ == "runtime_switch_forbidden"@) && (unavailable matches WorkerDispatch::Unavailable(code) && code@ == "worker_classifier_unavailable"@)); // checks worker_dispatch_rule with worker_boundary_client::check_worker_dispatch in worker_boundary::worker_dispatch_keeps_the_subject_route_and_refusal_code
+}
+
 }
