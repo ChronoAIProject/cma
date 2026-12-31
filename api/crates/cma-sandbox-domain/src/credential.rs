@@ -8,6 +8,8 @@ pub use crate::RepositoryCredentialRequirement;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("credential_state_exports_spec.rs");
 
 mod service_access_floor;
 pub use service_access_floor::service_access_floor;
@@ -16,8 +18,8 @@ pub mod service_reaches;
 
 mod service_access_successor;
 pub use service_access_successor::{
-    same_credential_source, same_service_grant, same_service_ids, service_access_successor_allowed,
-    service_scope_preserved,
+    same_credential_receipt, same_credential_source, same_credential_state, same_service_grant,
+    same_service_ids, service_access_successor_allowed, service_scope_preserved,
 };
 
 /// Who owns credential rotation and provider revocation. Supplied values are
@@ -118,7 +120,7 @@ impl SandboxCredentialSource {
 
 /// Explicit owner authorization added after the immutable creation scope.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct SandboxServiceGrant {
@@ -127,6 +129,13 @@ pub struct SandboxServiceGrant {
     pub authorized_at: String,
     /// Credentials at or below this reservation predate the expanded scope.
     pub credential_generation_floor: u64,
+}
+
+impl PartialEq for SandboxServiceGrant {
+    // formal: core — Compare the exact retained grant and ordered services. | credential::service_access_successor::same_service_grant
+    fn eq(&self, other: &Self) -> bool {
+        same_service_grant(self, other)
+    }
 }
 
 pub use crate::credential_records::ServiceConnectionSelection;
@@ -143,7 +152,7 @@ pub struct InitialServiceConnection {
 
 /// The latest exact owner-approved scope, separate from immutable creation scope.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct SandboxServiceScopeRevision {
@@ -162,6 +171,13 @@ pub struct SandboxServiceScopeRevision {
     pub runtime: RuntimeBinding,
     /// Startup service names are immutable for an existing runtime even while its key rotates.
     pub runtime_services: Vec<ServiceId>,
+}
+
+impl PartialEq for SandboxServiceScopeRevision {
+    // formal: core — Compare the exact retained scope and its runtime and connection. | credential::service_access_successor::service_scope_preserved
+    fn eq(&self, other: &Self) -> bool {
+        service_scope_preserved(Some(self), Some(other))
+    }
 }
 
 pub use crate::credential_records::SandboxCredentialAuthority;
@@ -190,7 +206,7 @@ pub enum SandboxSignInState {
 
 /// Durable, non-secret sandbox credential custody metadata.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct SandboxCredentialState {
@@ -230,6 +246,13 @@ pub struct SandboxCredentialState {
     #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub revoke_debt: Vec<SandboxRevokeDebt>,
     pub sign_in: SandboxSignInState,
+}
+
+impl PartialEq for SandboxCredentialState {
+    // formal: core — Compare the complete retained credential state. | credential::service_access_successor::same_credential_state
+    fn eq(&self, other: &Self) -> bool {
+        same_credential_state(self, other)
+    }
 }
 
 impl SandboxCredentialState {

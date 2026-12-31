@@ -36,4 +36,17 @@ pub open spec fn service_access_request_time_rule(issued: Option<u64>, updated: 
         issued == Some(now) && updated == Some(prior) && prior <= now
 }
 
+pub open spec fn delivery_authority_fields(authority: &SandboxCredentialAuthority)
+    -> (u64, Seq<char>, i64, Seq<char>, Seq<char>, Seq<char>)
+{
+    (authority.generation, authority.provider_key_id@, authority.provider_state_version,
+     authority.issued_at@, authority.expires_at@, authority.grant_fingerprint@)
+}
+
+pub open spec fn live_delivery_authority_rule(
+    recorded: &SandboxCredentialAuthority, delivered: &SandboxCredentialAuthority, result: bool,
+) -> bool {
+    result == (delivery_authority_fields(recorded) == delivery_authority_fields(delivered))
+}
+
 }

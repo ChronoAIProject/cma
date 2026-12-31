@@ -8,7 +8,8 @@ use super::{Sandbox, SandboxEventKind, SandboxModelError, SandboxServiceGrant};
 mod rules;
 pub use crate::access_services::{scope_service_ids_valid, scope_service_name_valid};
 pub use rules::{
-    additive_service_name_valid, cold_service_access_settled, service_access_request_time_valid,
+    additive_service_name_valid, cold_service_access_settled, live_delivery_authority_matches,
+    service_access_request_time_valid,
     service_access_rotation_required, stored_service_grant_header_valid, StoredServiceGrantHeader,
 };
 

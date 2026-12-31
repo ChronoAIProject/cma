@@ -1,3 +1,4 @@
+use crate::credential_records::SandboxCredentialAuthority;
 use crate::status::SandboxStatus;
 
 #[cfg(verus_keep_ghost)]
@@ -78,4 +79,20 @@ pub fn stored_service_grant_header_valid(header: StoredServiceGrantHeader<'_>) -
 ))]
 pub fn service_access_request_time_valid(issued: Option<u64>, updated: Option<u64>) -> bool {
     matches!((issued, updated), (Some(issued), Some(updated)) if issued >= updated)
+}
+
+/// An acknowledged authority is the same only when every persisted receipt field matches.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures live_delivery_authority_rule(recorded, delivered, result)
+))]
+pub fn live_delivery_authority_matches(
+    recorded: &SandboxCredentialAuthority,
+    delivered: &SandboxCredentialAuthority,
+) -> bool {
+    recorded.generation == delivered.generation
+        && recorded.provider_key_id.as_str() == delivered.provider_key_id.as_str()
+        && recorded.provider_state_version == delivered.provider_state_version
+        && recorded.issued_at.as_str() == delivered.issued_at.as_str()
+        && recorded.expires_at.as_str() == delivered.expires_at.as_str()
+        && recorded.grant_fingerprint.as_str() == delivered.grant_fingerprint.as_str()
 }

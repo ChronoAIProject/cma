@@ -1,0 +1,1 @@
+pub use service_access_successor::credential_state_equality_rule;

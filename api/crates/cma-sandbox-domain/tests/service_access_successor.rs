@@ -1,6 +1,7 @@
 use cma_sandbox_domain::credential::{
     service_access_successor_allowed, InitialServiceConnection, RepositoryCredentialRequirement,
-    SandboxCredentialSource, SandboxCredentialState, SandboxServiceGrant,
+    SandboxCredentialAuthority, SandboxCredentialSource, SandboxCredentialState, SandboxRevokeDebt,
+    SandboxServiceGrant,
     SandboxServiceScopeRevision, SandboxSignInState, ServiceConnectionSelection,
 };
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
@@ -122,5 +123,173 @@ fn ordinary_save_preserves_ordered_service_authority() {
         let mut next = original.clone();
         edit(&mut next);
         assert!(!service_access_successor_allowed(&original, &next));
+    }
+}
+
+#[test]
+fn service_event_requires_the_recomputed_grant_and_exact_scope() {
+    let before = retained_service_authority();
+    let grant = &before.service_grants[0];
+    // The transaction compares its optional recomputed result with the stored event.
+    assert_eq!(Some(grant.clone()).as_ref(), Some(grant));
+    assert_ne!(None, Some(grant));
+    let grant_edits: [fn(&mut SandboxServiceGrant); 4] = [
+        |value| value.services.reverse(),
+        |value| value.authorized_by = SubjectId::new("other"),
+        |value| value.authorized_at.push('x'),
+        |value| value.credential_generation_floor += 1,
+    ];
+    for edit in grant_edits {
+        let mut changed = grant.clone();
+        edit(&mut changed);
+        assert_ne!(Some(grant), Some(&changed));
+    }
+    let scope = before.service_scope.as_ref().unwrap();
+    assert_eq!(scope.clone(), *scope);
+    let edits: [fn(&mut SandboxServiceScopeRevision); 8] = [
+        |value| value.revision += 1,
+        |value| value.services.push(ServiceId::new("other")),
+        |value| value.authorized_at.push('x'),
+        |value| value.authorized_by = SubjectId::new("other"),
+        |value| value.credential_generation_floor += 1,
+        |value| value.connection.as_mut().unwrap().connection_id.push('x'),
+        |value| value.runtime.boot_id = None,
+        |value| value.runtime_services.clear(),
+    ];
+    for edit in edits {
+        let mut changed = scope.clone();
+        edit(&mut changed);
+        assert_ne!(scope, &changed);
+    }
+}
+
+#[test]
+fn transaction_equality_includes_hydrated_lifecycle_fields() {
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+    use cma_sandbox_domain::lifecycle::PendingFollowupUpdate;
+    use cma_sandbox_domain::lifecycle_metadata::SandboxLifecycleMetadata;
+
+    let before = SandboxLifecycleMetadata::<()>::default();
+    let retained = serde_json::to_value(&before).unwrap();
+    let edits: [fn(&mut SandboxLifecycleMetadata<()>); 6] = [
+        |value| {
+            value.pending_followup_update = Some(
+                PendingFollowupUpdate::from_target(format!(
+                    "example.test/runtime@sha256:{}",
+                    "a".repeat(64)
+                ))
+                .unwrap(),
+            );
+        },
+        |value| {
+            value.op_lease = Some(
+                ActiveOpLease::successor(
+                    None,
+                    "operation".into(),
+                    MajorOpKind::ReviveSandbox,
+                    "holder".into(),
+                    10,
+                )
+                .unwrap(),
+            );
+        },
+        |value| value.committed_revive_failure = Some((1, "failure")),
+        |value| value.owner_slot_released = true,
+        |value| value.rollback_image = Some("image".into()),
+        |value| value.settled_rollback_update = true,
+    ];
+    for edit in edits {
+        let mut changed = before.clone();
+        edit(&mut changed);
+        assert_ne!(before, changed);
+        assert_eq!(serde_json::to_value(&changed).unwrap(), retained);
+    }
+}
+
+#[test]
+fn complete_credential_equality_detects_every_custody_field() {
+    let mut original = retained_service_authority();
+    let mut later_grant = original.service_grants[0].clone();
+    later_grant.credential_generation_floor = 6;
+    original.service_grants.push(later_grant);
+    let receipt = SandboxCredentialAuthority {
+        generation: 7,
+        provider_key_id: "current-key".into(),
+        provider_state_version: 2,
+        issued_at: "issued".into(),
+        expires_at: "expires".into(),
+        grant_fingerprint: "grant".into(),
+    };
+    original.current = Some(receipt.clone());
+    original.pending = Some(SandboxCredentialAuthority {
+        generation: 8,
+        provider_key_id: "pending-key".into(),
+        ..receipt
+    });
+    original.revoke_debt = ["earlier-key", "later-key"]
+        .map(|key| SandboxRevokeDebt {
+            provider_key_id: key.into(),
+            queued_at: "queued".into(),
+        })
+        .into();
+    let unmodified = original.clone();
+    assert_eq!(original, unmodified);
+    let edits: [fn(&mut SandboxCredentialState); 22] = [
+        |next| next.source = SandboxCredentialSource::Managed,
+        |next| next.reaches.reverse(),
+        |next| next.service_grants.clear(),
+        |next| next.service_grants.reverse(),
+        |next| next.service_scope = None,
+        |next| next.service_scope.as_mut().unwrap().runtime.bound_at.push('x'),
+        |next| next.key_generation += 1,
+        |next| next.delivered = true,
+        |next| next.current = None,
+        |next| next.pending = None,
+        |next| next.current.as_mut().unwrap().generation -= 1,
+        |next| next.current.as_mut().unwrap().provider_key_id.push('x'),
+        |next| next.current.as_mut().unwrap().provider_state_version += 1,
+        |next| next.pending.as_mut().unwrap().issued_at.push('x'),
+        |next| next.pending.as_mut().unwrap().expires_at.push('x'),
+        |next| next.pending.as_mut().unwrap().grant_fingerprint.push('x'),
+        |next| std::mem::swap(&mut next.current, &mut next.pending),
+        |next| next.revoke_debt.clear(),
+        |next| next.revoke_debt.reverse(),
+        |next| next.revoke_debt[0].provider_key_id.push('x'),
+        |next| next.revoke_debt[0].queued_at.push('x'),
+        |next| next.sign_in = SandboxSignInState::Required,
+    ];
+    for (index, edit) in edits.into_iter().enumerate() {
+        let mut changed = original.clone();
+        edit(&mut changed);
+        assert_ne!(original, changed, "mutation {index}");
+        assert_ne!(changed, original, "mutation {index} in reverse");
+    }
+}
+
+#[test]
+fn credential_authority_requires_every_receipt_field() {
+    use cma_sandbox_domain::sandbox::service_access::live_delivery_authority_matches;
+
+    let original = SandboxCredentialAuthority {
+        generation: 8,
+        provider_key_id: "key".into(),
+        provider_state_version: 2,
+        issued_at: "issued".into(),
+        expires_at: "expires".into(),
+        grant_fingerprint: "grant".into(),
+    };
+    assert!(live_delivery_authority_matches(&original, &original.clone()));
+    let edits: [fn(&mut SandboxCredentialAuthority); 6] = [
+        |next| next.generation += 1,
+        |next| next.provider_key_id.push('x'),
+        |next| next.provider_state_version += 1,
+        |next| next.issued_at.push('x'),
+        |next| next.expires_at.push('x'),
+        |next| next.grant_fingerprint.push('x'),
+    ];
+    for edit in edits {
+        let mut changed = original.clone();
+        edit(&mut changed);
+        assert!(!live_delivery_authority_matches(&original, &changed));
     }
 }
