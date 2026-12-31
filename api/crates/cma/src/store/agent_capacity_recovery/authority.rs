@@ -1,10 +1,14 @@
 //! Bind an existing resource decision to this transaction's exact ancestry.
 use cma_core_store::{
     agent_access_requests::worker_rules::exactly_one_match,
-    agent_capacity_recovery::parent_fence::recovery_parent_fence_write,
+    agent_capacity_recovery::{
+        parent_fence::recovery_parent_fence_write,
+        policy_fence::{recovery_policy_fence_matches, recovery_share_count_fits, PolicyFence},
+    },
 };
 use layer2_core::resource_access::{
-    AuthorizedResource, ResourceAccessSnapshot, ResourceCapability, ResourceLineage, ResourceTarget,
+    AuthorizedResource, ResourceAccessSnapshot, ResourceCapability, ResourceLineage,
+    ResourcePolicyFence, ResourceTarget,
 };
 use layer2_core::sandbox::{
     agent_capacity_recovery::CapacityRecoveryContext, store::SandboxStoreError,
@@ -140,7 +144,10 @@ pub(super) async fn capture_snapshot(
     // Read each previously authorized share as well; the bounded policy snapshot
     // and exact revision equality also reject additions outside this list.
     let mut shares = Vec::with_capacity(snapshot.shares.len());
-    if snapshot.shares.len() > layer2_core::resource_access::MAX_ACTIVE_RESOURCE_SHARES {
+    if !recovery_share_count_fits(
+        snapshot.shares.len(),
+        layer2_core::resource_access::MAX_ACTIVE_RESOURCE_SHARES,
+    ) {
         return Err(SandboxStoreError::Conflict.into());
     }
     for share in &snapshot.shares {
@@ -161,19 +168,33 @@ pub(super) async fn capture_snapshot(
         policy,
         shares,
     };
-    if current.fence() != snapshot.fence()
-        || current
+    if !recovery_policy_fence_matches(
+        policy_fence_values(&current.fence()),
+        policy_fence_values(&snapshot.fence()),
+    ) {
+        return Err(SandboxStoreError::Conflict.into());
+    }
+    if current
+        .scope(&target)
+        .map_err(|_| SandboxStoreError::Conflict)?
+        != snapshot
             .scope(&target)
             .map_err(|_| SandboxStoreError::Conflict)?
-            != snapshot
-                .scope(&target)
-                .map_err(|_| SandboxStoreError::Conflict)?
         || current.lineage != snapshot.lineage
         || current.shares != snapshot.shares
     {
         return Err(SandboxStoreError::Conflict.into());
     }
     Ok(Authority { resource: current })
+}
+
+// formal: no decision — Borrow the original Sandbox identity, creation time and policy revision.
+fn policy_fence_values(fence: &ResourcePolicyFence) -> PolicyFence<'_> {
+    PolicyFence {
+        sandbox: fence.sandbox_id.as_str(),
+        created_at: &fence.sandbox_created_at,
+        revision: fence.policy_revision,
+    }
 }
 
 pub(super) fn require(authorized: &dyn RecoveryAuthority) -> Result<(), TransactionLogError> {

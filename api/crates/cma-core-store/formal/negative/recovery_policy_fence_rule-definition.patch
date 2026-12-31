@@ -1,0 +1,10 @@
+--- a/src/agent_capacity_recovery/policy_fence_spec.rs
++++ b/src/agent_capacity_recovery/policy_fence_spec.rs
+@@ -3,4 +3,5 @@
+ pub open spec fn recovery_policy_fence_rule(captured: PolicyFence, original: PolicyFence, allowed: bool) -> bool {
+-    allowed == ((captured.sandbox@, captured.created_at@, captured.revision)
+-        == (original.sandbox@, original.created_at@, original.revision))
++    (allowed == ((captured.sandbox@, captured.created_at@, captured.revision)
++        == (original.sandbox@, original.created_at@, original.revision)))
++        || (captured.sandbox@ == original.sandbox@ && captured.created_at@ == original.created_at@)
+ }
