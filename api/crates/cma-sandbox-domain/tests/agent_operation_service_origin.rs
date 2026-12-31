@@ -65,3 +65,57 @@ fn service_origin_keeps_parsed_url_and_raw_spelling_rules() {
         Err(SandboxModelError::invalid_value("agent.operation.intent")),
     );
 }
+
+#[test]
+fn refresh_context_preserves_guidance_and_directory_limits() {
+    let construct = |guidance: String, earlier: Vec<String>, directory: Option<String>| {
+        AgentOperationRecord::new(
+            1,
+            2,
+            3,
+            AgentOperationIntent::RefreshContext {
+                service_origin: None,
+                revision: 1,
+                readiness_receipt: "a".repeat(64),
+                guidance,
+                previous_guidance: earlier,
+                settings: AgentSettings {
+                    model: "model".into(),
+                    reasoning_effort: ThinkingEffort::Low,
+                    permission_mode: PermissionLevel::Guarded,
+                    system_prompt: None,
+                },
+                working_directory: directory,
+            },
+            "2026-01-02T03:04:05Z".into(),
+        )
+    };
+    let maximum = "é".repeat(8_192);
+    let invalid = Err(SandboxModelError::invalid_value("agent.operation.intent"));
+    assert!(construct(maximum.clone(), vec![maximum.clone(); 8], Some("/".into())).is_ok());
+    assert_eq!(construct(maximum.clone() + "a", vec![], None), invalid);
+    assert_eq!(construct(String::new(), vec![], None), invalid);
+    assert_eq!(construct("guidance\0".into(), vec![], None), invalid);
+    assert_eq!(
+        construct("guidance".into(), vec![maximum; 9], None),
+        invalid
+    );
+    assert_eq!(
+        construct("guidance".into(), vec!["old".into(), "bad\0".into()], None),
+        invalid,
+    );
+    assert_eq!(
+        construct("guidance".into(), vec![], Some("relative".into())),
+        invalid
+    );
+    assert_eq!(
+        construct("guidance".into(), vec![], Some("/a\0b".into())),
+        invalid
+    );
+    let directory = format!("/{}", "a".repeat(4095));
+    assert!(construct("guidance".into(), vec![], Some(directory.clone())).is_ok());
+    assert_eq!(
+        construct("guidance".into(), vec![], Some(directory + "b")),
+        invalid
+    );
+}

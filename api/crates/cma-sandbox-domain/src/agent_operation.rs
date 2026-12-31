@@ -15,6 +15,7 @@ use crate::agent_setting_record::AgentSettings;
 
 pub mod admission;
 pub mod failure;
+pub mod intent_text;
 pub mod service_origin;
 
 pub use cma_conversation_types::sandbox::{AgentApprovalDecision, AgentOperationKind};
@@ -107,17 +108,10 @@ impl AgentOperationIntent {
                         .as_ref()
                         .is_none_or(|origin| valid_service_origin(origin))
                     && valid_sha256(readiness_receipt)
-                    && !guidance.is_empty()
-                    && guidance.len() <= 16 * 1024
-                    && !guidance.contains('\0')
-                    && previous_guidance.len() <= 8
-                    && previous_guidance
-                        .iter()
-                        .all(|p| !p.is_empty() && p.len() <= 16 * 1024 && !p.contains('\0'))
+                    && intent_text::valid_operation_guidance(guidance)
+                    && intent_text::valid_operation_guidance_history(previous_guidance)
                     && settings.validate().is_ok()
-                    && working_directory.as_ref().is_none_or(|cwd| {
-                        cwd.starts_with('/') && cwd.len() <= 4096 && !cwd.contains('\0')
-                    })
+                    && intent_text::valid_operation_directory(working_directory.as_deref())
             }
             Self::UpdateSettings { settings, previous } => {
                 settings.validate().is_ok()
