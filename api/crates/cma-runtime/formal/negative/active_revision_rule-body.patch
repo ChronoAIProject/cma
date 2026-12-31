@@ -1,0 +1,7 @@
+--- a/src/retirement_intake.rs
++++ b/src/retirement_intake.rs
+@@ -9,3 +9,3 @@
+ pub fn active_revision(revision: i64) -> bool {
+-    revision > 0
++    revision >= 0
+ }

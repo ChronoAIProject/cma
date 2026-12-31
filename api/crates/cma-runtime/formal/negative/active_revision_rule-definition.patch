@@ -1,0 +1,7 @@
+--- a/src/retirement_intake_spec.rs
++++ b/src/retirement_intake_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn active_revision_rule(revision: i64, result: bool) -> bool {
+-    result <==> (!(revision <= 0))
++    result ==> (!(revision <= 0))
+ }

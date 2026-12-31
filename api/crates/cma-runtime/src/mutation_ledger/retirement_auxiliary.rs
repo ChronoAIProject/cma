@@ -1,5 +1,9 @@
 //! Preserve reservation and process projections alongside the journal sources.
 use super::{authority, field, invalid, Kind, ResourceKey, Result, RuntimeConfig, Sha256};
+use cma_runtime::ledger_format_checks::ledger_root;
+use cma_runtime::retirement_intake::{
+    auxiliary_generation, inventory_flag, inventory_key_width, scope_inventory,
+};
 use sha2::Digest;
 
 pub(super) const CLEANUP: &str = "SELECT scope,resource,available,NULL,NULL,NULL,
@@ -33,17 +37,14 @@ pub(crate) enum Auxiliary {
 }
 
 impl Auxiliary {
+    // formal: core — Project columns by source kind and require an exact SQLite availability tag. | retirement_intake::inventory_flag
     pub(super) fn read(row: &rusqlite::Row<'_>, kind: Kind) -> Result<Self> {
         let scope = row.get(0).map_err(|_| invalid())?;
         Ok(match kind {
             Kind::Cleanup => Self::Cleanup {
                 scope,
                 resource: row.get(1).map_err(|_| invalid())?,
-                available: match row.get::<_, i64>(2).map_err(|_| invalid())? {
-                    0 => false,
-                    1 => true,
-                    _ => return Err(invalid()),
-                },
+                available: inventory_flag(row.get(2).map_err(|_| invalid())?).ok_or_else(invalid)?,
             },
             Kind::Scopes => Self::Scope {
                 scope,
@@ -110,7 +111,7 @@ impl Auxiliary {
             crate::paths::safe_component(name, "ledger component").map_err(|_| invalid())
         };
         let process_scope = |is_process| {
-            if (generation != 0) != (is_process && config.home_identity.is_some()) {
+            if !auxiliary_generation(generation, is_process, config.home_identity.as_deref()) {
                 Err(invalid())
             } else {
                 Ok(())
@@ -118,11 +119,14 @@ impl Auxiliary {
         };
         match self {
             Self::Cleanup { resource, .. } => {
-                if resource.len() > 65536 {
+                if !inventory_key_width(resource.len()) {
                     return Err(invalid());
                 }
                 let key: ResourceKey = serde_json::from_str(resource).map_err(|_| invalid())?;
-                if authority::key(&key)? != *resource {
+                if !cma_runtime::enforcement::exact_bytes(
+                    authority::key(&key)?.as_bytes(),
+                    resource.as_bytes(),
+                ) {
                     return Err(invalid());
                 }
                 process_scope(matches!(key, ResourceKey::AgentProcess { .. }))?;
@@ -140,10 +144,12 @@ impl Auxiliary {
             Self::Scope {
                 pending, processes, ..
             } => {
-                if *pending < 0
-                    || *processes < 0
-                    || (generation > 0 && config.home_identity.is_none())
-                {
+                if !scope_inventory(
+                    *pending,
+                    *processes,
+                    generation,
+                    config.home_identity.as_deref(),
+                ) {
                     return Err(invalid());
                 }
             }
@@ -152,9 +158,12 @@ impl Auxiliary {
             } => {
                 component(agent)?;
                 process_scope(true)?;
-                if cwd.len() > 65536
-                    || home.len() > 65536
-                    || std::path::Path::new(home) != config.agent_home(agent)
+                if !inventory_key_width(cwd.len())
+                    || !inventory_key_width(home.len())
+                    || !ledger_root(
+                        &crate::paths::path_parts(std::path::Path::new(home)),
+                        &crate::paths::path_parts(&config.agent_home(agent)),
+                    )
                     || crate::worktree::parse_path(&config.home, std::path::Path::new(cwd))
                         .is_none()
                 {

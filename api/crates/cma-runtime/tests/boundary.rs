@@ -1928,6 +1928,8 @@ mod skill_destination;
 mod skill_exchange;
 #[path = "boundary/skill_archive.rs"]
 mod skill_archive;
+#[path = "boundary/retirement_intake.rs"]
+mod retirement_intake;
 #[path = "boundary/journal_recovery.rs"]
 mod journal_recovery;
 

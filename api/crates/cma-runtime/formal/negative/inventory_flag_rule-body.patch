@@ -1,0 +1,7 @@
+--- a/src/retirement_intake.rs
++++ b/src/retirement_intake.rs
+@@ -58,3 +58,3 @@
+ pub fn inventory_flag(value: i64) -> Option<bool> {
+-    match value { 0 => Some(false), 1 => Some(true), _ => None }
++    match value { 0 => Some(true), 1 => Some(true), _ => None }
+ }

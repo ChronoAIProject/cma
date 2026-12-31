@@ -1,0 +1,7 @@
+--- a/src/retirement_intake_spec.rs
++++ b/src/retirement_intake_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn inventory_width_rule(bytes: i64, result: bool) -> bool {
+-    result <==> (0 <= bytes < 200001)
++    result ==> (0 <= bytes < 200001)
+ }

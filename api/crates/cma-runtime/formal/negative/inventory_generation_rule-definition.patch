@@ -1,0 +1,7 @@
+--- a/src/retirement_intake_spec.rs
++++ b/src/retirement_intake_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn inventory_generation_rule(source: u64, current: u64, result: Option<u64>) -> bool {
+-    (result is Some <==> source <= current) && (result is Some ==> result->Some_0 == if source == 0 { current } else { source })
++    (result is Some <==> source <= current) && (result is Some ==> result->Some_0 <= if source == 0 { current } else { source })
+ }

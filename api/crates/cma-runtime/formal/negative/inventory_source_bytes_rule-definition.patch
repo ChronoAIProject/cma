@@ -1,0 +1,7 @@
+--- a/src/retirement_intake_spec.rs
++++ b/src/retirement_intake_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn inventory_source_bytes_rule(length: i64, result: bool) -> bool {
+-    result <==> (0 <= length <= 2 * 1024 * 1024)
++    result ==> (0 <= length <= 2 * 1024 * 1024)
+ }

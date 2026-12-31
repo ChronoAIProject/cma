@@ -1,6 +1,11 @@
 //! Exact singleton context for a source inventory, not restore authority.
 use super::{field, invalid, Connection, Result, RuntimeConfig, Sha256};
 use cma_runtime::indexed_deactivation_rules::InventoryContext;
+use cma_runtime::ledger_format_checks::{ledger_admission, ledger_owner, ledger_root};
+use cma_runtime::retirement_intake::{
+    active_revision, inventory_counts, inventory_geometry, inventory_header, inventory_key_width,
+    inventory_width,
+};
 use sha2::Digest;
 
 #[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -35,13 +40,16 @@ impl Context {
         }
     }
 
+    // formal: core — Read a positive revision from the signed accounting value. | retirement_intake::active_revision
     pub(crate) fn revision(&self) -> Result<u64> {
-        u64::try_from(self.accounting[0])
-            .ok()
-            .filter(|revision| *revision > 0)
-            .ok_or_else(invalid)
+        let revision = self.accounting[0];
+        if !active_revision(revision) {
+            return Err(invalid());
+        }
+        u64::try_from(revision).map_err(|_| invalid())
     }
 
+    // formal: core — Bound metadata before reading the inventory and validate the decoded context and schema. | retirement_intake::inventory_width
     pub(super) fn read(db: &Connection, config: &RuntimeConfig) -> Result<Self> {
         let bytes: i64 = db
             .query_row(
@@ -53,7 +61,7 @@ impl Context {
                 |r| r.get(0),
             )
             .map_err(|_| invalid())?;
-        if !(0..=200_000).contains(&bytes) {
+        if !inventory_width(bytes) {
             return Err(invalid());
         }
         let mut context = db
@@ -94,25 +102,36 @@ impl Context {
         Ok(context)
     }
 
+    // formal: core — Validate the generation, account identity, normalized roots, accounting and page geometry. | retirement_intake::inventory_geometry
     pub(crate) fn validate(&self, config: &RuntimeConfig) -> Result<()> {
-        if self.store.len() != 16
-            || super::fence::decode(&self.generation)? != config.generation
-            || self.sandbox != config.sandbox_id
-            || self.home_identity != config.home_identity.clone().unwrap_or_default()
-            || self.admission != "fresh"
-            || self
-                .roots
-                .iter()
-                .zip([&config.state_root, &config.home, &config.checkpoint_root])
-                .any(|(raw, expected)| raw.len() > 65536 || std::path::Path::new(raw) != expected)
-            || self.accounting.iter().any(|n| *n < 0)
-            || self.accounting[4] > self.accounting[2]
-            || self.geometry[0] != 4096
-            || self.geometry[1] < 1
-            || self.geometry[2] < 0
-            || self.geometry[2] > self.geometry[1]
-            || self.geometry[3] < self.geometry[1]
+        if !inventory_header(
+            self.store.len(),
+            super::fence::decode(&self.generation)?,
+            config.generation,
+        ) || !ledger_owner(
+            &self.sandbox,
+            &self.home_identity,
+            &config.sandbox_id,
+            config.home_identity.as_deref(),
+        ) || !ledger_admission(&self.admission)
         {
+            return Err(invalid());
+        }
+        for (raw, expected) in self
+            .roots
+            .iter()
+            .zip([&config.state_root, &config.home, &config.checkpoint_root])
+        {
+            if !inventory_key_width(raw.len())
+                || !ledger_root(
+                    &crate::paths::path_parts(std::path::Path::new(raw)),
+                    &crate::paths::path_parts(expected),
+                )
+            {
+                return Err(invalid());
+            }
+        }
+        if !inventory_counts(self.accounting) || !inventory_geometry(self.geometry) {
             return Err(invalid());
         }
         Ok(())

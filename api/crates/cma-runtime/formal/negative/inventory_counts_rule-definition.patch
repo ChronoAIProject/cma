@@ -1,0 +1,7 @@
+--- a/src/retirement_intake_spec.rs
++++ b/src/retirement_intake_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn inventory_counts_rule(values: [i64; 5], result: bool) -> bool {
+-    result <==> ((forall|i: int| 0 <= i < 5 ==> #[trigger] values@[i] >= 0) && values@[4] <= values@[2])
++    result ==> ((forall|i: int| 0 <= i < 5 ==> #[trigger] values@[i] >= 0) && values@[4] <= values@[2])
+ }

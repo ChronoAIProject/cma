@@ -806,6 +806,27 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check ledger source limits and the exact retained context before deactivation."
+items = [
+    "retirement_intake",
+    "retirement_intake::active_revision",
+    "retirement_intake::inventory_width",
+    "retirement_intake::inventory_header",
+    "retirement_intake::inventory_counts",
+    "retirement_intake::inventory_geometry",
+    "retirement_intake::inventory_key_width",
+    "retirement_intake::inventory_full",
+    "retirement_intake::inventory_source_bytes",
+    "retirement_intake::inventory_flag",
+    "retirement_intake::page_charge",
+    "retirement_intake::inventory_generation",
+    "retirement_intake::indexed_source_identity",
+    "retirement_intake::auxiliary_generation",
+    "retirement_intake::scope_inventory",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain runtime-local operation receipts and enforce filesystem, proxy, recovery and retained home rules."
 items = [
     "enforcement",

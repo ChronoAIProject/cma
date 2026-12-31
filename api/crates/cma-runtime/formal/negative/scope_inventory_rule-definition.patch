@@ -1,0 +1,7 @@
+--- a/src/retirement_intake_spec.rs
++++ b/src/retirement_intake_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn scope_inventory_rule(pending: i64, processes: i64, generation: u64, home: Option<&str>, result: bool) -> bool {
+-    result <==> (pending >= 0 && processes >= 0 && (generation > 0 ==> home is Some))
++    result ==> (pending >= 0 && processes >= 0 && (generation > 0 ==> home is Some))
+ }

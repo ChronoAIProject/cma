@@ -1,0 +1,7 @@
+--- a/src/retirement_intake.rs
++++ b/src/retirement_intake.rs
+@@ -15,3 +15,3 @@
+ pub fn inventory_width(bytes: i64) -> bool {
+-    bytes >= 0 && bytes <= 200000
++    bytes > 0 && bytes <= 200000
+ }

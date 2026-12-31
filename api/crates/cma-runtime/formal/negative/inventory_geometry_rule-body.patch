@@ -1,0 +1,7 @@
+--- a/src/retirement_intake.rs
++++ b/src/retirement_intake.rs
+@@ -34,3 +34,3 @@
+ pub fn inventory_geometry(pages: [i64; 4]) -> bool {
+-    pages[0] == 4096 && pages[1] >= 1 && pages[2] >= 0 && pages[2] <= pages[1] && pages[3] >= pages[1]
++    pages[0] == 4096 && pages[1] >= 1 && pages[2] >= 0 && pages[2] < pages[1] && pages[3] >= pages[1]
+ }

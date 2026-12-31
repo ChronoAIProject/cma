@@ -1,0 +1,7 @@
+--- a/src/retirement_intake.rs
++++ b/src/retirement_intake.rs
+@@ -88,3 +88,3 @@
+ pub fn auxiliary_generation(generation: u64, process: bool, home: Option<&str>) -> bool {
+-    (generation != 0) == (process && home.is_some())
++    (generation != 0) != (process && home.is_some())
+ }

@@ -1,0 +1,7 @@
+--- a/src/retirement_intake.rs
++++ b/src/retirement_intake.rs
+@@ -52,3 +52,3 @@
+ pub fn inventory_source_bytes(length: i64) -> bool {
+-    length >= 0 && length <= 2097152
++    length > 0 && length <= 2097152
+ }

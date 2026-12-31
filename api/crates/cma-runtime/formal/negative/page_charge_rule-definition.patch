@@ -1,0 +1,7 @@
+--- a/src/retirement_intake_spec.rs
++++ b/src/retirement_intake_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn page_charge_rule(used: usize, row: usize, limit: usize, result: Option<Option<usize>>) -> bool {
+-    (result is None <==> row > limit) && (result is Some ==> (result->Some_0 is Some <==> used as int + row <= limit)) && (result is Some && result->Some_0 is Some ==> result->Some_0->Some_0 == used as int + row)
++    (result is None <==> row > limit) && (result is Some ==> (result->Some_0 is Some <==> used as int + row <= limit)) && (result is Some && result->Some_0 is Some ==> result->Some_0->Some_0 <= used as int + row)
+ }

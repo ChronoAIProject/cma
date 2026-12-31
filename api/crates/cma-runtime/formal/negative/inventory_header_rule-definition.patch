@@ -1,0 +1,7 @@
+--- a/src/retirement_intake_spec.rs
++++ b/src/retirement_intake_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn inventory_header_rule(store: usize, generation: u64, requested: u64, result: bool) -> bool {
+-    result <==> (15 < store < 17 && generation == requested)
++    result ==> (15 < store < 17 && generation == requested)
+ }

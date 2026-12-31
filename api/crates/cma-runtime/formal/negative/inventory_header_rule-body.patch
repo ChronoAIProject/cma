@@ -1,0 +1,7 @@
+--- a/src/retirement_intake.rs
++++ b/src/retirement_intake.rs
+@@ -21,3 +21,3 @@
+ pub fn inventory_header(store: usize, generation: u64, requested: u64) -> bool {
+-    store == 16 && generation == requested
++    store == 16 && generation <= requested
+ }

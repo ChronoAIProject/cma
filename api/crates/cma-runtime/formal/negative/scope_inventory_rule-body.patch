@@ -1,0 +1,7 @@
+--- a/src/retirement_intake.rs
++++ b/src/retirement_intake.rs
+@@ -94,3 +94,3 @@
+ pub fn scope_inventory(pending: i64, processes: i64, generation: u64, home: Option<&str>) -> bool {
+-    pending >= 0 && processes >= 0 && (generation == 0 || home.is_some())
++    pending >= 0 && processes >= 0 && (generation != 0 || home.is_some())
+ }

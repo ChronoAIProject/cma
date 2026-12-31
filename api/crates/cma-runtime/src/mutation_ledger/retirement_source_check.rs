@@ -1,5 +1,8 @@
 //! Compare a bounded archived selection with the exact current source columns.
 //! These observations are not a complete-group proof or a mutation permit.
+use cma_runtime::conflict_lineage::purge_identity;
+use cma_runtime::indexed_deactivation_rules::inventory_context_matches;
+use cma_runtime::mutation_receipt::started_receipt;
 use cma_runtime_wire::wire::v4::PurgeAgentSlotReceipt;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -28,7 +31,7 @@ impl Ledger {
         let slot = slot.to_owned();
         self.with_mutation(permit, move |db, permit| {
             let sandbox_barrier = permit.workspace_removal_barrier(&workspace_id)?;
-            if read_outcome(db, permit)?.0 != 1 {
+            if !started_receipt(read_outcome(db, permit)?.0) {
                 return Err(invalid());
             }
             let workspace_scope = permit.scope().key()?;
@@ -67,7 +70,7 @@ impl Ledger {
             };
             let receipt: PurgeAgentSlotReceipt =
                 serde_json::from_value(receipt).map_err(|_| invalid())?;
-            if receipt.rt_op_id != operation || receipt.slot.as_str() != slot {
+            if !purge_identity(&receipt.rt_op_id, &operation, receipt.slot.as_str(), &slot) {
                 return Err(invalid());
             }
             Ok(true)
@@ -100,7 +103,8 @@ impl Ledger {
                 // Inspection failures must not enter Storage::call's mutating
                 // emergency-reserve release path.
                 let tx = db.transaction().map_err(|_| invalid())?;
-                if Context::read(&tx, &config)? != expected {
+                let current = Context::read(&tx, &config)?;
+                if !inventory_context_matches(current.observed_fields(), expected.observed_fields()) {
                     return Err(invalid());
                 }
                 let mut previous = None;
@@ -168,10 +172,12 @@ pub(crate) struct BoundedRetirementEvidence {
 }
 
 impl BoundedRetirementEvidence {
+    // formal: no decision — Borrow the retained typed purge receipt.
     pub(crate) fn receipt(&self) -> &PurgeAgentSlotReceipt {
         &self.receipt
     }
 
+    // formal: no decision — Return the decoded source revision.
     pub(crate) fn active_revision(&self) -> u64 {
         self.active_revision
     }
@@ -210,8 +216,12 @@ impl BoundedRetirementEvidence {
         if mutation.action != "purge_agent_slot"
             || self.store_id != store_id
             || self.scope != mutation.scope.key()?
-            || self.receipt.rt_op_id != mutation.rt_op_id
-            || self.receipt.slot.as_str() != slot
+            || !purge_identity(
+                &self.receipt.rt_op_id,
+                &mutation.rt_op_id,
+                self.receipt.slot.as_str(),
+                slot,
+            )
             || self.fingerprint != mutation.fingerprint
             || self.originating_fence != mutation.originating_fence
             || self.originating_fence == 0

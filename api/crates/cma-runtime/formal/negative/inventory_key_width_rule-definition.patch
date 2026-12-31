@@ -1,0 +1,7 @@
+--- a/src/retirement_intake_spec.rs
++++ b/src/retirement_intake_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn inventory_key_width_rule(length: usize, result: bool) -> bool {
+-    result <==> (length < 65537)
++    result ==> (length < 65537)
+ }

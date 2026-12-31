@@ -1,0 +1,7 @@
+--- a/src/retirement_intake_spec.rs
++++ b/src/retirement_intake_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn inventory_flag_rule(value: i64, result: Option<bool>) -> bool {
+-    (result is Some <==> 0 <= value <= 1) && (result is Some ==> result->Some_0 == (value == 1))
++    (result is Some <==> 0 <= value <= 1) && (result is Some ==> result->Some_0 ==> value == 1)
+ }

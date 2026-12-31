@@ -1,0 +1,7 @@
+--- a/src/retirement_intake.rs
++++ b/src/retirement_intake.rs
+@@ -46,3 +46,3 @@
+ pub fn inventory_full(buffered: usize) -> bool {
+-    buffered == 64
++    buffered <= 64
+ }

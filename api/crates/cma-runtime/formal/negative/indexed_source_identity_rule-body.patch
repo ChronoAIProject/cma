@@ -1,0 +1,7 @@
+--- a/src/retirement_intake.rs
++++ b/src/retirement_intake.rs
+@@ -82,3 +82,3 @@
+ pub fn indexed_source_identity(id: &str, observed: &str, saved: [u8; 8], computed: [u8; 8]) -> bool {
+-    id == observed && crate::enforcement::exact_bytes(&saved, &computed)
++    id != observed && crate::enforcement::exact_bytes(&saved, &computed)
+ }

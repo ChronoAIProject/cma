@@ -1,0 +1,7 @@
+--- a/src/retirement_intake_spec.rs
++++ b/src/retirement_intake_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn auxiliary_generation_rule(generation: u64, process: bool, home: Option<&str>, result: bool) -> bool {
+-    result <==> ((generation > 0 <==> process && home is Some))
++    result ==> ((generation > 0 <==> process && home is Some))
+ }

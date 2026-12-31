@@ -1,0 +1,7 @@
+--- a/src/retirement_intake.rs
++++ b/src/retirement_intake.rs
+@@ -76,3 +76,3 @@
+ pub fn inventory_generation(source: u64, current: u64) -> Option<u64> {
+-    if source > current { None } else if source == 0 { Some(current) } else { Some(source) }
++    if source >= current { None } else if source == 0 { Some(current) } else { Some(source) }
+ }

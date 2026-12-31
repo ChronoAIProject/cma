@@ -1,0 +1,7 @@
+--- a/src/retirement_intake_spec.rs
++++ b/src/retirement_intake_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn inventory_full_rule(buffered: usize, result: bool) -> bool {
+-    result <==> (63 < buffered < 65)
++    result ==> (63 < buffered < 65)
+ }

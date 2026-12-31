@@ -1,0 +1,7 @@
+--- a/src/retirement_intake_spec.rs
++++ b/src/retirement_intake_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn inventory_geometry_rule(pages: [i64; 4], result: bool) -> bool {
+-    result <==> (pages@[0] == 4096 && 1 <= pages@[1] <= pages@[3] && 0 <= pages@[2] <= pages@[1])
++    result ==> (pages@[0] == 4096 && 1 <= pages@[1] <= pages@[3] && 0 <= pages@[2] <= pages@[1])
+ }

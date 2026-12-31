@@ -1,5 +1,11 @@
 //! Bounded, revision-bound source enumeration. These are source facts, never
 //! retirement eligibility or permission to remove rows from the active store.
+use cma_runtime::indexed_deactivation_rules::inventory_context_matches;
+use cma_runtime::mutation_receipt::{journal_state, stored_status};
+use cma_runtime::retirement_intake::{
+    indexed_source_identity, inventory_flag, inventory_full, inventory_generation, inventory_key_width,
+    inventory_source_bytes, page_charge,
+};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -8,7 +14,7 @@ use super::{authority, fence, invalid, journal, storage_error, Ledger};
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
 use crate::mutation_authority::ResourceKey;
-use crate::mutation_journal::{Operation, Record, Status};
+use crate::mutation_journal::{projected_status, Operation, Record};
 
 #[path = "retirement_accounting.rs"]
 pub(super) mod accounting;
@@ -188,13 +194,13 @@ impl Ledger {
     }
 }
 
+// formal: core — Bind each continuation to the whole observed source state before continuing the ordered audit. | indexed_deactivation_rules::inventory_context_matches
 fn inventory(db: &mut Connection, config: &RuntimeConfig, cursor: Option<Cursor>) -> Result<Page> {
     let tx = db.transaction().map_err(|_| storage_error())?;
     let context = Context::read(&tx, config)?;
-    if cursor
-        .as_ref()
-        .is_some_and(|cursor| cursor.context != context)
-    {
+    if cursor.as_ref().is_some_and(|cursor| {
+        !inventory_context_matches(cursor.context.observed_fields(), context.observed_fields())
+    }) {
         return Err(invalid());
     }
     let (kind, after, mut audit) = cursor.map_or_else(
@@ -280,13 +286,13 @@ fn page(
     let mut rows = Vec::new();
     let mut bytes = 0;
     while let Some(row) = query.next().map_err(|_| storage_error())? {
-        if rows.len() == ROWS {
+        if inventory_full(rows.len()) {
             return Ok((rows, true));
         }
         // Check SQLite's byte lengths before copying raw payloads into Rust.
         // A damaged row must not defeat the page budget or disappear from it.
         let source_bytes: i64 = row.get(6).map_err(|_| invalid())?;
-        if !(0..=BYTES as i64).contains(&source_bytes) {
+        if !inventory_source_bytes(source_bytes) {
             return Err(invalid());
         }
         let source = match kind {
@@ -298,11 +304,7 @@ fn page(
                 id: row.get(1).map_err(|_| invalid())?,
                 identity: row.get(2).map_err(|_| invalid())?,
                 status: row.get(3).map_err(|_| invalid())?,
-                normal: match row.get::<_, i64>(4).map_err(|_| invalid())? {
-                    0 => false,
-                    1 => true,
-                    _ => return Err(invalid()),
-                },
+                normal: inventory_flag(row.get(4).map_err(|_| invalid())?).ok_or_else(invalid)?,
                 record: row.get(5).map_err(|_| invalid())?,
             },
             Kind::Authority => SourceRow::Authority {
@@ -316,14 +318,11 @@ fn page(
                 ],
             },
         };
-        if source.bytes() > limit {
-            return Err(invalid());
-        }
-        if bytes + source.bytes() > limit {
+        let Some(next) = page_charge(bytes, source.bytes(), limit).ok_or_else(invalid)? else {
             return Ok((rows, true));
-        }
+        };
         validate(config, &source)?;
-        bytes += source.bytes();
+        bytes = next;
         rows.push(source);
     }
     Ok((rows, false))
@@ -332,13 +331,8 @@ fn page(
 fn validate(config: &RuntimeConfig, row: &SourceRow) -> Result<()> {
     let scope: [u8; 8] = row.key().0.try_into().map_err(|_| invalid())?;
     let generation = u64::from_be_bytes(scope);
-    if generation > config.generation {
-        return Err(invalid());
-    }
     let mut scoped = config.clone();
-    if generation != 0 {
-        scoped.generation = generation;
-    }
+    scoped.generation = inventory_generation(generation, config.generation).ok_or_else(invalid)?;
     match row {
         SourceRow::Auxiliary(row) => row.validate(&scoped, generation)?,
         SourceRow::Operation {
@@ -348,30 +342,29 @@ fn validate(config: &RuntimeConfig, row: &SourceRow) -> Result<()> {
             record,
             ..
         } => {
-            if identity.len() > 65536 {
+            if !inventory_key_width(identity.len()) {
                 return Err(invalid());
             }
             let operation: Operation = serde_json::from_slice(identity).map_err(|_| invalid())?;
             crate::mutation_journal::validate_operation(&scoped, &operation)?;
-            if operation.operation_id != *id || journal::scope(&scoped, &operation) != scope {
+            if !indexed_source_identity(
+                &operation.operation_id,
+                id,
+                journal::scope(&scoped, &operation),
+                scope,
+            ) {
                 return Err(invalid());
             }
-            match record {
+            let decoded = match record {
                 Some(bytes) => {
                     let record = Record::decode(bytes, &scoped)?;
                     record.exact(&operation)?;
-                    let expected = match record.status() {
-                        Status::Started => 1,
-                        Status::Completed => 2,
-                        Status::Failed => 3,
-                        Status::Indeterminate => 4,
-                    };
-                    if *status != expected {
-                        return Err(invalid());
-                    }
+                    Some(journal_state(projected_status(record.status())))
                 }
-                None if *status == 0 => {}
-                None => return Err(invalid()),
+                None => None,
+            };
+            if !stored_status(*status, decoded) {
+                return Err(invalid());
             }
         }
         SourceRow::Authority {
@@ -381,15 +374,17 @@ fn validate(config: &RuntimeConfig, row: &SourceRow) -> Result<()> {
             ..
         } => {
             let key: ResourceKey = serde_json::from_str(resource).map_err(|_| invalid())?;
-            if authority::key(&key)? != *resource
-                || authority::decode(
-                    &scoped,
-                    &key,
-                    &scope,
-                    high,
-                    records.each_ref().map(|r| r.as_deref()),
-                )?
-                .is_empty()
+            if !cma_runtime::enforcement::exact_bytes(
+                authority::key(&key)?.as_bytes(),
+                resource.as_bytes(),
+            ) || authority::decode(
+                &scoped,
+                &key,
+                &scope,
+                high,
+                records.each_ref().map(|r| r.as_deref()),
+            )?
+            .is_empty()
             {
                 return Err(invalid());
             }

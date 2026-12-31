@@ -1,0 +1,7 @@
+--- a/src/retirement_intake_spec.rs
++++ b/src/retirement_intake_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn indexed_source_identity_rule(id: &str, observed: &str, saved: [u8; 8], computed: [u8; 8], result: bool) -> bool {
+-    result <==> (id@ == observed@ && crate::enforcement::same_bytes(saved@, computed@))
++    result ==> (id@ == observed@ && crate::enforcement::same_bytes(saved@, computed@))
+ }
