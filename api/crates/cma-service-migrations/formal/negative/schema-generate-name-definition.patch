@@ -1,0 +1,7 @@
+--- a/src/schema_rules_spec.rs
++++ b/src/schema_rules_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn schema_name_rule(name: Option<&str>, result: bool) -> bool {
+-    result <==> name is None
++    result ==> name is None
+ }

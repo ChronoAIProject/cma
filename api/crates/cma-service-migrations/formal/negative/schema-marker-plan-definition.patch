@@ -1,0 +1,7 @@
+--- a/src/schema_rules_spec.rs
++++ b/src/schema_rules_spec.rs
+@@ -74,3 +74,3 @@
+ ) -> bool {
+-    &&& (result.collection, result.id, result.field) == (collection, id, field)
++    &&& (result.collection, result.field) == (collection, field)
+     &&& result.recognized == recognized && result.target == target

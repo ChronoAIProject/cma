@@ -1,0 +1,7 @@
+--- a/src/schema_rules_spec.rs
++++ b/src/schema_rules_spec.rs
+@@ -67,3 +67,3 @@
+ pub open spec fn absent_namespace_rule(code: Option<i32>, mode: SchemaMode, result: bool) -> bool {
+-    result <==> mode is Inspect && code == Some(26)
++    result ==> mode is Inspect && code == Some(26)
+ }

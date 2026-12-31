@@ -1,0 +1,7 @@
+--- a/src/schema_rules.rs
++++ b/src/schema_rules.rs
+@@ -157,3 +157,3 @@
+     MarkerPlan {
+-        collection, id, field, recognized, target, additional_fields: fields, strict_int32,
++        collection, id: field, field, recognized, target, additional_fields: fields, strict_int32,
+     }

@@ -1,0 +1,7 @@
+--- a/src/schema_rules_spec.rs
++++ b/src/schema_rules_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn namespace_missing_rule(command_code: Option<i32>, result: bool) -> bool {
+-    result <==> command_code == Some(26)
++    result ==> command_code == Some(26)
+ }

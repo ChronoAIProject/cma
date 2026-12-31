@@ -1,0 +1,7 @@
+--- a/src/schema_rules_spec.rs
++++ b/src/schema_rules_spec.rs
+@@ -50,3 +50,3 @@
+     &&& result is Ok <==> observation is None
+-    &&& result matches Err(reason) ==> reason@ == "unsupported legacy migration history"@
++    &&& result matches Err(reason) ==> reason@.len() > 0
+ }

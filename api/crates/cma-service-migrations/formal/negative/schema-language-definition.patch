@@ -1,0 +1,7 @@
+--- a/src/schema_rules_spec.rs
++++ b/src/schema_rules_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn text_language_rule(expected: Option<&str>, observed: Option<&str>, default: &str, result: bool) -> bool {
+-    result <==> (observed matches Some(language)
++    result ==> (observed matches Some(language)
+         && (expected matches Some(want) ==> language@ == want@)

@@ -1,0 +1,6 @@
+--- a/src/schema_rules_spec.rs
++++ b/src/schema_rules_spec.rs
+@@ -9,3 +9,2 @@
+     &&& result is Many <==> many
+-    &&& (result matches UpdatePlan::Many { upsert: actual } ==> actual == upsert)
+     &&& (result matches UpdatePlan::One { upsert: actual } ==> actual == upsert)

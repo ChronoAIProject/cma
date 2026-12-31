@@ -1,5 +1,11 @@
 //! Shared schema operations. Inspection follows the same definitions as execution.
 use super::*;
+use crate::schema_rules::{
+    can_report_absent_namespace, check_marker_history, exact_index_action, index_options_match,
+    migration_update, namespace_missing, needs_schema_name, same_index_name, schema_absence_failed,
+    schema_inspection_missing, schema_mode, text_index_key, text_language_matches,
+    version_marker_plan, ExactIndexAction, IndexFields, SchemaMode, UpdatePlan,
+};
 use futures_util::TryStreamExt;
 use mongodb::{options::IndexOptions, IndexModel};
 use std::cell::{Cell, RefCell};
@@ -52,6 +58,13 @@ pub async fn inspect(future: impl std::future::Future<Output = Result<()>>) -> R
         })
         .await
 }
+// formal: no decision — Project the MongoDB driver's command-code variant.
+fn command_code(error: &mongodb::error::Error) -> Option<i32> {
+    match error.kind.as_ref() {
+        mongodb::error::ErrorKind::Command(command) => Some(command.code),
+        _ => None,
+    }
+}
 fn invalid(message: &'static str) -> mongodb::error::Error {
     mongodb::error::Error::custom(message)
 }
@@ -65,21 +78,27 @@ fn matches(expected: &IndexModel, present: &IndexModel) -> bool {
         expected.keys.iter().eq(present.keys.iter())
     };
     keys_match
-        && expected_options
-            .name
-            .as_ref()
-            .is_none_or(|name| options.name.as_ref() == Some(name))
-        && expected_options.unique.unwrap_or(false) == options.unique.unwrap_or(false)
-        && expected_options.sparse.unwrap_or(false) == options.sparse.unwrap_or(false)
-        && expected_options.hidden.unwrap_or(false) == options.hidden.unwrap_or(false)
-        && expected_options.expire_after == options.expire_after
+        && index_options_match(index_fields(&expected_options), index_fields(&options))
         && expected_options.partial_filter_expression == options.partial_filter_expression
-        && expected_options.collation.is_none()
-        && options.collation.is_none()
 }
 
+// formal: no decision — Project index option fields and the duration components.
+fn index_fields(options: &IndexOptions) -> IndexFields<'_> {
+    IndexFields {
+        name: options.name.as_deref(),
+        unique: options.unique,
+        sparse: options.sparse,
+        hidden: options.hidden,
+        expire_after: options
+            .expire_after
+            .map(|duration| (duration.as_secs(), duration.subsec_nanos())),
+        collation_present: options.collation.is_some(),
+    }
+}
+
+// formal: core — Project the driver's text and match the exact text-index sentinel. | schema_rules::text_index_key
 fn is_text_key(value: &Bson) -> bool {
-    value.as_str() == Some("text")
+    text_index_key(value.as_str())
 }
 
 fn matches_text_index(
@@ -117,26 +136,23 @@ fn matches_text_index(
                     .iter()
                     .all(|(field, weight)| actual.get(field) == Some(weight))
         })
-        && options.default_language.as_deref()
-            == Some(
-                expected_options
-                    .default_language
-                    .as_deref()
-                    .unwrap_or("english"),
-            )
-        && options.language_override.as_deref()
-            == Some(
-                expected_options
-                    .language_override
-                    .as_deref()
-                    .unwrap_or("language"),
-            )
+        && text_language_matches(
+            expected_options.default_language.as_deref(),
+            options.default_language.as_deref(),
+            "english",
+        )
+        && text_language_matches(
+            expected_options.language_override.as_deref(),
+            options.language_override.as_deref(),
+            "language",
+        )
         && text_version(options) == Some(text_version(expected_options).unwrap_or(Bson::Int32(3)))
 }
+// formal: core — Use the explicit naming decision before encoding a default index name. | schema_rules::needs_schema_name
 fn normalize_names(models: &mut [IndexModel]) {
     for index in models {
         let options = index.options.get_or_insert_with(IndexOptions::default);
-        if options.name.is_none() {
+        if needs_schema_name(options.name.as_deref()) {
             options.name = Some(
                 index
                     .keys
@@ -162,15 +178,15 @@ pub async fn indexes(
     let mut models = models;
     normalize_names(&mut models);
     let descriptor = doc! {"createIndexes":name,"indexes":mongodb::bson::serialize_to_bson(&models).map_err(mongodb::error::Error::custom)?};
-    if describing() {
+    let mode = schema_mode(describing(), inspecting());
+    if mode == SchemaMode::Describe {
         return record(descriptor);
     }
     let rows = db.collection::<Document>(name);
-    if inspecting() {
+    if mode == SchemaMode::Inspect {
         let actual: Vec<IndexModel> = match rows.list_indexes().max_time(IO).await {
             Ok(cursor) => cursor.try_collect().await?,
-            Err(error) if matches!(error.kind.as_ref(),mongodb::error::ErrorKind::Command(command) if command.code==26) =>
-            {
+            Err(error) if namespace_missing(command_code(&error)) => {
                 missing();
                 return Ok(());
             }
@@ -180,11 +196,13 @@ pub async fn indexes(
             if actual.iter().any(|present| matches(&index, present)) {
                 continue;
             }
-            let name = index.options.as_ref().and_then(|o| o.name.as_ref());
+            let name = index.options.as_ref().and_then(|o| o.name.as_deref());
             if actual.iter().any(|present| {
                 present.keys.iter().eq(index.keys.iter())
-                    || (name.is_some()
-                        && name == present.options.as_ref().and_then(|o| o.name.as_ref()))
+                    || same_index_name(
+                        name,
+                        present.options.as_ref().and_then(|o| o.name.as_deref()),
+                    )
             }) {
                 return Err(invalid("migration index definition drift"));
             }
@@ -231,6 +249,7 @@ pub async fn marker(
 ) -> mongodb::error::Result<bool> {
     marker_with_fields(db, collection, id, field, versions, current, doc! {}).await
 }
+// formal: core — Carry the exact selector, recognized versions and fields into the marker effect. | schema_rules::version_marker_plan
 pub async fn marker_with_fields(
     db: &Database,
     collection: &str,
@@ -240,8 +259,13 @@ pub async fn marker_with_fields(
     current: i32,
     fields: Document,
 ) -> mongodb::error::Result<bool> {
-    marker_impl(db, collection, id, field, versions, current, fields, false).await
+    apply_marker_plan(
+        db,
+        version_marker_plan(collection, id, field, versions, current, fields, false),
+    )
+    .await
 }
+// formal: core — Carry the strict Int32 version policy into the marker effect. | schema_rules::version_marker_plan
 pub async fn marker_int32(
     db: &Database,
     collection: &str,
@@ -250,7 +274,28 @@ pub async fn marker_int32(
     versions: &[i32],
     current: i32,
 ) -> mongodb::error::Result<bool> {
-    marker_impl(db, collection, id, field, versions, current, doc! {}, true).await
+    apply_marker_plan(
+        db,
+        version_marker_plan(collection, id, field, versions, current, doc! {}, true),
+    )
+    .await
+}
+// formal: no decision — Forward the checked marker plan into the existing effect.
+async fn apply_marker_plan(
+    db: &Database,
+    plan: crate::schema_rules::MarkerPlan<'_, Document>,
+) -> mongodb::error::Result<bool> {
+    marker_impl(
+        db,
+        plan.collection,
+        plan.id,
+        plan.field,
+        plan.recognized,
+        plan.target,
+        plan.additional_fields,
+        plan.strict_int32,
+    )
+    .await
 }
 // formal: blocked — Inspect the stored marker and record its schema descriptor or convergence readiness. | migration_marker_checks_typed_versions
 #[allow(clippy::too_many_arguments)]
@@ -294,6 +339,7 @@ async fn marker_impl(
     Ok(ready)
 }
 /// The caller supplies the exact update and its postcondition independently.
+// formal: core — Apply the checked update cardinality and preserve the upsert flag. | schema_rules::migration_update
 pub async fn update(
     db: &Database,
     collection: &str,
@@ -310,22 +356,27 @@ pub async fn update(
         return Ok(());
     }
     let rows = db.collection::<Document>(collection);
+    let plan = migration_update(many, upsert);
     effect(db, descriptor, async {
-        if many {
-            rows.update_many(filter, change)
-                .upsert(upsert)
-                .write_concern(majority())
-                .await
-        } else {
-            rows.update_one(filter, change)
-                .upsert(upsert)
-                .write_concern(majority())
-                .await
+        match plan {
+            UpdatePlan::Many { upsert } => {
+                rows.update_many(filter, change)
+                    .upsert(upsert)
+                    .write_concern(majority())
+                    .await
+            }
+            UpdatePlan::One { upsert } => {
+                rows.update_one(filter, change)
+                    .upsert(upsert)
+                    .write_concern(majority())
+                    .await
+            }
         }
     })
     .await?;
     Ok(())
 }
+// formal: core — Mark inspection incomplete when the original query returns a row. | schema_rules::schema_absence_failed
 pub async fn absent(
     db: &Database,
     collection: &str,
@@ -334,16 +385,16 @@ pub async fn absent(
     if describing() {
         return record(doc! {"absent":collection,"filter":filter});
     }
-    if inspecting()
-        && db
+    if inspecting() {
+        let observation = db
             .collection::<Document>(collection)
             .find_one(filter)
             .read_concern(ReadConcern::majority())
             .max_time(IO)
-            .await?
-            .is_some()
-    {
-        missing();
+            .await?;
+        if schema_absence_failed(observation.as_ref()) {
+            missing();
+        }
     }
     Ok(())
 }
@@ -360,6 +411,7 @@ pub async fn exact_indexes(
             doc! {"exact_indexes":name,"required":mongodb::bson::serialize_to_bson(&required).map_err(mongodb::error::Error::custom)?},
         );
     }
+    let mode = schema_mode(false, inspecting());
     let actual: Vec<IndexModel> = match db
         .collection::<Document>(name)
         .list_indexes()
@@ -376,8 +428,9 @@ pub async fn exact_indexes(
         }
         Err(error) => return Err(error),
     };
-    if !valid(&actual) {
-        if inspecting() {
+    match exact_index_action(valid(&actual), mode) {
+        ExactIndexAction::Accepted => Ok(()),
+        ExactIndexAction::InspectPredecessor => {
             let mut completed = actual.clone();
             for index in required {
                 if !actual
@@ -387,18 +440,17 @@ pub async fn exact_indexes(
                     completed.push(index);
                 }
             }
-            if valid(&completed) {
-                missing();
-                return Ok(());
-            }
+            schema_inspection_missing(valid(&completed)).map_err(invalid)?;
+            missing();
+            Ok(())
         }
-        return Err(invalid("migration index inventory drift"));
+        ExactIndexAction::Refuse => Err(invalid("migration index inventory drift")),
     }
-    Ok(())
 }
 
 /// Reject legacy schema markers from a newer or different schema before
 /// installing any shared marker validator.
+// formal: core — Read unsupported marker history and reject an observed row. | schema_rules::check_marker_history
 pub async fn marker_history(
     db: &Database,
     collection: &str,
@@ -408,17 +460,13 @@ pub async fn marker_history(
     if describing() {
         return record(doc! {"marker_history":collection,"filter":filter});
     }
-    if db
+    let observation = db
         .collection::<Document>(collection)
         .find_one(filter)
         .read_concern(ReadConcern::majority())
         .max_time(IO)
-        .await?
-        .is_some()
-    {
-        return Err(invalid("unsupported legacy migration history"));
-    }
-    Ok(())
+        .await?;
+    check_marker_history(observation.as_ref()).map_err(invalid)
 }
 
 #[cfg(test)]

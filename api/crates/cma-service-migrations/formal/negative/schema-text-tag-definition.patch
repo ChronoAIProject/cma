@@ -1,0 +1,7 @@
+--- a/src/schema_rules_spec.rs
++++ b/src/schema_rules_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn text_index_key_rule(value: Option<&str>, result: bool) -> bool {
+-    result <==> (value matches Some(kind) && kind@ == "text"@)
++    result ==> (value matches Some(kind) && kind@ == "text"@)
+ }

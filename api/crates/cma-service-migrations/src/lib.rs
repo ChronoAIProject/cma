@@ -28,6 +28,7 @@ mod reconcile;
 pub use receipts::{completed_attempt_matches, completion_link};
 mod release;
 mod schema;
+mod schema_rules;
 mod startup;
 mod transaction;
 pub mod warm_pool_v2;
@@ -58,6 +59,8 @@ pub use effect_outcome::{effect_outcome, effect_outcome_rule, EffectReply};
 include!("marker_version_spec.rs");
 #[cfg(verus_keep_ghost)]
 include!("receipts_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("schema_rules_exports_spec.rs");
 #[cfg(verus_keep_ghost)]
 include!("release_spec.rs");
 

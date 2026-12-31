@@ -15,6 +15,8 @@ mod validation;
 mod convergence;
 #[path = "ledger_client.rs"]
 mod ledger;
+#[path = "schema_client.rs"]
+mod schema;
 
 verus! {
 

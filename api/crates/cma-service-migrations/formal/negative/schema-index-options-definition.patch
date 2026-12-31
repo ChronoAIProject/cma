@@ -1,0 +1,7 @@
+--- a/src/schema_rules_spec.rs
++++ b/src/schema_rules_spec.rs
+@@ -21,3 +21,3 @@
+         == (actual.unique == Some(true), actual.sparse == Some(true), actual.hidden == Some(true));
+-    result <==> name_ok && flags_ok && expected.expire_after == actual.expire_after
++    result ==> name_ok && flags_ok && expected.expire_after == actual.expire_after
+         && !(expected.collation_present || actual.collation_present)

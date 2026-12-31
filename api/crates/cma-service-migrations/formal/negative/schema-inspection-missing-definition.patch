@@ -1,0 +1,7 @@
+--- a/src/schema_rules_spec.rs
++++ b/src/schema_rules_spec.rs
+@@ -80,3 +80,3 @@
+ pub open spec fn schema_inspection_missing_rule(accepted: bool, result: Result<(), &str>) -> bool {
+-    &&& result is Ok <==> accepted
++    &&& result is Ok ==> accepted
+     &&& result matches Err(reason) ==> reason@ == "migration index inventory drift"@

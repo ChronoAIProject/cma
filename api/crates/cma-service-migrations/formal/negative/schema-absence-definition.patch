@@ -1,0 +1,7 @@
+--- a/src/schema_rules_spec.rs
++++ b/src/schema_rules_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn schema_absence_rule<T>(observation: Option<&T>, result: bool) -> bool {
+-    result <==> observation is Some
++    result ==> observation is Some
+ }

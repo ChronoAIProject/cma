@@ -1,0 +1,7 @@
+--- a/src/schema_rules.rs
++++ b/src/schema_rules.rs
+@@ -100,3 +100,3 @@
+     if observation.is_some() {
+-        Err("unsupported legacy migration history")
++        Err("migration index inventory drift")
+     } else {

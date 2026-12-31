@@ -1,0 +1,7 @@
+--- a/src/schema_rules.rs
++++ b/src/schema_rules.rs
+@@ -88,3 +88,3 @@
+ pub fn same_index_name(requested: Option<&str>, present: Option<&str>) -> bool {
+-    matches!((requested, present), (Some(requested), Some(present)) if requested == present)
++    matches!((requested, present), (Some(requested), Some(present)) if requested != present)
+ }

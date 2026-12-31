@@ -1,0 +1,7 @@
+--- a/src/schema_rules.rs
++++ b/src/schema_rules.rs
+@@ -123,3 +123,3 @@
+         ExactIndexAction::Accepted
+-    } else if matches!(mode, SchemaMode::Inspect) {
++    } else if matches!(mode, SchemaMode::Apply) {
+         ExactIndexAction::InspectPredecessor

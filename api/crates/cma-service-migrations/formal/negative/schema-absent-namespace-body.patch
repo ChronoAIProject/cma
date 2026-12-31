@@ -1,0 +1,7 @@
+--- a/src/schema_rules.rs
++++ b/src/schema_rules.rs
+@@ -132,3 +132,3 @@
+ pub fn can_report_absent_namespace(command_code: Option<i32>, mode: SchemaMode) -> bool {
+-    matches!(mode, SchemaMode::Inspect) && namespace_missing(command_code)
++    matches!(mode, SchemaMode::Apply) && namespace_missing(command_code)
+ }

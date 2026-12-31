@@ -1,0 +1,7 @@
+--- a/src/schema_rules.rs
++++ b/src/schema_rules.rs
+@@ -83,3 +83,3 @@
+ pub fn text_language_matches(expected: Option<&str>, observed: Option<&str>, default: &str) -> bool {
+-    matches!(observed, Some(value) if value == expected.unwrap_or(default))
++    matches!(observed, Some(value) if value == default)
+ }

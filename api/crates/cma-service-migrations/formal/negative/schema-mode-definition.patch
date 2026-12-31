@@ -1,0 +1,7 @@
+--- a/src/schema_rules_spec.rs
++++ b/src/schema_rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn schema_mode_rule(describing: bool, inspecting: bool, result: SchemaMode) -> bool {
+-    &&& result is Describe <==> describing
++    &&& result is Describe ==> describing
+     &&& result is Apply <==> !describing && !inspecting

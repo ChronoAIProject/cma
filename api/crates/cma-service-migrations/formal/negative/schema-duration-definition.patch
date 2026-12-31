@@ -1,0 +1,7 @@
+--- a/src/schema_rules_spec.rs
++++ b/src/schema_rules_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn duration_equal_rule(expected: Option<(u64, u32)>, actual: Option<(u64, u32)>, result: bool) -> bool {
+-    result <==> expected == actual
++    result ==> expected == actual
+ }

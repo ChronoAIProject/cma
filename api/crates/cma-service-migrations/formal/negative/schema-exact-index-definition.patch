@@ -1,0 +1,7 @@
+--- a/src/schema_rules_spec.rs
++++ b/src/schema_rules_spec.rs
+@@ -63,3 +63,3 @@
+     &&& result is Accepted <==> accepted
+-    &&& result is InspectPredecessor <==> !accepted && mode is Inspect
++    &&& result is InspectPredecessor ==> !accepted && mode is Inspect
+ }

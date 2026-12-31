@@ -1,0 +1,7 @@
+--- a/src/schema_rules.rs
++++ b/src/schema_rules.rs
+@@ -71,3 +71,3 @@
+         (None, None) => true,
+-        (Some((a, b)), Some((c, d))) => a == c && b == d,
++        (Some((a, b)), Some((c, d))) => a == c && b != d,
+         _ => false,

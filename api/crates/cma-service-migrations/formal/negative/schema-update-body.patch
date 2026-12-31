@@ -1,0 +1,7 @@
+--- a/src/schema_rules.rs
++++ b/src/schema_rules.rs
+@@ -35,3 +35,3 @@
+ pub fn migration_update(many: bool, upsert: bool) -> UpdatePlan {
+-    if many { UpdatePlan::Many { upsert } } else { UpdatePlan::One { upsert } }
++    if many { UpdatePlan::Many { upsert: !upsert } } else { UpdatePlan::One { upsert } }
+ }

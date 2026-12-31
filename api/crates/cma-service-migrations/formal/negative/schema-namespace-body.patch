@@ -1,0 +1,6 @@
+--- a/src/schema_rules.rs
++++ b/src/schema_rules.rs
+@@ -40,2 +40,2 @@
+ #[cfg_attr(verus_keep_ghost, verus_verify)]
+-const NAMESPACE_NOT_FOUND: i32 = 26;
++const NAMESPACE_NOT_FOUND: i32 = 48;

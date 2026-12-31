@@ -1,0 +1,7 @@
+--- a/src/schema_rules.rs
++++ b/src/schema_rules.rs
+@@ -78,3 +78,3 @@
+ pub fn text_index_key(value: Option<&str>) -> bool {
+-    matches!(value, Some(kind) if kind == "text")
++    matches!(value, Some(kind) if kind == "TEXT")
+ }

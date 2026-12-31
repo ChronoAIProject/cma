@@ -1,0 +1,7 @@
+--- a/src/schema_rules.rs
++++ b/src/schema_rules.rs
+@@ -17,3 +17,3 @@
+ pub fn schema_mode(describing: bool, inspecting: bool) -> SchemaMode {
+-    if describing {
++    if describing && !inspecting {
+         SchemaMode::Describe

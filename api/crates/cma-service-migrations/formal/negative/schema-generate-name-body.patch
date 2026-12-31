@@ -1,0 +1,7 @@
+--- a/src/schema_rules.rs
++++ b/src/schema_rules.rs
+@@ -108,3 +108,3 @@
+ pub fn needs_schema_name(name: Option<&str>) -> bool {
+-    name.is_none()
++    name.is_some()
+ }

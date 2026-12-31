@@ -1,0 +1,7 @@
+--- a/src/schema_rules.rs
++++ b/src/schema_rules.rs
+@@ -59,3 +59,3 @@
+ pub fn index_options_match(expected: IndexFields<'_>, actual: IndexFields<'_>) -> bool {
+-    (expected.name.is_none() || matches!((expected.name, actual.name), (Some(want), Some(have)) if want == have))
++    (expected.name.is_none() || matches!((expected.name, actual.name), (Some(want), Some(have)) if want != have))
+         && matches!(expected.unique, Some(true)) == matches!(actual.unique, Some(true))

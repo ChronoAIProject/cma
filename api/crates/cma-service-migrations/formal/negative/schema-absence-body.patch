@@ -1,0 +1,7 @@
+--- a/src/schema_rules.rs
++++ b/src/schema_rules.rs
+@@ -94,3 +94,3 @@
+ pub fn schema_absence_failed<T>(observation: Option<&T>) -> bool {
+-    observation.is_some()
++    observation.is_none()
+ }
