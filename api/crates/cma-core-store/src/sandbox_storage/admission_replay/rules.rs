@@ -119,3 +119,42 @@ pub fn required_replay_filter<T>(filter: Option<T>) -> Result<T, &'static str> {
         None => Err("manual origin has no replay identity"),
     }
 }
+
+/// A duplicate insert may have a retained winner. Other failures keep the driver error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires duplicate_key.requires((&error,)),
+    ensures admission_insert_failure_rule(error, duplicate_key, result)
+))]
+pub fn admission_insert_failure<E>(
+    error: E,
+    duplicate_key: impl FnOnce(&E) -> bool,
+) -> Result<(), E> {
+    if duplicate_key(&error) {
+        Ok(())
+    } else {
+        Err(error)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AdmissionSettingsFailure<E> {
+    Retry(E),
+    Driver(E),
+    Unreadable,
+}
+
+/// Retry a duplicate settings fence on the original driver error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires driver matches Some(error) ==> duplicate_key.requires((&error,)),
+    ensures admission_settings_failure_rule(driver, duplicate_key, result)
+))]
+pub fn admission_settings_failure<E>(
+    driver: Option<E>,
+    duplicate_key: impl FnOnce(&E) -> bool,
+) -> AdmissionSettingsFailure<E> {
+    match driver {
+        Some(error) if duplicate_key(&error) => AdmissionSettingsFailure::Retry(error),
+        Some(error) => AdmissionSettingsFailure::Driver(error),
+        None => AdmissionSettingsFailure::Unreadable,
+    }
+}

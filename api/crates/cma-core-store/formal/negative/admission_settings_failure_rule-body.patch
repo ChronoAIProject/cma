@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/admission_replay/rules.rs
++++ b/src/sandbox_storage/admission_replay/rules.rs
+@@ -155,3 +155,3 @@
+     match driver {
+-        Some(error) if duplicate_key(&error) => AdmissionSettingsFailure::Retry(error),
++        Some(error) if duplicate_key(&error) => AdmissionSettingsFailure::Driver(error),
+         Some(error) => AdmissionSettingsFailure::Driver(error),

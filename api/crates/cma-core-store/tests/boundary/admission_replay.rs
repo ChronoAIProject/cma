@@ -7,6 +7,37 @@ use layer2_core::sandbox::{store::SandboxStoreError, SandboxOrigin};
 use mongodb::bson::doc;
 
 #[test]
+fn admission_write_failures_keep_distinct_duplicate_outcomes() {
+    use cma_core_store::sandbox_storage::admission_replay::rules::{
+        admission_insert_failure, admission_settings_failure, AdmissionSettingsFailure,
+    };
+
+    let duplicate = |error: &str| error == "duplicate";
+    assert_eq!(
+        admission_insert_failure("duplicate", |error| duplicate(error)),
+        Ok(())
+    );
+    assert_eq!(
+        admission_insert_failure("primary unavailable", |error| duplicate(error)),
+        Err("primary unavailable")
+    );
+    assert!(matches!(
+        admission_settings_failure(Some("duplicate"), |error| duplicate(error)),
+        AdmissionSettingsFailure::Retry("duplicate")
+    ));
+    assert!(matches!(
+        admission_settings_failure(Some("primary unavailable"), |error| duplicate(error)),
+        AdmissionSettingsFailure::Driver("primary unavailable")
+    ));
+    assert!(matches!(
+        admission_settings_failure::<&str>(None, |_| panic!(
+            "unreadable settings has no driver error"
+        )),
+        AdmissionSettingsFailure::Unreadable
+    ));
+}
+
+#[test]
 fn replay_filter_keeps_owner_and_both_stored_origin_paths() {
     assert_eq!(origin_filter("owner", &SandboxOrigin::Manual), None);
     assert_eq!(

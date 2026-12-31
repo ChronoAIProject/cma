@@ -1,10 +1,41 @@
 use cma_core_store::sandbox_storage::admission_replay::rules::{
-    decode_unique_replay, origin_query, replay_fingerprint, replay_lookup_plan,
-    required_replay_filter, unique_candidate, AmbiguousOrigin, ReplayDecodeError, ReplayOrigin,
+    admission_insert_failure, admission_settings_failure, decode_unique_replay, origin_query,
+    replay_fingerprint, replay_lookup_plan, required_replay_filter, unique_candidate,
+    AdmissionSettingsFailure, AmbiguousOrigin, ReplayDecodeError, ReplayOrigin,
 };
 use vstd::prelude::*;
 
 verus! {
+    pub fn linked_admission_insert_failure(failure: u32) {
+        let actual = admission_insert_failure(failure,
+            |observed: &u32| -> (duplicate: bool) ensures duplicate == (*observed == 4),
+            { *observed == 4 });
+        let duplicate = admission_insert_failure(4u32,
+            |observed: &u32| -> (duplicate: bool) ensures duplicate == (*observed == 4),
+            { *observed == 4 });
+        let other = admission_insert_failure(8u32,
+            |observed: &u32| -> (duplicate: bool) ensures duplicate == (*observed == 4),
+            { *observed == 4 });
+        let ghost exact = actual == (if failure == 4 { Ok(()) } else { Err(failure) })
+            && duplicate == Ok(()) && other == Err(8);
+        assert(exact); // checks admission_insert_failure_rule with admission_replay_client::linked_admission_insert_failure in admission_replay::admission_write_failures_keep_distinct_duplicate_outcomes
+    }
+
+    pub fn linked_admission_settings_failure(failure: u32) {
+        let actual = admission_settings_failure(Some(failure),
+            |observed: &u32| -> (duplicate: bool) ensures duplicate == (*observed == 4),
+            { *observed == 4 });
+        let duplicate = admission_settings_failure(Some(4u32),
+            |observed: &u32| -> (duplicate: bool) ensures duplicate == (*observed == 4),
+            { *observed == 4 });
+        let missing = admission_settings_failure(None,
+            |_: &u32| -> bool requires false, { false });
+        let ghost exact = (failure == 4 ==> actual == AdmissionSettingsFailure::Retry(failure))
+            && (failure != 4 ==> actual == AdmissionSettingsFailure::Driver(failure))
+            && duplicate == AdmissionSettingsFailure::Retry(4) && missing is Unreadable;
+        assert(exact); // checks admission_settings_failure_rule with admission_replay_client::linked_admission_settings_failure in admission_replay::admission_write_failures_keep_distinct_duplicate_outcomes
+    }
+
     pub fn linked_origin_query(owner: &str, id: &str) {
         let trigger = origin_query(owner, ReplayOrigin::Trigger(id));
         let lifecycle = origin_query("owner-one", ReplayOrigin::Lifecycle("operation-one"));

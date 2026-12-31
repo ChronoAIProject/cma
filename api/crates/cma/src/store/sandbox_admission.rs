@@ -2,6 +2,9 @@
 
 use std::time::Duration;
 
+use cma_core_store::sandbox_storage::admission_replay::rules::{
+    admission_insert_failure, admission_settings_failure, AdmissionSettingsFailure,
+};
 use cma_core_store::sandbox_storage::admission_replay::AdmissionReplayError;
 use layer2_core::ids::SubjectId;
 use layer2_core::sandbox::store::{
@@ -451,22 +454,23 @@ where
 }
 
 fn settings_barrier_error(error: super::settings_barrier::Error) -> AdmissionError {
-    match error {
-        super::settings_barrier::Error::Driver(error) if is_duplicate_key(&error) => {
-            AdmissionError::Retry(error)
-        }
-        super::settings_barrier::Error::Driver(error) => AdmissionError::Driver(error),
-        super::settings_barrier::Error::Unreadable => AdmissionError::Domain(
-            SandboxStoreError::Budget(layer2_core::budget::BudgetError::Unavailable),
-        ),
+    let driver = match error {
+        super::settings_barrier::Error::Driver(error) => Some(error),
+        super::settings_barrier::Error::Unreadable => None,
+    };
+    match admission_settings_failure(driver, is_duplicate_key) {
+        AdmissionSettingsFailure::Retry(error) => AdmissionError::Retry(error),
+        AdmissionSettingsFailure::Driver(error) => AdmissionError::Driver(error),
+        AdmissionSettingsFailure::Unreadable => AdmissionError::Domain(SandboxStoreError::Budget(
+            layer2_core::budget::BudgetError::Unavailable,
+        )),
     }
 }
 
 fn classify_insert(error: mongodb::error::Error) -> AdmissionError {
-    if is_duplicate_key(&error) {
-        AdmissionError::Duplicate
-    } else {
-        AdmissionError::Driver(error)
+    match admission_insert_failure(error, is_duplicate_key) {
+        Ok(()) => AdmissionError::Duplicate,
+        Err(error) => AdmissionError::Driver(error),
     }
 }
 

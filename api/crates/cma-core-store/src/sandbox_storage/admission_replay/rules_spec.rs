@@ -1,4 +1,24 @@
 verus! {
+    #[verifier::prophetic]
+    pub open spec fn admission_insert_failure_rule<E, F: FnOnce(&E) -> bool>(
+        error: E, duplicate_key: F, result: Result<(), E>,
+    ) -> bool {
+        exists |duplicate: bool| #[trigger] duplicate_key.ensures((&error,), duplicate)
+            && result == if duplicate { Ok(()) } else { Err(error) }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn admission_settings_failure_rule<E, F: FnOnce(&E) -> bool>(
+        driver: Option<E>, duplicate_key: F, result: AdmissionSettingsFailure<E>,
+    ) -> bool {
+        match driver {
+            None => result is Unreadable,
+            Some(error) => exists |duplicate: bool| #[trigger] duplicate_key.ensures((&error,), duplicate)
+                && result == if duplicate { AdmissionSettingsFailure::Retry(error) }
+                    else { AdmissionSettingsFailure::Driver(error) },
+        }
+    }
+
     pub open spec fn origin_query_rule(
         owner: &str, origin: ReplayOrigin, query: Option<ReplayQuery>,
     ) -> bool {
