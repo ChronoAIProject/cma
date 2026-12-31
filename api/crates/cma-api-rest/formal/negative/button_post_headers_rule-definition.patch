@@ -1,6 +1,6 @@
 --- a/src/trigger_button_rules_spec.rs
 +++ b/src/trigger_button_rules_spec.rs
-@@ -128,5 +128,5 @@
+@@ -129,5 +129,5 @@
  ) -> bool {
 -    result <==> header_field_matches(site, b"same-origin"@)
 -        && header_field_matches(content, b"application/x-www-form-urlencoded"@)

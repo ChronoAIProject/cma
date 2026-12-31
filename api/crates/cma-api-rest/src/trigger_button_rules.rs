@@ -408,6 +408,12 @@ pub fn trigger_published(availability: TriggerAvailabilityObservation) -> bool {
 /// Derive the entry-cookie attributes from the actual scheme and retained value.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trigger_cookie_attributes_rule(scheme, value, result)))]
 pub fn trigger_cookie_attributes(scheme: &str, value: &str) -> (&'static str, &'static str, u64) {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_strlit("__Host-");
+        reveal_strlit("; Secure");
+        reveal_strlit("");
+    }
     crate::entry_cookie_attributes(scheme == "https", !value.is_empty())
 }
 

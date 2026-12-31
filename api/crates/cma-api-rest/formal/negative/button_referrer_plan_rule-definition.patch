@@ -1,6 +1,6 @@
 --- a/src/trigger_button_rules_spec.rs
 +++ b/src/trigger_button_rules_spec.rs
-@@ -80,4 +80,4 @@
+@@ -81,4 +81,4 @@
      let button = button_path_has_exact_identity(value, path, end);
 -    &&& (result is AcceptOrigin <==> value == origin)
 -    &&& (result is Refuse <==> value != origin && !button)

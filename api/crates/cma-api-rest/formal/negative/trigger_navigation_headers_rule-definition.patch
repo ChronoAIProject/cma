@@ -1,6 +1,6 @@
 --- a/src/trigger_button_rules_spec.rs
 +++ b/src/trigger_button_rules_spec.rs
-@@ -136,5 +136,5 @@
+@@ -137,5 +137,5 @@
  ) -> bool {
 -    result <==> header_field_matches(headers.mode, b"navigate"@)
 -        && header_field_matches(headers.destination, destination)

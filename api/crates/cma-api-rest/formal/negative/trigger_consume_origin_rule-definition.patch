@@ -1,6 +1,6 @@
 --- a/src/trigger_button_rules_spec.rs
 +++ b/src/trigger_button_rules_spec.rs
-@@ -155,4 +155,4 @@
+@@ -156,4 +156,4 @@
  ) -> bool {
 -    result <==> header_field_matches(header, expected)
 -        && (site.is_none() || site.unwrap()@ == b"same-origin"@)

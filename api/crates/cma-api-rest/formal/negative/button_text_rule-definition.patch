@@ -1,6 +1,6 @@
 --- a/src/trigger_button_rules_spec.rs
 +++ b/src/trigger_button_rules_spec.rs
-@@ -107,3 +107,3 @@
+@@ -108,3 +108,3 @@
      let output = button_label_text(result);
 -    &&& (output == Some(("en"@, "Open in CMA"@)) <==> en && open)
 +    &&& (output == Some(("en"@, "Open in CMA"@)) ==> en && open)

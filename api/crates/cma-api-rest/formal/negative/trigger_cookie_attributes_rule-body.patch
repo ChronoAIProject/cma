@@ -1,7 +1,7 @@
 --- a/src/trigger_button_rules.rs
 +++ b/src/trigger_button_rules.rs
-@@ -410,3 +410,3 @@
- pub fn trigger_cookie_attributes(scheme: &str, value: &str) -> (&'static str, &'static str, u64) {
+@@ -416,3 +416,3 @@
+     }
 -    crate::entry_cookie_attributes(scheme == "https", !value.is_empty())
 +    crate::entry_cookie_attributes(scheme == "http", !value.is_empty())
  }

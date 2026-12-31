@@ -64,6 +64,7 @@ pub open spec fn button_path_has_exact_identity(
     value: Seq<u8>, path: Seq<u8>, offset: int,
 ) -> bool {
     &&& 0 <= offset <= value.len()
+    &&& offset <= usize::MAX
     &&& button_query_offset_rule(value, offset as usize)
     &&& value.take(offset) == path
 }
