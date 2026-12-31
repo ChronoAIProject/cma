@@ -120,6 +120,17 @@ fn binding_requires_delivery_for_the_current_scope_generation() {
         })
     );
 
+    let mut other_service = credential.clone();
+    let scope = other_service.service_scope.as_mut().unwrap();
+    let selected = scope.connection.as_mut().unwrap();
+    selected.service = ServiceId::new("another-service");
+    scope.services.push(selected.service.clone());
+    assert!(other_service.validate());
+    assert_eq!(
+        serde_json::to_value(eligible_binding(&other_service, true, false)).unwrap(),
+        serde_json::json!({"state": "unselected"})
+    );
+
     for sandbox in [
         BindingSandbox {
             runtime_matches: false,
