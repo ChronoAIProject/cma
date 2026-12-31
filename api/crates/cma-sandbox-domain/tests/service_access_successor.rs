@@ -126,6 +126,86 @@ fn ordinary_save_preserves_ordered_service_authority() {
 }
 
 #[test]
+fn service_event_requires_the_recomputed_grant_and_exact_scope() {
+    let before = retained_service_authority();
+    let grant = &before.service_grants[0];
+    // The transaction compares its optional recomputed result with the stored event.
+    assert_eq!(Some(grant.clone()).as_ref(), Some(grant));
+    assert_ne!(None, Some(grant));
+    let grant_edits: [fn(&mut SandboxServiceGrant); 4] = [
+        |value| value.services.reverse(),
+        |value| value.authorized_by = SubjectId::new("other"),
+        |value| value.authorized_at.push('x'),
+        |value| value.credential_generation_floor += 1,
+    ];
+    for edit in grant_edits {
+        let mut changed = grant.clone();
+        edit(&mut changed);
+        assert_ne!(Some(grant), Some(&changed));
+    }
+    let scope = before.service_scope.as_ref().unwrap();
+    assert_eq!(scope.clone(), *scope);
+    let edits: [fn(&mut SandboxServiceScopeRevision); 8] = [
+        |value| value.revision += 1,
+        |value| value.services.push(ServiceId::new("other")),
+        |value| value.authorized_at.push('x'),
+        |value| value.authorized_by = SubjectId::new("other"),
+        |value| value.credential_generation_floor += 1,
+        |value| value.connection.as_mut().unwrap().connection_id.push('x'),
+        |value| value.runtime.boot_id = None,
+        |value| value.runtime_services.clear(),
+    ];
+    for edit in edits {
+        let mut changed = scope.clone();
+        edit(&mut changed);
+        assert_ne!(scope, &changed);
+    }
+}
+
+#[test]
+fn transaction_equality_includes_hydrated_lifecycle_fields() {
+    use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
+    use cma_sandbox_domain::lifecycle::PendingFollowupUpdate;
+    use cma_sandbox_domain::lifecycle_metadata::SandboxLifecycleMetadata;
+
+    let before = SandboxLifecycleMetadata::<()>::default();
+    let retained = serde_json::to_value(&before).unwrap();
+    let edits: [fn(&mut SandboxLifecycleMetadata<()>); 6] = [
+        |value| {
+            value.pending_followup_update = Some(
+                PendingFollowupUpdate::from_target(format!(
+                    "example.test/runtime@sha256:{}",
+                    "a".repeat(64)
+                ))
+                .unwrap(),
+            );
+        },
+        |value| {
+            value.op_lease = Some(
+                ActiveOpLease::successor(
+                    None,
+                    "operation".into(),
+                    MajorOpKind::ReviveSandbox,
+                    "holder".into(),
+                    10,
+                )
+                .unwrap(),
+            );
+        },
+        |value| value.committed_revive_failure = Some((1, "failure")),
+        |value| value.owner_slot_released = true,
+        |value| value.rollback_image = Some("image".into()),
+        |value| value.settled_rollback_update = true,
+    ];
+    for edit in edits {
+        let mut changed = before.clone();
+        edit(&mut changed);
+        assert_ne!(before, changed);
+        assert_eq!(serde_json::to_value(&changed).unwrap(), retained);
+    }
+}
+
+#[test]
 fn revocation_debt_and_generation_boundaries() {
     use cma_sandbox_domain::credential::{append_revocation_debt, credential_generation_successor};
 
