@@ -1,6 +1,7 @@
 //! The Sandbox above a new Agent advances once, and a paused one is revived first.
 use super::{
     agent_admission::request,
+    agent_startup_application::{append_event, record_saved},
     agent_startup_projection::{expected, steps, StartedStore},
     agent_startup_reservation::reserving,
     scripted_server::{accepted, found, matched, server, Commands},
@@ -143,6 +144,8 @@ async fn advance(
         replacement_fields: fields,
         member,
         revive,
+        append_event,
+        record_saved,
     };
     change(&mut parent);
     let workspace = reserving().claim.workspace;

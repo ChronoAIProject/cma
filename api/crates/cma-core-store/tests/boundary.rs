@@ -1634,6 +1634,8 @@ mod workspace_control;
 
 #[path = "boundary/agent_purged_message.rs"]
 mod agent_purged_message;
+#[path = "boundary/agent_startup_application.rs"]
+mod agent_startup_application;
 #[path = "boundary/agent_startup_attempt.rs"]
 mod agent_startup_attempt;
 #[path = "boundary/agent_startup_claim.rs"]

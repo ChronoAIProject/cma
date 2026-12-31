@@ -1,6 +1,5 @@
 //! Mongo work discovery and fenced lease claims for agents.
 
-use cma_core_store::agent_log_segments::startup_failure::lineage::reject_lineage;
 use cma_core_store::agent_restart_receipt::{load_restart_connection, RestartConnectionStore};
 use layer2_core::agent_ownership::{DuePage, ScopedCandidate, ScopedCursor, WorkScope};
 use layer2_core::ids::AgentId;
@@ -15,6 +14,7 @@ use mongodb::bson::doc;
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
+use super::agent_log_segments::startup_failure::reject_lineage;
 use super::sandbox_mongo::MongoSandboxStore;
 
 mod claim;

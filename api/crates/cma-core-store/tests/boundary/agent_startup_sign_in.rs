@@ -1,4 +1,5 @@
 use super::{
+    agent_startup_application::{notice_steps, sign_in_rows},
     agent_startup_lineage::Server,
     agent_startup_projection::{expected, steps, trigger_binding, StartedStore, AT},
     agent_startup_reservation::{custody, reserving, Reserving},
@@ -160,7 +161,8 @@ async fn publish(
     fn sendable<T: Send>(value: T) -> T {
         value
     }
-    let answer = sendable(custody.publish_notice(&store, &notice, deadline)).await;
+    let lent = notice_steps();
+    let answer = sendable(custody.publish_notice(&store, &lent, &notice, deadline)).await;
     Seen {
         answer,
         effects: store.base.effects(),
@@ -765,7 +767,8 @@ async fn a_ready_agent_completes_the_sign_in_of_its_sandbox() {
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
         let sandbox = waiting(&start, state).sandbox;
         let (current, lease) = (&start.claim.agent, &start.claim.lease);
-        record_sign_in_complete(&store, &mut scope, &sandbox, current, &next, lease)
+        let rows = sign_in_rows(&store);
+        record_sign_in_complete(&rows, &mut scope, &sandbox, current, &next, lease)
             .await
             .unwrap();
         let updates = updates(&commands, "sandboxes");

@@ -9,7 +9,8 @@ use layer2_core::sandbox::{
 use mongodb::bson::{serialize_to_bson, Bson, Document};
 
 use super::{
-    claim::{StartupCustody, StartupStore},
+    application::{FailCommand, ReadCommand},
+    claim::StartupCustody,
     projection::classification::{invalid, startup_failure, ApplyError},
 };
 use crate::{
@@ -201,15 +202,16 @@ impl FailedStartup<'_> {
     }
 
     // formal: core — Refuse a startup whose stored first command changed since its claim. | MongoDB driver | The application reads the command on the caller's transaction. | agent_log_segments::startup_failure::worktree_refusal::rules::command_unchanged
-    pub async fn check_startup_command(
+    pub async fn check_startup_command<S>(
         &self,
-        store: &impl StartupStore,
+        store: &S,
+        read_command: ReadCommand<S>,
         scope: &mut TransactionScope<'_>,
         row: &Document,
         agent: &Agent,
     ) -> Result<(), ApplyError> {
         let claim = self.rollback.claim;
-        let durable = store.startup_command(row, agent, scope.session()).await?;
+        let durable = read_command(store, row, agent, scope.session()).await?;
         let stored = FirstCommand {
             receipt: durable.receipt.as_ref(),
             hold: durable.hold.as_deref(),
@@ -228,9 +230,10 @@ impl FailedStartup<'_> {
     }
 
     // formal: core — Fail the claimed first command with its startup, unless it stays queued. | MongoDB driver | The application fails the command on the caller's transaction. | agent_log_segments::startup_failure::worktree_refusal::rules::command_end
-    pub async fn settle_command(
+    pub async fn settle_command<S>(
         &self,
-        store: &impl StartupStore,
+        store: &S,
+        fail_command: FailCommand<S>,
         scope: &mut TransactionScope<'_>,
         fence: u64,
         failure: &CommandFailure,
@@ -247,10 +250,11 @@ impl FailedStartup<'_> {
                 "Startup hold has no original command",
             )
             .into()),
-            CommandEnd::Fail(command) => store
-                .settle_startup_failure(scope.session(), fence, command, hold, failure)
-                .await
-                .map_err(ApplyError::command),
+            CommandEnd::Fail(command) => {
+                fail_command(store, scope.session(), fence, command, hold, failure)
+                    .await
+                    .map_err(ApplyError::command)
+            }
         }
     }
 }

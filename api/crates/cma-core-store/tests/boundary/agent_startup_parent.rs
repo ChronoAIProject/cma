@@ -1,4 +1,5 @@
 use super::{
+    agent_startup_application::startup_end,
     agent_startup_projection::{expected, steps, StartedStore, AT, SETTLED},
     agent_startup_reservation::reserving,
     command_row_authority::command,
@@ -99,7 +100,8 @@ impl Create {
         change(&mut store);
         let mut session = store.client().start_session().await.unwrap();
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
-        let ended = fail_bootstrap(&store, &mut scope, &self.parent, workspace, CREATE, AT).await;
+        let (end, parent) = (startup_end(), &self.parent);
+        let ended = fail_bootstrap(&store, &end, &mut scope, parent, workspace, CREATE, AT).await;
         (ended, commands, store.base.effects())
     }
 }

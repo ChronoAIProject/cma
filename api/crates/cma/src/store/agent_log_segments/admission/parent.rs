@@ -1,8 +1,10 @@
 //! Bind the advance of the Sandbox above a new Agent to this application.
 use super::{AgentAdmission, ApplyError, MongoSandboxStore, TransactionScope};
 use crate::store::{
+    agent_log_segments::startup_failure::{append_event, meter_saved},
     sandbox_controls::atomic_pause_revive::SameImageRevive,
-    sandbox_transactions::ApplyError as LifecycleApplyError, sandboxes::sandbox_replacement_fields,
+    sandbox_transactions::ApplyError as LifecycleApplyError,
+    sandboxes::sandbox_replacement_fields,
 };
 use cma_core_store::agent_admission::parent::{ChildParent, ChildRevival};
 use futures_util::future::BoxFuture;
@@ -26,6 +28,8 @@ pub(super) async fn advance_parent_for_child(
         replacement_fields: sandbox_replacement_fields,
         member: placement,
         revive,
+        append_event,
+        record_saved: meter_saved,
     };
     parent
         .advance(admission, current, workspace, cause, scope)

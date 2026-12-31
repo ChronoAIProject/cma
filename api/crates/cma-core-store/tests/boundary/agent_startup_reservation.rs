@@ -1,4 +1,5 @@
 use super::{
+    agent_startup_application::{claimed_rows, hold_steps},
     agent_startup_projection::{expected, sent, started, starting, steps, Rows, StartedStore},
     startup_open_codec::payload,
 };
@@ -326,7 +327,7 @@ async fn a_purge_is_reserved_once_for_its_operation() {
         let custody = custody(&start.claim, &start.context);
         let reservation = custody.reservation().unwrap();
         let reserved = custody
-            .write_reservation(&store, &mut scope, &reservation)
+            .write_reservation(&store, &claimed_rows(), &mut scope, &reservation)
             .await;
         let reserved = reserved.unwrap();
         let find = ("find", "agents");
@@ -368,7 +369,7 @@ async fn a_purge_is_reserved_once_for_its_operation() {
         ..custody(&start.claim, &start.context)
     };
     let reserved = ended
-        .write_reservation(&store, &mut scope, &doc! {})
+        .write_reservation(&store, &claimed_rows(), &mut scope, &doc! {})
         .await
         .unwrap();
     assert_eq!(reserved, Confirmed::Superseded);
@@ -441,7 +442,9 @@ async fn a_purge_is_sent_only_for_its_stored_reservation() {
         let mut session = store.client().start_session().await.unwrap();
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
         let custody = custody(&start.claim, &start.context);
-        let seen = custody.read_reservation(&store, &mut scope, &sent).await;
+        let seen = custody
+            .read_reservation(&store, &claimed_rows(), &mut scope, &sent)
+            .await;
         match seen.unwrap() {
             Some(Confirmed::Replayed(plan)) => {
                 assert!(found, "{what}");
@@ -472,7 +475,9 @@ async fn a_purge_is_sent_only_for_its_stored_reservation() {
     let mut session = store.client().start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let custody = custody(&start.claim, &start.context);
-    let seen = custody.read_reservation(&store, &mut scope, &sent).await;
+    let seen = custody
+        .read_reservation(&store, &claimed_rows(), &mut scope, &sent)
+        .await;
     assert!(seen.unwrap().is_none());
     assert_eq!(store.base.effects(), read);
 }
@@ -504,7 +509,7 @@ async fn hold(
     let mut context = start.context.clone();
     context.lease.phase = OpExecPhase::Executing;
     let held = custody(&start.claim, &context)
-        .write_hold(&store, &mut scope, until)
+        .write_hold(&store, &hold_steps(), &mut scope, until)
         .await;
     (held, store, commands)
 }

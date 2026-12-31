@@ -19,7 +19,10 @@ use crate::{
     agent_admission_errors::ApplyError,
     agent_admission_parents::advance_sandbox,
     agent_log_segments::{
-        startup_failure::{claim::StartupStore, projection::rules::row_written},
+        startup_failure::{
+            application::{AppendEvent, RecordSaved},
+            projection::rules::row_written,
+        },
         transaction_scope::TransactionScope,
     },
     sandbox_storage::event_records::{event_id, read_event},
@@ -58,12 +61,14 @@ pub struct ChildParent<'a, S> {
         &'s Sandbox,
         ChildRevival<'s>,
     ) -> BoxFuture<'s, Revived>,
+    pub append_event: AppendEvent<S>,
+    pub record_saved: RecordSaved<S>,
 }
 
 const CONFLICT: ApplyError = ApplyError::Domain(SandboxStoreError::Conflict);
 const SEQUENCE: ApplyError = ApplyError::Domain(SandboxStoreError::SequenceConflict);
 
-impl<S: StartupStore> ChildParent<'_, S> {
+impl<S> ChildParent<'_, S> {
     /// Advance the Sandbox that this admission has read. The event is the one of a status change.
     // formal: core — Revive only a paused Sandbox, and raise the revision of every other one. | Layer 2 Sandbox and MongoDB driver | Layer 2 records the admission on the Sandbox; the row, its usage and its event follow in this order. | agent_admission::parent::rules::parent_step
     pub async fn advance(
@@ -84,16 +89,13 @@ impl<S: StartupStore> ChildParent<'_, S> {
             .map_err(ApplyError::Domain)?;
         let (fields, session) = (self.replacement_fields, scope.session());
         advance_sandbox(self.core, current, &next, fields, session).await?;
-        self.store
-            .record_saved(scope.session(), &next, current.revision)
-            .await?;
+        let (record_saved, append_event) = (self.record_saved, self.append_event);
+        record_saved(self.store, scope.session(), &next, current.revision).await?;
         let Some(kind) = changed else {
             return Ok((next, None));
         };
         let at = admission.event_at.clone();
-        let event = self
-            .store
-            .append_event(scope.session(), &current.id, at, kind);
+        let event = append_event(self.store, scope.session(), &current.id, at, kind);
         Ok((next, Some(event.await?)))
     }
 
@@ -112,7 +114,7 @@ impl<S: StartupStore> ChildParent<'_, S> {
         })?;
         let revision = signed(current.revision, "Sandbox revision").map_err(|_| CONFLICT)?;
         let row = self
-            .store
+            .core
             .sandboxes()
             .find_one(doc! {"_id": current.id.as_str(), "revision": revision})
             .projection(doc! {"owner_epoch": 1, "last_seq": 1})
@@ -159,7 +161,7 @@ impl<S: StartupStore> ChildParent<'_, S> {
     ) -> Result<(Sandbox, SandboxEvent), ApplyError> {
         let position = revival_sequence(row.get_i64("last_seq").ok()).ok_or(SEQUENCE)?;
         let update = self
-            .store
+            .core
             .sandboxes()
             .update_one(
                 doc! {
@@ -196,7 +198,7 @@ impl<S: StartupStore> ChildParent<'_, S> {
     ) -> Result<SandboxEvent, ApplyError> {
         let seq = unsigned(position, "Sandbox event sequence").map_err(|_| SEQUENCE)?;
         let stored = self
-            .store
+            .core
             .sandbox_events()
             .find_one(doc! {"_id": event_id(&next.id, seq)})
             .session(scope.session())

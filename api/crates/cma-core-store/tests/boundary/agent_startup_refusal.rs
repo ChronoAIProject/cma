@@ -1,10 +1,11 @@
 use super::{
     agent_log_legacy_proof::UnansweredStore,
-    agent_startup_claim::{operation, COMMAND, FAILED},
+    agent_startup_claim::operation,
     command_row_authority::command,
     scripted_server::{accepted, server},
 };
 use cma_core_store::{
+    agent_commands::ApplyError as CommandApplyError,
     agent_log_segments::{
         startup_failure::{
             claim::{StartupCommandWitness, StartupCustody},
@@ -13,21 +14,27 @@ use cma_core_store::{
         },
         transaction_scope::TransactionScope,
     },
+    guarded::GuardedWriteError,
     startup_open::{StartupWorktreeRefusal, SKILL_FAILURE, WORKTREE_REFUSAL},
 };
 use cma_operation_runner::fenced_timeout::{
     OperationContext, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof, QuiescenceTarget,
     RollbackCause, RollbackConfirmation,
 };
+use futures_util::future::BoxFuture;
 use layer2_core::{
     sandbox::{
-        agent_io::{CommandFailure, CommandFailureCode},
+        agent_io::{AdmissionReceipt, CommandFailure, CommandFailureCode},
         store::{AgentStartupClaim, SandboxStoreError},
-        AgentOrigin, FirstMessageDelivery, FirstMessageRecord, WorktreeStatus,
+        Agent, AgentOrigin, FirstMessageDelivery, FirstMessageRecord, WorktreeStatus,
     },
     AgentId,
 };
-use mongodb::bson::{doc, serialize_to_bson, Bson, Document};
+use mongodb::{
+    bson::{doc, serialize_to_bson, Bson, Document},
+    ClientSession,
+};
+use std::sync::Mutex;
 
 const AT: &str = "2026-09-05T00:00:09Z";
 const RESERVATION: &str = "startup_purge_reservation";
@@ -348,6 +355,37 @@ fn only_a_repairable_checkout_keeps_its_command() {
     }
 }
 
+/// The durable first command that the application would read, and the one that it failed.
+static COMMAND: Mutex<Option<StartupCommandWitness>> = Mutex::new(None);
+static FAILED: Mutex<Option<(u64, AdmissionReceipt, Option<String>)>> = Mutex::new(None);
+
+fn read_command<'a>(
+    _: &'a UnansweredStore,
+    _: &'a Document,
+    agent: &'a Agent,
+    _: &'a mut ClientSession,
+) -> BoxFuture<'a, Result<StartupCommandWitness, GuardedWriteError>> {
+    Box::pin(async move {
+        assert_eq!(agent.id.as_str(), "agt_fixture");
+        Ok(COMMAND.lock().unwrap().take().expect("one read"))
+    })
+}
+
+fn fail_command<'a>(
+    _: &'a UnansweredStore,
+    _: &'a mut ClientSession,
+    fence: u64,
+    command: &'a AdmissionReceipt,
+    hold: Option<&'a str>,
+    failure: &'a CommandFailure,
+) -> BoxFuture<'a, Result<(), CommandApplyError>> {
+    Box::pin(async move {
+        assert_eq!(failure.at, AT);
+        *FAILED.lock().unwrap() = Some((fence, command.clone(), hold.map(str::to_owned)));
+        Ok(())
+    })
+}
+
 #[tokio::test]
 async fn a_startup_ends_only_with_its_claimed_command() {
     let (client, _) = server(|_, _| accepted()).await;
@@ -427,11 +465,11 @@ async fn a_startup_ends_only_with_its_claimed_command() {
         });
         let startup = failed(&claim, &context, proof, RollbackCause::EffectRefused);
         let mut result = startup
-            .check_startup_command(&store, &mut scope, &doc! {}, &claim.agent)
+            .check_startup_command(&store, read_command, &mut scope, &doc! {}, &claim.agent)
             .await;
         if result.is_ok() {
             result = startup
-                .settle_command(&store, &mut scope, 7, &failure)
+                .settle_command(&store, fail_command, &mut scope, 7, &failure)
                 .await;
         }
         let seen = result.map(|()| FAILED.lock().unwrap().take());

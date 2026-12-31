@@ -12,7 +12,8 @@ use mongodb::bson::{doc, Bson, Document};
 use tokio::time::Instant;
 
 use super::{
-    attempt::{await_attempt, rules::final_commit, StartupSessions},
+    application::{CheckSkills, FailCommand, ParentHold, StartingLog, StartupEnd},
+    attempt::{await_attempt, rules::final_commit, OpenSession},
     claim::StartupHierarchy,
     notice::evidence::matches_startup_record,
     projection::{
@@ -22,11 +23,13 @@ use super::{
 };
 use crate::{
     agent_access_requests::worker_rules::exactly_one_match,
+    agent_failure_pacing::ownership::SETTLED_OPERATION,
     agent_log_segments::{
+        log_store::{core_store, SegmentLogStore},
         publication,
         read_observation::ReadPort,
-        transaction_scope::TransactionScope,
-        writer_commit::{AggregateUpdate, PublicationInput},
+        transaction_scope::{TransactionIdentity, TransactionScope},
+        writer_commit::{AggregateUpdate, PublicationInput, PublicationStore},
         writer_plan::AppendCapacity,
     },
     agent_log_storage::publication_admission::PublicationIdentity,
@@ -52,6 +55,15 @@ use rules::{
     command_waits, lineage_step, refusal_admitted, refusal_end, same_operation, same_parents,
     unopened_startup, Lineage, LineageStep, ParentIdentity, RefusalEnd, StartedCommand,
 };
+
+/// What the refusal of a startup asks of the application.
+pub struct LineageSteps<S> {
+    pub open_session: OpenSession<S>,
+    pub check_skills: CheckSkills,
+    /// The parents are also read below a Workspace of another owner.
+    pub parents: ParentHold<S>,
+    pub end: StartupEnd<S>,
+}
 
 /// The parents that a refusal found. Its fingerprint and every later attempt depend on them.
 #[derive(serde::Serialize, PartialEq, Eq)]
@@ -129,13 +141,17 @@ pub fn startup_write_filter(
 
 /// Every attempt writes the same time. True means that the refusal is stored.
 // formal: core — Refuse the startup while its operation is current. | tokio clock and MongoDB driver | Each attempt names its own rule, refusal_end. An ended operation opens no other session. | agent_log_segments::startup_failure::lineage::rules::refusal_admitted
-pub async fn reject_lineage<S: StartupSessions>(
+pub async fn reject_lineage<S>(
     store: &S,
+    steps: &LineageSteps<S>,
     claim: &AgentStartupClaim,
     scope_is_current: &(dyn Fn() -> bool + Sync),
     at: &str,
     deadline: Instant,
-) -> Result<bool, SandboxStoreError> {
+) -> Result<bool, SandboxStoreError>
+where
+    S: PublicationStore<Identity = TransactionIdentity>,
+{
     let lease = &claim.lease;
     let untouched = claim.agent.has_no_runtime_effects();
     if !refusal_admitted(lease.op_kind, lease.phase, untouched) {
@@ -152,10 +168,10 @@ pub async fn reject_lineage<S: StartupSessions>(
         if !scope_is_current() {
             return Ok(false);
         }
-        let (mut session, admission) = store
-            .admitted_session(&lease.owner_member, deadline, "startup_reject_lineage")
-            .await?;
-        let refused = refusal.attempt(store, &mut session, &mut rejected, attempt);
+        let member = &lease.owner_member;
+        let (mut session, admission) =
+            (steps.open_session)(store, member, deadline, "startup_reject_lineage").await?;
+        let refused = refusal.attempt(store, steps, &mut session, &mut rejected, attempt);
         if let Some(refused) = with_member_permit(admission, refused).await? {
             return Ok(refused);
         }
@@ -165,17 +181,21 @@ pub async fn reject_lineage<S: StartupSessions>(
 
 impl Refusal<'_> {
     // formal: core — Write the refusal once and commit only a current one. | MongoDB driver | The commit names its own rule, final_commit. A write conflict starts again only after a confirmed abort. | agent_log_segments::startup_failure::lineage::rules::refusal_end
-    async fn attempt<S: StartupSessions>(
+    async fn attempt<S>(
         &self,
         store: &S,
+        steps: &LineageSteps<S>,
         session: &mut GuardedSession,
         rejected: &mut Option<RejectedParents>,
         attempt: usize,
-    ) -> Result<Option<bool>, SandboxStoreError> {
+    ) -> Result<Option<bool>, SandboxStoreError>
+    where
+        S: PublicationStore<Identity = TransactionIdentity>,
+    {
         let mut scope = TransactionScope::start(session)
             .await
             .map_err(unavailable)?;
-        let written = self.write(store, &mut scope, rejected).await;
+        let written = self.write(store, steps, &mut scope, rejected).await;
         let session = scope.release();
         let current = self.scope_is_current;
         match refusal_end(written, conflicting, current, attempt, TRANSACTION_ATTEMPTS) {
@@ -200,24 +220,29 @@ impl Refusal<'_> {
     }
 
     // formal: core — Publish the refusal of an unopened startup below changed parents. | MongoDB driver | The fence, the row, the parents and the first command are checked in this order before any write. The receiver is fenced before the parents. | agent_log_segments::startup_failure::lineage::rules::command_waits
-    async fn write<S: StartupSessions>(
+    async fn write<S>(
         &self,
         store: &S,
+        steps: &LineageSteps<S>,
         scope: &mut TransactionScope<'_>,
         rejected: &mut Option<RejectedParents>,
-    ) -> Result<bool, ApplyError> {
-        let claim = self.claim;
-        let Some((row, current)) = self.unopened(store, scope).await? else {
+    ) -> Result<bool, ApplyError>
+    where
+        S: PublicationStore<Identity = TransactionIdentity>,
+    {
+        let (claim, check_skills) = (self.claim, steps.check_skills);
+        let LineageSteps {
+            parents: hold, end, ..
+        } = steps;
+        let Some((row, current)) = self.unopened(store, check_skills, scope).await? else {
             return Ok(false);
         };
-        let found = store.found_hierarchy(&current, scope.session()).await?;
+        let found = (hold.read)(store, &current, scope.session()).await?;
         let Some((held, parents)) = self.changed(found, rejected.as_ref())? else {
             return Ok(false);
         };
         let parents = rejected.insert(parents);
-        let command = store
-            .startup_command(&row, &current, scope.session())
-            .await?;
+        let command = (end.read_command)(store, &row, &current, scope.session()).await?;
         let stored = StartedCommand {
             receipt: command.receipt.as_ref(),
             hold: command.hold.as_deref(),
@@ -228,25 +253,25 @@ impl Refusal<'_> {
         };
         let same = |stored: &_, claimed: &_| stored == claimed;
         let member = &claim.lease.owner_member;
-        let epoch = claim.receiver_epoch;
+        let (epoch, fence_receiver) = (claim.receiver_epoch, hold.fence_receiver);
         if !command_waits(&stored, &claimed, command.pending, same)
-            || !store
-                .fence_startup_receiver(&current.id, member, epoch, scope.session())
-                .await?
-            || !store.pin_startup_hierarchy(&held, scope.session()).await?
+            || !fence_receiver(store, &current.id, member, epoch, scope.session()).await?
+            || !(hold.pin)(store, &held, scope.session()).await?
         {
             return Ok(false);
         }
-        self.publish(store, scope, &row, &current, parents).await?;
+        self.publish(store, end, scope, &row, &current, parents)
+            .await?;
         Ok(true)
     }
 
     /// An open pin can outlive its writer and may already have reached the receiver. Such an
     /// operation still needs the ordinary rollback and Purge.
     // formal: core — Read the claimed Agent only while nothing of its startup is stored. | BSON, MongoDB driver and the application's skill policy | A changed fence reads no row. | agent_log_segments::startup_failure::lineage::rules::unopened_startup
-    async fn unopened<S: StartupSessions>(
+    async fn unopened<S: SegmentLogStore>(
         &self,
         store: &S,
+        check_skills: CheckSkills,
         scope: &mut TransactionScope<'_>,
     ) -> Result<Option<(Document, Agent)>, ApplyError> {
         let claim = self.claim;
@@ -277,7 +302,7 @@ impl Refusal<'_> {
             current.has_no_runtime_effects(),
             stored.as_ref(),
             &claim.lease.observe(),
-            || matches_startup_record(&row, &current, claim, S::check_skill_selection),
+            || matches_startup_record(&row, &current, claim, check_skills),
         )?;
         Ok(unopened.then_some((row, current)))
     }
@@ -319,14 +344,18 @@ impl Refusal<'_> {
     }
 
     // formal: core — Fail the Agent, its Worktree and its first command, then end the lease. | BSON and MongoDB driver | Every write must match its exact row, and any other result is a conflict. | sandbox_transactions::operation_phase_rules::confirmed_transition
-    async fn publish<S: StartupSessions>(
+    async fn publish<S>(
         &self,
         store: &S,
+        end: &StartupEnd<S>,
         scope: &mut TransactionScope<'_>,
         row: &Document,
         current: &Agent,
         parents: &RejectedParents,
-    ) -> Result<(), ApplyError> {
+    ) -> Result<(), ApplyError>
+    where
+        S: PublicationStore<Identity = TransactionIdentity>,
+    {
         let claim = self.claim;
         let lease = &claim.lease;
         let (next, log) = self.failed(current)?;
@@ -354,27 +383,30 @@ impl Refusal<'_> {
             result_digest: publication::result_digest(&next)?,
         };
         let aggregate = AggregateUpdate { fields, filter };
-        publish_starting_change(store, scope, row, input, aggregate).await?;
+        let starting = StartingLog {
+            store,
+            complete: end.complete_log,
+        };
+        publish_starting_change(&starting, scope, row, input, aggregate).await?;
         self.fail_worktree(store, scope).await?;
         let ended = SandboxEventKind::AgentStatusChanged {
             agent_id: current.id.clone(),
             from: AgentStatus::Starting,
             to: AgentStatus::Failed,
         };
-        let at = self.at.to_owned();
-        store
-            .append_event(scope.session(), &current.sandbox_id, at, ended)
+        let (sandbox, at) = (&current.sandbox_id, self.at.to_owned());
+        (end.append_event)(store, scope.session(), sandbox, at, ended)
             .await
             .map_err(ApplyError::event)?;
-        self.fail_command(store, scope).await?;
+        self.fail_command(store, end.fail_command, scope).await?;
         let revision = signed(next.revision, "Agent revision").map_err(invalid)?;
         let own = doc! {
             "revision": revision,
             "op_lease": row.get_document("op_lease").map_err(invalid)?,
             "$expr": {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
         };
-        let end = doc! {
-            "$set": {(S::SETTLED_OPERATION): {
+        let settled = doc! {
+            "$set": {(SETTLED_OPERATION): {
                 "operation_id": &lease.op_id,
                 "op_fence": signed(lease.op_fence, "Agent fence").map_err(invalid)?,
                 "observation_generation": revision,
@@ -387,7 +419,7 @@ impl Refusal<'_> {
         };
         let agents = store.agents();
         let (session, fence) = (scope.session(), lease.op_fence);
-        let ended = transition_with_fence_where(agents, session, id, fence, "failed", own, end);
+        let ended = transition_with_fence_where(agents, session, id, fence, "failed", own, settled);
         if confirmed_transition(ended.await?) != Confirmed::Applied(()) {
             return Err(SandboxStoreError::Conflict.into());
         }
@@ -419,9 +451,9 @@ impl Refusal<'_> {
     }
 
     // formal: core — Fail exactly the claimed Worktree. | Layer 2 Worktree and MongoDB driver | The filter names its status and its revision. | agent_access_requests::worker_rules::exactly_one_match
-    async fn fail_worktree<S: StartupSessions>(
+    async fn fail_worktree(
         &self,
-        store: &S,
+        store: &impl SegmentLogStore,
         scope: &mut TransactionScope<'_>,
     ) -> Result<(), ApplyError> {
         let claimed = &self.claim.worktree;
@@ -432,7 +464,8 @@ impl Refusal<'_> {
             "revision": signed(claimed.revision, "Worktree revision").map_err(invalid)?,
         };
         let update = doc! {"$set": worktree_replacement_fields(&failed)?};
-        let written = scope.update_one(store.worktrees(), filter, update).await?;
+        let trees = core_store(store).worktree_rows();
+        let written = scope.update_one(&trees, filter, update).await?;
         if !exactly_one_match(written.matched_count) {
             return Err(SandboxStoreError::Conflict.into());
         }
@@ -440,9 +473,10 @@ impl Refusal<'_> {
     }
 
     // formal: blocked — Fail the first command of the claim, if it has one. | Application command store | The command was compared with the claim before. | agent_startup_lineage::a_refused_startup_fails_only_its_waiting_command
-    async fn fail_command<S: StartupSessions>(
+    async fn fail_command<S>(
         &self,
         store: &S,
+        fail_command: FailCommand<S>,
         scope: &mut TransactionScope<'_>,
     ) -> Result<(), ApplyError> {
         let claim = self.claim;
@@ -454,8 +488,7 @@ impl Refusal<'_> {
             at: self.at.to_owned(),
         };
         let (fence, hold) = (claim.lease.op_fence, claim.first_command_hold.as_deref());
-        store
-            .settle_startup_failure(scope.session(), fence, receipt, hold, &failure)
+        fail_command(store, scope.session(), fence, receipt, hold, &failure)
             .await
             .map_err(ApplyError::command)
     }

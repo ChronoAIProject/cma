@@ -1,5 +1,8 @@
 use super::{
-    agent_startup_projection::StartedStore,
+    agent_startup_application::{
+        claimed_rows, failure_steps, hold_steps, read_sessions, write_sessions,
+    },
+    agent_startup_projection::{StartedStore, SETTLED},
     agent_startup_refusal::{failed, purged},
     agent_startup_reservation::{custody, reserving, Reserving, PURGE},
     scripted_server::{accepted, failure, found, matched, names, server, Commands, UNANSWERED},
@@ -147,7 +150,8 @@ async fn reserve(answers: Server, current: usize) -> (Reserve, Vec<String>, Vec<
         scope_is_current: &scope_is_current,
         ..custody(&start.claim, &start.context)
     };
-    let reserved = sendable(custody.reserve_purge(&store, soon())).await;
+    let reserved =
+        sendable(custody.reserve_purge(&store, &write_sessions(), &claimed_rows(), soon())).await;
     (reserved, names(&commands), store.base.effects())
 }
 
@@ -162,7 +166,9 @@ async fn hold(answers: Server, deadline: Instant) -> (Held, Vec<String>, Started
     prepare(&mut store, &start, 8);
     let until = start.context.lease.lease_until_ms;
     let custody = custody(&start.claim, &start.context);
-    let held = sendable(custody.schedule_hold(&store, until, deadline)).await;
+    let held =
+        sendable(custody.schedule_hold(&store, &write_sessions(), &hold_steps(), until, deadline))
+            .await;
     (held, names(&commands), store)
 }
 
@@ -333,6 +339,7 @@ async fn read_hold(answers: Server, current: bool) -> (SeenHold, Vec<String>) {
     let scope = || current;
     let seen = sendable(reconcile_hold(
         &store,
+        &read_sessions(),
         &start.claim,
         &expected,
         &scope,
@@ -386,7 +393,8 @@ async fn publish(answers: Server, start: &Reserving) -> (Held, Vec<String>, Comm
         &proof,
         RollbackCause::Deadline,
     );
-    let published = sendable(failure.publish(&store, soon())).await;
+    let published =
+        sendable(failure.publish(&store, &write_sessions(), &failure_steps(), soon())).await;
     (published, names(&commands), commands)
 }
 
@@ -437,10 +445,7 @@ async fn an_overtaken_failure_is_read_back() {
     let set = last.get_document("$set").unwrap();
     let mut fields: Vec<_> = set.keys().map(String::as_str).collect();
     fields.sort_unstable();
-    assert_eq!(
-        fields,
-        ["settled_by", "startup_failure_receipt.sandbox_event"]
-    );
+    assert_eq!(fields, [SETTLED, "startup_failure_receipt.sandbox_event"]);
     let unset = last.get_document("$unset").unwrap();
     assert_eq!(unset.len(), 15);
     assert!(!unset.contains_key("op_lease.op_fence"));
@@ -526,7 +531,10 @@ async fn a_purge_needs_its_stored_reservation() {
     start.context.lease.op_id = "other".into();
     let (store, commands) = Server::holds(&start.row).start().await;
     let custody = custody(&start.claim, &start.context);
-    let refused = custody.reserve_purge(&store, soon()).await;
+    let (sessions, claimed) = (write_sessions(), claimed_rows());
+    let refused = custody
+        .reserve_purge(&store, &sessions, &claimed, soon())
+        .await;
     assert!(matches!(
         refused,
         Err(SandboxStoreError::InvalidTransaction(_))
@@ -607,7 +615,7 @@ async fn only_an_unknown_hold_is_read_back() {
     let start = reserving();
     let (store, commands) = Server::holds(&row).start().await;
     let held = custody(&start.claim, &start.context)
-        .schedule_hold(&store, 1, soon())
+        .schedule_hold(&store, &write_sessions(), &hold_steps(), 1, soon())
         .await;
     assert_eq!(held.unwrap(), Confirmed::Superseded);
     assert!(commands.lock().unwrap().is_empty());
@@ -714,7 +722,10 @@ async fn a_busy_cleanup_or_a_late_session_ends_a_write() {
     store.admission = Duration::from_secs(60);
     let custody = custody(&start.claim, &start.context);
     let deadline = Instant::now() + Duration::from_millis(100);
-    let late = custody.reserve_purge(&store, deadline).await;
+    let (sessions, claimed) = (write_sessions(), claimed_rows());
+    let late = custody
+        .reserve_purge(&store, &sessions, &claimed, deadline)
+        .await;
     assert!(matches!(late, Err(SandboxStoreError::Conflict)));
     assert!(names(&commands).is_empty());
     assert_eq!(store.base.effects(), ["startup_purge_reserve"]);
@@ -722,7 +733,9 @@ async fn a_busy_cleanup_or_a_late_session_ends_a_write() {
     let (cleanup, _) = one_slot().await;
     store.cleanup = Arc::clone(&cleanup);
     let slot = cleanup.try_reserve().unwrap();
-    let busy = custody.reserve_purge(&store, soon()).await;
+    let busy = custody
+        .reserve_purge(&store, &sessions, &claimed, soon())
+        .await;
     let refused = SandboxStoreError::TransactionCleanupCapacityExhausted;
     assert_eq!(busy.err().unwrap().to_string(), refused.to_string());
     assert!(store.base.effects().is_empty());
@@ -738,13 +751,16 @@ async fn a_busy_cleanup_ends_a_read() {
     let slot = cleanup.try_reserve().unwrap();
     let custody = custody(&start.claim, &start.context);
     let sent = custody.reservation().unwrap();
-    let busy = custody.reconcile_reservation(&store, &sent, soon()).await;
+    let (sessions, claimed) = (read_sessions(), claimed_rows());
+    let busy = custody
+        .reconcile_reservation(&store, &sessions, &claimed, &sent, soon())
+        .await;
     let refused = SandboxStoreError::TransactionCleanupCapacityExhausted;
     assert_eq!(busy.err().unwrap().to_string(), refused.to_string());
     drop(slot);
     // Neither a late nor an ended operation opens a session.
     let late = custody
-        .reconcile_reservation(&store, &sent, Instant::now())
+        .reconcile_reservation(&store, &sessions, &claimed, &sent, Instant::now())
         .await;
     let text = "Agent Purge reservation outcome is unconfirmed";
     assert_eq!(unavailable(late), text);
@@ -752,7 +768,9 @@ async fn a_busy_cleanup_ends_a_read() {
         scope_is_current: &|| false,
         ..custody
     };
-    let ended = ended.reconcile_reservation(&store, &sent, soon()).await;
+    let ended = ended
+        .reconcile_reservation(&store, &sessions, &claimed, &sent, soon())
+        .await;
     assert!(ended.unwrap().is_none());
     assert!(names(&commands).is_empty() && cleanup.available_slots() == 1);
 }
@@ -797,7 +815,9 @@ async fn a_deadline_hands_the_session_to_its_cleanup() {
         let custody = custody(&start.claim, &start.context);
         let deadline = Instant::now() + Duration::from_secs(1);
         let cleanup = Arc::clone(&store.cleanup);
-        let held = join_cleanup(custody.schedule_hold(&store, 1, deadline)).await;
+        let (sessions, steps) = (write_sessions(), hold_steps());
+        let held = custody.schedule_hold(&store, &sessions, &steps, 1, deadline);
+        let held = join_cleanup(held).await;
         match held {
             Err(SandboxStoreError::Conflict) => assert_eq!(expected, "Conflict", "{what}"),
             other => {
@@ -826,10 +846,14 @@ async fn a_deadline_hands_the_session_to_its_cleanup() {
     store.cleanup = Arc::clone(&cleanup);
     let custody = custody(&start.claim, &start.context);
     let deadline = || Instant::now() + Duration::from_millis(100);
-    let late = join_cleanup(custody.reserve_purge(&store, deadline())).await;
+    let (sessions, claimed) = (write_sessions(), claimed_rows());
+    let late = custody.reserve_purge(&store, &sessions, &claimed, deadline());
+    let late = join_cleanup(late).await;
     assert!(matches!(late, Err(SandboxStoreError::Conflict)));
     let sent = custody.reservation().unwrap();
-    let late = join_cleanup(custody.reconcile_reservation(&store, &sent, deadline())).await;
+    let read = &sessions.read_back;
+    let late = custody.reconcile_reservation(&store, read, &claimed, &sent, deadline());
+    let late = join_cleanup(late).await;
     assert!(!unavailable(late).is_empty());
     assert_eq!(
         (ended.load(Ordering::SeqCst), cleanup.available_slots()),

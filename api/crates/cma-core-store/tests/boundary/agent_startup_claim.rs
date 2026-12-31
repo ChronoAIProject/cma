@@ -1,22 +1,18 @@
 use super::{
     agent_log_legacy_proof::UnansweredStore,
-    agent_startup_projection::StartedStore,
     scripted_server::{accepted, server},
     startup_open_codec::claim as stored_claim,
 };
 use cma_core_store::{
-    agent_commands::ApplyError as CommandApplyError,
     agent_log_segments::{
         startup_failure::{
-            claim::{StartupCommandWitness, StartupCustody, StartupHierarchy, StartupStore},
+            application::ParentHold,
+            claim::{StartupCustody, StartupHierarchy},
             claim_rules::*,
         },
         transaction_scope::TransactionScope,
-        TransactionLogError,
     },
-    agent_log_storage::summary::LogSummary,
     guarded::GuardedWriteError,
-    sandbox_storage::{event_append::EventAppendError, sandbox_records::SandboxRowSchema},
 };
 use cma_operation_runner::{
     fenced_timeout::{OperationContext, OperationResource, QuiescenceTarget},
@@ -27,19 +23,8 @@ use cma_sandbox_domain::{
     status::AgentStatus,
     OpExecPhase,
 };
-use layer2_core::{
-    profiles::SkillRef,
-    sandbox::{
-        agent_io::{AdmissionReceipt, CommandFailure, TriggerFirstMessageBinding},
-        store::{AgentStartupClaim, SandboxStoreError},
-        Agent, AgentLogEntry, ResolvedAgentSkill, Sandbox, SandboxEvent, SandboxEventKind,
-    },
-    AgentId, SandboxId,
-};
-use mongodb::{
-    bson::{doc, Bson, Document},
-    ClientSession, Collection,
-};
+use layer2_core::sandbox::{store::AgentStartupClaim, Agent, Sandbox};
+use mongodb::bson::{doc, Bson, Document};
 use std::{cell::Cell, sync::Mutex};
 
 fn lease(kind: MajorOpKind, admitted_at_ms: i64) -> ActiveOpLease {
@@ -372,130 +357,36 @@ fn rows(facts: &[u64; 6]) -> StartupParents<'_, u64, u64, u64, u64> {
 /// The parents that the application would read, and the step that it refuses.
 static PARENTS: Mutex<Option<StartupHierarchy>> = Mutex::new(None);
 static REFUSED: Mutex<&str> = Mutex::new("");
-/// The durable first command that the application would read, and the one that it failed.
-pub(super) static COMMAND: Mutex<Option<StartupCommandWitness>> = Mutex::new(None);
-pub(super) static FAILED: Mutex<Option<(u64, AdmissionReceipt, Option<String>)>> = Mutex::new(None);
-
-impl StartupStore for UnansweredStore {
-    const SETTLED_OPERATION: &'static str = "settled";
-    const SANDBOX_ROWS: SandboxRowSchema = StartedStore::SANDBOX_ROWS;
-
-    fn check_skill_selection(_: &[SkillRef], _: &[ResolvedAgentSkill]) -> Result<(), String> {
-        Ok(())
-    }
-    fn sandboxes(&self) -> &Collection<Document> {
-        unreachable!("no projection is written here")
-    }
-    async fn record_saved<'a>(
-        &'a self,
-        _: &'a mut ClientSession,
-        _: &'a Sandbox,
-        _: u64,
-    ) -> Result<(), EventAppendError> {
-        unreachable!("no projection is written here")
-    }
-    async fn found_hierarchy<'a>(
-        &'a self,
-        _: &'a Agent,
-        _: &'a mut ClientSession,
-    ) -> Result<Option<StartupHierarchy>, GuardedWriteError> {
-        unreachable!("no refused startup is read here")
-    }
-    fn worktrees(&self) -> &Collection<Document> {
-        unreachable!("no projection is written here")
-    }
-    fn sandbox_events(&self) -> &Collection<Document> {
-        unreachable!("no projection is written here")
-    }
-    async fn complete_log<'a>(
-        &'a self,
-        _: &'a Agent,
-        _: &'a mut ClientSession,
-    ) -> Result<(LogSummary, Vec<AgentLogEntry>), TransactionLogError> {
-        unreachable!("no projection is written here")
-    }
-    async fn append_event<'a>(
-        &'a self,
-        _: &'a mut ClientSession,
-        _: &'a SandboxId,
-        _: String,
-        _: SandboxEventKind,
-    ) -> Result<SandboxEvent, EventAppendError> {
-        unreachable!("no projection is written here")
-    }
-    async fn first_message_binding<'a>(
-        &'a self,
-        _: &'a Agent,
-        _: &'a mut ClientSession,
-    ) -> Result<Option<TriggerFirstMessageBinding>, SandboxStoreError> {
-        unreachable!("no projection is read here")
-    }
-    async fn failed_command_matches<'a>(
-        &'a self,
-        _: &'a mut ClientSession,
-        _: &'a Document,
-        _: u64,
-        _: &'a AdmissionReceipt,
-        _: Option<&'a str>,
-        _: &'a CommandFailure,
-    ) -> Result<bool, CommandApplyError> {
-        unreachable!("no projection is read here")
-    }
-    async fn startup_hierarchy<'a>(
-        &'a self,
-        agent: &'a Agent,
-        _: &'a mut ClientSession,
-    ) -> Result<Option<StartupHierarchy>, GuardedWriteError> {
-        assert_eq!(agent.id.as_str(), "agt_fixture");
-        self.effect("read");
-        Ok(PARENTS.lock().unwrap().take())
-    }
-    async fn fence_startup_receiver<'a>(
-        &'a self,
-        agent: &'a AgentId,
-        member: &'a str,
-        epoch: Option<u64>,
-        _: &'a mut ClientSession,
-    ) -> Result<bool, GuardedWriteError> {
-        assert_eq!(
-            (agent.as_str(), member, epoch),
-            ("agt_fixture", "holder", Some(4))
-        );
-        self.effect("fence");
-        Ok(*REFUSED.lock().unwrap() != "fence")
-    }
-    async fn pin_startup_hierarchy<'a>(
-        &'a self,
-        hierarchy: &'a StartupHierarchy,
-        _: &'a mut ClientSession,
-    ) -> Result<bool, GuardedWriteError> {
-        assert_eq!(hierarchy.workspace.id.as_str(), "wks_fixture");
-        self.effect("pin");
-        if *REFUSED.lock().unwrap() == "damaged" {
-            return Err(GuardedWriteError::Invalid("damaged".into()));
-        }
-        Ok(*REFUSED.lock().unwrap() != "pin")
-    }
-    async fn startup_command<'a>(
-        &'a self,
-        _: &'a Document,
-        agent: &'a Agent,
-        _: &'a mut ClientSession,
-    ) -> Result<StartupCommandWitness, GuardedWriteError> {
-        assert_eq!(agent.id.as_str(), "agt_fixture");
-        Ok(COMMAND.lock().unwrap().take().expect("one read"))
-    }
-    async fn settle_startup_failure<'a>(
-        &'a self,
-        _: &'a mut ClientSession,
-        fence: u64,
-        command: &'a AdmissionReceipt,
-        hold: Option<&'a str>,
-        failure: &'a CommandFailure,
-    ) -> Result<(), CommandApplyError> {
-        assert_eq!(failure.at, "2026-09-05T00:00:09Z");
-        *FAILED.lock().unwrap() = Some((fence, command.clone(), hold.map(str::to_owned)));
-        Ok(())
+fn parent_hold() -> ParentHold<UnansweredStore> {
+    ParentHold {
+        read: |store, agent, _| {
+            Box::pin(async move {
+                assert_eq!(agent.id.as_str(), "agt_fixture");
+                store.effect("read");
+                Ok(PARENTS.lock().unwrap().take())
+            })
+        },
+        fence_receiver: |store, agent, member, epoch, _| {
+            Box::pin(async move {
+                assert_eq!(
+                    (agent.as_str(), member, epoch),
+                    ("agt_fixture", "holder", Some(4))
+                );
+                store.effect("fence");
+                Ok(*REFUSED.lock().unwrap() != "fence")
+            })
+        },
+        pin: |store, hierarchy, _| {
+            Box::pin(async move {
+                assert_eq!(hierarchy.workspace.id.as_str(), "wks_fixture");
+                store.effect("pin");
+                let refused = *REFUSED.lock().unwrap();
+                if refused == "damaged" {
+                    return Err(GuardedWriteError::Invalid("damaged".into()));
+                }
+                Ok(refused != "pin")
+            })
+        },
     }
 }
 
@@ -546,7 +437,7 @@ async fn the_receiver_is_fenced_before_its_parents_are_pinned() {
             scope_is_current: &move || current,
         };
         let seen = custody
-            .pin_hierarchy(&store, &mut scope, &claim.agent)
+            .pin_hierarchy(&store, &parent_hold(), &mut scope, &claim.agent)
             .await;
         assert_eq!(seen.map_err(|_| ()), pinned, "refused {refused:?}");
         assert_eq!(store.effects(), effects);

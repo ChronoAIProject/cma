@@ -1,5 +1,6 @@
 //! The existing Agent log handles and settings one application store supplies.
 use super::{read_observation::ReadPort, SegmentCollections};
+use crate::CoreStore;
 use mongodb::{bson::Document, Client, Collection, Database};
 use std::sync::atomic::AtomicBool;
 
@@ -23,4 +24,9 @@ pub fn log_database(store: &impl SegmentLogStore) -> Database {
 // formal: no decision — Open the database of the original Agent handle on the same client.
 pub fn agent_database(store: &impl SegmentLogStore) -> Database {
     store.client().database(&store.agents().namespace().db)
+}
+
+// formal: no decision — Open the core store in the database of the original Agent handle.
+pub(crate) fn core_store(store: &impl SegmentLogStore) -> CoreStore {
+    CoreStore::new(agent_database(store))
 }

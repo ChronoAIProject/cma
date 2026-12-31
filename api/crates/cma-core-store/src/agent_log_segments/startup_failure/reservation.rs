@@ -12,8 +12,9 @@ use layer3_adapter::wire::v4::{MutationProvenance, OpenAgentCompletePayload, Run
 use mongodb::bson::{deserialize_from_bson, doc, serialize_to_bson, Bson, DateTime, Document};
 
 use super::{
+    application::{AgentProof, ClaimedRows, ReadLog, StartingLog},
     attempt::rules::with_value,
-    claim::{StartupCustody, StartupStore},
+    claim::StartupCustody,
     notice::evidence::matches_startup_record,
     projection::{
         binding_matches,
@@ -23,6 +24,7 @@ use super::{
 };
 use crate::{
     agent_log_segments::{
+        log_store::SegmentLogStore,
         publication,
         read_observation::ReadPort,
         transaction_scope::{TransactionIdentity, TransactionScope},
@@ -49,6 +51,12 @@ use rules::{
 /// The hold that a startup leaves on its Agent between two attempts.
 pub const STARTUP_HOLD: &str = "startup_runtime_hold";
 
+/// What a hold asks of the application.
+pub struct HoldSteps<S> {
+    pub claimed: ClaimedRows<S>,
+    pub complete_log: ReadLog<S>,
+}
+
 /// The Purge that a rollback may send to its receiver.
 pub struct ReservedPurge {
     pub authority_fence: u64,
@@ -58,15 +66,17 @@ pub struct ReservedPurge {
 
 impl StartupCustody<'_> {
     // formal: core — Compare the stored Agent with the claimed one and its first message binding. | BSON, MongoDB driver and the application's skill policy | The binding is read only for a matching record. | agent_log_segments::startup_failure::notice::evidence::rules::startup_record_matches
-    pub async fn matches_claimed_agent<S: StartupStore>(
+    pub async fn matches_claimed_agent<S>(
         &self,
         store: &S,
+        proof: &AgentProof<S>,
         scope: &mut TransactionScope<'_>,
         row: &Document,
         current: &Agent,
     ) -> Result<bool, ApplyError> {
-        let matches = matches_startup_record(row, current, self.claim, S::check_skill_selection)?;
-        Ok(matches && binding_matches(store, scope, current, &self.claim.agent).await?)
+        let (claimed, read) = (&self.claim.agent, proof.read_binding);
+        let matches = matches_startup_record(row, current, self.claim, proof.check_skills)?;
+        Ok(matches && binding_matches(store, read, scope, current, claimed).await?)
     }
 
     // formal: core — Purge under the next fence, at the receiver and home of the claim. | Layer 2 home attachment and Runtime API identity | An operation without an Agent slot or its original home is corrupt. | conversation_terminal_text::rules::next_sequence
@@ -186,9 +196,10 @@ impl StartupCustody<'_> {
     /// An operation may write its own reservation again. A successor of the same rollback may
     /// advance the authority of its receiver.
     // formal: core — Reserve the Purge on the claimed Agent and return what was written. | MongoDB driver | The scope, the fence and a stored checkout refusal end the step before any row is compared. The filter keeps a reservation of another operation. Only an applied write returns its reservation. | agent_log_segments::startup_failure::attempt::rules::with_value
-    pub async fn write_reservation<S: StartupStore>(
+    pub async fn write_reservation<S: SegmentLogStore>(
         &self,
         store: &S,
+        claimed: &ClaimedRows<S>,
         scope: &mut TransactionScope<'_>,
         reservation: &Document,
     ) -> Result<Confirmed<Document>, ApplyError> {
@@ -212,9 +223,11 @@ impl StartupCustody<'_> {
         let reservation = self.bind_open_pin(&row, reservation)?;
         let current = S::Reads::read_agent(&row)?;
         if !self
-            .matches_claimed_agent(store, scope, &row, &current)
+            .matches_claimed_agent(store, &claimed.agent, scope, &row, &current)
             .await?
-            || !self.pin_hierarchy(store, scope, &current).await?
+            || !self
+                .pin_hierarchy(store, &claimed.parents, scope, &current)
+                .await?
         {
             return Ok(Confirmed::Superseded);
         }
@@ -233,9 +246,10 @@ impl StartupCustody<'_> {
     }
 
     // formal: core — Find the reservation that this operation sent, with the same startup around it. | MongoDB driver | No row, no reservation and changed rows are all not found. A lost scope or fence is known. | agent_log_segments::startup_failure::reservation::rules::reservation_kept
-    pub async fn read_reservation<S: StartupStore>(
+    pub async fn read_reservation<S: SegmentLogStore>(
         &self,
         store: &S,
+        claimed: &ClaimedRows<S>,
         scope: &mut TransactionScope<'_>,
         sent: &Document,
     ) -> Result<Option<Confirmed<ReservedPurge>>, ApplyError> {
@@ -264,9 +278,11 @@ impl StartupCustody<'_> {
         }
         let current = S::Reads::read_agent(&row)?;
         if !self
-            .matches_claimed_agent(store, scope, &row, &current)
+            .matches_claimed_agent(store, &claimed.agent, scope, &row, &current)
             .await?
-            || !self.hierarchy_unchanged(store, scope, &current).await?
+            || !self
+                .hierarchy_unchanged(store, claimed.parents.read, scope, &current)
+                .await?
         {
             return Ok(None);
         }
@@ -302,11 +318,12 @@ impl StartupCustody<'_> {
     pub async fn write_hold<S>(
         &self,
         store: &S,
+        steps: &HoldSteps<S>,
         scope: &mut TransactionScope<'_>,
         retry_not_before_ms: i64,
     ) -> Result<Confirmed<Document>, ApplyError>
     where
-        S: StartupStore + PublicationStore<Identity = TransactionIdentity>,
+        S: PublicationStore<Identity = TransactionIdentity>,
     {
         let lease = &self.context.lease;
         let id = self.claim.agent.id.as_str();
@@ -320,9 +337,11 @@ impl StartupCustody<'_> {
         };
         let current = S::Reads::read_agent(&row)?;
         if !self
-            .matches_claimed_agent(store, scope, &row, &current)
+            .matches_claimed_agent(store, &steps.claimed.agent, scope, &row, &current)
             .await?
-            || !self.pin_hierarchy(store, scope, &current).await?
+            || !self
+                .pin_hierarchy(store, &steps.claimed.parents, scope, &current)
+                .await?
         {
             return Ok(Confirmed::Superseded);
         }
@@ -358,7 +377,11 @@ impl StartupCustody<'_> {
         let status = AgentStatus::Starting.as_str();
         let filter = lifecycle_admission_filter(id, Some(lease.op_fence), status, predicate)?;
         let aggregate = AggregateUpdate { fields, filter };
-        publish_starting_change(store, scope, &row, input, aggregate).await?;
+        let log = StartingLog {
+            store,
+            complete: steps.complete_log,
+        };
+        publish_starting_change(&log, scope, &row, input, aggregate).await?;
         Ok(Confirmed::Applied(doc! {
             "_id": id, "revision": hold.revision, "status": "starting",
             "op_lease.op_fence": signed(lease.op_fence, "Agent fence").map_err(invalid)?,

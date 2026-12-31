@@ -1,13 +1,14 @@
 use super::{
     agent_log_legacy_proof::{PlainScan, UnansweredStore, Uncounted},
     agent_log_writer_commit::Unstarted,
+    agent_startup_application::{failure_reads, read_binding, starting_log},
     agent_startup_claim::operation,
     agent_startup_refusal::{failed, purged, refused},
     command_row_authority::command,
     scripted_server::{accepted, found, matched, server, Commands},
 };
+pub(super) use cma_core_store::agent_failure_pacing::ownership::SETTLED_OPERATION as SETTLED;
 use cma_core_store::{
-    agent_commands::ApplyError as CommandApplyError,
     agent_log_codec::log_document,
     agent_log_segments::{
         capture::CaptureStore,
@@ -16,8 +17,7 @@ use cma_core_store::{
         publication,
         read_observation::ReadPort,
         startup_failure::{
-            attempt::StartupSessions,
-            claim::{StartupCommandWitness, StartupHierarchy, StartupStore},
+            claim::StartupHierarchy,
             projection::{
                 binding, binding_matches, classification::ApplyError, matches_agent_record,
                 publish_starting_change, rules::*, FailedProjection, WITNESS,
@@ -35,31 +35,24 @@ use cma_core_store::{
         summary::LogSummary,
         INTEGRITY_FIELD,
     },
-    guarded::GuardedWriteError,
     sandbox_storage::{
         agent_records::{agent_document, agent_replacement_fields, read_agent, AgentRowRepairs},
-        event_append::EventAppendError,
         event_records::event_document,
-        sandbox_records::SandboxRowSchema,
     },
     startup_open::{RESOLVED_SKILLS, SKILL_FAILURE, WORKTREE_REFUSAL},
-    transaction_terminal::{AdmittedTransaction, GuardedSession, QuarantineCapacity},
+    transaction_terminal::QuarantineCapacity,
     worktrees::{worktree_document, worktree_replacement_fields},
 };
 use cma_operation_runner::fenced_timeout::{Confirmed, OperationContext, RollbackCause};
 use cma_sandbox_domain::status::WorktreeStatus;
 use futures_util::future::BoxFuture;
 use layer2_core::{
-    profiles::SkillRef,
     sandbox::{
-        agent_io::{
-            AdmissionReceipt, CommandFailure, CommandFailureCode, TriggerFirstMessageBinding,
-        },
+        agent_io::{AdmissionReceipt, TriggerFirstMessageBinding},
         store::{AgentStartupClaim, SandboxStoreError},
-        Agent, AgentLogEntry, AgentLogKind, AgentStatus, FirstMessageRecord, ResolvedAgentSkill,
-        Sandbox, SandboxEvent, SandboxEventKind,
+        Agent, AgentLogEntry, AgentLogKind, AgentStatus, FirstMessageRecord, SandboxEvent,
     },
-    AgentId, SandboxId,
+    AgentId,
 };
 use mongodb::{
     bson::{deserialize_from_document, doc, serialize_to_bson, Bson, Document},
@@ -70,10 +63,8 @@ use std::{
     sync::{atomic::AtomicBool, Arc, Mutex},
     time::Duration,
 };
-use tokio::time::Instant;
 
 pub(super) const AT: &str = "2026-09-05T00:00:09Z";
-pub(super) const SETTLED: &str = "settled_by";
 
 /// Decode the real Agent row. The repairs of its application are left out.
 pub(super) struct AgentRows;
@@ -108,9 +99,6 @@ impl ReadPort for AgentRows {
 /// The store of an application whose server answers with the rows of one test.
 pub(super) struct StartedStore {
     pub(super) base: UnansweredStore,
-    sandboxes: Collection<Document>,
-    worktrees: Collection<Document>,
-    events: Collection<Document>,
     /// The log that a complete scan reads.
     pub(super) entries: Vec<AgentLogEntry>,
     /// The parents that the application reads, one for each read.
@@ -130,11 +118,7 @@ pub(super) struct StartedStore {
 impl StartedStore {
     /// A store without a log and without a command on the client of this test.
     pub(super) fn on(client: Client) -> Self {
-        let database = client.database("cma");
         Self {
-            sandboxes: database.collection("sandboxes"),
-            worktrees: database.collection("worktrees"),
-            events: database.collection("sandbox_events"),
             cleanup: Arc::new(QuarantineCapacity::with_fallback_client(client.clone())),
             base: UnansweredStore::on(client, true),
             entries: Vec::new(),
@@ -144,6 +128,21 @@ impl StartedStore {
             command: None,
             pending: false,
             held: (true, true),
+        }
+    }
+
+    /// The same application on another client. Both keep one list of effects.
+    pub(super) fn on_client(&self, client: &Client) -> Self {
+        Self {
+            base: self.base.with_client(client),
+            entries: self.entries.clone(),
+            parents: Arc::clone(&self.parents),
+            cleanup: Arc::clone(&self.cleanup),
+            admission: self.admission,
+            binding: self.binding.clone(),
+            command: self.command.clone(),
+            pending: self.pending,
+            held: self.held,
         }
     }
 }
@@ -229,197 +228,6 @@ impl PublicationStore for StartedStore {
 
     fn replacement_fields(agent: &Agent) -> Result<Document, SandboxStoreError> {
         agent_replacement_fields(agent)
-    }
-}
-
-impl StartupStore for StartedStore {
-    const SETTLED_OPERATION: &'static str = SETTLED;
-    /// A Sandbox is only written here, so its row is never decoded.
-    const SANDBOX_ROWS: SandboxRowSchema = SandboxRowSchema {
-        version: |_| 1,
-        read: |_| Err("unread".into()),
-        take: |_| Err("unread".into()),
-        hydrate: |_, _| Ok(()),
-        add_generation: |_, _| Ok(()),
-        generation_matches: |_, _| Ok(true),
-        quarantined: |_| false,
-        detached_home: |_, _| Ok(()),
-    };
-
-    fn check_skill_selection(_: &[SkillRef], _: &[ResolvedAgentSkill]) -> Result<(), String> {
-        Ok(())
-    }
-    fn sandboxes(&self) -> &Collection<Document> {
-        &self.sandboxes
-    }
-    fn worktrees(&self) -> &Collection<Document> {
-        &self.worktrees
-    }
-    fn sandbox_events(&self) -> &Collection<Document> {
-        &self.events
-    }
-    async fn complete_log<'a>(
-        &'a self,
-        agent: &'a Agent,
-        _: &'a mut ClientSession,
-    ) -> Result<(LogSummary, Vec<AgentLogEntry>), TransactionLogError> {
-        assert_eq!(agent.conversation.last_seq, self.entries.len() as u64);
-        self.base.effect("scan");
-        let summary = LogSummary {
-            entry_count: self.entries.len() as u64,
-            encoded_bytes: 100,
-            ..LogSummary::default()
-        };
-        Ok((summary, self.entries.clone()))
-    }
-    async fn append_event<'a>(
-        &'a self,
-        _: &'a mut ClientSession,
-        sandbox: &'a SandboxId,
-        at: String,
-        kind: SandboxEventKind,
-    ) -> Result<SandboxEvent, EventAppendError> {
-        self.base.effect("event");
-        Ok(SandboxEvent {
-            sandbox_id: sandbox.clone(),
-            seq: 5,
-            appended_at: at,
-            kind,
-        })
-    }
-    async fn record_saved<'a>(
-        &'a self,
-        _: &'a mut ClientSession,
-        sandbox: &'a Sandbox,
-        expected_revision: u64,
-    ) -> Result<(), EventAppendError> {
-        assert_eq!(sandbox.revision, expected_revision + 1);
-        self.base.effect("usage");
-        Ok(())
-    }
-    async fn first_message_binding<'a>(
-        &'a self,
-        _: &'a Agent,
-        _: &'a mut ClientSession,
-    ) -> Result<Option<TriggerFirstMessageBinding>, SandboxStoreError> {
-        self.base.effect("binding");
-        Ok(self.binding.clone())
-    }
-    async fn failed_command_matches<'a>(
-        &'a self,
-        _: &'a mut ClientSession,
-        startup: &'a Document,
-        fence: u64,
-        command: &'a AdmissionReceipt,
-        hold: Option<&'a str>,
-        failure: &'a CommandFailure,
-    ) -> Result<bool, CommandApplyError> {
-        let (receipt, failed) = self.command.as_ref().expect("a claimed command");
-        assert_eq!(startup.get_str("op_id").unwrap(), "start-test");
-        assert_eq!((fence, command, hold), (1, receipt, None));
-        assert_eq!(failure.at, AT);
-        self.base.effect("command");
-        Ok(*failed)
-    }
-    async fn startup_hierarchy<'a>(
-        &'a self,
-        _: &'a Agent,
-        _: &'a mut ClientSession,
-    ) -> Result<Option<StartupHierarchy>, GuardedWriteError> {
-        self.base.effect("parents");
-        Ok(self.parents.lock().unwrap().pop())
-    }
-    async fn found_hierarchy<'a>(
-        &'a self,
-        _: &'a Agent,
-        _: &'a mut ClientSession,
-    ) -> Result<Option<StartupHierarchy>, GuardedWriteError> {
-        self.base.effect("found parents");
-        Ok(self.parents.lock().unwrap().pop())
-    }
-    async fn fence_startup_receiver<'a>(
-        &'a self,
-        _: &'a AgentId,
-        _: &'a str,
-        _: Option<u64>,
-        _: &'a mut ClientSession,
-    ) -> Result<bool, GuardedWriteError> {
-        self.base.effect("fence");
-        Ok(self.held.0)
-    }
-    async fn pin_startup_hierarchy<'a>(
-        &'a self,
-        _: &'a StartupHierarchy,
-        _: &'a mut ClientSession,
-    ) -> Result<bool, GuardedWriteError> {
-        self.base.effect("pin");
-        Ok(self.held.1)
-    }
-    async fn startup_command<'a>(
-        &'a self,
-        _: &'a Document,
-        _: &'a Agent,
-        _: &'a mut ClientSession,
-    ) -> Result<StartupCommandWitness, GuardedWriteError> {
-        Ok(StartupCommandWitness {
-            receipt: self.command.as_ref().map(|(receipt, _)| receipt.clone()),
-            hold: None,
-            pending: self.pending,
-        })
-    }
-    async fn settle_startup_failure<'a>(
-        &'a self,
-        _: &'a mut ClientSession,
-        fence: u64,
-        command: &'a AdmissionReceipt,
-        hold: Option<&'a str>,
-        failure: &'a CommandFailure,
-    ) -> Result<(), CommandApplyError> {
-        let (receipt, _) = self.command.as_ref().expect("a claimed command");
-        assert_eq!((fence, command, hold), (1, receipt, None));
-        assert_eq!(failure.code, CommandFailureCode::AgentUnavailable);
-        assert_eq!(failure.at, AT);
-        self.base.effect("settle");
-        Ok(())
-    }
-}
-
-impl StartupSessions for StartedStore {
-    fn session_cleanup(&self) -> &Arc<QuarantineCapacity> {
-        &self.cleanup
-    }
-    fn on_client(&self, client: &Client) -> Self {
-        let database = client.database("cma");
-        Self {
-            base: self.base.with_client(client),
-            sandboxes: database.collection("sandboxes"),
-            worktrees: database.collection("worktrees"),
-            events: database.collection("sandbox_events"),
-            entries: self.entries.clone(),
-            parents: Arc::clone(&self.parents),
-            cleanup: Arc::clone(&self.cleanup),
-            admission: self.admission,
-            binding: self.binding.clone(),
-            command: self.command.clone(),
-            pending: self.pending,
-            held: self.held,
-        }
-    }
-    async fn admitted_session<'a>(
-        &'a self,
-        member: &'a str,
-        _: Instant,
-        operation: &'static str,
-    ) -> Result<(GuardedSession, Option<AdmittedTransaction>), SandboxStoreError> {
-        assert_eq!(member, "holder");
-        self.base.effect(operation);
-        tokio::time::sleep(self.admission).await;
-        let session = self.client().start_session().await.unwrap();
-        Ok((GuardedSession::new(session, false), None))
-    }
-    async fn in_publication_scope<T>(&self, work: impl Future<Output = T>) -> T {
-        self.base.effect("publication");
-        work.await
     }
 }
 
@@ -520,7 +328,7 @@ async fn a_starting_change_is_written_with_its_log() {
     assert_eq!((end.agent.conversation.last_seq, end.log.seq), (2, 2));
     assert_eq!(end.worktree.status, WorktreeStatus::Removed);
     assert_eq!((&*end.log.appended_at, &*end.command_failure.at), (AT, AT));
-    let witness = end.witness::<StartedStore>(&failure, &reservation).unwrap();
+    let witness = end.witness(&failure, &reservation).unwrap();
     let row = agent_document(&claim.agent).unwrap();
 
     // The Agent is matched by its fence and its receipt. Then its log row follows.
@@ -534,7 +342,14 @@ async fn a_starting_change_is_written_with_its_log() {
         let mut session = store.client().start_session().await.unwrap();
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
         let written = end
-            .publish_agent(&store, &mut scope, &row, &claim.agent, &context, &witness)
+            .publish_agent(
+                &starting_log(&store),
+                &mut scope,
+                &row,
+                &claim.agent,
+                &context,
+                &witness,
+            )
             .await;
         assert_eq!(conflict(written), refused);
         assert_eq!(store.base.effects(), ["scan"]);
@@ -588,7 +403,8 @@ async fn a_starting_change_is_written_with_its_log() {
     .await;
     let mut session = store.client().start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    publish_starting_change(&store, &mut scope, &row, change(&[]), aggregate())
+    let log = starting_log(&store);
+    publish_starting_change(&log, &mut scope, &row, change(&[]), aggregate())
         .await
         .unwrap();
     assert!(store.base.effects().is_empty());
@@ -610,8 +426,14 @@ async fn a_starting_change_is_written_with_its_log() {
     let (store, commands) = started(Rows::default()).await;
     let mut session = store.client().start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let published =
-        publish_starting_change(&store, &mut scope, &segmented, change(&[]), aggregate()).await;
+    let published = publish_starting_change(
+        &starting_log(&store),
+        &mut scope,
+        &segmented,
+        change(&[]),
+        aggregate(),
+    )
+    .await;
     assert!(matches!(published, Err(ApplyError::Domain(_))));
     assert!(store.base.effects().is_empty());
     let steps = steps(&commands);
@@ -713,7 +535,7 @@ fn ended(command: Option<(AdmissionReceipt, bool)>) -> Ended {
         appended_at: AT.into(),
         kind: end.event_kind(),
     };
-    let mut witness = end.witness::<StartedStore>(&failure, &bound).unwrap();
+    let mut witness = end.witness(&failure, &bound).unwrap();
     witness.insert("sandbox_event", serialize_to_bson(&event).unwrap());
     let mut row = agent_document(&end.agent).unwrap();
     row.insert(SETTLED, witness.get(SETTLED).unwrap().clone());
@@ -749,7 +571,7 @@ async fn confirmed(ended: &Ended) -> (&'static str, Vec<(String, String)>, Vec<&
     );
     later.appended_at = "2026-09-05T00:07:00Z".into();
     let read = later
-        .read_witness(&store, &mut scope, &ended.reservation)
+        .read_witness(&store, &failure_reads(), &mut scope, &ended.reservation)
         .await;
     let seen = match read {
         Ok(None) => "unconfirmed",
@@ -1022,7 +844,7 @@ async fn a_first_message_keeps_its_claimed_binding() {
     ] {
         store.binding.clone_from(permanent);
         let (current, expected) = (holding(held), holding(claimed));
-        let matches = binding_matches(&store, &mut scope, &current, &expected).await;
+        let matches = binding_matches(&store, read_binding, &mut scope, &current, &expected).await;
         assert_eq!(matches.unwrap(), kept);
         let effects: &[&str] = if read { &["binding"] } else { &[] };
         assert_eq!(store.base.effects(), effects);
@@ -1030,11 +852,11 @@ async fn a_first_message_keeps_its_claimed_binding() {
     // Another record is refused before any binding is read.
     store.binding.clone_from(&own);
     let (current, mut newer) = (holding(&own), holding(&own));
-    let matches = matches_agent_record(&store, &mut scope, &current, &newer).await;
+    let matches = matches_agent_record(&store, read_binding, &mut scope, &current, &newer).await;
     assert!(matches.unwrap());
     assert_eq!(store.base.effects(), ["binding"]);
     newer.revision += 1;
-    let matches = matches_agent_record(&store, &mut scope, &current, &newer).await;
+    let matches = matches_agent_record(&store, read_binding, &mut scope, &current, &newer).await;
     assert!(!matches.unwrap());
     assert!(store.base.effects().is_empty());
 }

@@ -12,7 +12,7 @@ use mongodb::bson::{
 };
 
 use super::{
-    claim::StartupStore,
+    application::{AppendEvent, CommandFailed, ReadBinding, ReadCommand, StartingLog},
     notice::evidence::starting_agent_for_failed_readback,
     worktree_refusal::{
         rules::{command_end, CommandEnd, FirstCommand},
@@ -21,9 +21,11 @@ use super::{
 };
 use crate::{
     agent_access_requests::worker_rules::exactly_one_match,
+    agent_failure_pacing::ownership::SETTLED_OPERATION,
     agent_log_codec,
     agent_log_segment_reads::range_transaction,
     agent_log_segments::{
+        log_store::{core_store, SegmentLogStore},
         publication, read_format,
         read_observation::ReadPort,
         transaction_scope::{TransactionIdentity, TransactionScope},
@@ -32,7 +34,7 @@ use crate::{
     },
     agent_log_storage::{
         legacy_append::{audit_checkpoint, carry_integrity_for_revision, prepare_append},
-        legacy_proof::trusted_summary,
+        legacy_proof::{trusted_summary, LegacyProofStore},
         publication_admission::PublicationIdentity,
         INTEGRITY_FIELD,
     },
@@ -58,6 +60,13 @@ use rules::{
 
 /// The receipt that a failed startup leaves on its Agent.
 pub const WITNESS: &str = "startup_failure_receipt";
+
+/// What the read-back of a failed startup asks of the application.
+pub struct FailureReads<S> {
+    pub read_binding: ReadBinding<S>,
+    pub read_command: ReadCommand<S>,
+    pub command_failed: CommandFailed<S>,
+}
 
 /// The rows of a startup after its failure.
 pub struct FailedProjection {
@@ -116,7 +125,7 @@ impl FailedProjection {
     }
 
     // formal: no decision — Encode the receipt of this end in its original fields.
-    pub fn witness<S: StartupStore>(
+    pub fn witness(
         &self,
         failure: &FailedStartup<'_>,
         reservation: &Document,
@@ -125,7 +134,7 @@ impl FailedProjection {
         let lease = &failure.rollback.context.lease;
         Ok(doc! {
             "reservation": reservation,
-            (S::SETTLED_OPERATION): {
+            (SETTLED_OPERATION): {
                 "operation_id": &lease.op_id,
                 "op_fence": signed(lease.op_fence, "Agent fence").map_err(invalid)?,
                 "observation_generation": signed(self.agent.revision, "Agent revision").map_err(invalid)?,
@@ -150,19 +159,14 @@ impl FailedProjection {
     }
 
     // formal: no decision — Append the event of this end on the caller's transaction.
-    pub async fn append_event(
+    pub async fn append_event<S>(
         &self,
-        store: &impl StartupStore,
+        store: &S,
+        append: AppendEvent<S>,
         scope: &mut TransactionScope<'_>,
     ) -> Result<SandboxEvent, ApplyError> {
-        let at = self.log.appended_at.clone();
-        store
-            .append_event(
-                scope.session(),
-                &self.agent.sandbox_id,
-                at,
-                self.event_kind(),
-            )
+        let (sandbox, at) = (&self.agent.sandbox_id, self.log.appended_at.clone());
+        append(store, scope.session(), sandbox, at, self.event_kind())
             .await
             .map_err(ApplyError::event)
     }
@@ -170,7 +174,7 @@ impl FailedProjection {
     // formal: core — Publish the failed Agent only on the row that holds this receipt. | BSON and MongoDB driver | The key and the fingerprint of the publication follow from the operation and its receipt. | agent_log_segments::startup_failure::projection::rules::starting_write
     pub async fn publish_agent<S>(
         &self,
-        store: &S,
+        log: &StartingLog<'_, S>,
         scope: &mut TransactionScope<'_>,
         row: &Document,
         current: &Agent,
@@ -178,7 +182,7 @@ impl FailedProjection {
         witness: &Document,
     ) -> Result<(), ApplyError>
     where
-        S: StartupStore + PublicationStore<Identity = TransactionIdentity>,
+        S: PublicationStore<Identity = TransactionIdentity>,
     {
         let filter = doc! {"$and": [
             {"_id": current.id.as_str(), "status": "starting",
@@ -193,14 +197,14 @@ impl FailedProjection {
             fingerprint: publication::request_digest(witness)?,
             appended_at: self.log.appended_at.clone(),
         };
-        self.publish_guarded(store, scope, row, current, operation, filter)
+        self.publish_guarded(log, scope, row, current, operation, filter)
             .await
     }
 
     // formal: core — Publish the failed Agent with its log row under the caller's filter. | BSON | The conversation checkpoint is carried on, and the failure may use the capacity kept for it. | agent_log_segments::startup_failure::projection::rules::starting_write
     pub async fn publish_guarded<S>(
         &self,
-        store: &S,
+        log: &StartingLog<'_, S>,
         scope: &mut TransactionScope<'_>,
         row: &Document,
         current: &Agent,
@@ -208,7 +212,7 @@ impl FailedProjection {
         filter: Document,
     ) -> Result<(), ApplyError>
     where
-        S: StartupStore + PublicationStore<Identity = TransactionIdentity>,
+        S: PublicationStore<Identity = TransactionIdentity>,
     {
         let mut fields = agent_replacement_fields(&self.agent)?;
         carry_fields(row, current, &self.agent, &mut fields)?;
@@ -221,19 +225,19 @@ impl FailedProjection {
             result_digest: publication::result_digest(&self.agent)?,
         };
         let aggregate = AggregateUpdate { fields, filter };
-        publish_starting_change(store, scope, row, input, aggregate).await
+        publish_starting_change(log, scope, row, input, aggregate).await
     }
 
     // formal: core — Replace exactly the claimed Worktree. | BSON and MongoDB driver | The filter names its status, its revision and its whole record. | agent_access_requests::worker_rules::exactly_one_match
     pub async fn publish_worktree(
         &self,
-        store: &impl StartupStore,
+        store: &impl SegmentLogStore,
         scope: &mut TransactionScope<'_>,
         current: &Worktree,
     ) -> Result<(), ApplyError> {
         let result = scope
             .update_one(
-                store.worktrees(),
+                &core_store(store).worktree_rows(),
                 doc! {"_id": current.id.as_str(), "status": "creating",
                 "revision": signed(current.revision, "Worktree revision").map_err(invalid)?,
                 "record": record_bson(current).map_err(invalid)?},
@@ -247,7 +251,7 @@ impl FailedProjection {
     }
 
     // formal: core — Require the event, the Worktree and the log row that this end wrote. | BSON and MongoDB driver | Each is read on the caller's transaction, and the first missing one ends the read. | agent_log_segments::startup_failure::projection::rules::row_written
-    async fn side_writes_match<S: StartupStore>(
+    async fn side_writes_match<S: LegacyProofStore>(
         &self,
         store: &S,
         scope: &mut TransactionScope<'_>,
@@ -263,13 +267,14 @@ impl FailedProjection {
             return Ok(false);
         }
         let filter = doc! {"_id": event_id(&event.sandbox_id, event.seq)};
-        let row = scope.find_one(store.sandbox_events(), filter).await?;
+        let core = core_store(store);
+        let row = scope.find_one(&core.sandbox_events(), filter).await?;
         let stored = row.as_ref().map(read_event).transpose()?;
         if !row_written(stored.as_ref(), event, |stored, own| stored == own) {
             return Ok(false);
         }
         let filter = doc! {"_id": self.worktree.id.as_str()};
-        let row = scope.find_one(store.worktrees(), filter).await?;
+        let row = scope.find_one(&core.worktree_rows(), filter).await?;
         let tree = row.as_ref().map(read_worktree).transpose()?;
         if !row_written(tree.as_ref(), &self.worktree, |stored, own| stored == own) {
             return Ok(false);
@@ -281,7 +286,7 @@ impl FailedProjection {
     }
 
     // formal: core — Read the log row at the position of this end. | BSON and MongoDB driver | A log without segments is read by the key of its row. | agent_log_segment_reads::rules::range_plan
-    async fn recorded_log<S: StartupStore>(
+    async fn recorded_log<S: LegacyProofStore>(
         &self,
         store: &S,
         scope: &mut TransactionScope<'_>,
@@ -303,15 +308,16 @@ impl FailedProjection {
 
 // formal: core — Write one change of a starting Agent with its log. | BSON and MongoDB driver | The Agent row is matched once, then the rows of a log without segments follow. | agent_log_segments::startup_failure::projection::rules::starting_write
 pub async fn publish_starting_change<S>(
-    store: &S,
+    log: &StartingLog<'_, S>,
     scope: &mut TransactionScope<'_>,
     row: &Document,
     input: PublicationInput<'_>,
     aggregate: AggregateUpdate,
 ) -> Result<(), ApplyError>
 where
-    S: StartupStore + PublicationStore<Identity = TransactionIdentity>,
+    S: PublicationStore<Identity = TransactionIdentity>,
 {
+    let store = log.store;
     let segmented = read_format(row)?.is_some();
     let (documents, AggregateUpdate { fields, filter }) =
         match starting_write(segmented, input.logs.len()) {
@@ -330,7 +336,7 @@ where
             StartingWrite::Rows => {
                 let mut aggregate = aggregate;
                 let fields = &mut aggregate.fields;
-                let documents = legacy_rows(store, scope, row, &input, fields).await?;
+                let documents = legacy_rows(log, scope, row, &input, fields).await?;
                 (documents, aggregate)
             }
         };
@@ -353,15 +359,16 @@ where
 
 // formal: core — Prepare the next rows of a log without segments on its proof, or on a complete scan. | BSON and MongoDB driver | The scan reports damage without a quarantine. A proof without a checkpoint is corrupt. | agent_log_storage::legacy_append::rules::append_tip
 async fn legacy_rows<S>(
-    store: &S,
+    log: &StartingLog<'_, S>,
     scope: &mut TransactionScope<'_>,
     row: &Document,
     input: &PublicationInput<'_>,
     fields: &mut Document,
 ) -> Result<Vec<RawDocumentBuf>, ApplyError>
 where
-    S: StartupStore + PublicationStore<Identity = TransactionIdentity>,
+    S: PublicationStore<Identity = TransactionIdentity>,
 {
+    let store = log.store;
     let (current, next) = (input.current, input.next);
     let proved = trusted_summary(store, current, row, S::OTHER, scope.session(), false).await;
     let (summary, semantic) = match proved.map_err(ApplyError::log)? {
@@ -373,8 +380,7 @@ where
             (summary, semantic)
         }
         None => {
-            let (summary, entries) = store
-                .complete_log(current, scope.session())
+            let (summary, entries) = (log.complete)(store, current, scope.session())
                 .await
                 .map_err(ApplyError::log)?;
             let semantic = audit_checkpoint(store, current, &entries, scope.session())
@@ -409,21 +415,23 @@ pub fn binding(agent: &Agent) -> Option<&TriggerFirstMessageBinding> {
 /// Custody is checked under the numbered fence. The first message binding also lives outside the
 /// serialized Agent and has its own permanent row.
 // formal: core — Compare two Agents with the binding of their first message. | BSON | The records are compared as they are stored, before the binding is read. | agent_log_segments::startup_failure::projection::rules::binding_kept
-pub async fn matches_agent_record(
-    store: &impl StartupStore,
+pub async fn matches_agent_record<S>(
+    store: &S,
+    read_binding: ReadBinding<S>,
     scope: &mut TransactionScope<'_>,
     current: &Agent,
     expected: &Agent,
 ) -> Result<bool, ApplyError> {
     Ok(
         record_bson(current).map_err(invalid)? == record_bson(expected).map_err(invalid)?
-            && binding_matches(store, scope, current, expected).await?,
+            && binding_matches(store, read_binding, scope, current, expected).await?,
     )
 }
 
 // formal: core — Require the claimed binding on the Agent and in its permanent row. | MongoDB driver | The permanent row is read only when the Agent still has the claimed binding. | agent_log_segments::startup_failure::projection::rules::binding_kept
-pub async fn binding_matches(
-    store: &impl StartupStore,
+pub async fn binding_matches<S>(
+    store: &S,
+    read_binding: ReadBinding<S>,
     scope: &mut TransactionScope<'_>,
     current: &Agent,
     expected: &Agent,
@@ -433,7 +441,7 @@ pub async fn binding_matches(
         return Ok(false);
     }
     let session = scope.session();
-    let stored = store.first_message_binding(current, session).await?;
+    let stored = read_binding(store, current, session).await?;
     Ok(binding_kept(stored.as_ref(), claimed, |held, claimed| {
         held == claimed
     }))
@@ -487,9 +495,10 @@ fn ended_startup<'a>(row: &'a Document, reservation: &Document) -> Option<EndedS
 
 impl FailedStartup<'_> {
     // formal: core — Confirm an end that this operation has already written. | BSON and MongoDB driver | The fence is checked first. The whole receipt is derived again from the claim, then every other row of the end is read. | agent_log_segments::startup_failure::projection::rules::receipt_fits
-    pub async fn read_witness<S: StartupStore>(
+    pub async fn read_witness<S: LegacyProofStore>(
         &self,
         store: &S,
+        reads: &FailureReads<S>,
         scope: &mut TransactionScope<'_>,
         reservation: &Document,
     ) -> Result<Option<Confirmed<()>>, ApplyError> {
@@ -526,31 +535,35 @@ impl FailedStartup<'_> {
             starting.work.resolved_skills = Some(recorded);
         }
         let mut projection = FailedProjection::new(&starting, &claim.worktree, &original, bound)?;
-        let mut expected = projection.witness::<S>(&original, bound)?;
+        let mut expected = projection.witness(&original, bound)?;
         let named = ended.receipt.get("sandbox_event").cloned();
         let named = named.and_then(|event| deserialize_from_bson::<SandboxEvent>(event).ok());
         let Some(event) = named else {
             return Ok(None);
         };
         expected.insert("sandbox_event", record_bson(&event).map_err(invalid)?);
-        let settled = S::SETTLED_OPERATION;
+        let settled = SETTLED_OPERATION;
         let fits = receipt_fits(
             (ended.receipt, &expected),
             (row.get(settled), expected.get(settled)),
             |stored, own| stored == own,
             |stored, own| stored == own,
         );
-        if !fits || !matches_agent_record(store, scope, &persisted, &projection.agent).await? {
+        let read_binding = reads.read_binding;
+        if !fits
+            || !matches_agent_record(store, read_binding, scope, &persisted, &projection.agent)
+                .await?
+        {
             return Ok(None);
         }
-        self.check_startup_command(store, scope, &row, &persisted)
+        self.check_startup_command(store, reads.read_command, scope, &row, &persisted)
             .await?;
         // The transaction fence and witness prove custody. History readers
         // must use the decoded persisted record without the in-memory fence.
         projection.agent = persisted;
         if !projection.side_writes_match(store, scope, &event).await?
             || !self
-                .settled_command_matches(store, scope, &row, &projection)
+                .settled_command_matches(store, reads.command_failed, scope, &row, &projection)
                 .await?
         {
             return Ok(None);
@@ -559,9 +572,10 @@ impl FailedStartup<'_> {
     }
 
     // formal: core — Require the failure of a first command that failed with its startup. | MongoDB driver | A command that stays queued and a startup without one need none. | agent_log_segments::startup_failure::worktree_refusal::rules::command_end
-    async fn settled_command_matches(
+    async fn settled_command_matches<S>(
         &self,
-        store: &impl StartupStore,
+        store: &S,
+        command_failed: CommandFailed<S>,
         scope: &mut TransactionScope<'_>,
         row: &Document,
         projection: &FailedProjection,
@@ -577,16 +591,9 @@ impl FailedStartup<'_> {
             return Ok(true);
         };
         let startup = startup_command_operation(row, &projection.agent, lease)?;
-        let failure = &projection.command_failure;
-        store
-            .failed_command_matches(
-                scope.session(),
-                &startup,
-                lease.op_fence,
-                command,
-                hold,
-                failure,
-            )
+        let (fence, failure) = (lease.op_fence, &projection.command_failure);
+        let session = scope.session();
+        command_failed(store, session, &startup, fence, command, hold, failure)
             .await
             .map_err(ApplyError::command)
     }

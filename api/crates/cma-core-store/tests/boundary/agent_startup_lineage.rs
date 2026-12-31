@@ -1,4 +1,5 @@
 use super::{
+    agent_startup_application::lineage_steps,
     agent_startup_projection::{expected, steps, StartedStore, AT, SETTLED},
     agent_startup_reservation::{reserving, Reserving, PURGE},
     command_row_authority::command,
@@ -112,7 +113,8 @@ async fn refuse(
         .extend(parents.into_iter().rev());
     let asked = AtomicUsize::new(0);
     let scope_is_current = || asked.fetch_add(1, Ordering::SeqCst) < current;
-    let refused = reject_lineage(store, &start.claim, &scope_is_current, AT, soon());
+    let lent = lineage_steps();
+    let refused = reject_lineage(store, &lent, &start.claim, &scope_is_current, AT, soon());
     // The application runs it on another task.
     fn sendable<T: Send>(value: T) -> T {
         value

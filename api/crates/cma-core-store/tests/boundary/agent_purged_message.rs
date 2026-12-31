@@ -1,5 +1,5 @@
 use super::{
-    agent_startup_projection::{starting, StartedStore, AT, SETTLED},
+    agent_startup_projection::{starting, AT},
     agent_startup_refusal::{failed, purged, refused},
     agent_startup_reservation::custody,
 };
@@ -47,9 +47,8 @@ fn older(checkout: bool) -> Purged {
         appended_at: AT.into(),
         kind: end.event_kind(),
     };
-    let mut witness = end.witness::<StartedStore>(&failure, &reservation).unwrap();
-    let settled = witness.remove(SETTLED).unwrap();
-    witness.insert(SETTLED_OPERATION, settled.clone());
+    let mut witness = end.witness(&failure, &reservation).unwrap();
+    let settled = witness.get(SETTLED_OPERATION).unwrap().clone();
     witness.insert("sandbox_event", serialize_to_bson(&event).unwrap());
     let mut agent = end.agent;
     agent.conversation.first_message = Some(queued);

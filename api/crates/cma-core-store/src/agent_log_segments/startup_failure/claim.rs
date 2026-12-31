@@ -1,21 +1,19 @@
 //! The claimed startup that a rollback may end, and the rows it may still write.
 use cma_kit_mongo::{record_bson, signed};
 use cma_operation_runner::fenced_timeout::OperationContext;
-use layer2_core::sandbox::{
-    agent_io::{AdmissionReceipt, CommandFailure, TriggerFirstMessageBinding},
-    lifecycle::{ActiveOpLease, OpExecPhase},
-    store::{AgentStartupClaim, SandboxStoreError},
-    Agent, AgentLogEntry, ResolvedAgentSkill, Sandbox, SandboxEvent, SandboxEventKind, Workspace,
-    Worktree,
+use layer2_core::{
+    sandbox::{
+        agent_io::AdmissionReceipt,
+        lifecycle::{ActiveOpLease, OpExecPhase},
+        store::AgentStartupClaim,
+        Agent, Sandbox, Workspace, Worktree,
+    },
+    AgentId,
 };
-use layer2_core::{profiles::SkillRef, AgentId, SandboxId};
-use mongodb::{
-    bson::{doc, serialize_to_document, Bson, Document},
-    ClientSession, Collection,
-};
-use std::future::Future;
+use mongodb::bson::{doc, serialize_to_document, Bson, Document};
 
 use super::{
+    application::{ParentHold, ReadParents},
     claim_rules::{
         lease_clock, parents_admit, startup_claim_matches, ClaimedAgent, ClaimedParents,
         ClaimedRuntime, LeaseClock, StartupParents,
@@ -23,13 +21,7 @@ use super::{
     notice::evidence::startup_revision_filter,
     projection::classification::{invalid, ApplyError},
 };
-use crate::{
-    agent_commands::ApplyError as CommandApplyError,
-    agent_log_segments::{transaction_scope::TransactionScope, TransactionLogError},
-    agent_log_storage::{legacy_proof::LegacyProofStore, summary::LogSummary},
-    guarded::GuardedWriteError,
-    sandbox_storage::{event_append::EventAppendError, sandbox_records::SandboxRowSchema},
-};
+use crate::agent_log_segments::transaction_scope::TransactionScope;
 
 /// The parent rows of a starting Agent, with the fences that guard them.
 pub struct StartupHierarchy {
@@ -45,115 +37,6 @@ pub struct StartupCommandWitness {
     pub receipt: Option<AdmissionReceipt>,
     pub hold: Option<String>,
     pub pending: bool,
-}
-
-/// What the end of a startup asks of its application besides the Agent log.
-pub trait StartupStore: LegacyProofStore {
-    /// The field that names the last settled operation of an Agent.
-    const SETTLED_OPERATION: &'static str;
-
-    /// The stored versions of a Sandbox row.
-    const SANDBOX_ROWS: SandboxRowSchema;
-
-    /// The application's rule for the skills that a startup may use.
-    fn check_skill_selection(
-        selected: &[SkillRef],
-        resolved: &[ResolvedAgentSkill],
-    ) -> Result<(), String>;
-
-    fn sandboxes(&self) -> &Collection<Document>;
-    fn worktrees(&self) -> &Collection<Document>;
-    fn sandbox_events(&self) -> &Collection<Document>;
-
-    /// Read every row of a log without segments. Damage is reported and not quarantined.
-    fn complete_log<'a>(
-        &'a self,
-        agent: &'a Agent,
-        session: &'a mut ClientSession,
-    ) -> impl Future<Output = Result<(LogSummary, Vec<AgentLogEntry>), TransactionLogError>> + Send + 'a;
-
-    /// Append one event of the Sandbox with the usage that follows from it.
-    fn append_event<'a>(
-        &'a self,
-        session: &'a mut ClientSession,
-        sandbox: &'a SandboxId,
-        at: String,
-        kind: SandboxEventKind,
-    ) -> impl Future<Output = Result<SandboxEvent, EventAppendError>> + Send + 'a;
-
-    /// Meter a Sandbox after its lifecycle write.
-    fn record_saved<'a>(
-        &'a self,
-        session: &'a mut ClientSession,
-        sandbox: &'a Sandbox,
-        expected_revision: u64,
-    ) -> impl Future<Output = Result<(), EventAppendError>> + Send + 'a;
-
-    /// Read the permanent Trigger binding of the first message.
-    fn first_message_binding<'a>(
-        &'a self,
-        agent: &'a Agent,
-        session: &'a mut ClientSession,
-    ) -> impl Future<Output = Result<Option<TriggerFirstMessageBinding>, SandboxStoreError>> + Send + 'a;
-
-    /// Compare the durable first command with the failure that this startup gave it.
-    fn failed_command_matches<'a>(
-        &'a self,
-        session: &'a mut ClientSession,
-        startup: &'a Document,
-        fence: u64,
-        command: &'a AdmissionReceipt,
-        hold: Option<&'a str>,
-        failure: &'a CommandFailure,
-    ) -> impl Future<Output = Result<bool, CommandApplyError>> + Send + 'a;
-
-    /// Read the live parents of this Agent on the caller's session.
-    fn startup_hierarchy<'a>(
-        &'a self,
-        agent: &'a Agent,
-        session: &'a mut ClientSession,
-    ) -> impl Future<Output = Result<Option<StartupHierarchy>, GuardedWriteError>> + Send + 'a;
-
-    /// Read the parents of this Agent, also below a Workspace of another owner.
-    fn found_hierarchy<'a>(
-        &'a self,
-        agent: &'a Agent,
-        session: &'a mut ClientSession,
-    ) -> impl Future<Output = Result<Option<StartupHierarchy>, GuardedWriteError>> + Send + 'a;
-
-    /// Keep the receiver of this Agent with its member until the transaction ends.
-    fn fence_startup_receiver<'a>(
-        &'a self,
-        agent: &'a AgentId,
-        member: &'a str,
-        epoch: Option<u64>,
-        session: &'a mut ClientSession,
-    ) -> impl Future<Output = Result<bool, GuardedWriteError>> + Send + 'a;
-
-    /// Keep the parents unchanged until the transaction ends.
-    fn pin_startup_hierarchy<'a>(
-        &'a self,
-        hierarchy: &'a StartupHierarchy,
-        session: &'a mut ClientSession,
-    ) -> impl Future<Output = Result<bool, GuardedWriteError>> + Send + 'a;
-
-    /// Read the durable first command that the row of this Agent names.
-    fn startup_command<'a>(
-        &'a self,
-        row: &'a Document,
-        agent: &'a Agent,
-        session: &'a mut ClientSession,
-    ) -> impl Future<Output = Result<StartupCommandWitness, GuardedWriteError>> + Send + 'a;
-
-    /// Fail the original first command of this startup.
-    fn settle_startup_failure<'a>(
-        &'a self,
-        session: &'a mut ClientSession,
-        fence: u64,
-        command: &'a AdmissionReceipt,
-        hold: Option<&'a str>,
-        failure: &'a CommandFailure,
-    ) -> impl Future<Output = Result<(), CommandApplyError>> + Send + 'a;
 }
 
 /// One claimed startup, the operation that ends it, and whether that operation is still current.
@@ -285,36 +168,41 @@ impl StartupCustody<'_> {
     }
 
     // formal: core — Read the claimed parents and compare them without a write. | MongoDB driver | An Agent without its parents has changed. | agent_log_segments::startup_failure::claim_rules::parents_admit
-    pub async fn hierarchy_unchanged(
+    pub async fn hierarchy_unchanged<S>(
         &self,
-        store: &impl StartupStore,
+        store: &S,
+        read_parents: ReadParents<S>,
         scope: &mut TransactionScope<'_>,
         agent: &Agent,
     ) -> Result<bool, ApplyError> {
-        let held = store.startup_hierarchy(agent, scope.session()).await?;
+        let held = read_parents(store, agent, scope.session()).await?;
         Ok(held.is_some_and(|held| self.parents_unchanged(&held, Workspace::eq)))
     }
 
     // formal: core — Keep the claimed parents unchanged until the transaction ends. | MongoDB driver | The receiver is fenced before the parents, and either refusal leaves the startup unpublished. | agent_log_segments::startup_failure::claim_rules::parents_admit
-    pub async fn pin_hierarchy(
+    pub async fn pin_hierarchy<S>(
         &self,
-        store: &impl StartupStore,
+        store: &S,
+        parents: &ParentHold<S>,
         scope: &mut TransactionScope<'_>,
         agent: &Agent,
     ) -> Result<bool, ApplyError> {
-        let held = self.pin_parents(store, scope, agent, Workspace::eq).await?;
+        let held = self
+            .pin_parents(store, parents, scope, agent, Workspace::eq)
+            .await?;
         Ok(held.is_some())
     }
 
     // formal: core — Keep the parents unchanged and return them. | MongoDB driver | The caller compares the Workspace. The receiver is fenced before the parents. | agent_log_segments::startup_failure::claim_rules::parents_admit
-    pub(super) async fn pin_parents(
+    pub(super) async fn pin_parents<S>(
         &self,
-        store: &impl StartupStore,
+        store: &S,
+        parents: &ParentHold<S>,
         scope: &mut TransactionScope<'_>,
         agent: &Agent,
         same_workspace: impl FnOnce(&Workspace, &Workspace) -> bool,
     ) -> Result<Option<StartupHierarchy>, ApplyError> {
-        let Some(held) = store.startup_hierarchy(agent, scope.session()).await? else {
+        let Some(held) = (parents.read)(store, agent, scope.session()).await? else {
             return Ok(None);
         };
         if !self.parents_unchanged(&held, same_workspace) {
@@ -322,10 +210,9 @@ impl StartupCustody<'_> {
         }
         let member = &self.context.lease.owner_member;
         let epoch = self.claim.receiver_epoch;
-        let pinned = store
-            .fence_startup_receiver(&agent.id, member, epoch, scope.session())
-            .await?
-            && store.pin_startup_hierarchy(&held, scope.session()).await?;
+        let fence_receiver = parents.fence_receiver;
+        let pinned = fence_receiver(store, &agent.id, member, epoch, scope.session()).await?
+            && (parents.pin)(store, &held, scope.session()).await?;
         Ok(pinned.then_some(held))
     }
 }

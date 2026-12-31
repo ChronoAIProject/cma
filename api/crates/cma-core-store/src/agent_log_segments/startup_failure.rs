@@ -1,5 +1,6 @@
 //! Publish a failed Agent startup from exact receiver evidence.
 
+pub mod application;
 pub mod attempt;
 pub mod claim;
 #[doc(hidden)]
