@@ -1332,3 +1332,5 @@ mod title_purge;
 mod title_write_errors;
 #[path = "boundary/credential_issuance.rs"]
 mod credential_issuance;
+#[path = "boundary/credential_purge.rs"]
+mod credential_purge;

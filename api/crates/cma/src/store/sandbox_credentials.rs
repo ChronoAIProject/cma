@@ -9,7 +9,27 @@ pub(super) mod issuance;
 pub(in crate::store) mod issuance_record;
 #[cfg(test)]
 mod provided_tests;
-pub(super) mod purge;
+pub(super) mod purge {
+    use crate::auth::keys::CredentialRetirementReceipt;
+    use cma_core_store::credential_issuance::{purge, record::decode_receipt};
+    use layer2_core::sandbox::Sandbox;
+    use mongodb::{bson::Document, ClientSession, Database};
+
+    pub(in crate::store) async fn required(
+        database: &Database,
+        aggregate: &Document,
+        sandbox: &Sandbox,
+        session: &mut ClientSession,
+    ) -> Result<bool, mongodb::error::Error> {
+        purge::required(database, aggregate, sandbox, session, |row, intent| {
+            matches!(
+                decode_receipt(row, intent, CredentialRetirementReceipt::matches),
+                Ok(Some(_))
+            )
+        })
+        .await
+    }
+}
 pub(super) mod retirement_expiry;
 mod subscription;
 
@@ -29,8 +49,9 @@ use super::durability::majority_collection;
 use super::encryption::{AuthCipher, AuthEncryptionKey, CipherEnvelope};
 use super::schema::{ensure_collections, DOCUMENT_SCHEMA_VERSION};
 
-pub(in crate::store) const SANDBOX_CREDENTIALS: &str = "sandbox_credentials";
-pub(super) const SANDBOX_CREDENTIAL_REVOCATIONS: &str = "sandbox_credential_revocations";
+pub(in crate::store) use cma_core_store::credential_issuance::{
+    CREDENTIALS as SANDBOX_CREDENTIALS, REVOCATIONS as SANDBOX_CREDENTIAL_REVOCATIONS,
+};
 const CREDENTIAL_KIND: &str = "sandbox-credential";
 
 pub(in crate::store) fn decode_issuance_record(

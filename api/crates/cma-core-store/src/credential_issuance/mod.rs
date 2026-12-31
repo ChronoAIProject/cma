@@ -7,10 +7,16 @@ use layer2_core::{sandbox::RetirementAuthorityVersion, SandboxId, SubjectId};
 use serde::{Deserialize, Serialize};
 
 pub mod legacy;
+pub mod purge;
+pub mod purge_rules;
 pub mod record;
 pub mod rules;
 
 pub const COLLECTION: &str = "sandbox_credential_issuance";
+/// Encrypted credentials awaiting delivery to their Sandbox.
+pub const CREDENTIALS: &str = "sandbox_credentials";
+/// Provider keys that lost a custody race and wait for revocation.
+pub const REVOCATIONS: &str = "sandbox_credential_revocations";
 
 /// Durable identity of a credential issuance attempt.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
