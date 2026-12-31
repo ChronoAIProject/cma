@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit_command.rs
++++ b/src/agent_log_segments/audit_command.rs
+@@ -43,3 +43,3 @@
+         agent_id: agent_id.clone(),
+-        audit_id: audit_id.clone(),
++        audit_id: agent_id.clone(),
+     })

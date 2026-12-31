@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/audit_command/rules.rs
++++ b/src/agent_log_segments/audit_command/rules.rs
+@@ -81,3 +81,2 @@
+         || value.as_bytes()[0] == b'-'
+-        || value == "*"
+     {
