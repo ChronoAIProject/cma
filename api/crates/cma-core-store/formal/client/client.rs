@@ -932,6 +932,8 @@ mod title_effects_client;
 
 mod title_publication_client;
 
+mod conversation_mutation_validation_client;
+
 mod credential_issuance_client;
 
 mod credential_purge_client;

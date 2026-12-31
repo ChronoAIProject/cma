@@ -1,0 +1,7 @@
+--- a/src/conversation_mutation_validation/rules_spec.rs
++++ b/src/conversation_mutation_validation/rules_spec.rs
+@@ -58,3 +58,3 @@
+ pub open spec fn mutation_history_rule(current: History<'_>, next: History<'_>, result: bool) -> bool {
+-    result == (history_key(current) == history_key(next))
++    history_key(current) == history_key(next) ==> result
+ }

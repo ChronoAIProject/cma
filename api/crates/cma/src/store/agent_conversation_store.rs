@@ -13,7 +13,6 @@ use layer2_core::sandbox::{
     Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationKind,
     FirstMessagePurpose, PendingAgentApprovals,
 };
-use layer2_core::seconds_from_rfc3339;
 use mongodb::bson::doc;
 use sha2::{Digest, Sha256};
 
@@ -49,7 +48,7 @@ mod interrupt_timing {
 
     mod tests;
 }
-pub(super) use implementation::validate_mutation;
+pub(super) use cma_core_store::conversation_mutation_validation::validate_mutation;
 #[cfg(test)]
 mod mongo_contracts {
     #[tokio::test]

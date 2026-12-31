@@ -1,0 +1,6 @@
+--- a/src/conversation_mutation_validation/rules.rs
++++ b/src/conversation_mutation_validation/rules.rs
+@@ -142,3 +142,2 @@
+         && same_text(current.stopped_at, next.stopped_at)
+-        && same_text(current.deleted_at, next.deleted_at)
+ }

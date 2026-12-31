@@ -1,0 +1,7 @@
+--- a/src/conversation_mutation_validation/rules.rs
++++ b/src/conversation_mutation_validation/rules.rs
+@@ -44,3 +44,3 @@
+         (Some(current), Some(next)) => current == next,
+-        _ => false,
++        _ => true,
+     }

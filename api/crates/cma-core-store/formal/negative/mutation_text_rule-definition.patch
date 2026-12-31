@@ -1,0 +1,7 @@
+--- a/src/conversation_mutation_validation/rules_spec.rs
++++ b/src/conversation_mutation_validation/rules_spec.rs
+@@ -22,3 +22,3 @@
+ pub open spec fn mutation_text_rule(current: Option<&str>, next: Option<&str>, same: bool) -> bool {
+-    same == (optional_text(current) == optional_text(next))
++    optional_text(current) == optional_text(next) ==> same
+ }

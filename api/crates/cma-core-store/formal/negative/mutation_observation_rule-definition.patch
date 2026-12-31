@@ -1,0 +1,7 @@
+--- a/src/conversation_mutation_validation/rules_spec.rs
++++ b/src/conversation_mutation_validation/rules_spec.rs
+@@ -28,3 +28,3 @@
+ ) -> bool {
+-    result == {
++    current.actual_last != expected.last || result == {
+         &&& input.time_valid && input.generation > 0

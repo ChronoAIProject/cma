@@ -1341,6 +1341,8 @@ mod title_claims;
 mod title_effects;
 #[path = "boundary/title_publication.rs"]
 mod title_publication;
+#[path = "boundary/conversation_mutation_validation.rs"]
+mod conversation_mutation_validation;
 #[path = "boundary/credential_issuance.rs"]
 mod credential_issuance;
 #[path = "boundary/credential_purge.rs"]

@@ -1,0 +1,7 @@
+--- a/src/conversation_mutation_validation/rules_spec.rs
++++ b/src/conversation_mutation_validation/rules_spec.rs
+@@ -40,3 +40,3 @@
+ pub open spec fn mutation_generation_rule(request: u64, current: Option<u64>, next: Option<u64>, result: bool) -> bool {
+-    result == ((current, next) == (Some(request), Some(request)))
++    (current, next) == (Some(request), Some(request)) ==> result
+ }
