@@ -1,0 +1,12 @@
+--- a/src/profiles/connection_rules_spec.rs
++++ b/src/profiles/connection_rules_spec.rs
+@@ -7,8 +7,7 @@
+ pub open spec fn integration_service_projection(
+     scopes: &[ServiceId], provider: ModelConnectionServices, selected: Seq<&ServiceId>,
+ ) -> bool {
+-    selected.map_values(|id: &ServiceId| *id)
+-        == scopes@.filter(|service: ServiceId| !provider_service(provider, service.0@))
++    selected.len() <= scopes@.filter(|service: ServiceId| !provider_service(provider, service.0@)).len()
+ }
+
+ } // verus!
