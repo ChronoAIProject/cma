@@ -242,17 +242,19 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
         total_timeout: Duration,
         parse_hint: Option<HintParser>,
     ) -> Result<Self, reqwest::Error> {
-        let client = reqwest::Client::builder()
+        reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(1))
             .timeout(total_timeout)
             .redirect(reqwest::redirect::Policy::none())
-            .build()?;
-        Ok(Self::with_fetcher(
-            config,
-            parse,
-            transport_error,
-            Arc::new(HttpFetcher(client, parse_hint)),
-        ))
+            .build()
+            .map(|client| {
+                Self::with_fetcher(
+                    config,
+                    parse,
+                    transport_error,
+                    Arc::new(HttpFetcher(client, parse_hint)),
+                )
+            })
     }
     // formal: no decision — Retain the supplied collaborators and initialize an empty entry map.
     pub fn with_fetcher(
