@@ -285,3 +285,37 @@ pub fn legacy_wire_evidence<'a, T>(
         },
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LegacyClaimLookup<'a> {
+    pub compound_id: &'static str,
+    pub subject: (&'static str, &'a str),
+    pub operation: (&'static str, &'static str),
+    pub key: (&'static str, &'a str),
+}
+
+/// Use the exact historical Sandbox creation namespace.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures creation_legacy_claim_lookup(owner, key, plan)))]
+pub fn legacy_claim_lookup<'a>(owner: &'a str, key: &'a str) -> LegacyClaimLookup<'a> {
+    LegacyClaimLookup {
+        compound_id: "_id",
+        subject: ("subject", owner),
+        operation: ("operation", "sandbox:create"),
+        key: ("key", key),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LegacyBootstrapLookup<'a> {
+    pub owner: (&'static str, &'a str),
+    pub key: (&'static str, &'a str),
+}
+
+/// A legacy bootstrap row is bound to the original owner and request key.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures creation_legacy_bootstrap_lookup(owner, key, plan)))]
+pub fn legacy_bootstrap_lookup<'a>(owner: &'a str, key: &'a str) -> LegacyBootstrapLookup<'a> {
+    LegacyBootstrapLookup {
+        owner: ("owner", owner),
+        key: ("key", key),
+    }
+}

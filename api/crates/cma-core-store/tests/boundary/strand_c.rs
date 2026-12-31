@@ -377,3 +377,18 @@ fn retained_creation_wire_preserves_refusal_precedence() {
         LegacyWireEvidence::Exact
     ));
 }
+
+#[test]
+fn retained_creation_lookup_keeps_exact_subject_and_request_key() {
+    use cma_core_store::creation_evidence::{legacy_bootstrap_lookup, legacy_claim_lookup};
+
+    let claim = legacy_claim_lookup("owner-a", "key-b");
+    assert_eq!(claim.compound_id, "_id");
+    assert_eq!(claim.subject, ("subject", "owner-a"));
+    assert_eq!(claim.operation, ("operation", "sandbox:create"));
+    assert_eq!(claim.key, ("key", "key-b"));
+
+    let bootstrap = legacy_bootstrap_lookup("owner-a", "key-b");
+    assert_eq!(bootstrap.owner, ("owner", "owner-a"));
+    assert_eq!(bootstrap.key, ("key", "key-b"));
+}

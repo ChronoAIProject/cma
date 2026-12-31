@@ -146,4 +146,18 @@ pub open spec fn creation_legacy_wire<'a, T, F: FnOnce(T) -> (Option<&'a str>, O
     }
 }
 
+pub open spec fn creation_legacy_claim_lookup(owner: &str, key: &str, plan: LegacyClaimLookup) -> bool {
+    &&& plan.compound_id@ == "_id"@
+    &&& plan.subject.0@ == "subject"@ && plan.subject.1@ == owner@
+    &&& plan.operation.0@ == "operation"@ && plan.operation.1@ == "sandbox:create"@
+    &&& plan.key.0@ == "key"@ && plan.key.1@ == key@
+}
+
+pub open spec fn creation_legacy_bootstrap_lookup(
+    owner: &str, key: &str, plan: LegacyBootstrapLookup,
+) -> bool {
+    &&& plan.owner.0@ == "owner"@ && plan.owner.1@ == owner@
+    &&& plan.key.0@ == "key"@ && plan.key.1@ == key@
+}
+
 }
