@@ -144,7 +144,7 @@ impl AgentTitleWorker {
         else {
             return Ok(AgentTitleOutcome::Skipped);
         };
-        if !self.budget.admit().await? {
+        if !self.budget.admit_title().await? {
             return Ok(AgentTitleOutcome::Skipped);
         }
         let generator = FencedTitleGenerator {

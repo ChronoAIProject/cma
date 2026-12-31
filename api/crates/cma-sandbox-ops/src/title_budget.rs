@@ -3,5 +3,5 @@ use layer2_core::sandbox::AgentTitleServiceError;
 
 #[async_trait::async_trait]
 pub trait TitleBudget: Send + Sync {
-    async fn admit(&self) -> Result<bool, AgentTitleServiceError>;
+    async fn admit_title(&self) -> Result<bool, AgentTitleServiceError>;
 }
