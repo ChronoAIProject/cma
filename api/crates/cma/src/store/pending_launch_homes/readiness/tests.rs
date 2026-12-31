@@ -1,6 +1,6 @@
 use crate::store::schema::index_contract_v1;
 use cma_trigger::pending_home_readiness::index_definition;
-use mongodb::bson::doc;
+
 #[test]
 fn exact_index_contract_rejects_every_unreviewed_definition() {
     let desired = index_definition();

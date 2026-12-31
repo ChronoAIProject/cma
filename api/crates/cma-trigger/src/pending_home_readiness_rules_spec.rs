@@ -5,7 +5,7 @@ pub open spec fn pending_home_activation_result(
 ) -> bool {
     &&& (result == Err(PendingHomeReadinessError::Disabled)) == (observed is None)
     &&& (result == Err(PendingHomeReadinessError::CapacityInactive)) == (observed == Some(false))
-    &&& (result is Ok) == (observed == Some(true))
+    &&& (result == Ok(())) == (observed == Some(true))
 }
 
 pub open spec fn pending_home_inspected_indexes_result<T>(
@@ -22,7 +22,7 @@ pub open spec fn pending_home_inspected_indexes_result<T>(
 pub open spec fn pending_home_index_comparison_result<E>(
     compared: Result<usize, E>, result: Result<(), PendingHomeReadinessError>,
 ) -> bool {
-    &&& (result is Ok) == (compared == Ok(0usize))
+    &&& (result == Ok(())) == (compared == Ok(0usize))
     &&& (result == Err(PendingHomeReadinessError::IndexMissing))
         == (compared is Ok && compared->Ok_0 > 0)
     &&& (result == Err(PendingHomeReadinessError::IndexMismatch)) == (compared is Err)
