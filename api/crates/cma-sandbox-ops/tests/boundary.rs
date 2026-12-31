@@ -2716,3 +2716,6 @@ mod outbox_prepared_home;
 
 #[path = "boundary/outbox_retire_plan.rs"]
 mod outbox_retire_plan;
+
+#[path = "boundary/outbox_row_state.rs"]
+mod outbox_row_state;

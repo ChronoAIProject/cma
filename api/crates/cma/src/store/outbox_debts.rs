@@ -444,6 +444,7 @@ mod prepared_home;
 #[path = "outbox_debts/quota_port.rs"]
 mod quota;
 mod reauthorization;
+#[path = "outbox_debts/row_state_port.rs"]
 mod row_state;
 use row_state::{GuardResolution, RetireLink};
 mod settlement;

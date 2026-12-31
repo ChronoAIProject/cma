@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules.rs
++++ b/src/outbox_row_state_rules.rs
+@@ -88,3 +88,3 @@
+ pub fn debt_targets_envelope(fields: usize, targets: bool) -> bool {
+-    fields == 1 && targets
++    fields >= 1 && targets
+ }

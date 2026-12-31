@@ -230,13 +230,11 @@ pub fn retirement_guard_lineage(
         | (RetirementResourceKind::Agent, RetirementResourceKind::Agent) => true,
         _ => false,
     };
-    crate::outbox_debt_rules::linked_guard_scope(
-        kind && source.resource == retirement.resource,
-        source.owner == retirement.owner,
-        source.sandbox == retirement.sandbox,
-        write,
-        admitted_fence,
-    ) && owner_slot_released == Some(true)
+    kind && source.resource == retirement.resource
+        && source.owner == retirement.owner
+        && source.sandbox == retirement.sandbox
+        && write < admitted_fence
+        && owner_slot_released == Some(true)
 }
 
 // Rule — A present seal is consumed by the first credential intent and retained for any other intent.

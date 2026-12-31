@@ -1,0 +1,9 @@
+--- a/src/outbox_row_state_rules.rs
++++ b/src/outbox_row_state_rules.rs
+@@ -172,5 +172,3 @@
+ ) -> bool {
+-    if key != Some(expected_key) {
+-        return false;
+-    }
++    let _ = (key, expected_key);
+     match recorded {

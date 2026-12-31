@@ -85,6 +85,37 @@ fn plan_context(context: RetireDebtContext<'_>) -> RetireDebtPlanContext<'_> {
     }
 }
 
+// formal: no decision — Borrow every source coordinate from the original typed resource.
+pub(super) fn origin_identity(origin: &Origin) -> RetirementOriginIdentity<'_> {
+    let kind = match &origin.resource {
+        DebtResource::Sandbox(_) => RetirementResourceKind::Sandbox,
+        DebtResource::Workspace(_) => RetirementResourceKind::Workspace,
+        DebtResource::Agent(_) => RetirementResourceKind::Agent,
+    };
+    RetirementOriginIdentity {
+        kind,
+        resource: origin.resource.id(),
+        sandbox: origin.sandbox_id.as_str(),
+        owner: origin.owner_id.as_str(),
+    }
+}
+
+// formal: no decision — Borrow each coordinate from the original typed Mint target.
+pub(super) fn mint_projection(target: &CredentialTarget) -> Option<RetirementMintTarget<'_>> {
+    match target {
+        CredentialTarget::Mint {
+            mint_op_id,
+            provider_identity,
+            request_digest,
+        } => Some(RetirementMintTarget {
+            operation: mint_op_id,
+            provider: provider_identity,
+            digest: request_digest,
+        }),
+        CredentialTarget::Key { .. } => None,
+    }
+}
+
 struct RetirementCodec;
 
 impl RetirementDebtPlanPort for RetirementCodec {
@@ -104,17 +135,7 @@ impl RetirementDebtPlanPort for RetirementCodec {
 
     // formal: no decision — Borrow the exact typed resource and identity.
     fn identity<'a>(&self, origin: &'a Origin) -> RetirementOriginIdentity<'a> {
-        let kind = match &origin.resource {
-            DebtResource::Sandbox(_) => RetirementResourceKind::Sandbox,
-            DebtResource::Workspace(_) => RetirementResourceKind::Workspace,
-            DebtResource::Agent(_) => RetirementResourceKind::Agent,
-        };
-        RetirementOriginIdentity {
-            kind,
-            resource: origin.resource.id(),
-            sandbox: origin.sandbox_id.as_str(),
-            owner: origin.owner_id.as_str(),
-        }
+        origin_identity(origin)
     }
 
     // formal: no decision — Forward to the existing lease validation.
@@ -209,18 +230,7 @@ impl RetirementDebtPlanPort for RetirementCodec {
 
     // formal: no decision — Borrow every coordinate of an original mint target.
     fn mint_target<'a>(&self, target: &'a CredentialTarget) -> Option<RetirementMintTarget<'a>> {
-        match target {
-            CredentialTarget::Mint {
-                mint_op_id,
-                provider_identity,
-                request_digest,
-            } => Some(RetirementMintTarget {
-                operation: mint_op_id,
-                provider: provider_identity,
-                digest: request_digest,
-            }),
-            CredentialTarget::Key { .. } => None,
-        }
+        mint_projection(target)
     }
 
     // formal: no decision — Decode the original optional preemption marker.

@@ -1601,3 +1601,6 @@ mod outbox_prepared_home_client;
 
 #[path = "outbox_retire_plan_client.rs"]
 mod outbox_retire_plan_client;
+
+#[path = "outbox_row_state_client.rs"]
+mod outbox_row_state_client;

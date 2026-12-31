@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules.rs
++++ b/src/outbox_row_state_rules.rs
+@@ -145,3 +145,3 @@
+         Some(true) => HistoricalKeyArray::Decode,
+-        Some(false) => HistoricalKeyArray::Invalid,
++        Some(false) => HistoricalKeyArray::Empty,
+     }

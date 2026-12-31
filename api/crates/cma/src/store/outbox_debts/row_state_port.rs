@@ -1,7 +1,23 @@
 pub(super) use super::home_state::validate_reservation_finality;
 use super::home_state::{validate_home, validate_home_reservation};
+use super::retire_plan::{mint_projection, origin_identity};
 use super::*;
-use cma_sandbox_ops::outbox_debt_rules::{historical_credential_evidence, linked_guard_scope};
+use cma_sandbox_ops::{
+    outbox_debt_rules::historical_credential_evidence,
+    outbox_retire_plan_rules::{
+        retirement_guard_lineage, RetirementMintTarget, RetirementPlanLink,
+    },
+    outbox_row_state::{
+        decode_row_targets, normalize_debt_targets, observe_historical_issuance,
+        observe_historical_key_ids, observe_historical_payload, observe_native_payload,
+        observe_source_guard, HistoricalKeyIds, NormalizedDebtTargetsError,
+    },
+    outbox_row_state_rules::{
+        debt_resource_kind, outbox_row_class, positive_channel_binding_version, row_link_admission,
+        row_link_identity, row_mint_included, stored_source_key_matches,
+        HistoricalDebtPayloadRoute, NativeDebtPayloadRoute, OutboxRowClass,
+    },
+};
 
 use cma_core_store::outbox_debt_state::{
     permits_resolution, permits_settlement, DebtClass, DebtPhase, DebtState,
@@ -17,19 +33,12 @@ impl From<&Origin> for RetireLink {
     }
 }
 
+// formal: no decision — Preserve the existing WriterError for the BSON target decoder.
 fn targets<T: serde::de::DeserializeOwned>(payload: &Document) -> Result<Vec<T>, WriterError> {
-    if payload.len() != 1 {
-        return Err(WriterError::Invalid("debt targets"));
-    }
-    mongodb::bson::deserialize_from_bson(
-        payload
-            .get("targets")
-            .cloned()
-            .ok_or(WriterError::Invalid("debt targets"))?,
-    )
-    .map_err(|_| WriterError::Invalid("debt targets"))
+    decode_row_targets(payload).ok_or(WriterError::Invalid("debt targets"))
 }
 
+// formal: blocked — Decode the original BSON payload through observe_native_payload and historical_debt_payload_route. | outbox_row_state::original_outbox_decoder_routes
 pub(super) fn decode_payload(
     row: &Document,
     kind: CompensationDebtKind,
@@ -40,8 +49,8 @@ pub(super) fn decode_payload(
         .get_document("payload")
         .map_err(|_| WriterError::Invalid("debt payload"))?;
     if let Some(origin) = origin {
-        let intent = match kind {
-            CREDENTIAL if payload.contains_key("mint_op_id") => {
+        let intent = match observe_native_payload(kind, payload) {
+            NativeDebtPayloadRoute::MintGuard => {
                 let mint = origin
                     .mint_guard_key(payload)
                     .ok_or(WriterError::Invalid("guard mint identity"))?;
@@ -49,23 +58,23 @@ pub(super) fn decode_payload(
                     .ok_or(WriterError::Invalid("payable mint reservation"))?;
                 PendingIntent::CredentialRevoke(vec![prepared.target(mint)])
             }
-            CREDENTIAL => PendingIntent::CredentialRevoke(targets(payload)?),
-            CompensationDebtKind::ChannelUnbind => PendingIntent::ChannelUnbind(targets(payload)?),
-            CompensationDebtKind::HomeStorageRelease
-                if payload.len() == 1 && payload.contains_key("reservation") =>
-            {
+            NativeDebtPayloadRoute::CredentialTargets => {
+                PendingIntent::CredentialRevoke(targets(payload)?)
+            }
+            NativeDebtPayloadRoute::ChannelTargets => {
+                PendingIntent::ChannelUnbind(targets(payload)?)
+            }
+            NativeDebtPayloadRoute::HomeReservation => {
                 let reservation = payload
                     .get_document("reservation")
                     .map_err(|_| WriterError::Invalid("home reservation"))?;
                 PendingIntent::HomeReservationRelease(Box::new(decode(reservation)?))
             }
-            CompensationDebtKind::HomeStorageRelease if payload.contains_key("targets") => {
-                PendingIntent::HomeReleaseGroup(targets(payload)?)
-            }
-            CompensationDebtKind::HomeStorageRelease => {
+            NativeDebtPayloadRoute::HomeGroup => PendingIntent::HomeReleaseGroup(targets(payload)?),
+            NativeDebtPayloadRoute::ConfirmedHome => {
                 PendingIntent::HomeStorageRelease(Box::new(decode(payload)?))
             }
-            CompensationDebtKind::PoolClaimCleanup => {
+            NativeDebtPayloadRoute::PoolClaim => {
                 let decoded: PoolClaimCleanupPayload = decode(payload)?;
                 decoded.validate(origin)?;
                 return Ok(DebtPayload::PoolClaimCleanup(Box::new(decoded)));
@@ -81,10 +90,9 @@ pub(super) fn decode_payload(
             PendingIntent::HomeReleaseGroup(targets) => DebtPayload::HomeGroup(targets),
         });
     }
-    match kind {
-        CREDENTIAL => {
-            let mint_fields = ["mint_op_id", "provider_identity", "request_digest"];
-            let mint = if mint_fields.iter().any(|field| payload.contains_key(field)) {
+    match observe_historical_payload(kind) {
+        HistoricalDebtPayloadRoute::Credential => {
+            let mint = if cma_sandbox_ops::outbox_row_state::observe_historical_mint(payload) {
                 let prepared = PreparedMintIdentity {
                     provider_identity: string(payload, "provider_identity")?.to_owned(),
                     request_digest: string(payload, "request_digest")?.to_owned(),
@@ -94,9 +102,9 @@ pub(super) fn decode_payload(
             } else {
                 None
             };
-            let key_ids = match payload.get("legacy_provider_key_ids") {
-                None => Vec::new(),
-                Some(Bson::Array(keys)) => keys
+            let key_ids = match observe_historical_key_ids(payload) {
+                HistoricalKeyIds::Empty => Vec::new(),
+                HistoricalKeyIds::Decode(keys) => keys
                     .iter()
                     .map(|key| {
                         let key = key
@@ -106,13 +114,12 @@ pub(super) fn decode_payload(
                         Ok(key.to_owned())
                     })
                     .collect::<Result<Vec<_>, WriterError>>()?,
-                _ => return Err(WriterError::Invalid("historical key ids")),
+                HistoricalKeyIds::Invalid => {
+                    return Err(WriterError::Invalid("historical key ids"))
+                }
             };
-            let unobserved = match payload.get("legacy_unobserved") {
-                None => false,
-                Some(Bson::Boolean(value)) => *value,
-                _ => return Err(WriterError::Invalid("historical issuance evidence")),
-            };
+            let unobserved = observe_historical_issuance(payload)
+                .ok_or(WriterError::Invalid("historical issuance evidence"))?;
             if !historical_credential_evidence(mint.is_some(), key_ids.len(), unobserved) {
                 return Err(WriterError::Invalid("historical credential evidence"));
             }
@@ -122,7 +129,7 @@ pub(super) fn decode_payload(
                 unobserved,
             })
         }
-        CompensationDebtKind::HomeStorageRelease => {
+        HistoricalDebtPayloadRoute::Home => {
             super::identity::validate_migrated_home(
                 payload,
                 string(row, "sandbox_id")?,
@@ -130,41 +137,39 @@ pub(super) fn decode_payload(
             )?;
             Ok(DebtPayload::MigratedHome(payload.clone()))
         }
-        CompensationDebtKind::ChannelUnbind => Err(WriterError::Invalid("historical channel debt")),
-        CompensationDebtKind::PoolClaimCleanup => {
+        HistoricalDebtPayloadRoute::InvalidChannel => {
+            Err(WriterError::Invalid("historical channel debt"))
+        }
+        HistoricalDebtPayloadRoute::InvalidPoolClaim => {
             Err(WriterError::Invalid("historical pool claim cleanup debt"))
         }
     }
 }
 
+// formal: no decision — Translate the original target selection errors.
 fn normalized_targets<T: Eq, K: Ord>(
     targets: Vec<T>,
     identity: impl Fn(&T) -> Result<K, WriterError>,
 ) -> Result<Vec<T>, WriterError> {
-    let mut unique = std::collections::BTreeMap::new();
-    for target in targets {
-        match unique.entry(identity(&target)?) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(target);
-            }
-            std::collections::btree_map::Entry::Occupied(entry) if entry.get() != &target => {
-                return Err(WriterError::Invalid("conflicting targets"));
-            }
-            std::collections::btree_map::Entry::Occupied(_) => {}
-        }
-    }
-    if unique.is_empty() {
-        return Err(WriterError::Invalid("empty payable obligation"));
-    }
-    Ok(unique.into_values().collect())
+    normalize_debt_targets(targets, identity).map_err(|error| match error {
+        NormalizedDebtTargetsError::Identity(error) => error,
+        NormalizedDebtTargetsError::Conflict => WriterError::Invalid("conflicting targets"),
+        NormalizedDebtTargetsError::Empty => WriterError::Invalid("empty payable obligation"),
+    })
 }
 
 impl PendingIntent {
     /// The same target invariants govern publication, dispatch, and settlement.
+    // formal: blocked — Validate original typed targets and BSON write range after debt_resource_kind and normalize_debt_targets. | outbox_row_state::outbox_targets_keep_sorted_identity_and_first_refusal
     pub(super) fn validated(self, origin: &Origin) -> Result<Self, WriterError> {
-        if !matches!(self, Self::ChannelUnbind(_))
-            && !matches!(origin.resource, DebtResource::Sandbox(_))
-        {
+        let kind = match &self {
+            Self::ChannelUnbind(_) => CompensationDebtKind::ChannelUnbind,
+            Self::CredentialRevoke(_) => CompensationDebtKind::CredentialRevoke,
+            Self::HomeStorageRelease(_)
+            | Self::HomeReservationRelease(_)
+            | Self::HomeReleaseGroup(_) => CompensationDebtKind::HomeStorageRelease,
+        };
+        if !debt_resource_kind(kind, matches!(origin.resource, DebtResource::Sandbox(_))) {
             return Err(WriterError::Invalid("debt kind for origin resource"));
         }
         Ok(match self {
@@ -204,7 +209,7 @@ impl PendingIntent {
                     ] {
                         nonempty(value)?;
                     }
-                    if target.version == 0 {
+                    if !positive_channel_binding_version(target.version) {
                         return Err(WriterError::Invalid("binding version"));
                     }
                     signed(target.version)?;
@@ -238,14 +243,12 @@ pub(super) fn guard_resolution(row: &Document) -> Result<Option<GuardResolution>
         .transpose()
 }
 
+// formal: no decision — Translate the original source-guard decoder refusal.
 pub(super) fn source_guard(row: &Document) -> Result<Option<&str>, WriterError> {
-    match row.get("source_guard") {
-        None | Some(Bson::Null) => Ok(None),
-        Some(Bson::String(key)) if digest(key) => Ok(Some(key)),
-        _ => Err(WriterError::Invalid("source guard key")),
-    }
+    observe_source_guard(row).ok_or(WriterError::Invalid("source guard key"))
 }
 
+// formal: blocked — Read the original BSON fields and apply Core Store phase rules around outbox_row_class. | state_tests::settlement_outside_the_terminal_phase_wins_over_invalid_resolution
 pub(super) fn validate_state(
     row: &Document,
     kind: CompensationDebtKind,
@@ -271,13 +274,13 @@ pub(super) fn validate_state(
         ));
     }
 
-    let class = match kind {
-        CREDENTIAL if origin.is_some_and(|origin| origin.mint_guard_key(payload).is_some()) => {
-            DebtClass::MintGuard
-        }
-        CREDENTIAL => DebtClass::CredentialRevoke,
-        CompensationDebtKind::PoolClaimCleanup => DebtClass::PoolClaimCleanup,
-        _ => DebtClass::Other,
+    let native_mint =
+        kind == CREDENTIAL && origin.is_some_and(|origin| origin.mint_guard_key(payload).is_some());
+    let class = match outbox_row_class(kind, native_mint) {
+        OutboxRowClass::MintGuard => DebtClass::MintGuard,
+        OutboxRowClass::CredentialRevoke => DebtClass::CredentialRevoke,
+        OutboxRowClass::PoolClaimCleanup => DebtClass::PoolClaimCleanup,
+        OutboxRowClass::Other => DebtClass::Other,
     };
     let valid = permits_resolution(DebtState {
         class,
@@ -296,6 +299,15 @@ pub(super) fn validate_state(
     Ok(())
 }
 
+// formal: no decision — Borrow the original recorded operation and admitted fence.
+fn retirement_link(link: &RetireLink) -> RetirementPlanLink<'_> {
+    RetirementPlanLink {
+        operation: &link.op_id,
+        fence: link.fence,
+    }
+}
+
+// formal: blocked — Decode and validate the exact persisted source and successor through retirement_guard_lineage, row_link_identity and row_mint_included. | outbox_row_state::outbox_targets_keep_sorted_identity_and_first_refusal
 pub(super) fn linked_guard_matches(
     source: &Document,
     successor: &Document,
@@ -309,14 +321,14 @@ pub(super) fn linked_guard_matches(
     };
     if kind(source)? != CREDENTIAL
         || kind(successor)? != CREDENTIAL
-        || !linked_guard_scope(
-            from.resource == to.resource,
-            from.owner_id == to.owner_id,
-            from.sandbox_id == to.sandbox_id,
+        || !retirement_guard_lineage(
+            origin_identity(&from),
+            origin_identity(&to),
             from.op_fence,
             to.op_fence,
+            Some(true),
         )
-        || source_guard(successor)? != Some(string(source, "_id")?)
+        || !stored_source_key_matches(source_guard(successor)?, string(source, "_id")?)
     {
         return Ok(false);
     }
@@ -327,16 +339,28 @@ pub(super) fn linked_guard_matches(
         Some(GuardResolution::TransferredTo {
             retirement,
             successor_key: recorded,
-        }) => retirement == expected_link && recorded == successor_key,
+        }) => row_link_identity(
+            Some(&recorded),
+            Some(retirement_link(&retirement)),
+            successor_key,
+            retirement_link(&expected_link),
+        ),
         Some(GuardResolution::GuardClearedOnSuccess) => {
             optional_document(source, "retirement_successor")?.is_some_and(|link| {
-                link.get_str("key").ok() == Some(successor_key)
-                    && link
-                        .get_document("retirement")
+                let key = link.get_str("key").ok();
+                let retirement = if stored_source_key_matches(key, successor_key) {
+                    link.get_document("retirement")
                         .ok()
                         .and_then(|value| decode::<RetireLink>(value).ok())
-                        .as_ref()
-                        == Some(&expected_link)
+                } else {
+                    None
+                };
+                row_link_identity(
+                    key,
+                    retirement.as_ref().map(retirement_link),
+                    successor_key,
+                    retirement_link(&expected_link),
+                )
             })
         }
         _ => false,
@@ -355,7 +379,22 @@ pub(super) fn linked_guard_matches(
     else {
         return Ok(false);
     };
-    Ok(linked && targets.contains(&prepared.target(mint)))
+    let targets = if linked {
+        targets.iter().map(mint_projection).collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    Ok(row_link_admission(
+        linked,
+        row_mint_included(
+            RetirementMintTarget {
+                operation: mint,
+                provider: &prepared.provider_identity,
+                digest: &prepared.request_digest,
+            },
+            &targets,
+        ),
+    ))
 }
 
 #[cfg(test)]

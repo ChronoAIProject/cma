@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules.rs
++++ b/src/outbox_row_state_rules.rs
+@@ -184,3 +184,3 @@
+ pub fn row_link_admission(linked: bool, included: bool) -> bool {
+-    linked && included
++    linked || included
+ }

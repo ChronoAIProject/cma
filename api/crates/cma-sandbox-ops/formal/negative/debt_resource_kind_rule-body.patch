@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules.rs
++++ b/src/outbox_row_state_rules.rs
+@@ -100,3 +100,3 @@
+ pub fn debt_resource_kind(kind: CompensationDebtKind, sandbox: bool) -> bool {
+-    sandbox || matches!(kind, CompensationDebtKind::ChannelUnbind)
++    sandbox || matches!(kind, CompensationDebtKind::ChannelUnbind | CompensationDebtKind::HomeStorageRelease)
+ }

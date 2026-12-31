@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules_spec.rs
++++ b/src/outbox_row_state_rules_spec.rs
+@@ -22,3 +22,3 @@
+         NativeDebtPayloadRoute::ChannelTargets => kind is ChannelUnbind,
+-        NativeDebtPayloadRoute::HomeReservation => kind is HomeStorageRelease && reservation_only,
++        NativeDebtPayloadRoute::HomeReservation => kind is HomeStorageRelease && reservation,
+         NativeDebtPayloadRoute::HomeGroup => kind is HomeStorageRelease && !reservation_only && targets,

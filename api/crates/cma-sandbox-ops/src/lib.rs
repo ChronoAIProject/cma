@@ -115,6 +115,8 @@ pub mod outbox_refill_rules;
 pub mod outbox_rules;
 pub mod outbox_retire_plan;
 pub mod outbox_retire_plan_rules;
+pub mod outbox_row_state;
+pub mod outbox_row_state_rules;
 pub mod outbox_settlement_rules;
 pub mod outbox_stored_fields;
 pub mod outbox_stored_fields_rules;

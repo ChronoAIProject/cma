@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules_spec.rs
++++ b/src/outbox_row_state_rules_spec.rs
+@@ -9,3 +9,3 @@
+         OutboxRowClass::PoolClaimCleanup => kind is PoolClaimCleanup,
+-        OutboxRowClass::Other => kind is ChannelUnbind || kind is HomeStorageRelease,
++        OutboxRowClass::Other => !(kind is CredentialRevoke),
+     }

@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules_spec.rs
++++ b/src/outbox_row_state_rules_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn debt_resource_kind_rule(kind: CompensationDebtKind, sandbox: bool, admitted: bool) -> bool {
+-    !admitted <==> !sandbox && !(kind is ChannelUnbind)
++    !admitted ==> !sandbox && !(kind is ChannelUnbind)
+ }

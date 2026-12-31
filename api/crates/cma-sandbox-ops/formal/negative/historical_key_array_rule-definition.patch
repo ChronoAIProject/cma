@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules_spec.rs
++++ b/src/outbox_row_state_rules_spec.rs
+@@ -69,3 +69,3 @@
+ pub open spec fn historical_key_array_rule(observed: Option<bool>, route: HistoricalKeyArray) -> bool {
+-    observed == match route {
++    (observed == Some(false) && route == HistoricalKeyArray::Empty) || observed == match route {
+         HistoricalKeyArray::Empty => None,

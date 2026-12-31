@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules.rs
++++ b/src/outbox_row_state_rules.rs
+@@ -56,3 +56,3 @@
+         CompensationDebtKind::ChannelUnbind => NativeDebtPayloadRoute::ChannelTargets,
+-        CompensationDebtKind::HomeStorageRelease if fields == 1 && reservation => {
++        CompensationDebtKind::HomeStorageRelease if reservation => {
+             NativeDebtPayloadRoute::HomeReservation

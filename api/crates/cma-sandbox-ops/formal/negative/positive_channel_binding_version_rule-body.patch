@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules.rs
++++ b/src/outbox_row_state_rules.rs
+@@ -152,3 +152,3 @@
+ pub fn positive_channel_binding_version(version: u64) -> bool {
+-    version > 0
++    version >= 0
+ }

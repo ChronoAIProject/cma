@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules_spec.rs
++++ b/src/outbox_row_state_rules_spec.rs
+@@ -81,3 +81,3 @@
+ pub open spec fn stored_source_key_matches_rule(recorded: Option<&str>, expected: &str, linked: bool) -> bool {
+-    linked <==> recorded is Some && recorded.unwrap()@ == expected@
++    recorded is Some && recorded.unwrap()@ == expected@ ==> linked
+ }

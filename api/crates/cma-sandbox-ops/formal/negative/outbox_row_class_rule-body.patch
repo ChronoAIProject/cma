@@ -1,0 +1,7 @@
+--- a/src/outbox_row_state_rules.rs
++++ b/src/outbox_row_state_rules.rs
+@@ -26,3 +26,3 @@
+         CompensationDebtKind::CredentialRevoke => OutboxRowClass::CredentialRevoke,
+-        CompensationDebtKind::PoolClaimCleanup => OutboxRowClass::PoolClaimCleanup,
++        CompensationDebtKind::PoolClaimCleanup => OutboxRowClass::Other,
+         _ => OutboxRowClass::Other,
