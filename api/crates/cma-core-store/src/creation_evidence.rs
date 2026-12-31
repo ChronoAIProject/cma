@@ -97,3 +97,191 @@ pub fn linked_pending(status: &str) -> PendingEvidence {
 pub fn unlinked_pending(lease_until_ms: i64, now_ms: i64) -> bool {
     lease_until_ms > now_ms
 }
+
+/// A durable Creation outcome can only answer its own optional operation ID.
+#[cfg_attr(verus_keep_ghost, verus_spec(agrees => ensures creation_lookup_matches_record(claim, requested_operation, stored_operation, agrees)))]
+pub fn lookup_matches_record(
+    claim: Option<&str>,
+    requested_operation: Option<&str>,
+    stored_operation: Option<&str>,
+) -> bool {
+    claim.is_none() && requested_identifier_matches(requested_operation, stored_operation)
+}
+
+/// An omitted identifier does not restrict a lookup. A supplied identifier must match exactly.
+#[cfg_attr(verus_keep_ghost, verus_spec(agrees => ensures creation_requested_identifier_matches(requested, stored, agrees)))]
+pub fn requested_identifier_matches(requested: Option<&str>, stored: Option<&str>) -> bool {
+    match (requested, stored) {
+        (None, _) => true,
+        (Some(requested), Some(stored)) => requested == stored,
+        (Some(_), None) => false,
+    }
+}
+
+/// A read without a durable record can consult coverage only for an unscoped lookup.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures creation_lookup_allows_coverage(claim, requested_operation, allowed)))]
+pub fn lookup_allows_coverage(claim: Option<&str>, requested_operation: Option<&str>) -> bool {
+    claim.is_none() && requested_operation.is_none()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetainedCreationOrigin<'a> {
+    pub sandbox_id: &'a str,
+    pub owner: &'a str,
+    pub kind: &'a str,
+    pub operation: &'a str,
+}
+
+/// Publish only the Sandbox whose retained lifecycle origin belongs to this lookup.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_legacy_origin(owner, operation, origin, saved_sandbox_id, result)))]
+pub fn legacy_creation_sandbox<'a>(
+    owner: &str,
+    operation: &str,
+    origin: RetainedCreationOrigin<'a>,
+    saved_sandbox_id: Option<&str>,
+) -> Option<&'a str> {
+    if !valid_sandbox_id(origin.sandbox_id)
+        || origin.owner != owner
+        || origin.kind != "lifecycle"
+        || origin.operation != operation
+    {
+        return None;
+    }
+    match saved_sandbox_id {
+        Some(saved) if saved != origin.sandbox_id => None,
+        _ => Some(origin.sandbox_id),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const SECONDS_PER_DAY: u64 = 86_400;
+
+/// Apply the retained Account watermark before relying on Creation day coverage.
+#[cfg_attr(verus_keep_ghost, verus_spec(covered =>
+    requires (status matches Some(value) && value@ == "completed"@)
+        ==> request_seconds.requires(()),
+    ensures creation_owner_day_coverage(day, status, request_seconds, covered)
+))]
+pub fn retained_owner_day_coverage(
+    day: i64,
+    status: Option<&str>,
+    request_seconds: impl FnOnce() -> Option<u64>,
+) -> Option<bool> {
+    if status? != "completed" {
+        return Some(false);
+    }
+    let request_day = request_seconds()? / SECONDS_PER_DAY;
+    Some(day > request_day as i64)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_LEGACY_RECEIPT_BYTES: i64 = 65_536;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RetainedReceipt<'a> {
+    Absent,
+    Generic(&'a [u8]),
+    Invalid,
+}
+
+/// Return the exact retained bytes only when they fit the existing decode limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_legacy_receipt(observed, result)))]
+pub fn legacy_receipt_bytes(observed: RetainedReceipt<'_>) -> Option<Option<&[u8]>> {
+    match observed {
+        RetainedReceipt::Absent => Some(None),
+        RetainedReceipt::Generic(bytes) if bytes.len() <= MAX_LEGACY_RECEIPT_BYTES as usize => {
+            Some(Some(bytes))
+        }
+        _ => None,
+    }
+}
+
+/// Confirm the projected claim may be read after checking its retained expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_legacy_claim_visible(expired, outcome, retained, result)))]
+pub fn legacy_claim_visible(
+    expired: Option<bool>,
+    outcome: Option<&str>,
+    retained: Option<bool>,
+) -> Option<bool> {
+    if expired? {
+        return Some(false);
+    }
+    let outcome = outcome?;
+    if outcome == "null" || outcome == "missing" || (outcome == "binData" && retained == Some(true))
+    {
+        Some(true)
+    } else {
+        None
+    }
+}
+
+/// A retained lifecycle operation can prove a new Sandbox only without an existing target.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures creation_has_no_existing_target(sandbox_target, workspace_target, allowed)))]
+pub fn has_no_existing_target(sandbox_target: bool, workspace_target: bool) -> bool {
+    !sandbox_target && !workspace_target
+}
+
+/// A missing origin can be in progress only without a saved Sandbox and with a live status.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires saved_sandbox.is_none() ==> status.requires(()),
+    ensures creation_legacy_absence(saved_sandbox, status, result)
+))]
+pub fn legacy_origin_absence<'a>(
+    saved_sandbox: Option<&str>,
+    status: impl FnOnce() -> Option<&'a str>,
+) -> Option<bool> {
+    if saved_sandbox.is_some() {
+        return Some(false);
+    }
+    Some(matches!(
+        linked_pending(status()?),
+        PendingEvidence::InProgress
+    ))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LegacyWireEnvelope<T> {
+    Missing,
+    Malformed,
+    Present(T),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LegacyWireEvidence {
+    Exact,
+    Unavailable,
+    Malformed,
+    Conflict,
+}
+
+/// A retained wire envelope proves the original request only when both values match exactly.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires match envelope {
+        LegacyWireEnvelope::Present(stored) if uses_wire => read_fields.requires((stored,)),
+        _ => true,
+    },
+    ensures creation_legacy_wire(envelope, uses_wire, deployment, digest, read_fields, result)
+))]
+pub fn legacy_wire_evidence<'a, T>(
+    envelope: LegacyWireEnvelope<T>,
+    uses_wire: bool,
+    deployment: &str,
+    digest: &str,
+    read_fields: impl FnOnce(T) -> (Option<&'a str>, Option<&'a str>),
+) -> LegacyWireEvidence {
+    let stored = match envelope {
+        LegacyWireEnvelope::Malformed => return LegacyWireEvidence::Malformed,
+        LegacyWireEnvelope::Present(stored) if uses_wire => stored,
+        _ => return LegacyWireEvidence::Unavailable,
+    };
+    let (stored_deployment, stored_digest) = read_fields(stored);
+    match stored_deployment {
+        None => LegacyWireEvidence::Malformed,
+        Some(stored_deployment) if stored_deployment != deployment => LegacyWireEvidence::Conflict,
+        Some(_) => match stored_digest {
+            None => LegacyWireEvidence::Malformed,
+            Some(stored_digest) if stored_digest == digest => LegacyWireEvidence::Exact,
+            Some(_) => LegacyWireEvidence::Conflict,
+        },
+    }
+}
