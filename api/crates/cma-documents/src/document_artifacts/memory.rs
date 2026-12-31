@@ -21,7 +21,7 @@ pub fn recipient_directory(subjects: &[&str]) -> Arc<dyn DocumentRecipientDirect
 
 #[async_trait::async_trait]
 impl DocumentRecipientDirectory for Recipients {
-    // formal: blocked — The async directory port returns a synthetic display map. memory_recipient_registered checks each actual subject before it is included.
+    // formal: core — Project a display name for each checked registered subject. | rules::memory::memory_recipient_registered
     async fn display_names(
         &self,
         subjects: &[SubjectId],
@@ -33,7 +33,7 @@ impl DocumentRecipientDirectory for Recipients {
             .collect())
     }
 
-    // formal: blocked — The async directory port returns a synthetic identity only after memory_recipient_registered checks the requested subject.
+    // formal: core — Project the checked requested subject into its synthetic identity. | rules::memory::memory_recipient_registered
     async fn exact_user(&self, subject: &SubjectId) -> Result<Option<PublicIdentity>, StoreError> {
         Ok(
             memory_recipient_registered(&self.0, subject.as_str()).then(|| PublicIdentity {
@@ -44,7 +44,7 @@ impl DocumentRecipientDirectory for Recipients {
         )
     }
 
-    // formal: blocked — The async directory port projects the matching identities in registration order. memory_literal_contains checks each original identity against the literal query.
+    // formal: core — Project the subjects selected by the literal query in registration order. | rules::memory::memory_literal_contains
     async fn share_recipients(&self, query: &str) -> Result<Vec<PublicIdentity>, StoreError> {
         let mut matches = Vec::new();
         for subject in &self.0 {
@@ -68,11 +68,11 @@ pub struct MemoryDocuments(
 );
 #[async_trait::async_trait]
 impl DocumentStore for MemoryDocuments {
-    // formal: blocked — The document map mutex supplies the exact keyed observation for the async port.
+    // formal: no decision — Clone the keyed live row supplied by the document map under its lock.
     async fn get(&self, id: &str) -> Result<Option<StoredDocument>, DocumentError> {
         Ok(self.0.lock().await.get(id).cloned())
     }
-    // formal: blocked — The tombstone map mutex supplies the exact keyed observation. Return its receipt and leave the audit row in place.
+    // formal: no decision — Clone the keyed tombstone supplied by its map under the lock.
     async fn tombstone(&self, id: &str) -> Result<Option<DocumentTombstone>, DocumentError> {
         Ok(self
             .1
@@ -81,7 +81,7 @@ impl DocumentStore for MemoryDocuments {
             .get(id)
             .map(|(tombstone, _)| tombstone.clone()))
     }
-    // formal: blocked — The two mutexes guard the original document and tombstone maps. memory_tombstone_owner and memory_document_version check the exact owner, observed row and revision before transfer.
+    // formal: core — Apply memory_tombstone_owner and the checked live version before moving the row under both locks. | rules::memory::memory_document_version
     async fn delete(
         &self,
         owner: &str,
@@ -102,7 +102,7 @@ impl DocumentStore for MemoryDocuments {
         deleted.insert(id.clone(), (tombstone.clone(), audit));
         Ok(true)
     }
-    // formal: blocked — Observe key occupancy under the original mutexes. memory_new_document refuses both live and deleted document IDs.
+    // formal: core — Insert only when the live and tombstone observations permit the new document ID. | rules::memory::memory_new_document
     async fn insert(&self, record: &StoredDocument) -> Result<bool, DocumentError> {
         let mut rows = self.0.lock().await;
         let live = rows.contains_key(&record.metadata.id);
@@ -113,7 +113,7 @@ impl DocumentStore for MemoryDocuments {
         rows.insert(record.metadata.id.clone(), record.clone());
         Ok(true)
     }
-    // formal: blocked — The document map mutex supplies and protects the matching row. memory_document_version checks its actual owner and revision before replacement.
+    // formal: core — Replace the row under the existing lock after its owner and revision pass the checked comparison. | rules::memory::memory_document_version
     async fn compare_exchange(
         &self,
         expected: u64,
@@ -129,7 +129,7 @@ impl DocumentStore for MemoryDocuments {
         rows.insert(record.metadata.id.clone(), record.clone());
         Ok(true)
     }
-    // formal: blocked — The lock supplies the existing key order and str::to_lowercase supplies the normalized query. memory_listing_scope and memory_listing_position select only visible rows beyond the cursor with a matching title.
+    // formal: core — Use memory_listing_scope and the checked cursor and normalized title filter on the original ordered rows. | rules::memory::memory_listing_position
     async fn list(
         &self,
         subject: &str,
@@ -170,14 +170,14 @@ impl DocumentStore for MemoryDocuments {
 pub struct MemoryDocumentBlobs(pub Mutex<BTreeMap<String, Vec<u8>>>);
 #[async_trait::async_trait]
 impl DocumentBlobStore for MemoryDocumentBlobs {
-    // formal: blocked — The blob map mutex supplies the actual stored bytes. memory_blob_write refuses replacements that change the existing bytes.
+    // formal: core — Write the requested bytes after checking the original value under the blob map lock. | rules::memory::memory_blob_write
     async fn put(&self, key: &str, bytes: Vec<u8>) -> Result<(), DocumentError> {
         let mut rows = self.0.lock().await;
         memory_blob_write(rows.get(key).map(Vec::as_slice), &bytes)?;
         rows.insert(key.into(), bytes);
         Ok(())
     }
-    // formal: blocked — The blob map mutex supplies the exact key result. memory_blob_read preserves the value or reports Unavailable.
+    // formal: core — Return the checked outcome of reading the exact key under the blob map lock. | rules::memory::memory_blob_read
     async fn get(&self, key: &str) -> Result<Vec<u8>, DocumentError> {
         memory_blob_read(self.0.lock().await.get(key).cloned())
     }
@@ -185,14 +185,14 @@ impl DocumentBlobStore for MemoryDocumentBlobs {
 
 #[async_trait::async_trait]
 impl DocumentBlobMaintenance for MemoryDocumentBlobs {
-    // formal: blocked — The blob map mutex supplies the removal outcome. document_path checks the exact object key and memory_blob_removal distinguishes deletion from absence.
+    // formal: core — Check document_path before removing the exact key and apply the original removal outcome. | rules::memory::memory_blob_removal
     async fn delete(&self, key: &str) -> Result<BlobDeletion, BlobMaintenanceError> {
         if !crate::rules::document_path(key.as_bytes(), false) {
             return Err(DocumentError::Invalid.into());
         }
         Ok(memory_blob_removal(self.0.lock().await.remove(key)))
     }
-    // formal: blocked — The lock supplies the original ordered blob keys. maintenance_listing_request validates the prefix and cursor, memory_blob_position selects eligible keys and bucket_cursor chooses the last retained key.
+    // formal: core — Apply maintenance_listing_request, the checked key filter and bucket_cursor to the ordered blob keys. | rules::memory::memory_blob_position
     async fn list(
         &self,
         prefix: &str,
