@@ -1425,5 +1425,8 @@ mod retirement_entry;
 #[path = "boundary/reconciliation_wait.rs"]
 mod reconciliation_wait;
 
+#[path = "boundary/scripted_server.rs"]
+mod scripted_server;
+
 #[path = "boundary/sandbox_quarantine.rs"]
 mod sandbox_quarantine;

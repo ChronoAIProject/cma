@@ -21,9 +21,10 @@ use layer2_core::sandbox::store::{
 };
 use layer2_core::sandbox::{Sandbox, SandboxLifecycleBlocker, SandboxQuotaUsage, SandboxStatus};
 use layer2_core::{DeterministicKeyTree, SandboxId, SubjectId};
-use mongodb::{Client, ClientSession};
+use mongodb::ClientSession;
 
 use super::legacy_receipts::sandbox;
+use super::scripted_server::{accepted, server};
 
 const NOW: &str = "2026-01-01T00:00:00Z";
 const NOW_MS: i64 = 1_767_225_600_000;
@@ -42,8 +43,7 @@ struct Application {
 
 impl Application {
     async fn new() -> Self {
-        let uri = "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=50&connectTimeoutMS=50";
-        let client = Client::with_uri_str(uri).await.unwrap();
+        let (client, _) = server(|_, _| accepted()).await;
         Self {
             core: CoreStore::new(client.database("retirement_entry_fixture")),
             manager: Some("manager-1"),
@@ -64,7 +64,7 @@ impl Application {
     }
 }
 
-/// The driver sends nothing for a transaction without an operation, so its commit is known without a server.
+/// The driver sends nothing for a transaction without an operation, so its commit is always known.
 #[allow(clippy::disallowed_methods)]
 async fn start(session: &mut ClientSession) {
     session.start_transaction().await.unwrap();

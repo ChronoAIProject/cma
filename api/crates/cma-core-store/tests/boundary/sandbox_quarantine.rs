@@ -1,6 +1,4 @@
 use std::cell::RefCell;
-use std::net::Ipv4Addr;
-use std::sync::{Arc, Mutex};
 
 use cma_core_store::sandbox_quarantine::{
     contains, exclude, retained,
@@ -17,8 +15,8 @@ use mongodb::{
     error::Error,
     Client, Collection,
 };
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+
+use super::scripted_server::{self, accepted, failure, names, Commands};
 
 const CLAIM: &str = "claim";
 const ID: &str = "sbx_a";
@@ -64,82 +62,21 @@ struct Script {
     find_error: Option<Document>,
 }
 
-type Commands = Arc<Mutex<Vec<Document>>>;
-
 async fn server(script: Script) -> (Collection<Document>, Commands) {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let commands = Commands::default();
-    let observed = Arc::clone(&commands);
-    tokio::spawn(async move {
-        while let Ok((socket, _)) = listener.accept().await {
-            tokio::spawn(serve(socket, script.clone(), Arc::clone(&observed)));
-        }
-    });
-    let client = Client::with_uri_str(format!("mongodb://{address}/"))
-        .await
-        .unwrap();
+    let (client, commands) = scripted_server::server(move |name, _| match name {
+        "find" => script
+            .find_error
+            .clone()
+            .unwrap_or_else(|| scripted_server::found(script.found.clone())),
+        "aggregate" => scripted_server::found([]),
+        "update" => script.write.clone(),
+        _ => accepted(),
+    })
+    .await;
     (
         client.database("quarantine").collection("sandboxes"),
         commands,
     )
-}
-
-async fn serve(mut socket: TcpStream, script: Script, observed: Commands) {
-    let mut header = [0_u8; 16];
-    while socket.read_exact(&mut header).await.is_ok() {
-        let length = i32::from_le_bytes(header[..4].try_into().unwrap()) as usize;
-        let mut body = vec![0; length - header.len()];
-        socket.read_exact(&mut body).await.unwrap();
-        let command = Document::from_reader(&body[5..]).unwrap();
-        let name = command.keys().next().unwrap().to_lowercase();
-        let reply = match name.as_str() {
-            "hello" | "ismaster" => doc! {
-                "ok": 1, "isWritablePrimary": true, "ismaster": true, "msg": "isdbgrid",
-                "logicalSessionTimeoutMinutes": 30_i32, "minWireVersion": 0, "maxWireVersion": 25,
-                "maxBsonObjectSize": 16_777_216, "maxMessageSizeBytes": 48_000_000,
-                "maxWriteBatchSize": 100_000,
-            },
-            "find" => script.find_error.clone().unwrap_or_else(|| {
-                let rows = script.found.iter().cloned().map(Bson::Document);
-                doc! {"ok": 1, "cursor": {
-                    "id": 0_i64, "ns": "quarantine.sandboxes", "firstBatch": rows.collect::<Vec<_>>(),
-                }}
-            }),
-            "aggregate" => doc! {"ok": 1, "cursor": {
-                "id": 0_i64, "ns": "quarantine.sandboxes", "firstBatch": [],
-            }},
-            "update" => script.write.clone(),
-            _ => doc! {"ok": 1},
-        };
-        if name != "hello" && name != "ismaster" {
-            observed.lock().unwrap().push(command);
-        }
-        let bson = mongodb::bson::serialize_to_vec(&reply).unwrap();
-        let mut message = Vec::new();
-        message.extend_from_slice(&(21 + bson.len() as i32).to_le_bytes());
-        message.extend_from_slice(&1_i32.to_le_bytes());
-        message.extend_from_slice(&header[4..8]);
-        message.extend_from_slice(&2013_i32.to_le_bytes());
-        message.extend_from_slice(&[0; 5]);
-        message.extend_from_slice(&bson);
-        if socket.write_all(&message).await.is_err() {
-            return;
-        }
-    }
-}
-
-/// The commands that matter here, without the barrier read and the end of a session.
-fn names(commands: &Commands) -> Vec<String> {
-    let known = ["find", "update", "commitTransaction", "abortTransaction"];
-    let observed = commands.lock().unwrap();
-    let first = observed
-        .iter()
-        .map(|command| command.keys().next().unwrap());
-    first
-        .filter(|name| known.contains(&name.as_str()))
-        .cloned()
-        .collect()
 }
 
 fn damaged() -> Document {
@@ -149,18 +86,9 @@ fn damaged() -> Document {
 fn matched(count: i32) -> Script {
     Script {
         found: Some(damaged()),
-        write: doc! {"ok": 1, "n": count, "nModified": count},
+        write: scripted_server::matched(count),
         find_error: None,
     }
-}
-
-fn failure(code: i32, transient: bool) -> Document {
-    let labels: &[&str] = if transient {
-        &["TransientTransactionError"]
-    } else {
-        &[]
-    };
-    doc! {"ok": 0, "code": code, "codeName": "Fixture", "errmsg": "fixture", "errorLabels": labels}
 }
 
 #[test]

@@ -15,6 +15,8 @@ use cma_kit_mongo::transactions::CommitResolution;
 use layer2_core::sandbox::store::SandboxStoreError;
 use mongodb::{error::Error, Client};
 
+use super::scripted_server::{accepted, server};
+
 #[test]
 fn a_retirement_has_sixteen_attempts() {
     use RetirementTransactionStart::{CallerScope, Runner};
@@ -140,13 +142,19 @@ fn an_unknown_commit_needs_its_durable_record() {
     );
 }
 
-async fn store() -> CoreStore {
+/// A store without a server.
+async fn unreachable() -> CoreStore {
     let uri = "mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=50&connectTimeoutMS=50";
     let client = Client::with_uri_str(uri).await.unwrap();
     CoreStore::new(client.database("retirement_attempts_fixture"))
 }
 
-/// The driver sends nothing for a transaction without an operation, so the whole runner works without a server.
+/// The driver needs a server to start a transaction, and sends nothing for one without an operation.
+async fn store() -> CoreStore {
+    let (client, _) = server(|_, _| accepted()).await;
+    CoreStore::new(client.database("retirement_attempts_fixture"))
+}
+
 #[tokio::test]
 #[allow(clippy::disallowed_methods)]
 async fn the_runner_repeats_lost_races_and_returns_the_original_error() {
@@ -227,7 +235,8 @@ async fn the_runner_ends_at_the_first_failure_that_is_no_race() {
         assert_eq!((result, runs.load(Ordering::Relaxed)), (Err(expected), 1));
     }
     // The runner's own start needs the server, so the body never runs.
-    let result = store
+    let result = unreachable()
+        .await
         .retirement_transaction_attempts(
             Runner,
             async |_| -> Result<u8, ApplyError> { panic!("the transaction did not start") },
