@@ -13,6 +13,23 @@ use url::Url;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+#[test]
+fn csp_allows_one_https_host_and_port() {
+    assert_eq!(
+        https_origin("https://docs.example:8443/readme").as_deref(),
+        Some("https://docs.example:8443")
+    );
+    for source in [
+        "https://*.example",
+        "https://docs.example;script-src",
+        "https://user@docs.example",
+        "http://docs.example",
+    ] {
+        assert_eq!(https_origin(source), None);
+    }
+}
+
 use crate::trigger_button_rules::{
     button_https_origin, button_post_headers, button_referrer_header, button_referrer_plan,
     button_text, registered_button_parent, ReferrerPlan,

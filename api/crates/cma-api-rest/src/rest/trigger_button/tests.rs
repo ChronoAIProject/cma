@@ -106,22 +106,6 @@ async fn deny_unregistered_or_direct_frame_navigation() {
     }
 }
 
-#[test]
-fn csp_allows_one_https_host_and_port() {
-    assert_eq!(
-        https_origin("https://docs.example:8443/readme").as_deref(),
-        Some("https://docs.example:8443")
-    );
-    for source in [
-        "https://*.example",
-        "https://docs.example;script-src",
-        "https://user@docs.example",
-        "http://docs.example",
-    ] {
-        assert_eq!(https_origin(source), None);
-    }
-}
-
 #[tokio::test]
 async fn same_origin_form_records_only_a_deliberate_non_review_click() {
     for gesture in [false, true] {

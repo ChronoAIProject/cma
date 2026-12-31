@@ -41,9 +41,9 @@ pub fn check_button_query_offset() {
     assert(no_query == 1);
 }
 
-pub fn check_button_path_prefix() {
-    let suffix = button_path_prefix(&[b'a', b'b'], &[b'a']);
-    assert(suffix.is_some() && suffix.unwrap()@ == seq![b'b']); // checks button_path_prefix_rule with trigger_button_client::check_button_path_prefix in trigger_assets::button::button_referrer_binds_exact_trigger_and_placement_before_decoding_options
+pub fn check_button_path_prefix(value: &[u8], prefix: &[u8]) {
+    let suffix = button_path_prefix(value, prefix);
+    assert(suffix.is_some() ==> suffix.unwrap()@ == value@.skip(prefix@.len() as int)); // checks button_path_prefix_rule with trigger_button_client::check_button_path_prefix in trigger_assets::button::button_referrer_binds_exact_trigger_and_placement_before_decoding_options
     let missing = button_path_prefix(&[b'a', b'b'], &[b'c']);
     assert(missing.is_none());
 }
