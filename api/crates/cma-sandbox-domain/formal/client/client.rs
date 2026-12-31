@@ -69,6 +69,7 @@ mod runtime_loss_disposition_client;
 mod service_access_floor_client;
 mod service_access_rules_client;
 mod service_access_successor_client;
+mod service_reaches_client;
 mod session_client;
 mod runtime_update_records_client;
 mod runtime_activity_client;

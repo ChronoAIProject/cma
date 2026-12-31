@@ -12,6 +12,8 @@ use vstd::prelude::*;
 mod service_access_floor;
 pub use service_access_floor::service_access_floor;
 
+pub mod service_reaches;
+
 mod service_access_successor;
 pub use service_access_successor::{
     same_credential_source, same_service_grant, same_service_ids, service_access_successor_allowed,
@@ -256,18 +258,13 @@ impl SandboxCredentialState {
         )
     }
 
-    // formal: open — Prove revised or initial-plus-grants reach membership, deduplication and ordering with BTreeSet.
+    // formal: core — Borrow the recorded scope and the original initial and granted services. | credential::service_reaches::resolve_service_reaches
     pub fn effective_reaches(&self) -> Vec<ServiceId> {
-        if let Some(scope) = &self.service_scope {
-            return scope.services.clone();
-        }
-        self.reaches
-            .iter()
-            .chain(self.service_grants.iter().flat_map(|grant| &grant.services))
-            .cloned()
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .collect()
+        service_reaches::resolve_service_reaches(
+            self.service_scope.as_ref().map(|scope| scope.services.as_slice()),
+            &self.reaches,
+            &self.service_grants,
+        )
     }
 
     /// Recover the environment originally rendered for this runtime generation.
