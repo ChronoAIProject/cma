@@ -1,0 +1,8 @@
+--- a/src/http_observation_rules.rs
++++ b/src/http_observation_rules.rs
+@@ -1921,4 +1921,4 @@
+     [
++        Some(HttpAttemptEffect::ReleaseInFlight),
+         Some(HttpAttemptEffect::Classify),
+-        Some(HttpAttemptEffect::ReleaseInFlight),
+         cancellation,

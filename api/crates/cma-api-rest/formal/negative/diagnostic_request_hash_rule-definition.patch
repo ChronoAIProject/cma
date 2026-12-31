@@ -1,0 +1,6 @@
+--- a/src/http_observation_rules_spec.rs
++++ b/src/http_observation_rules_spec.rs
+@@ -623,3 +623,2 @@
+     &&& (valid ==> label == hash)
+-    &&& (!valid ==> label@ == "none"@)
+ }

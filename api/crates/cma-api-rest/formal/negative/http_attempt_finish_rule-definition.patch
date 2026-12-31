@@ -1,0 +1,6 @@
+--- a/src/http_observation_rules_spec.rs
++++ b/src/http_observation_rules_spec.rs
+@@ -965,3 +965,2 @@
+     &&& effects@[0] == Some(HttpAttemptEffect::Classify)
+-    &&& effects@[1] == Some(HttpAttemptEffect::ReleaseInFlight)
+     &&& (effects@[2] == Some(HttpAttemptEffect::CountCancellation) <==> !responded)

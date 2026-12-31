@@ -1,0 +1,7 @@
+--- a/src/http_observation_rules.rs
++++ b/src/http_observation_rules.rs
+@@ -1664,3 +1664,3 @@
+         HttpBodyPoll::Pending => (None, HttpBodyPollAction::Wait),
+-        HttpBodyPoll::Frame { bytes } => (bytes, HttpBodyPollAction::CheckEnd),
++        HttpBodyPoll::Frame { bytes: _ } => (None, HttpBodyPollAction::CheckEnd),
+         HttpBodyPoll::Error => (None, HttpBodyPollAction::FinishError),

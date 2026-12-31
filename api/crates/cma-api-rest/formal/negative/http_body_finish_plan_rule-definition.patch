@@ -1,0 +1,6 @@
+--- a/src/http_observation_rules_spec.rs
++++ b/src/http_observation_rules_spec.rs
+@@ -771,3 +771,2 @@
+         &&& (!contract_observed ==> events@[0].is_none())
+-        &&& events@[1] == Some(HttpBodyEffect::BodyClosed)
+         &&& events@[2] == Some(HttpBodyEffect::BodyLifetime)

@@ -1,0 +1,7 @@
+--- a/src/http_observation_rules.rs
++++ b/src/http_observation_rules.rs
+@@ -1674,3 +1674,3 @@
+     if ended {
+-        Some(BodyEnd::Eof)
++        Some(BodyEnd::Dropped)
+     } else {

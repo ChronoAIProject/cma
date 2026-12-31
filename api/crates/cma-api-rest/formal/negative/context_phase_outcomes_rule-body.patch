@@ -1,0 +1,7 @@
+--- a/src/http_observation_rules.rs
++++ b/src/http_observation_rules.rs
+@@ -1013,3 +1013,3 @@
+     let (pre_handler, anchor) = match entered {
+-        Some(entry) => ("completed", entry),
++        Some(_entry) => ("completed", now),
+         None if status.is_some() => ("refused", now),

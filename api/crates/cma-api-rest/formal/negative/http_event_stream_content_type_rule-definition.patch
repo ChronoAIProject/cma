@@ -1,0 +1,7 @@
+--- a/src/http_observation_rules_spec.rs
++++ b/src/http_observation_rules_spec.rs
+@@ -750,3 +750,3 @@
+ pub open spec fn http_event_stream_content_type_rule(header: Seq<u8>, observed: bool) -> bool {
+-    observed == http_event_stream_media_type(header)
++    header.len() != 0 ==> observed == http_event_stream_media_type(header)
+ }

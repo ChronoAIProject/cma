@@ -1,0 +1,6 @@
+--- a/src/http_observation_rules_spec.rs
++++ b/src/http_observation_rules_spec.rs
+@@ -593,3 +593,2 @@
+     &&& ((plan.1@ == "completed"@) <==> status.is_some())
+-    &&& ((plan.1@ == "cancelled"@) <==> status.is_none())
+ }

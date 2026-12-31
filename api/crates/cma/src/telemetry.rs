@@ -4,6 +4,7 @@ pub(crate) mod agent_output;
 pub(crate) use layer1_public::rest::telemetry::browser;
 pub(crate) mod command_reconcile;
 pub(crate) mod evidence;
+#[path = "telemetry/http_adapter.rs"]
 pub(crate) mod http;
 mod process_memory;
 pub(crate) mod request;

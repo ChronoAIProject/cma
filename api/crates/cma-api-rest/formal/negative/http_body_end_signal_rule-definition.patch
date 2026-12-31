@@ -1,0 +1,6 @@
+--- a/src/http_observation_rules_spec.rs
++++ b/src/http_observation_rules_spec.rs
+@@ -811,3 +811,2 @@
+ pub open spec fn http_body_end_signal_rule(ended: bool, result: Option<BodyEnd>) -> bool {
+-    &&& (result.is_some() <==> ended)
+     &&& (result.is_some() ==> result.unwrap() is Eof)

@@ -158,13 +158,7 @@ impl CloseReason {
     }
 }
 
-/// Actual body disposition, supplied only by the existing HTTP body observer.
-#[derive(Clone, Copy)]
-pub enum BodyEnd {
-    Eof,
-    Error,
-    Dropped,
-}
+pub use crate::http_observation_rules::BodyEnd;
 
 /// Evidence shared through response extensions. Cloning/dropping it never counts
 /// a connection; the serving process owns opened/closed counts at the body.

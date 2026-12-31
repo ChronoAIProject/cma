@@ -1,0 +1,8 @@
+--- a/src/http_observation_rules_spec.rs
++++ b/src/http_observation_rules_spec.rs
+@@ -757,3 +757,4 @@
+     &&& (plan.0 <==> header.is_some() && http_event_stream_media_type(header.unwrap()@))
+-    &&& (plan.1 <==> plan.0 && 200 <= status <= 299)
++    &&& ((plan.0 && 200 <= status <= 299) ==> plan.1)
++    &&& (plan.1 ==> plan.0)
+ }

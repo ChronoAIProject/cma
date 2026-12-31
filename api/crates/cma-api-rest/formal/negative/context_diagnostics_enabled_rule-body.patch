@@ -1,0 +1,7 @@
+--- a/src/http_observation_rules.rs
++++ b/src/http_observation_rules.rs
+@@ -1288,3 +1288,3 @@
+         Some(Some(enabled)) => enabled,
+-        Some(None) => false,
++        Some(None) => matches!(local, Some(true)),
+         None => matches!(local, Some(true)),

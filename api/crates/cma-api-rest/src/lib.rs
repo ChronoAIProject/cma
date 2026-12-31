@@ -22,6 +22,8 @@ mod entity_tag;
 #[doc(hidden)]
 pub mod guild_permission_rules;
 mod http_problem;
+pub mod http_observation_rules;
+pub use http_observation_rules::*;
 #[doc(hidden)]
 pub mod idempotency_guard;
 #[doc(hidden)]

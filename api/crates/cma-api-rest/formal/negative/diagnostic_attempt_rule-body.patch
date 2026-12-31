@@ -1,0 +1,7 @@
+--- a/src/http_observation_rules.rs
++++ b/src/http_observation_rules.rs
+@@ -998,3 +998,3 @@
+     } else if first.is_some() {
+-        "invalid"
++        "absent"
+     } else {

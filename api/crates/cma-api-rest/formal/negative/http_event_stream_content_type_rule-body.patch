@@ -1,0 +1,7 @@
+--- a/src/http_observation_rules.rs
++++ b/src/http_observation_rules.rs
+@@ -1539,3 +1539,3 @@
+     }
+-    sse
++    !sse
+ }

@@ -1,0 +1,7 @@
+--- a/src/http_observation_rules.rs
++++ b/src/http_observation_rules.rs
+@@ -1611,3 +1611,3 @@
+             contract,
+-            Some(HttpBodyEffect::BodyClosed),
++            Some(HttpBodyEffect::BodyLifetime),
+             Some(HttpBodyEffect::BodyLifetime),

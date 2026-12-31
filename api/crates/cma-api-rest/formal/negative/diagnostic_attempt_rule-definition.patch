@@ -1,0 +1,8 @@
+--- a/src/http_observation_rules_spec.rs
++++ b/src/http_observation_rules_spec.rs
+@@ -577,4 +577,3 @@
+     &&& ((plan.1@ == "propagated"@) <==> plan.0.is_some())
+-    &&& ((plan.1@ == "absent"@) <==> first.is_none())
+-    &&& ((plan.1@ == "invalid"@) <==> (first.is_some() && plan.0.is_none()))
++    &&& (first.is_none() ==> plan.1@ == "absent"@)
+ }

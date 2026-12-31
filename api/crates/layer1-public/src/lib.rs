@@ -124,7 +124,8 @@ mod idempotency_guard;
 #[cfg(test)]
 use cma_api_rest::{
     agent_access_approval, agent_artifact_rules, agent_share_link_rules, attachment_upload_rules,
-    browser_diagnostics_rules, cached_document, guild_permission_rules, identity_custody,
+    browser_diagnostics_rules, cached_document, guild_permission_rules, http_observation_rules,
+    identity_custody,
     image_manager_retirement_rules, openapi_cache_rules, previous_conflict,
     request_preferences,
     tool_exit_codes, trigger_button_rules, trigger_publish_rules, ResponseBinding,
@@ -154,3 +155,6 @@ use cma_api_rest::{
 
 #[cfg(test)]
 pub use cma_api_rest::{HttpProblem, IdempotencyProblem, REQUEST_ID_LENGTH};
+
+#[cfg(test)]
+use cma_api_rest::http_observation_rules::*;

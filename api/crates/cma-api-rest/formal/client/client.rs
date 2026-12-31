@@ -12,6 +12,7 @@ mod agent_share_link_client;
 mod attachment_upload_client;
 mod browser_diagnostics_client;
 mod guild_permission_client;
+mod http_observation_client;
 mod idempotency_guard_client;
 mod image_manager_retirement_client;
 mod openapi_cache_client;

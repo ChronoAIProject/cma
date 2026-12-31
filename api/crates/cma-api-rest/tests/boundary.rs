@@ -2801,3 +2801,171 @@ fn artifact_download_metadata_preserves_filename() {
         "attachment; filename=\"artifact-á雪.bin\""
     );
 }
+
+#[test]
+fn relocated_http_rules_preserve_boundary_values() {
+    use cma_api_rest::{
+        diagnostic_correlation, http_observation_method, retained_context_route,
+    };
+
+    use cma_api_rest::image_manager_retirement_rules::retired_image_edge_probe;
+
+    assert!(retired_image_edge_probe(Some("edge")));
+    for query in [None, Some(""), Some("EDGE"), Some("edge="), Some("edge&x=1")] {
+        assert!(!retired_image_edge_probe(query));
+    }
+    for method in ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] {
+        assert_eq!(http_observation_method(method), method);
+    }
+    for method in ["CONNECT", "TRACE", "", "get"] {
+        assert_eq!(http_observation_method(method), "OTHER");
+    }
+
+    let route = "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}";
+    assert!(retained_context_route("GET", route));
+    assert!(!retained_context_route("HEAD", route));
+    assert!(!retained_context_route("GET", "/other"));
+    let value = b"0123456789abcdef0123456789abcdef";
+    assert_eq!(diagnostic_correlation(Some(value), None), Some(value.as_slice()));
+    assert_eq!(diagnostic_correlation(Some(value), Some(value)), None);
+    assert_eq!(diagnostic_correlation(Some(&value[..31]), None), None);
+    assert_eq!(diagnostic_correlation(Some(b"0123456789ABCDEF0123456789ABCDEF"), None), None);
+    assert_eq!(diagnostic_correlation(None, None), None);
+}
+
+#[test]
+fn retained_context_observation_preserves_phase_and_correlation() {
+    use cma_api_rest::{context_diagnostics_enabled, context_phase_outcomes, diagnostic_attempt};
+
+    let value = b"0123456789abcdef0123456789abcdef".as_slice();
+    assert_eq!(diagnostic_attempt(Some(value), None), (Some(value), "propagated"));
+    assert_eq!(diagnostic_attempt(Some(value), Some(value)), (None, "invalid"));
+    assert_eq!(diagnostic_attempt(Some(&value[..31]), None), (None, "invalid"));
+    assert_eq!(diagnostic_attempt(None, None), (None, "absent"));
+
+    assert_eq!(context_phase_outcomes(Some(&10), &25, Some(200)), ("completed", "completed", &10));
+    assert_eq!(context_phase_outcomes(Some(&10), &25, None), ("completed", "cancelled", &10));
+    assert_eq!(context_phase_outcomes(None, &25, Some(403)), ("refused", "completed", &25));
+    assert_eq!(context_phase_outcomes(None, &25, None), ("cancelled", "cancelled", &25));
+
+    assert!(context_diagnostics_enabled(None, Some(true)));
+    assert!(!context_diagnostics_enabled(None, None));
+    assert!(!context_diagnostics_enabled(Some(None), Some(true)));
+    assert!(!context_diagnostics_enabled(Some(Some(false)), Some(true)));
+    assert!(context_diagnostics_enabled(Some(Some(true)), Some(false)));
+}
+
+#[test]
+fn request_hash_label_requires_exact_ascii_hex() {
+    use cma_api_rest::diagnostic_request_hash;
+
+    let valid = "0123456789abcdefABCDEF0123456789abcdefABCDEF0123456789abcdefABCD";
+    assert_eq!(valid.len(), 64);
+    assert_eq!(diagnostic_request_hash(valid), valid);
+    assert_eq!(diagnostic_request_hash(&valid[..63]), "none");
+    assert_eq!(diagnostic_request_hash(&format!("{valid}0")), "none");
+    assert_eq!(diagnostic_request_hash(&format!("{}g", &valid[..63])), "none");
+    assert_eq!(diagnostic_request_hash(&format!("{}é", &valid[..62])), "none");
+}
+
+#[test]
+fn http_event_stream_observation_preserves_media_type_and_success() {
+    use cma_api_rest::{http_event_stream_content_type, http_event_stream_observation};
+    let sse = b" \ttext/event-stream  ; charset=utf-8".as_slice();
+    for status in [200, 204, 299] {
+        assert_eq!(http_event_stream_observation(Some(sse), status), (true, true));
+    }
+    for status in [199, 300, 500] {
+        assert_eq!(http_event_stream_observation(Some(sse), status), (true, false));
+    }
+    for field in ["text/event-streamx", "Text/event-stream", ";text/event-stream", "text/event -stream"] {
+        assert!(!http_event_stream_content_type(field.as_bytes()));
+        assert_eq!(http_event_stream_observation(Some(field.as_bytes()), 200), (false, false));
+    }
+    assert_eq!(http_event_stream_observation(None, 200), (false, false));
+}
+
+#[test]
+fn http_body_finish_emits_exact_order_once() {
+    use cma_api_rest::{http_body_finish_plan, BodyEnd, HttpBodyEffect};
+
+    assert_eq!(
+        http_body_finish_plan(false, BodyEnd::Eof, true, true),
+        Some(("eof", [
+            Some(HttpBodyEffect::ContractClosed),
+            Some(HttpBodyEffect::BodyClosed),
+            Some(HttpBodyEffect::BodyLifetime),
+            Some(HttpBodyEffect::SseClosed),
+        ]))
+    );
+    assert_eq!(
+        http_body_finish_plan(false, BodyEnd::Error, false, true),
+        Some(("error", [
+            None,
+            Some(HttpBodyEffect::BodyClosed),
+            Some(HttpBodyEffect::BodyLifetime),
+            Some(HttpBodyEffect::SseClosed),
+        ]))
+    );
+    assert_eq!(
+        http_body_finish_plan(false, BodyEnd::Dropped, false, false),
+        Some(("dropped", [
+            None,
+            Some(HttpBodyEffect::BodyClosed),
+            Some(HttpBodyEffect::BodyLifetime),
+            None,
+        ]))
+    );
+    assert_eq!(http_body_finish_plan(true, BodyEnd::Dropped, true, true), None);
+}
+
+#[test]
+fn http_body_poll_keeps_byte_count_and_terminal_class() {
+    use cma_api_rest::{http_body_poll, HttpBodyPoll, HttpBodyPollAction};
+
+    for bytes in [None, Some(0), Some(8), Some(usize::MAX)] {
+        assert_eq!(
+            http_body_poll(HttpBodyPoll::Frame { bytes }),
+            (bytes, HttpBodyPollAction::CheckEnd)
+        );
+    }
+    assert_eq!(
+        http_body_poll(HttpBodyPoll::Pending),
+        (None, HttpBodyPollAction::Wait)
+    );
+    assert_eq!(
+        http_body_poll(HttpBodyPoll::Error),
+        (None, HttpBodyPollAction::FinishError)
+    );
+    assert_eq!(
+        http_body_poll(HttpBodyPoll::Exhausted),
+        (None, HttpBodyPollAction::FinishEof)
+    );
+}
+
+#[test]
+fn http_body_end_signal_finishes_only_on_eof() {
+    use cma_api_rest::{http_body_end_signal, BodyEnd};
+
+    assert!(http_body_end_signal(false).is_none());
+    assert!(matches!(http_body_end_signal(true), Some(BodyEnd::Eof)));
+}
+
+#[test]
+fn http_attempt_cancellation_effects_follow_classification() {
+    use cma_api_rest::{http_attempt_finish, HttpAttemptEffect::*};
+
+    assert_eq!(
+        http_attempt_finish(true),
+        [Some(Classify), Some(ReleaseInFlight), None, None]
+    );
+    assert_eq!(
+        http_attempt_finish(false),
+        [
+            Some(Classify),
+            Some(ReleaseInFlight),
+            Some(CountCancellation),
+            Some(ObserveCancellationTime),
+        ]
+    );
+}

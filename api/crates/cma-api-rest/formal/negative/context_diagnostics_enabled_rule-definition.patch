@@ -1,0 +1,7 @@
+--- a/src/http_observation_rules_spec.rs
++++ b/src/http_observation_rules_spec.rs
+@@ -710,3 +710,3 @@
+ ) -> bool {
+-    enabled <==> policy == Some(Some(true)) || (policy.is_none() && local == Some(true))
++    policy != Some(None) ==> (enabled <==> policy == Some(Some(true)) || (policy.is_none() && local == Some(true)))
+ }

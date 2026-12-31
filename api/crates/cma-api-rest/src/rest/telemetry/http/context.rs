@@ -1,5 +1,8 @@
 //! A route-scoped clock starts before authentication and survives cancellation.
-use axum::{extract::Request, http::Method};
+use axum::extract::Request;
+#[cfg(test)]
+use axum::http::Method;
+use cma_runtime_policy::{RuntimePolicyReader, RuntimeSwitchKey};
 use layer2_core::{
     diagnostic_context::DiagnosticContext, sandbox::agent_io::ExternalContextObservation,
 };
@@ -7,6 +10,7 @@ use sha2::{Digest, Sha256};
 use std::sync::{Arc, OnceLock};
 use tokio::time::Instant;
 
+#[cfg(test)]
 const ROUTE: &str =
     "/api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}";
 const HEADER: &str = "x-cma-context-attempt";
@@ -15,7 +19,7 @@ const HEADER: &str = "x-cma-context-attempt";
 pub(crate) struct Enabled(pub bool);
 
 #[derive(Clone)]
-pub(crate) struct RuntimePolicy(pub Arc<cma_runtime_policy::SnapshotCell>);
+pub struct RuntimePolicy(pub Arc<cma_runtime_policy::SnapshotCell>);
 
 pub(super) struct Read {
     pub hash: Arc<str>,
@@ -25,52 +29,34 @@ pub(super) struct Read {
 }
 
 impl Read {
+    // formal: core — Project Axum headers and clocked runtime policy observations before creating the diagnostic scope. | http_observation_rules::context_diagnostics_enabled
     pub fn start(request: &mut Request, route: &str) -> Option<Self> {
-        if request.method() != Method::GET || route != ROUTE {
+        if !crate::retained_context_route(request.method().as_str(), route) {
             return None;
         }
         let extensions = request.extensions();
-        let enabled = extensions.get::<RuntimePolicy>().map_or_else(
-            || extensions.get::<Enabled>().is_some_and(|flag| flag.0),
-            |policy| {
-                crate::runtime_policy::enabled(
-                    policy.0.as_ref(),
-                    cma_runtime_policy::RuntimeSwitchKey::ManagerContextDiagnostics,
-                )
-            },
-        );
-        if !enabled {
+        let policy = extensions.get::<RuntimePolicy>().map(|policy| {
+            policy
+                .0
+                .for_operation(std::time::Instant::now())
+                .enabled(RuntimeSwitchKey::ManagerContextDiagnostics)
+        });
+        let local = extensions.get::<Enabled>().map(|flag| flag.0);
+        if !crate::context_diagnostics_enabled(policy, local) {
             return None;
         }
         let mut values = request.headers().get_all(HEADER).iter();
-        let value = values.next();
-        let valid = value.filter(|value| {
-            value.as_bytes().len() == 32
-                && value
-                    .as_bytes()
-                    .iter()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
-                && values.next().is_none()
-        });
-        let correlation = if valid.is_some() {
-            "propagated"
-        } else if value.is_some() {
-            "invalid"
-        } else {
-            "absent"
-        };
+        let (valid, correlation) = crate::diagnostic_attempt(
+            values.next().map(|value| value.as_bytes()),
+            values.next().map(|value| value.as_bytes()),
+        );
         // Untrusted correlation is diagnostic data only. Invalid/duplicate
         // headers cannot join another attempt and never affect authorization.
-        let fallback = valid
-            .is_none()
-            .then(|| uuid::Uuid::new_v4().simple().to_string());
-        let hash: Arc<str> = format!(
-            "{:x}",
-            Sha256::digest(
-                valid.map_or_else(|| fallback.as_ref().unwrap().as_bytes(), |v| v.as_bytes())
-            )
-        )
-        .into();
+        let digest = match valid {
+            Some(bytes) => Sha256::digest(bytes),
+            None => Sha256::digest(uuid::Uuid::new_v4().simple().to_string().as_bytes()),
+        };
+        let hash: Arc<str> = format!("{digest:x}").into();
         let entered = Arc::new(OnceLock::<Instant>::new());
         // The retained-context handler marks entry through this request-local
         // clock; it carries no identity or authorization state across layers.
@@ -82,14 +68,7 @@ impl Read {
             status: None,
         };
         let context = DiagnosticContext::current();
-        let api_request_hash = context.request_hash.as_ref();
-        let api_request_hash = if api_request_hash.len() == 64
-            && api_request_hash.bytes().all(|b| b.is_ascii_hexdigit())
-        {
-            api_request_hash
-        } else {
-            "none"
-        };
+        let api_request_hash = crate::diagnostic_request_hash(context.request_hash.as_ref());
         // Keep JSON current-span rendering independent of request ancestry.
         let span = tracing::info_span!(target: "cma::responses::event_context", parent: None, "retained_context_diagnostic");
         let _entered = span.enter();
@@ -104,6 +83,7 @@ impl Read {
         Some(read)
     }
 
+    // formal: no decision — Run the original work under the observations identified by the generated digest.
     pub async fn scope<F: std::future::Future>(&self, work: F) -> F::Output {
         let observation = ExternalContextObservation::from_hash(self.hash.clone())
             .expect("a SHA-256 digest is a valid observation hash");
@@ -115,23 +95,19 @@ impl Read {
 }
 
 impl Drop for Read {
+    // formal: core — Observe the Tokio clock and OnceLock, then render both outcomes using tracing. | http_observation_rules::context_phase_outcomes
     fn drop(&mut self) {
         let span = tracing::info_span!(target: "cma::responses::event_context", parent: None, "retained_context_diagnostic");
         let _entered = span.enter();
         let entered = self.entered.get();
         let now = Instant::now();
-        let outcome = if entered.is_some() {
-            "completed"
-        } else if self.status.is_some() {
-            "refused"
-        } else {
-            "cancelled"
-        };
+        let (outcome, headers_outcome, pre_handler_end) =
+            crate::context_phase_outcomes(entered, &now, self.status);
         tracing::info!(
             target: "cma::responses::event_context",
             parent: None,
             attempt_hash = self.hash.as_ref(), phase = "pre_handler", outcome,
-            elapsed_ms = entered.unwrap_or(&now).duration_since(self.started).as_millis() as u64,
+            elapsed_ms = pre_handler_end.duration_since(self.started).as_millis() as u64,
             "retained event context phase"
         );
         // Completion means headers are ready, before the body is consumed.
@@ -140,7 +116,7 @@ impl Drop for Read {
             parent: None,
             attempt_hash = self.hash.as_ref(),
             phase = "http_response_headers",
-            outcome = if self.status.is_some() { "completed" } else { "cancelled" },
+            outcome = headers_outcome,
             status = self.status,
             elapsed_ms = self.started.elapsed().as_millis() as u64,
             "retained event context phase"
@@ -149,5 +125,4 @@ impl Drop for Read {
 }
 
 #[cfg(test)]
-#[path = "context/tests.rs"]
 mod tests;

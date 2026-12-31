@@ -1,0 +1,7 @@
+--- a/src/http_observation_rules.rs
++++ b/src/http_observation_rules.rs
+@@ -1550,3 +1550,3 @@
+     // RFC 9110 section 15.3 defines the 2xx successful status class.
+-    (sse, sse && (200..=299).contains(&status))
++    (sse, sse)
+ }
