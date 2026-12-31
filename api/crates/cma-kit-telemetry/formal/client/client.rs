@@ -165,9 +165,14 @@ pub fn check_worker_initialization(worker: &'static str) {
         && series@[6].2->Some_0@ == "reconciliation"@);
 }
 
-pub fn check_background_labels(worker: &'static str) {
-    let actual = background_labels(worker);
+pub fn check_background_labels() {
+    let actual = background_labels("observer");
     let empty = background_labels("");
-    assert(actual.worker@ == worker@ && actual.route@ == "none"@ && actual.request_hash@ == "none"@ && actual.phase@ == "unspecified"@ && empty.worker@.len() == 0); // checks background_labels_rule with check_background_labels in context_construction_preserves_labels_and_sharing
+    assert(actual.worker@ == "observer"@ && actual.route@ == "none"@ && actual.request_hash@ == "none"@ && actual.phase@ == "unspecified"@ && empty.worker@ == ""@); // checks background_labels_rule with check_background_labels in context_construction_preserves_labels_and_sharing
+}
+
+pub fn background_labels_keep_the_supplied_worker(worker: &'static str) {
+    let actual = background_labels(worker);
+    assert(actual.worker@ == worker@ && actual.route@ == "none"@ && actual.request_hash@ == "none"@ && actual.phase@ == "unspecified"@);
 }
 }
