@@ -2364,6 +2364,18 @@ pub fn worker_message_binding_matches(
         && expected.response == observed.response
 }
 
+// Rule — A persisted command requires a recorded, exactly matching first-message binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures worker_required_message_binding_result(expected, observed, r)))]
+pub fn worker_required_message_binding(
+    expected: FirstMessageCommandEvidence<'_>,
+    observed: Option<FirstMessageCommandEvidence<'_>>,
+) -> bool {
+    match observed {
+        Some(binding) => worker_message_binding_matches(expected, binding),
+        None => false,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct FirstMessageObservation<'a> {
     pub record: &'a FirstMessageRecordView<'a>,

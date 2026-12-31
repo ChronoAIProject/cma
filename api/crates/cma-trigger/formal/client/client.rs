@@ -1079,6 +1079,25 @@ pub fn check_worker_message_binding() {
     assert(exact);
 }
 
+pub fn check_worker_required_message_binding() {
+    let missing = worker_required_message_binding(
+        FirstMessageCommandEvidence {
+            launch: Some("lch_here"), agent: "agt_here", command: "cmd_here", response: Some("rsp_here"),
+        },
+        None,
+    );
+    assert(!missing); // checks worker_required_message_binding_result with check_worker_required_message_binding in worker_message_command_needs_the_exact_recorded_binding
+    let exact = worker_required_message_binding(
+        FirstMessageCommandEvidence {
+            launch: Some("lch_here"), agent: "agt_here", command: "cmd_here", response: Some("rsp_here"),
+        },
+        Some(FirstMessageCommandEvidence {
+            launch: Some("lch_here"), agent: "agt_here", command: "cmd_here", response: Some("rsp_here"),
+        }),
+    );
+    assert(exact);
+}
+
 pub fn check_worker_first_message(
     exact: &FirstMessageRecordView<'_>, foreign: &FirstMessageRecordView<'_>, observed_digest: &str,
 )

@@ -312,6 +312,7 @@ items = [
     "rules::FirstMessageObservation::record",
     "rules::FirstMessageObservation::computed_digest",
     "rules::worker_message_binding_matches",
+    "rules::worker_required_message_binding",
     "rules::worker_first_message",
     "rules::AgentCreationKind",
     "rules::AgentCreationKind::Manual",

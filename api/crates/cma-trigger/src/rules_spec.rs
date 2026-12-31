@@ -803,6 +803,15 @@ pub open spec fn worker_message_binding_result(expected: FirstMessageCommandEvid
     result == (same_optional_resource(expected.launch, observed.launch) && expected.agent@ == observed.agent@ && expected.command@ == observed.command@ && same_optional_resource(expected.response, observed.response))
 }
 
+pub open spec fn worker_required_message_binding_result(
+    expected: FirstMessageCommandEvidence<'_>, observed: Option<FirstMessageCommandEvidence<'_>>, result: bool,
+) -> bool {
+    match observed {
+        Some(binding) => worker_message_binding_result(expected, binding, result),
+        None => !result,
+    }
+}
+
 pub open spec fn worker_first_message_result<E>(erased: bool, prompt: &str, key: &str,
     observed: Option<FirstMessageObservation<'_>>, refusal: E, result: Result<(), E>,
 ) -> bool {

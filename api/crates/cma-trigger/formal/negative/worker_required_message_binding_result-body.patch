@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2374,3 +2374,3 @@
+         Some(binding) => worker_message_binding_matches(expected, binding),
+-        None => false,
++        None => true,
+     }

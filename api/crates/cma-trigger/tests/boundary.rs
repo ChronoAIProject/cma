@@ -2994,3 +2994,32 @@ fn worker_creation_key_matches_the_entire_namespace_and_suffix() {
         None
     ));
 }
+
+#[test]
+fn worker_message_command_needs_the_exact_recorded_binding() {
+    let expected = || FirstMessageCommandEvidence {
+        launch: Some("lch_here"),
+        agent: "agt_here",
+        command: "cmd_here",
+        response: Some("rsp_here"),
+    };
+    assert!(!worker_required_message_binding(expected(), None));
+    assert!(worker_required_message_binding(
+        expected(),
+        Some(expected())
+    ));
+    assert!(!worker_required_message_binding(
+        expected(),
+        Some(FirstMessageCommandEvidence {
+            response: None,
+            ..expected()
+        }),
+    ));
+    assert!(!worker_required_message_binding(
+        expected(),
+        Some(FirstMessageCommandEvidence {
+            launch: Some("lch_previous"),
+            ..expected()
+        }),
+    ));
+}

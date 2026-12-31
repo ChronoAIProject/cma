@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -810,3 +810,3 @@
+         Some(binding) => worker_message_binding_result(expected, binding, result),
+-        None => !result,
++        None => true,
+     }

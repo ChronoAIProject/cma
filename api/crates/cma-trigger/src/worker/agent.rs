@@ -13,8 +13,8 @@ use crate::rules::{
     worker_agent_effect_reused, worker_agent_existing_conversation, worker_agent_origin,
     worker_agent_previous_message, worker_agent_previous_origin, worker_agent_readback,
     worker_agent_readiness_evidence, worker_agent_wait_action, worker_agent_wait_target,
-    worker_first_message, worker_legacy_pre_dispatch_failure, worker_message_binding_matches,
-    worker_ready_agent_origin, worker_ready_message, AgentCreationKind, AgentResolution,
+    worker_first_message, worker_legacy_pre_dispatch_failure, worker_ready_agent_origin,
+    worker_ready_message, worker_required_message_binding, AgentCreationKind, AgentResolution,
     AgentWaitAction, FirstMessageCommandEvidence, FirstMessageObservation, LaunchProfilePin,
     LaunchResourceIdentity, RecordedAgentEffect, ResolveAgentAction,
 };
@@ -542,26 +542,28 @@ fn expected_first_message<'a>(
     context: &FrozenLaunchContext,
 ) -> Result<Option<&'a FirstMessageRecord>, LaunchResourceError> {
     if let Some(command) = &launch.first_message_command {
-        let binding = agent
+        let observed = agent
             .conversation
             .first_message
             .as_ref()
             .and_then(|record| record.common_binding.as_ref())
-            .ok_or_else(invalid_first_message)?;
-        let receipt = binding.receipt();
-        if !worker_message_binding_matches(
+            .map(|binding| {
+                let receipt = binding.receipt();
+                FirstMessageCommandEvidence {
+                    launch: binding.launch_id().map(|id| id.as_str()),
+                    agent: agent.id.as_str(),
+                    command: receipt.envelope.command_id.as_str(),
+                    response: receipt.response_id.as_ref().map(|id| id.as_str()),
+                }
+            });
+        if !worker_required_message_binding(
             FirstMessageCommandEvidence {
                 launch: Some(launch.id.as_str()),
                 agent: command.agent_id.as_str(),
                 command: command.command_id.as_str(),
                 response: Some(command.response_id.as_str()),
             },
-            FirstMessageCommandEvidence {
-                launch: binding.launch_id().map(|id| id.as_str()),
-                agent: agent.id.as_str(),
-                command: receipt.envelope.command_id.as_str(),
-                response: receipt.response_id.as_ref().map(|id| id.as_str()),
-            },
+            observed,
         ) {
             return Err(invalid_first_message());
         }
