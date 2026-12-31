@@ -470,10 +470,15 @@ async fn binding_key_barriers_require_exact_evidence() {
     assert_eq!(require_unique_index(true), Ok(()));
 
     use mongodb::bson::doc;
+    let operation_time = Timestamp { time: 3, increment: 4 };
+    let mut barrier_reply = mongo_peer::find_reply("bindings", None);
+    barrier_reply.insert("operationTime", operation_time);
     let (peer_client, mut commands, peer) = mongo_peer::start([
         mongo_peer::find_reply("bindings", Some(doc! {"_id": "present"})),
         mongo_peer::find_reply("bindings", None),
         mongo_peer::find_reply("bindings", Some(doc! {"_id": "current"})),
+        barrier_reply,
+        mongo_peer::find_reply("bindings", Some(doc! {"_id": "history"})),
     ])
     .await;
     let records = peer_client.database("retry_fixture").collection("bindings");
@@ -504,6 +509,25 @@ async fn binding_key_barriers_require_exact_evidence() {
     let concern = current.get_document("readConcern").unwrap();
     assert_eq!(concern.get_str("level").unwrap(), "linearizable");
     assert!(!concern.contains_key("afterClusterTime"));
+    assert!(commands.try_recv().is_err());
+
+    assert_eq!(reads.classify("older-key").await, Ok(true));
+    let barrier = commands.recv().await.unwrap();
+    let historical = commands.recv().await.unwrap();
+    assert_eq!(
+        barrier.get_document("filter").unwrap(),
+        &doc! {"record.key_sha256": "older-key"}
+    );
+    assert_eq!(
+        historical.get_document("filter").unwrap(),
+        &doc! {"key_history": "older-key"}
+    );
+    assert_eq!(historical.get_document("projection").unwrap(), &doc! {"_id": 1});
+    assert_eq!(historical.get_i32("maxTimeMS").unwrap(), 750);
+    assert_eq!(historical.get("lsid"), barrier.get("lsid"));
+    let concern = historical.get_document("readConcern").unwrap();
+    assert_eq!(concern.get_str("level").unwrap(), "majority");
+    assert_eq!(concern.get_timestamp("afterClusterTime").unwrap(), operation_time);
     assert!(commands.try_recv().is_err());
     peer.abort();
 
