@@ -1,5 +1,7 @@
 #[path = "boundary/turn_timeout_discovery.rs"]
 mod turn_timeout_discovery;
+#[path = "boundary/turn_timeout_purge.rs"]
+mod turn_timeout_purge;
 
 #[path = "boundary/agent_access_owner_authority.rs"]
 mod agent_access_owner_authority;

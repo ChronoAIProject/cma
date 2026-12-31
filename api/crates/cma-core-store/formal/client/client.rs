@@ -708,3 +708,5 @@ mod channel_storage_retention_client;
 mod command_row_rules_client;
 
 mod turn_timeout_discovery_client;
+
+mod turn_timeout_purge_client;

@@ -519,6 +519,32 @@ items = [
     "turn_timeout_discovery::rules::due_candidate",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the original Agent projections and retained turn-timeout presence before retired Sandbox purge."
+items = [
+    "turn_timeout_purge",
+    "turn_timeout_purge::agent_filter",
+    "turn_timeout_purge::row_disposition",
+    "turn_timeout_purge::rules",
+    "turn_timeout_purge::rules::PurgeSelector",
+    "turn_timeout_purge::rules::PurgeSelector::disjunction",
+    "turn_timeout_purge::rules::PurgeSelector::mirrored_field",
+    "turn_timeout_purge::rules::PurgeSelector::retained_field",
+    "turn_timeout_purge::rules::PurgeSelector::sandbox",
+    "turn_timeout_purge::rules::TimeoutShape",
+    "turn_timeout_purge::rules::TimeoutShape::Absent",
+    "turn_timeout_purge::rules::TimeoutShape::Invalid",
+    "turn_timeout_purge::rules::TimeoutShape::Present",
+    "turn_timeout_purge::rules::RowDisposition",
+    "turn_timeout_purge::rules::RowDisposition::Allow",
+    "turn_timeout_purge::rules::RowDisposition::Refuse",
+    "turn_timeout_purge::rules::RowDisposition::Decode",
+    "turn_timeout_purge::rules::purge_selector",
+    "turn_timeout_purge::rules::classify_row",
+    "turn_timeout_purge::rules::decoded_row_matches",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
