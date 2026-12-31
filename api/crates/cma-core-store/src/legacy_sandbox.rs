@@ -26,7 +26,14 @@ pub fn ordinary_credential_row(
     )
 }
 
+// formal: core — Project the original Sandbox key into the MongoDB BSON filter. | legacy_sandbox::rules::ordinary_sandbox_lookup
+pub fn ordinary_sandbox_filter(sandbox_id: &SandboxId) -> Document {
+    let (field, id) = rules::ordinary_sandbox_lookup(sandbox_id.as_str());
+    doc! { (field): id }
+}
+
 impl CoreStore {
+    // formal: blocked — MongoDB and BSON decode the optional original row, then the proven credential and retained-allocation gates decide admission. | legacy_sandbox::rules::ordinary_sandbox_lookup | legacy_sandbox::rules::ordinary | channel_storage_retention::rules::allocation_lookup | legacy_sandbox::rules::ordinary_retention_result
     pub async fn ordinary_sandbox_credentials(
         &self,
         sandbox_id: &SandboxId,
@@ -34,7 +41,7 @@ impl CoreStore {
     ) -> bool {
         let Ok(Some(document)) = self
             .sandboxes()
-            .find_one(doc! {"_id":sandbox_id.as_str()})
+            .find_one(ordinary_sandbox_filter(sandbox_id))
             .await
         else {
             return false;
@@ -47,15 +54,13 @@ impl CoreStore {
         }
         // Retained Channel evidence can require the original authority even
         // when the Sandbox row has none of the credential markers.
-        matches!(
-            channel_storage_retention::required_with_allocations(
-                || self.majority_bridge_allocations(),
-                sandbox_id.as_str(),
-                Some(&document),
-                None,
-            )
-            .await,
-            Ok(false)
+        let retention = channel_storage_retention::required_with_allocations(
+            || self.majority_bridge_allocations(),
+            sandbox_id.as_str(),
+            Some(&document),
+            None,
         )
+        .await;
+        rules::ordinary_retention_result(&retention)
     }
 }
