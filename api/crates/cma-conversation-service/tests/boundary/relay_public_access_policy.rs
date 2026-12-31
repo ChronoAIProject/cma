@@ -1,7 +1,7 @@
 use cma_conversation_service::relay_public_access_policy::{
-    relay_browser_query_key, relay_browser_read, relay_public_entry, relay_public_refusal_code,
-    relay_public_route, RelayPublicEntryRefusal, RelayPublicOperation, RelayPublicRefusal,
-    RelayPublicRoute,
+    relay_browser_match_order, relay_browser_matches, relay_browser_query_key, relay_browser_read,
+    relay_public_entry, relay_public_refusal_code, relay_public_route, RelayPublicEntryRefusal,
+    RelayPublicOperation, RelayPublicRefusal, RelayPublicRoute,
 };
 use cma_types::resource_access::ResourceCapability;
 
@@ -104,4 +104,17 @@ fn keeps_the_exact_entry_and_unavailable_precedence() {
         relay_public_entry(Some("original port"), Some(17)),
         Ok(("original port", 17))
     );
+}
+
+#[test]
+fn keeps_the_first_mismatched_browser_proof() {
+    assert!(relay_browser_matches(None));
+    assert!(relay_browser_matches(Some(true)));
+    assert!(!relay_browser_matches(Some(false)));
+    assert!(!relay_browser_match_order(Some(false), || panic!(
+        "a mismatched browser proof refuses first"
+    )));
+    assert!(!relay_browser_match_order(None, || Some(false)));
+    assert!(relay_browser_match_order(Some(true), || Some(true)));
+    assert!(relay_browser_match_order(None, || None));
 }

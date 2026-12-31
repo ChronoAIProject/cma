@@ -152,3 +152,17 @@ pub fn relay_public_entry<Access, Request>(
     };
     Ok((access, request))
 }
+
+// Rule — A supplied mismatched proof refuses. An absent proof or an exact match proceeds.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures relay_browser_matches_rule(observed, allowed)))]
+pub fn relay_browser_matches(observed: Option<bool>) -> bool {
+    !matches!(observed, Some(false))
+}
+
+// formal: core — Check the browser proof before asking for peer evidence and stop at the first mismatch. | relay_public_access_policy::relay_browser_matches
+pub fn relay_browser_match_order(
+    browser: Option<bool>,
+    observe_peer: impl FnOnce() -> Option<bool>,
+) -> bool {
+    relay_browser_matches(browser) && relay_browser_matches(observe_peer())
+}

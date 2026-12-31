@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy_spec.rs
++++ b/src/relay_public_access_policy_spec.rs
+@@ -83,3 +83,3 @@
+ pub open spec fn relay_browser_matches_rule(observed: Option<bool>, allowed: bool) -> bool {
+-    allowed <==> observed != Some(false)
++    allowed ==> observed != Some(false)
+ }

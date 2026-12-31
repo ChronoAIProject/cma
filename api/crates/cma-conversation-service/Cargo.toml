@@ -58,6 +58,8 @@ items = [
     "relay_public_access_policy::RelayPublicEntryRefusal::MissingRequester",
     "relay_public_access_policy::RelayPublicEntryRefusal::Unavailable",
     "relay_public_access_policy::relay_browser_query_key",
+    "relay_public_access_policy::relay_browser_matches",
+    "relay_public_access_policy::relay_browser_match_order",
     "relay_public_access_policy::relay_browser_read",
     "relay_public_access_policy::RelayPublicOperation",
     "relay_public_access_policy::RelayPublicRoute",

@@ -6,9 +6,9 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use cma_conversation_service::relay_public_access_policy::{
-    relay_browser_query_key, relay_browser_read, relay_public_entry, relay_public_route,
-    RelayPublicEntryRefusal, RelayPublicOperation as Operation, RelayPublicRefusal as RouteRefusal,
-    RelayPublicRoute,
+    relay_browser_match_order, relay_browser_query_key, relay_browser_read, relay_public_entry,
+    relay_public_route, RelayPublicEntryRefusal, RelayPublicOperation as Operation,
+    RelayPublicRefusal as RouteRefusal, RelayPublicRoute,
 };
 use layer2_core::{
     resource_access::{
@@ -157,9 +157,10 @@ impl PublicAuthorization for PublicAccess {
             capture_write_target,
         } = request;
         let operation = operation(method, uri)?;
-        if browser_proof.is_some_and(|proof| !proof.matches(method, uri))
-            || peer_browser.is_some_and(|proof| !proof.matches(method, uri))
-        {
+        if !relay_browser_match_order(
+            browser_proof.map(|proof| proof.matches(method, uri)),
+            || peer_browser.map(|proof| proof.matches(method, uri)),
+        ) {
             return Err(StatusCode::UNAUTHORIZED.into());
         }
         let caller = crate::auth::relay::RelayCaller::verify(

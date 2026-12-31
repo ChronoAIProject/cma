@@ -1,0 +1,7 @@
+--- a/src/relay_public_access_policy.rs
++++ b/src/relay_public_access_policy.rs
+@@ -158,3 +158,3 @@
+ pub fn relay_browser_matches(observed: Option<bool>) -> bool {
+-    !matches!(observed, Some(false))
++    !matches!(observed, Some(true))
+ }

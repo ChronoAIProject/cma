@@ -79,4 +79,9 @@ pub open spec fn relay_public_entry_rule<Access, Request>(
     }
 }
 
+
+pub open spec fn relay_browser_matches_rule(observed: Option<bool>, allowed: bool) -> bool {
+    allowed <==> observed != Some(false)
+}
+
 }
