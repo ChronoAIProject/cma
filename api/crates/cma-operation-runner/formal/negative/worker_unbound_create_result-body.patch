@@ -1,8 +1,7 @@
 --- a/src/receiver.rs
 +++ b/src/receiver.rs
-@@ -896,4 +896,3 @@
+@@ -1341,3 +1341,3 @@
  ) -> bool {
--    receiver_window_live(remaining)
--        && matches!(operation, MajorOpKind::ProvisionSandbox)
-+    matches!(operation, MajorOpKind::ProvisionSandbox)
+-    remaining > 0
++    remaining != 1
          && matches!(

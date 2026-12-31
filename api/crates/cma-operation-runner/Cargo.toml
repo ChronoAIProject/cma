@@ -558,12 +558,6 @@ check = "exports"
 text = "Select takeover reads, pin provisioning receiver authority, bound and match receiver grants, check receiver challenges, revive identity and image update generations, plan receiver retry and retirement actions, and classify drain outcomes."
 items = [
     "receiver",
-    "receiver::TakeoverTarget",
-    "receiver::TakeoverTarget::Allocation",
-    "receiver::TakeoverTarget::Allocation::claim_present",
-    "receiver::TakeoverTarget::Allocation::controller_present",
-    "receiver::TakeoverTarget::RetainedRuntime",
-    "receiver::TakeoverTarget::AgentSlot",
     "receiver::TakeoverRead",
     "receiver::TakeoverRead::Revive",
     "receiver::TakeoverRead::Retained",

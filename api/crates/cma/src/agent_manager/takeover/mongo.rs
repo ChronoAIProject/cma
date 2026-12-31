@@ -2,7 +2,7 @@ use super::{CustodyRequest, ReceiverGrant, ReceiverGrantStore, ReceiverTarget};
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::worker::{
     execution::persisted_sandbox_status,
-    fenced_timeout::{Confirmed, OperationContext, OperationResource, QuiescenceTarget},
+    fenced_timeout::{Confirmed, OperationContext, OperationResource},
 };
 use crate::store::{
     ActiveReceiverPurpose, ImageUpdateBatchDispatch, ImageUpdateEffect, ImageUpdatePermit,
@@ -15,7 +15,6 @@ use cma_operation_runner::receiver::{
     active_grant_numbers_match, idle_reopen_read, receiver_operation_expiry, receiver_remaining_ms,
     receiver_window_live, revive_dispatch_read, revive_receiver_read, takeover_operation_scope,
     takeover_read, undispatched_create_scope, IdleReopenRead, ReviveReceiverRead, TakeoverRead,
-    TakeoverTarget,
 };
 use cma_operation_runner::routing::grant_scope_matches;
 use layer2_core::{
@@ -47,17 +46,7 @@ impl MongoOperationGrant {
             return Ok(None);
         };
         let ctx = &persisted;
-        let target = match &ctx.quiescence_target {
-            QuiescenceTarget::Allocation {
-                claim, controller, ..
-            } => TakeoverTarget::Allocation {
-                claim_present: claim.is_some(),
-                controller_present: controller.is_some(),
-            },
-            QuiescenceTarget::RetainedRuntime { .. } => TakeoverTarget::RetainedRuntime,
-            QuiescenceTarget::AgentSlot { .. } => TakeoverTarget::AgentSlot,
-        };
-        let target = match takeover_read(ctx.lease.op_kind, target) {
+        let target = match takeover_read(ctx.lease.op_kind, &ctx.quiescence_target) {
             TakeoverRead::Revive => self.observe_revive(ctx, &row).await?,
             TakeoverRead::Retained => ReceiverTarget::retained_operation(ctx),
             TakeoverRead::ColdCreate => {
@@ -92,8 +81,7 @@ impl MongoOperationGrant {
         } else {
             None
         };
-        let allocation = matches!(&ctx.quiescence_target, QuiescenceTarget::Allocation { .. });
-        match revive_receiver_read(dispatch, allocation) {
+        match revive_receiver_read(dispatch, &ctx.quiescence_target) {
             ReviveReceiverRead::VerifyDispatch(dispatch) => {
                 let handle = layer3_adapter::RuntimeHandle::new(&dispatch.runtime_id);
                 let runtime = layer3_adapter::wire::v4::RuntimeIdentity {
@@ -467,7 +455,7 @@ async fn revive_observation_checks_phase_before_decoding_dispatch() {
         owner_epoch: 1,
         runtime_generation: 2,
         attempt: 0,
-        quiescence_target: QuiescenceTarget::RetainedRuntime {
+        quiescence_target: crate::sandbox::worker::fenced_timeout::QuiescenceTarget::RetainedRuntime {
             runtime_id: "fixture-runtime".into(),
             boot_id: "original-boot".into(),
             home_identity: "fixture-home".into(),

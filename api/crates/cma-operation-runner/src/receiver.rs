@@ -406,11 +406,14 @@ pub enum ReviveReceiverRead<D> {
 
 /// Rule — A decoded dispatch takes precedence and requires binding verification.
 /// Only an allocation with no dispatch may try idle reopen.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_receiver_read_result(dispatch, allocation, result)))]
-pub fn revive_receiver_read<D>(dispatch: Option<D>, allocation: bool) -> ReviveReceiverRead<D> {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revive_receiver_read_result(dispatch, target, result)))]
+pub fn revive_receiver_read<D>(
+    dispatch: Option<D>,
+    target: &QuiescenceTarget,
+) -> ReviveReceiverRead<D> {
     match dispatch {
         Some(dispatch) => ReviveReceiverRead::VerifyDispatch(dispatch),
-        None if allocation => ReviveReceiverRead::IdleReopen,
+        None if matches!(target, QuiescenceTarget::Allocation { .. }) => ReviveReceiverRead::IdleReopen,
         None => ReviveReceiverRead::NoReceiver,
     }
 }
@@ -1141,17 +1144,6 @@ pub fn receiver_remaining_ms(expires_at_ms: i64, server_now_ms: i64) -> Option<u
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TakeoverTarget {
-    Allocation {
-        claim_present: bool,
-        controller_present: bool,
-    },
-    RetainedRuntime,
-    AgentSlot,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TakeoverRead {
     Revive,
     Retained,
@@ -1163,25 +1155,26 @@ pub enum TakeoverRead {
 
 /// Rule — Revive always uses its own read. Other operations use their retained runtime or a compatible allocation.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures takeover_read_result(operation, target, result)))]
-pub fn takeover_read(operation: MajorOpKind, target: TakeoverTarget) -> TakeoverRead {
+pub fn takeover_read(operation: MajorOpKind, target: &QuiescenceTarget) -> TakeoverRead {
     if matches!(operation, MajorOpKind::ReviveSandbox) {
         return TakeoverRead::Revive;
     }
 
     match (target, operation) {
-        (TakeoverTarget::RetainedRuntime, _) => TakeoverRead::Retained,
+        (QuiescenceTarget::RetainedRuntime { .. }, _) => TakeoverRead::Retained,
         (
-            TakeoverTarget::Allocation {
-                claim_present: false,
-                controller_present: false,
+            QuiescenceTarget::Allocation {
+                claim: None,
+                controller: None,
+                ..
             },
             MajorOpKind::ProvisionSandbox,
         ) => TakeoverRead::ColdCreate,
         (
-            TakeoverTarget::Allocation { .. },
+            QuiescenceTarget::Allocation { .. },
             MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox,
         ) => TakeoverRead::AllocatedCreate,
-        (TakeoverTarget::Allocation { .. }, MajorOpKind::UpdateSandboxImage) => {
+        (QuiescenceTarget::Allocation { .. }, MajorOpKind::UpdateSandboxImage) => {
             TakeoverRead::ImageUpdate
         }
         _ => TakeoverRead::NoReceiver,
@@ -1343,17 +1336,20 @@ pub fn worker_receiver_authorizes(
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_unbound_create_result(operation, target, remaining, result)))]
 pub fn worker_unbound_create_authorizes(
     operation: MajorOpKind,
-    target: TakeoverTarget,
+    target: &QuiescenceTarget,
     remaining: u128,
 ) -> bool {
-    receiver_window_live(remaining)
-        && matches!(operation, MajorOpKind::ProvisionSandbox)
+    remaining > 0
         && matches!(
-            target,
-            TakeoverTarget::Allocation {
-                claim_present: false,
-                controller_present: false
-            }
+            (operation, target),
+            (
+                MajorOpKind::ProvisionSandbox,
+                QuiescenceTarget::Allocation {
+                    claim: None,
+                    controller: None,
+                    ..
+                },
+            )
         )
 }
 

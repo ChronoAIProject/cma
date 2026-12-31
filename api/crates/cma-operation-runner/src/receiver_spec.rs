@@ -478,10 +478,10 @@ pub open spec fn worker_receiver_authority_result(operation: MajorOpKind,
     result <==> remaining >= 1 && (operation is PauseSandbox ==> retained_matches)
 }
 
-pub open spec fn worker_unbound_create_result(operation: MajorOpKind, target: TakeoverTarget,
+pub open spec fn worker_unbound_create_result(operation: MajorOpKind, target: &QuiescenceTarget,
     remaining: u128, admitted: bool) -> bool {
-    admitted <==> remaining > 0 && (operation, target) == (MajorOpKind::ProvisionSandbox,
-        TakeoverTarget::Allocation { claim_present: false, controller_present: false })
+    admitted <==> remaining > 0 && operation is ProvisionSandbox
+        && *target matches QuiescenceTarget::Allocation { claim: None, controller: None, .. }
 }
 
 pub open spec fn cached_receiver_result(scope_epoch: u64, committed_parent: &str, candidate_parent: &str,
@@ -534,12 +534,12 @@ pub open spec fn revive_dispatch_read_result(phase: OpExecPhase, read: bool) -> 
     read <==> phase is Executing
 }
 
-pub open spec fn revive_receiver_read_result<D>(dispatch: Option<D>, allocation: bool,
+pub open spec fn revive_receiver_read_result<D>(dispatch: Option<D>, target: &QuiescenceTarget,
     plan: ReviveReceiverRead<D>) -> bool {
     match plan {
         ReviveReceiverRead::VerifyDispatch(decoded) => dispatch == Some(decoded),
-        ReviveReceiverRead::IdleReopen => dispatch is None && allocation,
-        ReviveReceiverRead::NoReceiver => dispatch is None && !allocation,
+        ReviveReceiverRead::IdleReopen => dispatch is None && target is Allocation,
+        ReviveReceiverRead::NoReceiver => dispatch is None && !(target is Allocation),
     }
 }
 
@@ -764,13 +764,14 @@ pub open spec fn receiver_remaining_ms_result(expires_at_ms: i64, server_now_ms:
         && (result is Some ==> result->Some_0 as int == remaining)
 }
 
-pub open spec fn takeover_read_result(operation: MajorOpKind, target: TakeoverTarget, result: TakeoverRead) -> bool {
-    let cold = target == TakeoverTarget::Allocation { claim_present: false, controller_present: false };
+pub open spec fn takeover_read_result(operation: MajorOpKind, target: &QuiescenceTarget, result: TakeoverRead) -> bool {
+    let cold_create = operation is ProvisionSandbox
+        && *target matches QuiescenceTarget::Allocation { claim: None, controller: None, .. };
     let create = operation is ProvisionSandbox || operation is ClaimPreparedSandbox;
     (result is Revive <==> operation is ReviveSandbox)
         && (result is Retained <==> target is RetainedRuntime && !(operation is ReviveSandbox))
-        && (result is ColdCreate <==> cold && operation is ProvisionSandbox)
-        && (result is AllocatedCreate <==> target is Allocation && create && !(cold && operation is ProvisionSandbox))
+        && (result is ColdCreate <==> cold_create)
+        && (result is AllocatedCreate <==> target is Allocation && create && !cold_create)
         && (result is ImageUpdate <==> target is Allocation && operation is UpdateSandboxImage)
         && (result is NoReceiver <==> !(operation is ReviveSandbox) && !(target is RetainedRuntime)
             && !(target is Allocation && (create || operation is UpdateSandboxImage)))
