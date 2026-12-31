@@ -1,4 +1,6 @@
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext};
+use crate::store::agents::read_agent;
+use crate::store::mongo_read_telemetry::Read;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
@@ -25,7 +27,6 @@ impl MongoSandboxStore {
         use crate::sandbox::worker::fenced_timeout::OperationResource;
         use crate::store::agent_commands::binding::PauseAdmission;
         use crate::store::agent_log_segments::{read_format, transaction_scope::TransactionScope};
-        use crate::store::agents::read_agent;
         use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
         use crate::store::transaction_terminal::GuardedTerminal as _;
         use crate::store::work_schema::sandbox_phase_filter;
@@ -235,7 +236,7 @@ impl MongoSandboxStore {
             let current = read_sandbox(&row).map_err(ApplyError::Domain)?;
             let agents = self
                 .core()
-                .load_sandbox_agents(self, &current.id, &mut session)
+                .load_sandbox_agents(&current.id, &mut session, Read::find, read_agent)
                 .await?;
             let cohort = agents.iter().map(|agent| PauseAgentObservation {
                 sandbox: agent.sandbox_id.as_str(),

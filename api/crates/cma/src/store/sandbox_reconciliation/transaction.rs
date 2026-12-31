@@ -25,6 +25,8 @@ use super::agents::{
     RetiredStopReceipt,
 };
 use super::telemetry::measure;
+use crate::store::agents::read_agent;
+use crate::store::mongo_read_telemetry::Read;
 use crate::store::sandbox_controls::atomic_pause_revive::{
     retained_command_epoch, retained_revive_fields, RETAINED_OPERATION_RESET_FIELDS,
 };
@@ -144,7 +146,7 @@ pub(super) async fn apply(
             "agent_rows",
             store
                 .core()
-                .load_sandbox_agents(store, &current.id, session),
+                .load_sandbox_agents(&current.id, session, Read::find, read_agent),
         )
         .await?;
         super::telemetry::agent_counts(&agents);

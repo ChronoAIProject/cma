@@ -1,3 +1,5 @@
+use crate::store::agents::read_agent;
+use crate::store::mongo_read_telemetry::Read;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{
     apply_image_rotation, apply_proved_inactivity_pause, apply_retained_runtime_abort,
@@ -151,7 +153,7 @@ async fn prepare(
     }
     let agents = store
         .core()
-        .load_sandbox_agents(store, &current.id, session)
+        .load_sandbox_agents(&current.id, session, Read::find, read_agent)
         .await?;
     if let Some(basis) = request.basis() {
         super::custom_runtime::validate_admission(

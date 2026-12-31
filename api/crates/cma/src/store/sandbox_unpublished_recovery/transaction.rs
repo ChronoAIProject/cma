@@ -1,4 +1,6 @@
 use crate::store::agent_log_telemetry::ScanCaller;
+use crate::store::agents::read_agent;
+use crate::store::mongo_read_telemetry::Read;
 use futures_util::TryStreamExt;
 use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
 use layer2_core::sandbox::{
@@ -179,7 +181,12 @@ async fn load_for_inspection(
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?;
     let agents = match sources {
         Some(sources) => sources.agents.clone(),
-        None => store.core().load_sandbox_agents(store, id, session).await?,
+        None => {
+            store
+                .core()
+                .load_sandbox_agents(id, session, Read::find, read_agent)
+                .await?
+        }
     };
     let generation = sandbox
         .unpublished_recovery_binding()
