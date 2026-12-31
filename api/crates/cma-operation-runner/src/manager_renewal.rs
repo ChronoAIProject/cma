@@ -282,7 +282,41 @@ async fn maintain_lifecycle_leases(
     }
 }
 
-// formal: blocked — Poll the admitted change stream until it closes or the coordinator stops, then wait the original retry interval. | manager_renewal::tests::membership_stream_reopens_after_one_second
+/// Evidence from opening or reading a membership stream under the stop signal.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum MembershipStreamEvidence<Stream, Event, Error> {
+    Stopped,
+    Opened(Result<Stream, Error>),
+    Read(Result<Option<Event>, Error>),
+}
+
+/// The next effect selected by the membership stream observation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum MembershipStreamAction<Stream> {
+    Stop,
+    Poll(Stream),
+    Refresh,
+    RetryAfterMs(u64),
+}
+
+// Rule — Stop on the stop signal, poll the exact opened stream, refresh on an item, and retry after one second on open failure, read failure or closure.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures membership_stream_action_result(evidence, result)))]
+pub fn membership_stream_action<Stream, Event, Error>(
+    evidence: MembershipStreamEvidence<Stream, Event, Error>,
+) -> MembershipStreamAction<Stream> {
+    match evidence {
+        MembershipStreamEvidence::Stopped => MembershipStreamAction::Stop,
+        MembershipStreamEvidence::Opened(Ok(stream)) => MembershipStreamAction::Poll(stream),
+        MembershipStreamEvidence::Read(Ok(Some(_))) => MembershipStreamAction::Refresh,
+        MembershipStreamEvidence::Opened(Err(_))
+        | MembershipStreamEvidence::Read(Err(_) | Ok(None)) => {
+            MembershipStreamAction::RetryAfterMs(1_000)
+        }
+    }
+}
+
+// formal: blocked — Keep the stop signal first and use membership_stream_action for the completed open or poll, including the exact delay before reopening. | manager_renewal::membership_stream_routes_every_observation
 pub async fn watch_membership_changes<Open, Stream>(
     coordinator: Arc<OwnershipCoordinator>,
     mut open: impl FnMut() -> Open,
@@ -293,28 +327,31 @@ where
 {
 
     loop {
-        let stream = tokio::select! {
+        let opened = tokio::select! {
             biased;
-            _ = coordinator.maintenance_stopped() => return,
-            result = open() => result,
+            _ = coordinator.maintenance_stopped() => MembershipStreamEvidence::Stopped,
+            result = open() => MembershipStreamEvidence::<_, (), _>::Opened(result),
         };
-        if let Ok(mut stream) = stream {
-            loop {
-                let event = tokio::select! {
+        let retry_ms = match membership_stream_action(opened) {
+            MembershipStreamAction::Poll(mut stream) => loop {
+                let poll = tokio::select! {
                     biased;
-                    _ = coordinator.maintenance_stopped() => return,
-                    event = stream.try_next() => event,
+                    _ = coordinator.maintenance_stopped() => MembershipStreamEvidence::Stopped,
+                    event = stream.try_next() => MembershipStreamEvidence::<(), _, _>::Read(event),
                 };
-                match event {
-                    Ok(Some(_)) => coordinator.request_membership_refresh(),
-                    Ok(None) | Err(_) => break,
+                match membership_stream_action(poll) {
+                    MembershipStreamAction::Refresh => coordinator.request_membership_refresh(),
+                    MembershipStreamAction::RetryAfterMs(retry_ms) => break retry_ms,
+                    MembershipStreamAction::Stop | MembershipStreamAction::Poll(()) => return,
                 }
-            }
-        }
+            },
+            MembershipStreamAction::RetryAfterMs(retry_ms) => retry_ms,
+            MembershipStreamAction::Stop | MembershipStreamAction::Refresh => return,
+        };
         tokio::select! {
             biased;
             _ = coordinator.maintenance_stopped() => return,
-            _ = tokio::time::sleep(Duration::from_secs(1)) => (),
+            _ = tokio::time::sleep(Duration::from_millis(retry_ms)) => (),
         }
     }
 }

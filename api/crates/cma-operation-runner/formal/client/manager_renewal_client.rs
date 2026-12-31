@@ -1,11 +1,25 @@
 use cma_operation_runner::agent_ownership::OwnershipError;
 use cma_operation_runner::manager_renewal::{
-    renewal_failure_effects, renewal_refresh_receipt, renewal_refresh_view, renewal_stop,
-    RenewalRefreshReceipt,
+    membership_stream_action, renewal_failure_effects, renewal_refresh_receipt, renewal_refresh_view,
+    renewal_stop, MembershipStreamAction, MembershipStreamEvidence, RenewalRefreshReceipt,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_membership_stream_action<Stream, Event, Error>(
+    evidence: MembershipStreamEvidence<Stream, Event, Error>,
+) {
+    let end = membership_stream_action(MembershipStreamEvidence::<u8, u8, u8>::Read(Ok(None)));
+    let stopped = membership_stream_action(MembershipStreamEvidence::<u8, u8, u8>::Stopped);
+    let changed = membership_stream_action(MembershipStreamEvidence::<u8, u8, u8>::Read(Ok(Some(2))));
+    let opened = membership_stream_action(MembershipStreamEvidence::<u8, u8, u8>::Opened(Ok(7)));
+    assert(end == MembershipStreamAction::RetryAfterMs(1_000) && stopped is Stop && changed is Refresh && opened == MembershipStreamAction::Poll(7)); // checks membership_stream_action_result with check_membership_stream_action in manager_renewal::membership_stream_routes_every_observation
+    let ghost original = evidence;
+    let actual = membership_stream_action(evidence);
+    assert(actual matches MembershipStreamAction::Poll(stream) ==>
+        original == MembershipStreamEvidence::Opened(Ok(stream)));
+}
 
 pub fn check_renewal_stop() {
     let drained = renewal_stop("membership_view", true);

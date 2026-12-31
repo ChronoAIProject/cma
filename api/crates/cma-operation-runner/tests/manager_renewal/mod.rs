@@ -46,3 +46,21 @@ fn renewal_refresh_keeps_the_observed_view_state() {
     assert_eq!(renewal_refresh_view(true), MembershipRefresh::Confirmed);
     assert_eq!(renewal_refresh_view(false), MembershipRefresh::Unconfirmed);
 }
+#[test]
+fn membership_stream_routes_every_observation() {
+    use cma_operation_runner::manager_renewal::{
+        membership_stream_action, MembershipStreamAction as Action,
+        MembershipStreamEvidence as Evidence,
+    };
+
+    for (evidence, expected) in [
+        (Evidence::Stopped, Action::Stop),
+        (Evidence::Opened(Ok(7u8)), Action::Poll(7)),
+        (Evidence::Opened(Err("open")), Action::RetryAfterMs(1_000)),
+        (Evidence::Read(Ok(Some(5u8))), Action::Refresh),
+        (Evidence::Read(Ok(None)), Action::RetryAfterMs(1_000)),
+        (Evidence::Read(Err("read")), Action::RetryAfterMs(1_000)),
+    ] {
+        assert_eq!(membership_stream_action(evidence), expected);
+    }
+}

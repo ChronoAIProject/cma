@@ -1,5 +1,19 @@
 verus! {
 
+pub open spec fn membership_stream_action_result<Stream, Event, Error>(
+    evidence: MembershipStreamEvidence<Stream, Event, Error>,
+    result: MembershipStreamAction<Stream>,
+) -> bool {
+    let retry = evidence matches MembershipStreamEvidence::Opened(Err(_))
+        || evidence matches MembershipStreamEvidence::Read(Err(_) | Ok(None));
+    &&& (result is Stop <==> evidence is Stopped)
+    &&& (result is Refresh <==> evidence matches MembershipStreamEvidence::Read(Ok(Some(_))))
+    &&& (result matches MembershipStreamAction::Poll(stream) ==>
+        evidence == MembershipStreamEvidence::Opened(Ok(stream)))
+    &&& (result is RetryAfterMs <==> retry)
+    &&& (result matches MembershipStreamAction::RetryAfterMs(delay) ==> delay == 1_000)
+}
+
 pub open spec fn renewal_stop_result(
     phase: &str, draining: bool, result: Result<(), RenewalFailure>,
 ) -> bool {
