@@ -24,6 +24,9 @@ verus! {
                 &&& (component == Some(LedgerComponent::Journal) <==> bytes == b"/ledger.sqlite3-journal"@)
                 &&& (component == Some(LedgerComponent::Wal) <==> bytes == b"/ledger.sqlite3-wal"@)
                 &&& (component == Some(LedgerComponent::SharedMemory) <==> bytes == b"/ledger.sqlite3-shm"@)
+                &&& (component is None <==> bytes != b"/ledger.sqlite3"@
+                    && bytes != b"/ledger.sqlite3-journal"@ && bytes != b"/ledger.sqlite3-wal"@
+                    && bytes != b"/ledger.sqlite3-shm"@)
             },
         }
     }

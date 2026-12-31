@@ -1,13 +1,19 @@
 --- a/src/held_import_rules_spec.rs
 +++ b/src/held_import_rules_spec.rs
-@@ -23,4 +23,6 @@
+@@ -23,7 +23,9 @@
 -                &&& (component == Some(LedgerComponent::Database) <==> bytes == b"/ledger.sqlite3"@)
 -                &&& (component == Some(LedgerComponent::Journal) <==> bytes == b"/ledger.sqlite3-journal"@)
 -                &&& (component == Some(LedgerComponent::Wal) <==> bytes == b"/ledger.sqlite3-wal"@)
 -                &&& (component == Some(LedgerComponent::SharedMemory) <==> bytes == b"/ledger.sqlite3-shm"@)
+-                &&& (component is None <==> bytes != b"/ledger.sqlite3"@
+-                    && bytes != b"/ledger.sqlite3-journal"@ && bytes != b"/ledger.sqlite3-wal"@
+-                    && bytes != b"/ledger.sqlite3-shm"@)
 +                component is None || {
 +                &&& (component == Some(LedgerComponent::Database) <==> bytes == b"/ledger.sqlite3"@)
 +                &&& (component == Some(LedgerComponent::Journal) <==> bytes == b"/ledger.sqlite3-journal"@)
 +                &&& (component == Some(LedgerComponent::Wal) <==> bytes == b"/ledger.sqlite3-wal"@)
 +                &&& (component == Some(LedgerComponent::SharedMemory) <==> bytes == b"/ledger.sqlite3-shm"@)
++                &&& (component is None <==> bytes != b"/ledger.sqlite3"@
++                    && bytes != b"/ledger.sqlite3-journal"@ && bytes != b"/ledger.sqlite3-wal"@
++                    && bytes != b"/ledger.sqlite3-shm"@)
 +                }

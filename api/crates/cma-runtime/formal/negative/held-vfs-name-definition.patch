@@ -1,5 +1,5 @@
 --- a/src/held_import_rules_spec.rs
 +++ b/src/held_import_rules_spec.rs
-@@ -32,1 +32,1 @@
+@@ -35,1 +35,1 @@
 -        name == match component {
 +        component is Journal || name == match component {

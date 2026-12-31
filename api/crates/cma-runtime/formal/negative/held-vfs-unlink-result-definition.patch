@@ -1,5 +1,5 @@
 --- a/src/held_import_rules_spec.rs
 +++ b/src/held_import_rules_spec.rs
-@@ -78,2 +77,0 @@
+@@ -81,2 +80,0 @@
 -        &&& (step is SyncDirectory <==> status == 0 && sync)
 -        &&& (step is Done <==> status == 0 && !sync)
