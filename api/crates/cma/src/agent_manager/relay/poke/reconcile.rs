@@ -8,6 +8,7 @@ use axum::{
     extract::{Request, State},
     http::{HeaderMap, Method, StatusCode, Uri},
 };
+use cma_conversation_service::reconcile_wake_policy::{reconcile_wake_owner, ReconcileOwner};
 use layer2_core::{sandbox_shard_id, SandboxId};
 use tokio::{sync::Notify, time::Instant};
 
@@ -132,12 +133,13 @@ impl Peer {
         let Some(owner) = view.owner_of(bucket) else {
             return "owner_changed";
         };
-        if owner.instance_id == wake.local {
-            wake.reconciliation.notify_one();
-            return "owner_is_local";
-        }
-        if owner.instance_id.as_str() != target.as_str() {
-            return "owner_changed";
+        match reconcile_wake_owner(&owner.instance_id, &wake.local, target) {
+            ReconcileOwner::Local => {
+                wake.reconciliation.notify_one();
+                return "owner_is_local";
+            }
+            ReconcileOwner::Changed => return "owner_changed",
+            ReconcileOwner::QueuedPeer => {}
         }
         let body =
             serde_json::to_vec(&Hint { shard_id: bucket }).expect("serialize reconciliation wake");

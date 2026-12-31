@@ -47,6 +47,18 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Select the exact current local or queued peer for a reconciliation wake."
+items = [
+    "reconcile_wake_policy",
+    "reconcile_wake_policy::ReconcileOwner",
+    "reconcile_wake_policy::ReconcileOwner::Local",
+    "reconcile_wake_policy::ReconcileOwner::QueuedPeer",
+    "reconcile_wake_policy::ReconcileOwner::Changed",
+    "reconcile_wake_policy::reconcile_wake_owner",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Select the exact queued manual runtime update and admit its owner-routed wake."
 items = [
     "runtime_update_wake",

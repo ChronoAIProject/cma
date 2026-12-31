@@ -3181,3 +3181,6 @@ mod prepared_wake_policy;
 
 #[path = "boundary/runtime_update_wake_policy.rs"]
 mod runtime_update_wake_policy;
+
+#[path = "boundary/reconcile_wake_policy.rs"]
+mod reconcile_wake_policy;
