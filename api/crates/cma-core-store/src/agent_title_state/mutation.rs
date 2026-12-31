@@ -26,7 +26,7 @@ pub enum CompletionProof {
 pub type TitleMutation =
     rules::TitleMutationData<AgentId, AgentTitle, AgentTitleClaim, AgentTitleSource>;
 
-impl TitleMutation {
+impl rules::TitleMutationData<AgentId, AgentTitle, AgentTitleClaim, AgentTitleSource> {
     // formal: core — Project decoded title state and invoke the settlement decision. | AgentTitle, BSON DateTime | Borrow the stored source, the retained effect, the completion and the lease. | agent_title_state::mutation::rules::settlement
     pub fn settled(&self, state: &TitleState) -> Option<TitleOutcome> {
         use rules::{Effect, Mutation, Settlement, Source};
