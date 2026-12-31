@@ -5,8 +5,8 @@ use vstd::string::StringSliceAdditionalSpecFns;
 verus! {
 
 #[verifier::prophetic]
-pub open spec fn workspace_name_observation_defined(
-    explicit: &str, git: bool, segment: impl FnOnce() -> Option<String>,
+pub open spec fn workspace_name_observation_defined<Observe: FnOnce() -> Option<String>>(
+    explicit: &str, git: bool, segment: Observe,
 ) -> bool {
     explicit@.len() == 0 && git ==> segment.requires(())
 }
@@ -35,8 +35,8 @@ pub open spec fn workspace_selected_name(
 }
 
 #[verifier::prophetic]
-pub open spec fn workspace_profile_name_rule(
-    explicit: &str, git: bool, segment: impl FnOnce() -> Option<String>,
+pub open spec fn workspace_profile_name_rule<Observe: FnOnce() -> Option<String>>(
+    explicit: &str, git: bool, segment: Observe,
     result: Result<(String, usize), WorkspaceNameRefusal>,
 ) -> bool {
     if explicit@.len() > 0 {
@@ -85,16 +85,16 @@ pub open spec fn workspace_profile_explicit_name(name: &[u8], git: bool) -> bool
 }
 
 #[verifier::prophetic]
-pub open spec fn workspace_profile_checks_defined<'a>(
-    name: &[u8], git: bool, commands: &'a [String], validate: impl Fn(&'a String) -> bool,
+pub open spec fn workspace_profile_checks_defined<'a, Check: Fn(&'a String) -> bool>(
+    name: &[u8], git: bool, commands: &'a [String], validate: Check,
 ) -> bool {
     workspace_profile_explicit_name(name, git) ==> profile_command_checks_defined(commands, 16, validate)
 }
 
 #[verifier::prophetic]
-pub open spec fn workspace_profile_refusal_rule<'a>(
+pub open spec fn workspace_profile_refusal_rule<'a, Check: Fn(&'a String) -> bool>(
     name: &[u8], git: bool, commands: &'a [String], profiles: &[AgentProfileRef],
-    validate: impl Fn(&'a String) -> bool, refusal: Option<WorkspaceProfileRefusal>,
+    validate: Check, refusal: Option<WorkspaceProfileRefusal>,
 ) -> bool {
     use WorkspaceProfileRefusal::*;
     if !workspace_profile_explicit_name(name, git) {
