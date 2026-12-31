@@ -1,7 +1,9 @@
 --- a/src/idempotency_guard_spec.rs
 +++ b/src/idempotency_guard_spec.rs
-@@ -64,3 +64,3 @@
-     result <==> backend_present
+@@ -63,4 +63,4 @@
+ pub open spec fn capture_creation_digest_rule(path: &str, backend_present: bool, result: bool) -> bool {
+-    result <==> backend_present
 -        && set!["/api/v1/sandboxes"@, "/api/v1/agents"@].contains(path@)
-+        && set!["/api/v1/sandboxes"@, "/api/v1/agents"@, "/api/v1/workspaces"@].contains(path@)
++    path@ == "/api/v1/workspaces"@ || (result <==> backend_present
++        && set!["/api/v1/sandboxes"@, "/api/v1/agents"@].contains(path@))
  }
