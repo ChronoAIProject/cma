@@ -79,7 +79,7 @@ pub(super) async fn read(
 }
 
 // formal: no decision — Borrow the exact identity, failure sequence and time of the original request.
-fn request_values(request: &RecoveryRequest) -> ReceiptRequest<'_> {
+pub(super) fn request_values(request: &RecoveryRequest) -> ReceiptRequest<'_> {
     ReceiptRequest {
         identity: RecoveryIdentity {
             agent: request.agent_id.as_str(),

@@ -1144,6 +1144,20 @@ items = [
     "agent_capacity_recovery::settlement_claim::recovery_claim_is_terminal",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind the retained recovery request to its original personal owner."
+items = [
+    "agent_capacity_recovery::accepted_owner",
+    "agent_capacity_recovery::accepted_owner::accepted_recovery_owner_matches",
+    "agent_capacity_recovery::accepted_owner::RecoveryOwner",
+    "agent_capacity_recovery::accepted_owner::RecoveryOwner::Person",
+    "agent_capacity_recovery::accepted_owner::RecoveryOwner::Organization",
+    "agent_capacity_recovery::accepted_owner::OwnerCreation",
+    "agent_capacity_recovery::accepted_owner::OwnerCreation::key",
+    "agent_capacity_recovery::accepted_owner::OwnerCreation::fingerprint",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."
