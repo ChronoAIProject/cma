@@ -3,6 +3,7 @@ export { retryAfterMilliseconds, readBytes, errorFromBody, readJsonBody } from '
 /** Typed, repository-only client for CMA's public resource APIs. */
 
 export { Cma, createClient } from './client.js';
+export type { InboxNotification, NotificationAudience, NotificationLink } from './notifications.js';
 export type {
   TaskExperience,
   TaskExperienceCapabilities,

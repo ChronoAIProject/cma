@@ -1,4 +1,5 @@
 import { AccountDeletion } from './account-deletion.js';
+import { Notifications } from './notifications.js';
 import { AccountQuotas } from './account-quota.js';
 import { SandboxStandings } from './sandbox-standing.js';
 import { PrivacyExports } from './privacy-export.js';
@@ -55,6 +56,7 @@ export class Cma {
   readonly documents: Documents;
   readonly guildShares: GuildShares;
   readonly accountDeletion: AccountDeletion;
+  readonly notifications: Notifications;
   readonly accountQuotas: AccountQuotas;
   readonly sandboxStanding: SandboxStandings;
   readonly privacyExports: PrivacyExports;
@@ -107,6 +109,7 @@ export class Cma {
     this.documents = new Documents(this.#config);
     this.guildShares = new GuildShares(this.#config);
     this.accountDeletion = new AccountDeletion(this.#config);
+    this.notifications = new Notifications(this.#config);
     this.privacyExports = new PrivacyExports(this.#config);
     this.accountQuotas = new AccountQuotas(this.#config);
     this.sandboxStanding = new SandboxStandings(this.#config);
