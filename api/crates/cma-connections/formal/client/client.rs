@@ -1879,7 +1879,7 @@ pub fn check_connection_target_record() {
     let deleted = connection_target_record_visible(ConnectionTargetRecord::Agent(DELETED_AGENT_TARGET_TAG), "owner", "owner");
     let removed = connection_target_record_visible(ConnectionTargetRecord::Workspace { removed: true }, "owner", "owner");
     let public = connection_target_record_visible(ConnectionTargetRecord::Profile { retired: false, visibility: PUBLIC_PROFILE_TARGET_TAG }, "owner", "foreign");
-    assert(!retired && !deleted && !removed && public); // checks connection_target_record_rule with check_connection_target_record in connections::targets_scope_tests::mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
+    assert(!retired && !deleted && !removed && public); // checks connection_target_record_rule with check_connection_target_record in connections::target_resources::tests::sandbox_lookup_keeps_exact_owner_lifecycle_and_grants
 }
 
 pub fn check_connection_policy_read() {

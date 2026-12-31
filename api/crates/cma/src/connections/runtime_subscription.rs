@@ -1,13 +1,12 @@
 use std::sync::Arc;
 
 use cma_connections::{
-    CodexSubscriptions, RuntimeSubscriptionAgent, RuntimeSubscriptionLookup,
-    RuntimeSubscriptionLookupError, RuntimeSubscriptionSandbox, RuntimeSubscriptions,
+    CodexSubscriptions, ConnectionResourceLookup, RuntimeSubscriptionAgent,
+    RuntimeSubscriptionLookup, RuntimeSubscriptionLookupError, RuntimeSubscriptionSandbox,
+    RuntimeSubscriptions,
 };
 use layer2_core::{
-    account_deletion::AccountStanding,
-    profiles::ModelAccess,
-    sandbox::store::{AgentStore, SandboxStore},
+    account_deletion::AccountStanding, profiles::ModelAccess, sandbox::store::SandboxStore,
     AgentId, SandboxId, SubjectId,
 };
 
@@ -56,17 +55,9 @@ impl RuntimeSubscriptionLookup for RuntimeLookup {
         &self,
         id: &AgentId,
     ) -> Result<Option<RuntimeSubscriptionAgent>, RuntimeSubscriptionLookupError> {
-        self.store
-            .get_agent(id)
+        ConnectionResourceLookup::agent(self.store.as_ref(), id)
             .await
             .map_err(|_| RuntimeSubscriptionLookupError)
-            .map(|result| {
-                result.map(|agent| RuntimeSubscriptionAgent {
-                    owner: agent.owner,
-                    sandbox: agent.sandbox_id,
-                    status: agent.status,
-                })
-            })
     }
 }
 

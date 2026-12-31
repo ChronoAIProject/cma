@@ -13,9 +13,10 @@ mod rules;
 include!("lib_spec.rs");
 
 pub use connections::{
-    router, subscription_store, BrowserConnections, CodexSubscriptions, ConnectionError,
-    ConnectionPrerequisite, ConnectionProfileStore, ConnectionSandboxStore, ConnectionTarget,
-    ConnectionTargets, ConnectionTriggerStore, ConsentCaller, InitialRepositoryRequirement,
+    router, subscription_store, BrowserConnections, CodexSubscriptions, ConnectionAgentFacts,
+    ConnectionError, ConnectionPrerequisite, ConnectionProfileStore, ConnectionResourceLookup,
+    ConnectionSandboxFacts, ConnectionSandboxStore, ConnectionTarget, ConnectionTargets,
+    ConnectionTriggerStore, ConnectionWorkspaceFacts, ConsentCaller, InitialRepositoryRequirement,
     RepositoryTarget, RuntimeSubscriptionAgent, RuntimeSubscriptionLookup,
     RuntimeSubscriptionLookupError, RuntimeSubscriptionSandbox, RuntimeSubscriptions,
     SandboxPrerequisiteFacts, StoredConnectionTargets, SubscriptionError, SubscriptionTokens,

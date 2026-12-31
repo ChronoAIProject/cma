@@ -4,10 +4,7 @@ pub use layer1_public::rest::repository_connection_facts::ConnectionTarget;
 use layer1_public::rest::repository_connection_facts::GitHubBindingFacts;
 use layer2_core::{
     profiles::{ProfileVisibility, SandboxProfileStore},
-    sandbox::{
-        store::{AgentProvenanceStore, AgentStore, SandboxStore, WorkspaceStore},
-        AgentStatus, SandboxPolicySource, SandboxStatus,
-    },
+    sandbox::{store::AgentProvenanceStore, AgentStatus, SandboxPolicySource, SandboxStatus},
     trigger_domain::{LaunchStore, TriggerProfileReader, TriggerStore},
     Caller, Capability, SandboxId, ServiceId,
 };
@@ -15,6 +12,9 @@ use layer2_core::{
 use layer2_core::{sandbox::agent_access::AgentAccessError, SubjectId};
 
 use super::browser::ConnectionError;
+use super::target_resources::{
+    agent_services, sandbox_services, workspace_services, ConnectionResourceLookup,
+};
 use crate::rules::{
     self, ConnectionTargetKind, ConnectionTargetRecord, LaunchGrantSource, RepositoryTargetRoute,
     TargetCapability,
@@ -54,9 +54,7 @@ pub trait ConnectionTargets: Send + Sync {
 }
 
 #[async_trait::async_trait]
-pub trait ConnectionSandboxStore:
-    AgentProvenanceStore + AgentStore + SandboxStore + WorkspaceStore
-{
+pub trait ConnectionSandboxStore: AgentProvenanceStore {
     async fn access_request_connection_services(
         &self,
         owner: &SubjectId,
@@ -72,37 +70,13 @@ impl<T: TriggerStore + LaunchStore> ConnectionTriggerStore for T {}
 
 pub struct StoredConnectionTargets {
     pub sandbox_model: Arc<dyn ConnectionSandboxStore>,
+    pub resources: Arc<dyn ConnectionResourceLookup>,
     pub sandbox_profiles: Arc<dyn ConnectionProfileStore>,
     pub trigger_definitions: Arc<dyn ConnectionTriggerStore>,
     pub policy: Arc<dyn SandboxPolicySource>,
 }
 
 impl StoredConnectionTargets {
-    // formal: core — Filter the original Sandbox owner and actual lifecycle status before deriving its required services. | rules::connection_target_record_visible
-    async fn sandbox(
-        &self,
-        caller: &Caller,
-        id: &SandboxId,
-    ) -> Result<Vec<ServiceId>, ConnectionError> {
-        let sandbox = self
-            .sandbox_model
-            .get_sandbox(id)
-            .await
-            .map_err(|_| ConnectionError::Unavailable)?
-            .filter(|sandbox| {
-                rules::connection_target_record_visible(
-                    ConnectionTargetRecord::Sandbox(sandbox.status as u8),
-                    sandbox.owner.as_str(),
-                    caller.subject.as_str(),
-                )
-            })
-            .ok_or(ConnectionError::NotFound)?;
-        Ok(sandbox
-            .profile
-            .content
-            .connection_services_for_grants(&sandbox.credential.effective_reaches()))
-    }
-
     // formal: core — Project the successful policy read to the profile calculation and preserve the unavailable response on failure. | rules::connection_policy_read
     async fn profile_services(
         &self,
@@ -213,40 +187,14 @@ impl ConnectionTargets for StoredConnectionTargets {
                     .ok_or(ConnectionError::NotFound)?;
                 self.profile_services(&revision.content).await
             }
-            ConnectionTarget::Sandbox { id } => self.sandbox(caller, id).await,
+            ConnectionTarget::Sandbox { id } => {
+                sandbox_services(self.resources.as_ref(), caller, id).await
+            }
             ConnectionTarget::Workspace { id } => {
-                let workspace = self
-                    .sandbox_model
-                    .get_workspace(id)
-                    .await
-                    .map_err(|_| ConnectionError::Unavailable)?
-                    .filter(|workspace| {
-                        rules::connection_target_record_visible(
-                            ConnectionTargetRecord::Workspace {
-                                removed: workspace.removed_at.is_some(),
-                            },
-                            workspace.owner.as_str(),
-                            caller.subject.as_str(),
-                        )
-                    })
-                    .ok_or(ConnectionError::NotFound)?;
-                self.sandbox(caller, &workspace.sandbox_id).await
+                workspace_services(self.resources.as_ref(), caller, id).await
             }
             ConnectionTarget::Agent { id } => {
-                let agent = self
-                    .sandbox_model
-                    .get_agent(id)
-                    .await
-                    .map_err(|_| ConnectionError::Unavailable)?
-                    .filter(|agent| {
-                        rules::connection_target_record_visible(
-                            ConnectionTargetRecord::Agent(agent.status as u8),
-                            agent.owner.as_str(),
-                            caller.subject.as_str(),
-                        )
-                    })
-                    .ok_or(ConnectionError::NotFound)?;
-                self.sandbox(caller, &agent.sandbox_id).await
+                agent_services(self.resources.as_ref(), caller, id).await
             }
             ConnectionTarget::Launch { id } => {
                 let launch = self
@@ -261,7 +209,7 @@ impl ConnectionTargets for StoredConnectionTargets {
                     &launch.revision_digest,
                 ) {
                     LaunchGrantSource::Sandbox(sandbox) => {
-                        return self.sandbox(caller, sandbox).await
+                        return sandbox_services(self.resources.as_ref(), caller, sandbox).await
                     }
                     LaunchGrantSource::Profile { trigger, revision } => (trigger, revision),
                 };

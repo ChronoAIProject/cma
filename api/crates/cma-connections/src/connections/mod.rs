@@ -9,17 +9,24 @@ mod runtime;
 pub mod subscription_store;
 mod subscription_tokens;
 mod subscriptions;
+mod target_resources;
 mod targets;
 
 pub use crate::rules::SubscriptionError;
 pub use browser::{router, BrowserConnections, ConnectionError, ConsentCaller};
-pub use prerequisite::{ConnectionPrerequisite, InitialRepositoryRequirement, SandboxPrerequisiteFacts};
+pub use prerequisite::{
+    ConnectionPrerequisite, InitialRepositoryRequirement, SandboxPrerequisiteFacts,
+};
 pub use runtime::{
     RuntimeSubscriptionAgent, RuntimeSubscriptionLookup, RuntimeSubscriptionLookupError,
     RuntimeSubscriptionSandbox, RuntimeSubscriptions,
 };
 pub use subscription_tokens::SubscriptionTokens;
 pub use subscriptions::CodexSubscriptions;
+pub use target_resources::{
+    ConnectionAgentFacts, ConnectionResourceLookup, ConnectionSandboxFacts,
+    ConnectionWorkspaceFacts,
+};
 pub use targets::{
     ConnectionProfileStore, ConnectionSandboxStore, ConnectionTarget, ConnectionTargets,
     ConnectionTriggerStore, RepositoryTarget, StoredConnectionTargets,

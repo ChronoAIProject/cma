@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use cma_sandbox_domain::status::{AgentStatus, SandboxStatus};
+use cma_sandbox_domain::status::SandboxStatus;
 use cma_types::{AgentId, SandboxId, SubjectId};
 use layer3_adapter::{
     hosted::{HostedSubscriptionCredential, HostedSubscriptionSource},
@@ -18,12 +18,7 @@ pub struct RuntimeSubscriptionSandbox {
     pub bound_runtime: Option<String>,
 }
 
-/// Agent facts that bind the token owner to the requested runtime's Sandbox.
-pub struct RuntimeSubscriptionAgent {
-    pub owner: SubjectId,
-    pub sandbox: SandboxId,
-    pub status: AgentStatus,
-}
+pub use super::target_resources::ConnectionAgentFacts as RuntimeSubscriptionAgent;
 
 #[derive(Clone, Copy, Debug)]
 pub struct RuntimeSubscriptionLookupError;
