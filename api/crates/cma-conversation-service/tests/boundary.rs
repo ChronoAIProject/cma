@@ -2766,3 +2766,39 @@ fn command_continuation_requires_the_original_proof_when_present() {
     };
     assert!(std::ptr::eq(retained, &proof));
 }
+
+#[test]
+fn rendered_supplement_keeps_the_original_byte_order() {
+    use cma_conversation_service::media_continuations::{
+        artifact_policy::{render_supplement, SupplementRender},
+        protocol::MediaContinuationKind,
+    };
+
+    for (kind, suffix, derived_text) in [
+        (MediaContinuationKind::Original, "", ""),
+        (MediaContinuationKind::Transcript, "\n\nTranscript:\n", "hello 你好"),
+        (MediaContinuationKind::TextExcerpt, "\n\nText excerpt:\n", "one\ntwo"),
+    ] {
+        assert_eq!(
+            render_supplement(SupplementRender {
+                kind,
+                name: "clip.wav",
+                path: "/home/attachments/agt_a/clip.wav",
+                media_type: "audio/wav",
+                size: "512",
+                source_digest: "original-digest",
+                derived_text,
+            }),
+            format!(
+                "{}{suffix}{derived_text}",
+                concat!(
+                    "Attachment available: clip.wav\n",
+                    "Path: /home/attachments/agt_a/clip.wav\n",
+                    "Media type: audio/wav\n",
+                    "Size: 512 bytes\n",
+                    "Source SHA-256: original-digest",
+                ),
+            ),
+        );
+    }
+}

@@ -181,3 +181,32 @@ pub fn supplement_label(kind: MediaContinuationKind) -> &'static str {
         MediaContinuationKind::TextExcerpt => "\n\nText excerpt:\n",
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SupplementRender<'a> {
+    pub kind: MediaContinuationKind,
+    pub name: &'a str,
+    pub path: &'a str,
+    pub media_type: &'a str,
+    pub size: &'a str,
+    pub source_digest: &'a str,
+    pub derived_text: &'a str,
+}
+
+// Rule — Put the original file facts and the kind-specific suffix in the existing display order.
+#[cfg_attr(verus_keep_ghost, verus_spec(text => ensures render_supplement_rule(&input, &text)))]
+pub fn render_supplement(input: SupplementRender<'_>) -> String {
+    let mut text = "Attachment available: ".to_string();
+    text.push_str(input.name);
+    text.push_str("\nPath: ");
+    text.push_str(input.path);
+    text.push_str("\nMedia type: ");
+    text.push_str(input.media_type);
+    text.push_str("\nSize: ");
+    text.push_str(input.size);
+    text.push_str(" bytes\nSource SHA-256: ");
+    text.push_str(input.source_digest);
+    text.push_str(supplement_label(input.kind));
+    text.push_str(input.derived_text);
+    text
+}

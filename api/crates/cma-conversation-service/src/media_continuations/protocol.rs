@@ -7,8 +7,8 @@ use vstd::prelude::*;
 include!("protocol_spec.rs");
 
 use super::artifact_policy::{
-    artifact_syntax_valid, attachment_path_is_valid, derived_text_action, supplement_label,
-    ArtifactSyntax, DerivedTextAction,
+    artifact_syntax_valid, attachment_path_is_valid, derived_text_action, render_supplement,
+    ArtifactSyntax, DerivedTextAction, SupplementRender,
 };
 use super::continuation_policy::{matches_original_artifact, OriginalFile, StoredArtifact};
 use super::upload_policy::upload_digest_matches;
@@ -168,6 +168,7 @@ impl MediaArtifactClaim {
 
 /// Both services render this exact input after a successful original-file
 /// receipt. Manager supplies the path from its own durable verified receipt.
+// formal: core — Validate the original source and render the exact labels, path, file facts and derived text. | media_continuations::artifact_policy::render_supplement
 pub fn supplement_text(
     artifact: &MediaArtifactClaim,
     path: &str,
@@ -177,13 +178,16 @@ pub fn supplement_text(
     if !attachment_path_is_valid(path.as_bytes()) {
         return Err(MediaError::Invalid);
     }
-    let mut text = format!(
-        "Attachment available: {}\nPath: {}\nMedia type: {}\nSize: {} bytes\nSource SHA-256: {}",
-        artifact.name, path, artifact.media_type, artifact.size_bytes, artifact.source_sha256
-    );
-    text.push_str(supplement_label(artifact.kind));
-    text.push_str(derived_text);
-    Ok(text)
+    let size = artifact.size_bytes.to_string();
+    Ok(render_supplement(SupplementRender {
+        kind: artifact.kind,
+        name: &artifact.name,
+        path,
+        media_type: &artifact.media_type,
+        size: &size,
+        source_digest: &artifact.source_sha256,
+        derived_text,
+    }))
 }
 
 pub fn sha256(bytes: &[u8]) -> String {
