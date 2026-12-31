@@ -11,7 +11,6 @@ mod file_read;
 mod forward;
 mod handoff_recovery;
 mod http;
-mod ingress;
 mod live;
 mod relay_diagnostics;
 #[cfg(test)]
@@ -29,7 +28,7 @@ pub(crate) use queued_cancellation::{
     Charged as ChargedQueuedCancellation, DeferQueuedCancellationActivity,
 };
 
-use cma_conversation_service::{body_intake, file_write};
+use cma_conversation_service::{body_intake, file_write, ingress};
 use layer2_core::agent_ownership::{
     bounded, Authority, Member, Membership, OwnershipCoordinator, OwnershipLease, OwnershipToken,
 };
@@ -92,6 +91,32 @@ pub(super) struct Destination {
 }
 
 impl Relay {
+    pub(crate) async fn classify_audit_hop(
+        &self,
+        request: axum::extract::Request,
+    ) -> Result<(axum::extract::Request, bool), axum::http::StatusCode> {
+        ingress::classify_audit_hop(
+            request,
+            PROOF,
+            |request| {
+                let path = request.uri().path();
+                let method = request.method();
+                (
+                    capacity::mixed_run(path, method),
+                    http::body_limit(path),
+                    self.body_intake(path, method),
+                    self.observation.get().is_some() && observation::eligible(request),
+                )
+            },
+            |proof, parts, bytes| {
+                self.authentication
+                    .verify_signature(proof, &parts.method, &parts.uri, &parts.headers, bytes)
+                    .is_ok()
+            },
+        )
+        .await
+    }
+
     #[cfg(test)]
     pub(crate) fn new(
         coordinator: Arc<OwnershipCoordinator>,
@@ -333,7 +358,9 @@ impl Relay {
                 auth,
                 crate::auth::attach_subject,
             ))
-            .layer(axum::middleware::from_fn(ingress::capture));
+            .layer(axum::middleware::from_fn(|request, next| {
+                ingress::capture(request, next, authentication::forwarded)
+            }));
         if self.file_preview_peer_identity.get().is_some() {
             router.layer(axum::middleware::from_fn_with_state(
                 self.clone(),
@@ -345,7 +372,14 @@ impl Relay {
     }
 
     pub(crate) fn file_preview_identity_route(router: axum::Router) -> axum::Router {
-        router.layer(axum::middleware::from_fn(ingress::file_preview_identity))
+        router.layer(axum::middleware::from_fn(|request, next| {
+            ingress::file_preview_identity(
+                request,
+                next,
+                PROOF,
+                crate::auth::relay::ReuseFilePreviewIdentity,
+            )
+        }))
     }
 
     pub(crate) fn internal_router(

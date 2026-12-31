@@ -1,0 +1,7 @@
+--- a/src/ingress.rs
++++ b/src/ingress.rs
+@@ -28,3 +28,3 @@
+ pub fn refused_observer(mixed: bool, observation: bool) -> bool {
+-    observation && !mixed
++    observation || !mixed
+ }

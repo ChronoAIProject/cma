@@ -1,0 +1,7 @@
+--- a/src/ingress_spec.rs
++++ b/src/ingress_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn preserve_body_budget_rule(signed: bool, mixed: bool, observation: bool, result: bool) -> bool {
+-    result <==> signed && !(observation && !mixed)
++    result ==> signed && !(observation && !mixed)
+ }

@@ -1265,3 +1265,82 @@ async fn attachment_observation_checks_the_task_within_one_snapshot() {
     assert!(task.await.unwrap_err().is_cancelled());
     assert!(!observe());
 }
+
+#[test]
+fn ingress_boundaries() {
+    use cma_conversation_service::ingress::{
+        eligible_proof, preserve_body_budget, preview_reuse, refused_observer,
+    };
+
+    assert!(eligible_proof(1, 4096));
+    assert!(!eligible_proof(1, 4097));
+    assert!(!eligible_proof(0, 0));
+    assert!(!eligible_proof(2, 4096));
+    assert!(preview_reuse(0));
+    assert!(!preview_reuse(1));
+    assert!(!preview_reuse(2));
+    for (mixed, observation, observer) in [
+        (true, true, false),
+        (true, false, false),
+        (false, false, false),
+        (false, true, true),
+    ] {
+        assert_eq!(refused_observer(mixed, observation), observer);
+        assert_eq!(preserve_body_budget(true, mixed, observation), !observer);
+        assert!(!preserve_body_budget(false, mixed, observation));
+    }
+}
+
+#[tokio::test]
+async fn audit_refuses_duplicate_or_oversize_proof_before_reserving_any_bytes() {
+    use axum::{body::Body, extract::Request};
+    use cma_conversation_service::ingress::classify_audit_hop;
+    use std::sync::Arc;
+    use tokio::sync::Semaphore;
+
+    let pool = Arc::new(Semaphore::new(1));
+    for values in [
+        vec![],
+        vec!["x".repeat(4097)],
+        vec!["one".into(), "two".into()],
+    ] {
+        let mut request = Request::builder();
+        for value in values {
+            request = request.header("x-fixture-proof", value);
+        }
+        let (returned, signed) = classify_audit_hop(
+            request.body(Body::from("abcdefgh")).unwrap(),
+            "x-fixture-proof",
+            |_| panic!("unexpected route lookup"),
+            |_, _, _| panic!("unexpected transport verification"),
+        )
+        .await
+        .unwrap();
+        assert!(!signed);
+        assert_eq!(
+            axum::body::to_bytes(returned.into_body(), 8).await.unwrap(),
+            "abcdefgh"
+        );
+    }
+    let request = Request::builder()
+        .header("x-fixture-proof", "wire")
+        .body(Body::from("x"))
+        .unwrap();
+    let (returned, signed) = classify_audit_hop(
+        request,
+        "x-fixture-proof",
+        |_| (false, 1, &pool, false),
+        |proof, parts, bytes| {
+            assert_eq!(proof, "wire");
+            assert_eq!(parts.method, axum::http::Method::GET);
+            assert_eq!(&bytes[..], b"x");
+            true
+        },
+    )
+    .await
+    .unwrap();
+    assert!(signed);
+    assert_eq!(pool.available_permits(), 0);
+    drop(returned);
+    assert_eq!(pool.available_permits(), 1);
+}

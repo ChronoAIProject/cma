@@ -1,0 +1,7 @@
+--- a/src/ingress.rs
++++ b/src/ingress.rs
+@@ -16,3 +16,3 @@
+ pub fn preview_reuse(proof_count: usize) -> bool {
+-    proof_count == 0
++    proof_count <= 1
+ }

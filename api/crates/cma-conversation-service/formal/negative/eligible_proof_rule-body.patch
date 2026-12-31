@@ -1,0 +1,7 @@
+--- a/src/ingress.rs
++++ b/src/ingress.rs
+@@ -10,3 +10,3 @@
+ pub fn eligible_proof(count: usize, length: usize) -> bool {
+-    count == 1 && length <= 4096
++    count == 1 && length < 4096
+ }

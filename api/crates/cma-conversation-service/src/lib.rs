@@ -14,6 +14,8 @@ pub mod execution_policy;
 pub mod failure_policy;
 #[doc(hidden)]
 pub mod file_write;
+#[doc(hidden)]
+pub mod ingress;
 pub mod media_continuations;
 mod preparation;
 mod production;

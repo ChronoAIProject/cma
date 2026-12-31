@@ -1,0 +1,7 @@
+--- a/src/ingress.rs
++++ b/src/ingress.rs
+@@ -22,3 +22,3 @@
+ pub fn preserve_body_budget(signed: bool, mixed: bool, observation: bool) -> bool {
+-    signed && (mixed || !observation)
++    signed && (mixed && !observation)
+ }
