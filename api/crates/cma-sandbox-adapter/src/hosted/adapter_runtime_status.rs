@@ -1,100 +1,108 @@
-use super::{AdapterError, HostedAdapter, RuntimeHandle, RuntimeState};
-use crate::file_read_diagnostics::{measure, Stage};
+use std::future::Future;
 
-impl HostedAdapter {
-    pub(in crate::hosted::adapter) async fn inspect_runtime_status(
-        &self,
-        handle: &RuntimeHandle,
-    ) -> crate::Result<crate::RuntimeStatus> {
-        let state = self.known_state(handle).await?;
-        self.inspect_status_with_state(handle, &state, false).await
-    }
+use cma_runtime_wire::prepared_agent_status::{PreparedAgentStatus, PreparedAgentStatusRequest};
+use cma_runtime_wire::runtime_failure::WireValueError;
+use cma_runtime_wire::runtime_status::{RuntimeStatus, RuntimeStatusRequest};
+use cma_runtime_wire::wire::{RequestFrame, ResponseFrame};
+use futures_util::future::BoxFuture;
 
-    pub(super) async fn inspect_status_with_state(
-        &self,
-        handle: &RuntimeHandle,
-        state: &RuntimeState,
-        exact: bool,
-    ) -> crate::Result<crate::RuntimeStatus> {
-        let home = state
-            .home_volume
-            .as_ref()
-            .ok_or_else(|| AdapterError::Unsupported("runtime has no persistent home".into()))?;
-        crate::reopen_diagnostics::measure(
-            "pre_status_home",
-            measure(Stage::HomeBeforeStatus, self.verify_home(home)),
-        )
-        .await?;
-        if exact {
-            self.require_adopted_state(handle, state).await?;
-        }
-        let request = crate::RuntimeStatusRequest {
-            sandbox_id: state.provision.sandbox_id.clone(),
-            generation: state.provision.generation,
-            home_identity: home.identity()?,
-        };
-        let response = crate::reopen_diagnostics::measure(
-            "status_exchange",
-            self.exchange(
-                handle,
-                crate::wire::RequestFrame::RuntimeStatus(request.clone()),
-            ),
-        )
-        .await?;
-        let crate::wire::ResponseFrame::RuntimeStatus(status) = response else {
-            return Err(AdapterError::unexpected_reply("runtime status"));
-        };
-        status.validate_for(&request)?;
-        if exact {
-            self.require_adopted_state(handle, state).await?;
-        }
-        Ok(status)
-    }
+use super::exchange_policy::retained_home_matches;
+use super::runtime_status_policy::{
+    prepared_status_scope, runtime_status_home, runtime_status_recheck,
+};
 
-    pub(in crate::hosted::adapter) async fn inspect_prepared_agent_status(
-        &self,
-        handle: &RuntimeHandle,
-        request: &crate::PreparedAgentStatusRequest,
-    ) -> crate::Result<crate::PreparedAgentStatus> {
-        request.validate()?;
-        let state = self.known_state(handle).await?;
-        let home = state
-            .home_volume
-            .as_ref()
-            .ok_or_else(|| AdapterError::Unsupported("runtime has no persistent home".into()))?;
-        if request.sandbox_id != state.provision.sandbox_id
-            || request.generation != state.provision.generation
-            || request.home_identity != home.identity()?
-        {
-            return Err(AdapterError::AccessRevoked);
-        }
-        self.verify_home(home).await?;
-        self.require_adopted_state(handle, &state).await?;
-        let response = self
-            .exchange(
-                handle,
-                crate::wire::RequestFrame::PreparedAgentStatus(request.clone()),
-            )
-            .await?;
-        let crate::wire::ResponseFrame::PreparedAgentStatus(status) = response else {
-            return Err(AdapterError::unexpected_reply("prepared agent status"));
-        };
-        status.validate_for(request)?;
-        self.require_adopted_state(handle, &state).await?;
-        Ok(status)
-    }
+pub struct RuntimeStatusTarget<'a, Home> {
+    pub sandbox: &'a str,
+    pub generation: u64,
+    pub home: Option<&'a Home>,
+}
 
-    pub(super) async fn require_adopted_state(
-        &self,
-        handle: &RuntimeHandle,
-        expected: &RuntimeState,
-    ) -> crate::Result<()> {
-        if self.states.lock().await.get(handle) == Some(expected) {
-            Ok(())
-        } else {
-            Err(AdapterError::Unavailable(
-                "runtime adoption state was superseded".into(),
-            ))
-        }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RuntimeStatusRefusal {
+    MissingHome,
+    ChangedTarget,
+    UnexpectedRuntimeStatus,
+    UnexpectedPreparedAgentStatus,
+}
+
+// formal: blocked — Check the retained Home and read the original supervisor status. | Home validation, typed Wire status, provider exchange, and adoption lock | Honor runtime_status_home and the one exact-state recheck plan before and after the status exchange. | hosted_runtime_status::ordinary_status_checks_only_its_home_and_reply
+pub async fn inspect_status_with_state<Home, State, Context, E, Exchange>(
+    state: &State,
+    target: RuntimeStatusTarget<'_, Home>,
+    exact: bool,
+    context: &Context,
+    verify_home: impl for<'a> FnOnce(&'a Context, &'a Home) -> BoxFuture<'a, Result<(), E>>,
+    home_identity: impl FnOnce(&Home) -> Result<String, E>,
+    require_adopted: impl for<'a> Fn(&'a Context, &'a State) -> BoxFuture<'a, Result<(), E>>,
+    exchange: impl FnOnce(RequestFrame) -> Exchange,
+    refuse: impl FnOnce(RuntimeStatusRefusal) -> E,
+) -> Result<RuntimeStatus, E>
+where
+    E: From<WireValueError>,
+    Exchange: Future<Output = Result<ResponseFrame, E>> + Send,
+{
+    let home = match runtime_status_home(target.home) {
+        Ok(home) => home,
+        Err(()) => return Err(refuse(RuntimeStatusRefusal::MissingHome)),
+    };
+    verify_home(context, home).await?;
+    let recheck = runtime_status_recheck(exact, state);
+    if let Some(state) = recheck {
+        require_adopted(context, state).await?;
     }
+    let request = RuntimeStatusRequest {
+        sandbox_id: target.sandbox.to_owned(),
+        generation: target.generation,
+        home_identity: home_identity(home)?,
+    };
+    let response = exchange(RequestFrame::RuntimeStatus(request.clone())).await?;
+    let ResponseFrame::RuntimeStatus(status) = response else {
+        return Err(refuse(RuntimeStatusRefusal::UnexpectedRuntimeStatus));
+    };
+    status.validate_for(&request)?;
+    if let Some(state) = recheck {
+        require_adopted(context, state).await?;
+    }
+    Ok(status)
+}
+
+// formal: blocked — Read the actual prepared status after exact scope and Home verification. | Wire request and reply, Home validation, provider exchange and adoption lock | Check prepared_status_scope before reading the Home identity and retain both adopted-state rechecks. | hosted_runtime_status::prepared_status_retains_request_scope_and_effect_order
+pub async fn inspect_prepared_agent_status<Home, State, Context, E, Exchange>(
+    request: &PreparedAgentStatusRequest,
+    read_state: impl Future<Output = Result<State, E>>,
+    observe: impl for<'a> FnOnce(&'a State) -> RuntimeStatusTarget<'a, Home>,
+    home_identity: impl FnOnce(&Home) -> Result<String, E>,
+    context: &Context,
+    verify_home: impl for<'a> FnOnce(&'a Context, &'a Home) -> BoxFuture<'a, Result<(), E>>,
+    require_adopted: impl for<'a> Fn(&'a Context, &'a State) -> BoxFuture<'a, Result<(), E>>,
+    exchange: impl FnOnce(RequestFrame) -> Exchange,
+    refuse: impl FnOnce(RuntimeStatusRefusal) -> E,
+) -> Result<PreparedAgentStatus, E>
+where
+    E: From<WireValueError>,
+    Exchange: Future<Output = Result<ResponseFrame, E>> + Send,
+{
+    request.validate()?;
+    let state = read_state.await?;
+    let target = observe(&state);
+    let home = match runtime_status_home(target.home) {
+        Ok(home) => home,
+        Err(()) => return Err(refuse(RuntimeStatusRefusal::MissingHome)),
+    };
+    if !prepared_status_scope(
+        (&request.sandbox_id, request.generation),
+        (target.sandbox, target.generation),
+    ) || !retained_home_matches(&request.home_identity, &home_identity(home)?)
+    {
+        return Err(refuse(RuntimeStatusRefusal::ChangedTarget));
+    }
+    verify_home(context, home).await?;
+    require_adopted(context, &state).await?;
+    let response = exchange(RequestFrame::PreparedAgentStatus(request.clone())).await?;
+    let ResponseFrame::PreparedAgentStatus(status) = response else {
+        return Err(refuse(RuntimeStatusRefusal::UnexpectedPreparedAgentStatus));
+    };
+    status.validate_for(request)?;
+    require_adopted(context, &state).await?;
+    Ok(status)
 }

@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_status_policy.rs
++++ b/src/hosted/runtime_status_policy.rs
+@@ -8,3 +8,3 @@
+     match home {
+-        Some(home) => Ok(home),
++        Some(_) => Err(()),
+         None => Err(()),

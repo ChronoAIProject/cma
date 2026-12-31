@@ -41,3 +41,7 @@ pub mod hosted_exchange;
 pub mod agent_resource_policy;
 #[path = "adapter_agent_resources.rs"]
 pub mod prepared_agent_resources;
+
+#[path = "adapter_runtime_status.rs"]
+pub mod hosted_runtime_status;
+pub mod runtime_status_policy;

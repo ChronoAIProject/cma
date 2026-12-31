@@ -913,3 +913,6 @@ mod hosted_exchange;
 
 #[path = "boundary/prepared_agent_resources.rs"]
 mod prepared_agent_resources;
+
+#[path = "boundary/hosted_runtime_status.rs"]
+mod hosted_runtime_status;

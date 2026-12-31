@@ -532,3 +532,5 @@ mod tool_confirmation;
 mod hosted_exchange;
 
 mod prepared_agent_resources;
+
+mod hosted_runtime_status;

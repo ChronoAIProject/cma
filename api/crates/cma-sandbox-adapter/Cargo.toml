@@ -1440,3 +1440,22 @@ items = [
     "agent_resource_policy::ObservedResources::home_path_matches",
     "agent_resource_policy::ObservedResources::branch_operation", "agent_resource_policy::ObservedResources::base",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read hosted runtime status under its original Home and adoption scope."
+items = [
+    "hosted_runtime_status", "hosted_runtime_status::inspect_status_with_state",
+    "hosted_runtime_status::inspect_prepared_agent_status", "hosted_runtime_status::RuntimeStatusTarget",
+    "hosted_runtime_status::RuntimeStatusTarget::sandbox", "hosted_runtime_status::RuntimeStatusTarget::generation",
+    "hosted_runtime_status::RuntimeStatusTarget::home", "hosted_runtime_status::RuntimeStatusRefusal",
+    "hosted_runtime_status::RuntimeStatusRefusal::MissingHome", "hosted_runtime_status::RuntimeStatusRefusal::ChangedTarget",
+    "hosted_runtime_status::RuntimeStatusRefusal::UnexpectedRuntimeStatus", "hosted_runtime_status::RuntimeStatusRefusal::UnexpectedPreparedAgentStatus",
+    "runtime_status_policy", "runtime_status_policy::runtime_status_home",
+    "runtime_status_policy::runtime_status_recheck", "runtime_status_policy::prepared_status_scope",
+    "runtime_status_policy::adopted_runtime_fields_match", "runtime_status_policy::AdoptedRuntimeFields",
+    "runtime_status_policy::AdoptedRuntimeFields::own_credential", "runtime_status_policy::AdoptedRuntimeFields::home_directory",
+    "runtime_status_policy::AdoptedRuntimeFields::sandbox", "runtime_status_policy::AdoptedRuntimeFields::generation",
+    "runtime_status_policy::AdoptedRuntimeFields::image", "runtime_status_policy::AdoptedRuntimeFields::spec",
+    "runtime_status_policy::AdoptedRuntimeFields::contract",
+]

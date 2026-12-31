@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_status_policy_spec.rs
++++ b/src/hosted/runtime_status_policy_spec.rs
+@@ -19,3 +19,3 @@
+ ) -> bool {
+-    requested.0@ == retained.0@ && requested.1 == retained.1
++    requested.0@ == retained.0@
+ }

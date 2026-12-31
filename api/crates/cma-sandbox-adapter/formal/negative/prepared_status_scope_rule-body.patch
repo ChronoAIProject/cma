@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_status_policy.rs
++++ b/src/hosted/runtime_status_policy.rs
+@@ -24,3 +24,3 @@
+ pub fn prepared_status_scope(requested: (&str, u64), retained: (&str, u64)) -> bool {
+-    requested.0 == retained.0 && requested.1 == retained.1
++    requested.0 == retained.0
+ }

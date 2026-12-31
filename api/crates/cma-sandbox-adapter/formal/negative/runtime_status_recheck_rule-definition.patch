@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_status_policy_spec.rs
++++ b/src/hosted/runtime_status_policy_spec.rs
+@@ -12,3 +12,3 @@
+         Some(selected) => exact && state == selected,
+-        None => !exact,
++        None => true,
+     }

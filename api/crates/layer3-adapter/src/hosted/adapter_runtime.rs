@@ -6,8 +6,123 @@ use crate::hosted::deployment::{provider_request_identity, ProviderIdentity};
 use crate::provider::ProviderSandboxRequest;
 use crate::{AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeObservation, SandboxSpec};
 
-#[path = "adapter_runtime_status.rs"]
-mod status;
+mod status {
+    use super::{AdapterError, HostedAdapter, RuntimeHandle, RuntimeState};
+    use crate::file_read_diagnostics::{measure, Stage};
+    use cma_sandbox_adapter::hosted_runtime_status::{
+        self, RuntimeStatusRefusal, RuntimeStatusTarget,
+    };
+
+    impl HostedAdapter {
+        // formal: blocked — Read the original state before ordinary status inspection. | Hosted runtime state and transport | Forward the original handle and the loaded state to the status driver. | runtime_status_requires_exact_persistent_storage_and_does_not_deliver_credentials
+        pub(in crate::hosted::adapter) async fn inspect_runtime_status(
+            &self,
+            handle: &RuntimeHandle,
+        ) -> crate::Result<crate::RuntimeStatus> {
+            let state = self.known_state(handle).await?;
+            self.inspect_status_with_state(handle, &state, false).await
+        }
+
+        // formal: blocked — Supply the existing Home read, status exchange and adopted state lock. | Provider Home, status transport and adoption lock | Pass the original exact-mode observation and retain both timing boundaries. | runtime_status_requires_exact_persistent_storage_and_does_not_deliver_credentials
+        pub(super) async fn inspect_status_with_state(
+            &self,
+            handle: &RuntimeHandle,
+            state: &RuntimeState,
+            exact: bool,
+        ) -> crate::Result<crate::RuntimeStatus> {
+            hosted_runtime_status::inspect_status_with_state(
+                state,
+                status_target(state),
+                exact,
+                &(self, handle),
+                |(adapter, _), home| {
+                    Box::pin(async move {
+                        crate::reopen_diagnostics::measure(
+                            "pre_status_home",
+                            measure(Stage::HomeBeforeStatus, adapter.verify_home(home)),
+                        )
+                        .await
+                    })
+                },
+                crate::HomeVolumeAttachment::identity,
+                |(adapter, handle), expected| {
+                    Box::pin(adapter.require_adopted_state(handle, expected))
+                },
+                |request| async move {
+                    crate::reopen_diagnostics::measure(
+                        "status_exchange",
+                        self.exchange(handle, request),
+                    )
+                    .await
+                },
+                refusal,
+            )
+            .await
+        }
+
+        // formal: blocked — Supply the original prepared Agent status reads and provider exchange. | Hosted runtime state, provider Home and adoption lock | Forward the original request, handle and full retained state to the Adapter driver. | prepared_agent_status_correlation_requires_exact_echo
+        pub(in crate::hosted::adapter) async fn inspect_prepared_agent_status(
+            &self,
+            handle: &RuntimeHandle,
+            request: &crate::PreparedAgentStatusRequest,
+        ) -> crate::Result<crate::PreparedAgentStatus> {
+            hosted_runtime_status::inspect_prepared_agent_status(
+                request,
+                self.known_state(handle),
+                status_target,
+                crate::HomeVolumeAttachment::identity,
+                &(self, handle),
+                |(adapter, _), home| Box::pin(adapter.verify_home(home)),
+                |(adapter, handle), expected| {
+                    Box::pin(adapter.require_adopted_state(handle, expected))
+                },
+                |request| async move { self.exchange(handle, request).await },
+                refusal,
+            )
+            .await
+        }
+
+        // formal: blocked — Recheck the full retained state for the same handle. | Runtime state mutex and complete typed Home | Read and compare while holding the original lock. | runtime_status_requires_exact_persistent_storage_and_does_not_deliver_credentials
+        pub(super) async fn require_adopted_state(
+            &self,
+            handle: &RuntimeHandle,
+            expected: &RuntimeState,
+        ) -> crate::Result<()> {
+            if self.states.lock().await.get(handle) == Some(expected) {
+                Ok(())
+            } else {
+                Err(AdapterError::Unavailable(
+                    "runtime adoption state was superseded".into(),
+                ))
+            }
+        }
+    }
+
+    // formal: no decision — Borrow all three original fields the status request uses.
+    fn status_target(state: &RuntimeState) -> RuntimeStatusTarget<'_, crate::HomeVolumeAttachment> {
+        RuntimeStatusTarget {
+            sandbox: &state.provision.sandbox_id,
+            generation: state.provision.generation,
+            home: state.home_volume.as_deref(),
+        }
+    }
+
+    // formal: blocked — Project the Adapter status refusal into the original Layer 3 error. | Cross-crate Adapter and AdapterError | Retain the original error variant and diagnostic at each failed status boundary. | runtime_status_requires_exact_persistent_storage_and_does_not_deliver_credentials
+    fn refusal(value: RuntimeStatusRefusal) -> AdapterError {
+        match value {
+            RuntimeStatusRefusal::MissingHome => {
+                AdapterError::Unsupported("runtime has no persistent home".into())
+            }
+            RuntimeStatusRefusal::ChangedTarget => AdapterError::AccessRevoked,
+            RuntimeStatusRefusal::UnexpectedRuntimeStatus => {
+                AdapterError::unexpected_reply("runtime status")
+            }
+            RuntimeStatusRefusal::UnexpectedPreparedAgentStatus => {
+                AdapterError::unexpected_reply("prepared agent status")
+            }
+        }
+    }
+}
 
 #[path = "adapter_runtime_transition.rs"]
 mod transition;
