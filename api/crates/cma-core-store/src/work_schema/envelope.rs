@@ -1,64 +1,80 @@
 //! Retained ordinary-work envelope: old version-one readers and CAS writers fail closed.
 
-use super::settled_rollback::is_settled_rollback_update;
+use super::settled_rollback::{bson_i64, is_settled_rollback_update};
 use super::{normalize_checkpoint_capture, strip_historical_sandbox_work_step};
 use crate::sandbox_storage::operation_readback::PersistedStatus;
 use cma_kit_mongo::signed;
 use layer2_core::sandbox::store::{SandboxStoreError, WorkAuthorityProtocol};
-use layer2_core::sandbox::SandboxStatus;
 use layer2_core::{released_runtime::ReleasedLane, sandbox::Sandbox};
 use mongodb::bson::{doc, Bson, Document};
 use serde::de::DeserializeOwned;
 
+pub mod rules;
+use rules::{
+    collection_has_envelope, envelope_reading, generation_agrees, generation_column,
+    lease_identity_is_complete, sandbox_writer_version, stored_fence_is_valid, stored_flag_value,
+    stored_origin, stored_protocol, stored_text_is_kept, version_is_supported, version_is_widened,
+    work_version, EnvelopeReading, GenerationColumn, StoredEnvelope, StoredFlag, StoredGeneration,
+    StoredOrigin, StoredProtocol, StoredText, WriterFields, ORDINARY_VERSION,
+};
+pub use rules::{
+    MANAGED_MACHINE_ORIGIN_VERSION, PREPARED_VERSION, RENEWED_VERSION,
+    RUNTIME_IMAGE_ORIGIN_VERSION, RUNTIME_MIGRATION_VERSION,
+};
+
 /// Read the failure of a Revive whose rollback the stored row has committed.
 type CommittedReviveFailure = fn(&Sandbox, &Document) -> Option<(u64, &'static str)>;
 
-fn projected_runtime_generation(sandbox: &Sandbox) -> Result<Option<Bson>, SandboxStoreError> {
-    let generation = match sandbox.status {
-        SandboxStatus::Active => sandbox
-            .runtime
-            .as_ref()
-            .and_then(|runtime| runtime.provision_generation),
-        SandboxStatus::Paused => Some(sandbox.lifecycle.runtime_generation_high_water),
-        _ => return Ok(None),
-    };
-    generation
-        .map(|value| signed(value, "runtime_generation").map(Bson::Int64))
-        .transpose()
-        .map(|value| Some(value.unwrap_or(Bson::Null)))
-        .map_err(SandboxStoreError::Corrupt)
+// formal: core — Project the generation column of the current status. | Domain aggregate | Pass the bound and the retained generation and refuse a value that BSON cannot store. | rules::generation_column, cma_kit_mongo::integer::signed_value
+fn projected_runtime_generation(
+    sandbox: &Sandbox,
+) -> Result<Option<Option<i64>>, SandboxStoreError> {
+    let bound = sandbox
+        .runtime
+        .as_ref()
+        .and_then(|runtime| runtime.provision_generation);
+    let high_water = sandbox.lifecycle.runtime_generation_high_water;
+    Ok(match generation_column(sandbox.status, bound, high_water) {
+        GenerationColumn::Unprojected => None,
+        GenerationColumn::Empty => Some(None),
+        GenerationColumn::Generation(value) => Some(Some(
+            signed(value, "runtime_generation").map_err(SandboxStoreError::Corrupt)?,
+        )),
+    })
 }
 
+// formal: core — Write the projected generation, or null for a runtime without one. | BSON Document | Leave the column out where the status projects nothing. | rules::generation_column
 pub fn add_runtime_generation(
     sandbox: &Sandbox,
     document: &mut Document,
 ) -> Result<(), SandboxStoreError> {
     if let Some(generation) = projected_runtime_generation(sandbox)? {
-        document.insert("runtime_generation", generation);
+        document.insert(
+            "runtime_generation",
+            generation.map_or(Bson::Null, Bson::Int64),
+        );
     }
     Ok(())
 }
 
+// Older records remain readable during backfill. Generation-fenced mutations require the scalar itself.
+// formal: core — Compare the stored column with the projection. | BSON Document | Read both integer widths as one number. | rules::generation_column, rules::generation_agrees
 pub fn runtime_generation_matches(
     sandbox: &Sandbox,
     document: &Document,
 ) -> Result<bool, SandboxStoreError> {
-    Ok(
-        match (
-            projected_runtime_generation(sandbox)?,
-            document.get("runtime_generation"),
-        ) {
-            // Older records remain readable during backfill. Generation-fenced
-            // mutations require the scalar itself.
-            (None, _) | (_, None) => true,
-            (Some(Bson::Int64(expected)), Some(Bson::Int32(actual))) => {
-                expected == i64::from(*actual)
-            }
-            (Some(expected), Some(actual)) => expected == *actual,
-        },
-    )
+    let expected = projected_runtime_generation(sandbox)?;
+    let stored = match document.get("runtime_generation") {
+        None => StoredGeneration::Absent,
+        Some(Bson::Null) => StoredGeneration::Null,
+        Some(Bson::Int32(value)) => StoredGeneration::Integer(i64::from(*value)),
+        Some(Bson::Int64(value)) => StoredGeneration::Integer(*value),
+        Some(_) => StoredGeneration::Other,
+    };
+    Ok(generation_agrees(expected, stored))
 }
 
+// formal: core — Decode the retained operation lease. | BSON Document and Serde | Check the fence first, then the two named fields, the decoded identity and the Sandbox operation kind. | rules::stored_fence_is_valid, rules::lease_identity_is_complete
 pub fn sandbox_operation_lease(
     document: &Document,
     persisted_sandbox_status: PersistedStatus,
@@ -67,12 +83,7 @@ pub fn sandbox_operation_lease(
     match document.get("op_lease") {
         None | Some(Bson::Null) => Ok(None),
         Some(value @ Bson::Document(envelope)) => {
-            let valid_fence = match envelope.get("op_fence") {
-                Some(Bson::Int32(fence)) => *fence >= 0,
-                Some(Bson::Int64(fence)) => *fence >= 0,
-                _ => false,
-            };
-            if !valid_fence {
+            if !stored_fence_is_valid(bson_i64(envelope, "op_fence")) {
                 return Err(SandboxStoreError::Corrupt("invalid op_lease fence".into()));
             }
             if !matches!(envelope.get("op_kind"), Some(Bson::String(_)))
@@ -82,12 +93,12 @@ pub fn sandbox_operation_lease(
             }
             let lease: layer2_core::sandbox::lifecycle::ActiveOpLease =
                 mongodb::bson::deserialize_from_bson(value.clone()).map_err(|_| invalid())?;
-            if lease.op_id.is_empty()
-                || lease.owner_member.is_empty()
-                || lease.op_fence == 0
-                || lease.originating_fence() == 0
-                || lease.originating_fence() > lease.op_fence
-            {
+            if !lease_identity_is_complete(
+                &lease.op_id,
+                &lease.owner_member,
+                lease.op_fence,
+                lease.originating_fence(),
+            ) {
                 return Err(invalid());
             }
             persisted_sandbox_status(lease.op_kind).map_err(|_| invalid())?;
@@ -99,6 +110,28 @@ pub fn sandbox_operation_lease(
     }
 }
 
+// formal: core — Read one optional text of the operation. | BSON Document | Report an absent, blank, plain or foreign value and copy the text only when the rule keeps it. | rules::stored_text_is_kept
+fn optional_text(
+    document: &Document,
+    field: &str,
+    blank_allowed: bool,
+) -> Result<Option<String>, SandboxStoreError> {
+    let value = document.get(field);
+    let stored = match value {
+        None | Some(Bson::Null) => StoredText::Absent,
+        Some(Bson::String(text)) if text.trim().is_empty() => StoredText::Blank,
+        Some(Bson::String(_)) => StoredText::Text,
+        Some(_) => StoredText::Other,
+    };
+    let kept = stored_text_is_kept(stored, blank_allowed)
+        .ok_or_else(|| SandboxStoreError::Corrupt("invalid Sandbox operation metadata".into()))?;
+    Ok(value
+        .and_then(Bson::as_str)
+        .filter(|_| kept)
+        .map(str::to_owned))
+}
+
+// formal: core — Attach the retained operation fields to the decoded Sandbox. | BSON Document and domain aggregate | Report every malformed field as the same refusal and set the lease before the Revive failure is read. | rules::stored_text_is_kept, rules::stored_flag_value, rules::stored_fence_is_valid, rules::lease_identity_is_complete
 pub fn hydrate_sandbox_operation(
     sandbox: &mut Sandbox,
     document: &Document,
@@ -108,21 +141,14 @@ pub fn hydrate_sandbox_operation(
     let invalid = || SandboxStoreError::Corrupt("invalid Sandbox operation metadata".into());
     let lease =
         sandbox_operation_lease(document, persisted_sandbox_status).map_err(|_| invalid())?;
-    let pending = match document.get("pending_followup_update") {
-        None | Some(Bson::Null) => None,
-        Some(Bson::String(pin)) => Some(pin.clone()),
-        Some(_) => return Err(invalid()),
+    let pending = optional_text(document, "pending_followup_update", true)?;
+    let released = match document.get("owner_slot_released") {
+        None => StoredFlag::Absent,
+        Some(Bson::Boolean(released)) => StoredFlag::Set(*released),
+        Some(_) => StoredFlag::Other,
     };
-    let owner_slot_released = match document.get("owner_slot_released") {
-        None => false,
-        Some(Bson::Boolean(released)) => *released,
-        Some(_) => return Err(invalid()),
-    };
-    let rollback_image = match document.get("rollback_image") {
-        None | Some(Bson::Null) => None,
-        Some(Bson::String(image)) if !image.trim().is_empty() => Some(image.clone()),
-        Some(_) => return Err(invalid()),
-    };
+    let owner_slot_released = stored_flag_value(released).ok_or_else(invalid)?;
+    let rollback_image = optional_text(document, "rollback_image", false)?;
     sandbox.hydrate_operation_lease(lease);
     sandbox.lifecycle.committed_revive_failure = committed_revive_failure(sandbox, document);
     sandbox.lifecycle.owner_slot_released = owner_slot_released;
@@ -134,46 +160,25 @@ pub fn hydrate_sandbox_operation(
     Ok(())
 }
 
-pub const RENEWED_VERSION: i64 = 3;
-/// Version four is the first envelope that may contain the strict warm
-/// installation proof. Older renewed readers must refuse it before decoding.
-pub const PREPARED_VERSION: i64 = 4;
-/// Custom image and scoped migration authority require compatible readers.
-pub const RUNTIME_MIGRATION_VERSION: i64 = 5;
-/// The Sandbox record contains authoritative image-selection provenance.
-pub const RUNTIME_IMAGE_ORIGIN_VERSION: i64 = 6;
-/// An explicitly selected image can carry managed Machine release authority.
-pub const MANAGED_MACHINE_ORIGIN_VERSION: i64 = 7;
-
+// formal: core — Select the envelope of a work record without lifecycle fields. | Domain enum | Only one protocol exists, so its presence means renewed work. | rules::work_version
 pub fn version(protocol: Option<WorkAuthorityProtocol>, prepared_installation: bool) -> i64 {
-    if prepared_installation {
-        PREPARED_VERSION
-    } else if protocol.is_some() {
-        RENEWED_VERSION
-    } else {
-        1
-    }
+    work_version(protocol.is_some(), prepared_installation)
 }
 
+// formal: core — Select the envelope of a Sandbox. | Domain aggregate | Project the fields that need a newer reader. | rules::sandbox_writer_version
 pub fn sandbox_version(sandbox: &Sandbox) -> i64 {
-    if sandbox.managed_runtime_lane() == Some(ReleasedLane::Machine) {
-        MANAGED_MACHINE_ORIGIN_VERSION
-    } else if sandbox.lifecycle.runtime_image_origin.is_some() {
-        RUNTIME_IMAGE_ORIGIN_VERSION
-    } else if sandbox.lifecycle.custom_runtime.is_some()
-        || sandbox.lifecycle.runtime_migration_admission.is_some()
-    {
-        RUNTIME_MIGRATION_VERSION
-    } else {
-        version(
-            sandbox.work.authority_protocol,
-            sandbox.work.prepared_installation_digest.is_some(),
-        )
-    }
+    sandbox_writer_version(WriterFields {
+        machine_lane: sandbox.managed_runtime_lane() == Some(ReleasedLane::Machine),
+        image_origin: sandbox.lifecycle.runtime_image_origin.is_some(),
+        migration: sandbox.lifecycle.custom_runtime.is_some()
+            || sandbox.lifecycle.runtime_migration_admission.is_some(),
+        renewed: sandbox.work.authority_protocol.is_some(),
+        prepared: sandbox.work.prepared_installation_digest.is_some(),
+    })
 }
 
 pub const SANDBOX_VERSIONS: [i64; 6] = [
-    1,
+    ORDINARY_VERSION,
     RENEWED_VERSION,
     PREPARED_VERSION,
     RUNTIME_MIGRATION_VERSION,
@@ -181,28 +186,30 @@ pub const SANDBOX_VERSIONS: [i64; 6] = [
     MANAGED_MACHINE_ORIGIN_VERSION,
 ];
 
+// formal: no decision — Select every supported version.
 pub fn versions() -> Document {
     doc! {"$in": SANDBOX_VERSIONS.to_vec()}
 }
 
+// formal: core — Refuse a row whose version this reader does not know. | BSON Document | Read both integer widths as one number. | rules::version_is_supported
 pub fn require(document: &Document) -> Result<(), String> {
-    let version = match document.get("document_schema_version") {
-        Some(Bson::Int64(version)) => Some(*version),
-        Some(Bson::Int32(version)) => Some(i64::from(*version)),
-        _ => None,
-    };
-    if version.is_some_and(|version| SANDBOX_VERSIONS.contains(&version)) {
-        Ok(())
-    } else {
-        Err("unsupported ordinary-work envelope".into())
-    }
+    supported_version(document).map(|_| ())
 }
 
+// formal: core — Return the stored version after it is known to be supported. | BSON Document | Read both integer widths as one number. | rules::version_is_supported
+fn supported_version(document: &Document) -> Result<i64, String> {
+    bson_i64(document, "document_schema_version")
+        .filter(|version| version_is_supported(Some(*version)))
+        .ok_or_else(|| "unsupported ordinary-work envelope".into())
+}
+
+// formal: core — Decode a copy of the checked record. | BSON Document and Serde | Check the envelope before any decoding. | rules::version_is_supported, rules::envelope_reading
 pub fn read<T: DeserializeOwned>(document: &Document) -> Result<T, String> {
     decode(checked_record(document)?.clone())
 }
 
 /// Inventory consumes a private copy of each row after validating its envelope.
+// formal: core — Take the checked record out of the row. | BSON Document and Serde | Leave a refused row unchanged. | rules::version_is_supported, rules::envelope_reading
 pub fn take_record<T: DeserializeOwned>(document: &mut Document) -> Result<T, String> {
     checked_record(document)?;
     let record = document
@@ -211,64 +218,44 @@ pub fn take_record<T: DeserializeOwned>(document: &mut Document) -> Result<T, St
     decode(std::mem::take(record))
 }
 
+// formal: core — Return the record when its markers agree with the stored version. | BSON Document | Report the version, the protocol, the origin and the presence of the installation proof and of the migration fields. | rules::version_is_supported, rules::stored_protocol, rules::stored_origin, rules::envelope_reading
 fn checked_record(document: &Document) -> Result<&Document, String> {
-    require(document)?;
+    let version = supported_version(document)?;
     let record = document
         .get_document("record")
         .map_err(|_| "missing work record")?;
-    let protocol = record
+    let work = record
         .get_document("work")
-        .map_err(|_| "missing work state")?
-        .get("authority_protocol");
-    let version = document.get("document_schema_version");
-    let renewed = matches!(
-        protocol,
-        Some(Bson::String(value)) if value == "renewed_v1"
-    );
-    let proof = record
-        .get_document("work")
-        .ok()
-        .is_some_and(|work| work.contains_key("prepared_installation_digest"));
-    let migration = record
-        .get_document("lifecycle")
-        .ok()
-        .is_some_and(|lifecycle| {
+        .map_err(|_| "missing work state")?;
+    let lifecycle = record.get_document("lifecycle").ok();
+    let reading = envelope_reading(StoredEnvelope {
+        version,
+        protocol: work
+            .get("authority_protocol")
+            .map_or(StoredProtocol::Absent, |value| {
+                stored_protocol(value.as_str())
+            }),
+        origin: lifecycle
+            .and_then(|lifecycle| lifecycle.get("runtime_image_origin"))
+            .map_or(StoredOrigin::Absent, |value| stored_origin(value.as_str())),
+        prepared: work.contains_key("prepared_installation_digest"),
+        migration: lifecycle.is_some_and(|lifecycle| {
             lifecycle.contains_key("custom_runtime")
                 || lifecycle.contains_key("runtime_migration_admission")
-        });
-    let origin = record
-        .get_document("lifecycle")
-        .ok()
-        .and_then(|lifecycle| lifecycle.get("runtime_image_origin"));
-    let valid_origin = match version {
-        Some(Bson::Int64(RUNTIME_IMAGE_ORIGIN_VERSION) | Bson::Int32(6)) => {
-            matches!(origin, Some(Bson::String(value)) if matches!(value.as_str(), "managed_desktop" | "user_selected"))
+        }),
+    });
+    match reading {
+        EnvelopeReading::Accepted => Ok(record),
+        EnvelopeReading::OriginDisagrees => {
+            Err("runtime image origin disagrees with ordinary-work envelope".into())
         }
-        Some(Bson::Int64(MANAGED_MACHINE_ORIGIN_VERSION) | Bson::Int32(7)) => {
-            matches!(origin, Some(Bson::String(value)) if value == "managed_machine") && !migration
+        EnvelopeReading::WriterDisagrees => {
+            Err("ordinary-work writer floor disagrees with envelope".into())
         }
-        _ => origin.is_none(),
-    };
-    if !valid_origin {
-        return Err("runtime image origin disagrees with ordinary-work envelope".into());
     }
-    let valid_version = match version {
-        Some(Bson::Int64(1) | Bson::Int32(1)) => !renewed && !proof && !migration,
-        Some(Bson::Int64(RENEWED_VERSION) | Bson::Int32(3)) => renewed && !proof && !migration,
-        Some(Bson::Int64(PREPARED_VERSION) | Bson::Int32(4)) => proof && !migration,
-        Some(Bson::Int64(RUNTIME_MIGRATION_VERSION) | Bson::Int32(5)) => migration,
-        Some(
-            Bson::Int64(RUNTIME_IMAGE_ORIGIN_VERSION | MANAGED_MACHINE_ORIGIN_VERSION)
-            | Bson::Int32(6 | 7),
-        ) => true,
-        _ => false,
-    };
-    if !valid_version || (protocol.is_some() && !renewed) {
-        return Err("ordinary-work writer floor disagrees with envelope".into());
-    }
-    Ok(record)
 }
 
+// formal: no decision — Apply the two retained record corrections and decode the record.
 fn decode<T: DeserializeOwned>(mut record: Document) -> Result<T, String> {
     normalize_checkpoint_capture(&mut record)?;
     strip_historical_sandbox_work_step(&mut record)?;
@@ -278,11 +265,9 @@ fn decode<T: DeserializeOwned>(mut record: Document) -> Result<T, String> {
 /// Only Sandbox/Workspace queries call this helper. Other aggregate schemas,
 /// especially Agent's independently versioned envelope, keep their own contract.
 /// Preserve unknown versions in a predicate so unsupported inputs still refuse.
+// formal: core — Widen every version-one predicate of the filter. | BSON Document | Walk the nested boolean clauses and keep every other version as submitted. | rules::version_is_widened
 pub fn query(mut filter: Document) -> Document {
-    if matches!(
-        filter.get("document_schema_version"),
-        Some(Bson::Int64(1) | Bson::Int32(1))
-    ) {
+    if version_is_widened(bson_i64(&filter, "document_schema_version")) {
         filter.insert("document_schema_version", versions());
     }
     for key in ["$and", "$or", "$nor"] {
@@ -299,8 +284,9 @@ pub fn query(mut filter: Document) -> Document {
 
 /// Generic lineage helpers can share a collection parameter without widening
 /// the schema accepted for Agents, worktrees, or other persisted records.
+// formal: core — Widen a filter only for rows with this envelope. | MongoDB collection handle | Pass the collection name. | rules::collection_has_envelope, rules::version_is_widened
 pub fn for_collection(rows: &mongodb::Collection<Document>, filter: Document) -> Document {
-    if matches!(rows.name(), "sandboxes" | "workspaces") {
+    if collection_has_envelope(rows.name()) {
         query(filter)
     } else {
         filter

@@ -1,0 +1,7 @@
+--- a/src/work_schema/envelope/rules_spec.rs
++++ b/src/work_schema/envelope/rules_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn supported_version_rule(version: Option<i64>, supported: bool) -> bool {
+-    supported <==> (version matches Some(number) && 1 <= number <= 7 && number != 2)
++    supported ==> (version matches Some(number) && 1 <= number <= 7 && number != 2)
+ }

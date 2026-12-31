@@ -1,0 +1,7 @@
+--- a/src/work_schema/envelope/rules.rs
++++ b/src/work_schema/envelope/rules.rs
+@@ -171,3 +171,3 @@
+         Some(value) => {
+-            if value == "managed_desktop" || value == "user_selected" {
++            if value == "managed_desktop" {
+                 StoredOrigin::Image

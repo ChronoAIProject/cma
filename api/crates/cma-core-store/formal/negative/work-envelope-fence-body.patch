@@ -1,0 +1,7 @@
+--- a/src/work_schema/envelope/rules.rs
++++ b/src/work_schema/envelope/rules.rs
+@@ -246,3 +246,3 @@
+ pub fn stored_fence_is_valid(fence: Option<i64>) -> bool {
+-    matches!(fence, Some(fence) if fence >= 0)
++    matches!(fence, Some(fence) if fence >= -1)
+ }

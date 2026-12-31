@@ -871,6 +871,7 @@ mod workspace_removal_admission_client;
 mod workspace_effect_target_client;
 mod workspace_directory_tombstones_client;
 mod workspace_removal_children_client;
+mod work_envelope_client;
 
 mod image_update_ingress_client;
 

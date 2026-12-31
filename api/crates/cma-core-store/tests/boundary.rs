@@ -1253,6 +1253,8 @@ mod workspace_effect_target;
 mod workspace_directory_tombstones;
 #[path = "boundary/workspace_removal_children.rs"]
 mod workspace_removal_children;
+#[path = "boundary/work_envelope.rs"]
+mod work_envelope;
 
 #[path = "boundary/image_update_ingress.rs"]
 mod image_update_ingress;
