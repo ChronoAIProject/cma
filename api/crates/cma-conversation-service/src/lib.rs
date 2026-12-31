@@ -139,6 +139,8 @@ pub use reconcile_schedule::{ReconcileSchedule, RECONCILE_AUDIT_INTERVAL};
 #[doc(hidden)]
 pub mod service_skill;
 
+/// Wire receipt and retry timing for prepared relay.
+pub mod prepared_relay;
 /// PreparedBuffer receipt handoff.
 pub mod prepared_wake;
 /// PreparedBuffer handoff and bucket selection.

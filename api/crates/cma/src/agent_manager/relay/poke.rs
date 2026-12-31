@@ -24,6 +24,7 @@ use tokio::{
 };
 
 mod inbound;
+#[path = "poke/prepared_relay_port.rs"]
 mod prepared_relay;
 #[path = "poke/prepared_wake_port.rs"]
 mod prepared_wake;

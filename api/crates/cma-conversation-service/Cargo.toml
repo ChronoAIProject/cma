@@ -119,6 +119,21 @@ items = [
 check = "exports"
 text = "Bound the PreparedBuffer receipt handoff and select exact lane bucket ownership."
 items = [
+    "prepared_relay",
+    "prepared_relay::PreparedReceipt",
+    "prepared_relay::PreparedReceipt::operation_id",
+    "prepared_relay::PreparedReceipt::reservation_id",
+    "prepared_relay::PreparedReceipt::sandbox_id",
+    "prepared_relay::PreparedReceipt::lane",
+    "prepared_relay::PreparedReceipt::commit",
+    "prepared_relay::PreparedReceipt::wake_id",
+    "prepared_relay::PreparedReceipt::origin_pod",
+    "prepared_relay::PreparedReceipt::origin_pod_uid",
+    "prepared_relay::PreparedReceipt::origin_incarnation",
+    "prepared_relay::PreparedReceipt::committed_at_ms",
+    "prepared_relay::PreparedReceipt::valid_fields",
+    "prepared_relay::next_attempt",
+    "prepared_relay::retry_deadline",
     "prepared_wake",
     "prepared_wake::PreparedPickup",
     "prepared_wake::PreparedPickup::consumptions",
