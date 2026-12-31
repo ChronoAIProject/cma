@@ -1,7 +1,7 @@
 --- a/src/sandbox/store/memory/agent_lifecycle/startup/interruption_spec.rs
 +++ b/src/sandbox/store/memory/agent_lifecycle/startup/interruption_spec.rs
 @@ -8,3 +8,3 @@
-         Some(lease) => lease.fence == interruption.fence
--            && (lease.id@ != interruption.operation_id@ || lease.kind != interruption.kind),
-+            && lease.kind != interruption.kind,
-         None => false,
+         Some((fence, id, kind)) if fence == interruption.fence =>
+-            id@ == interruption.operation_id@ && kind == interruption.kind,
++            kind == interruption.kind,
+         _ => true,

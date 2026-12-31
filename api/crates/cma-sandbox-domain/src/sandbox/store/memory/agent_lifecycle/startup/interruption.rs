@@ -1,7 +1,7 @@
 //! Retained startup interruption and the exact Agent readback comparison.
 
 use crate::agent::Agent;
-use crate::lease::{LeaseObservation, MajorOpKind};
+use crate::lease::MajorOpKind;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -24,7 +24,9 @@ impl MemoryStartupInterruption {
             self,
             agent.operation_fence(),
             agent.conversation.last_seq,
-            agent.operation_lease().map(|lease| lease.observe()),
+            agent.operation_lease().map(|lease| {
+                (lease.op_fence, lease.op_id.as_str(), lease.op_kind)
+            }),
         )
     }
 }
@@ -35,14 +37,14 @@ pub fn startup_interruption_matches(
     interruption: &MemoryStartupInterruption,
     observed_fence: u64,
     last_seq: u64,
-    lease: Option<LeaseObservation<'_>>,
+    lease: Option<(u64, &str, MajorOpKind)>,
 ) -> bool {
     if observed_fence < interruption.fence || last_seq < interruption.cutoff_seq {
         return false;
     }
     match lease {
         None => true,
-        Some(lease) => lease.fence != interruption.fence
-            || (lease.id == interruption.operation_id.as_str() && lease.kind == interruption.kind),
+        Some((fence, id, kind)) => fence != interruption.fence
+            || (id == interruption.operation_id.as_str() && kind == interruption.kind),
     }
 }
