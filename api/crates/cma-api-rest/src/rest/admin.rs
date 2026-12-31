@@ -17,7 +17,10 @@ use layer2_core::{
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use crate::AuthenticatedCaller;
+use crate::{
+    operator_rules::{operator_service, OperatorServiceError},
+    AuthenticatedCaller,
+};
 
 use super::{problem_document, problem_response};
 
@@ -411,15 +414,20 @@ pub(crate) struct RuntimeInventoryView {
         (status = 503, body = crate::rest::ProblemDocument)
     )
 )]
+// formal: core — Require inventory authority before choosing the configured provider observer. | operator_rules::operator_service
 pub(crate) async fn runtime_inventory(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
 ) -> Result<Json<RuntimeInventoryView>, CollectionProblem> {
-    caller.require(Capability::ReadRuntimeInventory)?;
-    let inventory = state
-        .runtime_inventory
-        .as_ref()
-        .ok_or(CollectionProblem::Unavailable)?
+    let source = operator_service(
+        caller.require(Capability::ReadRuntimeInventory),
+        state.runtime_inventory.as_ref(),
+    )
+    .map_err(|error| match error {
+        OperatorServiceError::Authority(error) => error.into(),
+        OperatorServiceError::Unavailable => CollectionProblem::Unavailable,
+    })?;
+    let inventory = source
         .snapshot()
         .await
         .map_err(|_| CollectionProblem::Unavailable)?;

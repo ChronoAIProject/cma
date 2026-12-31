@@ -18,7 +18,10 @@ use super::super::{
     sandbox_runtime_update::{problem, SandboxRuntimeUpdateView, UpdateSandboxRuntimeRequest},
 };
 use super::AdminState;
-use crate::AuthenticatedCaller;
+use crate::{
+    admin_access_rules::{command_admission, CommandAdmissionError},
+    AuthenticatedCaller,
+};
 
 pub(super) fn routes() -> Router<Arc<AdminState>> {
     Router::new().route("/api/v1/admin/sandboxes/{id}/runtime-update", post(update))
@@ -29,20 +32,27 @@ pub(super) fn routes() -> Router<Arc<AdminState>> {
     request_body = UpdateSandboxRuntimeRequest,
     responses((status = 202, body = SandboxView), (status = 403, body = crate::rest::ProblemDocument),
         (status = 404, body = crate::rest::ProblemDocument), (status = 409, body = crate::rest::ProblemDocument)))]
+// formal: core — Apply cross-owner control, decoding and availability before submitting the exact Sandbox update. | admin_access_rules::command_admission
 pub(crate) async fn update(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
     body: Result<Json<UpdateSandboxRuntimeRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Result<(StatusCode, Json<SandboxView>), HierarchyProblem> {
-    if !caller.authorization.allows(Capability::ControlAnySandbox) {
-        return Err(HierarchyProblem::Forbidden);
-    }
-    let Json(body) = body.map_err(|_| HierarchyProblem::Invalid("invalid_runtime_update"))?;
-    let service = state
-        .runtime_updates
-        .as_ref()
-        .ok_or(HierarchyProblem::Unavailable)?;
+    let (Json(body), service) = match command_admission(
+        caller.require(Capability::ControlAnySandbox),
+        body,
+        state.runtime_updates.as_ref(),
+    ) {
+        Ok(parts) => parts,
+        Err(CommandAdmissionError::Authority(_)) => return Err(HierarchyProblem::Forbidden),
+        Err(CommandAdmissionError::Body(_)) => {
+            return Err(HierarchyProblem::Invalid("invalid_runtime_update"))
+        }
+        Err(CommandAdmissionError::ServiceUnavailable) => {
+            return Err(HierarchyProblem::Unavailable)
+        }
+    };
     let sandbox = service
         .request_as_operator(&caller, &SandboxId(id), &body.target_version)
         .await

@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::{AdminState, CollectionProblem};
-use crate::AuthenticatedCaller;
+use crate::{
+    admin_access_rules::{pause_command, PauseCommandError},
+    AuthenticatedCaller,
+};
 
 #[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct AutoPausePreviewView {
@@ -110,18 +113,18 @@ pub(crate) async fn preview(
 }
 
 #[utoipa::path(post, path = "/api/v1/admin/auto-pause/pause-idle-now", tag = "administration", request_body = PauseIdleNowRequest, responses((status = 200, body = PauseIdleNowView), (status = 400), (status = 503)))]
+// formal: core — Require explicit confirmation before admitting the optional idle-pause service. | admin_access_rules::pause_command
 pub(crate) async fn pause_idle_now(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Json(body): Json<PauseIdleNowRequest>,
 ) -> Result<Json<PauseIdleNowView>, CollectionProblem> {
-    if !body.confirmed {
-        return Err(CollectionProblem::InvalidRequest);
-    }
-    let batch = state
-        .auto_pause
-        .as_ref()
-        .ok_or(CollectionProblem::Unavailable)?
+    let service =
+        pause_command(body.confirmed, state.auto_pause.as_ref()).map_err(|error| match error {
+            PauseCommandError::Unconfirmed => CollectionProblem::InvalidRequest,
+            PauseCommandError::Unavailable => CollectionProblem::Unavailable,
+        })?;
+    let batch = service
         .batch(&caller, page(body.limit, body.cursor)?, true)
         .await
         .map_err(CollectionProblem::from)?;

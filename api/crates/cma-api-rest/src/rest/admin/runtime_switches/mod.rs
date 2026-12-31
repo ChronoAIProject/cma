@@ -17,12 +17,17 @@ use cma_runtime_policy::{Projection, Revision};
 use layer2_core::{
     resource_access::{CallerContext, CredentialSource},
     runtime_switches::{ChangeCommand, ChangeId, RuntimeSwitchService, SwitchFailure},
-    Caller, Capability,
+    Authorization, Caller, Capability,
 };
 use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::{
+    admin_access_rules::{
+        runtime_switch_caller, runtime_switch_reader, switch_oversize, switch_receipt_id,
+        RuntimeSwitchSource,
+    },
+    operator_rules::{operator_body, OperatorBodyError},
     rest::{problem_document, problem_response},
     AuthenticatedCaller,
 };
@@ -88,24 +93,48 @@ async fn no_store(request: Request, next: Next) -> Response {
     response
 }
 
+// formal: core — Require the same exact subject and capabilities from a retained or independent credential. | admin_access_rules::runtime_switch_caller
 fn operator(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     context: Option<Extension<CallerContext>>,
 ) -> Result<Caller, ApiFailure> {
-    if !context.is_some_and(|Extension(context)| {
-        context.caller == caller
-            && matches!(
-                context.credential_source,
-                CredentialSource::Retained | CredentialSource::Independent { .. }
-            )
-    }) {
-        return Err(SwitchFailure::Forbidden.into());
+    let context = context.as_ref().map(|Extension(context)| context);
+    let context_grants = context.map(|context| grants(&context.caller.authorization));
+    let observed = context
+        .zip(context_grants.as_deref())
+        .map(|(context, grants)| {
+            let source = match context.credential_source {
+                CredentialSource::Retained => RuntimeSwitchSource::Retained,
+                CredentialSource::Independent { .. } => RuntimeSwitchSource::Independent,
+                CredentialSource::Delegated { .. } => RuntimeSwitchSource::Delegated,
+                CredentialSource::Binding => RuntimeSwitchSource::Binding,
+                CredentialSource::IdentityProxy { .. } => RuntimeSwitchSource::IdentityProxy,
+                CredentialSource::RequestBoundRead { .. } => RuntimeSwitchSource::RequestBoundRead,
+            };
+            (context.caller.subject.as_str(), grants, source)
+        });
+    if runtime_switch_caller(
+        caller.subject.as_str(),
+        &grants(&caller.authorization),
+        observed,
+    ) {
+        Ok(caller)
+    } else {
+        Err(SwitchFailure::Forbidden.into())
     }
-    Ok(caller)
+}
+
+// formal: no decision — Project every capability into its variant discriminant in set order.
+fn grants(authorization: &Authorization) -> Vec<u8> {
+    authorization
+        .iter()
+        .map(|capability| capability as u8)
+        .collect()
 }
 
 #[utoipa::path(get, path = "/api/v1/admin/settings/runtime-switches", tag = "administration",
     responses((status = 200, body = SettingsView), (status = 401), (status = 403), (status = 503)))]
+// formal: core — Bind the exact trusted caller before accessing operator switch state. | admin_access_rules::runtime_switch_caller
 async fn read(
     State(service): State<Arc<RuntimeSwitchService>>,
     caller: AuthenticatedCaller,
@@ -118,6 +147,7 @@ async fn read(
 #[utoipa::path(patch, path = "/api/v1/admin/settings/runtime-switches", tag = "administration",
     request_body = contract::ChangeRequest,
     responses((status = 200, body = ReceiptView), (status = 401), (status = 403), (status = 409), (status = 413), (status = 422), (status = 503)))]
+// formal: core — Apply the context and capability before classifying the observed JSON refusal. | admin_access_rules::switch_oversize
 async fn change(
     State(service): State<Arc<RuntimeSwitchService>>,
     caller: AuthenticatedCaller,
@@ -125,16 +155,17 @@ async fn change(
     body: Result<Json<ChangeCommand>, JsonRejection>,
 ) -> Result<Json<ReceiptView>, ApiFailure> {
     let caller = operator(caller, context)?;
-    caller
-        .require(Capability::ConfigurePlatform)
-        .map_err(|_| SwitchFailure::Forbidden)?;
-    let Json(command) = body.map_err(|error| {
-        if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
-            ApiFailure::Oversize
-        } else {
-            SwitchFailure::InvalidChange.into()
+    let Json(command) = match operator_body(caller.require(Capability::ConfigurePlatform), body) {
+        Ok(command) => command,
+        Err(OperatorBodyError::Authority(_)) => return Err(SwitchFailure::Forbidden.into()),
+        Err(OperatorBodyError::Body(error)) => {
+            return Err(if switch_oversize(error.status().as_u16()) {
+                ApiFailure::Oversize
+            } else {
+                SwitchFailure::InvalidChange.into()
+            })
         }
-    })?;
+    };
     let receipt = service.change(&caller, command).await?;
     Ok(Json(ReceiptView::new(
         receipt,
@@ -151,6 +182,7 @@ struct EpochQuery {
 #[utoipa::path(get, path = "/api/v1/admin/settings/runtime-switches/changes/{operation_id}", tag = "administration",
     params(("operation_id" = String, Path), ("epoch" = String, Query)),
     responses((status = 200, body = ReceiptView), (status = 401), (status = 403), (status = 404, description = "No confirmed receipt is visible yet"), (status = 422), (status = 503)))]
+// formal: core — Bind the trusted caller and retain the exact operation and epoch from the decoded request. | admin_access_rules::switch_receipt_id
 async fn receipt(
     State(service): State<Arc<RuntimeSwitchService>>,
     caller: AuthenticatedCaller,
@@ -159,8 +191,8 @@ async fn receipt(
     epoch: Result<Query<EpochQuery>, QueryRejection>,
 ) -> Result<Json<ReceiptView>, ApiFailure> {
     let caller = operator(caller, context)?;
-    let Path(operation_id) = operation.map_err(|_| SwitchFailure::InvalidChange)?;
-    let Query(EpochQuery { epoch }) = epoch.map_err(|_| SwitchFailure::InvalidChange)?;
+    let (Path(operation_id), Query(EpochQuery { epoch })) =
+        switch_receipt_id(operation, epoch).ok_or(SwitchFailure::InvalidChange)?;
     let id = ChangeId {
         epoch,
         operation_id,
@@ -186,6 +218,7 @@ struct HistoryQuery {
 #[utoipa::path(get, path = "/api/v1/admin/settings/runtime-switches/changes", tag = "administration",
     params(("epoch" = String, Query), ("after_revision" = Option<String>, Query), ("limit" = Option<u32>, Query)),
     responses((status = 200, body = [ReceiptView]), (status = 401), (status = 403), (status = 422), (status = 503)))]
+// formal: core — Bind the trusted caller before admitting the exact history query. | admin_access_rules::runtime_switch_caller
 async fn history(
     State(service): State<Arc<RuntimeSwitchService>>,
     caller: AuthenticatedCaller,
@@ -198,8 +231,8 @@ async fn history(
         .history(
             &caller,
             query.epoch,
-            query.after_revision.unwrap_or(Revision::ZERO),
-            query.limit.unwrap_or(50),
+            crate::page_limit(query.after_revision, Revision::ZERO),
+            crate::page_limit(query.limit, 50),
         )
         .await?;
     Ok(Json(
@@ -212,11 +245,12 @@ async fn history(
 #[utoipa::path(get, path = "/api/v1/cmaeg/platform-runtime-switches", tag = "runtime settings",
     description = "Requires a bearer token for the bound Event Gateway service with the configured audience and current platform-runtime:read permission.",
     responses((status = 200, body = contract::GatewayProjection), (status = 401), (status = 403), (status = 503)))]
+// formal: core — Expose the gateway projection only with a verified gateway reader. | admin_access_rules::runtime_switch_reader
 async fn projection(
     State(service): State<Arc<RuntimeSwitchService>>,
     reader: Option<Extension<VerifiedRuntimeSwitchReader>>,
 ) -> Result<Json<Projection>, ApiFailure> {
-    if reader.is_none() {
+    if !runtime_switch_reader(reader) {
         return Err(ApiFailure::Unauthenticated);
     }
     Ok(Json(service.event_gateway_projection(Instant::now())?))

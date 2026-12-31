@@ -1,0 +1,7 @@
+--- a/src/admin_access_rules_spec.rs
++++ b/src/admin_access_rules_spec.rs
+@@ -24,1 +24,1 @@
+-    result <==> context.is_some()
++    result ==> context.is_some()
+@@ -27,1 +26,0 @@
+-        && grants@ == context.unwrap().1@

@@ -1,0 +1,7 @@
+--- a/src/admin_access_rules_spec.rs
++++ b/src/admin_access_rules_spec.rs
+@@ -96,2 +96,2 @@
+-    &&& (result.is_some() <==> legacy || versioned)
+-    &&& (legacy ==> result == Some(0))
++    &&& (result.is_some() ==> legacy || versioned)
++    &&& (legacy && result.is_some() ==> result == Some(0))

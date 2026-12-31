@@ -1,0 +1,5 @@
+--- a/src/admin_access_rules_spec.rs
++++ b/src/admin_access_rules_spec.rs
+@@ -42,1 +42,1 @@
+-    &&& (result.is_some() ==> result.unwrap() == (operation->Ok_0, epoch->Ok_0))
++    &&& (result.is_some() ==> result.unwrap().1 == epoch->Ok_0)

@@ -2592,3 +2592,344 @@ async fn operator_route_refusals_preserve_authority_and_input_precedence() {
         );
     }
 }
+
+#[test]
+fn admin_access_keeps_operator_identity_and_audit_visibility() {
+    use cma_api_rest::admin_access_rules::*;
+    assert_eq!(
+        command_admission(Ok::<_, &str>(()), Ok::<_, &str>(3u8), Some(5u8)),
+        Ok((3, 5))
+    );
+    assert_eq!(
+        command_admission(Err("denied"), Err::<u8, _>("body"), None::<u8>),
+        Err(CommandAdmissionError::Authority("denied"))
+    );
+    assert_eq!(
+        command_admission(Ok::<_, &str>(()), Err::<u8, _>("body"), None::<u8>),
+        Err(CommandAdmissionError::Body("body"))
+    );
+    assert_eq!(
+        command_admission(Ok::<_, &str>(()), Ok::<_, &str>(3u8), None::<u8>),
+        Err(CommandAdmissionError::ServiceUnavailable)
+    );
+    assert_eq!(runtime_observer(Ok::<_, &str>(()), None::<u8>), Ok(None));
+    assert_eq!(runtime_observer(Err("denied"), Some(4u8)), Err("denied"));
+
+    let subject = "fixture-operator";
+    let grants = &[1, 6];
+    assert!(!runtime_switch_caller(subject, grants, None));
+    assert!(!runtime_switch_caller(
+        subject,
+        grants,
+        Some(("other-operator", grants, RuntimeSwitchSource::Retained))
+    ));
+    assert!(!runtime_switch_caller(
+        subject,
+        grants,
+        Some((subject, &[1, 7], RuntimeSwitchSource::Retained))
+    ));
+    for source in [
+        RuntimeSwitchSource::Delegated,
+        RuntimeSwitchSource::Binding,
+        RuntimeSwitchSource::IdentityProxy,
+        RuntimeSwitchSource::RequestBoundRead,
+    ] {
+        assert!(!runtime_switch_caller(
+            subject,
+            grants,
+            Some((subject, grants, source))
+        ));
+    }
+    for source in [
+        RuntimeSwitchSource::Retained,
+        RuntimeSwitchSource::Independent,
+    ] {
+        assert!(runtime_switch_caller(
+            subject,
+            grants,
+            Some((subject, grants, source))
+        ));
+    }
+    assert!(runtime_switch_reader(Some(1)));
+    assert!(!runtime_switch_reader::<u8>(None));
+    assert!(switch_oversize(413));
+    assert!(!switch_oversize(422));
+    assert_eq!(
+        switch_receipt_id(Ok::<_, ()>(11), Ok::<_, ()>(23)),
+        Some((11, 23))
+    );
+    assert_eq!(switch_receipt_id(Err::<u8, _>(()), Ok::<_, ()>(23)), None);
+
+    assert_eq!(audit_visible(true, "fixture-actor"), Some("fixture-actor"));
+    assert_eq!(audit_visible(false, "fixture-actor"), None);
+    assert!(audit_names(true, 1));
+    assert!(!audit_names(false, 1));
+    assert!(!audit_names(true, 0));
+    assert_eq!(
+        audit_actor_authority(Err("audit"), Err("directory")),
+        Err("audit")
+    );
+    assert_eq!(
+        audit_actor_authority(Ok(()), Err("directory")),
+        Err("directory")
+    );
+    assert_eq!(audit_actor_authority(Ok::<_, &str>(()), Ok(())), Ok(()));
+    assert!(actor_search("é"));
+    assert!(actor_search(&"a".repeat(128)));
+    assert!(!actor_search("a"));
+    assert!(!actor_search("a\u{0085}b"));
+    assert!(!actor_search(&"a".repeat(129)));
+    assert_eq!(audit_list_plan(AuditListView::Full), (false, false));
+    assert_eq!(audit_list_plan(AuditListView::Summary), (true, false));
+    assert_eq!(audit_list_plan(AuditListView::Requests), (true, true));
+    assert_eq!(
+        audit_cursor_position(b"v2:aa:x:y", b"aa", true, false, false, false, false),
+        Some(6)
+    );
+    assert_eq!(
+        audit_cursor_position(b"v2:aa:", b"aa", true, false, false, false, false),
+        Some(6)
+    );
+    assert_eq!(
+        audit_cursor_position(b"v2:ab:x", b"aa", false, false, false, false, false),
+        None
+    );
+    assert_eq!(
+        audit_cursor_position(b"legacy", b"aa", false, false, false, false, false),
+        Some(0)
+    );
+    assert_eq!(
+        audit_cursor_position(b"legacy", b"aa", false, false, false, false, true),
+        None
+    );
+    assert_eq!(
+        pause_command(false, Some(11)),
+        Err(PauseCommandError::Unconfirmed)
+    );
+    assert_eq!(
+        pause_command(true, None::<u8>),
+        Err(PauseCommandError::Unavailable)
+    );
+    assert_eq!(pause_command(true, Some(11)), Ok(11));
+}
+
+#[tokio::test]
+async fn admin_runtime_and_actor_routes_preserve_permission_refusals() {
+    use axum::http::Method;
+    use layer2_core::Capability;
+    let (router, _) = admin_money::fixture(false);
+    for (method, path, capability, body, when_admitted) in [
+        (
+            Method::POST,
+            "/api/v1/admin/sandboxes/sb_fixture/runtime-update",
+            Capability::ControlAnySandbox,
+            Some(json!({})),
+            422,
+        ),
+        (
+            Method::POST,
+            "/api/v1/admin/sandboxes/sb_fixture/runtime-migration",
+            Capability::ControlAnySandbox,
+            Some(json!({})),
+            422,
+        ),
+        (
+            Method::GET,
+            "/api/v1/admin/sandboxes/sb_fixture/runtime-update/activity",
+            Capability::ReadAllSandboxes,
+            None,
+            200,
+        ),
+        (
+            Method::GET,
+            "/api/v1/admin/runtime-inventory",
+            Capability::ReadRuntimeInventory,
+            None,
+            503,
+        ),
+    ] {
+        let (status, _) =
+            admin_money::request_with_capabilities(&router, method.clone(), path, [], body.clone())
+                .await;
+        assert_eq!(status, 403, "{method} {path}");
+        let (status, _) = admin_money::request_with_capabilities(
+            &router,
+            method.clone(),
+            path,
+            [capability],
+            body,
+        )
+        .await;
+        assert_eq!(status, when_admitted, "{method} {path}");
+    }
+    let path = "/api/v1/admin/activity/actors?q=x";
+    let (status, _) = admin_money::request_with_capabilities(
+        &router,
+        Method::GET,
+        path,
+        [Capability::ReadActivityLog],
+        None,
+    )
+    .await;
+    assert_eq!(status, 403);
+    let (status, _) = admin_money::request_with_capabilities(
+        &router,
+        Method::GET,
+        path,
+        [Capability::ReadActivityLog, Capability::ReadUserDirectory],
+        None,
+    )
+    .await;
+    assert_eq!(status, 400);
+}
+
+#[tokio::test]
+async fn runtime_switch_routes_require_context_identity_and_the_same_capabilities() {
+    use axum::{body::Body, http::Method};
+    use cma_api_rest::{rest::admin::runtime_switches, AuthenticatedSubject};
+    use cma_runtime_policy::{RegistryV1, Scope, SnapshotCell};
+    use layer2_core::{
+        resource_access::{CallerContext, CredentialContext, CredentialSource, ResourceActor},
+        runtime_switches::{memory::MemorySwitchStore, RuntimeSwitchService},
+        Authorization, Caller, Capability, SubjectId,
+    };
+    use std::sync::Arc;
+    use tower::ServiceExt;
+
+    let reader = SnapshotCell::environment(
+        Scope::AgentManager,
+        RegistryV1::defaults(Scope::AgentManager),
+    )
+    .unwrap();
+    let service = Arc::new(RuntimeSwitchService::new(
+        Arc::new(MemorySwitchStore::default()),
+        Arc::new(reader),
+    ));
+    let router = runtime_switches::router(service);
+    let subject = SubjectId::new("switch-operator");
+    let authority = Authorization::new([Capability::ConfigurePlatform]);
+    for (context_subject, context_authority, source, expected) in [
+        (
+            "switch-operator",
+            authority.clone(),
+            CredentialSource::Retained,
+            200,
+        ),
+        (
+            "switch-operator",
+            authority.clone(),
+            CredentialSource::Independent { expires_at: None },
+            200,
+        ),
+        (
+            "other-operator",
+            authority.clone(),
+            CredentialSource::Retained,
+            403,
+        ),
+        (
+            "switch-operator",
+            Authorization::new([Capability::ConfigurePlatform, Capability::ReadActivityLog]),
+            CredentialSource::Retained,
+            403,
+        ),
+        (
+            "switch-operator",
+            Authorization::none(),
+            CredentialSource::Retained,
+            403,
+        ),
+        (
+            "switch-operator",
+            authority.clone(),
+            CredentialSource::delegated("switch-grant"),
+            403,
+        ),
+        (
+            "switch-operator",
+            authority.clone(),
+            CredentialSource::Binding,
+            403,
+        ),
+    ] {
+        let context_subject = SubjectId::new(context_subject);
+        let context = CallerContext {
+            caller: Caller::new(context_subject.clone(), context_authority),
+            credential_source: source,
+            credential: CredentialContext {
+                issuer: "fixture".into(),
+                subject: context_subject.clone(),
+                credential_id: "fixture-credential".into(),
+            },
+            actor: ResourceActor::Api {
+                subject: context_subject,
+                delegation_id: None,
+            },
+            memberships: Vec::new(),
+        };
+        for (method, status) in [
+            (Method::GET, expected),
+            (Method::PATCH, if expected == 200 { 422 } else { 403 }),
+        ] {
+            let request = Request::builder()
+                .method(method)
+                .uri(runtime_switches::SETTINGS_PATH)
+                .extension(AuthenticatedSubject(subject.clone()))
+                .extension(authority.clone())
+                .extension(context.clone())
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from("{}"))
+                .unwrap();
+            let response = router.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status().as_u16(), status);
+        }
+    }
+    let request = Request::builder()
+        .uri(runtime_switches::SETTINGS_PATH)
+        .extension(AuthenticatedSubject(subject))
+        .extension(authority)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        router.clone().oneshot(request).await.unwrap().status(),
+        StatusCode::FORBIDDEN
+    );
+    let request = Request::builder()
+        .uri(runtime_switches::PROJECTION_PATH)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(
+        router.oneshot(request).await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn settings_actor_changes_are_hidden_without_audit_authority() {
+    use axum::http::Method;
+    use layer2_core::Capability;
+    let (router, _) = admin_money::fixture(false);
+    let path = "/api/v1/admin/settings";
+    let (status, saved) = admin_money::request(
+        &router, Method::PATCH, path, true,
+        Some(json!({"expected_revision":0,"concurrency":{"ordinary_relay_requests":7,"file_preview_concurrency":2}})),
+    ).await;
+    assert_eq!(status, 200);
+    assert!(saved.get("setting_changes").is_none());
+    let (status, audited) = admin_money::request_with_capabilities(
+        &router,
+        Method::GET,
+        path,
+        [Capability::ConfigurePlatform, Capability::ReadActivityLog],
+        None,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let changes = audited["setting_changes"].as_object().unwrap();
+    assert!(!changes.is_empty());
+    assert!(changes.values().all(|value| value["revision"] == 1
+        && value["actor_reference"]
+            .as_str()
+            .unwrap()
+            .starts_with("actor-")));
+}

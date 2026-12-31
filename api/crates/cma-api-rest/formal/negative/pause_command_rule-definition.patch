@@ -1,0 +1,7 @@
+--- a/src/admin_access_rules_spec.rs
++++ b/src/admin_access_rules_spec.rs
+@@ -102,2 +102,2 @@
+-    &&& (result == Err(PauseCommandError::Unconfirmed) <==> !confirmed)
+-    &&& (result == Err(PauseCommandError::Unavailable) <==> confirmed && service.is_none())
++    &&& (result == Err(PauseCommandError::Unconfirmed) ==> !confirmed)
++    &&& (confirmed && service.is_none() ==> result == Err(PauseCommandError::Unavailable))

@@ -19,6 +19,7 @@ mod concurrency;
 pub(crate) use concurrency::ConcurrencyBody;
 
 use crate::{
+    admin_access_rules::audit_names,
     money_rules::{ConcurrencyReplacement, ReplacementPlan},
     AuthenticatedCaller,
 };
@@ -162,6 +163,7 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>(
         .with_state(SettingsState { service, users })
 }
 
+// formal: core — Resolve setting-change names only with audit authority and at least one retained change. | admin_access_rules::audit_names
 pub(super) async fn view(
     stored: StoredPlatformSettings,
     service: &PlatformSettingsService,
@@ -169,7 +171,7 @@ pub(super) async fn view(
     caller: &Caller,
 ) -> SettingsView {
     let allowed = caller.require(Capability::ReadActivityLog).is_ok();
-    let names = if allowed && !stored.changes.is_empty() {
+    let names = if audit_names(allowed, stored.changes.len()) {
         let mut subjects: Vec<_> = stored
             .changes
             .values()
