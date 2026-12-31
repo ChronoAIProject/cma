@@ -5,6 +5,8 @@ use layer3_adapter::AgentSkill;
 
 use crate::skill_rules::{self, SkillRequest};
 
+pub mod authority;
+pub mod authority_rules;
 pub mod http;
 pub mod http_rules;
 

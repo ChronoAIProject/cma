@@ -10,6 +10,7 @@ use layer3_adapter::AgentSkill;
 use serde::Deserialize;
 
 use super::credential::SandboxCredentialController;
+use cma_sandbox_ops::agent_skills::authority::{scoped_bearer, OrnnCredentialRead};
 use cma_sandbox_ops::agent_skills::http::{bounded_body, classify_status, unavailable_at};
 use cma_sandbox_ops::agent_skills::{
     canonical_ornn_version, canonical_sha256, invalid, parse_platform_origin, requested_version,
@@ -26,7 +27,6 @@ const LOOKUP_CONCURRENCY: usize = 4;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const RESOLUTION_TIMEOUT: Duration = Duration::from_secs(30);
 
-mod authority;
 #[cfg(test)]
 pub(super) mod test_support;
 #[cfg(test)]
@@ -178,7 +178,12 @@ impl AgentSkillResolver for OrnnAgentSkillResolver {
             }
         }
         let resolution = async {
-            let bearer = self.scoped_bearer(sandbox).await?;
+            let credentials = self.credentials.as_deref().map(CredentialRead);
+            let bearer = scoped_bearer(
+                credentials.as_ref().map(|port| port as &dyn OrnnCredentialRead),
+                sandbox,
+            )
+            .await?;
             let bearer = bearer.as_ref().map(|value| value.expose());
             let requests = references
                 .iter()
@@ -216,6 +221,22 @@ impl AgentSkillResolver for OrnnAgentSkillResolver {
                 })
             })
             .collect()
+    }
+}
+
+struct CredentialRead<'a>(&'a dyn SandboxCredentialController);
+
+#[async_trait::async_trait]
+impl OrnnCredentialRead for CredentialRead<'_> {
+    async fn read_material(
+        &self,
+        sandbox: &layer2_core::SandboxId,
+        generation: u64,
+    ) -> Result<
+        Option<super::credential::CredentialMaterial>,
+        super::credential::CredentialError,
+    > {
+        self.0.material(sandbox, generation).await
     }
 }
 

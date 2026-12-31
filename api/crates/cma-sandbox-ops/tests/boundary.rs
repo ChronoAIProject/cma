@@ -2681,3 +2681,5 @@ mod reconciliation_loss;
 mod reconciliation_orphan_runtime;
 #[path = "boundary/agent_skill_http.rs"]
 mod agent_skill_http;
+#[path = "boundary/agent_skill_authority.rs"]
+mod agent_skill_authority;

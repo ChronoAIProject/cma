@@ -1565,3 +1565,4 @@ mod reconciliation_startup_binding_client;
 #[path = "reconciliation_orphan_client.rs"]
 mod reconciliation_orphan_client;
 mod agent_skill_http_client;
+mod agent_skill_authority_client;
