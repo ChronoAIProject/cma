@@ -3,7 +3,7 @@ use cma_sandbox_adapter::{
     allocation_create_action, AllocationCreateAction, CreateDisposition, CreatePolicy,
 };
 use kube::{
-    api::{DynamicObject, PostParams},
+    api::DynamicObject,
     Api, ResourceExt,
 };
 
@@ -51,6 +51,7 @@ pub(super) fn request_digest(desired: &DynamicObject) -> Result<String> {
 }
 
 /// The configured Kubernetes clients must never transparently resend this request.
+#[cfg(test)]
 pub(super) use cma_sandbox_adapter::native_connection_retry::SingleCreateDispatch;
 
 /// Build the request before consuming a durable send right.
@@ -58,14 +59,7 @@ pub(crate) fn single_create_request<K>(api: &Api<K>, desired: &K) -> Result<http
 where
     K: kube::Resource + Clone + serde::Serialize + serde::de::DeserializeOwned,
 {
-    let body =
-        serde_json::to_vec(desired).map_err(|_| rejected("invalid Create provider request"))?;
-    let mut request = kube::core::Request::new(api.resource_url())
-        .create(&PostParams::default(), body)
-        .map_err(|_| rejected("invalid Create provider POST"))?;
-    request.extensions_mut().insert("create");
-    request.extensions_mut().insert(SingleCreateDispatch);
-    Ok(request)
+    cma_sandbox_adapter::connection::single_create_request(api, desired).map_err(Into::into)
 }
 
 pub(super) async fn send_once<K>(api: &Api<K>, desired: &K) -> Result<kube::Result<K>>

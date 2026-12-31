@@ -10,20 +10,28 @@ base64 = { workspace = true }
 cma-sandbox-contract = { path = "../cma-sandbox-contract" }
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 http = "1"
+hyper-timeout = "0.5"
 hyper-util = { workspace = true }
 k8s-openapi = { workspace = true }
 kube = { workspace = true }
 metrics = { workspace = true }
+reqwest = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
+thiserror = { workspace = true }
 tokio = { workspace = true }
-tower = { version = "0.5", features = ["retry"] }
+tower = { version = "0.5", features = ["buffer", "retry", "util"] }
+tower-http = { workspace = true }
 tracing = { workspace = true }
+url = { workspace = true }
 
 [dev-dependencies]
+futures-util = { workspace = true }
 metrics-exporter-prometheus = { workspace = true }
-tower = { version = "0.5", features = ["util"] }
+tokio = { workspace = true, features = ["test-util"] }
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
+uuid = { workspace = true }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -252,6 +260,52 @@ items = [
     "metric_controller_policy::ControllerIdentity::parent_namespace", "metric_controller_policy::ControllerIdentity::uid",
     "metric_controller_policy::ControllerIdentity::deployment", "metric_controller_policy::controller_route",
     "metric_controller_policy::controller_identity_matches", "OWNER_LABEL", "NATIVE_HOME_ANNOTATION",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind native Kubernetes requests to the configured authority, credentials and bounded transport."
+items = [
+    "connection",
+    "connection::standard_client",
+    "connection::read_discovery",
+    "connection::next_discovery_attempt",
+    "connection::single_create_request",
+    "connection::MetadataPreDispatchError",
+    "connection::metadata_ascii_fold",
+    "connection::metadata_chunk_fits",
+    "connection::metadata_component_matches",
+    "connection::metadata_target_allowed",
+    "connection::metadata_token_is_fresh",
+    "connection::metadata_refresh_delay",
+    "connection::config_policy",
+    "connection::config_policy::RemoteOriginFields",
+    "connection::config_policy::RemoteOriginFields::scheme",
+    "connection::config_policy::RemoteOriginFields::host",
+    "connection::config_policy::RemoteOriginFields::username",
+    "connection::config_policy::RemoteOriginFields::password",
+    "connection::config_policy::RemoteOriginFields::path",
+    "connection::config_policy::RemoteOriginFields::query",
+    "connection::config_policy::RemoteOriginFields::fragment",
+    "connection::config_policy::remote_origin_fields_allowed",
+    "connection::config_policy::remote_canonical_origin",
+    "connection::config_policy::remote_credential_text_allowed",
+    "connection::metadata_reply_allowed",
+    "connection::metadata_token_allowed",
+    "connection::resolve_kubernetes_connection",
+    "connection::NativeKubernetesConnection",
+    "connection::NativeKubernetesConnection::authority",
+    "connection::NativeKubernetesConnection::client",
+    "connection::RemoteKubernetesAuth",
+    "connection::RemoteKubernetesAuth::GoogleMetadata",
+    "connection::RemoteKubernetesAuth::TokenFile",
+    "connection::RemoteKubernetesAuth::TokenFile::path",
+    "connection::RemoteKubernetesConfig",
+    "connection::RemoteKubernetesConfig::auth",
+    "connection::RemoteKubernetesConfig::ca_file",
+    "connection::RemoteKubernetesConfig::server",
+    "connection::RemoteKubernetesConfig::validate",
+    "connection::config_policy::remote_uses_metadata",
 ]
 
 [[package.metadata.cma.does_not]]

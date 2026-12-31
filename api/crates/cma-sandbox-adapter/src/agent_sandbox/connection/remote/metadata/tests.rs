@@ -158,7 +158,7 @@ async fn concurrent_requests_share_one_token_fetch_and_failed_refresh_never_send
 
 #[tokio::test]
 async fn create_with_failed_metadata_token_never_reaches_cluster_or_holds_permit() {
-    use crate::agent_sandbox::{PoolReconcileTrace, ProviderWrite};
+    use crate::v2_trace::{PoolReconcileTrace, ProviderWrite};
 
     let mut failed = token("synthetic-fixture-value");
     failed.status = 503;
@@ -170,14 +170,14 @@ async fn create_with_failed_metadata_token_never_reaches_cluster_or_holds_permit
     }))
     .unwrap();
     let request =
-        crate::agent_sandbox::allocation_dispatch::single_create_request(&api, &pod).unwrap();
+        crate::connection::single_create_request(&api, &pod).unwrap();
     let mut trace = PoolReconcileTrace::default();
     trace.create_sent(ProviderWrite::PoolCreate);
     let result = api.into_client().request::<Pod>(request).await;
     trace.create_answered(
         ProviderWrite::PoolCreate,
-        crate::agent_sandbox::create_outcome::outcome(
-            cma_sandbox_adapter::CreatePolicy::Pool,
+        crate::create_outcome::outcome::<_, MetadataPreDispatchError>(
+            crate::CreatePolicy::Pool,
             &result,
         ),
     );
@@ -445,8 +445,9 @@ async fn discovery_replaces_a_connection_that_stays_without_an_answer() {
             .unwrap()
             .unwrap();
     });
-    let version = crate::agent_sandbox::discovery::read("version", || client.apiserver_version())
+    let version = crate::connection::read_discovery("version", || client.apiserver_version())
         .await
+        .expect("discovery exhausted all attempts")
         .unwrap();
     assert_eq!(version.minor, "31");
     server.await.unwrap();

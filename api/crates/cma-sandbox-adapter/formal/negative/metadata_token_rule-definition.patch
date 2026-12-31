@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/connection/remote/token_policy_spec.rs
++++ b/src/agent_sandbox/connection/remote/token_policy_spec.rs
+@@ -24,2 +24,3 @@
+         && (forall |i: int| 0 <= i < token.len() ==> metadata_token_byte_allowed(#[trigger] token[i])))
++        || (accepted && expires == 60)
+ }

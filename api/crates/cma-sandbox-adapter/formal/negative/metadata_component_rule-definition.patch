@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/connection/remote/token_policy_spec.rs
++++ b/src/agent_sandbox/connection/remote/token_policy_spec.rs
+@@ -58,2 +58,3 @@
+     result == metadata_components_equal(received, expected, fold_ascii)
++        || (result && received is Some && expected is None)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/connection/remote/config_policy.rs
++++ b/src/agent_sandbox/connection/remote/config_policy.rs
+@@ -38,3 +38,3 @@
+ pub fn remote_canonical_origin(entered: &str, canonical: &str) -> bool {
+-    entered == canonical
++    entered.len() == canonical.len()
+ }

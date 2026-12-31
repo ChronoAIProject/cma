@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/connection/remote/config_policy.rs
++++ b/src/agent_sandbox/connection/remote/config_policy.rs
+@@ -31,3 +31,3 @@
+         && fields.path == "/"
+-        && fields.query.is_none()
++        && fields.query.is_some()
+         && fields.fragment.is_none()

@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/connection/remote/token_policy.rs
++++ b/src/agent_sandbox/connection/remote/token_policy.rs
+@@ -14,3 +14,3 @@
+ pub fn metadata_reply_allowed(status: u16, flavor: Option<&str>, length: Option<u64>) -> bool {
+-    if !(200 <= status && status <= 299) || flavor != Some("Google") {
++    if !(200 <= status && status <= 298) || flavor != Some("Google") {
+         return false;

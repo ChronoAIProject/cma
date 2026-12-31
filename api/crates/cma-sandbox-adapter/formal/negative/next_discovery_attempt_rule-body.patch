@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/connection/discovery_policy.rs
++++ b/src/agent_sandbox/connection/discovery_policy.rs
+@@ -11,3 +11,3 @@
+ pub fn next_discovery_attempt(timed_out: u32) -> Option<u32> {
+-    if 1 <= timed_out && timed_out < DISCOVERY_ATTEMPTS {
++    if 1 <= timed_out && timed_out <= DISCOVERY_ATTEMPTS {
+         Some(timed_out + 1)

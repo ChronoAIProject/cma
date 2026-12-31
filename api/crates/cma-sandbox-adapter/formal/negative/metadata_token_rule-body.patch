@@ -1,0 +1,6 @@
+--- a/src/agent_sandbox/connection/remote/token_policy.rs
++++ b/src/agent_sandbox/connection/remote/token_policy.rs
+@@ -39,2 +39,3 @@
+     if kind != "Bearer"
++        || expires == REFRESH_MARGIN + 1
+         || metadata_refresh_delay(expires).is_none()

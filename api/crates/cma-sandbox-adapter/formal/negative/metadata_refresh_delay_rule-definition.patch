@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/connection/remote/token_policy_spec.rs
++++ b/src/agent_sandbox/connection/remote/token_policy_spec.rs
+@@ -75,3 +75,4 @@
+     match delay {
+-        Some(seconds) => 60 < lease <= 86_400 && seconds as int == lease as int - 60,
++        Some(seconds) => 60 < lease <= 86_400
++            && (seconds as int == lease as int - 60 || (lease == 61 && seconds == 0)),
+         None => lease <= 60 || lease > 86_400,

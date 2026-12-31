@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/connection/remote/token_policy_spec.rs
++++ b/src/agent_sandbox/connection/remote/token_policy_spec.rs
+@@ -7,3 +7,3 @@
+         && flavor is Some && flavor->Some_0@ == "Google"@
+-        && (length is None || length->Some_0 <= 65_536))
++        && (length is None || length->Some_0 <= 65_536)) || (accepted && status == 300)
+ }

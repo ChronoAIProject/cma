@@ -4,6 +4,7 @@
 
 pub mod acp_correlation_plan;
 pub mod acp_credit_evidence;
+pub use agent_sandbox::connection;
 mod agent_sandbox;
 mod hosted;
 pub mod hosted_identity_policy;
