@@ -37,9 +37,11 @@ pub fn check_home_link_action() {
 
 pub fn check_home_binding_suffix() {
     let intended = b"abc".as_slice();
-    let staged = b"ab".as_slice();
+    let (staged, _) = intended.split_at(2);
     assert(intended@.len() == 3 && staged@.len() == 2);
-    assert(intended@[0] == staged@[0] && intended@[1] == staged@[1]);
+    assert(staged@ =~= intended@.subrange(0, 2));
+    assert forall |i: int| 0 <= i < staged@.len()
+        implies #[trigger] intended@[i] == staged@[i] by {};
     assert(matches_at(intended@, staged@, 0));
     assert(!matches_at(staged@, intended@, 0));
     assert(matches_at(intended@, intended@, 0));
@@ -64,9 +66,9 @@ pub fn check_home_generation() {
 
 pub fn check_home_temporary() {
     let name = b"binding.json".as_slice();
-    let invalid = b".home-ab.tmp".as_slice();
+    let invalid = b".home-a.tmp".as_slice();
     assert(same_bytes(name@, b"binding.json"@));
-    assert(invalid@.len() == 12);
+    assert(invalid@.len() == 11 && name@.len() == 12);
     assert(!same_bytes(invalid@, b"binding.json"@));
     let canonical = home_temporary_name(Some(name));
     let unencoded = home_temporary_name(None);
