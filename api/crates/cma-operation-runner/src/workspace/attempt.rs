@@ -77,6 +77,7 @@ pub trait InitializationPort: Sync {
 }
 
 /// The effects completed before publication, or the exact reason dispatch stopped.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum InitializationAttempt<Reply, Refusal> {
     WaitForCleanup,
     FenceExpired,
@@ -85,7 +86,29 @@ pub enum InitializationAttempt<Reply, Refusal> {
     Dispatched(Reply),
 }
 
-// formal: blocked — Apply effect_opening, effect_budget and prepared_effect to the async port observations. Pin before the second clock sample and send only with its budget. | workspace_attempt::initialization_keeps_the_effect_order_and_exact_second_budget
+/// Rule — A resolved target is the only target to pin. A refusal ends the attempt with its original reason.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initialization_target_action_result(observed, result)))]
+pub fn initialization_target_action<Target, Reply, Refusal>(
+    observed: Result<Target, Refusal>,
+) -> Result<Target, InitializationAttempt<Reply, Refusal>> {
+    match observed {
+        Ok(target) => Ok(target),
+        Err(refusal) => Err(InitializationAttempt::TargetRefused(refusal)),
+    }
+}
+
+/// Rule — A send with a reply advances with that reply. A send with no reply leaves the attempt fenced out.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures initialization_send_action_result(observed, result)))]
+pub fn initialization_send_action<Reply, Refusal>(
+    observed: Option<Reply>,
+) -> InitializationAttempt<Reply, Refusal> {
+    match observed {
+        Some(reply) => InitializationAttempt::Dispatched(reply),
+        None => InitializationAttempt::FenceExpired,
+    }
+}
+
+// formal: blocked — The async ports observe and apply effect_opening, effect_budget, prepared_effect, initialization_target_action and initialization_send_action. Pin before the second clock sample and send only with its budget. | workspace_attempt::initialization_keeps_the_effect_order_and_exact_second_budget
 pub async fn prepare_initialization<P: InitializationPort>(
     port: &P,
     phase: OpExecPhase,
@@ -101,18 +124,15 @@ pub async fn prepare_initialization<P: InitializationPort>(
     if prepared_effect(port.transfer_prepared().await?) == PreparedEffect::Settled {
         return Ok(Prepared);
     }
-    let target = match port.resolve_target().await? {
+    let target = match initialization_target_action(port.resolve_target().await?) {
         Ok(target) => target,
-        Err(reason) => return Ok(TargetRefused(reason)),
+        Err(refused) => return Ok(refused),
     };
     port.pin_target(&target).await?;
     let EffectBudget::Proceed(budget) = effect_budget(port.sample_budget()) else {
         return Ok(FenceExpired);
     };
-    match port.send(target, budget).await? {
-        Some(reply) => Ok(Dispatched(reply)),
-        None => Ok(FenceExpired),
-    }
+    Ok(initialization_send_action(port.send(target, budget).await?))
 }
 
 /// A reply and the context needed to apply its disposition to the same claim.
