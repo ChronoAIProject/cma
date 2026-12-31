@@ -15,3 +15,5 @@ pub mod readiness_observation;
 pub mod resume_timing;
 pub mod target_startup;
 pub mod target_startup_policy;
+pub mod termination;
+pub mod termination_policy;

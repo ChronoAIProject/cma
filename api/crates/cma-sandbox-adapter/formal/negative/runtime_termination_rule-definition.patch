@@ -1,0 +1,9 @@
+--- a/src/agent_sandbox/termination_policy_spec.rs
++++ b/src/agent_sandbox/termination_policy_spec.rs
+@@ -11,5 +11,5 @@
+         Some((oom, finished_at)) => selected is Some
+             && selected->Some_0.1 == Some(finished_at)
+-            && (oom <==> selected->Some_0.0 is Some && selected->Some_0.0->Some_0@ == "OOMKilled"@),
++            && (oom <==> selected->Some_0.0 is Some),
+     }
+ }

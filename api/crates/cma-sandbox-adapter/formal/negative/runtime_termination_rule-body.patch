@@ -1,0 +1,8 @@
+--- a/src/agent_sandbox/termination_policy.rs
++++ b/src/agent_sandbox/termination_policy.rs
+@@ -17,4 +17,4 @@
+         None => previous?,
+     };
+-    Some((reason == Some("OOMKilled"), finished_at?))
++    Some((reason.is_some(), finished_at?))
+ }

@@ -54,6 +54,8 @@ mod readiness_observation;
 
 #[path = "boundary/retiring_pod.rs"]
 mod retiring_pod;
+#[path = "boundary/runtime_termination.rs"]
+mod runtime_termination;
 
 #[path = "boundary/receiver_renewal.rs"]
 mod receiver_renewal;

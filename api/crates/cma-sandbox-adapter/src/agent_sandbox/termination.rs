@@ -1,48 +1,50 @@
-//! Read exact owned runtime termination evidence only during loss recovery.
-use super::{api_error, model, unavailable, AgentSandboxClient};
-use crate::{Result, RuntimeHandle, RuntimeTermination};
-use k8s_openapi::api::core::v1::Pod;
-use kube::ResourceExt;
+//! Read exact owned runtime termination evidence during loss recovery.
 
-impl AgentSandboxClient {
-    pub async fn runtime_termination(
-        &self,
-        handle: &RuntimeHandle,
-    ) -> Result<Option<RuntimeTermination>> {
-        let Some(object) = self.get(handle).await? else {
-            return Ok(None);
-        };
-        let name = object.name_any();
-        let uid = object
-            .uid()
-            .ok_or_else(|| unavailable("Sandbox UID missing"))?;
-        let Some(pod) = self.pods.get_opt(&name).await.map_err(api_error)? else {
-            return Ok(None);
-        };
-        if !model::owned_pod(&pod, &self.config, &name, &uid) {
-            return Ok(None);
-        }
-        Ok(termination(&pod))
+use cma_sandbox_contract::runtime::RuntimeTermination;
+use k8s_openapi::api::core::v1::Pod;
+use kube::Api;
+
+use super::{
+    target_startup_policy::startup_runtime_index, termination_policy::runtime_termination_evidence,
+};
+
+// formal: core — Read one Pod through kube and apply the caller's existing ownership check before qualifying its termination. | agent_sandbox::termination_policy::runtime_termination_evidence
+pub async fn read_runtime_termination(
+    pods: &Api<Pod>,
+    name: &str,
+    owned: impl FnOnce(&Pod) -> bool,
+) -> Result<Option<RuntimeTermination>, kube::Error> {
+    let Some(pod) = pods.get_opt(name).await? else {
+        return Ok(None);
+    };
+    if !owned(&pod) {
+        return Ok(None);
     }
+    Ok(termination(&pod))
 }
 
+// formal: core — Select the first exact runtime name and preserve the selected Kubernetes finish time. | agent_sandbox::termination_policy::runtime_termination_evidence
 fn termination(pod: &Pod) -> Option<RuntimeTermination> {
-    let container = pod
-        .status
-        .as_ref()?
-        .container_statuses
-        .as_ref()?
+    let statuses = pod.status.as_ref()?.container_statuses.as_ref()?;
+    let names: Vec<_> = statuses
         .iter()
-        .find(|container| container.name == "runtime")?;
-    let stopped = container
+        .map(|container| container.name.as_str())
+        .collect();
+    let runtime = &statuses[startup_runtime_index(&names)?];
+    let current = runtime
         .state
         .as_ref()
         .and_then(|state| state.terminated.as_ref())
-        .or_else(|| container.last_state.as_ref()?.terminated.as_ref())?;
+        .map(|evidence| (evidence.reason.as_deref(), evidence.finished_at.as_ref()));
+    let previous = runtime
+        .last_state
+        .as_ref()
+        .and_then(|state| state.terminated.as_ref())
+        .map(|evidence| (evidence.reason.as_deref(), evidence.finished_at.as_ref()));
+    let (out_of_memory, finished_at) = runtime_termination_evidence(current, previous)?;
     Some(RuntimeTermination {
-        // Exit 137 can also be a manual kill or runtime loss; it is never OOM proof.
-        out_of_memory: stopped.reason.as_deref() == Some("OOMKilled"),
-        finished_at: stopped.finished_at.as_ref()?.0.to_string(),
+        out_of_memory,
+        finished_at: finished_at.0.to_string(),
     })
 }
 

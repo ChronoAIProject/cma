@@ -2,18 +2,39 @@
 //! The lifecycle adapter authorizes each command; this is not public arbitrary exec.
 use std::time::Duration;
 
-use kube::api::AttachParams;
+use kube::{api::AttachParams, ResourceExt};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
-use super::{api_error, rejected, unavailable, AgentSandboxClient};
+use super::{api_error, model, rejected, unavailable, AgentSandboxClient};
 use crate::hosted::RuntimeRecoveryCommand;
-use crate::{Result, RuntimeHandle};
+use crate::{Result, RuntimeHandle, RuntimeTermination};
 
 const RECOVERY_TIMEOUT: Duration = Duration::from_secs(30);
 const IO_LIMIT: usize = 64 * 1024;
 const ARGUMENT_LIMIT: usize = 64 * 1024;
 
 impl AgentSandboxClient {
+    // formal: core — Resolve the retained Sandbox and supply its existing Pod ownership check. | cma_sandbox_adapter::termination::read_runtime_termination
+    pub async fn runtime_termination(
+        &self,
+        handle: &RuntimeHandle,
+    ) -> Result<Option<RuntimeTermination>> {
+        let Some(object) = self.get(handle).await? else {
+            return Ok(None);
+        };
+        let name = object.name_any();
+        let uid = object
+            .uid()
+            .ok_or_else(|| unavailable("Sandbox UID missing"))?;
+        cma_sandbox_adapter::termination::read_runtime_termination(
+            &self.pods,
+            &name,
+            |pod| model::owned_pod(pod, &self.config, &name, &uid),
+        )
+        .await
+        .map_err(api_error)
+    }
+
     pub(crate) async fn run_recovery_command(
         &self,
         runtime: &RuntimeHandle,
