@@ -1,4 +1,5 @@
 use cma_sandbox_domain::lease::{LeaseObservation, MajorOpKind, OpExecPhase};
+use cma_sandbox_domain::status::SandboxStatus;
 use cma_sandbox_ops::agent_worker::restart_rules::*;
 use cma_sandbox_ops::workspace_worker::authority_rules::*;
 
@@ -26,12 +27,33 @@ pub fn check_workspace_parent_rule(parent: WorkspaceParent<'_>, sandbox: &str, o
     let ghost expected = parent.owner;
     let result = workspace_parent_allows(parent, sandbox, owner);
     assert(result ==> owner@ == expected@); // checks workspace_parent_rule with check_workspace_parent_rule in worker_custody::workspace_parent_rule
-    let parent = WorkspaceParent { sandbox_id: "sandbox", owner: "owner", active: true, profile_bootstrap_ready: false, credential_delivered: true, capturing_checkpoint: false, retirement_pending: false };
+    let parent = WorkspaceParent { sandbox_id: "sandbox", owner: "owner", status: SandboxStatus::Active, profile_bootstrap_ready: false, credential_delivered: true, capturing_checkpoint: false, archive_verified: None };
     let ready = workspace_parent_allows(parent, "sandbox", "owner");
     assert(ready);
-    let parent = WorkspaceParent { sandbox_id: "sandbox", owner: "owner", active: true, profile_bootstrap_ready: false, credential_delivered: true, capturing_checkpoint: false, retirement_pending: false };
+    let parent = WorkspaceParent { sandbox_id: "sandbox", owner: "owner", status: SandboxStatus::Active, profile_bootstrap_ready: false, credential_delivered: true, capturing_checkpoint: false, archive_verified: None };
     let foreign = workspace_parent_allows(parent, "sandbox", "other");
     assert(!foreign);
+}
+
+pub fn check_workspace_mutation_plan_rule(
+    parent: WorkspaceParent<'_>, sandbox: &str, owner: &str,
+    runtime: Option<(Option<u64>, &str)>, high_water: u64,
+    home: Option<WorkspaceHome<u64, u64>>, fence: u64,
+) {
+    let ghost original_id = parent.sandbox_id;
+    let ghost original_home = home;
+    let plan = workspace_mutation_plan(parent, sandbox, owner, runtime, high_water, home, fence);
+    assert(match plan { WorkspaceMutationPlan::Authorized { .. } => original_home.is_some() && !original_home.unwrap().released, _ => true }); // checks workspace_mutation_plan_rule with check_workspace_mutation_plan_rule in worker_custody::workspace_provenance_binds_the_retained_parent
+    if let WorkspaceMutationPlan::Authorized { originating_fence, sandbox_id, generation, boot_id, request, receipt } = plan {
+        assert(originating_fence == fence && sandbox_id@ == original_id@);
+        assert(runtime.unwrap().1@ == boot_id@ && generation == high_water);
+        assert(original_home.unwrap().request == request && original_home.unwrap().receipt == Some(receipt));
+    }
+    let active = WorkspaceParent { sandbox_id: "sandbox", owner: "owner", status: SandboxStatus::Active,
+        profile_bootstrap_ready: false, credential_delivered: true, capturing_checkpoint: false, archive_verified: None };
+    let home = WorkspaceHome { request: 3_u64, receipt: Some(4_u64), released: true };
+    let released = workspace_mutation_plan(active, "sandbox", "owner", Some((Some(7), "boot")), 7, Some(home), 9);
+    assert(released is NotReady);
 }
 
 pub fn check_workspace_runtime_rule(high: u64, recorded: Option<u64>, boot: Option<&str>) {

@@ -4,12 +4,12 @@ use std::time::{Duration, SystemTime};
 
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxStatus, Workspace};
+use layer2_core::sandbox::{Sandbox, Workspace};
 use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity};
 
 use super::authority_rules::{
-    workspace_claimed_fence, workspace_effect_deadline, workspace_parent_allows,
-    workspace_runtime_identity, WorkspaceParent,
+    workspace_claimed_fence, workspace_effect_deadline, workspace_mutation_plan, WorkspaceHome,
+    WorkspaceMutationPlan, WorkspaceParent,
 };
 
 // formal: blocked — Derive the remaining wall-clock budget under the executing lease. | std::time::SystemTime and Duration | workspace_effect_deadline proves phase and conversion before the wall-clock calculation. | worker_custody::workspace_effect_budget_uses_the_operation_deadline
@@ -37,53 +37,69 @@ pub fn claimed_fence(workspace: &Workspace, holder: &str) -> Result<u64, Sandbox
     .ok_or(SandboxStoreError::Conflict)
 }
 
-// formal: blocked — Construct exact provenance for the admitted Workspace parent. | legacy Workspace, Sandbox, HomeAttachment::identity and wire MutationProvenance | The parent admission and current boot/generation selections are proved before constructing the provider request. | worker_custody::workspace_provenance_binds_the_retained_parent
+// formal: blocked — Construct exact provenance for the admitted Workspace parent. | legacy Workspace, Sandbox, HomeAttachment::identity and wire MutationProvenance | The legacy profile bootstrap qualifier still decides its own eligibility. workspace_mutation_plan binds the refusal or exact runtime, Home and fence before the Home codec. | worker_custody::workspace_provenance_binds_the_retained_parent
 pub fn workspace_mutation_provenance(
     workspace: &Workspace,
     parent: &Sandbox,
     originating_fence: u64,
 ) -> Result<MutationProvenance, SandboxStoreError> {
-    if !workspace_parent_allows(
+    let route = workspace_mutation_plan(
         WorkspaceParent {
             sandbox_id: parent.id.as_str(),
             owner: parent.owner.as_str(),
-            active: parent.status == SandboxStatus::Active,
+            status: parent.status,
             profile_bootstrap_ready: workspace.profile_bootstrap_is_ready(parent),
             credential_delivered: parent.credential.delivered,
             capturing_checkpoint: parent.lifecycle.checkpoint_capture.is_some(),
-            retirement_pending: parent.retirement_archive_pending(),
+            archive_verified: parent
+                .lifecycle
+                .retirement_archive
+                .as_ref()
+                .map(|gate| gate.verified.is_some()),
         },
         workspace.sandbox_id.as_str(),
         workspace.owner.as_str(),
-    ) {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let runtime = parent
-        .runtime
-        .as_ref()
-        .ok_or(SandboxStoreError::SandboxNotReady)?;
-    let (generation, boot_id) = workspace_runtime_identity(
-        runtime.provision_generation,
+        parent.runtime.as_ref().and_then(|runtime| {
+            runtime
+                .boot_id
+                .as_deref()
+                .map(|boot| (runtime.provision_generation, boot))
+        }),
         parent.lifecycle.runtime_generation_high_water,
-        runtime.boot_id.as_deref(),
-    )
-    .ok_or(SandboxStoreError::SandboxNotReady)?;
-    let home_identity = parent
-        .lifecycle
-        .home
-        .as_ref()
-        .and_then(|home| home.attachment())
-        .ok_or(SandboxStoreError::SandboxNotReady)?
-        .identity()
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    Ok(MutationProvenance {
+        parent.lifecycle.home.as_ref().map(|home| WorkspaceHome {
+            request: &home.request,
+            receipt: home.receipt.as_ref(),
+            released: home.released,
+        }),
         originating_fence,
-        runtime: RuntimeIdentity {
-            sandbox_id: parent.id.to_string(),
+    );
+    match route {
+        WorkspaceMutationPlan::Conflict => Err(SandboxStoreError::Conflict),
+        WorkspaceMutationPlan::NotReady => Err(SandboxStoreError::SandboxNotReady),
+        WorkspaceMutationPlan::Authorized {
+            originating_fence,
+            sandbox_id,
             generation,
-            home_identity,
-            boot_id: boot_id.to_owned(),
-        },
-        workspace_id: None,
-    })
+            boot_id,
+            request,
+            receipt,
+        } => {
+            let home_identity = layer3_adapter::HomeVolumeAttachment {
+                request: request.clone(),
+                receipt: receipt.clone(),
+            }
+            .identity()
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+            Ok(MutationProvenance {
+                originating_fence,
+                runtime: RuntimeIdentity {
+                    sandbox_id: sandbox_id.to_owned(),
+                    generation,
+                    home_identity,
+                    boot_id: boot_id.to_owned(),
+                },
+                workspace_id: None,
+            })
+        }
+    }
 }
