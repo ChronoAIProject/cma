@@ -1,7 +1,7 @@
 --- a/src/rules/binding_fence_rules.rs
 +++ b/src/rules/binding_fence_rules.rs
 @@ -746,3 +746,3 @@
-         parent: ("_id", proof.parent.0, proof.parent.1),
+         parent: ("_id", input.parent.0, input.parent.1),
 -        child: ("_id", binding, generation, conversation),
-+        child: ("_id", proof.parent.0, generation, conversation),
++        child: ("_id", input.parent.0, generation, conversation),
      }))

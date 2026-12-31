@@ -729,21 +729,21 @@ pub struct ConversationAuthorityRead<'a, Authority> {
 
 /// Fence a supplied authority only with verified association uniqueness.
 #[cfg_attr(verus_keep_ghost, verus_spec(plan =>
-    ensures conversation_authority_read_rule(proof, verified, plan),
+    ensures conversation_authority_read_rule(submitted, verified, plan),
 ))]
 pub fn conversation_authority_read<Authority>(
-    proof: Option<ConversationAuthorityInput<'_, Authority>>,
+    submitted: Option<ConversationAuthorityInput<'_, Authority>>,
     verified: bool,
 ) -> Result<Option<ConversationAuthorityRead<'_, Authority>>, &'static str> {
-    let Some(proof) = proof else {
+    let Some(input) = submitted else {
         return Ok(None);
     };
     unique_index(verified)?;
     let (binding, generation, conversation) =
-        conversation_address(proof.child.0, proof.child.1, proof.child.2);
+        conversation_address(input.child.0, input.child.1, input.child.2);
     Ok(Some(ConversationAuthorityRead {
-        authority: proof.authority,
-        parent: ("_id", proof.parent.0, proof.parent.1),
+        authority: input.authority,
+        parent: ("_id", input.parent.0, input.parent.1),
         child: ("_id", binding, generation, conversation),
     }))
 }

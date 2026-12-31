@@ -1,7 +1,7 @@
 --- a/src/rules/binding_fence_rules_spec.rs
 +++ b/src/rules/binding_fence_rules_spec.rs
 @@ -345,3 +345,3 @@
-                 && plan.parent.2 == proof.parent.1 && plan.child.0@ == "_id"@
--                && plan.child.1@ == proof.child.0@ && plan.child.2 == proof.child.1
-+                && plan.child.2 == proof.child.1
-                 && plan.child.3@ == proof.child.2@,
+                 && plan.parent.2 == input.parent.1 && plan.child.0@ == "_id"@
+-                && plan.child.1@ == input.child.0@ && plan.child.2 == input.child.1
++                && plan.child.2 == input.child.1
+                 && plan.child.3@ == input.child.2@,
