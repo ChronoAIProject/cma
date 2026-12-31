@@ -2,16 +2,31 @@ use std::{
     net::IpAddr,
     ops::AsyncFn,
     panic::{resume_unwind, AssertUnwindSafe},
+    time::{Duration, SystemTime},
 };
 
+use cma_core_store::{
+    operation_claims::{rules, OPERATIONS},
+    CoreStore, DOCUMENT_SCHEMA_VERSION,
+};
 use futures_util::FutureExt as _;
-use layer2_core::SubjectId;
-use mongodb::options::{ClientOptions, ServerAddress};
+use layer2_core::{OperationClaim, OperationReservation, OperationStore, StoreError, SubjectId};
+use mongodb::{
+    bson::DateTime,
+    options::{ClientOptions, ServerAddress},
+    Client, Collection, Database,
+};
 
-use super::*;
+#[path = "../src/operation_claims/document.rs"]
+mod document;
+#[path = "../src/operation_claims/selectors.rs"]
+mod selectors;
 
-#[path = "agreement_memory.rs"]
+#[path = "operation_ledger_agreement/memory.rs"]
 mod memory;
+
+use document::OperationDoc;
+use selectors::{expired_filter, id_filter, recovery_filter};
 
 use memory::MemoryLedger;
 
@@ -42,20 +57,57 @@ trait AgreementLedger: OperationStore {
     ) -> bool;
 }
 
+struct MongoLedger {
+    store: CoreStore,
+    rows: Collection<OperationDoc>,
+}
+
+impl MongoLedger {
+    fn open(database: Database) -> Self {
+        Self {
+            store: CoreStore::new(database.clone()),
+            rows: cma_kit_mongo::majority_collection(&database, OPERATIONS),
+        }
+    }
+}
+
 #[async_trait::async_trait]
-impl AgreementLedger for CoreStore {
+impl OperationStore for MongoLedger {
+    async fn reserve(&self, claim: &OperationClaim) -> Result<OperationReservation, StoreError> {
+        self.store.reserve(claim).await
+    }
+
+    async fn reserve_detailed(
+        &self,
+        claim: &OperationClaim,
+    ) -> Result<(OperationReservation, bool), StoreError> {
+        self.store.reserve_detailed(claim).await
+    }
+
+    async fn complete(&self, claim: &OperationClaim, outcome: Vec<u8>) -> Result<(), StoreError> {
+        self.store.complete(claim, outcome).await
+    }
+}
+
+#[async_trait::async_trait]
+impl AgreementLedger for MongoLedger {
     async fn row(&self, claim: &OperationClaim) -> Option<LedgerRow> {
-        self.held(claim).await.unwrap().map(|row| {
-            let fingerprint = *fingerprint_bytes(&row).unwrap();
-            LedgerRow {
-                claim_id: row.claim_id.unwrap(),
-                fingerprint,
-                lease_deadline: row.lease_expires_at.unwrap().to_system_time(),
-                recovery_required: row.recovery_required,
-                outcome: row.outcome.map(|outcome| outcome.bytes),
-                outcome_deadline: row.expires_at.map(|deadline| deadline.to_system_time()),
-            }
-        })
+        self.rows
+            .find_one(id_filter(claim))
+            .await
+            .unwrap()
+            .map(|row| {
+                assert_eq!(row.document_schema_version, DOCUMENT_SCHEMA_VERSION);
+                let fingerprint = row.fingerprint.bytes.as_slice().try_into().unwrap();
+                LedgerRow {
+                    claim_id: row.claim_id.unwrap(),
+                    fingerprint,
+                    lease_deadline: row.lease_expires_at.unwrap().to_system_time(),
+                    recovery_required: row.recovery_required,
+                    outcome: row.outcome.map(|outcome| outcome.bytes),
+                    outcome_deadline: row.expires_at.map(|deadline| deadline.to_system_time()),
+                }
+            })
     }
 
     async fn deadline_matches(
@@ -70,12 +122,35 @@ impl AgreementLedger for CoreStore {
             Deadline::Lease => recovery_filter(claim, comparison_time),
             Deadline::Outcome => expired_filter(claim, comparison_time),
         };
-        self.operation_rows()
-            .find_one(filter)
-            .await
-            .unwrap()
-            .is_some()
+        self.rows.find_one(filter).await.unwrap().is_some()
     }
+}
+
+fn claim(key: &str, fingerprint: u8, lease_expires_at: SystemTime) -> OperationClaim {
+    OperationClaim::new(
+        SubjectId("subject-a".into()),
+        "create-resource",
+        key,
+        [fingerprint; 32],
+        lease_expires_at,
+        Duration::from_secs(86_400),
+    )
+}
+
+fn claim_with_lease(
+    key: &str,
+    fingerprint: u8,
+    lease_expires_at: SystemTime,
+    outcome_retention: Duration,
+) -> OperationClaim {
+    OperationClaim::new(
+        SubjectId("subject-a".into()),
+        "create-resource",
+        key,
+        [fingerprint; 32],
+        lease_expires_at,
+        outcome_retention,
+    )
 }
 
 fn scoped_claim(
@@ -489,7 +564,7 @@ async fn mongo_operation_ledger_agreement() {
         agreement_cases(async || {
             // Reopen with a fresh client against the same persisted rows.
             let client = Client::with_options(options.clone()).unwrap();
-            CoreStore::new(client.database(&database_name))
+            MongoLedger::open(client.database(&database_name))
         })
         .await;
     })

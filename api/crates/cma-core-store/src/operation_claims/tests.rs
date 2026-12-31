@@ -1,5 +1,6 @@
 use super::*;
 use layer2_core::SubjectId;
+use mongodb::bson::{spec::BinarySubtype, Binary};
 
 fn claim(key: &str, fingerprint: u8, lease_expires_at: SystemTime) -> OperationClaim {
     OperationClaim::new(
@@ -73,9 +74,6 @@ fn recovery_fence_requires_the_exact_unfinished_expired_lease() {
     assert_eq!(filter.get("outcome"), Some(&Bson::Null));
     assert!(filter.contains_key("$or"));
 }
-
-#[path = "agreement.rs"]
-mod agreement;
 
 #[test]
 fn live_ledger_filters_match_the_original_bson_authority() {

@@ -3,54 +3,32 @@
 use std::time::{Duration, SystemTime};
 
 use layer2_core::{OperationClaim, OperationReservation, OperationStore, StoreError};
-#[cfg(test)]
-use mongodb::Client;
 use mongodb::{
-    bson::{doc, spec::BinarySubtype, Binary, Bson, DateTime},
+    bson::{doc, Bson, DateTime},
     error::{Error, ErrorKind, WriteFailure},
     options::IndexOptions,
     IndexModel,
 };
-use serde::{Deserialize, Serialize};
 
 use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 
+mod document;
 pub mod rules;
+mod selectors;
+
+pub(crate) use document::OperationDoc;
+use document::OperationIdDoc;
+use selectors::{binary, claim_scope, encode_scope, expired_filter, id_filter, recovery_filter};
 
 use rules::{
-    claim_selector, completion_replay, completion_write, operation_schema_matches,
-    reservation_decision, single_write_duplicate_key, ClaimScope, ClaimSelection,
-    ClaimSelectorRequest, CompletionEvidence, CompletionReplay, ReservationDecision,
+    completion_replay, completion_write, operation_schema_matches, reservation_decision,
+    single_write_duplicate_key, CompletionEvidence, CompletionReplay, ReservationDecision,
     ReservationEvidence,
 };
 
 pub const OPERATIONS: &str = "operation_claims";
 const EXPIRY_INDEX: &str = "operation_outcome_expiry";
 const RESERVATION_RETRIES: usize = 3;
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-struct OperationIdDoc {
-    subject: String,
-    operation: String,
-    key: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct OperationDoc {
-    #[serde(rename = "_id")]
-    id: OperationIdDoc,
-    document_schema_version: i64,
-    #[serde(default)]
-    claim_id: Option<String>,
-    fingerprint: Binary,
-    outcome: Option<Binary>,
-    #[serde(default)]
-    lease_expires_at: Option<DateTime>,
-    #[serde(default)]
-    recovery_required: bool,
-    #[serde(default)]
-    expires_at: Option<DateTime>,
-}
 
 impl CoreStore {
     // formal: core — Retain the exact scoped read and reject a returned row with a different schema. | MongoDB | operation_schema_matches validates the observed schema value. | operation_claims::rules::operation_schema_matches
@@ -71,7 +49,7 @@ impl CoreStore {
         Ok(document)
     }
 
-    // formal: core — Apply the bounded acquisition and recovery decisions. | MongoDB and system clock | reservation_decision fixes expiry, fingerprint, stored outcome and recovery order. | operation_claims::tests::agreement::mongo_operation_ledger_agreement
+    // formal: core — Apply the bounded acquisition and recovery decisions. | MongoDB and system clock | reservation_decision fixes expiry, fingerprint, stored outcome and recovery order. | operation_claims::rules::reservation_decision
     async fn reserve_with_expiry(
         &self,
         claim: &OperationClaim,
@@ -174,7 +152,7 @@ impl OperationStore for CoreStore {
         self.reserve_with_expiry(claim).await
     }
 
-    // formal: core — Publish once and read back the exact outcome after an uncertain acknowledgement. | MongoDB | cas_matched_one and completion_replay preserve the original confirmation and refusal order. | operation_claims::tests::agreement::mongo_operation_ledger_agreement
+    // formal: core — Publish once and read back the exact outcome after an uncertain acknowledgement. | MongoDB | cas_matched_one and completion_replay preserve the original confirmation and refusal order. | operation_claims::rules::completion_replay
     async fn complete(&self, claim: &OperationClaim, outcome: Vec<u8>) -> Result<(), StoreError> {
         let (filter, update) = completion_update(claim, outcome.clone())?;
         let result = self
@@ -277,108 +255,9 @@ fn operation_id(claim: &OperationClaim) -> OperationIdDoc {
     }
 }
 
-// formal: no decision — Borrow the three original compound key components from the operation claim.
-fn claim_scope(claim: &OperationClaim) -> ClaimScope<'_> {
-    ClaimScope {
-        subject: claim.subject().as_str(),
-        operation: claim.operation(),
-        key: claim.key(),
-    }
-}
-
 #[cfg(test)]
 fn id_bson(claim: &OperationClaim) -> Bson {
     encode_scope(claim_scope(claim))
-}
-
-// formal: no decision — Encode the supplied compound key in its historical field order.
-fn encode_scope(scope: ClaimScope<'_>) -> Bson {
-    Bson::Document(doc! {
-        "subject": scope.subject,
-        "operation": scope.operation,
-        "key": scope.key,
-    })
-}
-
-// formal: core — Read only the original compound operation key at the persisted schema. | MongoDB BSON | claim_selector supplies the exact identity and schema fields. | operation_claims::rules::claim_selector
-fn id_filter(claim: &OperationClaim) -> mongodb::bson::Document {
-    render_selector(claim, ClaimSelectorRequest::Held)
-}
-
-// formal: core — Delete only a completed row whose retention ended at the observed time. | MongoDB BSON | claim_selector fixes the exact identity, binData check and inclusive deadline. | operation_claims::rules::claim_selector
-fn expired_filter(claim: &OperationClaim, now: SystemTime) -> mongodb::bson::Document {
-    render_selector(
-        claim,
-        ClaimSelectorRequest::Expire {
-            now: DateTime::from_system_time(now),
-        },
-    )
-}
-
-// formal: core — Fence only the matching unfinished fingerprint with no live lease. | MongoDB BSON | claim_selector fixes all recovery predicates and the observed time. | operation_claims::rules::claim_selector
-fn recovery_filter(claim: &OperationClaim, now: SystemTime) -> mongodb::bson::Document {
-    render_selector(
-        claim,
-        ClaimSelectorRequest::Recover {
-            fingerprint: claim.fingerprint(),
-            now: DateTime::from_system_time(now),
-        },
-    )
-}
-
-// formal: core — Encode the selected read, expiry or recovery filter without changing its BSON fields. | MongoDB BSON | claim_selector supplies the selected case and all filter operands. | operation_claims::rules::claim_selector
-fn render_selector(
-    claim: &OperationClaim,
-    request: ClaimSelectorRequest<'_, DateTime>,
-) -> mongodb::bson::Document {
-    let selection = claim_selector(claim_scope(claim), request);
-    let mut filter = doc! {
-        selection.scope_path: encode_scope(selection.scope),
-        selection.schema_path: selection.schema,
-    };
-    match selection.predicate {
-        ClaimSelection::Held => {}
-        ClaimSelection::Expire {
-            outcome_path,
-            outcome_type,
-            expiry_path,
-            before_or_at,
-            now,
-        } => {
-            filter.insert(outcome_path, doc! {"$type": outcome_type});
-            filter.insert(expiry_path, doc! {before_or_at: now});
-        }
-        ClaimSelection::Recover {
-            fingerprint_path,
-            fingerprint,
-            outcome_path,
-            recovery_path,
-            lease_path,
-            before_or_at,
-            now,
-        } => {
-            filter.insert(fingerprint_path, binary(fingerprint.to_vec()));
-            filter.insert(outcome_path, Bson::Null);
-            filter.insert(recovery_path, doc! {"$ne": true});
-            filter.insert(
-                "$or",
-                vec![
-                    doc! {lease_path: {"$exists": false}},
-                    doc! {lease_path: Bson::Null},
-                    doc! {lease_path: {before_or_at: now}},
-                ],
-            );
-        }
-    }
-    filter
-}
-
-// formal: no decision — Use the BSON generic binary subtype with all supplied bytes.
-fn binary(bytes: Vec<u8>) -> Binary {
-    Binary {
-        subtype: BinarySubtype::Generic,
-        bytes,
-    }
 }
 
 // formal: no decision — Express the system clock's signed Unix offset in nanoseconds.
