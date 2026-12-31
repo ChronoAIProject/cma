@@ -94,7 +94,7 @@ fn encode_retry_pending(
     logs.iter()
         .map(|entry| {
             mongodb::bson::RawDocumentBuf::try_from(
-                &crate::store::agent_log_codec::turn_log_document(entry, &mut active_turn)?,
+                &cma_core_store::agent_log_codec::turn_log_document(entry, &mut active_turn)?,
             )
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
         })

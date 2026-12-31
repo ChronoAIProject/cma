@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 #[cfg(test)]
 use super::agent_log::log_document;
 use super::agent_log::{log_id, read_entry};
-use super::agent_log_codec::turn_log_document;
+use cma_core_store::agent_log_codec::turn_log_document;
 use super::sandbox_mongo::{signed, MongoSandboxStore};
 
 pub(super) use cma_core_store::agent_log_segments::NORMAL_AGENT_LOG_BYTES;
