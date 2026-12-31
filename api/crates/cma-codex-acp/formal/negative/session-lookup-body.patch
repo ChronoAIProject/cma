@@ -1,0 +1,7 @@
+--- a/src/session_notification.rs
++++ b/src/session_notification.rs
+@@ -129,3 +129,3 @@
+         Some(entry) => SessionLookup::Found(entry),
+-        None => SessionLookup::Missing(session),
++        None => SessionLookup::Missing(""),
+     }

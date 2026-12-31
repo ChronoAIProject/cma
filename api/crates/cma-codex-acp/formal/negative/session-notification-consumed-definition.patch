@@ -1,0 +1,7 @@
+--- a/src/session_notification_spec.rs
++++ b/src/session_notification_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn notification_consumed_rule(effect: &NotificationEffect<'_>, removed: bool, result: bool) -> bool {
+-    result <==> effect is LoginCompleted || effect is AccountUpdated || effect is RefreshSkills
++    result ==> effect is LoginCompleted || effect is AccountUpdated || effect is RefreshSkills
+         || (effect is DropPlaceholderIfPending && removed)

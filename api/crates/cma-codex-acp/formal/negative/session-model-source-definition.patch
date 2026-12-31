@@ -1,0 +1,6 @@
+--- a/src/session_notification_spec.rs
++++ b/src/session_notification_spec.rs
+@@ -72,3 +72,2 @@
+         && models[index as int]@ == requested@
+-        && forall |j: int| 0 <= j < index ==> (#[trigger] models[j])@ != requested@
+ }

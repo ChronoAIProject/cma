@@ -1,0 +1,7 @@
+--- a/src/session_notification.rs
++++ b/src/session_notification.rs
+@@ -100,3 +100,3 @@
+     while index < capabilities.len() {
+-        if matches!(capabilities[index], Some(name) if name == "sessionFailure") {
++        if matches!(capabilities[index], Some(name) if name == "SessionFailure") {
+             return true;

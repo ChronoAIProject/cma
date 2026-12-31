@@ -1,0 +1,7 @@
+--- a/src/session_notification.rs
++++ b/src/session_notification.rs
+@@ -203,3 +203,3 @@
+     match observed {
+-        Some(process) => Some((process, super::session_rules::provider_request(method))),
++        Some(process) => Some((process, super::session_rules::provider_request("unknown"))),
+         None => None,

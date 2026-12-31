@@ -1,0 +1,7 @@
+--- a/src/session_notification.rs
++++ b/src/session_notification.rs
+@@ -162,3 +162,3 @@
+ pub fn wait_for_persist_flush(queued: usize) -> bool {
+-    queued != 0
++    queued > 1
+ }

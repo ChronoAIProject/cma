@@ -1,0 +1,7 @@
+--- a/src/session_notification.rs
++++ b/src/session_notification.rs
+@@ -155,3 +155,3 @@
+     match name {
+-        Some(name) => Some(name),
++        Some(_) => preview,
+         None => preview,

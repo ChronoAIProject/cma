@@ -1,0 +1,7 @@
+--- a/src/session_notification_spec.rs
++++ b/src/session_notification_spec.rs
+@@ -55,3 +55,3 @@
+ pub open spec fn session_refresh_rule(session: &str, active: bool, result: SessionRefresh<'_>) -> bool {
+-    if active { result == SessionRefresh::Mark(session) } else { result == SessionRefresh::Clear(session) }
++    if active { result is Mark } else { result == SessionRefresh::Clear(session) }
+ }

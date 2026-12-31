@@ -1,0 +1,7 @@
+--- a/src/session_notification_spec.rs
++++ b/src/session_notification_spec.rs
+@@ -108,3 +108,3 @@
+     };
+-    &&& result is Some <==> allowed
++    &&& result is Some ==> allowed
+     &&& result is Some ==> result == Some(requested)

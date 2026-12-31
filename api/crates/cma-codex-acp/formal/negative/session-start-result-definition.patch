@@ -1,0 +1,7 @@
+--- a/src/session_notification_spec.rs
++++ b/src/session_notification_spec.rs
+@@ -99,3 +99,3 @@
+         Ok(process) => result == &SessionStart::Ready(*process),
+-        Err(error) => result == &SessionStart::Refuse { error: *error, reset_initialization: true },
++        Err(_) => result is Refuse,
+     }

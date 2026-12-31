@@ -1,0 +1,7 @@
+--- a/src/session_notification.rs
++++ b/src/session_notification.rs
+@@ -116,3 +116,3 @@
+ pub fn session_refresh(session: &str, active: bool) -> SessionRefresh<'_> {
+-    if active { SessionRefresh::Mark(session) } else { SessionRefresh::Clear(session) }
++    if active { SessionRefresh::Clear(session) } else { SessionRefresh::Clear(session) }
+ }

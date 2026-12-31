@@ -1,0 +1,7 @@
+--- a/src/session_notification_spec.rs
++++ b/src/session_notification_spec.rs
+@@ -79,3 +79,3 @@
+         Some(id) => result == Ok(id),
+-        None => result matches Err(reason) && reason@ == "session/close requires sessionId"@,
++        None => result is Err,
+     }

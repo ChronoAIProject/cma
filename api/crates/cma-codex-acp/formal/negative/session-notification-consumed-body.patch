@@ -1,0 +1,7 @@
+--- a/src/session_notification.rs
++++ b/src/session_notification.rs
+@@ -61,3 +61,3 @@
+         | NotificationEffect::RefreshSkills => true,
+-        NotificationEffect::DropPlaceholderIfPending(_) => pending_name_removed,
++        NotificationEffect::DropPlaceholderIfPending(_) => !pending_name_removed,
+         _ => false,

@@ -1,0 +1,7 @@
+--- a/src/session_notification_spec.rs
++++ b/src/session_notification_spec.rs
+@@ -122,3 +122,3 @@
+     &&& result matches Some((process, request)) ==>
+-        observed == &Some(*process) && super::session_rules::provider_request_rule(method, *request)
++        observed == &Some(*process)
+ }

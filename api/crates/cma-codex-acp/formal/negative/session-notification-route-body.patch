@@ -1,0 +1,7 @@
+--- a/src/session_notification.rs
++++ b/src/session_notification.rs
+@@ -39,3 +39,3 @@
+         if fields.method == "thread/closed" {
+-            return NotificationEffect::Retire(thread);
++            return NotificationEffect::Forward;
+         }

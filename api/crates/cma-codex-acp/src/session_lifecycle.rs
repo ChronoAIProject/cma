@@ -1,6 +1,7 @@
 use cma_codex_acp::{
     init_can_read, init_finished, init_process, init_should_queue, purge_completed_persist,
-    InitPhase,
+    session_close_identity, session_generation_after_close, session_list_title,
+    wait_for_persist_flush, InitPhase,
 };
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -151,6 +152,7 @@ impl BridgeState {
         }
     }
 
+    // formal: core — Wait within the existing deadline only when persist receivers are present. | session_notification::wait_for_persist_flush
     pub async fn flush_all_pending_persists(&self) {
         let rxs: Vec<watch::Receiver<bool>> = self
             .pending_persists
@@ -159,7 +161,7 @@ impl BridgeState {
             .values()
             .cloned()
             .collect();
-        if rxs.is_empty() {
+        if !wait_for_persist_flush(rxs.len()) {
             return;
         }
         let _ = tokio::time::timeout(Duration::from_secs(2), async {
@@ -171,10 +173,8 @@ impl BridgeState {
     }
 
     pub async fn handle_session_close(&self, params: &Value) -> Result<Value, RpcError> {
-        let session_id = params
-            .get("sessionId")
-            .and_then(Value::as_str)
-            .ok_or_else(|| RpcError::invalid_params("session/close requires sessionId"))?;
+        let session_id = session_close_identity(params.get("sessionId").and_then(Value::as_str))
+            .map_err(RpcError::invalid_params)?;
         self.begin_close_fence(session_id);
         self.open_completion.retire(session_id);
         {
@@ -186,7 +186,10 @@ impl BridgeState {
                 .session_generations
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            *gens.entry(session_id.to_owned()).or_insert(0) += 1;
+            let generation = gens.entry(session_id.to_owned()).or_insert(0);
+            // Keep the original profile-dependent overflow behavior.
+            *generation =
+                session_generation_after_close(*generation).unwrap_or_else(|| *generation + 1);
         }
         self.await_pending_persist(session_id).await;
         self.suppress_placeholder_name
@@ -224,7 +227,9 @@ impl BridgeState {
                         if let Some(cwd) = item.get("cwd") {
                             obj.insert("cwd".into(), cwd.clone());
                         }
-                        if let Some(title) = item.get("name").or_else(|| item.get("preview")) {
+                        if let Some(title) =
+                            session_list_title(item.get("name"), item.get("preview"))
+                        {
                             obj.insert("title".into(), title.clone());
                         }
                         if let Some(updated) = item.get("updatedAt") {

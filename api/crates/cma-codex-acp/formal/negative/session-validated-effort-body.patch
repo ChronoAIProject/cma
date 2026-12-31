@@ -1,0 +1,7 @@
+--- a/src/session_notification.rs
++++ b/src/session_notification.rs
+@@ -182,3 +182,3 @@
+ pub fn validated_session_effort<'a>(cache: Option<&[&str]>, requested: &'a str) -> Option<&'a str> {
+-    if super::session_rules::allows_reasoning_effort(cache, requested) {
++    if !super::session_rules::allows_reasoning_effort(cache, requested) {
+         Some(requested)

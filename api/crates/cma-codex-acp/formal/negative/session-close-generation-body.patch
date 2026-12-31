@@ -1,0 +1,7 @@
+--- a/src/session_notification.rs
++++ b/src/session_notification.rs
+@@ -194,3 +194,3 @@
+     } else {
+-        Some(previous + 1)
++        Some(previous)
+     }

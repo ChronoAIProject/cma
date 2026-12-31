@@ -1,0 +1,6 @@
+--- a/src/session_notification_spec.rs
++++ b/src/session_notification_spec.rs
+@@ -114,3 +114,2 @@
+     &&& result is None <==> previous == u64::MAX
+-    &&& result matches Some(next) ==> next as int == previous as int + 1
+ }

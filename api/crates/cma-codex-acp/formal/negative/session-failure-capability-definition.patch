@@ -1,0 +1,7 @@
+--- a/src/session_notification_spec.rs
++++ b/src/session_notification_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn session_failure_capability_rule(capabilities: Seq<Option<&str>>, result: bool) -> bool {
+-    result <==> exists |index: int| 0 <= index < capabilities.len()
++    result ==> exists |index: int| 0 <= index < capabilities.len()
+         && failure_capability(#[trigger] capabilities[index])

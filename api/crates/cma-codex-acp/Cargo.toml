@@ -181,6 +181,32 @@ items = [
     "allows_reasoning_effort",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Route session notices and preserve session identity through provider admission."
+items = [
+    "live_provider_request", "notification_consumed", "notification_effect", "session_close_identity",
+    "session_config_fields", "session_failure_capability", "session_generation_after_close",
+    "session_list_title", "session_lookup", "session_model_source", "session_refresh", "session_start",
+    "session_target_fields", "validated_session_effort", "wait_for_persist_flush",
+    "NotificationEffect", "NotificationEffect::Retire", "NotificationEffect::Retire::0",
+    "NotificationEffect::LoginCompleted", "NotificationEffect::AccountUpdated",
+    "NotificationEffect::RefreshSkills", "NotificationEffect::DropPlaceholderIfPending",
+    "NotificationEffect::DropPlaceholderIfPending::0", "NotificationEffect::UpdateWorkspace",
+    "NotificationEffect::UpdateWorkspace::thread", "NotificationEffect::UpdateWorkspace::cwd",
+    "NotificationEffect::Forward", "NotificationFields", "NotificationFields::method",
+    "NotificationFields::thread", "NotificationFields::thread_name", "NotificationFields::cwd",
+    "SessionLookup", "SessionLookup::Found", "SessionLookup::Found::0", "SessionLookup::Missing",
+    "SessionLookup::Missing::0", "SessionModelSource", "SessionModelSource::Cached",
+    "SessionModelSource::Cached::index", "SessionModelSource::FetchManaged",
+    "SessionModelSource::FetchManaged::model", "SessionParameterRefusal",
+    "SessionParameterRefusal::Session", "SessionParameterRefusal::Selection",
+    "SessionParameterRefusal::Value", "SessionRefresh", "SessionRefresh::Mark",
+    "SessionRefresh::Mark::0", "SessionRefresh::Clear", "SessionRefresh::Clear::0",
+    "SessionStart", "SessionStart::Ready", "SessionStart::Ready::0", "SessionStart::Refuse",
+    "SessionStart::Refuse::error", "SessionStart::Refuse::reset_initialization",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep durable Agent Manager admission and ownership, supervisor home lifecycle, and service configuration outside the bridge."

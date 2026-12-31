@@ -1,0 +1,6 @@
+--- a/src/session_notification_spec.rs
++++ b/src/session_notification_spec.rs
+@@ -27,3 +27,2 @@
+ ) -> bool {
+-    &&& result == Err(SessionParameterRefusal::Session) <==> session is None
+     &&& result == Err(SessionParameterRefusal::Selection) <==> session is Some && selection is None

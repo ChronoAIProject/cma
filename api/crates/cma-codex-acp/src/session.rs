@@ -1,8 +1,11 @@
 use cma_codex_acp::{
-    allows_reasoning_effort, first_exact_name, initialize_admitted, provider_request,
+    first_exact_name, initialize_admitted, live_provider_request, notification_effect,
     release_close_fence, reserve_open_slot, same_session_instance, session_access, session_closing,
-    session_config, session_probe, ProviderRequest, ReleasedCloseFence, SessionAccess,
-    SessionConfig,
+    session_config, session_config_fields, session_failure_capability, session_lookup,
+    session_model_source, session_probe, session_refresh, session_start, session_target_fields,
+    validated_session_effort, NotificationEffect, NotificationFields, ProviderRequest,
+    ReleasedCloseFence, SessionAccess, SessionConfig, SessionLookup, SessionModelSource,
+    SessionParameterRefusal, SessionRefresh, SessionStart,
 };
 #[path = "session_lifecycle.rs"]
 mod lifecycle;
@@ -200,100 +203,102 @@ impl BridgeState {
         }
     }
 
+    // formal: core — Apply the checked refresh disposition under the session lock. | session_notification::session_refresh
     pub fn mark_refreshing(&self, session_id: &str, active: bool) {
         let mut set = self
             .refreshing_instructions
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        if active {
-            set.insert(session_id.to_owned());
-        } else {
-            set.remove(session_id);
+        match session_refresh(session_id, active) {
+            SessionRefresh::Mark(id) => {
+                set.insert(id.to_owned());
+            }
+            SessionRefresh::Clear(id) => {
+                set.remove(id);
+            }
         }
     }
 
     pub fn on_codex_notification(self: &Arc<Self>, notif: CodexNotification) {
-        if notif.method == "thread/closed" {
-            if let Some(tid) = notif.params.get("threadId").and_then(Value::as_str) {
-                self.open_completion.retire(tid);
+        let effect = notification_effect(NotificationFields {
+            method: &notif.method,
+            thread: notif.params.get("threadId").and_then(Value::as_str),
+            thread_name: notif.params.get("threadName").and_then(Value::as_str),
+            cwd: notif
+                .params
+                .pointer("/threadSettings/cwd")
+                .and_then(Value::as_str),
+        });
+        let removed = match &effect {
+            NotificationEffect::Retire(thread) => {
+                self.open_completion.retire(thread);
+                false
             }
-        }
-        if notif.method == "account/login/completed" {
-            let auth = Arc::clone(&self.auth);
-            let params = notif.params.clone();
-            tokio::spawn(async move { auth.on_login_completed(&params).await });
-            return;
-        }
-        if notif.method == "account/updated" {
-            let auth = Arc::clone(&self.auth);
-            let account = notif.params.get("account").cloned();
-            tokio::spawn(async move {
-                auth.set_account(account.filter(|v| !v.is_null())).await;
-            });
-            return;
-        }
-        if notif.method == "skills/changed" {
-            let state = Arc::clone(self);
-            tokio::spawn(async move {
-                let targets: Vec<(String, String, u64)> = {
-                    let sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
-                    sessions
-                        .iter()
-                        .map(|(id, s)| (id.clone(), s.cwd.clone(), s.instance_id))
-                        .collect()
-                };
-                if let Ok(codex) = state.require_codex().await {
-                    let account_type = state.auth.ensure_account_type(&codex).await;
-                    for (sid, cwd, inst) in targets {
-                        let st = Arc::clone(&state);
-                        let sid_probe = sid.clone();
-                        publish_available_commands(
-                            &codex,
-                            &state.client,
-                            &sid,
-                            &cwd,
-                            account_type.as_deref(),
-                            true,
-                            move || {
-                                same_session_instance(
-                                    inst,
-                                    st.probe_session(&sid_probe).instance_id,
-                                )
-                            },
-                        )
-                        .await;
+            NotificationEffect::LoginCompleted => {
+                let auth = Arc::clone(&self.auth);
+                let params = notif.params.clone();
+                tokio::spawn(async move { auth.on_login_completed(&params).await });
+                false
+            }
+            NotificationEffect::AccountUpdated => {
+                let auth = Arc::clone(&self.auth);
+                let account = notif.params.get("account").cloned();
+                tokio::spawn(async move {
+                    auth.set_account(account.filter(|v| !v.is_null())).await;
+                });
+                false
+            }
+            NotificationEffect::RefreshSkills => {
+                let state = Arc::clone(self);
+                tokio::spawn(async move {
+                    let targets: Vec<(String, String, u64)> = {
+                        let sessions = state.sessions.lock().unwrap_or_else(|e| e.into_inner());
+                        sessions
+                            .iter()
+                            .map(|(id, s)| (id.clone(), s.cwd.clone(), s.instance_id))
+                            .collect()
+                    };
+                    if let Ok(codex) = state.require_codex().await {
+                        let account_type = state.auth.ensure_account_type(&codex).await;
+                        for (sid, cwd, inst) in targets {
+                            let st = Arc::clone(&state);
+                            let sid_probe = sid.clone();
+                            publish_available_commands(
+                                &codex,
+                                &state.client,
+                                &sid,
+                                &cwd,
+                                account_type.as_deref(),
+                                true,
+                                move || {
+                                    same_session_instance(
+                                        inst,
+                                        st.probe_session(&sid_probe).instance_id,
+                                    )
+                                },
+                            )
+                            .await;
+                        }
                     }
-                }
-            });
-            return;
-        }
-        if notif.method == "thread/name/updated"
-            && notif.params.get("threadName").and_then(Value::as_str) == Some("New Agent")
-        {
-            if let Some(tid) = notif.params.get("threadId").and_then(Value::as_str) {
-                if self
-                    .suppress_placeholder_name
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .remove(tid)
-                {
-                    return;
-                }
+                });
+                false
             }
-        }
-        if notif.method == "thread/settings/updated" {
-            if let (Some(tid), Some(cwd)) = (
-                notif.params.get("threadId").and_then(Value::as_str),
-                notif
-                    .params
-                    .pointer("/threadSettings/cwd")
-                    .and_then(Value::as_str),
-            ) {
+            NotificationEffect::DropPlaceholderIfPending(thread) => self
+                .suppress_placeholder_name
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(*thread),
+            NotificationEffect::UpdateWorkspace { thread, cwd } => {
                 let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(s) = sessions.get_mut(tid) {
-                    s.cwd = cwd.to_owned();
+                if let Some(session) = sessions.get_mut(*thread) {
+                    session.cwd = (*cwd).to_owned();
                 }
+                false
             }
+            NotificationEffect::Forward => false,
+        };
+        if cma_codex_acp::notification_consumed(&effect, removed) {
+            return;
         }
         self.prompts.on_codex_notification(&self.client, notif);
     }
@@ -301,10 +306,12 @@ impl BridgeState {
     pub fn on_codex_server_request(self: &Arc<Self>, req: CodexServerRequest) {
         let state = Arc::clone(self);
         tokio::spawn(async move {
-            let Ok(codex) = state.require_codex().await else {
+            let Some((codex, intent)) =
+                live_provider_request(state.require_codex().await.ok(), &req.method)
+            else {
                 return;
             };
-            match provider_request(&req.method) {
+            match intent {
                 ProviderRequest::Refresh => {
                     match state
                         .auth
@@ -342,16 +349,24 @@ impl BridgeState {
         let supports_failure = params
             .pointer("/clientCapabilities/_meta/jetbrains/air/capabilities")
             .and_then(Value::as_array)
-            .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some("sessionFailure")));
+            .is_some_and(|values| {
+                let capabilities: Vec<_> = values.iter().map(Value::as_str).collect();
+                session_failure_capability(&capabilities)
+            });
         self.client_session_failure
             .store(supports_failure, Ordering::SeqCst);
 
-        let codex = match self.ensure_codex_initialized().await {
-            Ok(codex) => codex,
-            Err(err) => {
-                self.initialized.store(false, Ordering::SeqCst);
+        let codex = match session_start(self.ensure_codex_initialized().await) {
+            SessionStart::Ready(codex) => codex,
+            SessionStart::Refuse {
+                error,
+                reset_initialization,
+            } => {
+                if reset_initialization {
+                    self.initialized.store(false, Ordering::SeqCst);
+                }
                 self.finish_initialize(Err(()));
-                return Err(err);
+                return Err(error);
             }
         };
         self.finish_initialize(Ok(codex));
@@ -378,14 +393,18 @@ impl BridgeState {
     }
 
     pub async fn handle_set_model(&self, params: &Value) -> Result<Value, RpcError> {
-        let session_id = params
-            .get("sessionId")
-            .and_then(Value::as_str)
-            .ok_or_else(|| RpcError::invalid_params("session/set_model requires sessionId"))?;
-        let model_id = params
-            .get("modelId")
-            .and_then(Value::as_str)
-            .ok_or_else(|| RpcError::invalid_params("session/set_model requires modelId"))?;
+        let (session_id, model_id) = session_target_fields(
+            params.get("sessionId").and_then(Value::as_str),
+            params.get("modelId").and_then(Value::as_str),
+        )
+        .map_err(|error| {
+            RpcError::invalid_params(match error {
+                SessionParameterRefusal::Session => "session/set_model requires sessionId",
+                SessionParameterRefusal::Selection | SessionParameterRefusal::Value => {
+                    "session/set_model requires modelId"
+                }
+            })
+        })?;
         let current_effort = {
             self.ensure_session_accessible(session_id)?;
             self.sessions
@@ -399,9 +418,10 @@ impl BridgeState {
         let (model, effort, models) =
             resolve_selected_model(&codex, model_id, &current_effort).await?;
         let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-        let session = sessions
-            .get_mut(session_id)
-            .ok_or_else(|| RpcError::session_not_found(session_id))?;
+        let session = match session_lookup(session_id, sessions.get_mut(session_id)) {
+            SessionLookup::Found(session) => session,
+            SessionLookup::Missing(id) => return Err(RpcError::session_not_found(id)),
+        };
         session.model = model;
         session.effort = effort;
         session.models_cache = models;
@@ -409,26 +429,27 @@ impl BridgeState {
     }
 
     pub async fn handle_set_config_option(&self, params: &Value) -> Result<Value, RpcError> {
-        let session_id = params
-            .get("sessionId")
-            .and_then(Value::as_str)
-            .ok_or_else(|| RpcError::invalid_params("Missing sessionId"))?;
-        let config_id = params
-            .get("configId")
-            .and_then(Value::as_str)
-            .ok_or_else(|| RpcError::invalid_params("Missing configId"))?;
-        let value = params
-            .get("value")
-            .and_then(Value::as_str)
-            .ok_or_else(|| RpcError::invalid_params("Missing value"))?;
+        let (session_id, config_id, value) = session_config_fields(
+            params.get("sessionId").and_then(Value::as_str),
+            params.get("configId").and_then(Value::as_str),
+            params.get("value").and_then(Value::as_str),
+        )
+        .map_err(|error| {
+            RpcError::invalid_params(match error {
+                SessionParameterRefusal::Session => "Missing sessionId",
+                SessionParameterRefusal::Selection => "Missing configId",
+                SessionParameterRefusal::Value => "Missing value",
+            })
+        })?;
         self.ensure_session_accessible(session_id)?;
         let codex = self.require_codex().await?;
         match session_config(config_id) {
             SessionConfig::ReasoningEffort => {
                 let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-                let session = sessions
-                    .get_mut(session_id)
-                    .ok_or_else(|| RpcError::session_not_found(session_id))?;
+                let session = match session_lookup(session_id, sessions.get_mut(session_id)) {
+                    SessionLookup::Found(session) => session,
+                    SessionLookup::Missing(id) => return Err(RpcError::session_not_found(id)),
+                };
                 let model_ids: Vec<_> = session
                     .models_cache
                     .iter()
@@ -441,13 +462,12 @@ impl BridgeState {
                         .map(|option| option.reasoning_effort.as_str())
                         .collect::<Vec<_>>()
                 });
-                let supported = allows_reasoning_effort(efforts.as_deref(), value);
-                if !supported {
+                let Some(effort) = validated_session_effort(efforts.as_deref(), value) else {
                     return Err(RpcError::invalid_params(format!(
                         "Unsupported reasoning effort: {value}"
                     )));
-                }
-                session.effort = value.to_owned();
+                };
+                session.effort = effort.to_owned();
                 Ok(
                     json!({ "configOptions": build_config_options(&session.models_cache, &session.model, &session.effort) }),
                 )
@@ -455,17 +475,20 @@ impl BridgeState {
             SessionConfig::Model => {
                 let mut models = fetch_available_models(&codex).await?;
                 let model_ids: Vec<_> = models.iter().map(|model| model.id.as_str()).collect();
-                if first_exact_name(&model_ids, value).is_none() {
-                    if let Some(m) = fetch_managed_model(&codex, value).await {
+                if let SessionModelSource::FetchManaged { model } =
+                    session_model_source(&model_ids, value)
+                {
+                    if let Some(m) = fetch_managed_model(&codex, model).await {
                         models.push(m);
                     } else {
-                        return Err(RpcError::internal_error(format!("Unknown model {value}")));
+                        return Err(RpcError::internal_error(format!("Unknown model {model}")));
                     }
                 }
                 let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-                let session = sessions
-                    .get_mut(session_id)
-                    .ok_or_else(|| RpcError::session_not_found(session_id))?;
+                let session = match session_lookup(session_id, sessions.get_mut(session_id)) {
+                    SessionLookup::Found(session) => session,
+                    SessionLookup::Missing(id) => return Err(RpcError::session_not_found(id)),
+                };
                 session.model = value.to_owned();
                 session.models_cache = models;
                 Ok(
@@ -479,22 +502,27 @@ impl BridgeState {
     }
 
     pub async fn handle_set_mode(&self, params: &Value) -> Result<Value, RpcError> {
-        let session_id = params
-            .get("sessionId")
-            .and_then(Value::as_str)
-            .ok_or_else(|| RpcError::invalid_params("session/set_mode requires sessionId"))?;
-        let mode_id = params
-            .get("modeId")
-            .and_then(Value::as_str)
-            .ok_or_else(|| RpcError::invalid_params("session/set_mode requires modeId"))?;
+        let (session_id, mode_id) = session_target_fields(
+            params.get("sessionId").and_then(Value::as_str),
+            params.get("modeId").and_then(Value::as_str),
+        )
+        .map_err(|error| {
+            RpcError::invalid_params(match error {
+                SessionParameterRefusal::Session => "session/set_mode requires sessionId",
+                SessionParameterRefusal::Selection | SessionParameterRefusal::Value => {
+                    "session/set_mode requires modeId"
+                }
+            })
+        })?;
         self.ensure_session_accessible(session_id)?;
         let preset = ModePreset::from_id(mode_id)
             .ok_or_else(|| RpcError::invalid_params(format!("Unknown modeId: {mode_id}")))?;
         {
             let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-            let session = sessions
-                .get_mut(session_id)
-                .ok_or_else(|| RpcError::session_not_found(session_id))?;
+            let session = match session_lookup(session_id, sessions.get_mut(session_id)) {
+                SessionLookup::Found(session) => session,
+                SessionLookup::Missing(id) => return Err(RpcError::session_not_found(id)),
+            };
             session.mode = preset;
         }
         emit_current_mode_update(&self.client, session_id, preset);

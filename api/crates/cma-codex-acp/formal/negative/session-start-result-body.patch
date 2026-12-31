@@ -1,0 +1,7 @@
+--- a/src/session_notification.rs
++++ b/src/session_notification.rs
+@@ -176,3 +176,3 @@
+         Ok(process) => SessionStart::Ready(process),
+-        Err(error) => SessionStart::Refuse { error, reset_initialization: true },
++        Err(error) => SessionStart::Refuse { error, reset_initialization: false },
+     }

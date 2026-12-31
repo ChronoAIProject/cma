@@ -1,0 +1,7 @@
+--- a/src/session_notification.rs
++++ b/src/session_notification.rs
+@@ -149,3 +149,3 @@
+ pub fn session_close_identity(observed: Option<&str>) -> Result<&str, &'static str> {
+-    observed.ok_or("session/close requires sessionId")
++    observed.ok_or("session/close refused")
+ }

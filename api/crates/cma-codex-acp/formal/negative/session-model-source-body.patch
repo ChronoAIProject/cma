@@ -1,0 +1,7 @@
+--- a/src/session_notification.rs
++++ b/src/session_notification.rs
+@@ -142,3 +142,3 @@
+     match crate::session_rules::first_exact_name(models, requested) {
+-        Some(index) => SessionModelSource::Cached { index },
++        Some(index) => SessionModelSource::Cached { index: 0 },
+         None => SessionModelSource::FetchManaged { model: requested },

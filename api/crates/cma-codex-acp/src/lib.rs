@@ -12,6 +12,7 @@ mod open_completion_challenge;
 mod permission_selection;
 mod prompt_routing;
 mod rpc_id;
+mod session_notification;
 mod session_open_plan;
 mod session_rules;
 mod stop_plan;
@@ -54,6 +55,14 @@ pub use prompt_routing::{
     SESSION_METHODS,
 };
 pub use rpc_id::RpcId;
+pub use session_notification::{
+    live_provider_request, notification_consumed, notification_effect, session_close_identity,
+    session_config_fields, session_failure_capability, session_generation_after_close,
+    session_list_title, session_lookup, session_model_source, session_refresh, session_start,
+    session_target_fields, validated_session_effort, wait_for_persist_flush, NotificationEffect,
+    NotificationFields, SessionLookup, SessionModelSource, SessionParameterRefusal, SessionRefresh,
+    SessionStart,
+};
 pub use session_open_plan::{
     needs_history_read, plan_native_open, queued_session_valid, record_workspace_matches,
     NativeOpenPlan, OpenKind, PendingOpen, SessionVersion,

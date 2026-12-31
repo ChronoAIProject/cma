@@ -1,0 +1,6 @@
+--- a/src/session_notification_spec.rs
++++ b/src/session_notification_spec.rs
+@@ -11,3 +11,2 @@
+         && fields.thread is Some && fields.cwd is Some
+-    &&& result matches NotificationEffect::Retire(thread) ==> fields.thread == Some(*thread)
+     &&& result matches NotificationEffect::DropPlaceholderIfPending(thread) ==> fields.thread == Some(*thread)

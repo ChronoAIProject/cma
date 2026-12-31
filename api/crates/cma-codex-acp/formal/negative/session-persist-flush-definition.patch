@@ -1,0 +1,7 @@
+--- a/src/session_notification_spec.rs
++++ b/src/session_notification_spec.rs
+@@ -89,3 +89,3 @@
+ pub open spec fn session_persist_flush_rule(queued: usize, result: bool) -> bool {
+-    !result <==> queued == 0
++    !result ==> queued == 0
+ }

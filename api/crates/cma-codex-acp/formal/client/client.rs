@@ -17,6 +17,8 @@ mod auth;
 mod mcp;
 #[path = "session_client.rs"]
 mod session_rules;
+#[path = "session_notification_client.rs"]
+mod notice;
 
 verus! {
 

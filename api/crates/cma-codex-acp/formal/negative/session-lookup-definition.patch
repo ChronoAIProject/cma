@@ -1,0 +1,7 @@
+--- a/src/session_notification_spec.rs
++++ b/src/session_notification_spec.rs
+@@ -61,3 +61,3 @@
+         Some(value) => result == &SessionLookup::Found(*value),
+-        None => result == &SessionLookup::Missing(session),
++        None => result is Missing,
+     }

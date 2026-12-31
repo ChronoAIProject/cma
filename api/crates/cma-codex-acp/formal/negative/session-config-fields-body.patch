@@ -1,0 +1,7 @@
+--- a/src/session_notification.rs
++++ b/src/session_notification.rs
+@@ -87,3 +87,3 @@
+     let (session, selection) = session_target_fields(session, selection)?;
+-    let value = value.ok_or(SessionParameterRefusal::Value)?;
++    let value = value.ok_or(SessionParameterRefusal::Selection)?;
+     Ok((session, selection, value))

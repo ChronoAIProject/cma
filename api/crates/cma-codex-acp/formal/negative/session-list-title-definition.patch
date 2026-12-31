@@ -1,0 +1,6 @@
+--- a/src/session_notification_spec.rs
++++ b/src/session_notification_spec.rs
+@@ -84,3 +84,2 @@
+ pub open spec fn session_list_title_rule<T>(name: Option<&T>, preview: Option<&T>, result: Option<&T>) -> bool {
+-    &&& name is Some ==> result == name
+     &&& name is None ==> result == preview
