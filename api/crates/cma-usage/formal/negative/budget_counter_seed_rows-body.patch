@@ -1,0 +1,10 @@
+--- a/src/budget_counter_accounting_rules.rs
++++ b/src/budget_counter_accounting_rules.rs
+@@ -85,3 +85,4 @@
+-        shard += 1;
+-    }
+-    rows
++        shard += 1;
++    }
++    let _ = rows.pop();
++    rows

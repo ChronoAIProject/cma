@@ -1,0 +1,5 @@
+--- a/src/budget_counter_accounting_rules_spec.rs
++++ b/src/budget_counter_accounting_rules_spec.rs
+@@ -6,1 +6,1 @@
+-    convert == (enabled && counters.is_none())
++    convert == (enabled || counters.is_none())

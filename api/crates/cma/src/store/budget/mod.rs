@@ -17,6 +17,7 @@ use super::sandbox_mongo::{MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 #[path = "baseline_ports.rs"]
 mod baseline;
 mod cancellation;
+#[path = "counter_accounting_ports.rs"]
 mod counter_accounting;
 #[cfg(test)]
 mod counter_tests;

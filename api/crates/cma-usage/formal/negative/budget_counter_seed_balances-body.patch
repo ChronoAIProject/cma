@@ -1,0 +1,5 @@
+--- a/src/budget_counter_accounting_rules.rs
++++ b/src/budget_counter_accounting_rules.rs
+@@ -21,1 +21,1 @@
+-    if shard == 0 {
++    if shard == 1 {

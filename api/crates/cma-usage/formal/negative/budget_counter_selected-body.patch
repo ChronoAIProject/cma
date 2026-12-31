@@ -1,0 +1,5 @@
+--- a/src/budget_counter_accounting_rules.rs
++++ b/src/budget_counter_accounting_rules.rs
+@@ -97,1 +97,1 @@
+-        Some(rows) => Some(&rows[shard as usize]),
++        Some(rows) => Some(&rows[0]),
