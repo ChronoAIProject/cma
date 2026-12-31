@@ -83,11 +83,12 @@ async fn fresh_bridge_negotiates_history_free_resume_or_legacy_load() {
 
 #[tokio::test]
 async fn interrupted_initialize_restores_only_the_exact_missing_idle_session_once() {
-    for (session, current, retry) in [
-        (HELD, "none", true),
-        (HELD, "opening", false),
-        (HELD, "several", false),
-        ("another-conversation", "none", false),
+    for (session, current, extra_field, retry) in [
+        (HELD, "none", false, true),
+        (HELD, "opening", false, false),
+        (HELD, "several", false, false),
+        ("another-conversation", "none", false, false),
+        (HELD, "none", true, false),
     ] {
         let mut config = configured("access");
         config.access_tool = Some(access_tool_tests::binding(Some(HELD)));
@@ -99,16 +100,19 @@ async fn interrupted_initialize_restores_only_the_exact_missing_idle_session_onc
             reject(&mut server, &initialize).await;
             let mode = receive_json(&mut server).await;
             assert_eq!(mode["method"], "session/set_mode");
+            let mut error = json!({
+                "code": -32603, "message": "Internal error",
+                "data": {"details": format!("Session {session} not found")}
+            });
+            if extra_field {
+                error["data"]["other"] = json!(true);
+            }
             send_json(
                 &mut server,
-                json!({
-                    "jsonrpc":"2.0", "id":mode["id"],
-                    "error":{"code":-32603, "message":"Internal error",
-                        "data":{"details":format!("Session {session} not found")}}
-                }),
+                json!({"jsonrpc": "2.0", "id": mode["id"], "error": error}),
             )
             .await;
-            if session == HELD {
+            if session == HELD && !extra_field {
                 adoption(&mut server, &expected, "", current).await;
             }
             if retry {
