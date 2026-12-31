@@ -2,6 +2,7 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
 import { AuthContextProvider, useAuth } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import type { AuthProvider, AuthState } from '../auth/types';
 import { AgentShareAccept } from './AgentShareAccept';
 
@@ -43,7 +44,7 @@ it('does not use a pending link from the first sign-in after a verified account 
     );
   }
   const view = (open: boolean) => (
-    <AuthContextProvider provider={provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
       <Reader open={open} />
     </AuthContextProvider>
   );

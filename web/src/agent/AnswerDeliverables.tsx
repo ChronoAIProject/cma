@@ -8,7 +8,7 @@ import type {
 import { ApiError, DeliverableUnavailable } from '@cma/client';
 import { useAgentDetailRequest } from '../data/agentDetails/request';
 import { useResourceMutations } from '../data/resourceMutations';
-import { useIdentityUncertain } from '../auth/context';
+import { useIdentityUncertain } from '../auth/identity';
 import { resourceScopeId } from '../data/sourceIdentity';
 import { useQuerySession } from '../data/queryIdentity';
 import { isTransientReadCancellation, useTransientRead } from '../data/transientRead';

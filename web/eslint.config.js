@@ -9,6 +9,7 @@ import requireActionHandle from './scripts/eslint/require-action-handle.mjs';
 import noBareFetch from './scripts/eslint/no-bare-fetch.mjs';
 import noLocalFocusRecovery from './scripts/eslint/no-local-focus-recovery.mjs';
 import noAdHocLiveRegion from './scripts/eslint/no-ad-hoc-live-region.mjs';
+import importDirection from './scripts/eslint/import-direction.mjs';
 import { guardConfig } from './scripts/ui-contracts/inventory.mjs';
 import {
   migrationRules,
@@ -87,6 +88,7 @@ const uiContracts = {
     'no-local-focus-recovery': noLocalFocusRecovery,
     'require-action-handle': requireActionHandle,
     'no-ad-hoc-live-region': noAdHocLiveRegion,
+    'import-direction': importDirection,
   },
 };
 
@@ -255,7 +257,10 @@ export default tseslint.config(
     languageOptions: { parserOptions: { projectService: true } },
   },
   restrictImports([appSource], importBoundaries),
-  { files: [appSource], rules: { 'ui-contracts/no-bare-fetch': 'error' } },
+  {
+    files: [appSource],
+    rules: { 'ui-contracts/no-bare-fetch': 'error', 'ui-contracts/import-direction': 'error' },
+  },
   {
     files: [appSource],
     ignores: ['src/api-client/**', '**/*.test.*'],

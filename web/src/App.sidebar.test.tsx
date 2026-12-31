@@ -2,13 +2,17 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import { AuthContextProvider } from './auth/context';
+import { tabCleanup } from './tabCleanup';
 import { createMockAuthProvider } from './test/mock';
 import { chooseService } from './test/services';
 
 function show(path = '/') {
   window.history.replaceState(null, '', path);
   return render(
-    <AuthContextProvider provider={createMockAuthProvider({ initiallyAuthenticated: true })}>
+    <AuthContextProvider
+      tabCleanup={tabCleanup}
+      provider={createMockAuthProvider({ initiallyAuthenticated: true })}
+    >
       <App />
     </AuthContextProvider>,
   );

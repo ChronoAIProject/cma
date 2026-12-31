@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import type { AuthProvider, AuthState } from '../auth/types';
 import { PUBLIC_PREVIEW, PUBLIC_RECORD, PUBLIC_USER, publicClient } from '../test/public';
 import { PublicJourney } from './PublicJourney';
@@ -31,7 +32,7 @@ function setup(provider = auth(signedIn), client = publicClient()) {
   const navigate = vi.fn();
   const view = render(
     <StrictMode>
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <PublicJourney client={client} route={route} onNavigate={navigate} />
       </AuthContextProvider>
     </StrictMode>,
@@ -140,7 +141,7 @@ describe('public visitor admission', () => {
       const show = (launchId: string) =>
         test.rerender(
           <StrictMode>
-            <AuthContextProvider provider={provider}>
+            <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
               <PublicJourney
                 client={client}
                 route={{ kind: 'launch', launchId }}

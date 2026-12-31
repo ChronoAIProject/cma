@@ -9,6 +9,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { unavailableClient } from '../api/client';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import type { AuthProvider, AuthState } from '../auth/types';
 import { QueryAuthorityEpoch } from '../data/queryIdentity';
 import { OwnerMessageStream } from './OwnerMessageStream';
@@ -117,7 +118,9 @@ it('keeps the same mounted owner delivery row while proof and metadata renew', a
   const current = vi.fn().mockResolvedValueOnce(owner).mockReturnValueOnce(account.promise);
   const auth: AuthProvider = { current, signIn: async () => {}, signOut: async () => {} };
   const ui = (options?: Parameters<typeof draw>[0]) => (
-    <AuthContextProvider provider={auth}>{draw(options)}</AuthContextProvider>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={auth}>
+      {draw(options)}
+    </AuthContextProvider>
   );
   answerDeliverables.mockResolvedValueOnce(result).mockReturnValueOnce(refreshed.promise);
   const view = render(ui());
@@ -210,7 +213,9 @@ it('discards delivery state when the owner signs out or the shared proof is with
   const current = vi.fn().mockResolvedValueOnce(owner).mockResolvedValue({ status: 'anonymous' });
   const auth: AuthProvider = { current, signIn: async () => {}, signOut: async () => {} };
   const ui = (options?: Parameters<typeof draw>[0]) => (
-    <AuthContextProvider provider={auth}>{draw(options)}</AuthContextProvider>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={auth}>
+      {draw(options)}
+    </AuthContextProvider>
   );
   view.rerender(ui());
   await screen.findByRole('list', listName);

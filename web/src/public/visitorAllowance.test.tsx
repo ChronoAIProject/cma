@@ -3,6 +3,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError, TransportError } from '@cma/client';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import type { AuthProvider } from '../auth/types';
 import { PUBLIC_RECORD, PUBLIC_USER, publicClient } from '../test/public';
 import { failureRemediation, refusalSentence } from '../vocabulary/errors';
@@ -35,7 +36,7 @@ function mount(client: ReturnType<typeof publicClient>) {
   const navigate = vi.fn();
   const view = render(
     <StrictMode>
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <PublicJourney client={client} route={route} onNavigate={navigate} />
       </AuthContextProvider>
     </StrictMode>,
