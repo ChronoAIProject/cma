@@ -65,7 +65,7 @@ impl StoredClaim {
         )
     }
 
-    // formal: no decision — Pass the original request, stored mode and converted timestamps unchanged to the domain claim constructor.
+    // formal: blocked — Rebuild the claim of a request from the stored mode and both times. | Layer 2 claim and BSON DateTime | The constructor copies its arguments; the test compares the whole claim for both modes. | title_mutation::a_title_and_its_claim_come_back_with_the_same_source_and_mode
     pub fn to_claim(&self, request: &AgentTitleClaimRequest) -> AgentTitleClaim {
         AgentTitleClaim::acquired(
             request.clone(),
@@ -237,7 +237,7 @@ pub fn read_title_state(
     })
 }
 
-// formal: no decision — Join the claim's retry fields and the attempted marker with the checked lease write.
+// formal: core — Write the claim's retry fields, the attempt marker and the lease in its place. | BSON document | Join the retry fields and the marker with the checked lease write. | agent_title_state::mutation::rules::title_lease_namespace
 pub fn claim_fields(claim: &AgentTitleClaim, regenerating: bool) -> Document {
     let mut fields = crate::title_retry::claim_fields(claim);
     fields.insert(ATTEMPTED, true);
