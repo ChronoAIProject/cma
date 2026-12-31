@@ -66,7 +66,19 @@ pub fn shard_member_rank(local: &str, members: &[Member]) -> Option<usize> {
 /// Milliseconds from the membership sample to the member's stored expiry.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures shard_member_offset_result(sample_ms, expiry_ms, result)))]
 pub fn shard_member_offset(sample_ms: i64, expiry_ms: i64) -> u64 {
-    expiry_ms.saturating_sub(sample_ms) as u64
+    let elapsed = expiry_ms as i128 - sample_ms as i128;
+    let capped = if elapsed < i64::MIN as i128 {
+        i64::MIN as i128
+    } else if elapsed > i64::MAX as i128 {
+        i64::MAX as i128
+    } else {
+        elapsed
+    };
+    if capped < 0 {
+        (capped + (1_i128 << 64)) as u64
+    } else {
+        capped as u64
+    }
 }
 
 /// Whether publication requires comparing buckets before waking local lanes.
@@ -83,7 +95,7 @@ pub enum ShardLanePlan {
 pub fn shard_lane_plan(revised: bool, assigned: usize, previous: u64, current: u64) -> ShardLanePlan {
     if !revised || assigned == 0 {
         ShardLanePlan::Quiet
-    } else if current.saturating_sub(previous) > 1 {
+    } else if current > previous && current - previous > 1 {
         ShardLanePlan::Wake
     } else {
         ShardLanePlan::CompareAssignments
