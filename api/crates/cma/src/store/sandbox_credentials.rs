@@ -11,9 +11,10 @@ pub(in crate::store) mod issuance_record;
 mod provided_tests;
 pub(super) mod purge;
 pub(super) mod retirement_expiry;
-pub(super) mod retirement_identity;
 mod subscription;
 
+pub(in crate::store) use cma_core_store::retired_credentials::identity::credential_id;
+use cma_core_store::retired_credentials::identity::{revocation_id, RevocationDocument};
 use layer2_core::{seconds_from_rfc3339, SandboxId, StoreError, SubjectId};
 use mongodb::bson::{doc, Document};
 use mongodb::options::IndexOptions;
@@ -60,17 +61,6 @@ struct CredentialDocument {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     github_route: Option<layer3_adapter::GithubCredentialRoute>,
     value: CipherEnvelope,
-}
-
-#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RevocationDocument {
-    #[serde(rename = "_id")]
-    id: String,
-    document_schema_version: i64,
-    sandbox_id: String,
-    owner: String,
-    provider_key_id: String,
 }
 
 pub(crate) struct MongoSandboxCredentialStore {
@@ -262,14 +252,6 @@ impl MongoSandboxCredentialStore {
         }
         Ok(revocation)
     }
-}
-
-pub(in crate::store) fn credential_id(sandbox_id: &SandboxId, generation: u64) -> String {
-    format!("{}:{generation:020}", sandbox_id.as_str())
-}
-
-fn revocation_id(sandbox_id: &SandboxId, provider_key_id: &str) -> String {
-    format!("{}:{provider_key_id}", sandbox_id.as_str())
 }
 
 fn validate_material(material: &CredentialMaterial) -> Result<(), StoreError> {

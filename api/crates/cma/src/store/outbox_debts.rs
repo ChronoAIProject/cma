@@ -311,6 +311,17 @@ pub(crate) enum WriterError {
     Mongo(#[from] mongodb::error::Error),
 }
 
+impl From<cma_core_store::retired_credentials::RetiredCredentialError> for WriterError {
+    fn from(error: cma_core_store::retired_credentials::RetiredCredentialError) -> Self {
+        use cma_core_store::retired_credentials::RetiredCredentialError::*;
+        match error {
+            Custody => Self::Invalid("retired credential custody authority"),
+            Superseded => Self::Superseded,
+            Mongo(error) => Self::Mongo(error),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct OutboxDebtStore {
     pub(super) writes: std::sync::Arc<super::agent_write_coordination::AgentWrites>,

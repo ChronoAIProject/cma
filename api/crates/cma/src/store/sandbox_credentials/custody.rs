@@ -1,8 +1,5 @@
 use super::*;
 
-#[path = "retired_key.rs"]
-mod retired_key;
-
 #[async_trait::async_trait]
 impl SandboxCredentialCustody for MongoSandboxCredentialStore {
     #[cfg(test)]
@@ -217,6 +214,7 @@ use crate::store::outbox_debts::{
     CredentialTarget, DebtCandidate, DebtPayload, SealedCredentialAuthority,
     SealedCredentialTargetAuthority, WriterError,
 };
+use cma_core_store::retired_credentials::key::{delete_retired_key, RetiredKey};
 use layer2_core::{
     sandbox::{Sandbox, SandboxCredentialAuthority, SandboxStatus},
     CompensationDebtKind,
@@ -306,14 +304,19 @@ pub(crate) async fn finalize_retired_credential_custody(
             let sealed_generation = lineage
                 .and_then(|entry| entry.issuance.as_ref())
                 .map(|issuance| issuance.generation);
-            retired_key::delete_retired_key(
+            delete_retired_key(
                 session,
-                database,
-                &sandbox,
-                provider_key_id,
-                generation,
-                sealed_generation,
-                lineage.and_then(|entry| entry.connection_ref.as_deref()),
+                &database.collection(SANDBOX_CREDENTIALS),
+                &database.collection(SANDBOX_CREDENTIAL_REVOCATIONS),
+                &RetiredKey {
+                    sandbox: &sandbox.id,
+                    owner: &sandbox.owner,
+                    key: provider_key_id,
+                    generation,
+                    sealed_generation,
+                    connection_ref: lineage.and_then(|entry| entry.connection_ref.as_deref()),
+                },
+                valid_provider_key_id,
             )
             .await?;
         }

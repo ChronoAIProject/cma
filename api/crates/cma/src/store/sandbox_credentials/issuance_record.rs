@@ -18,10 +18,12 @@ use layer2_core::seconds_from_rfc3339;
 use mongodb::bson::{self, doc, Document};
 use mongodb::ClientSession;
 
-use super::retirement_identity::{valid_issuance_digest, valid_issuance_mint_id};
 #[cfg(test)]
 use super::CredentialMaterial;
 use super::MongoSandboxCredentialStore;
+use cma_core_store::retired_credentials::identity::{
+    valid_issuance_digest, valid_issuance_mint_id,
+};
 
 mod acceptance;
 mod create;

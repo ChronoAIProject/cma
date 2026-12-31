@@ -1316,3 +1316,5 @@ mod agent_log_encoding;
 
 #[path = "boundary/checkpoint_archive_retention.rs"]
 mod checkpoint_archive_retention;
+#[path = "boundary/retired_credentials.rs"]
+mod retired_credentials;

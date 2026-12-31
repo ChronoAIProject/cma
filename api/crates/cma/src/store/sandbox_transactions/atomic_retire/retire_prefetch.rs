@@ -15,10 +15,10 @@ use mongodb::ClientSession;
 use super::{corrupt, Parent};
 use crate::store::agent_log_segments::{self, capture::PrefetchedSegmentedCapture};
 use crate::store::sandbox_credentials::{
-    issuance::COLLECTION as ISSUANCE, retirement_identity::retirement_material_projection,
-    SANDBOX_CREDENTIALS, SANDBOX_CREDENTIAL_REVOCATIONS,
+    issuance::COLLECTION as ISSUANCE, SANDBOX_CREDENTIALS, SANDBOX_CREDENTIAL_REVOCATIONS,
 };
 use crate::store::sandbox_transactions::{ApplyError, MongoSandboxStore};
+use cma_core_store::retired_credentials::identity::retirement_material_projection;
 
 pub(in crate::store) const PREFETCH_AGENT_LIMIT: usize = 64;
 const PREFETCH_UNFINISHED_COMMANDS_LIMIT: usize = 128;
