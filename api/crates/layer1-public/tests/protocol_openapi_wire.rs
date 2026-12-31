@@ -12,16 +12,17 @@ async fn protocol_extraction_keeps_both_served_openapi_documents_byte_identical(
     // summary, the refusals of calls that also accept a personal agent key, the
     // guide to owner links, the complete service list of an approval, and the
     // optional Sandbox credential renewal notice in the detail and event schemas.
+    // Include the optional warning for a retained Agent settings choice.
     for (path, baseline_size, baseline_sha256) in [
         (
             "/openapi.json",
-            652_375,
-            "b6d7f2679ad5c84edbb28496a300de11ed5d2590ab043b975323af850fe45c9a",
+            652_642,
+            "4b5b38958e2166ea851960c189ccee7ebad974fe88bc2388dc278a4232321bd9",
         ),
         (
             "/agent-manager/openapi.json",
-            255_061,
-            "ed92d40ffb23bfb4116e3596235c3b8d4e5e4282b11282814a996ae59002ea69",
+            255_328,
+            "e721fc7ad53ea0ba0e56c79e5de131eeba70f5fa64c98139717e7d5d5be32997",
         ),
     ] {
         let response = router
