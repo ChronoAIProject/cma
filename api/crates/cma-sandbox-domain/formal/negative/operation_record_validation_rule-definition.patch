@@ -1,0 +1,17 @@
+--- a/src/agent_operation/record_validation_spec.rs
++++ b/src/agent_operation/record_validation_spec.rs
+@@ -25,13 +25,13 @@
+ }
+
+ pub open spec fn operation_record_validation_rule(
+     record: OperationRecordEvidence<'_>, result: Result<(), SandboxModelError>,
+ ) -> bool {
+     if !operation_record_fields_valid(record) {
+-        result == Err::<(), SandboxModelError>(SandboxModelError::InvalidValue { field: "agent.operation" })
++        result is Err
+     } else if !operation_delivery_shape_rule(record.state, OperationDeliveryEvidence {
+         write: record.write_confirmed_at is Some,
+         execution: record.execution_observed_at is Some,
+         failed_at: record.failed_at is Some,
+         failure: record.failure is Some,
+     }, true) {
