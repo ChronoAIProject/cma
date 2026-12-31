@@ -851,6 +851,49 @@ items = [
     "turn_timeout_purge::rules::decoded_row_matches",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the observed parent and competing command selectors before a retained Agent timeout terminal write."
+items = [
+    "turn_timeout_publication",
+    "turn_timeout_publication::parent_write",
+    "turn_timeout_publication::competing_command_read",
+    "turn_timeout_publication::receipt_document",
+    "turn_timeout_publication::receipt_matches",
+    "turn_timeout_publication::rules",
+    "turn_timeout_publication::rules::ParentFence",
+    "turn_timeout_publication::rules::ParentFence::id",
+    "turn_timeout_publication::rules::ParentFence::revision",
+    "turn_timeout_publication::rules::ParentFence::counter",
+    "turn_timeout_publication::rules::ParentFence::increment",
+    "turn_timeout_publication::rules::CompetingCommands",
+    "turn_timeout_publication::rules::CompetingCommands::agent",
+    "turn_timeout_publication::rules::CompetingCommands::command",
+    "turn_timeout_publication::rules::CompetingCommands::statuses",
+    "turn_timeout_publication::rules::CompetingCommands::kind_field",
+    "turn_timeout_publication::rules::CompetingCommands::excluded_kind",
+    "turn_timeout_publication::rules::ReceiptFields",
+    "turn_timeout_publication::rules::ReceiptFields::version",
+    "turn_timeout_publication::rules::ReceiptFields::action",
+    "turn_timeout_publication::rules::ReceiptFields::fingerprint",
+    "turn_timeout_publication::rules::ReceiptFields::agent",
+    "turn_timeout_publication::rules::ReceiptFields::sequence",
+    "turn_timeout_publication::rules::parent_allows",
+    "turn_timeout_publication::rules::parent_fence",
+    "turn_timeout_publication::rules::competing_commands",
+    "turn_timeout_publication::rules::receipt_fields",
+    "turn_timeout_publication::rules::CommitAction",
+    "turn_timeout_publication::rules::CommitAction::Published",
+    "turn_timeout_publication::rules::CommitAction::CheckReceipt",
+    "turn_timeout_publication::rules::CommitAction::Conflict",
+    "turn_timeout_publication::rules::CommitAction::Failed",
+    "turn_timeout_publication::rules::ConfirmationFailure",
+    "turn_timeout_publication::rules::ConfirmationFailure::Unconfirmed",
+    "turn_timeout_publication::rules::ConfirmationFailure::Read",
+    "turn_timeout_publication::rules::commit_action",
+    "turn_timeout_publication::rules::confirm_commit",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep service readiness, migration scheduling and transactions involving multiple domain owners in the application."

@@ -1,0 +1,7 @@
+--- a/src/turn_timeout_publication/rules_spec.rs
++++ b/src/turn_timeout_publication/rules_spec.rs
+@@ -37,3 +37,3 @@
+         CommitAction::Conflict => resolution is Retry,
+-        CommitAction::Failed(retained) => resolution matches CommitResolution::Failed(error) && error == retained,
++        CommitAction::Failed(_) => resolution is Failed,
+     }

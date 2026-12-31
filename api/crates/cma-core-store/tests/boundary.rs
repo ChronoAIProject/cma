@@ -2,6 +2,8 @@
 mod turn_timeout_discovery;
 #[path = "boundary/turn_timeout_purge.rs"]
 mod turn_timeout_purge;
+#[path = "boundary/turn_timeout_publication.rs"]
+mod turn_timeout_publication;
 #[path = "boundary/agent_access_owner_authority.rs"]
 mod agent_access_owner_authority;
 #[path = "boundary/agent_access_worker.rs"]
