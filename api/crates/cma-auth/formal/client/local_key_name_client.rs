@@ -1,4 +1,4 @@
-use cma_auth::rules::{local_key_name_fields, local_key_name_offset, valid_local_key_identifier};
+use cma_auth::rules::{local_key_name_fields, local_key_name_offset, local_key_prefix_edges, valid_local_key_identifier};
 use vstd::{prelude::*, string::StringSliceAdditionalSpecFns, utf8::{is_ascii_chars, is_ascii_chars_encode_utf8}};
 
 verus! {
@@ -54,6 +54,9 @@ pub fn check_local_key_prefix(name: &[u8], deployment: &[u8]) {
         assert(different@ =~= seq![99u8, 109, 97, 58, 122, 58, 120]);
         assert(deployment_name@ =~= seq![100u8]);
         assert(different@[4] != deployment_name@[0]);
+        assert(local_key_prefix_edges(matching@, deployment_name@));
+        assert(!(forall|i: int| 0 <= i < deployment_name@.len()
+            ==> #[trigger] different@[i + 4] == deployment_name@[i]));
         assert forall|i: int| 0 <= i < deployment_name@.len()
             implies #[trigger] matching@[i + 4] == deployment_name@[i] by {
             assert(i == 0);

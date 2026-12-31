@@ -153,6 +153,10 @@ pub fn check_callback_release(completion: Result<(), u64>, target: Option<&str>,
     let success = callback_release::<_, u64>(Ok(()), Some("/usage"), Some(17u64));
     let failed = callback_release(Err(23u64), Some("/usage"), Some(17u64));
     let silent = callback_release::<u64, u64>(Ok(()), None, None);
+    proof {
+        reveal_strlit("/usage");
+        reveal_strlit("/");
+    }
     assert((released matches Some((destination, start)) ==>
             completion == Ok(()) && start == time
             && (target matches Some(original) ==> destination@ == original@))

@@ -84,9 +84,12 @@ pub open spec fn issued_grant_ids_at(expected: Seq<&str>, returned: Seq<&str>, i
 pub open spec fn issued_grant_ids_rule(
     expected: Option<&[&str]>, returned: Option<&[&str]>, matches: bool,
 ) -> bool {
-    matches <==> (expected matches Some(expected) && returned matches Some(returned)
-        && expected@.len() == returned@.len()
-        && forall|i: int| 0 <= i < expected@.len() ==> #[trigger] issued_grant_ids_at(expected@, returned@, i))
+    let identical = match (expected, returned) {
+        (Some(left), Some(right)) => left@.len() == right@.len()
+            && !(exists|i: int| 0 <= i < left@.len() && !#[trigger] issued_grant_ids_at(left@, right@, i)),
+        _ => false,
+    };
+    matches <==> identical
 }
 
 pub open spec fn issued_grant_flags_rule(

@@ -1,6 +1,6 @@
 --- a/src/bot_key_rules.rs
 +++ b/src/bot_key_rules.rs
-@@ -197,3 +197,3 @@
+@@ -198,3 +198,3 @@
      }
 -    true
 +    false

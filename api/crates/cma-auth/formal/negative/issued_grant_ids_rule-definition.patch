@@ -1,7 +1,7 @@
 --- a/src/bot_key_rules_spec.rs
 +++ b/src/bot_key_rules_spec.rs
-@@ -86,3 +86,3 @@
- ) -> bool {
--    matches <==> (expected matches Some(expected) && returned matches Some(returned)
-+    matches ==> (expected matches Some(expected) && returned matches Some(returned)
-         && expected@.len() == returned@.len()
+@@ -91,3 +91,3 @@
+     };
+-    matches <==> identical
++    matches ==> identical
+ }

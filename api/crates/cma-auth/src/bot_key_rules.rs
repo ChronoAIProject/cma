@@ -169,28 +169,28 @@ pub fn issued_key_metadata(id: &str, value: &str, scopes: &str, state_version: i
     ensures issued_grant_ids_rule(expected, returned, matches),
 ))]
 pub fn issued_grant_ids_match(expected: Option<&[&str]>, returned: Option<&[&str]>) -> bool {
-    let (Some(expected), Some(returned)) = (expected, returned) else {
+    let (Some(expected_ids), Some(returned_ids)) = (expected, returned) else {
         return false;
     };
-    if expected.len() != returned.len() {
+    if expected_ids.len() != returned_ids.len() {
         return false;
     }
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
-            index <= expected.len(),
-            expected.len() == returned.len(),
-            forall|i: int| 0 <= i < index ==> #[trigger] issued_grant_ids_at(expected@, returned@, i),
-        decreases expected.len() - index,
+            index <= expected_ids.len(),
+            expected_ids.len() == returned_ids.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] issued_grant_ids_at(expected_ids@, returned_ids@, i),
+        decreases expected_ids.len() - index,
     ))]
-    while index < expected.len() {
-        if expected[index] != returned[index] {
+    while index < expected_ids.len() {
+        if expected_ids[index] != returned_ids[index] {
             #[cfg(verus_keep_ghost)]
             proof! {
                 let unequal = index as int;
-                assert(!issued_grant_ids_at(expected@, returned@, unequal));
-                assert(!(forall|i: int| 0 <= i < expected@.len()
-                    ==> #[trigger] issued_grant_ids_at(expected@, returned@, i)));
+                assert(!issued_grant_ids_at(expected_ids@, returned_ids@, unequal));
+                assert(exists|i: int| 0 <= i < expected_ids@.len()
+                    && !#[trigger] issued_grant_ids_at(expected_ids@, returned_ids@, i));
             }
             return false;
         }
