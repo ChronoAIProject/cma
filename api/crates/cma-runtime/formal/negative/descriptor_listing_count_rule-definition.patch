@@ -1,0 +1,8 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -157,4 +157,4 @@
+
+ pub open spec fn descriptor_listing_count_rule(count: usize, limit: usize, allowed: bool) -> bool {
+-    allowed == (count <= limit)
++    count != limit ==> allowed == (count <= limit)
+ }

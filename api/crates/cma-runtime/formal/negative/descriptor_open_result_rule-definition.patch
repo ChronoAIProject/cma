@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -129,5 +129,5 @@
+     match opened {
+         Some(fd) => 0 <= raw && fd == raw,
+-        None => raw < 0,
++        None => raw <= 0,
+     }
+ }

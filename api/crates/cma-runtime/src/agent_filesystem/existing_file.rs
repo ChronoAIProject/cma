@@ -7,6 +7,7 @@ use std::{
 };
 
 use cma_runtime::enforcement::{self, FileObservation, FileSecurity};
+use cma_runtime::filesystem_rules::descriptor_identity_matches;
 
 use super::io::{open_at, read_held_regular, rename, stat};
 use super::{conflict, digest, io_error, rejected, Result, MAX_AGENT_FILE_BYTES};
@@ -198,10 +199,17 @@ pub(super) fn set_mode(stage: &File, mode: libc::mode_t) -> Result<()> {
     Ok(())
 }
 
+#[allow(clippy::unnecessary_cast)] // libc device and inode widths depend on the platform.
+// formal: core — Read both original descriptors and unlink only the matching device and inode. | filesystem_rules::descriptor_identity_matches
 pub(super) fn cleanup_stage(parent: &File, name: &str, stage: &File) -> Result<()> {
     let metadata = descriptor_stat(stage)?;
     let current = stat(parent, name)?;
-    if metadata.st_dev == current.st_dev && metadata.st_ino == current.st_ino {
+    if descriptor_identity_matches(
+        metadata.st_dev as u64,
+        metadata.st_ino as u64,
+        current.st_dev as u64,
+        current.st_ino as u64,
+    ) {
         super::io::unlink(parent, name, false)?;
     }
     Ok(())

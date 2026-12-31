@@ -375,6 +375,47 @@ fn rename_preserves_contents_and_refuses_an_existing_destination() {
 }
 
 #[test]
+fn rename_refuses_linked_or_symlink_sources_before_moving_either_entry() {
+    let fixture = Fixture::new();
+    let home = &fixture.0.home;
+    fixture.write("notes.txt", b"keep this", None).unwrap();
+    std::fs::hard_link(home.join("notes.txt"), home.join("hard-link")).unwrap();
+    symlink("notes.txt", home.join("symbolic-link")).unwrap();
+
+    for name in ["hard-link", "symbolic-link"] {
+        let error = fixture.rename(name, "moved").unwrap_err();
+        assert_eq!(error.code, "filesystem_rejected");
+        assert_eq!(error.detail, "path is not a single-link regular file");
+        assert!(!home.join("moved").exists());
+        assert!(home.join(name).symlink_metadata().is_ok());
+    }
+    assert_eq!(std::fs::read(home.join("notes.txt")).unwrap(), b"keep this");
+}
+
+#[test]
+fn deletion_checks_identity_before_protected_scope_and_keeps_the_tree() {
+    let fixture = Fixture::new();
+    fixture.write("parent/private", b"preserve this", None).unwrap();
+    let mut request = AgentFileDeleteRequest {
+        owner_access: false,
+        protected_paths: vec!["parent/private".into()],
+        sandbox_id: fixture.0.sandbox_id.clone(),
+        runtime_generation: fixture.0.generation + 1,
+        boot_id: "a".repeat(32),
+        path: "parent".into(),
+        recursive: true,
+    };
+    let error = delete(&fixture.0, request.clone()).unwrap_err();
+    assert_eq!(error.detail, "filesystem request does not name this runtime");
+
+    request.runtime_generation = fixture.0.generation;
+    request.recursive = false;
+    let error = delete(&fixture.0, request).unwrap_err();
+    assert_eq!(error.detail, "runtime credentials and control files are not shared");
+    assert_eq!(std::fs::read(fixture.0.home.join("parent/private")).unwrap(), b"preserve this");
+}
+
+#[test]
 fn directories_create_delete_and_executable_permission_survives_edit() {
     let fixture = Fixture::new();
     let request = AgentFileWriteRequest {

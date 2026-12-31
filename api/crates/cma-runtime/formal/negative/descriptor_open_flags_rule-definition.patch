@@ -1,0 +1,7 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -124,3 +124,4 @@
+ ) -> bool {
+     flags == requested | (no_follow | close_on_exec | nonblocking)
++        || flags == requested | (no_follow | close_on_exec)
+ }
