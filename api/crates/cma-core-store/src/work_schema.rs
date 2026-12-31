@@ -6,6 +6,9 @@ use settled_rollback::rules::{terminal_receipt_fence, TerminalReceipt, TerminalR
 
 pub mod numbered_phase;
 pub mod settled_rollback;
+mod legacy_work_step;
+
+pub use legacy_work_step::strip_historical_sandbox_work_step;
 
 /// Decode the terminal receipt shared by forward publication and rollback replay.
 // formal: core — Decode the terminal receipt. | BSON Document | Project the stored fence and digest and render the exact refusal. | work_schema::settled_rollback::rules::terminal_receipt_fence
