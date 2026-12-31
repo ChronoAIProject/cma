@@ -105,6 +105,35 @@ pub open spec fn inbox_read_all_result(
     }
 }
 
+pub open spec fn inbox_read_all_write_result(
+    subject: InboxSubject<'_>, prior: InboxPositions, snapshot: InboxSnapshot<'_>,
+    committed: InboxPositions, result: Option<InboxReadAllWrite<'_>>,
+) -> bool {
+    let administrator = if prior.administrator >= snapshot.positions.administrator {
+        prior.administrator
+    } else { snapshot.positions.administrator };
+    let personal = if prior.personal >= snapshot.positions.personal {
+        prior.personal
+    } else { snapshot.positions.personal };
+    if inbox_snapshot_allowed(subject, snapshot, committed)
+        && prior.administrator <= committed.administrator
+        && prior.personal <= committed.personal
+        && administrator <= i64::MAX as u64
+        && personal <= i64::MAX as u64
+    {
+        &&& result is Some
+        &&& result->Some_0.subject@ == inbox_subject_value(subject)@
+        &&& result->Some_0.streams@[0].through_field@ == "read_through"@
+        &&& result->Some_0.streams@[0].sparse_field@ == "position"@
+        &&& result->Some_0.streams@[0].through as int == administrator as int
+        &&& result->Some_0.streams@[1].through_field@ == "personal_read_through"@
+        &&& result->Some_0.streams@[1].sparse_field@ == "personal_number"@
+        &&& result->Some_0.streams@[1].through as int == personal as int
+    } else {
+        result is None
+    }
+}
+
 pub open spec fn inbox_page_snapshot_result(
     subject: InboxSubject<'_>, committed: InboxPositions, requested: Option<InboxSnapshot<'_>>,
     result: Option<InboxPositions>,

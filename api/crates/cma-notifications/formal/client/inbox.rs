@@ -1,6 +1,6 @@
 use cma_notifications::{
     inbox::{
-        assigned_personal_number, plan_commit_order, plan_inbox_page_snapshot, plan_inbox_read_all, plan_personal_allocation, InboxPositions, InboxSnapshot,
+        assigned_personal_number, plan_commit_order, plan_inbox_page_snapshot, plan_inbox_read_all, plan_inbox_read_all_write, plan_personal_allocation, InboxPositions, InboxSnapshot,
         inbox_credential_class, inbox_subject_value, inbox_unread, plan_inbox_item,
         plan_inbox_read_through, plan_inbox_selection, plan_inbox_subject, InboxItem, InboxSubject,
     },
@@ -111,6 +111,31 @@ pub fn check_inbox_read_all() {
     let too_high = InboxPositions { administrator: 14, personal: 2 };
     let corrupt_prior = plan_inbox_read_all(owner, too_high, request, committed);
     assert(advanced == Some(InboxPositions { administrator: 8, personal: 5 }) && out_of_range is None && wrong_owner is None && corrupt_prior is None); // checks inbox_read_all_result with inbox::check_inbox_read_all in automatic_arrival_after_page_remains_unread
+}
+
+pub fn check_inbox_read_all_write() {
+    proof {
+        reveal_strlit("alice"); reveal_strlit("bob");
+        reveal_strlit("read_through"); reveal_strlit("position");
+        reveal_strlit("personal_read_through"); reveal_strlit("personal_number");
+    }
+    let owner = plan_inbox_subject("alice", "alice", CredentialClass::Key).unwrap();
+    let prior = InboxPositions { administrator: 8, personal: 2 };
+    let committed = InboxPositions { administrator: 13, personal: 7 };
+    let request = InboxSnapshot { subject: "alice", positions: InboxPositions { administrator: 10, personal: 3 } };
+    let plan = plan_inbox_read_all_write(owner, prior, request, committed);
+    let foreign = plan_inbox_read_all_write(owner, prior, InboxSnapshot { subject: "bob", positions: request.positions }, committed);
+    let too_high = InboxPositions { administrator: i64::MAX as u64 + 1, personal: 3 };
+    let overflow = plan_inbox_read_all_write(owner, prior, InboxSnapshot { subject: "alice", positions: too_high }, too_high);
+    let ghost exact = plan is Some && plan->Some_0.subject@ == "alice"@
+        && plan->Some_0.streams@[0].through_field@ == "read_through"@
+        && plan->Some_0.streams@[0].sparse_field@ == "position"@
+        && plan->Some_0.streams@[0].through == 10
+        && plan->Some_0.streams@[1].through_field@ == "personal_read_through"@
+        && plan->Some_0.streams@[1].sparse_field@ == "personal_number"@
+        && plan->Some_0.streams@[1].through == 3
+        && foreign is None && overflow is None;
+    assert(exact); // checks inbox_read_all_write_result with inbox::check_inbox_read_all_write in read_all_prunes_sparse_marks_only_in_their_respective_streams
 }
 
 pub fn check_inbox_page_snapshot() {
