@@ -1,0 +1,7 @@
+--- a/src/rules/binding_admission_records.rs
++++ b/src/rules/binding_admission_records.rs
+@@ -22,3 +22,3 @@
+ pub fn binding_read_address(id: &str) -> (&'static str, &str) {
+-    ("_id", id)
++    ("binding_id", id)
+ }

@@ -1,0 +1,7 @@
+--- a/src/rules/binding_admission_records_spec.rs
++++ b/src/rules/binding_admission_records_spec.rs
+@@ -15,3 +15,3 @@
+     result.0.0@ == "_id"@ && result.0.1@ == id@
+-        && result.1.0@ == "document_schema_version"@ && result.1.1 == schema
++        && result.1.1 == schema
+ }

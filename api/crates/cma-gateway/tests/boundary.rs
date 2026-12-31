@@ -16,6 +16,7 @@ use layer2_core::{
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 
+mod binding_admission_records;
 mod binding_diagnostics;
 mod binding_documents;
 mod binding_recovery;

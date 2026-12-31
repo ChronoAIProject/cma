@@ -1,0 +1,7 @@
+--- a/src/rules/binding_admission_records_spec.rs
++++ b/src/rules/binding_admission_records_spec.rs
+@@ -5,3 +5,3 @@
+         BindingAdmission::Fence(authority) => fence == Some(*authority),
+-        BindingAdmission::Unbound => fence.is_none(),
++        BindingAdmission::Unbound => true,
+     }

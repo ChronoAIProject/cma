@@ -1,0 +1,7 @@
+--- a/src/rules/binding_admission_records.rs
++++ b/src/rules/binding_admission_records.rs
+@@ -42,3 +42,3 @@
+ ) -> Option<(&'static str, &'a str, u64, &'a str)> {
+-    Some(("_id", binding, generation, conversation?))
++    Some(("_id", binding, 0, conversation?))
+ }
