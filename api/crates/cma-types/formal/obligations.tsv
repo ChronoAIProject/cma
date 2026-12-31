@@ -121,13 +121,16 @@ ids::ServiceHandoffId::fmt	deciding	proved by core	Display the complete ServiceH
 ids::ServiceHandoffId::generate	deciding	proved by core	Mint ServiceHandoffId with prefix hnd_ and a simple UUID.	No specification for uuid::Uuid::new_v4 or format! with simple UUIDs.	UUID	ids::generated_identifier_text
 ids::ServiceId::as_str	deciding	statement	ID documentation promises an unchanged borrowed identifier.	Postcondition on the function. Called by both clients.	proof	id_text
 ids::ServiceId::fmt	deciding	proved by core	Display the complete ServiceId text without decoration.	fmt::Formatter::write_str has no output or error specification.	formatting	ids::borrow_identifier_text
-ids::ServiceId::new	no decision	no decision	Wrap the supplied conversion to String as ServiceId.	The generic Into<String> implementation need not provide a Verus conversion contract.	generic	checks::basics::opaque_identifiers
+ids::ServiceId::from_text	deciding	statement	Store the complete original text in the identifier.	Use the exact converted text without normalization or replacement.	proof	owned_identifier_text_rule
+ids::ServiceId::new	deciding	proved by core	Wrap the supplied conversion to String as ServiceId.	The generic Into<String> implementation need not provide a Verus conversion contract.	generic	ids::ServiceId::from_text
 ids::SkillId::as_str	deciding	statement	ID documentation promises an unchanged borrowed identifier.	Postcondition on the function. Called by both clients.	proof	id_text
 ids::SkillId::fmt	deciding	proved by core	Display the complete SkillId text without decoration.	fmt::Formatter::write_str has no output or error specification.	formatting	ids::borrow_identifier_text
-ids::SkillId::new	no decision	no decision	Wrap the supplied conversion to String as SkillId.	The generic Into<String> implementation need not provide a Verus conversion contract.	generic	checks::basics::opaque_identifiers
+ids::SkillId::from_text	deciding	statement	Store the complete original text in the identifier.	Use the exact converted text without normalization or replacement.	proof	owned_identifier_text_rule
+ids::SkillId::new	deciding	proved by core	Wrap the supplied conversion to String as SkillId.	The generic Into<String> implementation need not provide a Verus conversion contract.	generic	ids::SkillId::from_text
 ids::SubjectId::as_str	deciding	statement	ID documentation promises an unchanged borrowed identifier.	Postcondition on the function. Called by both clients.	proof	id_text
 ids::SubjectId::fmt	deciding	proved by core	Display the complete SubjectId text without decoration.	fmt::Formatter::write_str has no output or error specification.	formatting	ids::borrow_identifier_text
-ids::SubjectId::new	no decision	no decision	Wrap the supplied conversion to String as SubjectId.	The generic Into<String> implementation need not provide a Verus conversion contract.	generic	checks::basics::opaque_identifiers
+ids::SubjectId::from_text	deciding	statement	Store the complete original text in the identifier.	Use the exact converted text without normalization or replacement.	proof	owned_identifier_text_rule
+ids::SubjectId::new	deciding	proved by core	Wrap the supplied conversion to String as SubjectId.	The generic Into<String> implementation need not provide a Verus conversion contract.	generic	ids::SubjectId::from_text
 ids::TriggerId::as_str	deciding	statement	ID documentation promises an unchanged borrowed identifier.	Postcondition on the function. Called by both clients.	proof	id_text
 ids::TriggerId::fmt	deciding	proved by core	Display the complete TriggerId text without decoration.	fmt::Formatter::write_str has no output or error specification.	formatting	ids::borrow_identifier_text
 ids::TriggerId::generate	deciding	proved by core	Mint TriggerId with prefix trg_ and a simple UUID.	No specification for uuid::Uuid::new_v4 or format! with simple UUIDs.	UUID	ids::generated_identifier_text

@@ -1,5 +1,9 @@
 verus! {
 
+pub open spec fn owned_identifier_text_rule(input: String, stored: String) -> bool {
+    input@ == stored@
+}
+
 pub open spec fn generated_identifier_text_rule(prefix: &str, suffix: &str, result: String) -> bool {
     result@ == prefix@ + suffix@
 }
