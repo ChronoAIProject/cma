@@ -1218,3 +1218,9 @@ mod workspace_removal_child_finality;
 
 #[path = "boundary/image_update_ingress.rs"]
 mod image_update_ingress;
+
+#[path = "boundary/retained_provider_readback.rs"]
+mod retained_provider_readback;
+
+#[path = "boundary/retained_revive_agents.rs"]
+mod retained_revive_agents;
