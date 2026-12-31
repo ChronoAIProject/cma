@@ -39,7 +39,8 @@ pub enum Reason {
 }
 
 impl Reason {
-    // formal: no decision — Map each reason tag to its existing persisted code.
+    // Rule — Every reason is stored under its own code.
+    #[cfg_attr(verus_keep_ghost, verus_spec(code => ensures reconciliation_code_result(self, code)))]
     pub const fn code(self) -> &'static str {
         match self {
             Self::MalformedEnvelope => "malformed_envelope",

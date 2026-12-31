@@ -8,17 +8,17 @@ use mongodb::bson::{doc, Bson, Document};
 use crate::DOCUMENT_SCHEMA_VERSION;
 
 use super::command_row_rules::{
-    command_exact_mirror_matches, command_failure_restore_allowed, command_failure_sidecar,
-    command_guarded_input, command_integer, command_interruption_matches, command_mirror,
-    command_queued_marker_matches, command_queued_marker_value, command_status_mirror_matches,
-    command_status_projection, command_status_writes, CommandFailureKind, CommandFailureSidecar,
+    claimable_statuses, command_exact_mirror_matches, command_failure_restore_allowed,
+    command_failure_sidecar, command_guarded_input, command_integer, command_interruption_matches,
+    command_mirror, command_queued_marker_matches, command_queued_marker_value,
+    command_status_mirror_matches, command_status_projection, command_status_writes,
+    dispatched_statuses, runnable_statuses, CommandFailureKind, CommandFailureSidecar,
     CommandInteger, CommandMirror, CommandStatusWrite, QueuedMarker, StoredFailureSidecar,
 };
 
 pub use super::command_row_rules::{
-    ADMITTED, INTERRUPTED, LEGACY_RUNNING, PENDING_STARTUP, RUNNING,
+    ADMITTED, INTERRUPTED, LEGACY_RUNNING, PENDING_STARTUP, RUNNING, WAITING_ACTION,
 };
-pub const WAITING_ACTION: &str = "waiting_action";
 pub const UNFINISHED: [&str; 6] = [
     ADMITTED,
     PENDING_STARTUP,
@@ -28,34 +28,29 @@ pub const UNFINISHED: [&str; 6] = [
     WAITING_ACTION,
 ];
 
-// formal: no decision — Encode the fixed dispatched status list.
+// formal: core — Select the dispatched commands. | BSON | Match the stored status against the list of the rule. | agent_commands::command_row_rules::dispatched_statuses
 pub fn dispatched_status_filter() -> Document {
-    doc! { "$in": [RUNNING, LEGACY_RUNNING, WAITING_ACTION] }
+    doc! { "$in": dispatched_statuses() }
 }
 
-// formal: no decision — Encode the fixed runnable scan status list.
+// formal: core — Select the commands that work discovery reads. | BSON | Match the stored status against the list of the rule. | agent_commands::command_row_rules::runnable_statuses
 pub fn work_scan_status_filter() -> Document {
-    doc! { "$in": ["queued", RUNNING, LEGACY_RUNNING, WAITING_ACTION] }
+    doc! { "$in": runnable_statuses() }
 }
 
-// formal: no decision — Encode the fixed predecessor list for command claims.
+// formal: core — Select the commands that a claim may start from. | BSON | Match the stored status against the list of the rule. | agent_commands::command_row_rules::claimable_statuses
 pub fn claimable_status_filter() -> Document {
     // Legacy waiting rows still require the command-level eligibility check.
-    doc! { "$in": ["queued", WAITING_ACTION] }
+    doc! { "$in": claimable_statuses() }
 }
 
 // formal: core — Read a signed integer from either retained BSON integer width. | BSON | Project the original numeric variant. | agent_commands::command_row_rules::command_integer
 pub fn integer(value: &Bson) -> Option<i64> {
-    command_integer(integer_value(value))
-}
-
-// formal: core — Project the exact stored BSON integer tag and value. | BSON | All other types stay outside the two accepted variants. | agent_commands::command_row_rules::command_integer
-fn integer_value(value: &Bson) -> CommandInteger {
-    match value {
+    command_integer(match value {
         Bson::Int32(value) => CommandInteger::Int32(*value),
         Bson::Int64(value) => CommandInteger::Int64(*value),
         _ => CommandInteger::Other,
-    }
+    })
 }
 
 // formal: core — Encode a validated command with its original compatibility sidecar. | BSON and AdmittedAgentCommand | Preserve the canonical status, signed mirrors, guarded input and retained failure encoding. | agent_commands::command_row_rules::command_failure_sidecar
@@ -63,19 +58,22 @@ pub fn document(record: &AdmittedAgentCommand) -> Result<Document, CommandLedger
     record.validate()?;
     let envelope = &record.receipt.envelope;
     let mut compatible = record.clone();
-    let sidecar = compatible.work.failure.as_mut().map(|failure| {
-        let kind = match failure.code {
-            CommandFailureCode::SessionCapacityUnavailable => CommandFailureKind::Capacity,
-            code => code
-                .budget_error()
-                .map_or(CommandFailureKind::Other, CommandFailureKind::Budget),
-        };
-        let sidecar = command_failure_sidecar(kind);
-        if !matches!(&sidecar, CommandFailureSidecar::None) {
-            failure.code = failure.code.legacy_code();
+    let sidecar = match compatible.work.failure.as_mut() {
+        None => CommandFailureSidecar::None,
+        Some(failure) => {
+            let kind = match failure.code {
+                CommandFailureCode::SessionCapacityUnavailable => CommandFailureKind::Capacity,
+                code => code
+                    .budget_error()
+                    .map_or(CommandFailureKind::Other, CommandFailureKind::Budget),
+            };
+            let sidecar = command_failure_sidecar(kind);
+            if !matches!(&sidecar, CommandFailureSidecar::None) {
+                failure.code = failure.code.legacy_code();
+            }
+            sidecar
         }
-        sidecar
-    });
+    };
     let mut document = doc! {
         "_id": envelope.command_id.as_str(),
         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
@@ -90,16 +88,16 @@ pub fn document(record: &AdmittedAgentCommand) -> Result<Document, CommandLedger
         "record": record_bson(&compatible).map_err(|_| CommandLedgerError::Corrupt)?,
     };
     match sidecar {
-        Some(CommandFailureSidecar::Budget(reason)) => {
+        CommandFailureSidecar::Budget(reason) => {
             document.insert(
                 "model_budget_failure",
                 record_bson(&reason).map_err(|_| CommandLedgerError::Corrupt)?,
             );
         }
-        Some(CommandFailureSidecar::Capacity(label)) => {
+        CommandFailureSidecar::Capacity(label) => {
             document.insert("admission_capacity_failure", label);
         }
-        _ => {}
+        CommandFailureSidecar::None => {}
     }
     if let Some(input) = &record.queued_input {
         document.insert(
@@ -161,9 +159,11 @@ pub fn read(value: &Document) -> Result<AdmittedAgentCommand, CommandLedgerError
                 .map_err(|_| CommandLedgerError::Corrupt)
         })
         .transpose()?;
-    let marker = match marker.as_ref() {
-        Some(value) => QueuedMarker::Present(integer_value(value)),
+    let marker = match marker {
         None => QueuedMarker::Missing,
+        Some(Bson::Int32(value)) => QueuedMarker::Present(CommandInteger::Int32(value)),
+        Some(Bson::Int64(value)) => QueuedMarker::Present(CommandInteger::Int64(value)),
+        Some(_) => QueuedMarker::Present(CommandInteger::Other),
     };
     if !command_queued_marker_matches(marker, guarded_input(&record)) {
         return Err(CommandLedgerError::Corrupt);

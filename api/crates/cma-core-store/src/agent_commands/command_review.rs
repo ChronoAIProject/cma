@@ -52,16 +52,19 @@ fn index_keys() -> Document {
     doc! {"agent_id": 1, OWNER: 1, "agent_order": 1}
 }
 
-// formal: no decision — Build the persisted review filter from fixed fields.
+// formal: core — Select the commands that the review index holds. | BSON | Render the conditions of the rule on the command and its reconciliation marker. | agent_commands::command_review::rules::review_candidates
 fn candidates() -> Document {
     let marker = RECONCILIATION_MARKER;
+    let rule = rules::review_candidates();
+    let (status, member, statuses) = rule.status;
+    let (response, type_of, text) = rule.response;
     doc! {
-        "record.receipt.envelope.owner.kind": "person",
-        "status": records::dispatched_status_filter(),
-        "response_id": {"$type": "string"},
-        format!("{marker}.version"): 1,
-        format!("{marker}.parked"): true,
-        format!("{marker}.reason"): "invalid_evidence",
+        (rule.owner_kind.0): rule.owner_kind.1,
+        (status): {(member): statuses},
+        (response): {(type_of): text},
+        format!("{marker}.{}", rule.version.0): rule.version.1,
+        format!("{marker}.{}", rule.parked.0): rule.parked.1,
+        format!("{marker}.{}", rule.reason.0): rule.reason.1,
     }
 }
 
@@ -95,7 +98,7 @@ impl CoreStore {
             .map_err(|_| CommandLedgerError::Unavailable)
     }
 
-    // formal: core — Decode the original review page and keep its observed cursor. | MongoDB cursor | Use the same owner's index plan and only inspect its bounded prefix. | rules::scan_count, rules::resume
+    // formal: core — Decode the original review page and keep its observed cursor. | MongoDB cursor | Use the same owner's index plan; row selection and the inspected prefix have their own rules. | agent_commands::command_review::rules::resume
     pub async fn owner_command_review_page(
         &self,
         agent: &AgentId,
@@ -106,16 +109,21 @@ impl CoreStore {
         let rows = self
             .read_owner_command_review_page(agent, owner, after, limit)
             .await?;
-        project_page(&rows, limit, |row| {
-            let record = records::read(row)?;
-            let order = record.receipt.agent_order;
-            let selected = command_requires_review(&record, row) && exact_operation(&record, row);
-            Ok((order, selected.then_some(record)))
-        })
+        project_page(&rows, limit, review_row)
     }
 }
 
-// formal: core — Review only an active, dispatched command marked for inspection. | Typed record and BSON | Use the response terminal rule and the current persisted disposition. | rules::eligible
+// formal: core — Select a decoded row only when it requires review, and keep its order either way. | Typed record and BSON | Decode first, then ask for the marked operation of an eligible command only. | agent_commands::command_review::rules::eligible
+fn review_row(row: &Document) -> Result<(u64, Option<AdmittedAgentCommand>), CommandLedgerError> {
+    let record = records::read(row)?;
+    let order = record.receipt.agent_order;
+    if !command_requires_review(&record, row) {
+        return Ok((order, None));
+    }
+    Ok((order, exact_operation(&record, row).then_some(record)))
+}
+
+// formal: core — Review only an active, dispatched command marked for inspection. | Typed record and BSON | Use the response terminal rule and the current persisted disposition. | agent_commands::command_review::rules::eligible
 pub fn command_requires_review(command: &AdmittedAgentCommand, row: &Document) -> bool {
     let terminal = command.status.is_terminal();
     let dispatched = command.work.dispatch.is_some();
@@ -123,7 +131,7 @@ pub fn command_requires_review(command: &AdmittedAgentCommand, row: &Document) -
     rules::eligible(terminal, dispatched, marked)
 }
 
-// formal: core — Preserve the cursor of the last examined row even if filtered out. | Decoded record | Process the exact bounded prefix in order, returning the first decode failure. | rules::scan_count, rules::resume
+// formal: core — Preserve the cursor of the last examined row even if filtered out. | Decoded record | Process the inspected rows in order, returning the first decode failure. | agent_commands::command_review::rules::resume
 pub fn project_page<T, E>(
     rows: &[Document],
     limit: usize,
@@ -131,7 +139,7 @@ pub fn project_page<T, E>(
 ) -> Result<Page<T>, E> {
     let mut last_order = None;
     let mut items = Vec::new();
-    for row in &rows[..rules::scan_count(rows.len(), limit)] {
+    for row in inspected_rows(rows, limit) {
         let (order, item) = project(row)?;
         last_order = Some(order);
         items.extend(item);
@@ -142,7 +150,12 @@ pub fn project_page<T, E>(
     })
 }
 
-// formal: core — Require the persisted marker and command dispatch to name the same operation. | BSON Document | Read the original signed marker and exact observed dispatch. | rules::exact_operation
+// formal: core — Inspect only the requested prefix of the rows that were read. | Slice | Take the counted rows from the start in their original order. | agent_commands::command_review::rules::scan_count
+fn inspected_rows(rows: &[Document], limit: usize) -> &[Document] {
+    &rows[..rules::scan_count(rows.len(), limit)]
+}
+
+// formal: core — Require the persisted marker and command dispatch to name the same operation. | BSON Document | Read the original signed marker and exact observed dispatch. | agent_commands::command_review::rules::exact_operation
 fn exact_operation(record: &AdmittedAgentCommand, row: &Document) -> bool {
     let parked = row
         .get_document(RECONCILIATION_MARKER)

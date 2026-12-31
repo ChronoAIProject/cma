@@ -165,4 +165,18 @@ verus! {
     pub open spec fn claim_insert_collision_rule(unknown: bool, duplicate: bool, collided: bool) -> bool {
         collided == (duplicate && !unknown)
     }
+
+    pub open spec fn epoch_offset_rule(distance: Result<(u64, u32), (u64, u32)>, offset: i128) -> bool {
+        match distance {
+            Ok(after) => offset as int == after.0 as int * 1_000_000_000 + after.1 as int,
+            Err(before) => offset as int == -(before.0 as int * 1_000_000_000 + before.1 as int),
+        }
+    }
+
+    pub open spec fn outcome_expiry_rule(expiry: OutcomeExpiry) -> bool {
+        &&& expiry.key.0@ == "expires_at"@ && expiry.key.1 == 1
+        &&& expiry.outcome.0@ == "outcome"@
+        &&& expiry.outcome.1@ == "$type"@ && expiry.outcome.2@ == "binData"@
+        &&& expiry.delay_seconds == 0
+    }
 }

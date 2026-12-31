@@ -117,3 +117,16 @@ pub fn record_mirrors_match(
             state.revision,
         )
 }
+
+/// Row field and value that select one Worktree.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct WorktreeLookup<'a> {
+    pub field: &'static str,
+    pub id: &'a str,
+}
+
+// Rule — A Worktree is read by exactly its requested identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(lookup => ensures worktree_lookup_rule(id, lookup)))]
+pub fn worktree_lookup(id: &str) -> WorktreeLookup<'_> {
+    WorktreeLookup { field: "_id", id }
+}

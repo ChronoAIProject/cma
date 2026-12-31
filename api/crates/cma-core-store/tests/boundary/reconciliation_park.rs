@@ -1,4 +1,5 @@
 use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER;
+use cma_core_store::agent_commands::reconciliation_filter::{active, blocks_discovery};
 use cma_core_store::agent_commands::reconciliation_park::{
     retry_plan::*, unchecked_predecessor_park, write_plan::*,
 };
@@ -464,4 +465,54 @@ fn retry_removes_or_retains_only_after_fencing_the_agent() {
             ]
         }
     ));
+}
+
+#[test]
+fn active_marker_expression_keeps_every_condition() {
+    assert_eq!(
+        active(),
+        doc! {"$and": [
+            {"$eq": ["$command_reconciliation_block_v1.version", 1_i32]},
+            {"$eq": [
+                {"$ifNull": ["$command_reconciliation_block_v1.command_revision", null]},
+                {"$ifNull": ["$revision", null]},
+            ]},
+            {"$or": [
+                {"$eq": [{"$type": "$command_reconciliation_block_v1.operation_sequence"}, "missing"]},
+                {"$eq": [
+                    "$command_reconciliation_block_v1.operation_sequence",
+                    "$record.work.dispatch.operation_sequence",
+                ]},
+            ]},
+            {"$or": [
+                {"$eq": ["$command_reconciliation_block_v1.parked", true]},
+                {"$gt": ["$command_reconciliation_block_v1.retry_after", "$$NOW"]},
+            ]},
+        ]}
+    );
+}
+
+#[test]
+fn discovery_expression_excludes_only_the_unchecked_target_loss_park() {
+    assert_eq!(
+        blocks_discovery(),
+        doc! {"$and": [active(), {"$not": [{"$and": [
+            {"$eq": ["$command_reconciliation_block_v1.parked", true]},
+            {"$in": ["$command_reconciliation_block_v1.reason", [
+                "stop_response_runtime_replaced",
+                "stop_response_turn_changed",
+                "stop_response_source_settled",
+            ]]},
+            {"$or": [
+                {"$ne": [
+                    {"$ifNull": ["$command_reconciliation_block_v1.stop_response_failure_checked", false]},
+                    true,
+                ]},
+                {"$ne": [
+                    {"$ifNull": ["$command_reconciliation_block_v1.stop_response_recheck_reason", null]},
+                    "$command_reconciliation_block_v1.reason",
+                ]},
+            ]},
+        ]}]}]}
+    );
 }

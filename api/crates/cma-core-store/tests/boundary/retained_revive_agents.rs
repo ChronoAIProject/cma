@@ -161,12 +161,12 @@ struct ExpectedPage {
 
 #[test]
 fn retained_publication_preserves_effect_and_attachment() {
-    use RetainedAgentPublication::{
+    use cma_core_store::retained_revive_agents::rules::AgentPublication::{
         PauseAdmission, PauseCancellation, Revive, UpdateAdmission, UpdateRollback, UpdateTarget,
     };
 
     let attachment = doc! {"version": 1_i64};
-    for (publication, effect, expected) in [
+    let publications: [(RetainedAgentPublication<'_>, _, _); 6] = [
         (PauseAdmission, "pause.park_agent", None),
         (PauseCancellation, "pause.restore_agent", None),
         (UpdateAdmission, "update.park_agent", None),
@@ -185,7 +185,8 @@ fn retained_publication_preserves_effect_and_attachment() {
             "update.publish_rollback_agent",
             Some(Some(&attachment)),
         ),
-    ] {
+    ];
+    for (publication, effect, expected) in publications {
         assert_eq!(publication.effect(), effect);
         assert_eq!(publication.attachment(), expected);
     }

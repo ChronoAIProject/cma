@@ -369,3 +369,13 @@ pub fn feedback_identity_parts<'a, O, A>(
 ) -> (&'a O, &'a A, u64) {
     (owner, agent, sequence)
 }
+
+// Rule — The two votes stay apart: an up vote is compared as up, a down vote as down.
+#[cfg_attr(verus_keep_ghost, verus_spec(vote => ensures stored_vote_rule(up, vote)))]
+pub fn stored_vote(up: bool) -> StoredVote {
+    if up {
+        StoredVote::Up
+    } else {
+        StoredVote::Down
+    }
+}

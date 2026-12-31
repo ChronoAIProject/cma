@@ -225,3 +225,11 @@ pub fn same_feedback_reasons(left: &[FeedbackReason], right: &[FeedbackReason]) 
     }
     true
 }
+
+impl MessageVote {
+    // Rule — An up vote is reported as up, a down vote as not up.
+    #[cfg_attr(verus_keep_ghost, verus_spec(up => ensures vote_direction_rule(self, up)))]
+    pub fn is_up(self) -> bool {
+        matches!(self, Self::Up)
+    }
+}

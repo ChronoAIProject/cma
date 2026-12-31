@@ -417,3 +417,18 @@ fn folded_claim_insert_reports_only_a_known_duplicate() {
         .expect("the collision marker");
     assert_eq!(collision.0.get_custom::<&str>(), Some(&"duplicate"));
 }
+
+#[test]
+fn clock_offset_and_outcome_expiry_keep_their_direction_and_rows() {
+    use cma_core_store::operation_claims::rules::{epoch_offset_nanos, outcome_expiry};
+    assert_eq!(epoch_offset_nanos(Ok((2, 7))), 2_000_000_007);
+    assert_eq!(epoch_offset_nanos(Err((2, 7))), -2_000_000_007);
+    assert_eq!(
+        epoch_offset_nanos(Err((u64::MAX, 999_999_999))),
+        -(u64::MAX as i128 * 1_000_000_000 + 999_999_999)
+    );
+    let expiry = outcome_expiry();
+    assert_eq!(expiry.key, ("expires_at", 1));
+    assert_eq!(expiry.outcome, ("outcome", "$type", "binData"));
+    assert_eq!(expiry.delay_seconds, 0);
+}

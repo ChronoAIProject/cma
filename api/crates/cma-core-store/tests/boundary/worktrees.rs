@@ -188,3 +188,9 @@ fn either_mirror_mismatch_refuses_the_aggregate() {
         assert!(!record_mirrors_match(stored, value, changed, state));
     }
 }
+
+#[test]
+fn worktree_lookup_names_only_the_requested_identity() {
+    let lookup = cma_core_store::worktrees::rules::worktree_lookup("wt_1");
+    assert_eq!((lookup.field, lookup.id), ("_id", "wt_1"));
+}

@@ -404,3 +404,30 @@ pub fn committed_claim_selector<'a>(
 pub fn claim_insert_collision(unknown: bool, duplicate: bool) -> bool {
     !unknown && duplicate
 }
+
+/// Rule — A time before 1970 is the negated distance to it, a later one the distance itself, both in full nanoseconds.
+#[cfg_attr(verus_keep_ghost, verus_spec(offset => ensures epoch_offset_rule(distance, offset)))]
+pub fn epoch_offset_nanos(distance: Result<(u64, u32), (u64, u32)>) -> i128 {
+    match distance {
+        Ok((seconds, nanos)) => seconds as i128 * 1_000_000_000 + nanos as i128,
+        Err((seconds, nanos)) => -(seconds as i128 * 1_000_000_000 + nanos as i128),
+    }
+}
+
+/// Key, covered rows and delay of the index that removes old outcomes.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct OutcomeExpiry {
+    pub key: (&'static str, i32),
+    pub outcome: (&'static str, &'static str, &'static str),
+    pub delay_seconds: u64,
+}
+
+/// Rule — Only rows with a completed outcome expire, and they expire at their stored time.
+#[cfg_attr(verus_keep_ghost, verus_spec(expiry => ensures outcome_expiry_rule(expiry)))]
+pub fn outcome_expiry() -> OutcomeExpiry {
+    OutcomeExpiry {
+        key: ("expires_at", 1),
+        outcome: ("outcome", "$type", "binData"),
+        delay_seconds: 0,
+    }
+}

@@ -74,4 +74,11 @@ pub open spec fn feedback_reason_plan_rule(
     }
 }
 
+pub open spec fn vote_direction_rule(vote: MessageVote, up: bool) -> bool {
+    match vote {
+        MessageVote::Up => up,
+        MessageVote::Down => !up,
+    }
+}
+
 }

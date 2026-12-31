@@ -342,7 +342,7 @@ pub fn check_revive_provider_source(
 }
 
 /// Project the external runtime enum to the two verifier-visible permit actions.
-// formal: no decision — Map each runtime enum variant directly to its matching storage check.
+// formal: blocked — Carry the permitted transition into the permit check. | cma-sandbox-contract RuntimeTransitionAction | The enum has no verified export, so each variant is matched by name and the test covers both. | retained_provider_readback::each_runtime_transition_keeps_its_permit_action
 pub fn permit_action(action: RuntimeTransitionAction) -> PermitAction {
     match action {
         RuntimeTransitionAction::Suspend => PermitAction::Suspend,

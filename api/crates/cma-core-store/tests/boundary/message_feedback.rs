@@ -334,3 +334,10 @@ fn feedback_identity_preserves_owner_agent_and_sequence() {
     let input = feedback_identity_parts(&owner, &agent, 17);
     assert_eq!(input, (&owner, &agent, 17));
 }
+
+#[test]
+fn each_domain_vote_keeps_its_direction() {
+    use layer2_core::sandbox::message_feedback::MessageVote;
+    assert_eq!(StoredVote::from(MessageVote::Up), StoredVote::Up);
+    assert_eq!(StoredVote::from(MessageVote::Down), StoredVote::Down);
+}

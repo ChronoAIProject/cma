@@ -1,0 +1,5 @@
+--- a/src/agent_commands/command_row_rules_spec.rs
++++ b/src/agent_commands/command_row_rules_spec.rs
+@@ -143,1 +143,1 @@
+-    &&& statuses@[2]@ == "waiting_action"@
++    &&& statuses@[2]@ == "waiting_action"@ || statuses@[2]@ == "queued"@

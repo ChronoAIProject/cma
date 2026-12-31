@@ -129,3 +129,9 @@ fn a_vote_replaces_only_when_changed_and_the_version_can_advance() {
     );
     assert_eq!(next_feedback_version(9_007_199_254_740_991), None);
 }
+
+#[test]
+fn each_vote_reports_its_direction() {
+    assert!(MessageVote::Up.is_up());
+    assert!(!MessageVote::Down.is_up());
+}
