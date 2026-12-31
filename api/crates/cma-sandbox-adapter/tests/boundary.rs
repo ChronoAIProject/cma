@@ -892,5 +892,15 @@ mod credential_rotation;
 
 #[path = "boundary/attachment_upload.rs"]
 mod attachment_upload;
+
 #[path = "boundary/native_home_snapshot.rs"]
 mod native_home_snapshot;
+
+#[path = "boundary/memory_preparation.rs"]
+mod memory_preparation;
+
+#[path = "boundary/ingress_routing.rs"]
+mod ingress_routing;
+
+#[path = "boundary/acp_ownership.rs"]
+mod acp_ownership;

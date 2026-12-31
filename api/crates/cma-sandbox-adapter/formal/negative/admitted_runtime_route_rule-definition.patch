@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_routing_backend_ingress_spec.rs
++++ b/src/hosted/runtime_routing_backend_ingress_spec.rs
+@@ -8,3 +8,3 @@
+         AdmittedRuntimeRoute::ForeignOwnership => !owned,
+-        AdmittedRuntimeRoute::AgentSandbox => owned && native,
++        AdmittedRuntimeRoute::AgentSandbox => owned,
+         AdmittedRuntimeRoute::OpenSandbox => owned && !native,

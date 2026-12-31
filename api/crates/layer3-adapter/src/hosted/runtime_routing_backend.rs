@@ -1,8 +1,7 @@
 //! Preserve each runtime and home provider through creation and recovery.
 use super::*;
-use crate::ingress_budget::{AdmittedError, AdmittedOperation, IngressOwnershipPolicy, OwnedWork};
-#[path = "runtime_routing_backend_ingress.rs"]
-mod ingress;
+use cma_sandbox_adapter::runtime_routing_backend_ingress::{admitted_runtime_route, AdmittedRuntimeRoute};
+use crate::ingress_budget::{AdmissionRefusal, AdmittedError, AdmittedOperation, IngressOwnershipPolicy, OwnedWork};
 #[path = "runtime_routing_provider.rs"]
 mod provider;
 #[path = "runtime_routing_selection.rs"]
@@ -17,6 +16,30 @@ pub struct RuntimeBackends {
     pub routing: Arc<dyn RuntimeRoutingStore>,
     pub home_routes: Option<Arc<crate::RoutedHomeVolumes>>,
 }
+impl RuntimeBackends {
+    // formal: blocked — Look up the configured backend selected by the recorded route. | Cross-crate Adapter and HostedBackend trait objects | Call hosted::runtime_routing_backend_ingress::admitted_runtime_route on the actual ownership and handle. | b6_ingress_router_missing_provider_refuses_without_allocation_or_failover
+    fn admitted_backend<T>(
+        &self,
+        handle: &RuntimeHandle,
+        request: &OwnedWork<T>,
+        policy: &IngressOwnershipPolicy,
+    ) -> std::result::Result<&dyn HostedBackend, AdmittedError> {
+        let backend = match admitted_runtime_route(request.belongs_to(policy), handle.0.as_bytes()) {
+            AdmittedRuntimeRoute::ForeignOwnership => {
+                return Err(AdmissionRefusal::InvalidPlan {
+                    phase: "routed request ownership",
+                }
+                .into());
+            }
+            AdmittedRuntimeRoute::AgentSandbox => &self.agent_sandbox,
+            AdmittedRuntimeRoute::OpenSandbox => &self.opensandbox,
+        };
+        backend.as_deref().ok_or(AdmittedError::Unavailable(
+            "recorded runtime provider is not configured",
+        ))
+    }
+}
+
 super::super::adapter::routing_hosted_backend! {
     fn startup_binding_headroom(&self, handles: &[RuntimeHandle]) -> Option<usize> {
         self.batch_startup_binding_headroom(handles)

@@ -522,4 +522,8 @@ mod guarded_mutation;
 
 mod credential_rotation;
 
+mod memory_preparation;
+
+mod ingress_routing;
+mod acp_ownership;
 mod attachment_upload;

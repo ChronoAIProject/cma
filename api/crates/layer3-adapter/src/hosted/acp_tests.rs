@@ -413,3 +413,31 @@ mod provider_refresh_tests;
 
 #[path = "acp_bounded_dispatch_tests.rs"]
 mod bounded_dispatch_tests;
+
+#[tokio::test]
+async fn captured_owner_notification_reaches_the_bridge() {
+    use crate::owner_protocol::{test_support::TestAuthority, TransportAuthority};
+
+    let authority = TestAuthority::new(7);
+    let mut fixture = super::ingress::fixture::fixture();
+    fixture.bridge.authority = Some(authority.clone());
+    assert_eq!(fixture.bridge.check_owner().await, Ok(()));
+    {
+        let mut revoked = std::pin::pin!(fixture.bridge.owner_revoked());
+        assert!(futures_util::poll!(&mut revoked).is_pending());
+        authority.revoke();
+        tokio::time::timeout(Duration::from_secs(2), revoked)
+            .await
+            .expect("the captured owner revocation reaches the bridge");
+    }
+    let expired = AdapterError::Rejected("conversation owner expired".into());
+    assert_eq!(fixture.bridge.check_owner().await, Err(expired.clone()));
+    assert_eq!(
+        fixture
+            .bridge
+            .write_owned(Message::Binary(vec![LANE_CONVERSATION]))
+            .await,
+        Err(expired)
+    );
+    assert!(fixture.writes.lock().unwrap().is_empty());
+}

@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_ownership_policy.rs
++++ b/src/hosted/acp_ownership_policy.rs
+@@ -22,3 +22,3 @@
+         None => CapturedRevocation::Legacy,
+-        Some(original) => CapturedRevocation::Captured(original),
++        Some(_) => CapturedRevocation::Legacy,
+     }

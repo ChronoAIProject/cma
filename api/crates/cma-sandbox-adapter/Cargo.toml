@@ -1348,3 +1348,33 @@ items = [
     "attachment_upload_policy::attachment_home_admission",
     "attachment_upload_policy::attachment_process_admission",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the original installed preparation exception for in-memory Agent and empty Workspace startup."
+items = [
+    "memory_preparation", "memory_preparation::prepared_agent_without_credential",
+    "memory_preparation::prepared_workspace_without_credential",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Require ownership and select the recorded runtime provider for admitted operations."
+items = [
+    "runtime_routing_backend_ingress", "runtime_routing_backend_ingress::admitted_runtime_route",
+    "runtime_routing_backend_ingress::AdmittedRuntimeRoute",
+    "runtime_routing_backend_ingress::AdmittedRuntimeRoute::ForeignOwnership",
+    "runtime_routing_backend_ingress::AdmittedRuntimeRoute::AgentSandbox",
+    "runtime_routing_backend_ingress::AdmittedRuntimeRoute::OpenSandbox",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Keep ACP writes and reader revocation bound to the original captured owner."
+items = [
+    "acp_ownership", "acp_ownership::captured_acp_owner_allows_write",
+    "acp_ownership::captured_owner_revoked", "acp_ownership::complete_captured_owner_write",
+    "acp_ownership::captured_revocation_plan", "acp_ownership::CapturedRevocation",
+    "acp_ownership::CapturedRevocation::Legacy", "acp_ownership::CapturedRevocation::Captured",
+]
+

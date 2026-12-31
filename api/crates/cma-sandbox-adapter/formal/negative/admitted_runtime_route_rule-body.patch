@@ -1,0 +1,7 @@
+--- a/src/hosted/runtime_routing_backend_ingress.rs
++++ b/src/hosted/runtime_routing_backend_ingress.rs
+@@ -17,3 +17,3 @@
+     if !owned {
+-        return AdmittedRuntimeRoute::ForeignOwnership;
++        return AdmittedRuntimeRoute::AgentSandbox;
+     }
