@@ -467,4 +467,15 @@ pub open spec fn read_wait_advances_rule(previous: usize, current: Option<usize>
     !result <==> (current == None || current == Some(previous))
 }
 
+pub open spec fn keyed_budget_slot_rule<T>(budgets: Seq<T>, slot: usize, result: Option<&T>) -> bool {
+    &&& (result is Some) <==> slot < budgets.len()
+    &&& (result is Some) ==> *result->Some_0 == budgets[slot as int]
+}
+
+pub open spec fn keyed_cleanup_rule<T>(budgets: Seq<T>, ordinal: u64, every: u64, result: Option<&[T]>) -> bool {
+    let due = every > 0 && (ordinal as int) % (every as int) == 0;
+    &&& (result is Some) <==> due
+    &&& (result is Some) ==> result->Some_0@ == budgets
+}
+
 }

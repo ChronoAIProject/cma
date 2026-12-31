@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -837,3 +837,3 @@
+     if slot < budgets.len() {
+-        Some(&budgets[slot])
++        Some(&budgets[0])
+     } else {

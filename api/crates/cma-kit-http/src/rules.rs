@@ -831,3 +831,21 @@ pub fn read_wait_advances(previous: usize, current: Option<usize>) -> bool {
         None => false,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures keyed_budget_slot_rule(budgets@, slot, result)))]
+pub fn keyed_budget_at<T>(budgets: &[T], slot: usize) -> Option<&T> {
+    if slot < budgets.len() {
+        Some(&budgets[slot])
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures keyed_cleanup_rule(budgets@, ordinal, every, result)))]
+pub fn keyed_cleanup_plan<T>(budgets: &[T], ordinal: u64, every: u64) -> Option<&[T]> {
+    if ordinal.checked_rem(every) == Some(0) {
+        Some(budgets)
+    } else {
+        None
+    }
+}

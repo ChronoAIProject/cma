@@ -865,4 +865,27 @@ pub fn check_read_wait_advances_rule(previous: usize, current: usize) {
     assert(!finished && !stalled && (changed <==> (previous < current || current < previous)) && wrapped); // checks read_wait_advances_rule with check_read_wait_advances_rule in progress_wait_keeps_position_and_refuses_a_stalled_queue
 }
 
+pub fn check_keyed_budget_slot_rule() {
+    let actual = keyed_budget_at(&[4u64, 8], 1);
+    let missing = keyed_budget_at(&[4u64, 8], 2);
+    assert(actual == Some(&8u64) && missing.is_none()); // checks keyed_budget_slot_rule with check_keyed_budget_slot_rule in keyed_budgets_separate_keys_and_slots
+}
+
+pub fn check_keyed_cleanup_rule() {
+    let actual = keyed_cleanup_plan(&[3u64, 7], 1024, 1024);
+    assert(actual is Some && actual->Some_0@ == seq![3u64, 7u64]); // checks keyed_cleanup_rule with check_keyed_cleanup_rule in keyed_budgets_separate_keys_and_slots
+}
+
+
+pub fn keyed_budget_returns_the_requested_entry(limits: &[u64], slot: usize) {
+    let selected = keyed_budget_at(limits, slot);
+    assert((selected is None) <==> (slot as int >= limits@.len()));
+    assert(selected is Some ==> *selected->Some_0 == limits@[slot as int]);
+}
+
+pub fn keyed_cleanup_only_runs_on_a_multiple(limits: &[u64], ordinal: u64, every: u64) {
+    let selected = keyed_cleanup_plan(limits, ordinal, every);
+    assert((selected is Some) <==> (every > 0 && ordinal as int % every as int == 0));
+    assert(selected is Some ==> selected->Some_0@ == limits@);
+}
 }

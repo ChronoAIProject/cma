@@ -8,6 +8,7 @@ pub mod client_network;
 pub mod concurrency;
 mod concurrency_limit;
 pub mod headers;
+pub mod keyed;
 pub mod lease;
 pub mod outgoing;
 pub mod retained;

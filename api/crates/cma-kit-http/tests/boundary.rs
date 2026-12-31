@@ -82,6 +82,24 @@ async fn progress_wait_keeps_position_and_refuses_a_stalled_queue() {
 }
 
 #[test]
+fn keyed_budgets_separate_keys_and_slots() {
+    use cma_kit_http::keyed::KeyedBudgets;
+    use governor::Quota;
+    use std::num::NonZeroU64;
+
+    let one_per_hour = Quota::per_hour(NonZeroU32::MIN);
+    let budgets = KeyedBudgets::new([one_per_hour, one_per_hour], NonZeroU64::MIN, 1);
+
+    assert_eq!(budgets.check(2, &"first"), None);
+    assert_eq!(budgets.check(0, &"first"), Some(Ok(())));
+    budgets.maintain();
+    assert!(matches!(budgets.check(0, &"first"), Some(Err(1..=3600))));
+    assert_eq!(budgets.check(1, &"first"), Some(Ok(())));
+    assert_eq!(budgets.check(0, &"second"), Some(Ok(())));
+    assert!(matches!(budgets.check(0, &"first"), Some(Err(1..=3600))));
+}
+
+#[test]
 fn response_budget_checks_exact_lengths_and_rounds_permits_up() {
     use cma_kit_http::retained::{response_limit, response_permits};
 
