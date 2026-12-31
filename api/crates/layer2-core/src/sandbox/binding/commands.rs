@@ -1,12 +1,10 @@
-use super::{
-    BindingConversation, BindingConversationAuthority, BindingConversationState, BindingPrincipal,
-    BindingState, BindingWork, ProviderBinding,
-};
+use super::{BindingConversation, BindingConversationAuthority, BindingPrincipal, ProviderBinding};
 use crate::sandbox::agent_io::{
     AgentActor, AgentAuthorizationRevision, AgentCommandEnvelope, AgentSourceKind,
     CommandLedgerError, CommandReservation,
 };
 use crate::sandbox::store::SandboxStoreError;
+use cma_sandbox_domain::binding::authority_rules::retained_binding_authority_matches;
 use cma_sandbox_domain::command_parent::{
     binding_command_matches, BindingAdmission, BindingCommandIdentity,
 };
@@ -23,6 +21,7 @@ impl BindingConversationAuthority {
     }
     /// The store supplies both records from its locked state/transaction. The
     /// parent write serializes this observation with all conversation changes.
+    // formal: core — Validate the parent and child in order, then apply the retained authority rule. | binding::authority_rules::retained_binding_authority_matches
     pub fn require_current(
         &self,
         binding: &ProviderBinding,
@@ -32,18 +31,12 @@ impl BindingConversationAuthority {
         conversation
             .validate()
             .map_err(SandboxStoreError::Corrupt)?;
-        if binding != &self.binding
-            || conversation != &self.conversation
-            || !(binding.state == BindingState::Ready
-                || binding.state == BindingState::Provisioning
-                    && binding.work == BindingWork::DeliverCredential)
-            || conversation.state != BindingConversationState::Ready
-            || conversation.binding_id != binding.binding_id
-            || conversation.generation != binding.generation
-            || conversation.owner != binding.owner
-            || conversation.sandbox_id != binding.sandbox_id
-            || conversation.workspace_id != binding.workspace_id
-        {
+        if !retained_binding_authority_matches(
+            &self.binding,
+            &self.conversation,
+            binding,
+            conversation,
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         Ok(())

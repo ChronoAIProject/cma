@@ -1,0 +1,7 @@
+--- a/src/binding/authority_rules_spec.rs
++++ b/src/binding/authority_rules_spec.rs
+@@ -42,3 +42,3 @@
+         == (conversation.binding_id@, conversation.generation, conversation.owner.0@, conversation.sandbox_id.0@, conversation.workspace_id.0@);
+-    accepted == (retained && ready && scope)
++    accepted ==> (retained && ready && scope)
+ }

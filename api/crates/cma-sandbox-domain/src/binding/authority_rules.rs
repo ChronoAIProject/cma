@@ -1,3 +1,8 @@
+use super::conversation_identity::{
+    same_binding_conversation, BindingConversation, BindingConversationState,
+};
+use super::model::{same_provider_binding, BindingState, BindingWork, ProviderBinding};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -32,4 +37,25 @@ pub fn binding_preparation_window_valid(start: i64, end: i64) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_preparation_current_rule(start, end, now, result)))]
 pub fn binding_preparation_is_current(start: i64, end: i64, now: i64) -> bool {
     start <= now && now < end
+}
+
+/// Admit only the current retained binding and its ready conversation.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures retained_binding_authority_rule(expected_binding, expected_conversation, binding, conversation, accepted)))]
+pub fn retained_binding_authority_matches(
+    expected_binding: &ProviderBinding,
+    expected_conversation: &BindingConversation,
+    binding: &ProviderBinding,
+    conversation: &BindingConversation,
+) -> bool {
+    same_provider_binding(binding, expected_binding)
+        && same_binding_conversation(conversation, expected_conversation)
+        && (matches!(binding.state, BindingState::Ready)
+            || matches!(binding.state, BindingState::Provisioning)
+                && matches!(binding.work, BindingWork::DeliverCredential))
+        && matches!(conversation.state, BindingConversationState::Ready)
+        && conversation.binding_id.as_str() == binding.binding_id.as_str()
+        && conversation.generation == binding.generation
+        && conversation.owner.as_str() == binding.owner.as_str()
+        && conversation.sandbox_id.as_str() == binding.sandbox_id.as_str()
+        && conversation.workspace_id.as_str() == binding.workspace_id.as_str()
 }

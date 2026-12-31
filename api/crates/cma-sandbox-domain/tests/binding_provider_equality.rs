@@ -79,3 +79,78 @@ fn provider_binding_reset_marker_has_the_original_wire_shape() {
         .to_string()
         .contains("unknown variant `v2`, expected `v1`"));
 }
+
+#[test]
+fn retained_binding_authority_requires_current_records_and_matching_scope() {
+    use cma_sandbox_domain::binding::{
+        authority_rules::retained_binding_authority_matches,
+        model::{BindingConversation, BindingConversationState, BindingWork},
+    };
+    use cma_types::{SandboxId, SubjectId, WorkspaceId};
+
+    let parent = binding();
+    let conversation: BindingConversation = serde_json::from_value(serde_json::json!({
+        "binding_id": parent.binding_id,
+        "generation": parent.generation,
+        "conversation_id": "conversation",
+        "owner": parent.owner,
+        "sandbox_id": parent.sandbox_id,
+        "workspace_id": parent.workspace_id,
+        "agent_id": "agt_first",
+        "worktree_id": "wkt_first",
+        "state": "ready",
+        "created_at": parent.created_at,
+        "updated_at": parent.updated_at,
+        "revision": 1,
+    }))
+    .unwrap();
+    let admits = |binding: &ProviderBinding, conversation: &BindingConversation| {
+        retained_binding_authority_matches(binding, conversation, binding, conversation)
+    };
+    assert!(admits(&parent, &conversation));
+
+    let mut provisioning = parent.clone();
+    provisioning.state = BindingState::Provisioning;
+    provisioning.work = BindingWork::DeliverCredential;
+    assert!(admits(&provisioning, &conversation));
+    provisioning.work = BindingWork::Idle;
+    assert!(!admits(&provisioning, &conversation));
+    provisioning.state = BindingState::Retired;
+    assert!(!admits(&provisioning, &conversation));
+
+    let mut changed_parent = parent.clone();
+    changed_parent.profile.agent.system_prompt = "another prompt".into();
+    assert!(!retained_binding_authority_matches(
+        &parent,
+        &conversation,
+        &changed_parent,
+        &conversation
+    ));
+    let mut changed_child = conversation.clone();
+    changed_child.revision += 1;
+    assert!(!retained_binding_authority_matches(
+        &parent,
+        &conversation,
+        &parent,
+        &changed_child
+    ));
+
+    let mut wrong = conversation.clone();
+    wrong.state = BindingConversationState::Provisioning;
+    assert!(!admits(&parent, &wrong));
+    wrong = conversation.clone();
+    wrong.binding_id = "different".into();
+    assert!(!admits(&parent, &wrong));
+    wrong = conversation.clone();
+    wrong.generation += 1;
+    assert!(!admits(&parent, &wrong));
+    wrong = conversation.clone();
+    wrong.owner = SubjectId("sub_other".into());
+    assert!(!admits(&parent, &wrong));
+    wrong = conversation.clone();
+    wrong.sandbox_id = SandboxId("sbx_other".into());
+    assert!(!admits(&parent, &wrong));
+    wrong = conversation.clone();
+    wrong.workspace_id = WorkspaceId("wsp_other".into());
+    assert!(!admits(&parent, &wrong));
+}
