@@ -1,45 +1,62 @@
 //! Repeat receipts share the lifecycle event's atomic commit and retention.
 use layer2_core::{
+    sandbox::SandboxStoreError,
     sandbox::{
         RetainedReopenHistory, RetainedReopenReceipt, RetainedReopenReplay,
-        RetainedSuspendedReopenReceipt, Sandbox, SandboxEvent, SandboxEventKind, SandboxStatus,
+        RetainedSuspendedReopenReceipt, Sandbox, SandboxEvent, SandboxEventKind,
     },
-    SandboxId,
 };
 use mongodb::{
     bson::{doc, Bson, Document},
     options::{FindOneOptions, Hint, IndexOptions, ReadConcern},
-    ClientSession, IndexModel,
+    ClientSession, Collection, IndexModel,
 };
 use serde::{Deserialize, Serialize};
 
-use super::{suspended, transaction, ApplyError, MongoSandboxStore, SandboxStoreError};
-use crate::store::{
-    sandbox_events::{event_id, read_event},
-    sandbox_mongo::record_bson,
-    sandboxes::read_sandbox,
+use super::{
+    event_records::{event_id, read_event},
+    reopen_receipt,
+};
+use crate::sandbox_storage::record_bson;
+use crate::sandbox_transactions::ApplyError;
+
+pub struct ReopenHistoryStore<'a> {
+    pub events: &'a Collection<Document>,
+    pub resource_policies: &'a Collection<Document>,
+    pub read_sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
+    pub read_suspended:
+        fn(&Document) -> Result<Option<RetainedSuspendedReopenReceipt>, SandboxStoreError>,
+    pub validate_suspended:
+        fn(&RetainedSuspendedReopenReceipt, &Sandbox, u64) -> Result<(), SandboxStoreError>,
+    pub require_personal: fn(Option<&Document>, &Sandbox) -> Result<(), SandboxStoreError>,
+}
+
+pub const SUSPENDED_FIELD: &str = "retained_suspended_reopen_receipt_v2";
+pub const IDLE_EVENT_SEQ_FIELD: &str = "idle_reopen_event_seq";
+
+pub mod rules;
+use rules::{
+    reopen_event_receipt_exact, reopen_event_sequence, reopen_history_event, reopen_history_fence,
+    reopen_history_indexes, reopen_intermediate_receipt, reopen_last_sequence,
+    reopen_later_idle_receipt, reopen_original_check, reopen_original_reader, reopen_replay_plan,
+    reopen_replay_release, HistoryEvent, HistoryPosition, OriginalCheck, OriginalReader,
+    ReceiptSource, ReplayRelease, ReplayRoute, StoredSequence, KEY, KEY_INDEX, RECEIPT, REVISION,
+    REVISION_INDEX,
 };
 
-const RECEIPT: &str = "retained_reopen_receipt";
-const KEY: &str = "retained_reopen_receipt.key_sha256";
-const REVISION: &str = "retained_reopen_receipt.accepted.revision";
-const KEY_INDEX: &str = "sandbox_reopen_key_v1";
-const REVISION_INDEX: &str = "sandbox_reopen_revision_v1";
 const EVENT_SEQ: &str = "lifecycle_event_seq";
 
-pub(in crate::store) fn indexes() -> [IndexModel; 2] {
-    [
-        (KEY_INDEX, doc! { "sandbox_id": 1, KEY: 1 }),
-        (REVISION_INDEX, doc! { "sandbox_id": 1, REVISION: -1 }),
-    ]
-    .map(|(name, keys)| {
+// formal: core — Render the two checked indexes with the original receipt-only partial predicate. | sandbox_storage::reopen_history::rules::reopen_history_indexes
+pub fn indexes() -> [IndexModel; 2] {
+    reopen_history_indexes().map(|plan| {
+        let [(sandbox, sandbox_order), (field, field_order)] = plan.keys;
         IndexModel::builder()
-            .keys(keys)
+            .keys(doc! { sandbox: sandbox_order, field: field_order })
             .options(
                 IndexOptions::builder()
-                    .name(name.to_owned())
-                    .unique(true)
-                    .partial_filter_expression(doc! { RECEIPT: { "$exists": true } })
+                    .name(plan.name.to_owned())
+                    .unique(plan.unique)
+                    .partial_filter_expression(doc! { (plan.partial): { "$exists": true } })
                     .build(),
             )
             .build()
@@ -48,166 +65,185 @@ pub(in crate::store) fn indexes() -> [IndexModel; 2] {
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
-pub(super) enum Receipt {
+pub enum Receipt {
     Idle(RetainedReopenReceipt),
     Suspended(RetainedSuspendedReopenReceipt),
 }
 
 impl Receipt {
-    pub(super) fn document(self, event_seq: u64) -> Result<Document, ApplyError> {
+    // formal: core — Encode the retained receipt and the event sequence before the idle-only admission fence. | sandbox_storage::reopen_receipt::rules::reopen_numbered_suffix
+    pub fn document(self, event_seq: u64) -> Result<Document, SandboxStoreError> {
         let mut document = record_bson(&self)
             .map_err(SandboxStoreError::Corrupt)
-            .and_then(|value| value.as_document().cloned().ok_or_else(corrupt))
-            .map_err(ApplyError::Domain)?;
-        let event_seq = i64::try_from(event_seq).map_err(|_| ApplyError::Domain(corrupt()))?;
+            .and_then(|value| value.as_document().cloned().ok_or_else(corrupt))?;
+        let event_seq = i64::try_from(event_seq).map_err(|_| corrupt())?;
         document.insert(EVENT_SEQ, event_seq);
         if let Self::Idle(receipt) = &self {
-            let fence = transaction::numbered_fence(receipt)
+            let fence = reopen_receipt::numbered_fence(receipt)
                 .and_then(|fence| i64::try_from(fence).ok())
-                .ok_or_else(|| ApplyError::Domain(corrupt()))?;
-            document.insert(transaction::ADMITTED_FENCE_FIELD, fence);
+                .ok_or_else(corrupt)?;
+            document.insert(reopen_receipt::ADMITTED_FENCE_FIELD, fence);
         }
         Ok(document)
     }
 }
 
+/// A receipt that passed its validation, with the source that wrote it.
+type SourcedReceipt = (ReceiptSource, RetainedReopenReplay);
+
+// formal: no decision — Name the source of a receipt with the evidence only that source carries.
+fn receipt_source(receipt: &Receipt) -> ReceiptSource {
+    match receipt {
+        Receipt::Idle(receipt) => ReceiptSource::Idle {
+            numbered: reopen_receipt::numbered_fence(receipt),
+        },
+        Receipt::Suspended(receipt) => ReceiptSource::Suspended {
+            event: receipt.event_seq,
+        },
+    }
+}
+
+// formal: no decision — Keep the source beside the common replay fields.
+fn sourced(receipt: Receipt) -> SourcedReceipt {
+    let source = receipt_source(&receipt);
+    match receipt {
+        Receipt::Idle(receipt) => (source, receipt.into()),
+        Receipt::Suspended(receipt) => (source, receipt.into()),
+    }
+}
+
+// formal: no decision — Read one event sequence with its exact stored type.
+fn stored_sequence(document: &Document, field: &str) -> StoredSequence {
+    match document.get(field) {
+        None => StoredSequence::Absent,
+        Some(Bson::Int64(value)) => StoredSequence::Long(*value),
+        Some(_) => StoredSequence::Other,
+    }
+}
+
+// formal: no decision — Construct the original corruption response.
 fn corrupt() -> SandboxStoreError {
     SandboxStoreError::Corrupt("repeat retained recovery receipt is invalid".into())
 }
 
+// formal: core — Decode the versioned BSON receipt and qualify the original event and admission fence. | sandbox_storage::reopen_history::rules::reopen_history_event
 fn event_receipt(
+    store: &ReopenHistoryStore<'_>,
     row: &Document,
     parent: &Sandbox,
     last_seq: u64,
-    idle_event_seq: Option<i64>,
-) -> Result<(RetainedReopenReplay, bool), SandboxStoreError> {
+    idle_pointer: StoredSequence,
+) -> Result<SourcedReceipt, SandboxStoreError> {
     let event = read_event(row)?;
     let mut envelope = row.get_document(RECEIPT).map_err(|_| corrupt())?.clone();
-    let seq = i64::try_from(event.seq).map_err(|_| corrupt())?;
-    if envelope.remove(EVENT_SEQ) != Some(mongodb::bson::Bson::Int64(seq)) {
-        return Err(corrupt());
-    }
-    let admitted_fence = transaction::admitted_fence(&envelope)?;
-    envelope.remove(transaction::ADMITTED_FENCE_FIELD);
+    let seq = reopen_event_sequence(stored_sequence(&envelope, EVENT_SEQ), event.seq)
+        .ok_or_else(corrupt)?;
+    envelope.remove(EVENT_SEQ);
+    let admitted_fence = reopen_receipt::admitted_fence(&envelope)?;
+    envelope.remove(reopen_receipt::ADMITTED_FENCE_FIELD);
     let receipt: Receipt =
         mongodb::bson::deserialize_from_document(envelope).map_err(|_| corrupt())?;
-    let (replay, personal): (RetainedReopenReplay, bool) = match receipt {
-        Receipt::Idle(receipt) => {
-            if idle_event_seq == Some(seq) && transaction::numbered_fence(&receipt).is_none() {
-                return Err(corrupt());
-            }
-            transaction::validate_receipt(&receipt, parent, admitted_fence)?;
-            (receipt.into(), false)
-        }
-        Receipt::Suspended(receipt) => {
-            if admitted_fence.is_some() {
-                return Err(corrupt());
-            }
-            suspended::validate_receipt(&receipt, parent, last_seq)?;
-            if receipt.event_seq != event.seq {
-                return Err(corrupt());
-            }
-            (receipt.into(), true)
-        }
-    };
-    if event.sandbox_id != parent.id
-        || event.seq == 0
-        || event.seq > last_seq
-        || event.appended_at != replay.accepted.accepted_at
-        || !matches!(
-            event.kind,
-            SandboxEventKind::StatusChanged {
-                from: SandboxStatus::Failed,
-                to: SandboxStatus::Reviving
-            }
-        )
-    {
+    if !reopen_history_fence(receipt_source(&receipt), seq, idle_pointer, admitted_fence) {
         return Err(corrupt());
     }
-    Ok((replay, personal))
+    match &receipt {
+        Receipt::Idle(receipt) => {
+            reopen_receipt::validate_receipt(receipt, parent, admitted_fence)?
+        }
+        Receipt::Suspended(receipt) => (store.validate_suspended)(receipt, parent, last_seq)?,
+    }
+    let (source, replay) = sourced(receipt);
+    let transition = match &event.kind {
+        SandboxEventKind::StatusChanged { from, to } => Some((from.as_str(), to.as_str())),
+        _ => None,
+    };
+    if !reopen_history_event(
+        HistoryEvent {
+            sandbox: event.sandbox_id.as_str(),
+            sequence: event.seq,
+            appended_at: &event.appended_at,
+            transition,
+        },
+        source,
+        parent.id.as_str(),
+        last_seq,
+        &replay.accepted.accepted_at,
+    ) {
+        return Err(corrupt());
+    }
+    Ok((source, replay))
 }
 
-pub(super) async fn read_original(
-    store: &MongoSandboxStore,
+// formal: core — Read the historical pointer on the caller session and check the later receipt. | sandbox_storage::reopen_history::rules::reopen_original_check
+pub async fn read_original(
+    store: &ReopenHistoryStore<'_>,
     row: &Document,
     session: &mut ClientSession,
     read_concern: Option<ReadConcern>,
 ) -> Result<Option<RetainedReopenReceipt>, ApplyError> {
     let domain = ApplyError::Domain;
-    let original = transaction::read_receipt(row).map_err(domain)?;
+    let original = reopen_receipt::read_receipt(row, store.read_sandbox).map_err(domain)?;
     let Some(receipt) = original.as_ref() else {
         return Ok(None);
     };
-    if transaction::numbered_fence(receipt).is_some() {
-        return Ok(original);
-    }
     // Earlier numbered writes kept only the latest idle admission sequence.
     // An original can still be historical if that sequence belongs to a later repeat.
-    let pointer = match row.get(transaction::EVENT_SEQ_FIELD) {
-        None => return Ok(original),
-        Some(Bson::Int64(seq)) if *seq > 0 => *seq,
-        _ => return Err(domain(corrupt())),
+    let pointer = stored_sequence(row, IDLE_EVENT_SEQ_FIELD);
+    let later = match reopen_original_check(reopen_receipt::numbered_fence(receipt), pointer) {
+        OriginalCheck::Complete => return Ok(original),
+        OriginalCheck::Later(seq) => seq,
+        OriginalCheck::Invalid => return Err(domain(corrupt())),
     };
-    let parent = read_sandbox(row).map_err(domain)?;
+    let parent = (store.read_sandbox)(row).map_err(domain)?;
     let last_seq = last_event_seq(row).map_err(domain)?;
     let event = store
-        .sandbox_events
-        .find_one(doc! { "_id": event_id(&parent.id, pointer as u64) })
+        .events
+        .find_one(doc! { "_id": event_id(&parent.id, later) })
         .with_options(FindOneOptions::builder().read_concern(read_concern).build())
         .session(session)
         .await
         .map_err(ApplyError::Driver)?
         .ok_or_else(|| domain(corrupt()))?;
-    let (repeat, personal) =
-        event_receipt(&event, &parent, last_seq, Some(pointer)).map_err(domain)?;
-    if personal
-        || repeat.expected_revision <= receipt.accepted.revision
-        || repeat.key_sha256 == receipt.key_sha256
-    {
+    let (source, repeat) =
+        event_receipt(store, &event, &parent, last_seq, pointer).map_err(domain)?;
+    if !reopen_later_idle_receipt(
+        HistoryPosition {
+            key: &receipt.key_sha256,
+            expected: receipt.expected_revision,
+            accepted: receipt.accepted.revision,
+        },
+        source,
+        history_position(&repeat),
+    ) {
         return Err(domain(corrupt()));
     }
     Ok(original)
 }
 
+// formal: no decision — Project the receipt key and revision coordinates.
+fn history_position(receipt: &RetainedReopenReplay) -> HistoryPosition<'_> {
+    HistoryPosition {
+        key: &receipt.key_sha256,
+        expected: receipt.expected_revision,
+        accepted: receipt.accepted.revision,
+    }
+}
+
+// formal: no decision — Project the coordinates of a receipt that may be absent.
+fn sourced_position(receipt: &Option<SourcedReceipt>) -> Option<HistoryPosition<'_>> {
+    receipt
+        .as_ref()
+        .map(|(_, receipt)| history_position(receipt))
+}
+
+// formal: core — Decode the same Int64 and require a representable event sequence. | sandbox_storage::reopen_history::rules::reopen_last_sequence
 fn last_event_seq(row: &Document) -> Result<u64, SandboxStoreError> {
-    row.get_i64("last_seq")
-        .ok()
-        .and_then(|seq| u64::try_from(seq).ok())
-        .ok_or_else(corrupt)
+    reopen_last_sequence(stored_sequence(row, "last_seq")).ok_or_else(corrupt)
 }
 
-pub(in crate::store) async fn read_for_service(
-    store: &MongoSandboxStore,
-    id: &SandboxId,
-    key: Option<&str>,
-) -> Result<RetainedReopenHistory, SandboxStoreError> {
-    let mut session = store
-        .client
-        .start_session()
-        .snapshot(true)
-        .await
-        .map_err(super::unavailable)?;
-    let row = store
-        .sandboxes
-        .find_one(doc! { "_id": id.as_str() })
-        .read_concern(ReadConcern::snapshot())
-        .session(&mut session)
-        .await
-        .map_err(super::unavailable)?
-        .ok_or(SandboxStoreError::NotFound)?;
-    read(
-        store,
-        &row,
-        key,
-        &mut session,
-        Some(ReadConcern::snapshot()),
-    )
-    .await
-    .map_err(ApplyError::domain)
-}
-
-pub(in crate::store) async fn read(
-    store: &MongoSandboxStore,
+// formal: core — Select the original, newest or indexed receipt and enforce the original policy callback. | sandbox_storage::reopen_history::rules::reopen_replay_plan
+pub async fn read(
+    store: &ReopenHistoryStore<'_>,
     row: &Document,
     key: Option<&str>,
     session: &mut ClientSession,
@@ -217,22 +253,21 @@ pub(in crate::store) async fn read(
     let options = FindOneOptions::builder()
         .read_concern(read_concern.clone())
         .build();
-    let parent = read_sandbox(row).map_err(domain)?;
+    let parent = (store.read_sandbox)(row).map_err(domain)?;
     let observed_parent = Some((parent.owner.clone(), parent.revision));
-    let (original, original_personal) = if row.contains_key(suspended::SUSPENDED_FIELD) {
-        (suspended::pair(row).map_err(domain)?.map(Into::into), true)
-    } else {
-        (
-            read_original(store, row, session, read_concern)
-                .await?
-                .map(Into::into),
-            false,
-        )
-    };
+    let original = match reopen_original_reader(row.get(SUSPENDED_FIELD)) {
+        OriginalReader::Suspended => (store.read_suspended)(row)
+            .map_err(domain)?
+            .map(Receipt::Suspended),
+        OriginalReader::Idle => read_original(store, row, session, read_concern)
+            .await?
+            .map(Receipt::Idle),
+    }
+    .map(sourced);
     let last_seq = last_event_seq(row).map_err(domain)?;
-    let idle_event_seq = row.get_i64(transaction::EVENT_SEQ_FIELD).ok();
+    let idle_pointer = stored_sequence(row, IDLE_EVENT_SEQ_FIELD);
     let latest = store
-        .sandbox_events
+        .events
         .find_one(doc! { "sandbox_id": parent.id.as_str(), RECEIPT: { "$exists": true } })
         .with_options(options.clone())
         .sort(doc! { REVISION: -1 })
@@ -240,43 +275,17 @@ pub(in crate::store) async fn read(
         .session(&mut *session)
         .await
         .map_err(ApplyError::Driver)?
-        .map(|row| event_receipt(&row, &parent, last_seq, idle_event_seq))
+        .map(|row| event_receipt(store, &row, &parent, last_seq, idle_pointer))
         .transpose()
         .map_err(domain)?;
-    let Some(original): Option<RetainedReopenReplay> = original else {
-        return if latest.is_none() {
-            Ok(RetainedReopenHistory {
-                observed_parent,
-                ..Default::default()
-            })
-        } else {
-            Err(domain(corrupt()))
-        };
-    };
-    if latest.as_ref().is_some_and(|(receipt, _)| {
-        receipt.expected_revision <= original.accepted.revision
-            || receipt.key_sha256 == original.key_sha256
-    }) {
-        return Err(domain(corrupt()));
-    }
-    let latest_revision = Some(
-        latest
-            .as_ref()
-            .map_or(original.accepted.revision, |(receipt, _)| {
-                receipt.accepted.revision
-            }),
-    );
-    let matching = match key {
-        Some(key) if key == original.key_sha256 => Some((original, original_personal)),
-        Some(key)
-            if latest
-                .as_ref()
-                .is_some_and(|(receipt, _)| receipt.key_sha256 == key) =>
-        {
-            latest
-        }
-        Some(key) if latest.is_some() => store
-            .sandbox_events
+    let plan = reopen_replay_plan(sourced_position(&original), sourced_position(&latest), key)
+        .map_err(|_| domain(corrupt()))?;
+    let latest_revision = plan.latest_revision;
+    let matching = match plan.route {
+        ReplayRoute::Original => original,
+        ReplayRoute::Latest => latest,
+        ReplayRoute::Indexed { key, after, before } => store
+            .events
             .find_one(doc! {
                 "sandbox_id": parent.id.as_str(), RECEIPT: { "$exists": true }, KEY: key,
             })
@@ -286,49 +295,56 @@ pub(in crate::store) async fn read(
             .await
             .map_err(ApplyError::Driver)?
             .map(|row| {
-                let (receipt, personal) = event_receipt(&row, &parent, last_seq, idle_event_seq)?;
-                if receipt.key_sha256 != key
-                    || receipt.expected_revision <= original.accepted.revision
-                    || Some(receipt.accepted.revision) >= latest_revision
-                {
+                let (source, receipt) =
+                    event_receipt(store, &row, &parent, last_seq, idle_pointer)?;
+                if !reopen_intermediate_receipt(key, history_position(&receipt), after, before) {
                     return Err(corrupt());
                 }
-                Ok((receipt, personal))
+                Ok((source, receipt))
             })
             .transpose()
             .map_err(domain)?,
-        _ => None,
+        ReplayRoute::NoMatch => None,
     };
-    if matching.as_ref().is_some_and(|(_, personal)| *personal) {
-        let policy = store
-            .resource_policies
-            .find_one(doc! { "_id": parent.id.as_str() })
-            .with_options(options)
-            .session(&mut *session)
-            .await
-            .map_err(ApplyError::Driver)?;
-        suspended::require_personal(policy.as_ref(), &parent).map_err(domain)?;
-    }
+    let replay = match reopen_replay_release(matching) {
+        ReplayRelease::Nothing => None,
+        ReplayRelease::Ready(receipt) => Some(receipt),
+        ReplayRelease::AfterPersonalPolicy(receipt) => {
+            let policy = store
+                .resource_policies
+                .find_one(doc! { "_id": parent.id.as_str() })
+                .with_options(options)
+                .session(&mut *session)
+                .await
+                .map_err(ApplyError::Driver)?;
+            (store.require_personal)(policy.as_ref(), &parent).map_err(domain)?;
+            Some(receipt)
+        }
+    };
     Ok(RetainedReopenHistory {
         observed_parent,
         latest_revision,
-        replay: matching.map(|(receipt, _)| receipt),
+        replay,
     })
 }
 
-pub(super) async fn matches_event_receipt(
-    store: &MongoSandboxStore,
+// formal: core — Compare the stored receipt to the original BSON on the supplied snapshot session. | sandbox_storage::reopen_history::rules::reopen_event_receipt_exact
+pub async fn matches_event_receipt(
+    events: &Collection<Document>,
     event: &SandboxEvent,
     receipt: Receipt,
     session: &mut ClientSession,
 ) -> Result<bool, SandboxStoreError> {
-    let row = store
-        .sandbox_events
+    let row = events
         .find_one(doc! { "_id": event_id(&event.sandbox_id, event.seq) })
         .read_concern(ReadConcern::snapshot())
         .session(&mut *session)
         .await
-        .map_err(super::unavailable)?;
-    let expected = receipt.document(event.seq).map_err(ApplyError::domain)?;
-    Ok(row.as_ref().and_then(|row| row.get_document(RECEIPT).ok()) == Some(&expected))
+        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+    let expected = receipt.document(event.seq)?;
+    Ok(reopen_event_receipt_exact(
+        row.as_ref().and_then(|row| row.get_document(RECEIPT).ok()),
+        &expected,
+        <Document as PartialEq>::eq,
+    ))
 }

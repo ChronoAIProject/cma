@@ -1,42 +1,68 @@
-use super::*;
+//! Recovery scans for durable Sandbox creation outcomes.
+
+use std::time::Duration;
+
+use cma_kit_mongo::majority_collection;
 use futures_util::TryStreamExt;
+use layer2_core::{sandbox::store::CreationFence, StoreError, SubjectId};
+use mongodb::{
+    bson::{doc, Document},
+    Collection, Database,
+};
 
-const BATCH: i64 = 32;
+use crate::DOCUMENT_SCHEMA_VERSION as VERSION;
 
-impl CreationOutcomes {
+pub mod rules;
+use self::rules::{
+    expired_creation_identity, expired_creation_settled, expired_unlinked_scan,
+    failed_creation_evidence, failed_creation_scan_complete, failed_linked_scan,
+};
+
+pub struct CreationRecovery<'a> {
+    pub database: &'a Database,
+    pub records: &'a Collection<Document>,
+    pub deployment: &'a str,
+    pub epoch: &'a str,
+    pub terminal_settlement: bool,
+    pub io_budget: Duration,
+    pub driver_error: fn(mongodb::error::Error) -> StoreError,
+}
+
+impl CreationRecovery<'_> {
     /// Older covered writers could commit Failed without settling their proof.
     /// Only the original linked pending proof can authorize this recovery.
-    pub(super) async fn settle_failed_linked(
+    // formal: core — Execute the bounded indexed scan and settle each checked row through the existing publication owner. | creation_expiry::rules::failed_linked_scan
+    pub async fn settle_failed_linked(
         &self,
         after: &mut Option<String>,
+        operation_collection: &str,
+        recover: impl AsyncFn(&Database, &SubjectId, &CreationFence, &str) -> Result<bool, StoreError>,
+        operation_digest: fn(&str) -> String,
     ) -> Result<(), StoreError> {
-        if !self.config.terminal_settlement {
+        let Some(plan) = failed_linked_scan(self.terminal_settlement, self.epoch, after.as_deref())
+        else {
             return Ok(());
+        };
+        let mut id_filter = doc! {"$regex":plan.id_format};
+        if let Some(id) = plan.after {
+            id_filter.insert(plan.after_operator, id);
         }
-        let mut id_filter = doc! {"$regex":"^[0-9a-f]{32}$"};
-        if let Some(id) = after.as_ref() {
-            id_filter.insert("$gt", id);
-        }
-        let mut candidates = majority_collection::<Document>(
-            &self.database,
-            super::super::agent_lifecycle_operations::COLLECTION,
-        )
-        .find(
-            doc! {"status":"failed", "creation_fence.epoch":&self.config.epoch,
-            "_id":id_filter, "document_schema_version":VERSION,
-            "sandbox_id":null,"agent_id":null,"lease_token":null,"lease_expires_at":null},
-        )
-        .projection(doc! {"_id":1,"owner":1,"creation_fence":1})
-        .sort(doc! {"_id":1})
-        .hint(mongodb::options::Hint::Name(
-            "creation_terminal_recovery".into(),
-        ))
-        .limit(BATCH)
-        .max_time(IO_BUDGET)
-        .await
-        .map_err(driver)?;
+        let [operation_id, owner, creation_fence] = plan.projection;
+        let mut candidates = majority_collection::<Document>(self.database, operation_collection)
+            .find(
+                doc! {"status":plan.status, "creation_fence.epoch":plan.epoch,
+                "_id":id_filter, "document_schema_version":VERSION,
+                "sandbox_id":null,"agent_id":null,"lease_token":null,"lease_expires_at":null},
+            )
+            .projection(doc! {operation_id:1,owner:1,creation_fence:1})
+            .sort(doc! {(plan.sort):1})
+            .hint(mongodb::options::Hint::Name(plan.hint.into()))
+            .limit(plan.limit)
+            .max_time(self.io_budget)
+            .await
+            .map_err(self.driver_error)?;
         let mut count = 0;
-        while let Some(row) = candidates.try_next().await.map_err(driver)? {
+        while let Some(row) = candidates.try_next().await.map_err(self.driver_error)? {
             count += 1;
             let Ok(operation) = row.get_str("_id") else {
                 continue;
@@ -51,25 +77,21 @@ impl CreationOutcomes {
             else {
                 continue;
             };
-            if owner.is_empty()
-                || !contract::lower_hex(&fence.record_id, 64)
-                || !contract::lower_hex(&fence.generation, 32)
-                || fence.epoch != self.config.epoch
-            {
+            if !failed_creation_evidence(
+                owner,
+                fence.record_id.as_bytes(),
+                fence.generation.as_bytes(),
+                self.epoch,
+                &fence.epoch,
+            ) {
                 continue;
             }
-            let settled = publication::recover_failed_operation(
-                &self.database,
-                &SubjectId::new(owner),
-                &fence,
-                operation,
-            )
-            .await?;
+            let settled = recover(self.database, &SubjectId::new(owner), &fence, operation).await?;
             if settled {
-                tracing::info!(creation_proof = %fence.record_id, operation_id_sha256 = %publication::operation_id_sha256(operation), "Recovered terminal Sandbox creation evidence");
+                tracing::info!(creation_proof = %fence.record_id, operation_id_sha256 = %operation_digest(operation), "Recovered terminal Sandbox creation evidence");
             }
         }
-        if count < BATCH {
+        if failed_creation_scan_complete(count) {
             *after = None;
         }
         Ok(())
@@ -78,62 +100,69 @@ impl CreationOutcomes {
     /// A covered direct submission cannot link an operation or publish a Sandbox
     /// after its database-clock fence expires. Commit that terminal proof using
     /// the same row that both publication paths must update.
-    pub(super) async fn settle_expired_unlinked(&self) -> Result<(), StoreError> {
-        if !self.config.terminal_settlement {
+    // formal: core — Encode the database-clock scan and recheck the exact captured identity in the refusal update. | creation_expiry::rules::expired_unlinked_scan
+    pub async fn settle_expired_unlinked(&self, expired_code: &str) -> Result<(), StoreError> {
+        let Some(plan) =
+            expired_unlinked_scan(self.terminal_settlement, self.deployment, self.epoch)
+        else {
             return Ok(());
-        }
+        };
+        let (deadline_op, deadline_field, database_clock) = plan.deadline;
+        let [id, owner, identity, generation] = plan.projection;
+        let [sort_deadline, sort_id] = plan.sort;
+        let [sandbox_operation, bootstrap_operation] = plan.operations;
         let filter = doc! {
-            "_id":{"$regex":"^[0-9a-f]{64}$"},
+            "_id":{"$regex":plan.id_format},
             "document_schema_version": VERSION,
-            "deployment": &self.config.deployment,
-            "epoch": &self.config.epoch,
-            "state.kind": "pending",
+            "deployment": plan.deployment,
+            "epoch": plan.epoch,
+            "state.kind": plan.state,
             "operation_id": {"$exists": false},
             "owner": {"$type":"string", "$ne":""},
-            "identity": {"$regex":"^[0-9a-f]{64}$"},
-            "generation": {"$regex":"^[0-9a-f]{32}$"},
-            "operation": {"$in":["sandbox","agent_bootstrap"]},
+            "identity": {"$regex":plan.id_format},
+            "generation": {"$regex":plan.generation_format},
+            "operation": {"$in":[sandbox_operation, bootstrap_operation]},
             "$expr": {"$and": [
                 {"$eq": [{"$type": "$lease_until"}, "date"]},
                 {"$eq": [{"$type": "$owner"}, "string"]},
                 {"$eq": [{"$type": "$identity"}, "string"]},
                 {"$eq": [{"$type": "$generation"}, "string"]},
-                {"$lte": ["$lease_until", "$$NOW"]},
+                {deadline_op: [deadline_field, database_clock]},
             ]},
         };
         let mut candidates = self
             .records
             .find(filter.clone())
-            .projection(doc! {"_id":1,"owner":1,"identity":1,"generation":1})
-            .sort(doc! {"lease_until":1,"_id":1})
-            .limit(BATCH)
-            .max_time(IO_BUDGET)
+            .projection(doc! {id:1,owner:1,identity:1,generation:1})
+            .sort(doc! {sort_deadline:1,sort_id:1})
+            .limit(plan.limit)
+            .max_time(self.io_budget)
             .await
-            .map_err(driver)?;
-        while let Some(row) = candidates.try_next().await.map_err(driver)? {
-            let (Ok(id), Ok(owner), Ok(identity), Ok(generation)) = (
-                row.get_str("_id"),
-                row.get_str("owner"),
-                row.get_str("identity"),
-                row.get_str("generation"),
+            .map_err(self.driver_error)?;
+        while let Some(row) = candidates.try_next().await.map_err(self.driver_error)? {
+            let Some(row) = expired_creation_identity(
+                row.get_str(id).ok(),
+                row.get_str(owner).ok(),
+                row.get_str(identity).ok(),
+                row.get_str(generation).ok(),
             ) else {
                 continue;
             };
-            if owner.is_empty()
-                || !contract::lower_hex(identity, 64)
-                || !contract::lower_hex(generation, 32)
-            {
-                continue;
-            }
             let mut exact = filter.clone();
-            exact.insert("_id", id);
-            exact.insert("owner", owner);
-            exact.insert("identity", identity);
-            exact.insert("generation", generation);
-            let result = self.records.update_one(exact, doc! {"$set":{"state":{"kind":"refused","code":RefusalCode::CreationExpired.code()}}})
-                .await.map_err(driver)?;
-            if result.matched_count == 1 {
-                tracing::info!(creation_proof = %id, "Recovered expired unlinked Sandbox creation evidence");
+            exact.insert(id, row.id);
+            exact.insert(owner, row.owner);
+            exact.insert(identity, row.identity);
+            exact.insert(generation, row.generation);
+            let result = self
+                .records
+                .update_one(
+                    exact,
+                    doc! {"$set":{"state":{"kind":"refused","code":expired_code}}},
+                )
+                .await
+                .map_err(self.driver_error)?;
+            if expired_creation_settled(result.matched_count) {
+                tracing::info!(creation_proof = %row.id, "Recovered expired unlinked Sandbox creation evidence");
             }
         }
         Ok(())

@@ -14,6 +14,7 @@ use crate::{agent_log_reader_rules::audit_batch_acknowledged, agent_log_segments
 
 pub mod inactivity;
 mod legacy_integrity;
+pub mod metadata;
 #[doc(hidden)]
 pub mod legacy_integrity_rules;
 pub mod publication_admission;

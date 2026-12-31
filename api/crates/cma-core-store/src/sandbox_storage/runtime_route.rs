@@ -1,48 +1,40 @@
+//! The durable provider route of one Sandbox generation.
 use layer3_adapter::{provider_request_digest, AdapterError};
 use mongodb::bson::{doc, Document};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Backend {
-    AgentSandbox,
-    Opensandbox,
-}
+pub mod rules;
+pub use rules::Backend;
+use rules::{allocation_backend, backend_label, recorded_backend, stored_generation};
 
 impl Backend {
-    pub(super) fn from_allocation_choice(agent_sandbox: bool) -> Self {
-        if agent_sandbox {
-            Self::AgentSandbox
-        } else {
-            Self::Opensandbox
-        }
+    // formal: core — Select the provider of a new allocation from the allocation choice. | sandbox_storage::runtime_route::rules::allocation_backend
+    pub fn from_allocation_choice(agent_sandbox: bool) -> Self {
+        allocation_backend(agent_sandbox)
     }
 
-    pub(super) fn from_runtime_id(runtime_id: &str) -> Self {
+    // formal: core — Read the provider of an existing runtime from the prefix of its id. | sandbox_storage::runtime_route::rules::allocation_backend
+    pub fn from_runtime_id(runtime_id: &str) -> Self {
         Self::from_allocation_choice(runtime_id.starts_with("agent-sandbox:"))
     }
 
-    pub(super) fn is_agent_sandbox(self) -> bool {
+    // formal: core — Return the allocation choice that a provider stands for. | sandbox_storage::runtime_route::rules::allocation_backend
+    pub fn is_agent_sandbox(self) -> bool {
         self == Self::AgentSandbox
     }
 
+    // formal: core — Store each provider under its recorded label. | sandbox_storage::runtime_route::rules::backend_label
     fn as_str(self) -> &'static str {
-        match self {
-            Self::AgentSandbox => "agent-sandbox",
-            Self::Opensandbox => "opensandbox",
-        }
+        backend_label(self)
     }
 }
 
-pub(super) fn read_backend(row: &Document) -> layer3_adapter::Result<Backend> {
-    match row.get_str("backend") {
-        Ok("agent-sandbox") => Ok(Backend::AgentSandbox),
-        Ok("opensandbox") => Ok(Backend::Opensandbox),
-        _ => Err(AdapterError::Rejected(
-            "invalid recorded runtime provider".into(),
-        )),
-    }
+// formal: core — Read one of the two recorded providers, and refuse every other row. | sandbox_storage::runtime_route::rules::recorded_backend
+pub fn read_backend(row: &Document) -> layer3_adapter::Result<Backend> {
+    recorded_backend(row.get_str("backend").ok())
+        .ok_or_else(|| AdapterError::Rejected("invalid recorded runtime provider".into()))
 }
 
-pub(super) struct RouteKey<'a> {
+pub struct RouteKey<'a> {
     id: String,
     deployment: &'a str,
     sandbox: &'a str,
@@ -50,7 +42,8 @@ pub(super) struct RouteKey<'a> {
 }
 
 impl<'a> RouteKey<'a> {
-    pub(super) fn new(
+    // formal: no decision — Digest the deployment, Sandbox and generation into the existing row id.
+    pub fn new(
         deployment: &'a str,
         sandbox: &'a str,
         generation: u64,
@@ -63,17 +56,20 @@ impl<'a> RouteKey<'a> {
         })
     }
 
-    pub(super) fn filter(&self) -> Document {
+    // formal: no decision — Address the row by its id.
+    pub fn filter(&self) -> Document {
         doc! {"_id": &self.id}
     }
 
-    pub(super) fn into_id(self) -> String {
+    // formal: no decision — Hand out the row id.
+    pub fn into_id(self) -> String {
         self.id
     }
 
-    pub(super) fn insert_fields(&self, backend: Backend) -> layer3_adapter::Result<Document> {
-        let generation = i64::try_from(self.generation)
-            .map_err(|_| AdapterError::Rejected("runtime generation is out of range".into()))?;
+    // formal: core — Write the first route only for a generation inside the stored width. | sandbox_storage::runtime_route::rules::stored_generation
+    pub fn insert_fields(&self, backend: Backend) -> layer3_adapter::Result<Document> {
+        let generation = stored_generation(self.generation)
+            .ok_or_else(|| AdapterError::Rejected("runtime generation is out of range".into()))?;
         Ok(doc! {
             "document_schema_version": 1_i64,
             "sandbox_id": self.sandbox,

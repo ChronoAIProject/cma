@@ -1,10 +1,60 @@
-use super::*;
-use futures_util::TryStreamExt;
-use layer2_core::sandbox::{Sandbox, SandboxStatus};
+//! Which provider serves a Sandbox generation, and the walk that records it for every retained Sandbox.
+
 use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
+use futures_util::TryStreamExt;
+use layer2_core::sandbox::Sandbox;
+use layer3_adapter::AdapterError;
+use mongodb::{
+    bson::{doc, Document},
+    error::Error,
+    options::Hint,
+    Collection,
+};
 use tokio::time::Instant;
 
-const CUTOVER_RENEWAL_INTERVAL: Duration = Duration::from_secs(5);
+use super::runtime_cutover::retained_candidate;
+use super::runtime_route::{read_backend, Backend, RouteKey};
+use super::sandbox_records::{read_sandbox, SandboxRowSchema};
+
+pub mod rules;
+use rules::{
+    allocation_route, batch_is_full, cutover_covered, fence_renewal_due, migration_receipt,
+    retained_route_target, retained_walk, route_wanted, unmigrated_backend, AllocationRoute,
+    HeldRuntime, MigrationReceipt,
+};
+
+pub const COLLECTION: &str = "runtime_backend_routes";
+pub const VERIFY_LIMIT: Duration = Duration::from_secs(2);
+
+/// The process that owns the routes: its startup observer, the quarantine and the fenced route write.
+#[async_trait::async_trait]
+pub trait RouteHost: Sync {
+    /// Note whether this driver failure may pass by itself, and return that answer.
+    fn observe(&self, error: &Error, ambiguous_write: bool) -> bool;
+    /// Note whether the latest failure may pass by itself.
+    fn record(&self, retryable: bool);
+    /// Hold a damaged row for repair, or return its Sandbox when a repair came first.
+    async fn quarantine(&self, row: Document) -> Result<Option<Sandbox>, String>;
+    /// Record the route of one Sandbox under the fence of its current row.
+    async fn reconcile_sandbox(
+        &self,
+        id: &str,
+        native: bool,
+        initialized: bool,
+    ) -> Result<(), String>;
+}
+
+/// The stored routes and Sandboxes of one deployment.
+pub struct RetainedRoutes<'a, Host> {
+    pub rows: &'a Collection<Document>,
+    pub sandboxes: &'a Collection<Document>,
+    pub deployment: &'a str,
+    pub schema: SandboxRowSchema,
+    pub quarantine_field: &'static str,
+    pub host: &'a Host,
+}
 
 #[derive(Default)]
 struct CutoverProof {
@@ -13,66 +63,141 @@ struct CutoverProof {
 }
 
 impl CutoverProof {
+    // formal: core — Cover a generation by its recorded route, and a retired Sandbox by the revision that was read. | std collections | Look up the route id and the revision of this Sandbox. | sandbox_storage::runtime_selection::rules::cutover_covered
     fn covers(&self, deployment: &str, sandbox: &Sandbox) -> Result<bool, String> {
         if self.routes.is_empty() && self.retired_revisions.is_empty() {
             return Ok(false);
         }
-        match cutover_route_id(deployment, sandbox)? {
-            Some(id) => Ok(self.routes.contains(&id)),
-            None => Ok(self.retired_revisions.get(sandbox.id.as_str()) == Some(&sandbox.revision)),
-        }
+        let wanted = cutover_route_id(deployment, sandbox)?;
+        Ok(cutover_covered(
+            wanted.as_deref(),
+            wanted
+                .as_deref()
+                .and_then(|id| self.routes.get(id))
+                .map(String::as_str),
+            self.retired_revisions.get(sandbox.id.as_str()).copied(),
+            sandbox.revision,
+        ))
     }
 }
 
-impl MongoRuntimeRouting {
-    pub(crate) const CUTOVER_BATCH: u32 = 128;
+impl<Host: RouteHost> RetainedRoutes<'_, Host> {
+    // formal: no decision — Address the migration receipt of this deployment.
+    pub fn initialization_key(&self) -> Document {
+        doc! {"_id": format!("provider-routing-initialized:{}", self.deployment)}
+    }
 
-    pub(super) async fn reconcile_retained_rows(
+    // formal: no decision — Report the failure to the host and return the given reason.
+    pub fn startup_io(&self, error: &Error, reason: &'static str) -> &'static str {
+        self.host.observe(error, false);
+        reason
+    }
+
+    // formal: core — Accept only the exact migration receipt of this deployment. | sandbox_storage::runtime_selection::rules::migration_receipt
+    pub async fn initialized(&self) -> Result<bool, String> {
+        let marker = self
+            .rows
+            .find_one(self.initialization_key())
+            .max_time(VERIFY_LIMIT)
+            .await
+            .map_err(|error| self.startup_io(&error, "cannot read provider routing migration"))?;
+        let receipt = migration_receipt(
+            marker.as_ref().map(|row| {
+                (
+                    row.get_i64("document_schema_version").ok(),
+                    row.get_str("deployment").ok(),
+                )
+            }),
+            self.deployment,
+        );
+        match receipt {
+            MigrationReceipt::Recorded => Ok(true),
+            MigrationReceipt::Invalid => {
+                self.host.record(false);
+                Err("invalid provider routing migration receipt".into())
+            }
+            MigrationReceipt::Absent => Ok(false),
+        }
+    }
+
+    // formal: core — Choose the provider of a generation without a recorded route. | sandbox_storage::runtime_selection::rules::allocation_route
+    pub async fn allocation_choice(
+        &self,
+        source: &Document,
+        generation: u64,
+        default: Backend,
+        backfill_pending: bool,
+    ) -> layer3_adapter::Result<Backend> {
+        let current = read_sandbox(source, self.schema).map_err(|_| {
+            AdapterError::Unavailable("retained runtime authority is unreadable".into())
+        })?;
+        match allocation_route(
+            held_runtime(&current),
+            current.lifecycle.runtime_generation_high_water,
+            generation,
+            backfill_pending,
+        ) {
+            AllocationRoute::Held(backend) => Ok(backend),
+            AllocationRoute::Superseded => Err(AdapterError::Rejected(
+                "runtime generation has been superseded".into(),
+            )),
+            AllocationRoute::AskMigration => {
+                let initialized = self
+                    .initialized()
+                    .await
+                    .map_err(AdapterError::Unavailable)?;
+                Ok(unmigrated_backend(initialized, default))
+            }
+            AllocationRoute::Default => Ok(default),
+        }
+    }
+
+    // formal: core — Visit every retained Sandbox once and reconcile each one that still needs a route. | sandbox_storage::runtime_selection::rules::route_wanted
+    pub async fn reconcile_rows(
         &self,
         allocate_new: bool,
         pause: Option<Duration>,
     ) -> Result<(), String> {
         let initialized = self.initialized().await?;
-        let cutover = allocate_new && !initialized && pause.is_none();
-        let batch_size = if cutover {
-            Self::CUTOVER_BATCH
-        } else {
-            RECONCILE_BATCH
-        };
-        let mut renew_at = Instant::now() + CUTOVER_RENEWAL_INTERVAL;
+        let walk = retained_walk(allocate_new, initialized, pause.is_some());
+        let mut renewed = Instant::now();
         let mut batches = self
             .sandboxes
             .find(doc! {})
             .sort(doc! {"_id": 1})
             .hint(Hint::Name("_id_".into()))
-            .batch_size(batch_size)
+            .batch_size(walk.batch)
             .await
-            .map_err(|error| startup_io(&error, "cannot read retained runtime routes"))?
-            .try_chunks(batch_size as usize);
+            .map_err(|error| self.startup_io(&error, "cannot read retained runtime routes"))?
+            .try_chunks(walk.batch as usize);
         while let Some(batch) = batches
             .try_next()
             .await
-            .map_err(|error| startup_io(&error.1, "cannot read retained runtime routes"))?
+            .map_err(|error| self.startup_io(&error.1, "cannot read retained runtime routes"))?
         {
-            if cutover && Instant::now() >= renew_at {
+            if fence_renewal_due(walk.cutover, renewed.elapsed().as_secs()) {
                 cma_service_migrations::check_fence()
                     .await
-                    .map_err(|error| startup_io(&error, "native cutover migration lease lost"))?;
-                renew_at = Instant::now() + CUTOVER_RENEWAL_INTERVAL;
+                    .map_err(|error| {
+                        self.startup_io(&error, "native cutover migration lease lost")
+                    })?;
+                renewed = Instant::now();
             }
-            let full_batch = batch.len() == batch_size as usize;
-            let proof = if cutover {
+            let full_batch = batch_is_full(batch.len(), walk.batch);
+            let proof = if walk.cutover {
                 self.cutover_proof(&batch).await?
             } else {
                 CutoverProof::default()
             };
             for row in batch {
-                let Some(sandbox) = self.retained_candidate(row).await? else {
+                let Some(sandbox) = retained_candidate(self, row).await? else {
                     continue;
                 };
-                let eligible = !allocate_new || !initialized || sandbox.runtime.is_some();
-                if eligible && !proof.covers(&self.deployment, &sandbox)? {
-                    self.reconcile_sandbox(sandbox.id.as_str(), allocate_new, initialized)
+                if route_wanted(allocate_new, initialized, sandbox.runtime.is_some())
+                    && !proof.covers(self.deployment, &sandbox)?
+                {
+                    self.host
+                        .reconcile_sandbox(sandbox.id.as_str(), allocate_new, initialized)
                         .await?;
                 }
             }
@@ -82,17 +207,16 @@ impl MongoRuntimeRouting {
         }
         let quarantined = self
             .sandboxes
-            .count_documents(
-                doc! { (super::super::sandbox_quarantine::FIELD): { "$exists": true } },
-            )
+            .count_documents(doc! { (self.quarantine_field): { "$exists": true } })
             .await
-            .map_err(|error| startup_io(&error, "cannot count quarantined Sandboxes"))?;
+            .map_err(|error| self.startup_io(&error, "cannot count quarantined Sandboxes"))?;
         metrics::gauge!("cma_retained_sandbox_quarantined").set(quarantined as f64);
         Ok(())
     }
 
     /// Recheck the current Sandbox rows in bulk. A durable route covers its
     /// generation, and a Retired Sandbox without a runtime needs no route.
+    // formal: core — Collect the recorded routes and the retired revisions of the readable current rows. | sandbox_storage::runtime_selection::rules::retained_route_target
     async fn cutover_proof(&self, batch: &[Document]) -> Result<CutoverProof, String> {
         let mut proof = CutoverProof::default();
         let ids = batch
@@ -107,20 +231,20 @@ impl MongoRuntimeRouting {
             .find(doc! {"_id":{"$in":ids}})
             .max_time(VERIFY_LIMIT)
             .await
-            .map_err(|error| startup_io(&error, "retained runtime authority is unavailable"))?;
+            .map_err(|error| {
+                self.startup_io(&error, "retained runtime authority is unavailable")
+            })?;
         let mut keys = Vec::new();
         while let Some(row) = current
             .try_next()
             .await
-            .map_err(|error| startup_io(&error, "retained runtime authority is unavailable"))?
+            .map_err(|error| self.startup_io(&error, "retained runtime authority is unavailable"))?
         {
-            if super::super::sandbox_quarantine::contains(&row) {
-                continue;
-            }
-            let Ok(sandbox) = super::super::sandboxes::read_sandbox(&row) else {
+            // The reader refuses a quarantined row before it decodes anything.
+            let Ok(sandbox) = read_sandbox(&row, self.schema) else {
                 continue;
             };
-            match cutover_route_id(&self.deployment, &sandbox)? {
+            match cutover_route_id(self.deployment, &sandbox)? {
                 Some(key) => keys.push(key),
                 None => {
                     proof
@@ -138,13 +262,13 @@ impl MongoRuntimeRouting {
             .projection(doc! {"_id":1,"backend":1})
             .max_time(VERIFY_LIMIT)
             .await
-            .map_err(|error| startup_io(&error, "runtime routing store is unavailable"))?;
+            .map_err(|error| self.startup_io(&error, "runtime routing store is unavailable"))?;
         while let Some(row) = routes
             .try_next()
             .await
-            .map_err(|error| startup_io(&error, "runtime routing store is unavailable"))?
+            .map_err(|error| self.startup_io(&error, "runtime routing store is unavailable"))?
         {
-            route::read_backend(&row).map_err(|error| error.to_string())?;
+            read_backend(&row).map_err(|error| error.to_string())?;
             let key = row
                 .get_str("_id")
                 .map_err(|_| "invalid recorded runtime route key")?;
@@ -154,6 +278,7 @@ impl MongoRuntimeRouting {
     }
 }
 
+// formal: core — Name the route that the cutover needs for the current generation of a Sandbox. | sandbox_storage::runtime_selection::rules::retained_route_target
 fn cutover_route_id(deployment: &str, sandbox: &Sandbox) -> Result<Option<String>, String> {
     route_target(sandbox, true, false)
         .map(|(generation, _)| {
@@ -164,26 +289,33 @@ fn cutover_route_id(deployment: &str, sandbox: &Sandbox) -> Result<Option<String
         .transpose()
 }
 
-pub(super) fn route_target(
+// formal: core — Read the generation and provider of the runtime that a Sandbox holds. | sandbox_storage::runtime_route::rules::allocation_backend
+fn held_runtime(sandbox: &Sandbox) -> Option<HeldRuntime> {
+    sandbox.runtime.as_ref().map(|runtime| HeldRuntime {
+        generation: runtime.provision_generation,
+        backend: Backend::from_runtime_id(&runtime.runtime_id),
+    })
+}
+
+// formal: core — Name the generation whose route must exist, and its provider when that is known. | sandbox_storage::runtime_selection::rules::retained_route_target
+pub fn route_target(
     sandbox: &Sandbox,
     native: bool,
     initialized: bool,
 ) -> Option<(u64, Option<Backend>)> {
-    let high_water = sandbox.lifecycle.runtime_generation_high_water.max(1);
-    match &sandbox.runtime {
-        Some(runtime) => Some((
-            runtime.provision_generation.unwrap_or(high_water),
-            Some(Backend::from_runtime_id(&runtime.runtime_id)),
-        )),
-        None if !native => Some((high_water, Some(Backend::Opensandbox))),
-        None if initialized || sandbox.status == SandboxStatus::Retired => None,
-        None => Some((high_water, None)),
-    }
+    retained_route_target(
+        held_runtime(sandbox),
+        sandbox.lifecycle.runtime_generation_high_water,
+        native,
+        initialized,
+        sandbox.status,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use layer2_core::sandbox::SandboxStatus;
 
     const AT: &str = "2020-01-01T00:00:00Z";
 

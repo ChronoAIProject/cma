@@ -26,10 +26,9 @@ use crate::store::{
     sandboxes::read_sandbox,
 };
 
-pub(super) const SUSPENDED_FIELD: &str = "retained_suspended_reopen_receipt_v2";
+pub(super) use cma_core_store::sandbox_storage::reopen_history::SUSPENDED_FIELD;
 
-mod boxed;
-use boxed::apply;
+use cma_core_store::sandbox_storage::reopen_futures::box_retained_reopen;
 #[cfg(test)]
 #[path = "suspended_tests.rs"]
 mod tests;
@@ -223,7 +222,9 @@ pub(in crate::store) async fn admit_suspended(
             Err(error) if is_transient(&error) => continue,
             Err(error) => return Err(unavailable(error)),
         };
-        let (receipt, event, repeat) = match apply(store, &request, admitted_at, scope).await {
+        let applied =
+            box_retained_reopen(|| apply_transaction(store, &request, admitted_at, scope));
+        let (receipt, event, repeat) = match applied.await {
             Ok(Applied::Commit(receipt, event, repeat)) => (receipt, event, repeat),
             Ok(Applied::Replay(accepted)) => {
                 let _ = session.abort_guarded().await;
@@ -297,13 +298,18 @@ async fn apply_transaction(
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    let (current, last_seq) = boxed::retained_reopen_view(
-        &mut scope,
-        store,
-        &parent.id,
-        RetainedReopenPath::Suspended,
-        IntegrityFailurePolicy::Quarantine,
-    )
+    let (current, last_seq) = {
+        let view_scope = &mut scope;
+        let id = &parent.id;
+        box_retained_reopen(move || {
+            view_scope.retained_reopen_view(
+                store,
+                id,
+                RetainedReopenPath::Suspended,
+                IntegrityFailurePolicy::Quarantine,
+            )
+        })
+    }
     .await?;
     let lease = propose_lease(
         store,
@@ -367,7 +373,11 @@ async fn apply_transaction(
         "channel_reuse_cleanup_execution": { "$exists": false }, "channel_retirement_finalization": { "$exists": false },
     };
     let event_receipt = if repeat {
-        Some(history::Receipt::Suspended(receipt.clone()).document(receipt.event_seq)?)
+        Some(
+            history::Receipt::Suspended(receipt.clone())
+                .document(receipt.event_seq)
+                .map_err(ApplyError::Domain)?,
+        )
     } else {
         let marker = Exclusion {
             kind: "suspended_native_reopen".into(),

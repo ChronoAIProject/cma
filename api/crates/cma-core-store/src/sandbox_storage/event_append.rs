@@ -1,223 +1,195 @@
-use crate::store::sandbox_mongo::{
-    is_duplicate_key, signed, unsigned, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
-};
+//! Append Sandbox events in the caller's transaction, one unbroken sequence per Sandbox.
+use super::event_records::event_document;
+use super::records::{signed, unsigned};
+use crate::agent_access_requests::worker_rules::exactly_one_match;
+use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
+use cma_kit_mongo::transactions::is_duplicate_key;
 use layer2_core::ids::SandboxId;
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind};
+use layer2_core::sandbox::{SandboxEvent, SandboxEventKind};
 use mongodb::bson::{doc, Document};
 use mongodb::ClientSession;
 
-use super::{event_document, TransactionEventError};
+pub mod rules;
+use rules::{
+    duplicate_write_among, event_batch, event_sequence, grant_event_admitted, EventBatch,
+    GrantEvent,
+};
 
-pub(in crate::store) async fn append_in_transaction(
-    store: &MongoSandboxStore,
-    session: &mut ClientSession,
-    sandbox_id: &SandboxId,
-    appended_at: String,
-    kind: SandboxEventKind,
-) -> Result<SandboxEvent, TransactionEventError> {
-    append_with_receipt(store, session, sandbox_id, appended_at, kind, None).await
+/// A refused append, or the driver error that decides whether the caller retries.
+pub enum EventAppendError {
+    Domain(SandboxStoreError),
+    Driver(mongodb::error::Error),
 }
 
-fn is_sequence_duplicate_key(error: &mongodb::error::Error) -> bool {
+/// How the caller finds and accepts the versioned Sandbox row of an event.
+#[derive(Clone, Copy)]
+pub struct EventParentSchema {
+    pub query: fn(Document) -> Document,
+    pub require: fn(&Document) -> Result<(), String>,
+}
+
+// formal: no decision — Keep the existing corrupt-record error of the event stream.
+fn corrupt(error: String) -> EventAppendError {
+    EventAppendError::Domain(SandboxStoreError::Corrupt(error))
+}
+
+// formal: core — Report a taken sequence for a duplicate key of a single, an ordered or a bulk write. | sandbox_storage::event_append::rules::duplicate_write_among
+fn append_error(error: mongodb::error::Error) -> EventAppendError {
     use mongodb::error::ErrorKind;
-    if is_duplicate_key(error) {
-        return true;
-    }
-    match error.kind.as_ref() {
+    let codes: Vec<i32> = match error.kind.as_ref() {
         ErrorKind::InsertMany(batch) => batch
             .write_errors
-            .as_ref()
-            .is_some_and(|writes| writes.iter().any(|write| write.code == 11_000)),
+            .iter()
+            .flatten()
+            .map(|write| write.code)
+            .collect(),
         ErrorKind::BulkWrite(batch) => batch
             .write_errors
             .values()
-            .any(|write| write.code == 11_000),
-        _ => false,
+            .map(|write| write.code)
+            .collect(),
+        _ => Vec::new(),
+    };
+    if is_duplicate_key(&error) || duplicate_write_among(&codes) {
+        EventAppendError::Domain(SandboxStoreError::SequenceConflict)
+    } else {
+        EventAppendError::Driver(error)
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(in crate::store) async fn append_after_sandbox_update(
-    store: &MongoSandboxStore,
-    session: &mut ClientSession,
-    aggregate: &Document,
-    sandbox_id: &SandboxId,
-    first_seq: u64,
-    appended_at: &str,
-    kinds: Vec<SandboxEventKind>,
-    prefetched_usage: Option<Option<Document>>,
-) -> Result<Sandbox, TransactionEventError> {
-    if kinds.is_empty() {
-        return Err(TransactionEventError::Domain(
-            SandboxStoreError::SequenceConflict,
-        ));
-    }
-    crate::store::work_schema::require(aggregate)
-        .map_err(SandboxStoreError::Corrupt)
-        .map_err(TransactionEventError::Domain)?;
-    let mut events = Vec::with_capacity(kinds.len());
-    let mut documents = Vec::with_capacity(kinds.len());
-    for (offset, kind) in kinds.into_iter().enumerate() {
-        let seq = first_seq
-            .checked_add(offset as u64)
-            .ok_or(TransactionEventError::Domain(
+impl CoreStore {
+    /// Write the events that follow an updated Sandbox row, from the sequence the update took.
+    // formal: core — Refuse an empty batch, and give every event the next unbroken sequence. | sandbox_storage::event_append::rules::event_sequence
+    pub async fn append_sandbox_events_after_update(
+        &self,
+        session: &mut ClientSession,
+        aggregate: &Document,
+        sandbox_id: &SandboxId,
+        first_seq: u64,
+        appended_at: &str,
+        kinds: Vec<SandboxEventKind>,
+        schema: EventParentSchema,
+    ) -> Result<Vec<SandboxEvent>, EventAppendError> {
+        let batch = event_batch(kinds.len());
+        if batch == EventBatch::Empty {
+            return Err(EventAppendError::Domain(
                 SandboxStoreError::SequenceConflict,
-            ))?;
+            ));
+        }
+        (schema.require)(aggregate).map_err(corrupt)?;
+        let mut events = Vec::with_capacity(kinds.len());
+        let mut documents = Vec::with_capacity(kinds.len());
+        for (offset, kind) in kinds.into_iter().enumerate() {
+            let event = SandboxEvent {
+                sandbox_id: sandbox_id.clone(),
+                seq: event_sequence(first_seq, offset as u64).ok_or(EventAppendError::Domain(
+                    SandboxStoreError::SequenceConflict,
+                ))?,
+                appended_at: appended_at.to_owned(),
+                kind,
+            };
+            documents.push(event_document(&event).map_err(EventAppendError::Domain)?);
+            events.push(event);
+        }
+        if batch == EventBatch::One {
+            self.sandbox_events()
+                .insert_one(documents.pop().expect("single sandbox event"))
+                .session(&mut *session)
+                .await
+                .map_err(append_error)?;
+        } else {
+            self.sandbox_events()
+                .insert_many(documents)
+                .ordered(true)
+                .session(&mut *session)
+                .await
+                .map_err(append_error)?;
+        }
+        Ok(events)
+    }
+
+    /// Append a service access revision. The caller reads its scoped usage from the returned row.
+    // formal: core — Refuse every other event kind before the first read or write. | sandbox_storage::event_append::rules::grant_event_admitted
+    pub async fn append_sandbox_access_grant_event(
+        &self,
+        session: &mut ClientSession,
+        sandbox_id: &SandboxId,
+        appended_at: String,
+        kind: SandboxEventKind,
+        schema: EventParentSchema,
+    ) -> Result<(SandboxEvent, Document), EventAppendError> {
+        grant_event_admitted(match &kind {
+            SandboxEventKind::ServiceAccessRevised { scope } => GrantEvent::AccessRevised(scope),
+            other => GrantEvent::Other(other),
+        })
+        .map_err(|_| EventAppendError::Domain(SandboxStoreError::Conflict))?;
+        self.append_sandbox_event_row(session, sandbox_id, appended_at, kind, None, schema)
+            .await
+    }
+
+    /// Take the next sequence of the Sandbox row and write one event with it.
+    /// The row returned is the one read before the sequence advanced.
+    // formal: core — Advance the exact sequence that was read, and write the event with its successor. | sandbox_storage::event_append::rules::event_sequence
+    pub async fn append_sandbox_event_row(
+        &self,
+        session: &mut ClientSession,
+        sandbox_id: &SandboxId,
+        appended_at: String,
+        kind: SandboxEventKind,
+        receipt: Option<Document>,
+        schema: EventParentSchema,
+    ) -> Result<(SandboxEvent, Document), EventAppendError> {
+        let sequence_conflict = || EventAppendError::Domain(SandboxStoreError::SequenceConflict);
+        let aggregate = self
+            .sandboxes()
+            .find_one((schema.query)(doc! {
+                "_id": sandbox_id.as_str(),
+                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+            }))
+            .session(&mut *session)
+            .await
+            .map_err(EventAppendError::Driver)?
+            .ok_or(EventAppendError::Domain(SandboxStoreError::NotFound))?;
+        (schema.require)(&aggregate).map_err(corrupt)?;
+        let previous = aggregate
+            .get_i64("last_seq")
+            .map_err(|error| corrupt(error.to_string()))
+            .and_then(|seq| unsigned(seq, "sandbox event sequence").map_err(corrupt))?;
+        let seq = event_sequence(previous, 1).ok_or_else(sequence_conflict)?;
+        let advanced = self
+            .sandboxes()
+            .update_one(
+                (schema.query)(doc! {
+                    "_id": sandbox_id.as_str(),
+                    "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+                    "last_seq": signed(previous, "sandbox event sequence").map_err(corrupt)?,
+                }),
+                doc! { "$set": {
+                    "last_seq": signed(seq, "sandbox event sequence").map_err(corrupt)?,
+                } },
+            )
+            .session(&mut *session)
+            .await
+            .map_err(EventAppendError::Driver)?;
+        if !exactly_one_match(advanced.matched_count) {
+            return Err(sequence_conflict());
+        }
         let event = SandboxEvent {
             sandbox_id: sandbox_id.clone(),
             seq,
-            appended_at: appended_at.to_owned(),
+            appended_at,
             kind,
         };
-        documents.push(event_document(&event).map_err(TransactionEventError::Domain)?);
-        events.push(event);
-    }
-    let map_duplicate = |error: mongodb::error::Error| {
-        if is_sequence_duplicate_key(&error) {
-            TransactionEventError::Domain(SandboxStoreError::SequenceConflict)
-        } else {
-            TransactionEventError::Driver(error)
+        let mut document = event_document(&event).map_err(EventAppendError::Domain)?;
+        if let Some(receipt) = receipt {
+            document.insert("retained_reopen_receipt", receipt);
         }
-    };
-    if documents.len() == 1 {
-        store
-            .sandbox_events
-            .insert_one(documents.pop().expect("single sandbox event"))
+        self.sandbox_events()
+            .insert_one(document)
             .session(&mut *session)
             .await
-            .map_err(map_duplicate)?;
-    } else {
-        store
-            .sandbox_events
-            .insert_many(documents)
-            .ordered(true)
-            .session(&mut *session)
-            .await
-            .map_err(map_duplicate)?;
+            .map_err(append_error)?;
+        Ok((event, aggregate))
     }
-    crate::store::sandbox_usage::lifecycle_events_for_document_with_usage(
-        store,
-        session,
-        aggregate,
-        &events,
-        None,
-        prefetched_usage,
-    )
-    .await
-}
-
-/// Append a validated grant revision using its scoped usage reader.
-pub(in crate::store) async fn append_access_grant_in_transaction(
-    store: &MongoSandboxStore,
-    session: &mut ClientSession,
-    sandbox_id: &SandboxId,
-    appended_at: String,
-    kind: SandboxEventKind,
-) -> Result<SandboxEvent, TransactionEventError> {
-    if !matches!(&kind, SandboxEventKind::ServiceAccessRevised { .. }) {
-        return Err(TransactionEventError::Domain(SandboxStoreError::Conflict));
-    }
-    let (event, document) =
-        append_event(store, session, sandbox_id, appended_at, kind, None).await?;
-    crate::store::sandbox_usage::lifecycle_event_for_access_grant_document(
-        store, session, &document, &event, None,
-    )
-    .await?;
-    Ok(event)
-}
-
-pub(in crate::store) async fn append_with_receipt(
-    store: &MongoSandboxStore,
-    session: &mut ClientSession,
-    sandbox_id: &SandboxId,
-    appended_at: String,
-    kind: SandboxEventKind,
-    receipt: Option<Document>,
-) -> Result<SandboxEvent, TransactionEventError> {
-    let (event, document) =
-        append_event(store, session, sandbox_id, appended_at, kind, receipt).await?;
-    crate::store::sandbox_usage::lifecycle_event_for_document(
-        store, session, &document, &event, None,
-    )
-    .await?;
-    Ok(event)
-}
-
-async fn append_event(
-    store: &MongoSandboxStore,
-    session: &mut ClientSession,
-    sandbox_id: &SandboxId,
-    appended_at: String,
-    kind: SandboxEventKind,
-    receipt: Option<Document>,
-) -> Result<(SandboxEvent, Document), TransactionEventError> {
-    let aggregate = store
-        .sandboxes
-        .find_one(crate::store::work_schema::query(doc! {
-            "_id": sandbox_id.as_str(),
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        }))
-        .session(&mut *session)
-        .await
-        .map_err(TransactionEventError::Driver)?
-        .ok_or(TransactionEventError::Domain(SandboxStoreError::NotFound))?;
-    crate::store::work_schema::require(&aggregate)
-        .map_err(SandboxStoreError::Corrupt)
-        .map_err(TransactionEventError::Domain)?;
-    let previous = aggregate
-        .get_i64("last_seq")
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))
-        .and_then(|seq| unsigned(seq, "sandbox event sequence").map_err(SandboxStoreError::Corrupt))
-        .map_err(TransactionEventError::Domain)?;
-    let seq = previous
-        .checked_add(1)
-        .ok_or(TransactionEventError::Domain(
-            SandboxStoreError::SequenceConflict,
-        ))?;
-    let advanced = store
-        .sandboxes
-        .update_one(
-            crate::store::work_schema::query(doc! {
-                "_id": sandbox_id.as_str(),
-                "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "last_seq": signed(previous, "sandbox event sequence")
-                    .map_err(SandboxStoreError::Corrupt)
-                    .map_err(TransactionEventError::Domain)?,
-            }),
-            doc! { "$set": { "last_seq": signed(seq, "sandbox event sequence")
-            .map_err(SandboxStoreError::Corrupt)
-            .map_err(TransactionEventError::Domain)? } },
-        )
-        .session(&mut *session)
-        .await
-        .map_err(TransactionEventError::Driver)?;
-    if advanced.matched_count != 1 {
-        return Err(TransactionEventError::Domain(
-            SandboxStoreError::SequenceConflict,
-        ));
-    }
-    let event = SandboxEvent {
-        sandbox_id: sandbox_id.clone(),
-        seq,
-        appended_at,
-        kind,
-    };
-    let mut document = event_document(&event).map_err(TransactionEventError::Domain)?;
-    if let Some(receipt) = receipt {
-        document.insert("retained_reopen_receipt", receipt);
-    }
-    store
-        .sandbox_events
-        .insert_one(document)
-        .session(&mut *session)
-        .await
-        .map_err(|error| {
-            if is_duplicate_key(&error) {
-                TransactionEventError::Domain(SandboxStoreError::SequenceConflict)
-            } else {
-                TransactionEventError::Driver(error)
-            }
-        })?;
-    Ok((event, aggregate))
 }

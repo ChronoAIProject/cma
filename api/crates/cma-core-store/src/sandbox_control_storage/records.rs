@@ -1,90 +1,151 @@
-use super::super::sandbox_mongo::{read_record, record_bson, DOCUMENT_SCHEMA_VERSION};
-use layer2_core::sandbox::control::{SandboxControlError, SandboxControlRecord};
-use mongodb::bson::{doc, Document};
-use mongodb::options::IndexOptions;
-use mongodb::{Collection, IndexModel};
+use cma_kit_mongo::{read_record, record_bson};
 
-pub(super) fn document(record: &SandboxControlRecord) -> Result<Document, SandboxControlError> {
-    record.validate()?;
-    Ok(doc! {
-        "_id": record.envelope.command_id.as_str(),
-        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-        "sandbox_id": record.envelope.sandbox_id.as_str(),
-        "scope": record.envelope.scope(),
-        "key_sha256": &record.key_sha256,
-        "queued": record.queued(),
-        "revision": record.revision as i64,
-        "queue_deadline": &record.queue_deadline,
-        "record": record_bson(record).map_err(|_| SandboxControlError::Corrupt)?,
+use crate::DOCUMENT_SCHEMA_VERSION;
+use layer2_core::sandbox::control::{SandboxControlError, SandboxControlRecord};
+use mongodb::bson::{doc, Bson, Document};
+use mongodb::options::IndexOptions;
+use mongodb::IndexModel;
+
+pub mod rules;
+use rules::{
+    control_index_agrees, control_ledger_index_plan, control_record_index_plan,
+    indexed_control_read, validated_control_write, ControlIndexKeys, IndexValue,
+};
+
+// formal: core — Validate the record, then encode it with its exact indexed projections. | sandbox_control_storage::records::rules::validated_control_write
+pub fn document(record: &SandboxControlRecord) -> Result<Document, SandboxControlError> {
+    validated_control_write(record, SandboxControlRecord::validate, |record| {
+        let scope = record.envelope.scope();
+        let plan = control_record_index_plan(
+            record.envelope.command_id.as_str(),
+            DOCUMENT_SCHEMA_VERSION,
+            record.envelope.sandbox_id.as_str(),
+            &scope,
+            &record.key_sha256,
+            record.queued(),
+            record.revision as i64,
+            &record.queue_deadline,
+        );
+        let (id, command) = plan.id;
+        let (schema, version) = plan.schema;
+        let (sandbox, sandbox_id) = plan.sandbox;
+        let (scope, value) = plan.scope;
+        let (key, digest) = plan.key;
+        let (queued, is_queued) = plan.queued;
+        let (revision, number) = plan.revision;
+        let (deadline, expires_at) = plan.deadline;
+        Ok(doc! {
+            id: command,
+            schema: version,
+            sandbox: sandbox_id,
+            scope: value,
+            key: digest,
+            queued: is_queued,
+            revision: number,
+            deadline: expires_at,
+            (plan.record): record_bson(record).map_err(|_| SandboxControlError::Corrupt)?,
+        })
     })
 }
 
-pub(in crate::store) fn read(
-    value: &Document,
-) -> Result<SandboxControlRecord, SandboxControlError> {
-    let record: SandboxControlRecord =
-        read_record(value).map_err(|_| SandboxControlError::Corrupt)?;
-    let expected = document(&record)?;
-    if expected
-        .iter()
-        .any(|(key, field)| key != "record" && value.get(key) != Some(field))
-    {
-        return Err(SandboxControlError::Corrupt);
-    }
-    Ok(record)
+// formal: core — Reject any disagreement between the decoded record and its indexed fields. | BSON Document and retained record codec | Compare the original typed index projections after record validation. | sandbox_control_storage::records::rules::indexed_control_read
+pub fn read(value: &Document) -> Result<SandboxControlRecord, SandboxControlError> {
+    let decoded =
+        read_record(value, DOCUMENT_SCHEMA_VERSION).map_err(|_| SandboxControlError::Corrupt);
+    indexed_control_read(
+        decoded,
+        |record| {
+            let expected = document(record)?;
+            Ok(expected.iter().all(|(key, field)| {
+                control_index_agrees(key, index_value(value.get(key)), index_value(Some(field)))
+            }))
+        },
+        SandboxControlError::Corrupt,
+    )
 }
 
-pub(in crate::store) async fn ensure_indexes(
-    collection: &Collection<Document>,
-) -> Result<(), layer2_core::StoreError> {
-    let mut indexes = Vec::new();
-    for (name, keys, unique, partial) in [
+// formal: no decision — Project the existing indexed BSON string, signed long or boolean tag.
+fn index_value(value: Option<&Bson>) -> IndexValue<'_> {
+    match value {
+        Some(Bson::String(text)) => IndexValue::Text(text),
+        Some(Bson::Int64(number)) => IndexValue::Signed(*number),
+        Some(Bson::Boolean(flag)) => IndexValue::Flag(*flag),
+        _ => IndexValue::Unusable,
+    }
+}
+
+// formal: core — Render the five checked ledger indexes in their original order. | MongoDB index models | Encode ascending keys and the exact queued partial predicates. | sandbox_control_storage::records::rules::control_ledger_index_plan
+pub fn indexes() -> Vec<IndexModel> {
+    control_ledger_index_plan()
+        .into_iter()
+        .map(|plan| {
+            let ascending = plan.direction;
+            let keys = match plan.keys {
+                ControlIndexKeys::Single(first) => doc! { first: ascending },
+                ControlIndexKeys::Pair(first, second) => {
+                    doc! { first: ascending, second: ascending }
+                }
+                ControlIndexKeys::Triple(first, second, third) => {
+                    doc! { first: ascending, second: ascending, third: ascending }
+                }
+            };
+            let partial = plan.partial.map(|(field, value)| doc! { field: value });
+            IndexModel::builder()
+                .keys(keys)
+                .options(
+                    IndexOptions::builder()
+                        .name(plan.name.to_owned())
+                        .unique(plan.unique)
+                        .partial_filter_expression(partial)
+                        .build(),
+                )
+                .build()
+        })
+        .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn sandbox_control_indexes_preserve_order_keys_and_partial_filters() {
+    let models = indexes();
+    let expected = [
         (
             "sandbox_control_observations",
-            doc! { "queued": 1, "record.admitted_at": 1, "queue_deadline": 1 },
+            doc! {"queued": 1, "record.admitted_at": 1, "queue_deadline": 1},
             false,
             None,
         ),
         (
             "sandbox_control_idempotency",
-            doc! { "scope": 1, "key_sha256": 1 },
+            doc! {"scope": 1, "key_sha256": 1},
             true,
             None,
         ),
         (
             "sandbox_control_discovery",
-            doc! { "queued": 1, "_id": 1 },
+            doc! {"queued": 1, "_id": 1},
             false,
             None,
         ),
         (
             "sandbox_control_applied_history",
-            doc! { "sandbox_id": 1, "record.status.at": 1 },
+            doc! {"sandbox_id": 1, "record.status.at": 1},
             false,
-            Some(doc! { "queued": false }),
+            Some(doc! {"queued": false}),
         ),
         (
             "sandbox_control_pending",
-            doc! { "sandbox_id": 1 },
+            doc! {"sandbox_id": 1},
             true,
-            Some(doc! { "queued": true }),
+            Some(doc! {"queued": true}),
         ),
-    ] {
-        indexes.push(
-            IndexModel::builder()
-                .keys(keys)
-                .options(
-                    IndexOptions::builder()
-                        .name(name.to_owned())
-                        .unique(unique)
-                        .partial_filter_expression(partial)
-                        .build(),
-                )
-                .build(),
-        );
+    ];
+    assert_eq!(models.len(), expected.len());
+    for (model, (name, keys, unique, partial)) in models.into_iter().zip(expected) {
+        assert!(model.keys.iter().eq(keys.iter()));
+        let options = model.options.unwrap();
+        assert_eq!(options.name.as_deref(), Some(name));
+        assert_eq!(options.unique, Some(unique));
+        assert_eq!(options.partial_filter_expression, partial);
     }
-    crate::store::schema::startup_indexes(collection, indexes)
-        .await
-        .map(|_| ())
-        .map_err(|_| layer2_core::StoreError::Unavailable("create Sandbox control indexes".into()))
 }

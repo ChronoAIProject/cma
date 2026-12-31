@@ -1,28 +1,17 @@
-//! Synchronous constructors for the suspended admission's large futures.
-//! Each builds its future in its own frame and moves it to the heap before
-//! the caller polls it, so the awaiting frame reserves neither the
-//! construction temporary nor the future's state. Boxing inside the async
-//! caller would still reserve the construction temporary on that stack.
-use super::*;
+//! Build retained reopen futures in a separate frame before polling them.
+
+use std::future::Future;
+
 use futures_util::future::BoxFuture;
 
-/// The admission transaction body, built before the retry loop polls it.
-pub(super) fn apply<'a, 's: 'a>(
-    store: &'a MongoSandboxStore,
-    request: &'a RetainedSuspendedReopenRequest,
-    admitted_at: Result<i64, SandboxStoreError>,
-    scope: TransactionScope<'s>,
-) -> BoxFuture<'a, Result<Applied, ApplyError>> {
-    Box::pin(apply_transaction(store, request, admitted_at, scope))
-}
-
-/// The eligibility view, read through a short reborrow of the same scope.
-pub(super) fn retained_reopen_view<'a, 's>(
-    scope: &'a mut TransactionScope<'s>,
-    store: &'a MongoSandboxStore,
-    id: &'a SandboxId,
-    path: RetainedReopenPath,
-    policy: IntegrityFailurePolicy,
-) -> BoxFuture<'a, Result<(RetainedReopenSnapshot, u64), ApplyError>> {
-    Box::pin(scope.retained_reopen_view(store, id, path, policy))
+/// Construct and pin the large future before the awaiting frame polls it.
+/// Boxing an already constructed future at the call site would still place
+/// the construction temporary on the awaiting stack.
+#[inline(never)]
+// formal: no decision — Construct the supplied future in this frame and pin it without polling.
+pub fn box_retained_reopen<'a, F>(build: impl FnOnce() -> F) -> BoxFuture<'a, F::Output>
+where
+    F: Future + Send + 'a,
+{
+    Box::pin(build())
 }

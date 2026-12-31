@@ -1,107 +1,119 @@
 //! Transaction-local evidence for legacy histories above the normal scan cap.
-use std::collections::BTreeMap;
-use std::time::Duration;
+
+use std::{collections::BTreeMap, time::Duration};
 
 use layer2_core::{
-    sandbox::{Agent, AgentStatus, InactivityPauseRefusal, SandboxAgentLogActivity},
+    sandbox::{Agent, InactivityPauseRefusal, SandboxAgentLogActivity},
     AgentId,
 };
+use mongodb::ClientSession;
+use tokio::sync::Semaphore;
 
-use crate::store::agent_log_integrity::inactivity::{self, Preparation, Proof};
+use crate::agent_log_storage::inactivity::Preparation;
 
 use super::{
-    legacy_log_budget::MAX_LEGACY_BYTES, scoped::CapturedActivities, ApplyError, ClientSession,
-    MongoSandboxStore,
+    inactivity_activity::CapturedActivities,
+    inactivity_log_budget::{rules::legacy_log_source, MAX_LEGACY_BYTES},
 };
 
-pub(super) type CertifiedHeads = BTreeMap<AgentId, SandboxAgentLogActivity>;
+pub mod rules;
+use rules::{
+    certification_action, certification_completion, next_certification_agent, preparation_label,
+    CertificationAction, Completion, PreparationOutcome, Progress, QuietAgent,
+};
 
-pub(in crate::store::sandbox_maintenance) struct Unproven {
-    pub(in crate::store::sandbox_maintenance) reason: InactivityPauseRefusal,
-    pub(in crate::store::sandbox_maintenance) next_agent: Option<Box<Agent>>,
+pub type CertifiedHeads = BTreeMap<AgentId, SandboxAgentLogActivity>;
+
+pub struct Unproven {
+    pub reason: InactivityPauseRefusal,
+    pub next_agent: Option<Box<Agent>>,
 }
 
-pub(in crate::store::sandbox_maintenance) async fn capture(
-    store: &MongoSandboxStore,
+// formal: core — Read the original proof for each live legacy Agent within the shared allowance and apply its ordered disposition. | sandbox_storage::inactivity_certification::rules::certification_action
+pub async fn capture<E>(
     agents: &[Agent],
     segmented: Option<&CapturedActivities>,
     budget_reason: InactivityPauseRefusal,
     session: &mut ClientSession,
-) -> Result<Result<CertifiedHeads, Unproven>, ApplyError> {
+    current: impl AsyncFn(
+        &Agent,
+        &mut usize,
+        &mut ClientSession,
+    ) -> Result<rules::Evidence<SandboxAgentLogActivity>, E>,
+) -> Result<Result<CertifiedHeads, Unproven>, E> {
     // Reserve from a single Sandbox allowance before reading any raw tail.
     // Only the content-free activity projection survives each check.
     let mut bytes_left = MAX_LEGACY_BYTES as usize;
     let mut heads = BTreeMap::new();
-    let mut missing = false;
+    let mut progress = Progress::Complete;
     let mut next_agent = None;
-    let mut preparing = false;
-    for agent in agents.iter().filter(|agent| agent.status.is_live()) {
-        if segmented.is_some_and(|sources| sources.contains(agent)) {
+    for agent in agents {
+        let live = agent.status.is_live();
+        let captured = live && segmented.is_some_and(|sources| sources.contains(agent));
+        if !legacy_log_source(live, captured) {
             continue;
         }
-        let proof = inactivity::current(store, agent, &mut bytes_left, session).await?;
-        match proof {
-            Proof::Latest(entry) => {
+        let proof = current(agent, &mut bytes_left, session).await?;
+        match certification_action(proof, progress) {
+            CertificationAction::Head(entry) => {
                 heads.insert(agent.id.clone(), entry);
             }
-            Proof::Missing | Proof::Preparing => {
-                missing = true;
-                preparing |= matches!(proof, Proof::Preparing);
-                if next_agent.is_none() && can_prepare(agent) {
+            CertificationAction::Defer(remaining) => {
+                progress = remaining;
+                if next_certification_agent(
+                    next_agent.as_deref(),
+                    QuietAgent {
+                        status: agent.status.as_str(),
+                        work_settled: agent.work.is_settled(),
+                        worker_lease: agent.work.lease.is_some(),
+                        stop_requested: agent.requested_stop_reason.is_some(),
+                        active_turn: agent.conversation.active_turn.is_some(),
+                        queued_messages: agent.conversation.queued_messages.len(),
+                        head: agent.conversation.last_seq,
+                    },
+                ) {
                     next_agent = Some(Box::new(agent.clone()));
                 }
             }
-            Proof::ByteLimit | Proof::AggregateBytes => {
-                let reason = match proof {
-                    Proof::ByteLimit => InactivityPauseRefusal::LegacyLogProofByteLimit,
-                    _ => InactivityPauseRefusal::LegacyLogProofAggregateBytes,
-                };
+            CertificationAction::ByteLimit => {
                 return Ok(Err(Unproven {
-                    reason,
+                    reason: InactivityPauseRefusal::LegacyLogProofByteLimit,
+                    next_agent: None,
+                }));
+            }
+            CertificationAction::AggregateBytes => {
+                return Ok(Err(Unproven {
+                    reason: InactivityPauseRefusal::LegacyLogProofAggregateBytes,
                     next_agent: None,
                 }));
             }
         }
     }
-    if !missing {
-        Ok(Ok(heads))
-    } else {
-        Ok(Err(Unproven {
-            reason: if preparing {
-                InactivityPauseRefusal::LegacyLogProofPending
-            } else {
-                budget_reason
-            },
+    match certification_completion(progress, budget_reason) {
+        Completion::Certified => Ok(Ok(heads)),
+        Completion::Pending => Ok(Err(Unproven {
+            reason: InactivityPauseRefusal::LegacyLogProofPending,
             next_agent,
-        }))
+        })),
+        Completion::Missing(reason) => Ok(Err(Unproven { reason, next_agent })),
     }
 }
 
-pub(in crate::store::sandbox_maintenance) async fn prepare_next(
-    store: &MongoSandboxStore,
-    agent: &Agent,
+// formal: core — Reserve the original single permit, run one bounded preparation and emit its exact outcome. | sandbox_storage::inactivity_certification::rules::preparation_label
+pub async fn prepare_next<E>(
+    permits: &Semaphore,
+    advance: impl AsyncFnOnce() -> Result<Preparation, E>,
 ) {
-    let Ok(_permit) = store.inactivity_log_preparation.try_acquire() else {
+    let Ok(_permit) = permits.try_acquire() else {
         return;
     };
-    let result =
-        tokio::time::timeout(Duration::from_secs(5), inactivity::advance(store, agent)).await;
-    let outcome = match result {
-        Ok(Ok(Preparation::Pending)) => "progress",
-        Ok(Ok(Preparation::Certified)) => "certified",
-        Ok(Ok(Preparation::ByteLimit)) => "byte_limit",
-        Ok(Err(_)) => "refused",
-        Err(_) => "timeout",
+    let observed = match tokio::time::timeout(Duration::from_secs(5), advance()).await {
+        Ok(Ok(Preparation::Pending)) => PreparationOutcome::Progress,
+        Ok(Ok(Preparation::Certified)) => PreparationOutcome::Certified,
+        Ok(Ok(Preparation::ByteLimit)) => PreparationOutcome::ByteLimit,
+        Ok(Err(_)) => PreparationOutcome::Refused,
+        Err(_) => PreparationOutcome::Timeout,
     };
-    metrics::counter!("cma_auto_pause_log_preparation_total", "outcome" => outcome).increment(1);
-}
-
-fn can_prepare(agent: &Agent) -> bool {
-    matches!(agent.status, AgentStatus::Ready | AgentStatus::Paused)
-        && agent.work.is_settled()
-        && agent.work.lease.is_none()
-        && agent.requested_stop_reason.is_none()
-        && agent.conversation.active_turn.is_none()
-        && agent.conversation.queued_messages.is_empty()
-        && agent.conversation.last_seq > 0
+    metrics::counter!("cma_auto_pause_log_preparation_total", "outcome" => preparation_label(observed))
+        .increment(1);
 }

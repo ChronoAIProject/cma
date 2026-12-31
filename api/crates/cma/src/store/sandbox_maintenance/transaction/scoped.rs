@@ -119,7 +119,10 @@ pub(in crate::store::sandbox_maintenance) async fn attempt(
         .await
         .map_err(ApplyError::Driver)?;
     let sources = if capture_segments {
-        Some(CapturedActivities::capture(store, request.sandbox_id(), &mut scope).await?)
+        Some(
+            super::super::evidence::capture_activities(store, request.sandbox_id(), &mut scope)
+                .await?,
+        )
     } else {
         None
     };

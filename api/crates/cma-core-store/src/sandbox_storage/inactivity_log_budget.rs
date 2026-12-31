@@ -4,91 +4,96 @@ use layer2_core::sandbox::{
     store::{SandboxStoreError, MAX_SANDBOX_LIFECYCLE_AGENTS},
     Agent, InactivityPauseRefusal as Refusal,
 };
-use mongodb::{bson::doc, options::Hint, ClientSession};
+use mongodb::{
+    bson::{doc, Document},
+    options::Hint,
+    ClientSession, Collection,
+};
 
-use super::{capture_segmented, scoped::CapturedActivities, ApplyError, MongoSandboxStore};
+use crate::sandbox_transactions::ApplyError;
 
-pub(in crate::store::sandbox_maintenance) const MAX_LEGACY_ROWS: i64 = 256;
-pub(in crate::store::sandbox_maintenance) const MAX_LEGACY_BYTES: i64 = 4 * 1024 * 1024;
+pub mod rules;
+use rules::{
+    legacy_log_probe, legacy_log_source, legacy_log_totals, record_legacy_head, Probe, Totals,
+};
+pub use rules::{MAX_LEGACY_BYTES, MAX_LEGACY_ROWS};
 
-pub(in crate::store::sandbox_maintenance) async fn within(
-    store: &MongoSandboxStore,
+// formal: core — Check the live uncaptured Agent formats, then probe the retained rows on the original session. | sandbox_storage::inactivity_log_budget::rules::legacy_log_probe
+pub async fn refusal<E>(
+    log: &Collection<Document>,
     agents: &[Agent],
-    sources: Option<&CapturedActivities>,
     session: &mut ClientSession,
-) -> Result<bool, ApplyError> {
-    Ok(refusal(store, agents, sources, session).await?.is_none())
-}
-
-pub(in crate::store::sandbox_maintenance) async fn refusal(
-    store: &MongoSandboxStore,
-    agents: &[Agent],
-    sources: Option<&CapturedActivities>,
-    session: &mut ClientSession,
-) -> Result<Option<Refusal>, ApplyError> {
+    captured: impl Fn(&Agent) -> bool,
+    capture_segmented: impl AsyncFn(&Agent, &mut ClientSession) -> Result<(), E>,
+    map_error: impl Fn(ApplyError) -> E,
+) -> Result<Option<Refusal>, E> {
     let mut ids = Vec::new();
     let mut expected_rows = 0_u64;
-    for agent in agents.iter().filter(|agent| agent.status.is_live()) {
-        if sources.is_some_and(|sources| sources.contains(agent)) {
+    for agent in agents {
+        let live = agent.status.is_live();
+        if !legacy_log_source(live, live && captured(agent)) {
             continue;
         }
-        // The dispatch hint predates the snapshot. A concurrent v2 adoption
-        // must reach the existing format refusal before any legacy head cap.
-        capture_segmented(store, agent, session).await?;
-        if ids.len() == MAX_SANDBOX_LIFECYCLE_AGENTS {
+        // A concurrent adoption must reach the format refusal before the legacy cap.
+        capture_segmented(agent, session).await?;
+        let Some(rows) = record_legacy_head(
+            ids.len(),
+            MAX_SANDBOX_LIFECYCLE_AGENTS,
+            expected_rows,
+            agent.conversation.last_seq,
+        ) else {
             return Ok(exceeded("legacy_agents", Refusal::LegacyLogAgentCount));
-        }
-        expected_rows = expected_rows.saturating_add(agent.conversation.last_seq);
+        };
+        expected_rows = rows;
         ids.push(agent.id.as_str());
     }
-    if expected_rows > MAX_LEGACY_ROWS as u64 {
-        return Ok(exceeded("expected_rows", Refusal::LegacyLogExpectedRows));
-    }
-    if ids.is_empty() {
-        return Ok(None);
-    }
-    // Count retained rows too. A stale head cannot bound an integrity scan.
-    // The shared transaction keeps this input bound through the actual proof.
-    let mut totals = store
-        .agent_log
+    let (ids, limit, hint) = match legacy_log_probe(&ids, expected_rows) {
+        Probe::ExpectedRows => {
+            return Ok(exceeded("expected_rows", Refusal::LegacyLogExpectedRows));
+        }
+        Probe::Empty => return Ok(None),
+        Probe::Read { ids, limit, hint } => (ids, limit, hint),
+    };
+    // A stale head cannot bound the subsequent integrity scan.
+    let mut totals = log
         .aggregate([
             doc! { "$match": { "agent_id": { "$in": ids } } },
-            doc! { "$limit": MAX_LEGACY_ROWS + 1 },
+            doc! { "$limit": limit },
             doc! { "$group": {
                 "_id": null,
                 "rows": { "$sum": 1_i64 },
                 "bytes": { "$sum": { "$toLong": { "$bsonSize": "$$ROOT" } } },
             } },
         ])
-        .hint(Hint::Name("agent_log_sequence".into()))
+        .hint(Hint::Name(hint.into()))
         .session(&mut *session)
         .await
-        .map_err(ApplyError::Driver)?;
-    if !totals.advance(session).await.map_err(ApplyError::Driver)? {
+        .map_err(|error| map_error(ApplyError::Driver(error)))?;
+    if !totals
+        .advance(session)
+        .await
+        .map_err(|error| map_error(ApplyError::Driver(error)))?
+    {
         return Ok(None);
     }
-    let row = totals.deserialize_current().map_err(ApplyError::Driver)?;
-    let total = |field| {
-        row.get_i64(field)
-            .ok()
-            .filter(|value| *value > 0)
-            .ok_or_else(|| {
-                ApplyError::Domain(SandboxStoreError::Unavailable(
-                    "legacy inactivity log budget returned invalid totals".into(),
-                ))
-            })
-    };
-    let rows = total("rows")?;
-    let bytes = total("bytes")?;
-    if rows > MAX_LEGACY_ROWS {
-        return Ok(exceeded("retained_rows", Refusal::LegacyLogRetainedRows));
+    let row = totals
+        .deserialize_current()
+        .map_err(|error| map_error(ApplyError::Driver(error)))?;
+    let rows = row.get_i64("rows").ok();
+    let bytes = row.get_i64("bytes").ok();
+    match legacy_log_totals(rows, bytes) {
+        Totals::Fits => Ok(None),
+        Totals::Invalid => Err(map_error(ApplyError::Domain(
+            SandboxStoreError::Unavailable(
+                "legacy inactivity log budget returned invalid totals".into(),
+            ),
+        ))),
+        Totals::Rows => Ok(exceeded("retained_rows", Refusal::LegacyLogRetainedRows)),
+        Totals::Bytes => Ok(exceeded("bytes", Refusal::LegacyLogBytes)),
     }
-    if bytes > MAX_LEGACY_BYTES {
-        return Ok(exceeded("bytes", Refusal::LegacyLogBytes));
-    }
-    Ok(None)
 }
 
+// formal: no decision — Emit the selected refusal's diagnostic and preserve the refusal.
 fn exceeded(reason: &'static str, refusal: Refusal) -> Option<Refusal> {
     metrics::counter!("cma_auto_pause_legacy_log_budget_total", "reason" => reason).increment(1);
     tracing::debug!(parent: None, reason, "legacy Agent log budget prevents inactivity pause");

@@ -1,39 +1,43 @@
-use mongodb::options::ReadConcern;
+//! Same-snapshot readback of a maintenance commit.
 
-use super::*;
-use crate::store::sandbox_events::reconcile_event_with_snapshot_session;
+use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxStoreError};
+use mongodb::{
+    bson::{doc, Document},
+    options::ReadConcern,
+    ClientSession, Collection,
+};
 
-pub(in crate::store::sandbox_maintenance) async fn reconcile(
-    store: &MongoSandboxStore,
-    receipt: &MaintenanceReceipt,
-    snapshot_time: mongodb::bson::Timestamp,
+pub mod rules;
+use rules::{maintenance_readback_event, maintenance_readback_query};
+
+// formal: core — Read the receipt's Sandbox and qualify its event on the same snapshot session. | sandbox_storage::maintenance_reconciliation::rules::maintenance_readback_event
+pub async fn reconcile(
+    sandboxes: &Collection<Document>,
+    session: &mut ClientSession,
+    expected: &Sandbox,
+    event: Option<&SandboxEvent>,
+    decode: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
+    confirm_event: impl AsyncFnOnce(
+        &SandboxEvent,
+        &mut ClientSession,
+    ) -> Result<Option<SandboxEvent>, SandboxStoreError>,
 ) -> Result<bool, SandboxStoreError> {
-    let mut session = store
-        .client
-        .start_session()
-        .snapshot(true)
-        .snapshot_time(snapshot_time)
-        .await
-        .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-    let actual = store
-        .sandboxes
-        .find_one(doc! { "_id": receipt.sandbox.id.as_str() })
+    let (field, value) = maintenance_readback_query(expected.id.as_str());
+    let actual = sandboxes
+        .find_one(doc! { field: value })
         .read_concern(ReadConcern::snapshot())
-        .session(&mut session)
+        .session(&mut *session)
         .await
         .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
         .as_ref()
-        .map(read_sandbox)
+        .map(decode)
         .transpose()?;
-    if actual.as_ref() != Some(&receipt.sandbox) {
+    let Some(event) =
+        maintenance_readback_event(expected, actual.as_ref(), event, |actual, expected| {
+            actual == expected
+        })
+    else {
         return Ok(false);
-    }
-    match &receipt.event {
-        Some(event) => Ok(
-            reconcile_event_with_snapshot_session(store, event, &mut session)
-                .await?
-                .is_some(),
-        ),
-        None => Ok(false),
-    }
+    };
+    Ok(confirm_event(event, session).await?.is_some())
 }

@@ -15,12 +15,7 @@ fn integer_field(row: &Document, field: &str) -> Option<i64> {
     }
 }
 
-pub(super) enum CoverageHealth {
-    Missing,
-    Healthy,
-    Held,
-    Invalid,
-}
+pub(super) use cma_core_store::creation_startup::CoverageHealth;
 
 impl CreationOutcomes {
     fn coverage_id(&self, epoch: &str) -> String {

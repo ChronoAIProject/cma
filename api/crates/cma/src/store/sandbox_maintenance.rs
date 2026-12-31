@@ -24,7 +24,8 @@ mod consented;
 mod custom_runtime;
 mod desktop_custody;
 mod evidence;
-mod fast_ineligible;
+#[cfg(test)]
+mod fast_ineligible_tests;
 #[cfg(test)]
 pub(crate) mod mongo_integration_tests;
 mod policy_fence;
@@ -98,7 +99,11 @@ impl SandboxMaintenanceStore for MongoSandboxStore {
         let prepare = request.auto_pause_enabled
             && request.expected_policy_revision.is_none()
             && request.cause == layer2_core::sandbox::store::InactivityPauseCause::Inactivity;
-        let result = if fast_ineligible::is_fast_ineligible(self, &request).await {
+        let result = if self
+            .core()
+            .inactivity_pause_fast_ineligible(&request, super::sandboxes::read_sandbox)
+            .await
+        {
             Ok(SandboxMaintenanceOutcome::NotEligible)
         } else {
             let receipt = schedule_inactivity_receipt(self, request).await;
