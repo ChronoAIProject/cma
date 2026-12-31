@@ -456,6 +456,7 @@ fn state_path(config: &RuntimeConfig) -> PathBuf {
     state_directory(config).join(STATE_FILE)
 }
 
+// formal: no decision — Join the retained replacement filename to the supplied directory.
 fn replacement_path(directory: &Path, request: &InstallIntent) -> PathBuf {
     directory.join(replacement_filename(request))
 }
@@ -471,6 +472,7 @@ fn invalid(detail: impl Into<String>) -> RuntimeError {
     RuntimeError::rejected("install_state_invalid", detail)
 }
 
+// formal: no decision — Preserve the fixed unavailable code and attach the supplied I/O context.
 pub(crate) fn state_io(operation: &'static str, error: std::io::Error) -> RuntimeError {
     RuntimeError::unavailable("install_state_unavailable", format!("{operation}: {error}"))
 }
