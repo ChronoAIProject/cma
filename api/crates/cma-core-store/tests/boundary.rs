@@ -837,6 +837,8 @@ mod retirement_child_writes;
 #[path = "boundary/retirement_receipt.rs"]
 mod retirement_receipt;
 
+#[path = "boundary/reopen_snapshot.rs"]
+mod reopen_snapshot;
 #[path = "boundary/reopen_source.rs"]
 mod reopen_source;
 

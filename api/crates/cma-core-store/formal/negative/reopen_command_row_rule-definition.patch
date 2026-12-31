@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_snapshot/rules_spec.rs
++++ b/src/sandbox_storage/reopen_snapshot/rules_spec.rs
+@@ -4,3 +4,3 @@
+     match row {
+-        ReopenCommandRow::Bound => idle && command.new_order,
++        ReopenCommandRow::Bound => command.new_order,
+         ReopenCommandRow::NotIdle => !idle,

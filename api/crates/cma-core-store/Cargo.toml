@@ -5384,3 +5384,24 @@ items = [
     "confirmed_write::rules::UnsentStep::end",
     "confirmed_write::rules::unsent_write_step",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind every worktree, command and command lane of a Sandbox to a reopening."
+items = [
+    "sandbox_storage::reopen_snapshot",
+    "sandbox_storage::reopen_snapshot::rules",
+    "sandbox_storage::reopen_snapshot::rules::ReopenCommand",
+    "sandbox_storage::reopen_snapshot::rules::ReopenCommand::counted",
+    "sandbox_storage::reopen_snapshot::rules::ReopenCommand::ended",
+    "sandbox_storage::reopen_snapshot::rules::ReopenCommand::leased",
+    "sandbox_storage::reopen_snapshot::rules::ReopenCommand::new_order",
+    "sandbox_storage::reopen_snapshot::rules::ReopenCommandRow",
+    "sandbox_storage::reopen_snapshot::rules::ReopenCommandRow::Bound",
+    "sandbox_storage::reopen_snapshot::rules::ReopenCommandRow::NotIdle",
+    "sandbox_storage::reopen_snapshot::rules::ReopenCommandRow::Duplicate",
+    "sandbox_storage::reopen_snapshot::rules::reopen_command_row",
+    "sandbox_storage::reopen_snapshot::rules::reopen_lane_complete",
+    "CoreStore::sandbox_at_snapshot",
+    "CoreStore::complete_reopen_snapshot",
+]

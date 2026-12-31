@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_snapshot/rules.rs
++++ b/src/sandbox_storage/reopen_snapshot/rules.rs
+@@ -57,3 +57,3 @@
+     }
+-    orders.len() as u64 == last_order
++    orders.len() as u64 <= last_order
+ }

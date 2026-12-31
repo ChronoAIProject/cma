@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_snapshot/rules.rs
++++ b/src/sandbox_storage/reopen_snapshot/rules.rs
+@@ -29,3 +29,3 @@
+ pub fn reopen_command_row(command: ReopenCommand) -> ReopenCommandRow {
+-    if command.counted > 4096 || !command.ended || command.leased {
++    if command.counted > 4096 || !command.ended {
+         return ReopenCommandRow::NotIdle;

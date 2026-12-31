@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/reopen_snapshot/rules_spec.rs
++++ b/src/sandbox_storage/reopen_snapshot/rules_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn reopen_lane_complete_rule(last_order: u64, orders: Seq<u64>, complete: bool) -> bool {
+-    complete <==> orders.len() == last_order && forall |i: int| 0 <= i < orders.len() ==> #[trigger] order_in_place(orders, i)
++    complete ==> orders.len() == last_order
+ }
