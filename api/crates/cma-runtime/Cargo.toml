@@ -303,6 +303,13 @@ items = [
     "workspace_trash_rules::TrashHistoricalSource::Keep",
     "workspace_trash_rules::TrashHistoricalSource::SyncParent",
     "workspace_trash_rules::trash_historical_source",
+    "workspace_trash_rules::ReclaimPreparation",
+    "workspace_trash_rules::ReclaimPreparation::AuthorizeOriginal",
+    "workspace_trash_rules::ReclaimPreparation::IsolateAndAuthorize",
+    "workspace_trash_rules::ReclaimPreparation::SavePermit",
+    "workspace_trash_rules::ReclaimPreparation::Skip",
+    "workspace_trash_rules::historical_parent_observed",
+    "workspace_trash_rules::reclaim_preparation",
 ]
 
 [[package.metadata.cma.does]]
