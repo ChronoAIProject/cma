@@ -498,3 +498,19 @@ items = [
     "codex_config_policy::select_codex_model", "codex_config_policy::codex_model_has_text",
     "codex_config_policy::codex_provider_mode", "codex_config_policy::codex_permission_settings",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the original ACP session from a reply, with exact missing and bounded identity refusals."
+items = [
+    "acp_session_identity",
+    "acp_session_identity::read",
+    "acp_session_validation",
+    "acp_session_validation::MAX_BYTES",
+    "acp_session_validation::Refusal",
+    "acp_session_validation::Refusal::Missing",
+    "acp_session_validation::Refusal::Invalid",
+    "acp_session_validation::Refusal::reason",
+    "acp_session_validation::validate",
+    "acp_session_validation::project_session",
+]

@@ -795,3 +795,6 @@ fn observation_delay_respects_exact_duration_edges() {
         );
     }
 }
+
+#[path = "boundary/acp_session_identity.rs"]
+mod acp_session_identity;

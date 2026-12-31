@@ -1,0 +1,7 @@
+--- a/src/acp_session_validation_spec.rs
++++ b/src/acp_session_validation_spec.rs
+@@ -11,3 +11,3 @@
+         && (forall |i: int| 0 <= i < session@.len() ==> !acp_control_character(#[trigger] session@[i]));
+-    (result == Ok(())) == accepted && (!accepted ==> result == Err(Refusal::Invalid))
++    ((result == Ok(())) ==> accepted) && (!accepted ==> result == Err(Refusal::Invalid))
+ }

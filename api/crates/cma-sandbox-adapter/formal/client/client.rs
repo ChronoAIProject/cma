@@ -1,6 +1,7 @@
 mod acp_correlation_plan_client;
 mod acp_credit_diagnostic_client;
 mod acp_credit_evidence_client;
+mod acp_session_identity;
 mod archive_attributes;
 mod codex_config;
 mod codex_recovery_redaction;

@@ -20,7 +20,28 @@ mod acp_open_completion;
 mod acp_open_reply_loss;
 mod acp_permission;
 mod acp_provider_failure;
-mod acp_session_identity;
+mod acp_session_identity {
+    use crate::ingress_budget::diagnostic::text;
+    use crate::AdapterError;
+    use cma_sandbox_adapter::acp_session_validation::{self, Refusal};
+    use serde_json::Value;
+
+    pub(super) use acp_session_validation::MAX_BYTES;
+
+    pub(super) fn validate(session: &str) -> crate::Result<()> {
+        acp_session_validation::validate(session).map_err(rejection)
+    }
+
+    pub(super) fn read(result: &Value, bounded: bool) -> crate::Result<String> {
+        cma_sandbox_adapter::acp_session_identity::read(result, bounded).map_err(rejection)
+    }
+
+    fn rejection(refusal: Refusal) -> AdapterError {
+        AdapterError::Rejected(text(refusal.reason()))
+    }
+}
+#[cfg(test)]
+mod acp_session_identity_tests;
 mod acp_settings;
 mod acp_turn;
 mod adapter;

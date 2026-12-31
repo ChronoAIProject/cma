@@ -1,0 +1,7 @@
+--- a/src/acp_session_validation.rs
++++ b/src/acp_session_validation.rs
+@@ -29,3 +29,3 @@
+     let length = session.as_bytes().len();
+-    if length == 0 || length > MAX_BYTES {
++    if length == 0 || length >= MAX_BYTES {
+         return Err(Refusal::Invalid);
