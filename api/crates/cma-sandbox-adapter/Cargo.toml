@@ -118,6 +118,20 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Classify the observed ACP instruction capability and its retained support cache."
+items = [
+    "hosted_acp_settings_support", "hosted_acp_settings_support::InstructionSupportObservation",
+    "hosted_acp_settings_support::InstructionSupportObservation::Reply",
+    "hosted_acp_settings_support::InstructionSupportObservation::Reply::supported",
+    "hosted_acp_settings_support::InstructionSupportObservation::Reply::version",
+    "hosted_acp_settings_support::InstructionSupportObservation::Rejected",
+    "hosted_acp_settings_support::InstructionSupportObservation::Unavailable",
+    "hosted_acp_settings_support::cached_instruction_support",
+    "hosted_acp_settings_support::instruction_support_after_probe",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Classify native scheduler reason text into bounded diagnostic labels in first-seen order."
 items = ["scheduling_classes"]
 

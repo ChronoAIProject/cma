@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_support_spec.rs
++++ b/src/hosted/acp_settings_support_spec.rs
+@@ -19,3 +19,3 @@
+         InstructionSupportObservation::Rejected => result == (false, Some(2u8)),
+-        InstructionSupportObservation::Unavailable => result == (false, None),
++        InstructionSupportObservation::Unavailable => !result.0,
+     }

@@ -1,6 +1,89 @@
 use super::*;
 
 #[tokio::test]
+async fn legacy_instruction_probe_caches_only_the_original_support_evidence() {
+    use std::sync::atomic::Ordering;
+
+    let cases = [
+        (
+            Some(serde_json::json!({"supported": true, "version": 1})),
+            true,
+            1,
+        ),
+        (
+            Some(serde_json::json!({"supported": true, "version": 2})),
+            false,
+            2,
+        ),
+        (
+            Some(serde_json::json!({"supported": "true", "version": 1})),
+            false,
+            2,
+        ),
+        (None, false, 2),
+    ];
+    for (reply, expected, byte) in cases {
+        let (updates, _received) = mpsc::channel(4);
+        let (opened, mut server) = open_idle_fixture("agent-1", updates).await;
+        let answer = async {
+            let request = receive_json(&mut server).await;
+            assert_eq!(request["method"], "cma/agent-instructions");
+            assert_eq!(request["params"], serde_json::json!({"action": "support"}));
+            if let Some(value) = reply {
+                respond(&mut server, &request, value).await;
+            } else {
+                reject(&mut server, &request).await;
+            }
+        };
+        let (actual, ()) = tokio::join!(opened.bridge.instructions_supported(), answer);
+        assert_eq!(actual, expected);
+        assert_eq!(
+            opened.bridge.instructions_support.load(Ordering::Acquire),
+            byte
+        );
+        assert_eq!(opened.bridge.instructions_supported().await, expected);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(25), server.next())
+                .await
+                .is_err()
+        );
+        stop(opened).await;
+    }
+
+    let (updates, _received) = mpsc::channel(4);
+    let (opened, mut server) = open_idle_fixture("agent-1", updates).await;
+    let (first, sent) = tokio::join!(
+        opened.bridge.instructions_supported(),
+        receive_json(&mut server)
+    );
+    assert_eq!(sent["method"], "cma/agent-instructions");
+    assert!(!first);
+    assert_eq!(
+        opened.bridge.instructions_support.load(Ordering::Acquire),
+        0
+    );
+
+    let serve_retry = async {
+        let request = receive_json(&mut server).await;
+        assert_eq!(request["method"], "cma/agent-instructions");
+        assert_ne!(request["id"], sent["id"]);
+        respond(
+            &mut server,
+            &request,
+            serde_json::json!({"supported": true, "version": 1}),
+        )
+        .await;
+    };
+    let (retry, ()) = tokio::join!(opened.bridge.instructions_supported(), serve_retry);
+    assert!(retry);
+    assert_eq!(
+        opened.bridge.instructions_support.load(Ordering::Acquire),
+        1
+    );
+    stop(opened).await;
+}
+
+#[tokio::test]
 async fn live_settings_wait_for_all_runtime_acknowledgements_without_prompting() {
     for confirms_effort in [true, false] {
         let (client, mut server) = socket_pair().await;

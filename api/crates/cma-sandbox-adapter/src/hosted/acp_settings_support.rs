@@ -1,73 +1,38 @@
-use super::{AdapterError, Bridge, SettingsRequest, CALL_DEADLINE};
+//! Classify the retained ACP instruction capability observation.
 
-#[async_trait::async_trait]
-impl crate::ConversationSettingsSupport for Bridge {
-    fn input_readiness(&self) -> Option<&dyn crate::ConversationInputGuard> {
-        self.subscription.as_ref()?.input_readiness()
-    }
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("acp_settings_support_spec.rs");
 
-    async fn delivery_observation(&self) -> crate::ingress_budget::DeliveryObservation {
-        crate::ingress_budget::DeliveryObservation {
-            progress: self.output_observation().await,
-            history: Some(self.retained_history_deadline.observe()),
-        }
-    }
-    async fn managed_context_may_be_ready(&self) -> bool {
-        self.context_readiness_session().await.is_some()
-    }
-    async fn retained_history_deadline(
-        &self,
-    ) -> Option<tokio::sync::watch::Receiver<Option<tokio::time::Instant>>> {
-        self.retained_history_deadline.legacy_receiver()
-    }
-    async fn managed_context_progress(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
-        self.output_progress().await
-    }
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum InstructionSupportObservation {
+    Reply {
+        supported: Option<bool>,
+        version: Option<u64>,
+    },
+    Rejected,
+    Unavailable,
+}
 
-    async fn managed_context_receipt(&self, sequence: u64) -> Option<String> {
-        self.context_readiness_receipt(sequence, false).await
-    }
-
-    async fn managed_transport_receipt(&self, sequence: u64) -> Option<String> {
-        self.context_readiness_receipt(sequence, true).await
-    }
-
-    async fn system_prompt_supported(&self) -> bool {
-        self.instructions_supported().await
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cached_instruction_support_rule(value, result)))]
+pub fn cached_instruction_support(value: u8) -> Option<bool> {
+    match value {
+        1 => Some(true),
+        2 => Some(false),
+        _ => None,
     }
 }
 
-impl Bridge {
-    pub(in crate::hosted) async fn instructions_supported(&self) -> bool {
-        use std::sync::atomic::Ordering;
-        match self.instructions_support.load(Ordering::Acquire) {
-            1 => return true,
-            2 => return false,
-            _ => {}
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures instruction_support_after_probe_rule(observation, result)))]
+pub fn instruction_support_after_probe(observation: InstructionSupportObservation) -> (bool, Option<u8>) {
+    match observation {
+        InstructionSupportObservation::Reply { supported: Some(true), version: Some(1) } => {
+            (true, Some(1))
         }
-        let result = tokio::time::timeout(
-            std::time::Duration::from_secs(2),
-            self.call_prepared(
-                "cma/agent-instructions",
-                &SettingsRequest::Support { action: "support" },
-                CALL_DEADLINE,
-            ),
-        )
-        .await;
-        match result {
-            Ok(Ok(value)) => {
-                let supported = value.get("supported").and_then(serde_json::Value::as_bool)
-                    == Some(true)
-                    && value.get("version").and_then(serde_json::Value::as_u64) == Some(1);
-                self.instructions_support
-                    .store(if supported { 1 } else { 2 }, Ordering::Release);
-                supported
-            }
-            Ok(Err(AdapterError::Rejected(_))) => {
-                self.instructions_support.store(2, Ordering::Release);
-                false
-            }
-            _ => false,
+        InstructionSupportObservation::Reply { .. } | InstructionSupportObservation::Rejected => {
+            (false, Some(2))
         }
+        InstructionSupportObservation::Unavailable => (false, None),
     }
 }

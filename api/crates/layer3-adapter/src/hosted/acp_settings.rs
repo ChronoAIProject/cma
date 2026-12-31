@@ -457,5 +457,5 @@ pub(super) fn legacy_instruction_resume_failed(
             }))
 }
 
-#[path = "acp_settings_support.rs"]
+#[path = "acp_settings_support_bridge.rs"]
 mod support;

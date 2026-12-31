@@ -1,0 +1,7 @@
+--- a/src/hosted/acp_settings_support.rs
++++ b/src/hosted/acp_settings_support.rs
+@@ -35,3 +35,3 @@
+         }
+-        InstructionSupportObservation::Unavailable => (false, None),
++        InstructionSupportObservation::Unavailable => (false, Some(2)),
+     }
