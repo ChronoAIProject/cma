@@ -1,6 +1,7 @@
 //! Retained creation inputs share the terminal capacity refusal boundary.
 use super::super::ceilings_tests::configure;
 use super::*;
+use cma_conversation_service::FirstMessageDispatchOutcome;
 use layer2_core::admission::AdmissionCeilings;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 

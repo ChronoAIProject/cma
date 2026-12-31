@@ -1,4 +1,4 @@
-use cma_sandbox_domain::{SandboxCredentialPrerequisiteError, SandboxCredentialRefusal};
+use cma_sandbox_domain::SandboxCredentialRefusal;
 
 verus! {
 
@@ -13,11 +13,6 @@ pub fn check_sandbox_credential_prerequisite_code(refusal: SandboxCredentialRefu
     assert((refusal is SetupRequired) == (code@ == "sandbox_credential_setup_required"@));
     assert((refusal is ConnectionsRequired) == (code@ == "connections_required"@));
     assert((refusal is Unavailable) == (code@ == "connection_unavailable"@));
-}
-
-pub fn check_credential_error() {
-    let code = SandboxCredentialPrerequisiteError::SetupRequired.code();
-    assert(code@ == "sandbox_credential_setup_required"@); // checks credential_prerequisite_error_rule with check_credential_error in sandbox_credential_prerequisite_codes
 }
 
 }

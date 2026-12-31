@@ -1031,6 +1031,7 @@ name = "cma-sandbox-domain"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "cma-conversation-types",
  "cma-types",
  "serde",
  "serde_json",

@@ -11,7 +11,7 @@ use crate::settings_replay::rules::{
 use layer2_core::sandbox::retained_operation_recovery::{
     retained_recovery, RecoveryAction, ReplayEvidence,
 };
-use layer2_core::sandbox::AgentWorkAuthority;
+use cma_sandbox_domain::agent_work_authority::AgentWorkAuthority;
 use layer2_core::{agent_ownership::Authority, now_rfc3339};
 use layer2_core::sandbox::AgentRuntimeSendOutcome as ConversationSendOutcome;
 

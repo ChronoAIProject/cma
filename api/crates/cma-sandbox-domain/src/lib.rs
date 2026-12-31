@@ -8,6 +8,8 @@ pub mod admission;
 pub mod agent_access;
 pub mod agent_input_idle;
 pub mod agent_operation_delivery;
+pub mod agent_operation_error;
+pub mod agent_work_authority;
 pub mod agent_settings_validation;
 pub mod agent_skill_status;
 pub mod backup_retention;

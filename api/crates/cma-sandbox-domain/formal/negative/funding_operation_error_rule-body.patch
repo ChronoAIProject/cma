@@ -1,0 +1,9 @@
+--- a/src/agent_operation_error.rs
++++ b/src/agent_operation_error.rs
+@@ -212,5 +212,5 @@
+ pub fn funding_operation_error(error: FundingError) -> AgentOperationError {
+     if matches!(error, FundingError::Unsupported) {
+-        AgentOperationError::ModelFundingUnsupported
++        AgentOperationError::ModelFunding(error)
+     } else {
+         AgentOperationError::ModelFunding(error)

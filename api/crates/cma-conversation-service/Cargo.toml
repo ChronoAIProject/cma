@@ -46,6 +46,24 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Report the original first-message dispatch outcome and retained record."
+items = [
+    "FirstMessageDispatchOutcome",
+    "FirstMessageDispatchOutcome::Accepted",
+    "FirstMessageDispatchOutcome::Accepted::0",
+    "FirstMessageDispatchOutcome::CommonCommand",
+    "FirstMessageDispatchOutcome::CommonCommand::0",
+    "FirstMessageDispatchOutcome::InProgress",
+    "FirstMessageDispatchOutcome::InProgress::0",
+    "FirstMessageDispatchOutcome::NotConfigured",
+    "FirstMessageDispatchOutcome::RecoveryRequired",
+    "FirstMessageDispatchOutcome::RecoveryRequired::0",
+    "FirstMessageDispatchOutcome::Retryable",
+    "FirstMessageDispatchOutcome::Retryable::0",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Prepare and dispatch admitted Agent commands, pace reconciliation, admit immutable media continuations, and control conversation transport, live attachments and relay budgets."
 items = [
     "resource_participant_route",

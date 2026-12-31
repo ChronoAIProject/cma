@@ -32,6 +32,6 @@ use layer2_core::sandbox::*;
 use layer2_core::{RuntimeCapabilities, RuntimeCapability};
 use layer3_adapter::{ConversationInput, PermissionDecision};
 
-use crate::{AgentMessageOutcome, AgentOperationService};
+use crate::{AgentMessageOutcome, AgentOperationService, FirstMessageDispatchOutcome};
 
 use fixtures::*;

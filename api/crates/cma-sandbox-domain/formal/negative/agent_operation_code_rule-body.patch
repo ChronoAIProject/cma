@@ -1,0 +1,9 @@
+--- a/src/agent_operation_error.rs
++++ b/src/agent_operation_error.rs
+@@ -177,5 +177,5 @@
+             Self::ContentUnsupported => "agent_content_unsupported",
+             Self::QueueCapacityExceeded { .. } => "agent_message_queue_full",
+-            Self::StaleWorkAuthority => "agent_work_authority_stale",
++            Self::StaleWorkAuthority => "agent_operation_conflict",
+             Self::InvalidRequest(_) => "invalid_agent_operation",
+             Self::SkillVersionUpgradeUnsupported { .. } => {

@@ -5,7 +5,7 @@ use crate::first_message::rules::{
     Worker,
 };
 use crate::operation_outcome::rules::operation_failure_detail;
-pub(super) use layer2_core::sandbox::{AgentWorkAuthority, FirstMessageDispatchOutcome};
+use cma_sandbox_domain::agent_work_authority::AgentWorkAuthority;
 
 // formal: no decision — Borrow the original work holder and fence.
 fn worker(authority: &AgentWorkAuthority) -> Worker<'_> {
@@ -41,6 +41,16 @@ use super::{
 
 #[path = "first_message_budget.rs"]
 mod budget;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FirstMessageDispatchOutcome {
+    NotConfigured,
+    CommonCommand(FirstMessageRecord),
+    Accepted(FirstMessageRecord),
+    Retryable(FirstMessageRecord),
+    InProgress(FirstMessageRecord),
+    RecoveryRequired(FirstMessageRecord),
+}
 
 impl AgentOperationService {
     // formal: core — Use the original common binding or dispatch the retained legacy record after its Store check. | first_message::rules::first_message_entry

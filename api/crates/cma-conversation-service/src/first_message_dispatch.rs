@@ -5,13 +5,14 @@ use layer2_core::sandbox::{
     AgentRuntimePromptIdentity as PromptIdentity,
 };
 
+use cma_sandbox_domain::agent_work_authority::AgentWorkAuthority;
 use layer2_core::{now_rfc3339, RuntimeCapability};
 
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
 use super::agent_operation_settlement::settlement_error;
 use super::first_message_service::{
     first_message_failure, first_message_log, observed_dispatch, require_work_authority,
-    AgentWorkAuthority, FirstMessageDispatchOutcome,
+    FirstMessageDispatchOutcome,
 };
 use layer2_core::sandbox::store::AgentStore;
 use super::{

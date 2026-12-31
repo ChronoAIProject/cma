@@ -18,6 +18,8 @@ use crate::{
     RuntimeCapability, SandboxId, SubjectId, WorkspaceId, WorktreeId,
 };
 
+use cma_sandbox_domain::agent_work_authority::AgentWorkAuthority;
+
 use super::*;
 
 pub use super::agent_reads_fold::{fold_agent_log, AgentLogProjection};

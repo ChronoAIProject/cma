@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+cma-conversation-types.workspace = true
 cma-types.workspace = true
 serde.workspace = true
 sha2.workspace = true
@@ -24,6 +25,81 @@ side = "agent-manager"
 layer = "sandbox-domain"
 role = "domain"
 draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Carry Agent work authority and operation refusals across callers."
+items = [
+    "agent_operation_error",
+    "agent_operation_error::AgentOperationError",
+    "agent_operation_error::AgentOperationError::AdmissionPaused",
+    "agent_operation_error::AgentOperationError::ApprovalNotPending",
+    "agent_operation_error::AgentOperationError::ApprovalNotPending::approval_id",
+    "agent_operation_error::AgentOperationError::Budget",
+    "agent_operation_error::AgentOperationError::CapabilityUnsupported",
+    "agent_operation_error::AgentOperationError::CapabilityUnsupported::capability",
+    "agent_operation_error::AgentOperationError::CheckpointInProgress",
+    "agent_operation_error::AgentOperationError::ConfigurationAdmissionConflict",
+    "agent_operation_error::AgentOperationError::Conflict",
+    "agent_operation_error::AgentOperationError::Connection",
+    "agent_operation_error::AgentOperationError::ContentUnsupported",
+    "agent_operation_error::AgentOperationError::Corrupt",
+    "agent_operation_error::AgentOperationError::DeliveryAmbiguous",
+    "agent_operation_error::AgentOperationError::DeliveryAmbiguous::detail",
+    "agent_operation_error::AgentOperationError::DeliveryAmbiguous::operation_sequence",
+    "agent_operation_error::AgentOperationError::DispatchInProgress",
+    "agent_operation_error::AgentOperationError::DispatchInProgress::operation_sequence",
+    "agent_operation_error::AgentOperationError::DispatchRecoveryRequired",
+    "agent_operation_error::AgentOperationError::DispatchRecoveryRequired::operation_sequence",
+    "agent_operation_error::AgentOperationError::FirstMessageReserved",
+    "agent_operation_error::AgentOperationError::FirstMessageReserved::state",
+    "agent_operation_error::AgentOperationError::Forbidden",
+    "agent_operation_error::AgentOperationError::InvalidRequest",
+    "agent_operation_error::AgentOperationError::LogCapacityExceeded",
+    "agent_operation_error::AgentOperationError::ModelFunding",
+    "agent_operation_error::AgentOperationError::ModelFundingUnsupported",
+    "agent_operation_error::AgentOperationError::NoActiveTurn",
+    "agent_operation_error::AgentOperationError::NotFound",
+    "agent_operation_error::AgentOperationError::OutcomeUnavailable",
+    "agent_operation_error::AgentOperationError::PreferencesRevisionMismatch",
+    "agent_operation_error::AgentOperationError::PreviousTurnConflict",
+    "agent_operation_error::AgentOperationError::QueueCapacityExceeded",
+    "agent_operation_error::AgentOperationError::QueueCapacityExceeded::limit",
+    "agent_operation_error::AgentOperationError::RuntimeAttachmentUnavailable",
+    "agent_operation_error::AgentOperationError::RuntimeUnavailable",
+    "agent_operation_error::AgentOperationError::SessionCapacityUnavailable",
+    "agent_operation_error::AgentOperationError::SkillHistoryFull",
+    "agent_operation_error::AgentOperationError::SkillUpgradeDisabled",
+    "agent_operation_error::AgentOperationError::SkillVersionUpgradeUnsupported",
+    "agent_operation_error::AgentOperationError::SkillVersionUpgradeUnsupported::id",
+    "agent_operation_error::AgentOperationError::SkillVersionUpgradeUnsupported::installed",
+    "agent_operation_error::AgentOperationError::SkillVersionUpgradeUnsupported::requested",
+    "agent_operation_error::AgentOperationError::StaleWorkAuthority",
+    "agent_operation_error::AgentOperationError::StatusConflict",
+    "agent_operation_error::AgentOperationError::StatusConflict::status",
+    "agent_operation_error::AgentOperationError::Unavailable",
+    "agent_operation_error::AgentOperationError::code",
+    "agent_operation_error::AgentRuntimeError",
+    "agent_operation_error::AgentRuntimeError::NotFound",
+    "agent_operation_error::AgentRuntimeError::StaleGeneration",
+    "agent_operation_error::AgentRuntimeError::Unavailable",
+    "agent_operation_error::FundingError",
+    "agent_operation_error::FundingError::BindingChanged",
+    "agent_operation_error::FundingError::CheckpointChanged",
+    "agent_operation_error::FundingError::Expired",
+    "agent_operation_error::FundingError::Forbidden",
+    "agent_operation_error::FundingError::Insufficient",
+    "agent_operation_error::FundingError::NoReservation",
+    "agent_operation_error::FundingError::ReconciliationRequired",
+    "agent_operation_error::FundingError::Unavailable",
+    "agent_operation_error::FundingError::Unsupported",
+    "agent_operation_error::funding_operation_error",
+    "agent_work_authority",
+    "agent_work_authority::AgentWorkAuthority",
+    "agent_work_authority::AgentWorkAuthority::fence",
+    "agent_work_authority::AgentWorkAuthority::holder",
+    "agent_work_authority::AgentWorkAuthority::new",
+]
 
 [[package.metadata.cma.does]]
 check = "exports"

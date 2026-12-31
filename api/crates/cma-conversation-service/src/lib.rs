@@ -18,14 +18,17 @@ mod agent_settings_recovery;
 mod first_message_dispatch;
 mod first_message_service;
 
+pub use first_message_service::FirstMessageDispatchOutcome;
+
 pub use agent_operation_service::{
     AgentMessageOutcome, AgentOperationReceipt, AgentOperationService, AgentOperationStore,
 };
 
+use cma_sandbox_domain::agent_operation_error::{AgentOperationError, AgentRuntimeError};
 use layer2_core::sandbox::{
-    Agent, AgentApprovalDecision, AgentLogEntry, AgentLogKind, AgentOperationError,
+    Agent, AgentApprovalDecision, AgentLogEntry, AgentLogKind,
     AgentOperationFailure, AgentOperationIntent, AgentOperationRecord,
-    AgentRuntimeError, AgentRuntimeInputSender, AgentRuntimeTarget, AgentSettings, AgentStatus,
+    AgentRuntimeInputSender, AgentRuntimeTarget, AgentSettings, AgentStatus,
     FirstMessageFailure, FirstMessagePurpose, FirstMessageRecord,
     QueuedAgentMessage, Sandbox, TypedFailure, MAX_AGENT_MESSAGE_BYTES, MAX_QUEUED_AGENT_MESSAGES,
 };

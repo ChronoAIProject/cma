@@ -283,7 +283,7 @@ name = "cma-sandbox-domain"
 manifest = "api/crates/cma-sandbox-domain/Cargo.toml"
 service = "agent-manager"
 layer = "sandbox-domain"
-allow = ["cma-types"]
+allow = ["cma-conversation-types", "cma-types"]
 deny = ["getrandom", "mongodb", "reqwest", "tokio"]
 leaf = true
 

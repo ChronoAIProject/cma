@@ -1,0 +1,9 @@
+--- a/src/agent_work_authority_spec.rs
++++ b/src/agent_work_authority_spec.rs
+@@ -8,5 +8,5 @@
+     let valid = has_non_whitespace(holder) && fence > 0;
+     match result {
+-        Ok(authority) => valid && authority.holder@ == holder && authority.fence == fence,
++        Ok(authority) => (valid || fence == 0) && authority.holder@ == holder && authority.fence == fence,
+         Err(AgentOperationError::InvalidRequest(message)) =>
+             !valid && message@ == "agent work authority is invalid"@,

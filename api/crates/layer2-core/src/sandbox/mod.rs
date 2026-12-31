@@ -147,7 +147,6 @@ mod event;
 mod execution;
 mod failed_provision;
 mod first_message;
-mod first_message_service;
 pub use failed_provision::SandboxFailedRuntimeProvision;
 mod hierarchy;
 mod home;
@@ -370,7 +369,7 @@ pub use first_message::{
     FirstMessageDelivery, FirstMessageFailure, FirstMessagePreparation, FirstMessagePurpose,
     FirstMessageRecord, MAX_FIRST_MESSAGE_BYTES,
 };
-pub use first_message_service::{AgentWorkAuthority, FirstMessageDispatchOutcome};
+pub use cma_sandbox_domain::agent_work_authority::AgentWorkAuthority;
 pub use hierarchy::{
     AgentHierarchySummary, HierarchyCounts, HierarchyReadError, HierarchyReadService,
     HierarchyReadStore, OwnerSandboxQuery, SandboxAgentLineage, SandboxDetailPhase,

@@ -211,3 +211,4 @@ pub fn check_destructive_admission() {
 include!("pause_client.rs");
 mod agent_records_client;
 mod budget_error_client;
+mod agent_work_authority_client;
