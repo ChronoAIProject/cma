@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/selection/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/selection/rules.rs
+@@ -63,3 +63,3 @@
+ pub fn replacement_allowed(publication: bool, enabled: bool, permitted: bool) -> bool {
+-    publication && enabled && permitted
++    publication && permitted
+ }

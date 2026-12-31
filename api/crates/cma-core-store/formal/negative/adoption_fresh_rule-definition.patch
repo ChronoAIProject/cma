@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/selection/rules_spec.rs
++++ b/src/agent_worker_transaction/pending_adoption/selection/rules_spec.rs
+@@ -29,3 +29,3 @@
+     } else {
+-        result is None
++        true
+     }

@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/staging/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/staging/rules.rs
+@@ -79,3 +79,3 @@
+         (false, false) => GateStep::Skip,
+-        (false, true) => GateStep::Refuse,
++        (false, true) => GateStep::Skip,
+     }

@@ -1497,6 +1497,14 @@ mod sign_in_publication;
 mod pending_adoption;
 #[path = "boundary/adoption_retirement.rs"]
 mod adoption_retirement;
+#[path = "boundary/adoption_store.rs"]
+mod adoption_store;
+#[path = "boundary/adoption_selection.rs"]
+mod adoption_selection;
+#[path = "boundary/adoption_prepared.rs"]
+mod adoption_prepared;
+#[path = "boundary/adoption_staging.rs"]
+mod adoption_staging;
 #[path = "boundary/inspection_settlement.rs"]
 mod inspection_settlement;
 #[path = "boundary/agent_lifecycle_startup.rs"]

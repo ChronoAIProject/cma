@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/selection/rules_spec.rs
++++ b/src/agent_worker_transaction/pending_adoption/selection/rules_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn adoption_replay_rule<R>(recorded: Option<R>, result: bool) -> bool {
+-    result <==> recorded is Some
++    recorded is Some ==> result
+ }

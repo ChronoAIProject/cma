@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/selection/rules.rs
++++ b/src/agent_worker_transaction/pending_adoption/selection/rules.rs
+@@ -107,3 +107,3 @@
+ pub fn ordinary_capacity(capacity: AppendCapacity) -> bool {
+-    matches!(capacity, AppendCapacity::Normal)
++    !matches!(capacity, AppendCapacity::Delete)
+ }

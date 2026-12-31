@@ -71,7 +71,7 @@ fn restarting() -> Agent {
     agent
 }
 
-fn publication(current: &Agent, agent_logs: Vec<AgentLogKind>) -> AgentWorkMutation {
+pub(super) fn publication(current: &Agent, agent_logs: Vec<AgentLogKind>) -> AgentWorkMutation {
     let mut next = current.clone();
     next.status = AgentStatus::Ready;
     next.hydrate_operation_lease(None);
@@ -87,7 +87,7 @@ fn publication(current: &Agent, agent_logs: Vec<AgentLogKind>) -> AgentWorkMutat
     }
 }
 
-fn opened(from: AgentStatus, to: AgentStatus) -> Vec<AgentLogKind> {
+pub(super) fn opened(from: AgentStatus, to: AgentStatus) -> Vec<AgentLogKind> {
     vec![
         AgentLogKind::ConversationOpened {
             conversation_id: "conversation".into(),
@@ -124,7 +124,7 @@ fn worktree(agent: &Agent) -> Worktree {
 }
 
 /// The row of the peer carries only the revision; the application decodes its own Sandbox rows.
-fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError> {
+pub(super) fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError> {
     let revision = row
         .get_i64("revision")
         .map_err(|_| SandboxStoreError::Corrupt("sandbox fixture".into()))?;
@@ -134,7 +134,7 @@ fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError> {
 }
 
 /// The stored parents in the order in which they are read.
-fn parents(agent: &Agent) -> [Option<Document>; 3] {
+pub(super) fn parents(agent: &Agent) -> [Option<Document>; 3] {
     [
         Some(doc! {"_id": agent.sandbox_id.as_str(), "revision": sandbox().revision as i64}),
         Some(workspace_document(&workspace()).unwrap()),
@@ -662,7 +662,7 @@ async fn retired(agent: &Agent) -> Document {
     doc! {FIELD: witness.document().ok().unwrap()}
 }
 
-fn gate(name: GateName, agent: &Agent) -> Document {
+pub(super) fn gate(name: GateName, agent: &Agent) -> Document {
     serialize_to_document(&GateRecord {
         name,
         format_version: 1,

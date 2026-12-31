@@ -250,7 +250,7 @@ mod writer_projection;
 pub(in crate::store) mod writer_reconcile {
     //! Name the shared receipt readback for the existing application callers.
     pub(in crate::store) use cma_core_store::agent_log_segments::{
-        writer_readback::{reconcile, reconcile_scoped, reconcile_transaction, replay, retained},
+        writer_readback::{reconcile, reconcile_transaction, replay, retained},
         writer_reconcile::Outcome,
     };
 }

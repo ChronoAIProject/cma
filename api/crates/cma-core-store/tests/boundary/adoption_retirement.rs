@@ -260,9 +260,12 @@ async fn an_unwritten_retirement_is_aborted() {
     assert!(!retirement_written(Some(false)));
     assert!(!retirement_written(None));
 
-    let mut other = witness();
-    other.fence += 1;
-    other.key = format!("{}:{}", other.key.rsplit_once(':').unwrap().0, other.fence);
+    let mut other = witness().document().ok().unwrap();
+    let fence = other.get_i64("fence").unwrap() + 1;
+    let key = other.get_str("key").unwrap().rsplit_once(':').unwrap().0;
+    let key = format!("{key}:{fence}");
+    other.insert("fence", fence);
+    other.insert("key", key);
     let mixed = with("agent_log_format", FORMAT);
     let mut segmented = mixed.clone();
     segmented.insert("document_schema_version", 2_i64);
@@ -279,11 +282,7 @@ async fn an_unwritten_retirement_is_aborted() {
         ("mixed format", Some(mixed), &failed),
         ("segmented", Some(segmented), &changed),
         ("without witness", Some(bare), &changed),
-        (
-            "other witness",
-            Some(with(FIELD, other.document().ok().unwrap())),
-            &changed,
-        ),
+        ("other witness", Some(with(FIELD, other)), &changed),
         ("later revision", Some(with("revision", 99_i64)), &changed),
     ] {
         let answers = Answers {

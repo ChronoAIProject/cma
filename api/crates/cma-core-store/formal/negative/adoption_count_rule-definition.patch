@@ -1,0 +1,7 @@
+--- a/src/agent_worker_transaction/pending_adoption/selection/rules_spec.rs
++++ b/src/agent_worker_transaction/pending_adoption/selection/rules_spec.rs
+@@ -57,3 +57,3 @@
+         Some(false) => result.0 is Skipped && result.1 is Observed,
+-        None => result.0 is Blocked && result.1 is Refused,
++        None => true,
+     }

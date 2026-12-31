@@ -2,8 +2,11 @@
 use layer2_core::sandbox::{store::AgentWorkMutation, Agent, AgentLogKind};
 
 pub mod lineage;
+pub mod prepared;
 pub mod retirement;
 pub mod rules;
+pub mod selection;
+pub mod staging;
 use rules::{adoptable, Change, PublishedEvents, Publisher, WorkerLease};
 
 /// Whether this publication may adopt the log of its Agent.

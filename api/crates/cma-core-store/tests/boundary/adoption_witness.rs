@@ -85,7 +85,7 @@ fn with(witness: &Witness, field: &str, value: impl Into<Bson>) -> Document {
     doc! {FIELD: stored}
 }
 
-fn in_state(witness: &Witness, state: State) -> Witness {
+pub(super) fn in_state(witness: &Witness, state: State) -> Witness {
     let mut witness = witness.clone();
     witness.state = state;
     witness

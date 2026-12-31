@@ -491,7 +491,7 @@ async fn apply_publication_observed(
         None => None,
     };
     if let (Some(adoption), Some(event)) = (guards.adoption, &event) {
-        adoption.bind_sandbox_event(store, event, session).await?;
+        adoption.bind_sandbox_event(store.core(), event, session).await?;
     }
     // The retired StopAgents wake registration was removed from the assembly.
     // Keep the receipt field for the publication transaction's compatibility
