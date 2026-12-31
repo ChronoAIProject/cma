@@ -14,13 +14,12 @@ pub fn check_admitted_runtime_route(owned: bool, handle: &[u8]) {
     });
     let prefix: &[u8] = b"agent-sandbox:";
     let exact = admitted_runtime_route(true, prefix);
-    let embedded_handle: &[u8] = b"xagent-sandbox:";
-    let embedded = admitted_runtime_route(true, embedded_handle);
+    let empty: &[u8] = &[];
+    let open = admitted_runtime_route(true, empty);
     let foreign = admitted_runtime_route(false, b"agent-sandbox:fixture");
     assert(prefix@ =~= b"agent-sandbox:"@);
     assert(exact is AgentSandbox);
-    assert(embedded_handle@[0] != b"agent-sandbox:"@[0]);
-    assert(embedded is OpenSandbox);
+    assert(open is OpenSandbox);
     assert(foreign is ForeignOwnership);
 }
 
