@@ -74,8 +74,8 @@ impl CoreStore {
             };
             let stored = match row {
                 Some(row) => {
-                    let format = read_format(&row).map_err(ApplyError::Domain)?;
-                    Some((row, format.is_some()))
+                    let segmented = read_format(&row).map_err(ApplyError::Domain)?.is_some();
+                    Some((row, segmented))
                 }
                 None => None,
             };
