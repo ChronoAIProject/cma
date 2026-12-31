@@ -19,6 +19,9 @@
 }
 
 .header h2 {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
   margin: 0;
   font: var(--dsw-font-base-strong-16);
 }
@@ -44,6 +47,7 @@
 }
 
 .services {
+  overflow-wrap: anywhere;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -189,6 +193,13 @@
   flex: none;
   justify-content: flex-end;
   gap: 8px;
+}
+
+@media (min-width: 481px) and (min-height: 481px) {
+  .header h2 {
+    max-height: 20dvh;
+    overflow: auto;
+  }
 }
 
 @media (min-width: 861px) {

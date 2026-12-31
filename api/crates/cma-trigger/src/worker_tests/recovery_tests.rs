@@ -290,6 +290,10 @@ async fn reused_paused_sandbox_reblocks_until_revive_becomes_active() {
         reblocked.blocked_reason,
         Some(LaunchBlockedReason::SandboxPausedReviving)
     );
+    assert_eq!(reblocked.event_head, blocked.event_head);
+    assert_eq!(reblocked.steps, blocked.steps);
+    assert_eq!(reblocked.work.next_fence, blocked.work.next_fence + 1);
+    assert!(reblocked.work.lease.is_none());
     assert!(reblocked.revision > blocked_revision);
 
     harness.driver.mutate_sandbox(&sandbox_id, |sandbox| {
@@ -298,6 +302,7 @@ async fn reused_paused_sandbox_reblocks_until_revive_becomes_active() {
     harness.run(4).await;
     let resumed = harness.launch();
     assert_eq!(resumed.blocked_reason, None);
+    assert!(resumed.event_head > reblocked.event_head);
     assert_eq!(resumed.state, LaunchState::WorkspacePending);
     let calls = harness.driver.calls();
     assert_eq!(calls.len(), 1);

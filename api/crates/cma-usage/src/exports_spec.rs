@@ -15,3 +15,7 @@ pub use crate::sandbox_metrics::aggregate_rules::{
     SeriesSelection,
 };
 pub use crate::sandbox_usage_evidence::quantize::scaled_half_even_bits;
+pub use crate::sandbox_metrics::allocation::revision_chain::RevisionChain;
+pub mod allocation_midnight {
+    pub use crate::sandbox_metrics::allocation::midnight::*;
+}

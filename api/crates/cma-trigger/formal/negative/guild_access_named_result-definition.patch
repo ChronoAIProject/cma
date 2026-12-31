@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -927,3 +927,3 @@
+ pub open spec fn guild_access_named_result(requests: usize, result: bool) -> bool {
+-    result == (1 <= requests <= 16)
++    result ==> requests >= 1
+ }

@@ -49,6 +49,21 @@ fn guild_question_records_read_old_rows_and_recover_both_sides_of_a_pause() {
     assert_eq!(read(document.clone()).unwrap().ending, Some(wait));
     document.get_document_mut("ending").unwrap().remove("word");
     assert!(read(document).is_none());
+
+    let wait = GuildRunEnding {
+        key: "pause-two".into(),
+        end: GuildRunEnd::WaitingForAccess {
+            requests: vec!["aar_one".into()],
+        },
+        tokens: None,
+    };
+    let mut document = row();
+    document.insert("phase", "finishing");
+    document.insert("ending", ending(&wait));
+    assert_eq!(read(document.clone()).unwrap().ending, Some(wait));
+    let stored = document.get_document_mut("ending").unwrap();
+    stored.remove("requests");
+    assert!(read(document).is_none());
 }
 
 #[test]

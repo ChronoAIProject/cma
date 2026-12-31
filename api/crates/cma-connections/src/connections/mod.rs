@@ -35,7 +35,10 @@ fn ingress_plan(
 #[cfg(feature = "test-support")]
 pub mod test_support {
     pub use super::browser::repository_access::{report, RepositoryAccessRequest};
-    pub use super::browser::tests::{authorization_fixture, repository_fixture, repository_target};
+    pub use super::browser::tests::{
+        authorization_fixture, changing_authorization_fixture, repository_fixture,
+        repository_target,
+    };
     pub use super::targets::scope::resolve;
 }
 

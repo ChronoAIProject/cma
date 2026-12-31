@@ -10,6 +10,7 @@ mod capacity_scheduler;
 mod composition;
 mod credential;
 pub(crate) mod funding;
+pub(crate) mod lifecycle_diagnostics;
 mod lifecycle_failure;
 pub(crate) use lifecycle_failure::{discovery_batch_id, OWNED_AGENT_DISCOVERY_DEADLINE};
 pub(crate) mod ownership_retry_hint;

@@ -67,3 +67,25 @@ async fn focused_discovery_explains_bearer_eligibility_and_credential_bound_reco
         );
     }
 }
+
+#[test]
+fn both_contracts_explain_how_to_follow_the_original_service_request() {
+    for contract in [full(), document()] {
+        let description = contract["info"]["description"].as_str().unwrap();
+        for fragment in [
+            "model_credits_management_url",
+            "GET /auth/service-authorization",
+            "unsupported_credential",
+            "management_url",
+            "POST /auth/service-authorization/start",
+            "skill_catalog",
+            "previous `owner_url` unchanged",
+            "authorization_changed",
+            "authorization_required",
+            "authorization_unknown",
+            "Only `authorized` confirms all requested services",
+        ] {
+            assert!(description.contains(fragment), "missing {fragment}");
+        }
+    }
+}

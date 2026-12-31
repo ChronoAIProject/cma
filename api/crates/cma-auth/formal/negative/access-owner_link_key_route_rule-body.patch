@@ -1,0 +1,7 @@
+--- a/src/account_access_rules.rs
++++ b/src/account_access_rules.rs
+@@ -243,3 +243,3 @@
+     (method == "GET" && path == "/auth/service-authorization")
+-        || (method == "POST" && path == "/auth/service-authorization/start")
++        || path == "/auth/service-authorization/start"
+ }

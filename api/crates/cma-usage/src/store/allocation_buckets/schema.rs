@@ -11,6 +11,7 @@ impl DayBucket {
         }
         let mut document = doc! {
             "_id": self.key(), "document_schema_version": 1_i64,
+            "projection_version": allocation::PROJECTION_VERSION,
             "sandbox_id": &self.sandbox_id, "owner": &self.owner,
             "day": self.day as i64, "revision": self.revision as i64,
             "cutoff": self.total.range.to as i64,
@@ -42,6 +43,7 @@ impl DayBucket {
                 return Err(MetricsError::Unavailable);
             }
         }
+        bucket.attach_revision_evidence(document)?;
         bucket.boundary = boundary::Boundary::read(document, &bucket)?;
         Ok(bucket)
     }

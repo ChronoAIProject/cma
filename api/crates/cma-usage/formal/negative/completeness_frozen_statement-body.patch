@@ -1,0 +1,6 @@
+--- a/src/completeness_delivery.rs
++++ b/src/completeness_delivery.rs
+@@ -16,3 +16,2 @@
+         && first_difference(stored.digest, stored.computed_digest).is_none()
+-        && first_difference(stored.canonical, stored.encoded).is_none()
+     {
