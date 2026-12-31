@@ -114,7 +114,7 @@ mod sandbox_owner;
 mod sign_in_retention;
 mod startup_timing;
 mod subscriptions;
-// formal: blocked — Project the original unavailable category and timeout detail into the moved retry driver. | Layer 3 AdapterError and Tokio | Keep exact diagnostics and permission refusal. | changed_authority_stops_retry_even_after_a_transient_failure
+// formal: blocked — Project the original unavailable category and timeout detail into the moved retry driver. | Layer 3 AdapterError and Tokio | Keep exact diagnostics and permission refusal. | tool_confirmation_tests::only_unavailable_retries_for_every_adapter_error
 async fn confirm_agent_tool<F, Fut>(operation: F) -> crate::Result<()>
 where
     F: FnMut() -> Fut,
@@ -122,7 +122,10 @@ where
 {
     cma_sandbox_adapter::tool_confirmation::confirm(
         operation,
-        |error| matches!(error, crate::AdapterError::Unavailable(_)),
+        |error| matches!(
+            crate::agent_sandbox::relay_readiness_retry::relay_error_kind(error),
+            cma_sandbox_adapter::relay_readiness_retry_policy::RelayErrorKind::Unavailable
+        ),
         || crate::AdapterError::Unavailable("completed Agent tool confirmation timed out".into()),
     )
     .await

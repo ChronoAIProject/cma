@@ -158,7 +158,7 @@ where
 }
 
 // formal: blocked — Project the original Layer 3 error variants into retry and trace categories. | Layer 3 AdapterError | Only Unavailable can retry. Rejected and RuntimeCapacity retain distinct trace labels. | relay_readiness_error_kind_preserves_existing_variants
-fn relay_error_kind(error: &AdapterError) -> RelayErrorKind {
+pub(crate) fn relay_error_kind(error: &AdapterError) -> RelayErrorKind {
     match error {
         AdapterError::Unavailable(_) => RelayErrorKind::Unavailable,
         AdapterError::Rejected(_) => RelayErrorKind::Rejected,
@@ -214,6 +214,17 @@ fn relay_readiness_error_kind_preserves_existing_variants() {
         })),
         RelayErrorKind::Capacity
     ));
+    let other = relay_other_error_examples();
+    for error in other {
+        assert!(
+            matches!(relay_error_kind(&error), RelayErrorKind::Other),
+            "{error:?}"
+        );
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn relay_other_error_examples() -> [AdapterError; 25] {
     use crate::{
         agent_sandbox::NativeClaimGuardReason,
         error::{RuntimeContractMismatch, RuntimeTargetStartupExit},
@@ -223,7 +234,7 @@ fn relay_readiness_error_kind_preserves_existing_variants() {
         AgentSkillUpgradeRefusal, InitializeWorkspaceFailureEvidence,
     };
 
-    let other = [
+    [
         AdapterError::PromptNotWritten("prompt".into()),
         AdapterError::InputAuthorityUnavailable("authority".into()),
         AdapterError::DesktopStarting,
@@ -273,11 +284,5 @@ fn relay_readiness_error_kind_preserves_existing_variants() {
             exit_code: 2,
             reason: None,
         }),
-    ];
-    for error in other {
-        assert!(
-            matches!(relay_error_kind(&error), RelayErrorKind::Other),
-            "{error:?}"
-        );
-    }
+    ]
 }
