@@ -4,6 +4,9 @@
 //! orphaned. The runtime can retain its managed group leader until the
 //! guardian proves it has reaped every descendant.
 
+use cma_runtime::desktop_lifecycle::{
+    desktop_descendant_target, desktop_reap_step, desktop_signal_error, DesktopReapStep,
+};
 use std::io::{self, Read as _, Write as _};
 use std::process::Stdio;
 use std::time::Duration;
@@ -128,33 +131,32 @@ fn report(event: u8) -> Result<(), String> {
         .map_err(|error| format!("write desktop guardian status: {error}"))
 }
 
+// formal: core — Apply the checked descendant selection, signal error and wait observations. | desktop_lifecycle::desktop_reap_step
 async fn reap_descendants() -> Result<(), String> {
-    let guardian = i32::try_from(std::process::id()).map_err(|_| "invalid guardian PID")?;
+    let guardian = cma_runtime::desktop_process_identity::desktop_managed_pid(std::process::id())
+        .ok_or("invalid guardian PID")?;
     loop {
         for (pid, record) in crate::writer_process::process_table()? {
-            if record.parent == guardian && !matches!(record.state, 'Z' | 'X') {
+            if let Some(pid) = desktop_descendant_target(guardian, pid, record.parent, record.state)
+            {
                 // This process alone reaps its adopted children. A child
                 // discovered here still owns its PID while we signal it.
-                if unsafe { libc::kill(pid, libc::SIGKILL) } == -1 {
-                    let error = io::Error::last_os_error();
-                    if error.raw_os_error() != Some(libc::ESRCH) {
-                        return Err(format!("stop desktop descendant: {error}"));
-                    }
+                let status = unsafe { libc::kill(pid, libc::SIGKILL) };
+                let error = io::Error::last_os_error();
+                if desktop_signal_error(status, error.raw_os_error(), libc::ESRCH) {
+                    return Err(format!("stop desktop descendant: {error}"));
                 }
             }
         }
         loop {
-            match unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) } {
-                pid if pid > 0 => continue,
-                0 => break,
-                _ => {
-                    let error = io::Error::last_os_error();
-                    match error.raw_os_error() {
-                        Some(libc::ECHILD) => return Ok(()),
-                        Some(libc::EINTR) => continue,
-                        _ => return Err(format!("reap desktop descendant: {error}")),
-                    }
-                }
+            let status = unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) };
+            let error = io::Error::last_os_error();
+            // waitpid(2) uses ECHILD after reaping and EINTR when interrupted.
+            match desktop_reap_step(status, error.raw_os_error(), libc::ECHILD, libc::EINTR) {
+                DesktopReapStep::Retry => continue,
+                DesktopReapStep::ObserveAgain => break,
+                DesktopReapStep::Complete => return Ok(()),
+                DesktopReapStep::Refuse => return Err(format!("reap desktop descendant: {error}")),
             }
         }
         tokio::time::sleep(POLL_INTERVAL).await;

@@ -1,3 +1,9 @@
+use cma_runtime::desktop_lifecycle::{
+    desktop_cleanup, desktop_end_observed, desktop_launch_owner, desktop_publish_generation,
+    desktop_ready_deadline, desktop_restart_failure, desktop_restart_visibility,
+    desktop_retry_ready, desktop_start_outcome, DesktopCleanup, DesktopLaunchOwner,
+    DesktopRetryWake, DesktopStartOutcome,
+};
 use std::{future::Future, time::Duration};
 
 use cma_runtime::desktop_process_identity::desktop_process_stamp;
@@ -17,11 +23,7 @@ enum State {
     Failed,
 }
 
-enum ProcessOwner {
-    Starting,
-    Running(JoinHandle<()>),
-    Stopped,
-}
+type ProcessOwner = DesktopLaunchOwner<JoinHandle<()>>;
 
 pub(crate) struct Supervision {
     config: RuntimeConfig,
@@ -82,7 +84,7 @@ impl Supervision {
         Fut: Future<Output = crate::failure::Result<Option<DesktopProcess>>> + Send + 'static,
     {
         let mut owner = self.owner.lock().await;
-        if !matches!(*owner, ProcessOwner::Starting) || *self.shutdown.borrow() {
+        if !desktop_launch_owner(&*owner) || *self.shutdown.borrow() {
             return;
         }
         let mut driver = Recovery {
@@ -98,10 +100,10 @@ impl Supervision {
                 return;
             }
             let mut launch = move || launch(gate.clone());
-            match launch().await {
-                Ok(Some(initial)) => driver.run(initial, launch, None).await,
-                Ok(None) => {}
-                Err(error) => {
+            match desktop_start_outcome(launch().await) {
+                DesktopStartOutcome::Started(initial) => driver.run(initial, launch, None).await,
+                DesktopStartOutcome::Stopped => {}
+                DesktopStartOutcome::Failed(error) => {
                     tracing::error!(?error, "initial desktop could not launch");
                     driver.state.send_replace(State::Failed);
                 }
@@ -153,12 +155,7 @@ struct Recovery {
     startup_limit: Duration,
 }
 
-enum End {
-    Exit,
-    StartupTimeout,
-    Shutdown,
-    Uncertain(String),
-}
+type End = cma_runtime::desktop_lifecycle::DesktopEnd<String>;
 
 impl Recovery {
     async fn run<Fut>(
@@ -172,25 +169,26 @@ impl Recovery {
         let mut next = Ok(Some(initial));
         let mut attempt = 0_u64;
         loop {
-            let retry = match next {
-                Ok(Some(mut child)) => {
+            let retry = match desktop_start_outcome(next) {
+                DesktopStartOutcome::Started(mut child) => {
                     self.identity.send_replace(child.live_process_identity());
                     let (end, ready_since) =
                         self.drive(&mut child, attempt, first_ready.take()).await;
                     let failed_at = Instant::now();
-                    let delay = match &end {
-                        End::Exit | End::StartupTimeout => {
-                            self.record_failure(failed_at, ready_since)
-                        }
-                        _ => None,
+                    let delay = if desktop_restart_failure(&end) {
+                        self.record_failure(failed_at, ready_since)
+                    } else {
+                        None
                     };
-                    if delay.is_some() || matches!(end, End::Shutdown) {
+                    if desktop_restart_visibility(&end, &delay) {
                         self.state.send_replace(State::Restarting);
                     }
                     self.identity.send_replace(None);
-                    let result = match &end {
-                        End::Uncertain(error) => Err(error.clone()),
-                        _ => child.finish(matches!(end, End::Exit)).await,
+                    let result = match desktop_cleanup(&end) {
+                        DesktopCleanup::Fence(error) => Err(error.clone()),
+                        DesktopCleanup::ConfirmReaped { wait_for_stop } => {
+                            child.finish(!wait_for_stop).await
+                        }
                     };
                     if let Err(error) = result {
                         self.state.send_replace(State::Failed);
@@ -215,8 +213,8 @@ impl Recovery {
                     }
                     delay
                 }
-                Ok(None) => return,
-                Err(error) => {
+                DesktopStartOutcome::Stopped => return,
+                DesktopStartOutcome::Failed(error) => {
                     tracing::warn!(%error, attempt, "replacement desktop did not start");
                     self.record_failure(Instant::now(), None)
                 }
@@ -269,11 +267,10 @@ impl Recovery {
                 )
                 .await
                 {
-                    return if Instant::now() < deadline {
-                        Ok(listener)
-                    } else {
-                        Err(End::StartupTimeout)
-                    };
+                    let remaining = deadline
+                        .checked_duration_since(Instant::now())
+                        .map(|time| time.as_nanos());
+                    return desktop_ready_deadline(listener, remaining).ok_or(End::StartupTimeout);
                 }
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
@@ -322,7 +319,7 @@ impl Recovery {
         let (generation, owner) = DesktopGeneration::supervised(token, listener);
         {
             let shutdown = self.shutdown.borrow();
-            if *shutdown {
+            if !desktop_publish_generation(*shutdown) {
                 return (End::Shutdown, None);
             }
             self.state.send_replace(State::Ready(generation));
@@ -340,23 +337,23 @@ impl Recovery {
     }
 }
 
+// formal: core — Apply the checked guardian exit observation. | desktop_lifecycle::desktop_end_observed
 fn observed(result: Result<(), String>) -> End {
-    match result {
-        Ok(()) => End::Exit,
-        Err(error) => End::Uncertain(error),
-    }
+    desktop_end_observed(result)
 }
 
 async fn stopped(mut shutdown: watch::Receiver<bool>) {
     let _ = shutdown.wait_for(|stopped| *stopped).await;
 }
 
+// formal: core — Preserve shutdown priority and apply the selected native wake reason. | desktop_lifecycle::desktop_retry_ready
 async fn wait_to_retry(shutdown: watch::Receiver<bool>, delay: Duration) -> bool {
-    tokio::select! {
+    let wake = tokio::select! {
         biased;
-        () = stopped(shutdown) => false,
-        () = tokio::time::sleep(delay) => true,
-    }
+        () = stopped(shutdown) => DesktopRetryWake::Stopped,
+        () = tokio::time::sleep(delay) => DesktopRetryWake::Elapsed,
+    };
+    desktop_retry_ready(wake)
 }
 
 #[cfg(test)]

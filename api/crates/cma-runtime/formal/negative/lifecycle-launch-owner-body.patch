@@ -1,0 +1,5 @@
+--- a/src/desktop_process/lifecycle.rs
++++ b/src/desktop_process/lifecycle.rs
+@@ -82,1 +82,1 @@
+-    matches!(owner, DesktopLaunchOwner::Starting)
++    matches!(owner, DesktopLaunchOwner::Running(_))

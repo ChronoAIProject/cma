@@ -1,0 +1,5 @@
+--- a/src/desktop_process/lifecycle.rs
++++ b/src/desktop_process/lifecycle.rs
+@@ -161,1 +161,1 @@
+-        return DesktopDropStep::CloseGuardian;
++        return DesktopDropStep::Release;

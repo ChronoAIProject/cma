@@ -1,3 +1,6 @@
+use cma_runtime::desktop_lifecycle::{
+    desktop_publish_generation, desktop_start_outcome, DesktopStartOutcome,
+};
 use std::future::Future;
 use std::sync::{Arc, Mutex as SyncMutex};
 use std::time::Duration;
@@ -145,14 +148,14 @@ impl LegacyDesktop {
         *startup = Some(tokio::spawn(async move {
             let started = Instant::now();
             if let Some(launch) = launch {
-                match launch.await {
-                    Ok(Some(child)) => {
+                match desktop_start_outcome(launch.await) {
+                    DesktopStartOutcome::Started(child) => {
                         *process
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(child);
                     }
-                    Ok(None) => return,
-                    Err(error) => {
+                    DesktopStartOutcome::Stopped => return,
+                    DesktopStartOutcome::Failed(error) => {
                         tracing::error!(?error, "initial desktop could not launch");
                         state.send_replace(LegacyState::Failed);
                         return;
@@ -194,7 +197,7 @@ impl LegacyDesktop {
                     let (generation, owner) = DesktopGeneration::legacy(token).with_invalidation();
                     {
                         let stopped_flag = shutdown.borrow();
-                        if *stopped_flag {
+                        if !desktop_publish_generation(*stopped_flag) {
                             drop_process(&process);
                             return;
                         }

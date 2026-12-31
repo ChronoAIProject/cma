@@ -1,0 +1,5 @@
+--- a/src/desktop_process/lifecycle.rs
++++ b/src/desktop_process/lifecycle.rs
+@@ -146,1 +146,1 @@
+-    status == -1 && errno != Some(missing)
++    status == -1

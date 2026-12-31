@@ -1194,6 +1194,63 @@ items = [
     "desktop_floor_observation::PoisonFloor::deadline",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select desktop process lifecycle outcomes from native observations."
+items = [
+    "desktop_lifecycle",
+    "desktop_lifecycle::DesktopEnd",
+    "desktop_lifecycle::desktop_end_observed",
+    "desktop_lifecycle::desktop_restart_failure",
+    "desktop_lifecycle::desktop_restart_visibility",
+    "desktop_lifecycle::DesktopCleanup",
+    "desktop_lifecycle::desktop_cleanup",
+    "desktop_lifecycle::DesktopStartOutcome",
+    "desktop_lifecycle::desktop_start_outcome",
+    "desktop_lifecycle::DesktopLaunchOwner",
+    "desktop_lifecycle::desktop_launch_owner",
+    "desktop_lifecycle::desktop_ready_deadline",
+    "desktop_lifecycle::desktop_publish_generation",
+    "desktop_lifecycle::DesktopReapStep",
+    "desktop_lifecycle::desktop_reap_step",
+    "desktop_lifecycle::desktop_descendant_target",
+    "desktop_lifecycle::desktop_signal_error",
+    "desktop_lifecycle::DesktopDropStep",
+    "desktop_lifecycle::desktop_drop_target",
+    "desktop_lifecycle::desktop_cleanup_events",
+    "desktop_lifecycle::desktop_guardian_success",
+    "desktop_lifecycle::DesktopRetryWake",
+    "desktop_lifecycle::desktop_retry_ready",
+    "desktop_lifecycle::DesktopEnd::Exit",
+    "desktop_lifecycle::DesktopEnd::StartupTimeout",
+    "desktop_lifecycle::DesktopEnd::Shutdown",
+    "desktop_lifecycle::DesktopEnd::Uncertain",
+    "desktop_lifecycle::DesktopEnd::Uncertain::0",
+    "desktop_lifecycle::DesktopCleanup::ConfirmReaped",
+    "desktop_lifecycle::DesktopCleanup::ConfirmReaped::wait_for_stop",
+    "desktop_lifecycle::DesktopCleanup::Fence",
+    "desktop_lifecycle::DesktopCleanup::Fence::0",
+    "desktop_lifecycle::DesktopStartOutcome::Started",
+    "desktop_lifecycle::DesktopStartOutcome::Started::0",
+    "desktop_lifecycle::DesktopStartOutcome::Stopped",
+    "desktop_lifecycle::DesktopStartOutcome::Failed",
+    "desktop_lifecycle::DesktopStartOutcome::Failed::0",
+    "desktop_lifecycle::DesktopLaunchOwner::Starting",
+    "desktop_lifecycle::DesktopLaunchOwner::Running",
+    "desktop_lifecycle::DesktopLaunchOwner::Running::0",
+    "desktop_lifecycle::DesktopLaunchOwner::Stopped",
+    "desktop_lifecycle::DesktopReapStep::Retry",
+    "desktop_lifecycle::DesktopReapStep::ObserveAgain",
+    "desktop_lifecycle::DesktopReapStep::Complete",
+    "desktop_lifecycle::DesktopReapStep::Refuse",
+    "desktop_lifecycle::DesktopDropStep::CloseGuardian",
+    "desktop_lifecycle::DesktopDropStep::Signal",
+    "desktop_lifecycle::DesktopDropStep::Signal::0",
+    "desktop_lifecycle::DesktopDropStep::Release",
+    "desktop_lifecycle::DesktopRetryWake::Stopped",
+    "desktop_lifecycle::DesktopRetryWake::Elapsed",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep control-plane storage, Agent Manager public traffic, provider-specific transcript interpretation, and domain admission outside the supervisor."

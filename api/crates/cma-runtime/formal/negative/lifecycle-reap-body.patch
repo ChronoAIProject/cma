@@ -1,0 +1,5 @@
+--- a/src/desktop_process/lifecycle.rs
++++ b/src/desktop_process/lifecycle.rs
+@@ -119,1 +119,1 @@
+-        return DesktopReapStep::ObserveAgain;
++        return DesktopReapStep::Complete;

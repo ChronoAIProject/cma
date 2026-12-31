@@ -1,0 +1,5 @@
+--- a/src/desktop_process/lifecycle_spec.rs
++++ b/src/desktop_process/lifecycle_spec.rs
+@@ -68,1 +68,1 @@
+-    &&& events.1 == reaped
++    &&& events.1 == events.1

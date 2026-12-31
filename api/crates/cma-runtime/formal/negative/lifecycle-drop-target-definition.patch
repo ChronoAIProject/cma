@@ -1,0 +1,5 @@
+--- a/src/desktop_process/lifecycle_spec.rs
++++ b/src/desktop_process/lifecycle_spec.rs
+@@ -62,1 +62,1 @@
+-    &&& step matches DesktopDropStep::Signal(target) ==> (current matches Some(raw) && target as int + raw as int == 0)
++    &&& (step is Signal) ==> current is Some

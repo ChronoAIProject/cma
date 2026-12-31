@@ -1,0 +1,5 @@
+--- a/src/desktop_process/lifecycle.rs
++++ b/src/desktop_process/lifecycle.rs
+@@ -27,1 +27,1 @@
+-    matches!(end, DesktopEnd::Exit | DesktopEnd::StartupTimeout)
++    matches!(end, DesktopEnd::Exit)

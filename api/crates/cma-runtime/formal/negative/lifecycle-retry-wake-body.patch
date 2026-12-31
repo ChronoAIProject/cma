@@ -1,0 +1,5 @@
+--- a/src/desktop_process/lifecycle.rs
++++ b/src/desktop_process/lifecycle.rs
+@@ -194,1 +194,1 @@
+-    matches!(wake, DesktopRetryWake::Elapsed)
++    matches!(wake, DesktopRetryWake::Stopped)

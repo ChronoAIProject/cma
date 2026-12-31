@@ -1,0 +1,5 @@
+--- a/src/desktop_process/lifecycle.rs
++++ b/src/desktop_process/lifecycle.rs
+@@ -32,1 +32,1 @@
+-    delay.is_some() || matches!(end, DesktopEnd::Shutdown)
++    delay.is_some() && matches!(end, DesktopEnd::Shutdown)

@@ -2,15 +2,21 @@
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
-#[cfg(unix)]
-use cma_runtime::desktop_process_identity::{
-    desktop_exit_observed, desktop_group_target, desktop_managed_pid,
+#[cfg(target_os = "linux")]
+use cma_runtime::desktop_lifecycle::{
+    desktop_cleanup_events, desktop_guardian_success, desktop_signal_error,
 };
+#[cfg(unix)]
+use cma_runtime::desktop_lifecycle::{desktop_drop_target, DesktopDropStep};
+#[cfg(unix)]
+use cma_runtime::desktop_process_identity::desktop_exit_observed;
 use cma_runtime::desktop_process_identity::{
     desktop_generation_active, desktop_start_mode, desktop_supervision_flag,
 };
 #[cfg(target_os = "linux")]
-use cma_runtime::desktop_process_identity::{desktop_guardian_event, desktop_process_stamp};
+use cma_runtime::desktop_process_identity::{
+    desktop_group_target, desktop_guardian_event, desktop_managed_pid, desktop_process_stamp,
+};
 use tokio::process::{Child, Command};
 use tokio::sync::watch;
 
@@ -400,6 +406,7 @@ impl DesktopProcess {
     }
 
     #[cfg(target_os = "linux")]
+    // formal: core — Close the guardian input and apply the checked group target and signal outcome. | desktop_lifecycle::desktop_signal_error
     fn fence(&mut self) {
         self.child.stdin.take();
         if let Some(group) = self
@@ -410,31 +417,34 @@ impl DesktopProcess {
         {
             // The unreaped managed leader still anchors this group even when
             // the guardian could not account for helpers in other sessions.
-            if unsafe { libc::kill(group, libc::SIGKILL) } == -1 {
-                let error = std::io::Error::last_os_error();
-                if error.raw_os_error() != Some(libc::ESRCH) {
-                    tracing::warn!(%error, "could not stop fenced desktop group");
-                }
+            // kill(2) reports ESRCH when the target process group no longer exists.
+            let status = unsafe { libc::kill(group, libc::SIGKILL) };
+            let error = std::io::Error::last_os_error();
+            if desktop_signal_error(status, error.raw_os_error(), libc::ESRCH) {
+                tracing::warn!(%error, "could not stop fenced desktop group");
             }
         }
     }
 
     #[cfg(target_os = "linux")]
+    // formal: core — Apply the checked ordered status events and guardian exit result. | desktop_lifecycle::desktop_cleanup_events
     async fn finish(&mut self, observed_stop: bool) -> std::result::Result<(), String> {
         self.child.stdin.take();
         tokio::time::timeout(
             guardian::CLEANUP_LIMIT + std::time::Duration::from_secs(1),
             async {
-                if !observed_stop {
-                    self.stopped().await?;
+                let (stop, reaped) =
+                    desktop_cleanup_events(observed_stop, guardian::STOPPED, guardian::REAPED);
+                if let Some(stop) = stop {
+                    self.guardian_event(stop).await?;
                 }
-                self.guardian_event(guardian::REAPED).await?;
+                self.guardian_event(reaped).await?;
                 let outcome = self
                     .child
                     .wait()
                     .await
                     .map_err(|error| format!("reap desktop guardian: {error}"))?;
-                if !outcome.success() {
+                if !desktop_guardian_success(outcome.code()) {
                     return Err(format!("desktop guardian exited with {outcome}"));
                 }
                 Ok(())
@@ -499,24 +509,25 @@ impl DesktopProcess {
 }
 
 impl Drop for DesktopProcess {
+    // formal: core — Apply the checked guardian close or anchored process-group signal. | desktop_lifecycle::desktop_drop_target
     fn drop(&mut self) {
-        #[cfg(target_os = "linux")]
-        if self.guard_files.is_some() {
-            // The runtime can go away before its async shutdown path runs.
-            // Closing this pipe gives the subreaper custody of that cleanup.
-            self.child.stdin.take();
-            return;
-        }
         #[cfg(unix)]
-        if let Some(group) = self
-            .child
-            .id()
-            .and_then(desktop_managed_pid)
-            .and_then(desktop_group_target)
         {
-            // The child is retained and never reaped while this guard lives,
-            // so its process-group identifier cannot have been reused.
-            unsafe { libc::kill(group, libc::SIGKILL) };
+            #[cfg(target_os = "linux")]
+            let supervised = self.guard_files.is_some();
+            #[cfg(not(target_os = "linux"))]
+            let supervised = false;
+            match desktop_drop_target(supervised, self.child.id()) {
+                DesktopDropStep::CloseGuardian => {
+                    // Closing this pipe hands custody back to the subreaper.
+                    self.child.stdin.take();
+                }
+                DesktopDropStep::Signal(group) => {
+                    // The retained unreaped child prevents group ID reuse.
+                    unsafe { libc::kill(group, libc::SIGKILL) };
+                }
+                DesktopDropStep::Release => {}
+            }
         }
     }
 }

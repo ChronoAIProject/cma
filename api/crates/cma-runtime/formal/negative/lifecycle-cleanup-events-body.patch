@@ -1,0 +1,5 @@
+--- a/src/desktop_process/lifecycle.rs
++++ b/src/desktop_process/lifecycle.rs
+@@ -177,1 +177,1 @@
+-    (if stopped { None } else { Some(stop) }, reaped)
++    (if stopped { None } else { Some(reaped) }, stop)

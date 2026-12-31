@@ -1,0 +1,5 @@
+--- a/src/desktop_process/lifecycle.rs
++++ b/src/desktop_process/lifecycle.rs
+@@ -87,1 +87,1 @@
+-    if crate::desktop_admission::desktop_deadline_current(remaining) {
++    if remaining.is_some() {

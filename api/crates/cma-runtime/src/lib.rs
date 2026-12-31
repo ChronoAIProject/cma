@@ -41,3 +41,5 @@ pub mod writer_map_selection;
 pub mod writer_map_parser;
 #[path = "desktop_ownership/floor_observation.rs"]
 pub mod desktop_floor_observation;
+#[path = "desktop_process/lifecycle.rs"]
+pub mod desktop_lifecycle;

@@ -1,0 +1,5 @@
+--- a/src/desktop_process/lifecycle_spec.rs
++++ b/src/desktop_process/lifecycle_spec.rs
+@@ -20,1 +20,1 @@
+-    &&& step matches DesktopCleanup::ConfirmReaped { wait_for_stop } ==> wait_for_stop == !(end is Exit)
++    &&& step is ConfirmReaped ==> !(end is Uncertain)

@@ -1,0 +1,5 @@
+--- a/src/desktop_process/lifecycle_spec.rs
++++ b/src/desktop_process/lifecycle_spec.rs
+@@ -14,1 +14,1 @@
+-    !restarting <==> (delay is None && !(end is Shutdown))
++    !restarting ==> (delay is None && !(end is Shutdown))

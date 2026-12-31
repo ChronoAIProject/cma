@@ -1919,3 +1919,5 @@ mod writer_map_parser;
 
 #[path = "boundary/desktop_floor_observation.rs"]
 mod desktop_floor_observation;
+#[path = "boundary/desktop_lifecycle.rs"]
+mod desktop_lifecycle;

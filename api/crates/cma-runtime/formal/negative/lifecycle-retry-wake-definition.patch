@@ -1,0 +1,5 @@
+--- a/src/desktop_process/lifecycle_spec.rs
++++ b/src/desktop_process/lifecycle_spec.rs
+@@ -76,1 +76,1 @@
+-    active <==> (wake is Elapsed)
++    active ==> (wake is Elapsed)

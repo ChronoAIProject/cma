@@ -1,0 +1,5 @@
+--- a/src/desktop_process/lifecycle.rs
++++ b/src/desktop_process/lifecycle.rs
+@@ -182,1 +182,1 @@
+-    observed == Some(0)
++    observed.is_some()
