@@ -135,3 +135,5 @@ pub use hosted::context_policy;
 pub use hosted::{home_mount_policy, hosted_home};
 
 pub use hosted::{hosted_provider_tools, provider_tool_policy};
+
+pub use hosted::{hosted_provider_relay, provider_relay_policy};

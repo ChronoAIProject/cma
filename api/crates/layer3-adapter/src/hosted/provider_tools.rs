@@ -1,6 +1,7 @@
 //! Tools admitted from durable provider-binding provenance, independently of channel bridges.
 use crate::{AdapterError, AgentOpenRequest, RuntimeHandle, ToolProxyRequest, ToolProxyStatus};
 
+#[path = "provider_tools/transport_binding.rs"]
 mod transport;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_relay_policy.rs
++++ b/src/hosted/provider_relay_policy.rs
+@@ -77,3 +77,3 @@
+     }
+-    true
++    false
+ }

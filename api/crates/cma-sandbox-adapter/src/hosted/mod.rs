@@ -59,3 +59,7 @@ pub mod home_mount_policy;
 #[path = "adapter_provider_tools.rs"]
 pub mod hosted_provider_tools;
 pub mod provider_tool_policy;
+
+#[path = "provider_tools/transport.rs"]
+pub mod hosted_provider_relay;
+pub mod provider_relay_policy;

@@ -928,3 +928,6 @@ mod hosted_home;
 
 #[path = "boundary/hosted_provider_tools.rs"]
 mod hosted_provider_tools;
+
+#[path = "boundary/hosted_provider_relay.rs"]
+mod hosted_provider_relay;

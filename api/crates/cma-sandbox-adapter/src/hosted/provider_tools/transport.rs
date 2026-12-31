@@ -1,63 +1,60 @@
-//! A distinct, conversation-scoped relay capability; never an issuer credential.
-use super::*;
-use crate::RuntimeCredential;
+//! Render the conversation-scoped provider relay from the original origin and capability.
+
+use cma_runtime_wire::runtime::RuntimeCredential;
+
+use super::provider_relay_policy::{
+    provider_relay_envelope, provider_relay_identity, provider_relay_origin, RelayIdentity,
+    RelayOrigin,
+};
 
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct Relay {
+pub struct ProviderToolRelay {
     pub origin: String,
     pub endpoint: String,
     pub credential: RuntimeCredential,
 }
 
-impl HostedProviderToolBinding {
-    /// Trusted source only: the capability must resolve to this exact provider
-    /// binding, Agent creation, native conversation and runtime incarnation.
-    /// The relay supplies the current issuer credential only on the server.
-    pub fn with_transport(
-        mut self,
-        origin: &str,
-        credential: RuntimeCredential,
-    ) -> crate::Result<Self> {
-        let mut endpoint = url::Url::parse(origin).map_err(|_| invalid())?;
-        if endpoint.scheme() != "https"
-            || endpoint.host_str().is_none()
-            || !endpoint.username().is_empty()
-            || endpoint.password().is_some()
-            || endpoint.query().is_some()
-            || endpoint.fragment().is_some()
-            || !matches!(endpoint.path(), "" | "/")
-            || !valid_capability(credential.expose(), self.provenance_sha256())
-        {
-            return Err(invalid());
-        }
-        let origin = endpoint.to_string();
-        endpoint.set_path("/api/v1/provider-tools");
-        self.relay = Some(Relay {
-            origin,
-            endpoint: endpoint.to_string(),
-            credential,
-        });
-        Ok(self)
+// formal: blocked — Parse and render the original relay URL. | URL parser and opaque Wire credential | Apply provider_relay_origin to the parsed components before checking the actual credential envelope against the held scope. | hosted_provider_relay::relay_preserves_the_original_origin_and_endpoint
+pub fn provider_tool_relay(
+    origin: &str,
+    credential: RuntimeCredential,
+    provenance: &str,
+) -> Option<ProviderToolRelay> {
+    let mut endpoint = url::Url::parse(origin).ok()?;
+    if !provider_relay_origin(RelayOrigin {
+        scheme: endpoint.scheme(),
+        host: endpoint.host_str(),
+        username: endpoint.username(),
+        password: endpoint.password(),
+        query: endpoint.query(),
+        fragment: endpoint.fragment(),
+        path: endpoint.path(),
+    }) || !provider_relay_envelope(credential.expose().as_bytes(), provenance.as_bytes())
+    {
+        return None;
     }
-
-    pub fn transport_origin(&self) -> Option<&str> {
-        self.relay.as_ref().map(|relay| relay.origin.as_str())
-    }
-
-    /// Compare transport independently of the adapter's fresh proxy observation.
-    pub fn same_transport(&self, other: &Self) -> bool {
-        self.relay == other.relay
-    }
+    let origin = endpoint.to_string();
+    endpoint.set_path("/api/v1/provider-tools");
+    Some(ProviderToolRelay {
+        origin,
+        endpoint: endpoint.to_string(),
+        credential,
+    })
 }
 
-fn valid_capability(value: &str, provenance: &str) -> bool {
-    value.strip_prefix("cma_pt_").is_some_and(|parts| {
-        parts.split_once('_').is_some_and(|(scope, signature)| {
-            scope == provenance
-                && signature.len() == 64
-                && signature
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        })
-    })
+// formal: blocked — Borrow every field of each optional relay. | Wire credential projection | Compare the actual optional relay fields through provider_relay_identity. | hosted_provider_relay::relay_identity_includes_every_retained_transport_field
+pub fn same_provider_relay(
+    left: Option<&ProviderToolRelay>,
+    right: Option<&ProviderToolRelay>,
+) -> bool {
+    provider_relay_identity(left.map(relay_identity), right.map(relay_identity))
+}
+
+// formal: blocked — Borrow the exact original relay fields. | Wire credential projection | Forward the actual origin, endpoint and opaque credential text as the equality inputs. | hosted_provider_relay::relay_identity_includes_every_retained_transport_field
+fn relay_identity(relay: &ProviderToolRelay) -> RelayIdentity<'_> {
+    RelayIdentity {
+        origin: &relay.origin,
+        endpoint: &relay.endpoint,
+        credential: relay.credential.expose(),
+    }
 }

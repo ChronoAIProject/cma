@@ -200,3 +200,46 @@ fn provider_relay_rejects_issuer_and_access_credentials_and_other_scopes() {
         "HostedProviderToolBinding(<protected>)"
     );
 }
+
+#[test]
+fn provider_relay_refreshed_transport_matches_only_the_original_fields() {
+    let absent = provider_tool_tests::binding(None, true);
+    let first = absent
+        .clone()
+        .with_transport(
+            "https://fixture.example.test",
+            format!("cma_pt_{}_{}", "a".repeat(64), "a".repeat(64)).into(),
+        )
+        .unwrap();
+    let other_origin = absent
+        .clone()
+        .with_transport(
+            "https://other.example.test",
+            format!("cma_pt_{}_{}", "a".repeat(64), "a".repeat(64)).into(),
+        )
+        .unwrap();
+    let other_credential = absent
+        .clone()
+        .with_transport(
+            "https://fixture.example.test",
+            format!("cma_pt_{}_{}", "a".repeat(64), "b".repeat(64)).into(),
+        )
+        .unwrap();
+    let mut reobserved = first.clone();
+    reobserved
+        .observe(crate::ToolProxyStatus {
+            request: reobserved.scope().3.clone(),
+            boot_id: "c".repeat(32),
+        })
+        .unwrap();
+    assert!(absent.same_transport(&absent));
+    assert!(!absent.same_transport(&first));
+    assert_eq!(
+        first.transport_origin(),
+        Some("https://fixture.example.test/")
+    );
+    assert_ne!(first.observed(), reobserved.observed());
+    assert!(first.same_transport(&reobserved));
+    assert!(!first.same_transport(&other_origin));
+    assert!(!first.same_transport(&other_credential));
+}

@@ -1,0 +1,7 @@
+--- a/src/hosted/provider_relay_policy_spec.rs
++++ b/src/hosted/provider_relay_policy_spec.rs
+@@ -8,3 +8,3 @@
+         &&& origin.password is None
+-        &&& origin.query is None
++        &&& true
+         &&& origin.fragment is None
