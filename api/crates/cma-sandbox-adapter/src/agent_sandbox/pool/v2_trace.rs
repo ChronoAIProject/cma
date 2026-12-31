@@ -59,6 +59,7 @@ impl PoolWriteDecision {
     #[cfg_attr(verus_keep_ghost, verus_spec(result =>
         ensures pool_write_refusal_rule(pool_uid, deleting, held_fence, observed_fence, result)
     ))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn refusal(
         pool_uid: Option<String>,
         deleting: bool,

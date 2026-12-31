@@ -133,7 +133,7 @@ fn pool_deletion_precedes_a_newer_fence_and_equality_allows_replay() {
         "unchanged"
     );
     assert_eq!(
-        cma_sandbox_adapter::agent_sandbox::ProviderWrite::PoolPatch.as_str(),
+        cma_sandbox_adapter::v2_trace::ProviderWrite::PoolPatch.as_str(),
         "pool_patch"
     );
     for fence in [None, Some(7), Some(8)] {

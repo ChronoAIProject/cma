@@ -54,7 +54,6 @@ pub fn check_hosted_runtime_mismatch(
 }
 
 pub fn check_hosted_identity_label(mismatch: HostedRuntimeMismatch) {
-    let result = hosted_identity_label(mismatch);
     let ghost text = match mismatch {
         HostedRuntimeMismatch::Handle => seq!['h', 'a', 'n', 'd', 'l', 'e'],
         HostedRuntimeMismatch::Sandbox => seq!['s', 'a', 'n', 'd', 'b', 'o', 'x'],
@@ -73,6 +72,7 @@ pub fn check_hosted_identity_label(mismatch: HostedRuntimeMismatch) {
         reveal_strlit("contract");
         reveal_strlit("lifecycle");
     }
+    let result = hosted_identity_label(mismatch);
     assert(result@ == text); // checks hosted_identity_label_rule with hosted_identity_policy_client::check_hosted_identity_label in hosted_identity::hosted_runtime_identity_preserves_every_category
     let handle = hosted_identity_label(HostedRuntimeMismatch::Handle);
     let lifecycle = hosted_identity_label(HostedRuntimeMismatch::Lifecycle);

@@ -1,5 +1,6 @@
-use cma_sandbox_adapter::v2_trace::{PoolWriteDecision, ProviderWrite, PoolReconcileTrace};
-use cma_sandbox_adapter::v2_trace::settle_pool_create;
+use cma_sandbox_adapter::v2_trace::{
+    pool_trace_labels, settle_pool_create, PoolReconcileTrace, PoolWriteDecision, ProviderWrite,
+};
 use cma_sandbox_adapter::CreateDisposition;
 use vstd::prelude::*;
 
@@ -30,7 +31,6 @@ pub fn check_pool_observed_fence() {
 }
 
 pub fn check_pool_create_sent() {
-    
     let mut trace = PoolReconcileTrace { writes_attempted: Vec::new(), pool: None, creates_unanswered: Vec::new() };
     trace.create_sent(ProviderWrite::PoolCreate);
     let ghost exact = trace.writes_attempted@ =~= seq![ProviderWrite::PoolCreate]
@@ -89,7 +89,7 @@ pub fn check_pool_trace_rendering() {
         reveal_strlit("pool_create");
         reveal_strlit("pool_patch");
         reveal_strlit("networkpolicy_create,pool_create,pool_patch");
-        reveal_with_fuel(cma_sandbox_adapter::v2_trace::pool_trace_labels, 4);
+        reveal_with_fuel(pool_trace_labels, 4);
     }
     assert(attempts@ =~= "networkpolicy_create"@ + seq![','] + "pool_create"@ + seq![','] + "pool_patch"@); // checks pool_trace_rendering_rule with native_pool_trace::check_pool_trace_rendering in pool_trace::pool_trace_retains_attempt_order_and_unanswered_tail
 }
