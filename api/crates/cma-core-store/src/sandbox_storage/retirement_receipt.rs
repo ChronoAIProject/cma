@@ -12,7 +12,7 @@ pub use rules::TRANSACTION_ATTEMPTS;
 use rules::{retirement_receipt_attempts, retirement_receipt_step, RetirementReceiptStep};
 
 impl CoreStore {
-    // formal: blocked — The MongoDB read and Tokio backoff execute the bounded receipt read plan. | rules::retirement_receipt_attempts, rules::retirement_receipt_step
+    // formal: blocked — The MongoDB read and Tokio backoff execute the bounded receipt read plan. | MongoDB driver and Tokio timer | Decided by sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts and sandbox_storage::retirement_receipt::rules::retirement_receipt_step. | retirement_receipt::retirement_receipt_retries_only_absence
     pub fn retirement_receipt_reader(
         &self,
         predicate: Document,

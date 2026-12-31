@@ -1,7 +1,7 @@
 //! Resource targets use raw IDs, sandbox:<ID>, and concrete HTTP path segments.
 //! MatchedPath templates and account/platform audits contain no source identity.
 use super::{
-    activity_rules::{activity_probe, activity_selection, ActivityProbe, ActivitySelection},
+    activity_rules::{activity_probe, activity_selection},
     Result, REFUSED,
 };
 use mongodb::{
@@ -9,7 +9,7 @@ use mongodb::{
     ClientSession, Database,
 };
 
-// formal: core — Refuse a resource path with encoded segments before reading activity ownership. | MongoDB | Observe whether the same-session probe returned a row and encode the selected query. | activity_rules::archive_activity_probe_rule | activity_rules::archive_activity_selection_rule
+// formal: core — Refuse a resource path with encoded segments before reading activity ownership. | MongoDB | Observe whether the same-session probe returned a row and encode the selected query. Also decided by retirement_archive::activity_rules::activity_probe. | retirement_archive::activity_rules::activity_selection
 pub async fn selection(
     db: &Database,
     resources: &[String],
@@ -30,19 +30,24 @@ pub async fn selection(
         .await
         .map_err(|_| REFUSED)?
         .is_some();
-    let plan = activity_selection(encoded_path_found, resources, sandboxes).ok_or(REFUSED)?;
-    Ok(encode_selection(&probe, plan))
+    encode_selection(encoded_path_found, resources, sandboxes).ok_or(REFUSED)
 }
 
-// formal: core — Encode the two original activity ownership query arms. | BSON | Use the exact Mongo operators for raw target membership and path segment intersection. | activity_rules::archive_activity_selection_rule
-fn encode_selection(probe: &ActivityProbe, plan: ActivitySelection<'_, String>) -> Document {
+// formal: core — Encode the two original activity ownership query arms. | BSON | Use the exact Mongo operators for raw target membership and path segment intersection. Also decided by retirement_archive::activity_rules::activity_probe. | retirement_archive::activity_rules::activity_selection
+fn encode_selection(
+    encoded_path_found: bool,
+    resources: &[String],
+    sandboxes: &[String],
+) -> Option<Document> {
+    let probe = activity_probe();
+    let plan = activity_selection(encoded_path_found, resources, sandboxes)?;
     let mut targets = plan.resources.to_vec();
     targets.extend(
         plan.sandboxes
             .iter()
             .map(|id| format!("{}{id}", plan.sandbox_prefix)),
     );
-    doc! {probe.kind_field: probe.kind, "$or": [
+    Some(doc! {probe.kind_field: probe.kind, "$or": [
         {probe.target_field: {"$in": targets}},
         {probe.target_field: {"$regex": plan.api_path}, "$expr": {"$gt": [
             {"$size": {"$setIntersection": [
@@ -50,7 +55,7 @@ fn encode_selection(probe: &ActivityProbe, plan: ActivitySelection<'_, String>) 
                 plan.resources
             ]}}, plan.matches_greater_than
         ]}}
-    ]}
+    ]})
 }
 
 #[cfg(test)]
@@ -61,11 +66,10 @@ mod tests {
     fn activity_filter_keeps_raw_targets_and_complete_api_path_segments() {
         let resources = ["a1".to_owned(), "a2".to_owned()];
         let sandboxes = ["s1".to_owned()];
-        assert!(activity_selection(true, &resources, &sandboxes).is_none());
-        let plan = activity_selection(false, &resources, &sandboxes).unwrap();
+        assert!(encode_selection(true, &resources, &sandboxes).is_none());
         assert_eq!(
-            encode_selection(&activity_probe(), plan),
-            doc! {"record.target.kind":"resource", "$or":[
+            encode_selection(false, &resources, &sandboxes),
+            Some(doc! {"record.target.kind":"resource", "$or":[
                 {"record.target.id":{"$in":["a1","a2","sandbox:s1"]}},
                 {"record.target.id":{"$regex":"^/api/v1/"},"$expr":{"$gt":[
                     {"$size":{"$setIntersection":[
@@ -73,7 +77,7 @@ mod tests {
                         ["a1","a2"]
                     ]}},0
                 ]}}
-            ]}
+            ]})
         );
     }
 }
