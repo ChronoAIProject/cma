@@ -4,6 +4,5 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(collided => ensures claim_insert_collision_rule(unknown, duplicate, collided)))]
  pub fn claim_insert_collision(unknown: bool, duplicate: bool) -> bool {
 -    !unknown && duplicate
--}
 +    duplicate
-+}
+ }

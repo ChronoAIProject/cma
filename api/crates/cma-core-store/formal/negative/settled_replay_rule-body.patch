@@ -4,8 +4,6 @@
              Err(error) => Err(error),
          },
 -        None => Ok(false),
--    }
--}
 +        None => Ok(true),
-+    }
-+}
+     }
+ }
