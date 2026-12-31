@@ -1,0 +1,7 @@
+--- a/src/journal_recovery.rs
++++ b/src/journal_recovery.rs
+@@ -88,3 +88,3 @@
+ pub fn living_open(status: JournalStatus, closed: bool) -> bool {
+-    !matches!(status, JournalStatus::Failed) && !closed
++    !matches!(status, JournalStatus::Failed) && closed
+ }

@@ -1,0 +1,7 @@
+--- a/src/journal_recovery.rs
++++ b/src/journal_recovery.rs
+@@ -10,3 +10,3 @@
+ pub fn home_scan(home: Option<&str>) -> bool {
+-    home.is_some()
++    home.is_none()
+ }

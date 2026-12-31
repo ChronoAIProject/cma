@@ -1,0 +1,7 @@
+--- a/src/journal_recovery.rs
++++ b/src/journal_recovery.rs
+@@ -73,3 +73,3 @@
+     while i < name.len() {
+-        if !scratch_octet(name[i]) { return false; }
++        if scratch_octet(name[i]) { return false; }
+         i += 1;

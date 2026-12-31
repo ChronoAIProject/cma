@@ -1,0 +1,7 @@
+--- a/src/journal_recovery.rs
++++ b/src/journal_recovery.rs
+@@ -100,3 +100,3 @@
+ pub fn terminal_barrier(status: JournalStatus) -> bool {
+-    !matches!(status, JournalStatus::Started)
++    matches!(status, JournalStatus::Started)
+ }

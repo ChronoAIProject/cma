@@ -1,0 +1,7 @@
+--- a/src/journal_recovery_spec.rs
++++ b/src/journal_recovery_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn journal_close_rule(operation: JournalOperation, status: JournalStatus, result: bool) -> bool {
+-    result <==> operation is AgentClose && status is Completed
++    result ==> operation is AgentClose && status is Completed
+ }

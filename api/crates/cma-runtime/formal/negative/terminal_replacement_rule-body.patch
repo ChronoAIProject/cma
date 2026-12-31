@@ -1,0 +1,7 @@
+--- a/src/journal_recovery.rs
++++ b/src/journal_recovery.rs
+@@ -113,3 +113,3 @@
+ pub fn terminal_replacement(status: JournalStatus, old: (u32, &str, Option<u64>, &str, &str, &str), next: (u32, &str, Option<u64>, &str, &str, &str)) -> bool {
+-    terminal_barrier(status) && replacement_header(old, next)
++    !terminal_barrier(status) && replacement_header(old, next)
+ }

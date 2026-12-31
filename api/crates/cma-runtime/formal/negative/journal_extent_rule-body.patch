@@ -1,0 +1,7 @@
+--- a/src/journal_recovery.rs
++++ b/src/journal_recovery.rs
+@@ -28,3 +28,3 @@
+ pub fn journal_extent(length: u64) -> bool {
+-    length <= 1024 * 1024
++    length < 1024 * 1024
+ }

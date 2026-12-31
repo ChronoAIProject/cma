@@ -1,0 +1,7 @@
+--- a/src/journal_recovery_spec.rs
++++ b/src/journal_recovery_spec.rs
+@@ -57,3 +57,3 @@
+ pub open spec fn terminal_replacement_rule(status: JournalStatus, old: (u32, &str, Option<u64>, &str, &str, &str), next: (u32, &str, Option<u64>, &str, &str, &str), result: bool) -> bool {
+-    result <==> !(status is Started) && old.0 == next.0 && old.1@ == next.1@ && old.2 == next.2 && old.3@ == next.3@ && old.4@ == next.4@ && old.5@ == next.5@
++    result ==> !(status is Started) && old.0 == next.0 && old.1@ == next.1@ && old.2 == next.2 && old.3@ == next.3@ && old.4@ == next.4@ && old.5@ == next.5@
+ }

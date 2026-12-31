@@ -1,0 +1,7 @@
+--- a/src/journal_recovery.rs
++++ b/src/journal_recovery.rs
+@@ -22,3 +22,3 @@
+ pub fn journal_directory(directory: bool, symlink: bool) -> bool {
+-    directory && !symlink
++    directory && symlink
+ }

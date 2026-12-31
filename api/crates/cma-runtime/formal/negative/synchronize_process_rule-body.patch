@@ -1,0 +1,7 @@
+--- a/src/journal_recovery.rs
++++ b/src/journal_recovery.rs
+@@ -94,3 +94,3 @@
+ pub fn synchronize_process(operation: JournalOperation) -> bool {
+-    matches!(operation, JournalOperation::AgentOpen | JournalOperation::AgentClose)
++    matches!(operation, JournalOperation::AgentOpen | JournalOperation::RuntimeMutation)
+ }

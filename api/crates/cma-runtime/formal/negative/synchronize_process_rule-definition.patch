@@ -1,0 +1,7 @@
+--- a/src/journal_recovery_spec.rs
++++ b/src/journal_recovery_spec.rs
+@@ -45,3 +45,3 @@
+ pub open spec fn synchronize_process_rule(operation: JournalOperation, result: bool) -> bool {
+-    result <==> operation is AgentOpen || operation is AgentClose
++    result ==> operation is AgentOpen || operation is AgentClose
+ }

@@ -9,14 +9,23 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use sha2::{Digest, Sha256};
 
-use super::{corrupt, io_error, Record, Status, Subject, MAX_JOURNAL_BYTES};
+use super::{corrupt, io_error, projected_status, Record, Subject, MAX_JOURNAL_BYTES};
+#[cfg(test)]
+use super::Status;
+use cma_runtime::journal_recovery::{
+    digest_name, journal_extent, journal_handle, scratch_name, synchronize_process, terminal_barrier,
+    terminal_replacement,
+};
+use cma_runtime::mutation_subject::{mutation_subject_operation, same_ordinary_mutation_subject};
 use crate::failure::Result;
 #[cfg(test)]
 use crate::failure::RuntimeError;
 
 #[cfg(test)]
 static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
+#[cfg(test)]
 const TEMP_PREFIX: &str = ".mutation-journal-";
+#[cfg(test)]
 const TEMP_SUFFIX: &str = ".tmp";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +57,10 @@ pub(super) fn scan(
     match std::fs::symlink_metadata(&directory) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(io_error("inspect runtime mutation journal", error)),
-        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+        Ok(metadata) if cma_runtime::journal_recovery::journal_directory(
+            metadata.is_dir(),
+            metadata.file_type().is_symlink(),
+        ) => {}
         Ok(_) => return Err(corrupt("runtime mutation journal is not a real directory")),
     }
 
@@ -115,7 +127,7 @@ pub(super) fn reconcile(files: Vec<JournalFile>, mode: ReadMode) -> Result<Vec<J
             ));
         }
 
-        if current.record.status != Status::Started && current.record != replacement.record {
+        if terminal_barrier(projected_status(current.record.status)) && current.record != replacement.record {
             return Err(corrupt(
                 "runtime mutation terminal record conflicts with a replacement",
             ));
@@ -125,10 +137,9 @@ pub(super) fn reconcile(files: Vec<JournalFile>, mode: ReadMode) -> Result<Vec<J
         ReadMode::PublishedProcesses => {
             // A pending replacement cannot prove that a historical writer stopped.
             for current in canonical.values() {
-                if matches!(
-                    current.record.subject,
-                    Subject::OpenAgent { .. } | Subject::CloseAgent { .. }
-                ) {
+                if synchronize_process(mutation_subject_operation(
+                    current.record.subject.observed(),
+                )) {
                     sync_terminal(&current.path, &current.record)?;
                 }
             }
@@ -181,18 +192,28 @@ fn finish_reconciliation(
     Ok(())
 }
 
-fn same_operation(left: &Record, right: &Record) -> bool {
-    left.version == right.version
-        && left.sandbox_id == right.sandbox_id
-        && left.runtime_generation == right.runtime_generation
-        && left.operation_id == right.operation_id
-        && left.request_sha256 == right.request_sha256
-        && left.payload_sha256 == right.payload_sha256
-        && left.subject == right.subject
+// formal: no decision — Borrow the complete stable journal header in order.
+fn header(record: &Record) -> (u32, &str, Option<u64>, &str, &str, &str) {
+    (
+        record.version,
+        &record.sandbox_id,
+        record.runtime_generation,
+        &record.operation_id,
+        &record.request_sha256,
+        &record.payload_sha256,
+    )
 }
 
 pub(super) fn validate_replacement(current: &Record, candidate: &Record) -> Result<()> {
-    if candidate.status == Status::Started || !same_operation(candidate, current) {
+    let valid = terminal_replacement(
+        projected_status(candidate.status),
+        header(current),
+        header(candidate),
+    ) && match (&current.subject, &candidate.subject) {
+        (Subject::InstallAgentSkill { request: a }, Subject::InstallAgentSkill { request: b }) => a == b,
+        (a, b) => same_ordinary_mutation_subject(a.observed(), b.observed()),
+    };
+    if !valid {
         return Err(corrupt(
             "runtime mutation replacement does not follow its canonical record",
         ));
@@ -228,6 +249,7 @@ pub(super) fn has_replacements(state_root: &Path, count: &mut usize, limit: usiz
     Ok(false)
 }
 
+// formal: core — Inspect the held handle and bound the actual read before decoding JSON. | journal_recovery::journal_handle
 pub(super) fn read_record(path: &Path) -> Result<Option<Record>> {
     let mut file = match open_no_follow(path) {
         Ok(file) => file,
@@ -237,7 +259,7 @@ pub(super) fn read_record(path: &Path) -> Result<Option<Record>> {
     let metadata = file
         .metadata()
         .map_err(|error| io_error("inspect runtime mutation journal handle", error))?;
-    if !metadata.is_file() || metadata.len() > MAX_JOURNAL_BYTES {
+    if !journal_handle(metadata.is_file(), metadata.len()) {
         return Err(corrupt(
             "runtime mutation journal entry is unsafe or oversized",
         ));
@@ -247,7 +269,7 @@ pub(super) fn read_record(path: &Path) -> Result<Option<Record>> {
         .take(MAX_JOURNAL_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(|error| io_error("read runtime mutation journal entry", error))?;
-    if bytes.len() as u64 > MAX_JOURNAL_BYTES {
+    if !journal_extent(bytes.len() as u64) {
         return Err(corrupt(
             "runtime mutation journal entry is unsafe or oversized",
         ));
@@ -334,20 +356,12 @@ fn open_no_follow(path: &Path) -> std::io::Result<File> {
     options.open(path)
 }
 
+// formal: core — Classify the observed UTF-8 filename by its canonical or temporary byte grammar. | journal_recovery::digest_name
 fn classify_name(name: &str) -> Result<FileKind> {
-    let canonical = name
-        .strip_suffix(".json")
-        .is_some_and(|stem| stem.len() == 64 && stem.bytes().all(lower_hex));
-    if canonical {
+    if digest_name(name.as_bytes()) {
         return Ok(FileKind::Canonical);
     }
-    let temporary = name.starts_with(TEMP_PREFIX)
-        && name.ends_with(TEMP_SUFFIX)
-        && name.len() <= 240
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'));
-    if temporary {
+    if scratch_name(name.as_bytes()) {
         Ok(FileKind::Temporary)
     } else {
         Err(corrupt("runtime mutation journal contains an unknown file"))
@@ -377,8 +391,9 @@ fn remove_temporary(path: &Path) -> Result<()> {
         .map_err(|error| io_error("remove recovered runtime mutation replacement", error))
 }
 
+// formal: core — Sync the canonical file and then its parent for a terminal status. | journal_recovery::terminal_barrier
 pub(super) fn sync_terminal(path: &Path, record: &Record) -> Result<()> {
-    if record.status != Status::Started {
+    if terminal_barrier(projected_status(record.status)) {
         sync_file(path)?;
         sync_parent(path)?;
     }
@@ -445,8 +460,4 @@ fn canonical_path(directory: &Path, operation_id: &str) -> PathBuf {
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     directory.join(format!("{name}.json"))
-}
-
-fn lower_hex(byte: u8) -> bool {
-    byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
 }

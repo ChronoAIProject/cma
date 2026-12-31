@@ -1,0 +1,7 @@
+--- a/src/journal_recovery.rs
++++ b/src/journal_recovery.rs
+@@ -34,3 +34,3 @@
+ pub fn journal_handle(regular: bool, size: u64) -> bool {
+-    regular && journal_extent(size)
++    !regular && journal_extent(size)
+ }

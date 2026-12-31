@@ -1,0 +1,7 @@
+--- a/src/journal_recovery.rs
++++ b/src/journal_recovery.rs
+@@ -16,3 +16,3 @@
+ pub fn journal_generation(home: Option<&str>, process: JournalOperation, generation: u64) -> Option<u64> {
+-    if home_scan(home) && matches!(process, JournalOperation::AgentOpen | JournalOperation::AgentClose) { Some(generation) } else { None }
++    if home_scan(home) && matches!(process, JournalOperation::AgentOpen | JournalOperation::AgentClose) { Some(0) } else { None }
+ }

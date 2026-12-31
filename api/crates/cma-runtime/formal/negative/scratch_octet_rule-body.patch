@@ -1,0 +1,7 @@
+--- a/src/journal_recovery.rs
++++ b/src/journal_recovery.rs
+@@ -58,3 +58,3 @@
+ pub fn scratch_octet(byte: u8) -> bool {
+-    matches!(byte, 48..=57 | 65..=90 | 97..=122 | 46 | 45)
++    matches!(byte, 48..=57 | 65..=90 | 97..=122 | 46 | 47)
+ }

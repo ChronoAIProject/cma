@@ -1,0 +1,7 @@
+--- a/src/journal_recovery_spec.rs
++++ b/src/journal_recovery_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn journal_generation_rule(home: Option<&str>, process: JournalOperation, generation: u64, result: Option<u64>) -> bool {
+-    (result is Some <==> home is Some && (process is AgentOpen || process is AgentClose)) && (result is Some ==> result->Some_0 == generation)
++    (result is Some <==> home is Some && (process is AgentOpen || process is AgentClose)) && (result is Some ==> result->Some_0 <= generation)
+ }

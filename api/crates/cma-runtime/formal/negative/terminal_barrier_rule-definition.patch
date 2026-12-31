@@ -1,0 +1,7 @@
+--- a/src/journal_recovery_spec.rs
++++ b/src/journal_recovery_spec.rs
+@@ -49,3 +49,3 @@
+ pub open spec fn terminal_barrier_rule(status: JournalStatus, result: bool) -> bool {
+-    result <==> status is Completed || status is Failed || status is Indeterminate
++    result ==> status is Completed || status is Failed || status is Indeterminate
+ }

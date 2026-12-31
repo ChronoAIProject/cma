@@ -1,0 +1,7 @@
+--- a/src/journal_recovery_spec.rs
++++ b/src/journal_recovery_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn scratch_octet_rule(byte: u8, result: bool) -> bool {
+-    result <==> 48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122 || byte == 46 || byte == 45
++    result ==> 48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122 || byte == 46 || byte == 45
+ }

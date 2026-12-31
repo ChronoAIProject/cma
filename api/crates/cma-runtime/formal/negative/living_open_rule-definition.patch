@@ -1,0 +1,7 @@
+--- a/src/journal_recovery_spec.rs
++++ b/src/journal_recovery_spec.rs
+@@ -41,3 +41,3 @@
+ pub open spec fn living_open_rule(status: JournalStatus, closed: bool, result: bool) -> bool {
+-    result <==> !(status is Failed || closed)
++    result ==> !(status is Failed || closed)
+ }

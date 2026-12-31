@@ -9,6 +9,8 @@ use std::path::PathBuf;
 #[cfg(test)]
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use cma_runtime::journal_recovery::{journal_close, journal_extent, living_open};
+use cma_runtime::mutation_subject::mutation_subject_operation;
 
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
@@ -228,11 +230,13 @@ pub(crate) fn active_agents(config: &RuntimeConfig) -> Result<Vec<ActiveAgent>> 
     let records = read_records(config, io::ReadMode::PublishedProcesses)?;
     let closed = records
         .iter()
-        .filter(|record| record.status == Status::Completed)
-        .filter_map(|record| match &record.subject {
-            Subject::CloseAgent { .. } => Some(record.operation_id.clone()),
-            _ => None,
+        .filter(|record| {
+            journal_close(
+                mutation_subject_operation(record.subject.observed()),
+                projected_status(record.status),
+            )
         })
+        .map(|record| record.operation_id.clone())
         .collect::<BTreeSet<_>>();
     let mut active = BTreeMap::new();
     for record in records {
@@ -247,8 +251,10 @@ pub(crate) fn active_agents(config: &RuntimeConfig) -> Result<Vec<ActiveAgent>> 
         let incarnation = Open
             .incarnation(&agent_id, &record.operation_id)
             .ok_or_else(|| corrupt("runtime journal contains an invalid process identity"))?;
-        if record.status != Status::Failed
-            && !closed.contains(&Close.operation_id(&agent_id, incarnation))
+        if living_open(
+            projected_status(record.status),
+            closed.contains(&Close.operation_id(&agent_id, incarnation)),
+        )
             && active
                 .insert(
                     agent_id.clone(),
@@ -448,6 +454,7 @@ fn indeterminate_code(subject: &Subject) -> &'static str {
     ))
 }
 
+// formal: core — Serialize the retained journal and enforce the complete byte bound. | journal_recovery::journal_extent
 fn encode_record(record: &Record) -> Result<Vec<u8>> {
     let bytes = serde_json::to_vec(record).map_err(|error| {
         RuntimeError::unavailable(
@@ -455,7 +462,7 @@ fn encode_record(record: &Record) -> Result<Vec<u8>> {
             format!("encode runtime mutation journal: {error}"),
         )
     })?;
-    if bytes.len() as u64 > MAX_JOURNAL_BYTES {
+    if !journal_extent(bytes.len() as u64) {
         return Err(corrupt("runtime mutation journal entry is oversized"));
     }
     Ok(bytes)

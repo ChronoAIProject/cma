@@ -1,0 +1,7 @@
+--- a/src/journal_recovery.rs
++++ b/src/journal_recovery.rs
+@@ -49,3 +49,3 @@
+         let byte = name[i];
+-        if !(byte >= 48 && byte <= 57 || byte >= 97 && byte <= 102) { return false; }
++        if !(byte >= 48 && byte <= 57 || byte >= 97 && byte <= 101) { return false; }
+         i += 1;

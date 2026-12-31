@@ -1,0 +1,7 @@
+--- a/src/journal_recovery.rs
++++ b/src/journal_recovery.rs
+@@ -82,3 +82,3 @@
+ pub fn journal_close(operation: JournalOperation, status: JournalStatus) -> bool {
+-    matches!(operation, JournalOperation::AgentClose) && matches!(status, JournalStatus::Completed)
++    matches!(operation, JournalOperation::AgentClose) && matches!(status, JournalStatus::Started)
+ }

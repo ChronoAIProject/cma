@@ -1,0 +1,7 @@
+--- a/src/journal_recovery_spec.rs
++++ b/src/journal_recovery_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn journal_directory_rule(directory: bool, symlink: bool, result: bool) -> bool {
+-    result <==> !(!directory || symlink)
++    result ==> !(!directory || symlink)
+ }

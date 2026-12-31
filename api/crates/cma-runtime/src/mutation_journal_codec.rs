@@ -51,8 +51,9 @@ impl Record {
         validation::validate_record(self, config)
     }
 
+    // formal: core — Check journal size before decoding and validating the retained record. | journal_recovery::journal_extent
     pub(crate) fn decode(bytes: &[u8], config: &RuntimeConfig) -> Result<Self> {
-        if bytes.len() as u64 > super::MAX_JOURNAL_BYTES {
+        if !cma_runtime::journal_recovery::journal_extent(bytes.len() as u64) {
             return Err(super::corrupt(
                 "runtime mutation journal entry is oversized",
             ));

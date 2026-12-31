@@ -1,0 +1,7 @@
+--- a/src/journal_recovery_spec.rs
++++ b/src/journal_recovery_spec.rs
+@@ -5,3 +5,3 @@
+ pub open spec fn home_scan_rule(home: Option<&str>, result: bool) -> bool {
+-    result <==> !(home is None)
++    result ==> !(home is None)
+ }

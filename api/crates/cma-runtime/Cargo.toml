@@ -664,6 +664,27 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Validate journal filenames, terminal replacement identity and published process visibility."
+items = [
+    "journal_recovery",
+    "journal_recovery::home_scan",
+    "journal_recovery::journal_generation",
+    "journal_recovery::journal_directory",
+    "journal_recovery::journal_extent",
+    "journal_recovery::journal_handle",
+    "journal_recovery::digest_name",
+    "journal_recovery::scratch_octet",
+    "journal_recovery::scratch_name",
+    "journal_recovery::journal_close",
+    "journal_recovery::living_open",
+    "journal_recovery::synchronize_process",
+    "journal_recovery::terminal_barrier",
+    "journal_recovery::replacement_header",
+    "journal_recovery::terminal_replacement",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain runtime-local operation receipts and enforce filesystem, proxy, recovery and retained home rules."
 items = [
     "enforcement",

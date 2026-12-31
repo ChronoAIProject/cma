@@ -1,0 +1,7 @@
+--- a/src/journal_recovery_spec.rs
++++ b/src/journal_recovery_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn journal_extent_rule(length: u64, result: bool) -> bool {
+-    result <==> length <= 1048576
++    result ==> length <= 1048576
+ }
