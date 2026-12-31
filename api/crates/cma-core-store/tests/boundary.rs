@@ -1288,3 +1288,9 @@ mod agent_admission_errors;
 
 #[path = "boundary/delete_retained_startup.rs"]
 mod delete_retained_startup;
+
+#[path = "boundary/delete_finality_shape.rs"]
+mod delete_finality_shape;
+
+#[path = "boundary/delete_finality_record.rs"]
+mod delete_finality_record;

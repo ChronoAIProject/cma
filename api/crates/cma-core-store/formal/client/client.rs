@@ -895,3 +895,5 @@ mod retained_retry_client;
 mod publication_contention_client;
 
 mod delete_retained_startup_client;
+
+mod delete_finality_shape_client;

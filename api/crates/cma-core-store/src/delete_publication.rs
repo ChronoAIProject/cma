@@ -6,6 +6,8 @@ use vstd::prelude::*;
 include!("delete_publication_spec.rs");
 
 pub mod checkout;
+pub mod finality_record;
+pub mod finality_shape;
 pub mod offline_path;
 pub mod retained_startup;
 

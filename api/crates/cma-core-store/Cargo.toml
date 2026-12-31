@@ -129,6 +129,15 @@ check = "exports"
 text = "Qualify the stored Agent predecessor and exact provider receipt before publishing Delete."
 items = [
     "delete_publication",
+    "delete_publication::finality_record",
+    "delete_publication::finality_record::stored_delete_finality_shape",
+    "delete_publication::finality_shape",
+    "delete_publication::finality_shape::FinalityShape",
+    "delete_publication::finality_shape::FinalityShape::Undispatched",
+    "delete_publication::finality_shape::FinalityShape::Offline",
+    "delete_publication::finality_shape::FinalityShape::Provider",
+    "delete_publication::finality_shape::FinalityShape::Refused",
+    "delete_publication::finality_shape::delete_finality_shape",
     "delete_publication::retained_startup",
     "delete_publication::retained_startup::offline_startup_provenance_matches",
     "delete_publication::checkout",

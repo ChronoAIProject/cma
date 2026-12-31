@@ -1,0 +1,7 @@
+--- a/src/delete_publication/finality_shape.rs
++++ b/src/delete_publication/finality_shape.rs
+@@ -29,3 +29,3 @@
+     } else if matches!(kind, Some(kind) if kind == "offline") {
+-        if fields == 2 && matches!(sandbox_fence, Some(fence) if fence > 0) {
++        if fields == 2 && matches!(sandbox_fence, Some(fence) if fence >= 0) {
+             FinalityShape::Offline

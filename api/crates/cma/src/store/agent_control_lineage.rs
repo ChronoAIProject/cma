@@ -1,5 +1,8 @@
 //! Snapshot loading and write-conflict fencing for agent control lineage.
 
+use cma_core_store::delete_publication::{
+    finality_record::stored_delete_finality_shape, finality_shape::FinalityShape,
+};
 use cma_core_store::restart_ready_custody::{
     retained_runtime_binding_matches, retained_runtime_home_matches, RetainedRuntime,
 };
@@ -145,12 +148,13 @@ pub(in crate::store) fn has_settled_agent_delete(
     {
         return false;
     }
-    if proof.get_str("kind").ok() == Some("undispatched") {
-        return proof.len() == 1
-            && super::agent_control_transaction::undispatched::no_open_record(row, agent);
-    }
-    if proof.get_str("kind").ok() == Some("offline") {
-        return proof.len() == 2 && proof.get_i64("sandbox_fence").is_ok_and(|fence| fence > 0);
+    match stored_delete_finality_shape(proof) {
+        FinalityShape::Undispatched => {
+            return super::agent_control_transaction::undispatched::no_open_record(row, agent);
+        }
+        FinalityShape::Offline => return true,
+        FinalityShape::Refused => return false,
+        FinalityShape::Provider => {}
     }
     mongodb::bson::deserialize_from_document::<PurgeAgentSlotResponse>(proof.clone()).is_ok_and(
         |reply| {
