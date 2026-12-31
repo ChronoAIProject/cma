@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -95,3 +95,3 @@
+     match stage {
+-        MeasuredStageScope::SourceMismatch => Err(Outcome::Held("source_scope_mismatch")),
++        MeasuredStageScope::SourceMismatch => Err(Outcome::Retry("source_scope_mismatch")),
+         MeasuredStageScope::TimelineChanged => Err(Outcome::Retry("timeline_count_changed")),

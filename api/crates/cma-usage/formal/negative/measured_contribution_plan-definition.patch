@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -253,3 +253,3 @@
+     &&& (result matches MeasuredContributionAction::Update(seconds) ==>
+-        applicable && same_resource && seconds.from == existing.interval_ms.from / 1000
++        applicable && same_resource && seconds.from <= existing.interval_ms.from / 1000
+             && seconds.to == existing.interval_ms.to / 1000)

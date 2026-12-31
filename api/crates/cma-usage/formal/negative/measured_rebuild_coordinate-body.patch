@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -525,3 +525,3 @@
+     }
+-    MeasuredRebuildCoordinate::Ready { source, minute }
++    MeasuredRebuildCoordinate::Ready { source, minute: minute + 60 }
+ }

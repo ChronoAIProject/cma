@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -33,3 +33,3 @@
+         (None, None) => true,
+-        (Some(a), Some(b)) => a@ == b@,
++        (Some(a), Some(b)) => a@ != b@,
+         _ => false,

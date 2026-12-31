@@ -484,7 +484,7 @@ impl CaptureStore {
 }
 
 // formal: core — Keep the existing domain and MongoDB driver distinction at the caller's transaction boundary. | allocated_project_rules::projection_body_retry
-fn map_usage_session_error(error: ProjectError<SandboxStoreError>) -> TransactionEventError {
+pub(super) fn map_usage_session_error(error: ProjectError<SandboxStoreError>) -> TransactionEventError {
     match error {
         ProjectError::Driver(error) => TransactionEventError::Driver(error),
         other => TransactionEventError::Domain(map_usage_transaction_error(other)),

@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -182,3 +182,3 @@
+ ) -> bool {
+-    result == (selected matches Some((expected_id, expected_generation))
++    result ==> (selected matches Some((expected_id, expected_generation))
+         && expected_id@ == id@ && expected_generation@ == generation@)

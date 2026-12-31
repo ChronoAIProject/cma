@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -408,3 +408,3 @@
+         Dimension::Cpu | Dimension::Memory => match (fields.compute, fields.compute_generation) {
+-            (Some(id), Some(generation)) => CompletenessResource::Compute { id, generation },
++            (Some(id), Some(_)) => CompletenessResource::Compute { id, generation: 0 },
+             _ => CompletenessResource::None,

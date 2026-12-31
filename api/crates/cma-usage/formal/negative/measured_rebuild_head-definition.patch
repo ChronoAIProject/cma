@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -58,3 +58,3 @@
+ pub open spec fn measured_rebuild_head_rule(queued: &MeasuredHead<'_>, retained: &MeasuredHead<'_>, result: bool) -> bool {
+-    result == (measured_head_same(queued, retained)
++    result == ((queued.fact_id@ == retained.fact_id@ && queued.revision == retained.revision)
+         || (queued.fact_id@ == retained.fact_id@ && queued.revision < retained.revision))

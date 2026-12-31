@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -64,3 +64,3 @@
+     result.is_some() == (mapping_revision >= 0 && previous_digest.is_some())
+-        && (result matches Some(position) ==> position.revision as int == mapping_revision as int
++        && (result matches Some(position) ==> position.revision as int >= mapping_revision as int
+             && Some(position.digest) == previous_digest)

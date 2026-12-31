@@ -68,6 +68,7 @@ pub mod completeness_delivery_rules;
 pub mod completeness_delivery_storage;
 pub mod completeness_prefix;
 pub mod completeness_publication_rules;
+pub mod measured_completeness_rules;
 #[path = "completeness/completeness_outcome_plan.rs"]
 pub mod completeness_outcomes;
 #[path = "completeness/retry_keys.rs"]

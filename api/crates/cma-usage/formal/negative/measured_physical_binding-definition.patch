@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -166,3 +166,3 @@
+ ) -> bool {
+-    result == (measured_binding_scope_rule(actual, expected, true) && proof is Verified)
++    result == (measured_binding_scope_rule(actual, expected, true))
+ }

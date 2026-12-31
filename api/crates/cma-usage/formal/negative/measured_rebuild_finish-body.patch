@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -556,3 +556,3 @@
+     match work {
+-        Err(error) => Err(error),
++        Err(_) => release,
+         Ok(()) => release,

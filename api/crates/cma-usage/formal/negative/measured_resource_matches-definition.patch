@@ -1,0 +1,6 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -42,3 +42,2 @@
+     result == (optional_measured_text_rule(left.compute, right.compute, true)
+-        && left.compute_generation == right.compute_generation
+         && optional_measured_text_rule(left.home, right.home, true)

@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -717,3 +717,3 @@
+     if retained.is_some() {
+-        Some(Outcome::Retry("refresh_hold_pending"))
++        Some(Outcome::Retry("retained_manifest_pending"))
+     } else {

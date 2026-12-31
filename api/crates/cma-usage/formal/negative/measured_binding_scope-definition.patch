@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -160,3 +160,3 @@
+     result == (actual.kind == expected.kind && actual.sandbox@ == expected.sandbox@
+-        && actual.owner@ == expected.owner@)
++        )
+ }

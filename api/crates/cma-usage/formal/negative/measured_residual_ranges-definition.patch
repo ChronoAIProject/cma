@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -122,3 +122,3 @@
+         ==> (#[trigger] measured_residual_second(physical, lifecycle, second))
+-            == contains_second(result, second)
++            ==> contains_second(result, second)
+ }

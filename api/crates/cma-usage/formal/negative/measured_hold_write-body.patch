@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -122,3 +122,3 @@
+     };
+-    if mapping_revision < 0 {
++    if mapping_revision <= 0 {
+         return MeasuredHoldWrite::Corrupt;

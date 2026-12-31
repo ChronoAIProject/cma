@@ -1,0 +1,6 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -124,3 +124,2 @@
+                 && retained.event == queued.event
+-                && retained.digest == queued.digest
+                 && retained.evidence == queued.evidence

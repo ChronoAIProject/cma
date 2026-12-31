@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -473,3 +473,3 @@
+     }
+-    seconds.checked_mul(1000)
++    seconds.checked_mul(999)
+ }

@@ -24,6 +24,8 @@ use mongodb::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub mod measured;
+pub mod measured_rebuild;
 mod publication;
 pub use publication::MinuteOutcome;
 

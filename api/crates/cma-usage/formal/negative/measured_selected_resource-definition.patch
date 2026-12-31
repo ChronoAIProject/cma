@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -174,3 +174,3 @@
+     &&& (result matches CompletenessResource::Compute { id, generation } ==>
+-        id@ == fields.compute.unwrap()@ && generation == fields.compute_generation.unwrap())
++        id@ == fields.compute.unwrap()@ && generation >= fields.compute_generation.unwrap())
+     &&& (result matches CompletenessResource::Home { id, generation } ==>

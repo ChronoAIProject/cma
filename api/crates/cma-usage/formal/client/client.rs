@@ -947,3 +947,4 @@ mod completeness_delivery;
 mod completeness_prefix;
 mod completeness_backfill_rules;
 mod completeness_publication_rules;
+mod measured_completeness_rules;

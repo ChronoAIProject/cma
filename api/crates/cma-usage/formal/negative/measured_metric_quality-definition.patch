@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -144,3 +144,3 @@
+         Coverage::ObservedZero => quality is Observed && zero,
+-        Coverage::Observed => quality is Observed && !zero,
++        Coverage::Observed => quality is Observed,
+         Coverage::Partial => quality is Partial,

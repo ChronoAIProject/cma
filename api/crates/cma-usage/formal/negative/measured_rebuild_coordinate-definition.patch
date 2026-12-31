@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -225,3 +225,3 @@
+     &&& (result matches MeasuredRebuildCoordinate::Ready { source: accepted, minute: accepted_minute }
+-        ==> valid && accepted@ == source.unwrap()@ && accepted_minute as int == minute.unwrap() as int)
++        ==> valid && accepted@ == source.unwrap()@)
+ }

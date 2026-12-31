@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -160,3 +160,3 @@
+     cell.from >= bucket.from && cell.to <= bucket.to && cell.from != cell.to
+-        && measured_any_contains(physical, cell) && !measured_any_contains(lifecycle, cell)
++        && measured_any_contains(physical, cell)
+ }

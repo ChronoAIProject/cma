@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -396,3 +396,3 @@
+         (BindingKind::Compute, BindingKind::Compute) | (BindingKind::Home, BindingKind::Home));
+-    same_kind && actual.sandbox == expected.sandbox && actual.owner == expected.owner
++    same_kind && actual.sandbox == expected.sandbox
+ }

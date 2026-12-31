@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -90,3 +90,3 @@
+         && manifest.stream@ == target.stream@ && manifest.source@ == target.source@
+-        && manifest.epoch@ == target.epoch@ && manifest.owner@ == target.owner@
++        && manifest.epoch@ == target.epoch@
+         && manifest.namespace@ == target.namespace@

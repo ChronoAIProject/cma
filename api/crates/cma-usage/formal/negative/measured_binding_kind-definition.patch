@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -153,3 +153,3 @@
+ pub open spec fn measured_binding_kind_rule(dimension: Dimension, result: BindingKind) -> bool {
+-    (result is Home) == (dimension is Disk)
++    (result is Home) ==> (dimension is Disk)
+ }

@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -68,3 +68,3 @@
+ pub open spec fn measured_any_contains_rule(intervals: Seq<Range>, cell: Range, result: bool) -> bool {
+-    result == (exists |i: int| 0 <= i < intervals.len() && encloses_cell(#[trigger] intervals[i], cell))
++    result ==> (exists |i: int| 0 <= i < intervals.len() && encloses_cell(#[trigger] intervals[i], cell))
+ }

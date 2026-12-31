@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules_spec.rs
++++ b/src/measured_completeness_rules_spec.rs
+@@ -54,3 +54,3 @@
+         Ok(bucket) => stage == MeasuredStageScope::Ready(bucket),
+-        Err(Outcome::Held(reason)) => stage is SourceMismatch && reason@ == "source_scope_mismatch"@,
++        Err(Outcome::Held(reason)) => stage is SourceMismatch,
+         Err(Outcome::Retry(reason)) => stage is TimelineChanged && reason@ == "timeline_count_changed"@,

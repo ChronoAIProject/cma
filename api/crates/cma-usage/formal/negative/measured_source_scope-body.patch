@@ -1,0 +1,7 @@
+--- a/src/measured_completeness_rules.rs
++++ b/src/measured_completeness_rules.rs
+@@ -42,3 +42,3 @@
+     let next_minute = ((minute as u128 + 60) % modulus) as u64;
+-    if allocated.epoch != measured.epoch
++    if allocated.epoch == measured.epoch
+         || allocated.owner != measured.owner

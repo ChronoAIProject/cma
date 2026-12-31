@@ -17,6 +17,7 @@ mod cold_allocation_clock;
 mod controlled_report_update;
 mod completeness_contract;
 mod measured_payload;
+mod measured_rebuild_boundary;
 #[cfg(feature = "reporting")]
 mod measured_records;
 mod report_admission;
