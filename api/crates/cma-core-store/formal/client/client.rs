@@ -31,6 +31,7 @@ mod agent_log_transcript_points_client;
 mod agent_log_transcript_messages_client;
 mod agent_log_legacy_preview_client;
 mod agent_log_legacy_suffix_client;
+mod agent_log_publication_record_client;
 mod agent_log_reader_rules_client;
 mod command_review_bounds_client;
 mod conversation_capacity_prefix_client;

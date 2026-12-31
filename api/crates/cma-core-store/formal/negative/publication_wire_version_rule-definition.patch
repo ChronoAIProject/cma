@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/publication/rules_spec.rs
++++ b/src/agent_log_segments/publication/rules_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn publication_wire_version_rule(version: Option<i64>, field_present: bool, result: bool) -> bool {
+-    !result <==> version == Some(1i64) && field_present
++    !result ==> version == Some(1i64) && field_present
+ }

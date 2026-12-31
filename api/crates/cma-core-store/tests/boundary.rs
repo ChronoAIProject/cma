@@ -1141,3 +1141,6 @@ mod recovery_parent_fence;
 
 #[path = "boundary/recovery_policy_fence.rs"]
 mod recovery_policy_fence;
+
+#[path = "boundary/agent_log_publication_record.rs"]
+mod agent_log_publication_record;
