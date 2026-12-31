@@ -1,0 +1,8 @@
+--- a/src/configuration_spec.rs
++++ b/src/configuration_spec.rs
+@@ -46,4 +46,3 @@
+     &&& (installed is Ok ==> result == Ok(()))
+-    &&& (installed is Err ==> (result matches Err(error)
+-        && error@ == "Agent Manager lifecycle already registered"@))
++    &&& (installed is Err ==> result is Err)
+ }

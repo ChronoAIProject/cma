@@ -1,7 +1,10 @@
 //! Maintenance policy selected when registering the Agent Manager.
 
-use std::future::Future;
-use tokio::{sync::Mutex, time::Instant};
+use std::{future::Future, sync::OnceLock, time::Duration};
+use tokio::{
+    sync::{watch, Mutex},
+    time::Instant,
+};
 
 use crate::agent_ownership::{MaintenancePolicy, Member, PROTOCOL_VERSION};
 
@@ -126,6 +129,29 @@ pub fn prepare_manager_registration<'a, Store>(
     ))
 }
 
+/// Rule — Accept the initial lifecycle installation and report the exact duplicate error after a refused installation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_registration_result(installed, result)))]
+pub fn lifecycle_registration_outcome<Lifecycle>(
+    installed: Result<(), Lifecycle>,
+) -> Result<(), &'static str> {
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        reveal_strlit("Agent Manager lifecycle already registered");
+    }
+    match installed {
+        Ok(()) => Ok(()),
+        Err(_) => Err("Agent Manager lifecycle already registered"),
+    }
+}
+
+// formal: core — Attempt the existing OnceLock installation once and use its actual result. | configuration::lifecycle_registration_outcome
+pub fn register_manager_lifecycle<Lifecycle>(
+    slot: &OnceLock<Lifecycle>,
+    lifecycle: Lifecycle,
+) -> Result<(), &'static str> {
+    lifecycle_registration_outcome(slot.set(lifecycle))
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum LifecycleAdmissionShutdown<Lifecycle> {
     Close(Lifecycle),
@@ -238,6 +264,25 @@ pub fn observe_manager_failure(coordinator_ready: bool, draining: impl FnOnce() 
         action => action,
     };
     action == ManagerFailureAction::Fail
+}
+
+// formal: core — Apply the readiness and drain rule before awaiting the failure write or waiting on the same watch and one-second retry. | configuration::observe_manager_failure
+pub async fn wait_for_manager_failure<Fail: Future<Output = ()>>(
+    mut failure: watch::Receiver<bool>,
+    mut coordinator_ready: impl FnMut() -> bool,
+    mut draining: impl FnMut() -> bool,
+    fail: impl FnOnce() -> Fail,
+) {
+    loop {
+        if observe_manager_failure(coordinator_ready(), &mut draining) {
+            fail().await;
+            return;
+        }
+        tokio::select! {
+            _ = failure.wait_for(|failed| *failed) => return,
+            _ = tokio::time::sleep(Duration::from_secs(1)) => (),
+        }
+    }
 }
 
 /// The last completed observation of Agent Manager activation.

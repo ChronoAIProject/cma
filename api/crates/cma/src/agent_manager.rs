@@ -31,8 +31,9 @@ use crate::{
 use cma_operation_runner::agent_ownership::receiver_containment::ContainedHandoffs;
 use cma_operation_runner::configuration::{
     activate_manager, enable_legacy_receiver_containment, manager_confirmation_is_current,
-    observe_manager_failure, observe_manager_ready, prepare_manager_registration,
-    register_configured_manager, stop_manager_admission, ManagerActivationPort,
+    observe_manager_ready, prepare_manager_registration, register_configured_manager,
+    register_manager_lifecycle, stop_manager_admission, wait_for_manager_failure,
+    ManagerActivationPort,
 };
 use cma_operation_runner::containment::IntentTimes;
 use cma_operation_runner::drain_episode::{DrainEpisode, DRAIN_EPISODE_CAP_NS};
@@ -272,13 +273,12 @@ impl AgentManager {
         });
     }
 
+    // formal: core — Install the lifecycle into the original slot and preserve the checked duplicate error. | configuration::register_manager_lifecycle
     pub fn register_lifecycle(
         &self,
         lifecycle: crate::agent_lifecycle::LifecycleDrain,
     ) -> Result<(), String> {
-        self.lifecycle
-            .set(lifecycle)
-            .map_err(|_| "Agent Manager lifecycle already registered".into())
+        register_manager_lifecycle(&self.lifecycle, lifecycle).map_err(str::to_owned)
     }
 
     // formal: core — Run the checked activation on this manager's registered lifecycle and supervisor slot. | configuration::activate_manager
@@ -312,21 +312,15 @@ impl AgentManager {
         self.failed_by_expiry.load(Ordering::Acquire)
     }
 
-    // formal: core — Poll failure with drain status read only after the coordinator is unready. | configuration::observe_manager_failure
+    // formal: core — Acquire the original coordinator watch before the ordered failure poll. | configuration::wait_for_manager_failure
     pub async fn failed(&self) {
-        let mut failure = self.coordinator.failure_signal();
-        loop {
-            if observe_manager_failure(self.coordinator.is_ready(), || {
-                self.coordinator.is_draining()
-            }) {
-                self.coordinator.fail().await;
-                return;
-            }
-            tokio::select! {
-                _ = failure.wait_for(|failed| *failed) => return,
-                _ = tokio::time::sleep(Duration::from_secs(1)) => (),
-            }
-        }
+        wait_for_manager_failure(
+            self.coordinator.failure_signal(),
+            || self.coordinator.is_ready(),
+            || self.coordinator.is_draining(),
+            || self.coordinator.fail(),
+        )
+        .await;
     }
 }
 

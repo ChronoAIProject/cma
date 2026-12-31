@@ -1,0 +1,7 @@
+--- a/src/configuration.rs
++++ b/src/configuration.rs
+@@ -142,3 +142,3 @@
+         Ok(()) => Ok(()),
+-        Err(_) => Err("Agent Manager lifecycle already registered"),
++        Err(_) => Ok(()),
+     }

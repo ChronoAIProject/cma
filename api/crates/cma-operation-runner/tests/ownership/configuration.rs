@@ -3,8 +3,9 @@ use cma_operation_runner::configuration::{
     activate_manager, enable_legacy_receiver_containment, manager_confirmation_is_current,
     manager_failure_action, manager_ready_action, manager_registration_plan,
     observe_manager_failure, observe_manager_ready, prepare_manager_registration,
-    register_configured_manager, stop_manager_admission, ManagerActivationPort,
-    ManagerFailureAction, ManagerFailureObservation, ManagerReadyAction, ManagerReadyObservation,
+    register_configured_manager, register_manager_lifecycle, stop_manager_admission,
+    wait_for_manager_failure, ManagerActivationPort, ManagerFailureAction,
+    ManagerFailureObservation, ManagerReadyAction, ManagerReadyObservation,
     ManagerRegistrationPlan,
 };
 use std::sync::Mutex as Trace;
@@ -133,6 +134,73 @@ fn registration_requires_store_before_identity() {
             }
         }
     }
+}
+
+#[test]
+fn lifecycle_registration_keeps_the_first_value() {
+    let slot = std::sync::OnceLock::new();
+    assert_eq!(register_manager_lifecycle(&slot, 17), Ok(()));
+    assert_eq!(
+        register_manager_lifecycle(&slot, 23),
+        Err("Agent Manager lifecycle already registered"),
+    );
+    assert_eq!(slot.get(), Some(&17));
+}
+
+#[tokio::test(start_paused = true)]
+async fn failure_poll_keeps_read_order_and_awaits_the_failure() {
+    use std::{
+        cell::{Cell, RefCell},
+        time::Duration,
+    };
+    use tokio::sync::watch;
+
+    let (_sender, watch) = watch::channel(false);
+    let trace = RefCell::new(Vec::new());
+    let reads = Cell::new(0);
+    let start = Instant::now();
+    wait_for_manager_failure(
+        watch,
+        || {
+            trace.borrow_mut().push("ready");
+            reads.set(reads.get() + 1);
+            reads.get() == 1
+        },
+        || {
+            trace.borrow_mut().push("draining");
+            false
+        },
+        || async {
+            trace.borrow_mut().push("fail");
+            tokio::task::yield_now().await;
+            trace.borrow_mut().push("failed");
+        },
+    )
+    .await;
+    assert_eq!(
+        trace.into_inner(),
+        ["ready", "ready", "draining", "fail", "failed"]
+    );
+    assert_eq!(Instant::now().duration_since(start), Duration::from_secs(1));
+
+    let (sender, watch) = watch::channel(false);
+    let trace = RefCell::new(Vec::new());
+    wait_for_manager_failure(
+        watch,
+        || {
+            trace.borrow_mut().push("ready");
+            false
+        },
+        || {
+            trace.borrow_mut().push("draining");
+            sender.send(true).unwrap();
+            true
+        },
+        || async { panic!("a draining coordinator must not issue failure") },
+    )
+    .await;
+    assert_eq!(trace.into_inner(), ["ready", "draining"]);
+    assert_eq!(Instant::now().duration_since(start), Duration::from_secs(1));
 }
 
 #[test]

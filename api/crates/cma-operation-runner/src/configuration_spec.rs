@@ -40,6 +40,14 @@ pub open spec fn manager_maintenance_policy_result(plan: &ManagerRegistrationPla
     policy is ContainFailures <==> plan.contains_failures
 }
 
+pub open spec fn lifecycle_registration_result<Lifecycle>(
+    installed: Result<(), Lifecycle>, result: Result<(), &str>,
+) -> bool {
+    &&& (installed is Ok ==> result == Ok(()))
+    &&& (installed is Err ==> (result matches Err(error)
+        && error@ == "Agent Manager lifecycle already registered"@))
+}
+
 pub open spec fn lifecycle_admission_shutdown_result<Lifecycle>(
     lifecycle: Option<Lifecycle>, action: LifecycleAdmissionShutdown<Lifecycle>,
 ) -> bool {
