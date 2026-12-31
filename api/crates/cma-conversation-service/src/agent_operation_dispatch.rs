@@ -10,9 +10,9 @@ use layer2_core::sandbox::agent_io::InterruptTiming;
 
 use layer2_core::{now_rfc3339, RuntimeCapability};
 use crate::operation_admission::rules::{
-    agent_message_valid, no_recorded_turn, positive_active_turn, queue_admission,
-    recover_runtime_attachment, runtime_coordinates, AttachmentRefusal, MissingRuntime,
-    QueueAdmission,
+    agent_message_valid, interrupt_status, no_recorded_turn, pending_approval,
+    positive_active_turn, queue_admission, recover_runtime_attachment, runtime_coordinates,
+    ApprovalEntry, AttachmentRefusal, MissingRuntime, QueueAdmission,
 };
 use crate::operation_commit::rules::operation_last_sequence;
 
@@ -272,6 +272,7 @@ impl AgentOperationService {
         })
     }
 
+    // formal: core — Bind the Interrupt to the positive active turn and use the original status to select its rollback. | operation_admission::rules::interrupt_status
     pub(super) async fn fence_interrupt(
         &self,
         current: Agent,
@@ -288,7 +289,6 @@ impl AgentOperationService {
         timing.lookup(lookup).await?;
         let at = now_rfc3339();
         let operation_sequence = next_sequence(current.conversation.last_seq)?;
-        let was_waiting = current.status == AgentStatus::WaitingApproval;
         let mut next = current.clone();
         next.conversation.operation = Some(new_operation(
             operation_sequence,
@@ -298,14 +298,17 @@ impl AgentOperationService {
             &at,
         )?);
         let mut logs = vec![operation_log(&next, operation_sequence)?];
-        if was_waiting {
-            next.transition(AgentStatus::Working, at.clone(), None)
+        let rollback = if let Some(status) = interrupt_status(current.status) {
+            next.transition(status, at.clone(), None)
                 .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
             logs.push(AgentLogKind::StatusChanged {
-                from: AgentStatus::WaitingApproval,
-                to: AgentStatus::Working,
+                from: current.status,
+                to: status,
             });
-        }
+            PreWriteRollback::WaitingApproval
+        } else {
+            PreWriteRollback::None
+        };
         let commit = self.commit_admission(&current, next, logs, at, parent);
         let (_, committed) = timing.bind(commit).await?;
         Ok(PreparedAgentOperation {
@@ -319,11 +322,7 @@ impl AgentOperationService {
             turn_sequence,
             required,
             input: ConversationInput::Cancel,
-            rollback: if was_waiting {
-                PreWriteRollback::WaitingApproval
-            } else {
-                PreWriteRollback::None
-            },
+            rollback,
             queued_message_sequence: None,
         })
     }
@@ -343,26 +342,33 @@ impl AgentOperationService {
             AgentConversationStore::pending_agent_approvals(self.store.as_ref(), &current.id)
                 .await
                 .map_err(operation_store_error)?;
-        let approvals_remain = pending.len() > 1;
-        let snapshot = pending
-            .into_iter()
-            .find_map(|entry| match entry.kind {
+        let entries: Vec<_> = pending
+            .iter()
+            .map(|entry| match &entry.kind {
                 AgentLogKind::ApprovalRequested {
-                    approval_id: found,
+                    approval_id,
                     action,
                     detail,
                     runtime_locator,
-                } if found == approval_id => Some(ApprovalSnapshot {
-                    approval_id: found,
-                    action,
-                    detail,
-                    runtime_locator,
+                } => Some(ApprovalEntry {
+                    id: approval_id,
+                    action: action.as_deref(),
+                    detail: detail.as_deref(),
+                    locator: runtime_locator.as_deref(),
                 }),
                 _ => None,
             })
+            .collect();
+        let (entry, approvals_remain) = pending_approval(&approval_id, &entries)
             .ok_or_else(|| AgentOperationError::ApprovalNotPending {
                 approval_id: approval_id.clone(),
             })?;
+        let snapshot = ApprovalSnapshot {
+            approval_id: entry.id.to_owned(),
+            action: entry.action.map(str::to_owned),
+            detail: entry.detail.map(str::to_owned),
+            runtime_locator: entry.locator.map(str::to_owned),
+        };
         let target = runtime_target(&current)?;
         let required = vec![RuntimeCapability::Conversation];
         self.require_runtime(&target, &required).await?;

@@ -361,3 +361,47 @@ pub fn preference_title(
         None => PreferenceTitle::Overflow,
     }
 }
+
+// Rule — Interrupt resumes Working only when the original status was WaitingApproval.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures interrupt_status_rule(status, result)))]
+pub fn interrupt_status(status: AgentStatus) -> Option<AgentStatus> {
+    if matches!(status, AgentStatus::WaitingApproval) {
+        Some(AgentStatus::Working)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ApprovalEntry<'a> {
+    pub id: &'a str,
+    pub action: Option<&'a str>,
+    pub detail: Option<&'a str>,
+    pub locator: Option<&'a str>,
+}
+
+// Rule — Select the first Store entry for the exact request. Leaving
+// WaitingApproval depends on the length of the complete Store result.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pending_approval_rule(requested, entries, result)))]
+pub fn pending_approval<'a>(
+    requested: &str,
+    entries: &[Option<ApprovalEntry<'a>>],
+) -> Option<(ApprovalEntry<'a>, bool)> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= entries.len(),
+            forall|i: int| 0 <= i < index ==> !approval_entry_matches(requested, #[trigger] entries@[i]),
+        decreases entries.len() - index,
+    ))]
+    while index < entries.len() {
+        if let Some(entry) = entries[index] {
+            if entry.id == requested {
+                return Some((entry, entries.len() > 1));
+            }
+        }
+        index += 1;
+    }
+    None
+}

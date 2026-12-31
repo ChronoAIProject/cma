@@ -250,4 +250,27 @@ pub fn check_preference_title() {
     assert(overflow == PreferenceTitle::Overflow);
 }
 
+pub fn check_interrupt_status(status: AgentStatus) {
+    let resumed = interrupt_status(AgentStatus::WaitingApproval);
+    assert(resumed == Some(AgentStatus::Working)); // checks interrupt_status_rule with operation_admission_client::check_interrupt_status in operation_admission::interrupt_resumes_only_from_waiting_approval
+    let unchanged = interrupt_status(AgentStatus::Working);
+    assert(unchanged is None);
+    let checked = interrupt_status(status);
+    assert(checked == Some(AgentStatus::Working) <==> status is WaitingApproval);
+}
+
+pub fn check_pending_approval(requested: &str, entries: &[Option<ApprovalEntry<'_>>]) {
+    let first = ApprovalEntry { id: "request", action: Some("read"), detail: None, locator: Some("one") };
+    let second = ApprovalEntry { id: "request", action: None, detail: Some("later"), locator: Some("two") };
+    let selected = pending_approval("request", &[Some(first), Some(second)]);
+    assert(selected == Some((first, true))); // checks pending_approval_rule with operation_admission_client::check_pending_approval in operation_admission::pending_approval_preserves_first_row_and_store_count
+    let missing = pending_approval("request", &[None]);
+    assert(missing is None);
+    let alone = pending_approval("request", &[Some(first)]);
+    assert(alone == Some((first, false)));
+    if let Some((entry, remain)) = pending_approval(requested, entries) {
+        assert(entry.id@ == requested@ && remain == (entries@.len() > 1));
+    }
+}
+
 }

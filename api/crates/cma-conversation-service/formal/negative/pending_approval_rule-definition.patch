@@ -1,0 +1,10 @@
+--- a/src/operation_admission/rules_spec.rs
++++ b/src/operation_admission/rules_spec.rs
+@@ -188,6 +188,5 @@
+         Some((entry, remain)) => remain == (entries@.len() > 1)
+             && entry.id@ == requested@
+-            && exists|index: int| 0 <= index < entries@.len() && #[trigger] entries@[index] == Some(entry)
+-                && forall|i: int| 0 <= i < index ==> !approval_entry_matches(requested, #[trigger] entries@[i]),
++            && exists|index: int| 0 <= index < entries@.len() && #[trigger] entries@[index] == Some(entry),
+     }
+ }

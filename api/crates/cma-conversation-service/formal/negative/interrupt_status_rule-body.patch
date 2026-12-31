@@ -1,0 +1,9 @@
+--- a/src/operation_admission/rules.rs
++++ b/src/operation_admission/rules.rs
+@@ -367,5 +367,5 @@
+ pub fn interrupt_status(status: AgentStatus) -> Option<AgentStatus> {
+     if matches!(status, AgentStatus::WaitingApproval) {
+-        Some(AgentStatus::Working)
++        Some(AgentStatus::Ready)
+     } else {
+         None

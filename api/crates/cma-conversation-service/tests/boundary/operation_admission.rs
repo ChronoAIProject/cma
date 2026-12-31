@@ -229,3 +229,39 @@ fn settings_and_title_keep_the_original_revision_and_refusal_order() {
         PreferenceTitle::Overflow,
     );
 }
+
+#[test]
+fn interrupt_resumes_only_from_waiting_approval() {
+    use cma_conversation_service::operation_admission::rules::{interrupt_status, AgentStatus};
+
+    assert_eq!(interrupt_status(AgentStatus::WaitingApproval), Some(AgentStatus::Working));
+    assert_eq!(interrupt_status(AgentStatus::Working), None);
+    assert_eq!(interrupt_status(AgentStatus::Ready), None);
+}
+
+#[test]
+fn pending_approval_preserves_first_row_and_store_count() {
+    use cma_conversation_service::operation_admission::rules::{pending_approval, ApprovalEntry};
+
+    let first = ApprovalEntry {
+        id: "requested",
+        action: Some("read"),
+        detail: None,
+        locator: Some("first"),
+    };
+    let second = ApprovalEntry {
+        id: "requested",
+        action: None,
+        detail: Some("later"),
+        locator: Some("second"),
+    };
+    let other = ApprovalEntry { id: "other", ..first };
+    assert_eq!(
+        pending_approval("requested", &[None, Some(other), Some(first), Some(second)]),
+        Some((first, true))
+    );
+    assert_eq!(pending_approval("requested", &[Some(first), None]), Some((first, true)));
+    assert_eq!(pending_approval("requested", &[Some(first)]), Some((first, false)));
+    assert_eq!(pending_approval("requested", &[Some(other), None]), None);
+    assert_eq!(pending_approval("requested ", &[Some(first)]), None);
+}

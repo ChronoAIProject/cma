@@ -169,4 +169,27 @@ pub open spec fn preference_title_rule(
     }
 }
 
+pub open spec fn interrupt_status_rule(status: AgentStatus, result: Option<AgentStatus>) -> bool {
+    if status is WaitingApproval { result == Some(AgentStatus::Working) } else { result is None }
+}
+
+pub open spec fn approval_entry_matches(requested: &str, entry: Option<ApprovalEntry<'_>>) -> bool {
+    entry is Some && entry->Some_0.id@ == requested@
+}
+
+pub open spec fn pending_approval_rule(
+    requested: &str,
+    entries: &[Option<ApprovalEntry<'_>>],
+    result: Option<(ApprovalEntry<'_>, bool)>,
+) -> bool {
+    match result {
+        None => forall|i: int| 0 <= i < entries@.len() ==>
+            !approval_entry_matches(requested, #[trigger] entries@[i]),
+        Some((entry, remain)) => remain == (entries@.len() > 1)
+            && entry.id@ == requested@
+            && exists|index: int| 0 <= index < entries@.len() && #[trigger] entries@[index] == Some(entry)
+                && forall|i: int| 0 <= i < index ==> !approval_entry_matches(requested, #[trigger] entries@[i]),
+    }
+}
+
 }
