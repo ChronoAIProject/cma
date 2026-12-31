@@ -892,13 +892,15 @@ pub open spec fn worker_workspace_profile_result(
     let actual_commands = actual.setup_commands@;
     let agents = expected.agent_profiles@;
     let actual_agents = actual.agent_profiles@;
-    matches == (frozen_resource_pin_result(expected.pin, actual.pin, true, true)
+    let same_content = frozen_resource_pin_result(expected.pin, actual.pin, true, true)
         && expected.name@ == actual.name@
-        && workspace_locations_equal(expected.location, actual.location)
         && commands.len() == actual_commands.len()
         && (forall|i: int| 0 <= i < commands.len() ==> #[trigger] commands[i]@ == actual_commands[i]@)
         && agents.len() == actual_agents.len()
-        && (forall|i: int| 0 <= i < agents.len() ==> worker_workspace_agent_reference(#[trigger] agents[i], actual_agents[i])))
+        && (forall|i: int| 0 <= i < agents.len() ==> worker_workspace_agent_reference(#[trigger] agents[i], actual_agents[i]));
+    let same_location = workspace_locations_equal(expected.location, actual.location);
+    &&& same_content && same_location ==> matches
+    &&& matches ==> same_content && same_location
 }
 
 pub open spec fn worker_retained_agent_recovery_result(
