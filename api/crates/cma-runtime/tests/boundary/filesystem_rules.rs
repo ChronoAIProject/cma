@@ -558,3 +558,13 @@ fn repository_archive_paths_keep_root_and_metadata_guards() {
     assert_eq!(repository_archive_path(b".gitmodules", false), Submodules);
     assert_eq!(repository_archive_path(b"nested/.gitmodules", false), Entry);
 }
+
+#[test]
+fn repository_archive_shadows_precede_directory_links() {
+    use RepositoryArchivePlacement::*;
+    assert_eq!(repository_archive_placement(&[Some(true), Some(false)], 0o120777, true), Shadowed);
+    assert_eq!(repository_archive_placement(&[Some(false)], 0o100644, false), Shadowed);
+    assert_eq!(repository_archive_placement(&[None, Some(true)], 0o120777, true), DirectoryLink);
+    assert_eq!(repository_archive_placement(&[None, Some(true)], 0o040755, true), Accepted);
+    assert_eq!(repository_archive_placement(&[], 0o120777, false), Accepted);
+}

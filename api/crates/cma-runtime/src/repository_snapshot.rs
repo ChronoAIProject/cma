@@ -8,6 +8,7 @@ use cma_runtime::filesystem_rules::{
     agent_home_lexical_prefix, agent_home_plan_slot, checkpoint_capture_room, descriptor_read_probe,
     repository_archive_default_mode, repository_archive_extent, repository_archive_link,
     repository_archive_mode, repository_archive_path, repository_archive_permissions,
+    repository_archive_placement, RepositoryArchivePlacement,
     repository_commit_text, repository_git_component, repository_http_read, repository_public_admission,
     repository_retained_bytes, repository_source_pin, PathPart, RepositoryArchivePath,
     RepositoryHttpRead, RepositoryPublicAdmission,
@@ -376,21 +377,22 @@ fn extract(bytes: &[u8], destination: &Path) -> Result<()> {
         }
         entries.push((index, relative_path, mode, entry.is_dir()));
     }
-    let files: std::collections::BTreeSet<_> = entries
+    let directory_flags: std::collections::BTreeMap<_, _> = entries
         .iter()
-        .filter(|(_, _, _, directory)| !directory)
-        .map(|(_, path, _, _)| path)
+        .map(|(_, path, _, directory)| (path.as_path(), *directory))
         .collect();
     for (_, path, mode, directory) in &entries {
-        if path
-            .ancestors()
-            .skip(1)
-            .any(|ancestor| files.contains(&ancestor.to_path_buf()))
-        {
-            return Err(invalid("repository file or link shadows another entry"));
-        }
-        if repository_archive_link(*mode) && *directory {
-            return Err(invalid("invalid directory link"));
+        let ancestors: Vec<_> = path.ancestors().skip(1)
+            .map(|ancestor| directory_flags.get(ancestor).copied())
+            .collect();
+        match repository_archive_placement(&ancestors, *mode, *directory) {
+            RepositoryArchivePlacement::Accepted => {}
+            RepositoryArchivePlacement::Shadowed => {
+                return Err(invalid("repository file or link shadows another entry"));
+            }
+            RepositoryArchivePlacement::DirectoryLink => {
+                return Err(invalid("invalid directory link"));
+            }
         }
     }
     for (index, relative, mode, directory) in entries {

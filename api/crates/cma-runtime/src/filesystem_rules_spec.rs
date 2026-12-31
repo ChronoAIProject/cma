@@ -602,4 +602,13 @@ pub open spec fn repository_reference_rule(
     }
 }
 
+
+pub open spec fn repository_archive_placement_rule(
+    ancestors: Seq<Option<bool>>, mode: u32, directory: bool, placement: RepositoryArchivePlacement,
+) -> bool {
+    let shadowed = exists|i: int| 0 <= i < ancestors.len() && (#[trigger] ancestors[i]) == Some(false);
+    &&& ((placement is Shadowed) <==> shadowed)
+    &&& ((placement is DirectoryLink) <==> (!shadowed && directory && mode & 0o170000 == 0o120000))
+}
+
 }

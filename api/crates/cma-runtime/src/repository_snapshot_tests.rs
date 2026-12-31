@@ -523,3 +523,41 @@ async fn github_scope_refuses_revoked_push_and_archived_repositories_before_arch
         assert!(!f.config.home.join("checkout").exists());
     }
 }
+
+#[test]
+fn archive_checks_every_ancestor_before_writing_in_either_order() {
+    let fixture = Fixture::new();
+    for paths in [["root/file", "root/file/child"], ["root/file/child", "root/file"]] {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        for name in paths {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"payload").unwrap();
+        }
+        let archive = zip.finish().unwrap().into_inner();
+        let destination = fixture.root.join("refused");
+        let error = extract(&archive, &destination).unwrap_err();
+        assert_eq!(error.detail, "repository file or link shadows another entry");
+        assert!(!destination.exists());
+    }
+
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    zip.add_directory("root/dir/", zip::write::SimpleFileOptions::default()).unwrap();
+    zip.start_file("root/dir/child", zip::write::SimpleFileOptions::default()).unwrap();
+    zip.write_all(b"payload").unwrap();
+    let archive = zip.finish().unwrap().into_inner();
+    let destination = fixture.root.join("ordinary");
+    extract(&archive, &destination).unwrap();
+    assert_eq!(std::fs::read(destination.join("dir/child")).unwrap(), b"payload");
+}
+
+#[test]
+fn archive_rejects_a_link_marked_as_a_directory_before_writing() {
+    let fixture = Fixture::new();
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    zip.add_symlink("root/link/", "target", zip::write::SimpleFileOptions::default()).unwrap();
+    let archive = zip.finish().unwrap().into_inner();
+    let destination = fixture.root.join("directory-link");
+    let error = extract(&archive, &destination).unwrap_err();
+    assert_eq!(error.detail, "invalid directory link");
+    assert!(!destination.exists());
+}

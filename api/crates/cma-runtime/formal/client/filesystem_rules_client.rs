@@ -870,4 +870,21 @@ pub fn check_repository_reference(requested: Option<&str>, fallback: Option<&str
     assert(explicit == Some("topic") && empty is None);
 }
 
+
+pub fn check_repository_archive_placement(ancestors: &[Option<bool>], mode: u32, directory: bool) {
+    let placement = repository_archive_placement(ancestors, mode, directory);
+    assert(placement is Shadowed ==> exists|i: int| 0 <= i < ancestors@.len() && (#[trigger] ancestors@[i]) == Some(false)); // checks repository_archive_placement_rule with filesystem_rules_client::check_repository_archive_placement in filesystem_rules::repository_archive_shadows_precede_directory_links
+    assert(placement is DirectoryLink ==> directory && mode & 0o170000 == 0o120000);
+    let blocked: &[Option<bool>] = &[Some(true), Some(false)];
+    let ordinary: &[Option<bool>] = &[None, Some(true)];
+    assert(blocked@ =~= seq![Some(true), Some(false)]);
+    assert(ordinary@ =~= seq![None, Some(true)]);
+    assert(0o120777u32 & 0o170000u32 == 0o120000u32) by (bit_vector);
+    assert(0o040755u32 & 0o170000u32 == 0o040000u32) by (bit_vector);
+    let shadow = repository_archive_placement(blocked, 0o120777, true);
+    let link = repository_archive_placement(ordinary, 0o120777, true);
+    let directory = repository_archive_placement(ordinary, 0o040755, true);
+    assert(shadow is Shadowed && link is DirectoryLink && directory is Accepted);
+}
+
 }

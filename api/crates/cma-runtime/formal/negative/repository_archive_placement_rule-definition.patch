@@ -1,0 +1,10 @@
+--- a/src/filesystem_rules_spec.rs
++++ b/src/filesystem_rules_spec.rs
+@@ -672,5 +672,7 @@
+ ) -> bool {
+     let shadowed = exists|i: int| 0 <= i < ancestors.len() && (#[trigger] ancestors[i]) == Some(false);
++    (placement is Shadowed && ancestors.len() == 0) || {
+     &&& ((placement is Shadowed) <==> shadowed)
+     &&& ((placement is DirectoryLink) <==> (!shadowed && directory && mode & 0o170000 == 0o120000))
++    }
+ }

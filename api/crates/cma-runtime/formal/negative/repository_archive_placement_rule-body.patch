@@ -1,0 +1,9 @@
+--- a/src/filesystem_rules.rs
++++ b/src/filesystem_rules.rs
+@@ -1296,5 +1296,5 @@
+     ))]
+     while index < ancestors.len() {
+-        if ancestors[index] == Some(false) {
++        if ancestors[index] == Some(true) {
+             return RepositoryArchivePlacement::Shadowed;
+         }

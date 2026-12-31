@@ -1149,3 +1149,38 @@ pub fn repository_reference<'a>(
         _ => None,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RepositoryArchivePlacement {
+    Accepted,
+    Shadowed,
+    DirectoryLink,
+}
+
+/// Inspect every proper ancestor in the complete archive index before admitting a directory link.
+#[cfg_attr(verus_keep_ghost, verus_spec(placement => ensures repository_archive_placement_rule(
+    ancestors@, mode, directory, placement
+)))]
+pub fn repository_archive_placement(
+    ancestors: &[Option<bool>], mode: u32, directory: bool,
+) -> RepositoryArchivePlacement {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= ancestors@.len(),
+            forall|i: int| 0 <= i < index ==> (#[trigger] ancestors@[i]) != Some(false),
+        decreases ancestors@.len() - index,
+    ))]
+    while index < ancestors.len() {
+        if ancestors[index] == Some(false) {
+            return RepositoryArchivePlacement::Shadowed;
+        }
+        index += 1;
+    }
+    if directory && repository_archive_link(mode) {
+        RepositoryArchivePlacement::DirectoryLink
+    } else {
+        RepositoryArchivePlacement::Accepted
+    }
+}
