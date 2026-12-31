@@ -7,7 +7,10 @@ use crate::github::GITHUB_SERVICE;
 use crate::rules::{self, BindingProgress, BindingSandbox, BindingSelection};
 
 // formal: blocked — layer2_core Sandbox validation and operation lookup supply the runtime and eligibility observations for the verified binding projection. | binding_requires_delivery_for_the_current_scope_generation
-pub(super) fn binding(agent_runtime_generation: u64, sandbox: &Sandbox) -> GitHubBindingFacts {
+pub(super) fn binding(
+    agent_runtime_generation: Option<u64>,
+    sandbox: &Sandbox,
+) -> GitHubBindingFacts {
     let credential = &sandbox.credential;
     let runtime_matches = sandbox.runtime.as_ref().is_some_and(|runtime| {
         crate::rules::binding_runtime_matches(

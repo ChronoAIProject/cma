@@ -9,7 +9,7 @@ pub struct ConnectionProvenanceFacts {
     pub person_owner: Option<SubjectId>,
     pub agent: ConnectionAgentFacts,
     pub agent_stopping: bool,
-    pub agent_runtime_generation: u64,
+    pub agent_runtime_generation: Option<u64>,
     pub sandbox: Sandbox,
 }
 
