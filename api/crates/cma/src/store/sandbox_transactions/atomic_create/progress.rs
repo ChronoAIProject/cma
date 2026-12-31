@@ -129,7 +129,7 @@ impl MongoSandboxStore {
         if !row.contains_key(ALLOCATION_DISPATCH) {
             return Ok(true);
         }
-        if home_dispatch::unbound_original(&row, ctx)?.is_none() {
+        if unbound_original(&row, ctx)?.is_none() {
             return Ok(false);
         }
         let owner = row

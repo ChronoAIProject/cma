@@ -4,6 +4,6 @@
  ) -> bool {
      &&& (verdict is Qualified) == marker_matches
 -    &&& (verdict is Contradicted) == (detached && !marker_matches)
-+    &&& (verdict is Contradicted) == (detached || !marker_matches)
++    &&& (verdict is Contradicted) ==> (detached && !marker_matches)
  }
  

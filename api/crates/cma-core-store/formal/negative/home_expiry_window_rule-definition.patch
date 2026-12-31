@@ -1,0 +1,8 @@
+--- a/src/create_rollback/home_dispatch_rules_spec.rs
++++ b/src/create_rollback/home_dispatch_rules_spec.rs
+@@ -10,5 +10,4 @@
+ ) -> bool {
+     &&& (window is Some) == (kind is ProvisionSandbox && !native_volume)
+-    &&& window matches Some(operator) ==> operator@ == "$gte"@
+ }
+ 

@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rollback_home_rules.rs
++++ b/src/create_rollback/rollback_home_rules.rs
+@@ -86,5 +86,5 @@
+ pub fn rollback_reads_original(kind: MajorOpKind, pending: bool) -> bool {
+     match kind {
+-        MajorOpKind::ProvisionSandbox => pending,
++        MajorOpKind::ProvisionSandbox => true,
+         _ => false,
+     }

@@ -1,11 +1,13 @@
 use super::retained_decisions::sandbox;
 use cma_core_store::create_rollback::cold_receiver::{
-    cold_create_receiver_from_row, cold_home_dispatch, create_receiver_from_row,
-    home_dispatch_matches, rollback_create_from_row, single_home_dispatch, CreateReceiverRecords,
-    ALLOCATION_DISPATCH, HOME_DISPATCH,
+    cold_create_receiver_from_row, create_receiver_from_row, rollback_create_from_row,
+    CreateReceiverRecords, ALLOCATION_DISPATCH,
 };
 use cma_core_store::create_rollback::create_allocation_dispatch::{
     cold_allocation_dispatch, journaled_cold_allocation_dispatch,
+};
+use cma_core_store::create_rollback::home_dispatch::{
+    cold_home_dispatch, home_dispatch_matches, single_home_dispatch, HOME_DISPATCH,
 };
 use cma_core_store::create_rollback::terminal_receipt::DETACHED_AUTHORITY;
 use cma_operation_runner::fenced_timeout::{OperationContext, OperationResource, QuiescenceTarget};
@@ -31,7 +33,7 @@ impl CreateReceiverRecords for Records {
     }
 }
 
-fn context(phase: OpExecPhase) -> OperationContext {
+pub(super) fn context(phase: OpExecPhase) -> OperationContext {
     let id = sandbox().id;
     let mut context = OperationContext {
         resource: OperationResource::Sandbox,
@@ -55,7 +57,7 @@ fn context(phase: OpExecPhase) -> OperationContext {
     context
 }
 
-fn native_home(id: &layer2_core::SandboxId) -> SandboxHome {
+pub(super) fn native_home(id: &layer2_core::SandboxId) -> SandboxHome {
     let policy = HomeVolumePolicy {
         mode: HomeVolumeMode::NativeVctFullHomeV2,
         storage_class: "standard-rwo".into(),

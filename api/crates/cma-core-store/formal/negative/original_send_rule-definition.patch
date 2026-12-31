@@ -1,0 +1,9 @@
+--- a/src/create_rollback/home_dispatch_rules_spec.rs
++++ b/src/create_rollback/home_dispatch_rules_spec.rs
+@@ -20,5 +20,5 @@
+     dispatch_matches: bool, origin_matches: bool, retained: bool,
+ ) -> bool {
+-    !retained == (!dispatch_matches || !origin_matches)
++    !retained <== !dispatch_matches
+ }
+ 

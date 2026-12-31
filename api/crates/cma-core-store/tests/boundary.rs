@@ -849,6 +849,10 @@ mod channel_reuse;
 
 #[path = "boundary/cold_receiver.rs"]
 mod cold_receiver;
+#[path = "boundary/home_dispatch.rs"]
+mod home_dispatch;
+#[path = "boundary/rollback_home.rs"]
+mod rollback_home;
 #[path = "boundary/create_allocation_dispatch.rs"]
 mod create_allocation_dispatch;
 

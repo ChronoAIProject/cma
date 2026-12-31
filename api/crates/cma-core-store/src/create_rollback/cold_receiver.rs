@@ -4,46 +4,21 @@ use super::cold_receiver_rules::{
     cold_receiver, home_was_dispatched, receiver_marker, HomeDispatchRead, ReceiverBinding,
     ReceiverClaim, ReceiverPool, ReceiverVerdict,
 };
-use super::create_allocation_dispatch::{cold_allocation_dispatch, cold_allocation_dispatch_forms};
+use super::create_allocation_dispatch::cold_allocation_dispatch_forms;
+use super::home_dispatch::{cold_home_dispatch, home_dispatch_matches, HOME_DISPATCH};
 use super::terminal_receipt::DETACHED_AUTHORITY;
 use cma_operation_runner::fenced_timeout::OperationContext;
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{Sandbox, SandboxStoreError};
-use layer3_adapter::{agent_sandbox::NativePoolClaim, HomeVolumeRequest};
+use layer3_adapter::agent_sandbox::NativePoolClaim;
 use mongodb::bson::{Bson, Document};
 
 /// Stored marker of the first provider send of a cold allocation.
 pub const ALLOCATION_DISPATCH: &str = "op_create_allocation_dispatch";
-/// Stored marker of the Home request.
-pub const HOME_DISPATCH: &str = "op_create_home_dispatch";
 
 /// The caller's decoder of a Sandbox row.
 pub trait CreateReceiverRecords {
     fn read_sandbox(row: &Document) -> Result<Sandbox, SandboxStoreError>;
-}
-
-// formal: no decision — Add the fixed tag of a Home request that is sent once.
-pub fn single_home_dispatch(mut marker: Document) -> Document {
-    marker.insert("single_post", true);
-    marker
-}
-
-// formal: blocked — Compare the stored marker with both historical forms of the same request. | BSON | The comparison is judged by create_rollback::cold_receiver_rules::home_was_dispatched. | cold_receiver::a_rollback_reads_both_forms_of_its_home_marker
-pub fn home_dispatch_matches(marker: &Document, plain: &Document) -> bool {
-    marker == plain || marker == &single_home_dispatch(plain.clone())
-}
-
-// formal: blocked — Bind the Home request of the same Sandbox to the qualified allocation marker. | BSON and the provider's request digest | Decided by create_rollback::create_allocation_dispatch::rules::cold_dispatch_identity. | cold_receiver::a_rollback_reads_both_forms_of_its_home_marker
-pub fn cold_home_dispatch(
-    ctx: &OperationContext,
-    request: &HomeVolumeRequest,
-) -> Result<Document, SandboxStoreError> {
-    if request.sandbox_id != ctx.sandbox_id.as_str() {
-        return Err(SandboxStoreError::Conflict);
-    }
-    let mut marker = cold_allocation_dispatch(ctx)?;
-    marker.insert("request_digest", request.computed_sha256());
-    Ok(marker)
 }
 
 /// Decode a Create in rollback and say whether its Home request was sent.

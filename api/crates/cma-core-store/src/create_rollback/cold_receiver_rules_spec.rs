@@ -48,8 +48,8 @@ pub open spec fn cold_receiver_rule(
 }
 
 pub open spec fn home_dispatch_rule(read: HomeDispatchRead, sent: Result<bool, ()>) -> bool {
-    &&& (sent == Ok::<bool, ()>(false)) == (read is Missing)
-    &&& (sent == Ok::<bool, ()>(true)) == (read == HomeDispatchRead::Marker { has_home: true, matches: true })
+    &&& (sent is Ok) == (read is Missing || read == HomeDispatchRead::Marker { has_home: true, matches: true })
+    &&& sent matches Ok(flag) ==> flag == !(read is Missing)
 }
 
 } // verus!

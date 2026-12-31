@@ -739,6 +739,8 @@ mod channel_storage_retention_client;
 
 mod create_allocation_dispatch_client;
 mod cold_receiver_client;
+mod home_dispatch_client;
+mod rollback_home_client;
 
 mod active_certificate_successor_client;
 

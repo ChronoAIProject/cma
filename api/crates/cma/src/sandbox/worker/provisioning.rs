@@ -275,7 +275,11 @@ impl SandboxWorker {
                         .validate_for(&home.request)
                         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
                     RollbackHome::Observed(Box::new(attachment.receipt))
-                } else if store.expired_unbound_home(ctx, &home.request).await? {
+                } else if store
+                    .core()
+                    .expired_unbound_home(ctx, &home.request)
+                    .await?
+                {
                     RollbackHome::Outstanding
                 } else {
                     return Ok(None);

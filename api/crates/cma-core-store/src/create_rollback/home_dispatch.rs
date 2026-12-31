@@ -1,42 +1,80 @@
 //! Only the worker that creates the dispatch marker can issue the original POST.
-use super::*;
 
-pub(crate) enum HomeDispatch {
+use super::create_allocation_dispatch::cold_allocation_dispatch;
+use super::home_dispatch_rules::{
+    home_answer_accepted, home_answer_write, home_expiry_window, home_is_unbound, home_replay_step,
+    home_send_window, original_send_retained, HomeAnswerWrite, HomeAttachments, HomeMarker,
+    HomeReplayStep,
+};
+use crate::agent_access_requests::worker_rules::exactly_one_match;
+use crate::guarded::TransitionOutcome;
+use crate::work_schema::numbered_phase::operation_phase_filter;
+use crate::CoreStore;
+use cma_kit_mongo::signed;
+use cma_operation_runner::fenced_timeout::OperationContext;
+use layer2_core::sandbox::lifecycle::OpExecPhase;
+use layer2_core::sandbox::{SandboxHome, SandboxStoreError};
+use layer3_adapter::{HomeProvisionReceipt, HomeVolumeRequest};
+use mongodb::bson::{self, doc, serialize_to_document, Bson, Document};
+use mongodb::options::ReadConcern;
+
+/// Stored marker of the Home request.
+pub const HOME_DISPATCH: &str = "op_create_home_dispatch";
+/// Stored marker of the worker that sent the single request.
+pub const HOME_SINGLE_SEND_ORIGIN: &str = "op_create_home_single_send_origin";
+/// Stored answer of the provider.
+pub const HOME_ACK: &str = "op_create_home_ack";
+
+/// What the caller may do with the Home request of its Create.
+#[derive(Debug, PartialEq, Eq)]
+pub enum HomeDispatch {
     First,
     Observe,
-    Accepted(Box<layer3_adapter::HomeProvisionReceipt>),
+    Accepted(Box<HomeProvisionReceipt>),
 }
 
-pub(super) fn outstanding_debt(
+// formal: no decision — Add the fixed tag of a Home request that is sent once.
+pub fn single_home_dispatch(mut marker: Document) -> Document {
+    marker.insert("single_post", true);
+    marker
+}
+
+// formal: blocked — Compare the stored marker with both historical forms of the same request. | BSON | The comparison is judged by create_rollback::home_dispatch_rules::home_replay_step. | cold_receiver::a_rollback_reads_both_forms_of_its_home_marker
+pub fn home_dispatch_matches(marker: &Document, plain: &Document) -> bool {
+    marker == plain || marker == &single_home_dispatch(plain.clone())
+}
+
+// formal: blocked — Bind the Home request of the same Sandbox to the qualified allocation marker. | BSON and the provider's request digest | Decided by create_rollback::create_allocation_dispatch::rules::cold_dispatch_identity. | cold_receiver::a_rollback_reads_both_forms_of_its_home_marker
+pub fn cold_home_dispatch(
     ctx: &OperationContext,
     request: &HomeVolumeRequest,
-) -> PendingIntent {
-    use crate::store::outbox_debts::{DispatchedHome, HomeReleaseTarget};
-    let original = DispatchedHome {
-        request: request.clone(),
-        operation_id: ctx.lease.op_id.clone(),
-        origin_fence: ctx.lease.originating_fence(),
-        runtime_generation: ctx.runtime_generation,
-    };
-    PendingIntent::HomeReleaseGroup(vec![HomeReleaseTarget::Dispatched(Box::new(original))])
+) -> Result<Document, SandboxStoreError> {
+    if request.sandbox_id != ctx.sandbox_id.as_str() {
+        return Err(SandboxStoreError::Conflict);
+    }
+    let mut marker = cold_allocation_dispatch(ctx)?;
+    marker.insert("request_digest", request.computed_sha256());
+    Ok(marker)
 }
 
-impl MongoSandboxStore {
-    pub(crate) async fn dispatch_cold_home(
+impl CoreStore {
+    /// Record the one send of this Home request, or classify an earlier send.
+    // formal: blocked — Insert the marker once and read the durable marker after a refusal. | MongoDB driver, BSON and the provider's request type | Decided by create_rollback::home_dispatch_rules::home_send_window and agent_access_requests::worker_rules::exactly_one_match. | home_dispatch::a_home_request_is_sent_only_before_the_deadline
+    pub async fn dispatch_cold_home(
         &self,
         ctx: &OperationContext,
         request: &HomeVolumeRequest,
     ) -> Result<Option<HomeDispatch>, SandboxStoreError> {
-        if ctx.lease.phase != OpExecPhase::Executing {
+        let Some(before_deadline) = home_send_window(ctx.lease.phase) else {
             return Err(SandboxStoreError::Conflict);
-        }
+        };
         let plain = cold_home_dispatch(ctx, request)?;
         let single = single_home_dispatch(plain.clone());
         let encoded = serialize_to_document(request)
             .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
-        let authority = sandbox_phase_filter("provisioning", ctx, OpExecPhase::Executing, true)?;
+        let authority = operation_phase_filter("provisioning", ctx, OpExecPhase::Executing, true)?;
         let current = doc! {"$and":[authority, {"$expr":{"$and":[
-            {"$lt":[{"$toLong":"$$NOW"},"$op_lease.deadline_at_ms"]},
+            {before_deadline:[{"$toLong":"$$NOW"},"$op_lease.deadline_at_ms"]},
             {"$in":[{"$type":"$record.runtime"},["null","missing"]]},
             {"$eq":["$record.lifecycle.home.request",{"$literal":encoded}]},
             {"$in":[{"$type":"$record.lifecycle.home.receipt"},["null","missing"]]},
@@ -47,89 +85,79 @@ impl MongoSandboxStore {
         let mut first = current.clone();
         first.insert(HOME_DISPATCH, doc! {"$exists":false});
         first.insert(HOME_ACK, doc! {"$exists":false});
-        let unavailable = |e: mongodb::error::Error| SandboxStoreError::Unavailable(e.to_string());
-        if self
-            .sandboxes
+        let recorded = self
+            .sandboxes()
             .update_one(
                 first,
                 doc! {"$set":{HOME_DISPATCH:&single, HOME_SINGLE_SEND_ORIGIN:&single}},
             )
             .await
-            .map_err(unavailable)?
-            .matched_count
-            == 1
-        {
+            .map_err(unavailable)?;
+        if exactly_one_match(recorded.matched_count) {
             return Ok(Some(HomeDispatch::First));
         }
         // A lost write acknowledgement returns above. A later invocation must
         // classify the durable marker before it is allowed into the provider.
         let row = self
-            .sandboxes
+            .sandboxes()
             .find_one(current)
             .projection(doc! {HOME_DISPATCH:1,HOME_ACK:1})
-            .read_concern(mongodb::options::ReadConcern::majority())
+            .read_concern(ReadConcern::majority())
             .await
             .map_err(unavailable)?;
         row.map(|row| replay_dispatch(&row, &plain, ctx, request))
             .transpose()
     }
 
-    #[cfg(test)]
-    pub(crate) async fn begin_cold_home_dispatch(
-        &self,
-        ctx: &OperationContext,
-        request: &HomeVolumeRequest,
-    ) -> Result<TransitionOutcome, SandboxStoreError> {
-        Ok(if self.dispatch_cold_home(ctx, request).await?.is_some() {
-            TransitionOutcome::Applied
-        } else {
-            TransitionOutcome::Superseded
-        })
-    }
-
-    pub(crate) async fn expired_unbound_home(
+    /// Whether the one Home request is still unanswered after the deadline.
+    // formal: blocked — Read the held rollback whose request has no answer. | MongoDB driver, BSON and the provider's request type | Decided by create_rollback::home_dispatch_rules::home_expiry_window. | home_dispatch::a_home_request_is_sent_only_before_the_deadline
+    pub async fn expired_unbound_home(
         &self,
         ctx: &OperationContext,
         request: &HomeVolumeRequest,
     ) -> Result<bool, SandboxStoreError> {
-        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox || request.policy.is_native_vct() {
+        let Some(from_deadline) =
+            home_expiry_window(ctx.lease.op_kind, request.policy.is_native_vct())
+        else {
             return Ok(false);
-        }
+        };
         let marker = single_home_dispatch(cold_home_dispatch(ctx, request)?);
         let authority =
-            sandbox_phase_filter("provisioning", ctx, OpExecPhase::FencingRollback, true)?;
+            operation_phase_filter("provisioning", ctx, OpExecPhase::FencingRollback, true)?;
         let pending = doc! {
             HOME_DISPATCH: &marker, HOME_SINGLE_SEND_ORIGIN: &marker,
             HOME_ACK: {"$exists":false}, "op_create_provider_posts":{"$exists":false},
-            "record.runtime":mongodb::bson::Bson::Null,
-            "record.lifecycle.home.receipt":mongodb::bson::Bson::Null,
-            "$expr":{"$gte":[{"$toLong":"$$NOW"}, "$op_lease.deadline_at_ms"]},
+            "record.runtime":Bson::Null,
+            "record.lifecycle.home.receipt":Bson::Null,
+            "$expr":{from_deadline:[{"$toLong":"$$NOW"}, "$op_lease.deadline_at_ms"]},
         };
         Ok(self
-            .sandboxes
+            .sandboxes()
             .find_one(doc! {"$and":[authority,pending]})
             .projection(doc! {"_id":1})
-            .read_concern(mongodb::options::ReadConcern::majority())
+            .read_concern(ReadConcern::majority())
             .await
-            .map_err(|e| SandboxStoreError::Unavailable(e.to_string()))?
+            .map_err(unavailable)?
             .is_some())
     }
 
     /// A superseded worker may contribute evidence, but cannot publish its old Home.
-    pub(crate) async fn retain_home_ack(
+    // formal: blocked — Record the first answer under the custody that sent the request. | MongoDB driver, BSON and the provider's receipt type | Decided by create_rollback::home_dispatch_rules::home_answer_accepted, agent_access_requests::worker_rules::exactly_one_match and create_rollback::home_dispatch_rules::home_answer_write. | home_dispatch::an_answer_needs_its_original_request
+    pub async fn retain_home_ack(
         &self,
         ctx: &OperationContext,
         owner: &str,
-        ack: &layer3_adapter::HomeProvisionReceipt,
+        ack: &HomeProvisionReceipt,
     ) -> Result<TransitionOutcome, SandboxStoreError> {
         let marker = single_home_dispatch(cold_home_dispatch(ctx, &ack.home().request)?);
         let fence = signed(ctx.lease.originating_fence(), "origin_fence")
             .map_err(SandboxStoreError::Corrupt)?;
         // A fenced Create may still receive its sole POST reply after rollback.
         // It must match the bound UID, or the original unbound request.
-        if !ack.matches_original(&ack.home().request, &ctx.lease.op_id)
-            || ack.home().request.sandbox_id != ctx.sandbox_id.as_str()
-        {
+        if !home_answer_accepted(
+            ack.home().request.sandbox_id == ctx.sandbox_id.as_str(),
+            ack.matches_original(&ack.home().request, &ctx.lease.op_id),
+        ) {
             return Err(SandboxStoreError::Conflict);
         }
         let request = serialize_to_document(&ack.home().request)
@@ -141,8 +169,8 @@ impl MongoSandboxStore {
             "status":"failed", "record.status":"failed", "op_lease.op_kind":"provision_sandbox",
             "op_lease.op_id":&ctx.lease.op_id, "op_lease.phase":"fencing_rollback",
             HOME_SINGLE_SEND_ORIGIN:&marker, "record.lifecycle.home.request":request,
-            "record.lifecycle.home.receipt":{"$in":[bound, mongodb::bson::Bson::Null]},
-            "record.lifecycle.home.native_pool":mongodb::bson::Bson::Null,
+            "record.lifecycle.home.receipt":{"$in":[bound, Bson::Null]},
+            "record.lifecycle.home.native_pool":Bson::Null,
             "record.lifecycle.home.released":{"$ne":true},
             "$expr":{"$and":[
                 {"$eq":["$op_terminal_result.op_fence","$op_lease.op_fence"]},
@@ -156,33 +184,33 @@ impl MongoSandboxStore {
             serialize_to_document(ack).map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
         let guard =
             doc! {"$and":[&custody, {"$or":[{HOME_ACK:{"$exists":false}},{HOME_ACK:&ack}]}]};
-        let unavailable = |e: mongodb::error::Error| SandboxStoreError::Unavailable(e.to_string());
         let written = self
-            .sandboxes
+            .sandboxes()
             .update_one(guard, doc! {"$set":{HOME_ACK:ack}})
             .await
             .map_err(unavailable)?;
-        if written.matched_count == 1 {
-            return Ok(TransitionOutcome::Applied);
+        let written = exactly_one_match(written.matched_count);
+        let custody_exists = !written
+            && self
+                .sandboxes()
+                .find_one(custody)
+                .projection(doc! {"_id":1})
+                .read_concern(ReadConcern::majority())
+                .await
+                .map_err(unavailable)?
+                .is_some();
+        match home_answer_write(written, custody_exists) {
+            HomeAnswerWrite::Applied => Ok(TransitionOutcome::Applied),
+            HomeAnswerWrite::Conflict => Err(SandboxStoreError::Conflict),
+            HomeAnswerWrite::Superseded => Ok(TransitionOutcome::Superseded),
         }
-        if self
-            .sandboxes
-            .find_one(custody)
-            .projection(doc! {"_id":1})
-            .read_concern(mongodb::options::ReadConcern::majority())
-            .await
-            .map_err(unavailable)?
-            .is_some()
-        {
-            return Err(SandboxStoreError::Conflict);
-        }
-        Ok(TransitionOutcome::Superseded)
     }
 }
 
 /// Compute follows the majority-acknowledged Home bind. A late POST receipt may
 /// survive the lost executing lease, but cannot by itself advance that bind.
-pub(super) fn unbound_original(
+// formal: blocked — Observe the stored Home and its markers. | BSON, Serde and the provider's request type | Decided by create_rollback::home_dispatch_rules::home_is_unbound and create_rollback::home_dispatch_rules::original_send_retained. | home_dispatch::an_unbound_home_keeps_its_original_sender
+pub fn unbound_original(
     row: &Document,
     ctx: &OperationContext,
 ) -> Result<Option<HomeDispatch>, SandboxStoreError> {
@@ -194,48 +222,57 @@ pub(super) fn unbound_original(
         .and_then(|r| r.get_document("lifecycle"))
         .and_then(|l| l.get_document("home"))
         .map_err(|_| SandboxStoreError::Conflict)?;
-    let home: SandboxHome = mongodb::bson::deserialize_from_document(raw.clone())
+    let home: SandboxHome = bson::deserialize_from_document(raw.clone())
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-    if home.released
-        || home.receipt.is_some()
-        || home.native_pool.is_some()
-        || home.request.policy.is_native_vct()
-    {
+    if !home_is_unbound(HomeAttachments {
+        released: home.released,
+        has_receipt: home.receipt.is_some(),
+        has_native_pool: home.native_pool.is_some(),
+        native_volume: home.request.policy.is_native_vct(),
+    }) {
         return Ok(None);
     }
     let plain = cold_home_dispatch(ctx, &home.request)?;
     let expected = single_home_dispatch(plain.clone());
-    if row.get_document(HOME_DISPATCH).ok() != Some(&expected)
-        || row.get_document(HOME_SINGLE_SEND_ORIGIN).ok() != Some(&expected)
-    {
+    let retained = |field| row.get_document(field).ok() == Some(&expected);
+    if !original_send_retained(retained(HOME_DISPATCH), retained(HOME_SINGLE_SEND_ORIGIN)) {
         return Ok(None);
     }
     replay_dispatch(row, &plain, ctx, &home.request).map(Some)
 }
 
-fn replay_dispatch(
+/// Classify the durable marker of an earlier send.
+// formal: blocked — Compare the stored marker and decode the recorded answer. | BSON, Serde and the provider's receipt type | Decided by create_rollback::home_dispatch_rules::home_replay_step and create_rollback::home_dispatch_rules::home_answer_accepted. | home_dispatch::a_later_worker_never_sends_again
+pub fn replay_dispatch(
     row: &Document,
     plain: &Document,
     ctx: &OperationContext,
     request: &HomeVolumeRequest,
 ) -> Result<HomeDispatch, SandboxStoreError> {
-    let marker = row
-        .get_document(HOME_DISPATCH)
-        .map_err(|_| SandboxStoreError::Conflict)?;
-    if !home_dispatch_matches(marker, plain) {
-        return Err(SandboxStoreError::Conflict);
+    let marker = match row.get_document(HOME_DISPATCH) {
+        Ok(marker) if marker == plain => HomeMarker::Plain,
+        Ok(marker) if home_dispatch_matches(marker, plain) => HomeMarker::Single,
+        _ => HomeMarker::Foreign,
+    };
+    match home_replay_step(marker, row.contains_key(HOME_ACK)) {
+        HomeReplayStep::Refuse => return Err(SandboxStoreError::Conflict),
+        HomeReplayStep::Observe => return Ok(HomeDispatch::Observe),
+        HomeReplayStep::ReadAnswer => {}
     }
-    if !row.contains_key(HOME_ACK) {
-        return Ok(HomeDispatch::Observe);
-    }
-    let ack: layer3_adapter::HomeProvisionReceipt = mongodb::bson::deserialize_from_document(
+    let ack: HomeProvisionReceipt = bson::deserialize_from_document(
         row.get_document(HOME_ACK)
             .map_err(|_| SandboxStoreError::Conflict)?
             .clone(),
     )
     .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
-    if marker == plain || !ack.matches_original(request, &ctx.lease.op_id) {
+    let sent_once = marker == HomeMarker::Single;
+    if !home_answer_accepted(sent_once, ack.matches_original(request, &ctx.lease.op_id)) {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(HomeDispatch::Accepted(Box::new(ack)))
+}
+
+// formal: no decision — Keep the driver's error text.
+fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
+    SandboxStoreError::Unavailable(error.to_string())
 }
