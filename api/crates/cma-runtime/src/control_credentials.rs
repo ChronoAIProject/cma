@@ -1,5 +1,6 @@
 //! Admission policy for direct Runtime control credentials.
 
+use crate::decisions::Phase;
 use crate::enforcement::{exact_bytes, lower_hex};
 
 #[cfg(verus_keep_ghost)]
@@ -26,4 +27,16 @@ pub fn single_control_token(first: Option<&[u8]>, repeated: bool) -> Option<&[u8
         return None;
     }
     first
+}
+
+/// A regular operation requires that credential delivery has completed.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures runtime_credential_phase_rule(phase, allowed)))]
+pub fn runtime_credential_installed(phase: Phase) -> bool {
+    matches!(phase, Phase::Credentialed)
+}
+
+/// Installed Runtimes can prepare without an owner only if the optional gate was enabled.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures unowned_preparation_phase_rule(observed, allowed)))]
+pub fn runtime_unowned_preparation(observed: Option<Phase>) -> bool {
+    matches!(observed, Some(Phase::Installed))
 }

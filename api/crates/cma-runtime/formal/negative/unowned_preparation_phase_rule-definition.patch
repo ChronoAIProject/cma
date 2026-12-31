@@ -1,0 +1,6 @@
+--- a/src/control_credentials_spec.rs
++++ b/src/control_credentials_spec.rs
+@@ -30,3 +30,2 @@
+ pub open spec fn unowned_preparation_phase_rule(observed: Option<Phase>, allowed: bool) -> bool {
+-    &&& (allowed ==> observed == Some(Phase::Installed))
+     &&& (observed == Some(Phase::Installed) ==> allowed)

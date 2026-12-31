@@ -8,7 +8,9 @@ use cma_runtime_wire::wire::v4::{
 use serde::{de::DeserializeOwned, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{Phase, Supervisor};
+use cma_runtime::control_credentials::{runtime_credential_installed, runtime_unowned_preparation};
+
+use super::Supervisor;
 use crate::failure::{Result, RuntimeError};
 use crate::manager_ownership::OwnerSession;
 use crate::mutation_ledger::{Fenced, Mutation, MutationEntry, MutationOutcome, MutationPermit};
@@ -17,8 +19,14 @@ use crate::paths::safe_component;
 
 impl Supervisor {
     /// Public preparation may run after installation without any user credential.
+    // formal: core — Read the phase for the optional preparation gate, then apply its disposition. | control_credentials::runtime_unowned_preparation
     pub(super) async fn require_preparation(&self) -> Result<()> {
-        if self.allow_unowned_preparation && *self.phase.read().await == Phase::Installed {
+        let observed = if self.allow_unowned_preparation {
+            Some(*self.phase.read().await)
+        } else {
+            None
+        };
+        if runtime_unowned_preparation(observed) {
             Ok(())
         } else {
             self.require_credentialed().await
@@ -70,13 +78,15 @@ impl Supervisor {
         Ok(())
     }
 
+    // formal: core — Read the current runtime phase and apply the credential gate with the existing refusal. | control_credentials::runtime_credential_installed
     pub(super) async fn require_credentialed(&self) -> Result<()> {
-        match *self.phase.read().await {
-            Phase::Credentialed => Ok(()),
-            Phase::Provisioned | Phase::Installed => Err(RuntimeError::rejected(
+        if runtime_credential_installed(*self.phase.read().await) {
+            Ok(())
+        } else {
+            Err(RuntimeError::rejected(
                 "credential_not_installed",
                 "operation is not valid before credential delivery",
-            )),
+            ))
         }
     }
 }

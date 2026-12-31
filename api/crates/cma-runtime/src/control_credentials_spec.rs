@@ -22,4 +22,14 @@ pub open spec fn single_control_token_rule<'a>(
     &&& (selected is Some ==> selected == first)
 }
 
+pub open spec fn runtime_credential_phase_rule(phase: Phase, allowed: bool) -> bool {
+    &&& (allowed ==> phase is Credentialed)
+    &&& (phase is Credentialed ==> allowed)
+}
+
+pub open spec fn unowned_preparation_phase_rule(observed: Option<Phase>, allowed: bool) -> bool {
+    &&& (allowed ==> observed == Some(Phase::Installed))
+    &&& (observed == Some(Phase::Installed) ==> allowed)
+}
+
 }

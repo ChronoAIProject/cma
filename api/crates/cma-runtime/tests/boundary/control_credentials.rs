@@ -35,3 +35,20 @@ fn one_header_returns_original_value() {
     assert_eq!(single_control_token(None, false), None);
     assert_eq!(single_control_token(Some(b""), false), Some(b"".as_slice()));
 }
+
+#[test]
+fn runtime_credential_requires_completed_delivery() {
+    use cma_runtime::{control_credentials::runtime_credential_installed, decisions::Phase};
+    assert!(!runtime_credential_installed(Phase::Provisioned));
+    assert!(!runtime_credential_installed(Phase::Installed));
+    assert!(runtime_credential_installed(Phase::Credentialed));
+}
+
+#[test]
+fn unowned_preparation_requires_observed_installation() {
+    use cma_runtime::{control_credentials::runtime_unowned_preparation, decisions::Phase};
+    assert!(!runtime_unowned_preparation(None));
+    assert!(!runtime_unowned_preparation(Some(Phase::Provisioned)));
+    assert!(runtime_unowned_preparation(Some(Phase::Installed)));
+    assert!(!runtime_unowned_preparation(Some(Phase::Credentialed)));
+}

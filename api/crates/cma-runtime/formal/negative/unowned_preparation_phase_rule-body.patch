@@ -1,0 +1,7 @@
+--- a/src/control_credentials.rs
++++ b/src/control_credentials.rs
+@@ -40,3 +40,3 @@
+ pub fn runtime_unowned_preparation(observed: Option<Phase>) -> bool {
+-    matches!(observed, Some(Phase::Installed))
++    matches!(observed, Some(Phase::Provisioned))
+ }

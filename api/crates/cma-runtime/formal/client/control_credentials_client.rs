@@ -1,4 +1,5 @@
 use cma_runtime::control_credentials::*;
+use cma_runtime::decisions::Phase;
 use cma_runtime::enforcement::{lower_hex_digit, lowercase_hex, same_bytes};
 use vstd::prelude::*;
 
@@ -54,6 +55,22 @@ pub fn check_single_control_token(first: Option<&[u8]>, repeated: bool) {
     let duplicate = single_control_token(Some(b"one"), true);
     let missing = single_control_token(None, false);
     assert((selected is Some ==> selected == first) && unique is Some && duplicate is None && missing is None); // checks single_control_token_rule with control_credentials_client::check_single_control_token in control_credentials::one_header_returns_original_value
+}
+
+pub fn check_runtime_credential_phase(phase: Phase) {
+    let allowed = runtime_credential_installed(phase);
+    let started = runtime_credential_installed(Phase::Credentialed);
+    let installed = runtime_credential_installed(Phase::Installed);
+    let provisioned = runtime_credential_installed(Phase::Provisioned);
+    assert(started && !installed && !provisioned && (allowed ==> phase is Credentialed)); // checks runtime_credential_phase_rule with control_credentials_client::check_runtime_credential_phase in control_credentials::runtime_credential_requires_completed_delivery
+}
+
+pub fn check_unowned_preparation_phase(observed: Option<Phase>) {
+    let allowed = runtime_unowned_preparation(observed);
+    let installed = runtime_unowned_preparation(Some(Phase::Installed));
+    let provisioned = runtime_unowned_preparation(Some(Phase::Provisioned));
+    let absent = runtime_unowned_preparation(None);
+    assert(installed && !provisioned && !absent && (allowed ==> observed == Some(Phase::Installed))); // checks unowned_preparation_phase_rule with control_credentials_client::check_unowned_preparation_phase in control_credentials::unowned_preparation_requires_observed_installation
 }
 
 }
