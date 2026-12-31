@@ -1,0 +1,7 @@
+--- a/src/creation_evidence_spec.rs
++++ b/src/creation_evidence_spec.rs
+@@ -159,3 +159,3 @@
+     &&& plan.owner.0@ == "owner"@ && plan.owner.1@ == owner@
+-    &&& plan.key.0@ == "key"@ && plan.key.1@ == key@
++    &&& plan.key.0@ == "key"@
+ }

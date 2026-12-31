@@ -226,4 +226,20 @@ pub fn check_creation_legacy_wire(deployment: &str, digest: &str, observed_diges
     assert(agrees); // checks creation_legacy_wire with creation_evidence_client::check_creation_legacy_wire in strand_c::retained_creation_wire_preserves_refusal_precedence
 }
 
+pub fn check_creation_legacy_claim_lookup(owner: &str, key: &str) {
+    let plan = legacy_claim_lookup(owner, key);
+    let ghost exact = plan.compound_id@ == "_id"@
+        && plan.subject.0@ == "subject"@ && plan.subject.1@ == owner@
+        && plan.operation.0@ == "operation"@ && plan.operation.1@ == "sandbox:create"@
+        && plan.key.0@ == "key"@ && plan.key.1@ == key@;
+    assert(exact); // checks creation_legacy_claim_lookup with creation_evidence_client::check_creation_legacy_claim_lookup in strand_c::retained_creation_lookup_keeps_exact_subject_and_request_key
+}
+
+pub fn check_creation_legacy_bootstrap_lookup(owner: &str, key: &str) {
+    let plan = legacy_bootstrap_lookup(owner, key);
+    let ghost exact = plan.owner.0@ == "owner"@ && plan.owner.1@ == owner@
+        && plan.key.0@ == "key"@ && plan.key.1@ == key@;
+    assert(exact); // checks creation_legacy_bootstrap_lookup with creation_evidence_client::check_creation_legacy_bootstrap_lookup in strand_c::retained_creation_lookup_keeps_exact_subject_and_request_key
+}
+
 }
