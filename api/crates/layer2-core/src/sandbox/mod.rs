@@ -47,6 +47,9 @@ pub use agent_live_skills::{AgentSkillInstallStatus, AgentSkillInstallation};
 pub use agent_settings_authority::{AgentSettingsAuthorization, AgentSettingsFence};
 mod agent_settings_recovery;
 mod agent_settings_validation;
+pub use agent_settings_validation::{
+    settings_request_input_guard, settings_restore_input_guard, SettingsInputStore,
+};
 pub use agent_settings::AgentSettings;
 mod admission;
 mod admission_checkpoint;

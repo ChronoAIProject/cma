@@ -1,4 +1,6 @@
-use super::store::{AgentConversationMutation, SandboxStoreError};
+use std::sync::Arc;
+
+use super::store::{AgentConversationMutation, AgentStore, SandboxStore, SandboxStoreError};
 use super::{Agent, AgentOperationDelivery, AgentOperationIntent, AgentStatus, QueuedMessageState};
 
 pub(super) fn validate_settings_mutation(
@@ -63,7 +65,7 @@ pub(super) fn validate_settings_mutation(
     }
 }
 
-pub(super) enum SettingsWrite {
+enum SettingsWrite {
     Request(Option<super::AgentSettingsAuthorization>),
     Restore {
         owner: std::sync::Arc<crate::agent_ownership::Authority>,
@@ -71,11 +73,47 @@ pub(super) enum SettingsWrite {
     },
 }
 
-pub(super) struct SettingsInputGuard {
-    pub write: SettingsWrite,
-    pub store: std::sync::Arc<dyn super::AgentOperationStore>,
-    pub target: super::AgentRuntimeTarget,
-    pub sequence: u64,
+/// Both reads come from the same retained resource store.
+pub trait SettingsInputStore: AgentStore + SandboxStore {}
+
+impl<T: AgentStore + SandboxStore> SettingsInputStore for T {}
+
+struct SettingsInputGuard {
+    write: SettingsWrite,
+    store: Arc<dyn SettingsInputStore>,
+    target: super::AgentRuntimeTarget,
+    sequence: u64,
+}
+
+// formal: no decision — Retain the original guarded settings request and its read handles.
+pub fn settings_request_input_guard(
+    authority: Option<super::AgentSettingsAuthorization>,
+    store: Arc<dyn SettingsInputStore>,
+    target: super::AgentRuntimeTarget,
+    sequence: u64,
+) -> impl layer3_adapter::ConversationInputGuard {
+    SettingsInputGuard {
+        write: SettingsWrite::Request(authority),
+        store,
+        target,
+        sequence,
+    }
+}
+
+// formal: no decision — Retain the exact settings replay owner, settings and original write target.
+pub fn settings_restore_input_guard(
+    owner: Arc<crate::agent_ownership::Authority>,
+    settings: super::AgentSettings,
+    store: Arc<dyn SettingsInputStore>,
+    target: super::AgentRuntimeTarget,
+    sequence: u64,
+) -> impl layer3_adapter::ConversationInputGuard {
+    SettingsInputGuard {
+        write: SettingsWrite::Restore { owner, settings },
+        store,
+        target,
+        sequence,
+    }
 }
 
 #[async_trait::async_trait]

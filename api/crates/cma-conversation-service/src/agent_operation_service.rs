@@ -30,7 +30,7 @@ mod funding;
 mod live_skills;
 
 pub trait AgentOperationStore:
-    AgentStore + AgentLogStore + AgentConversationStore + SandboxStore + SandboxLifecycleExecutionStore
+    SettingsInputStore + AgentLogStore + AgentConversationStore + SandboxLifecycleExecutionStore
 {
 }
 
@@ -57,7 +57,7 @@ pub enum AgentMessageOutcome {
     Queued { agent: Agent, sequence: u64 },
 }
 
-use layer2_core::sandbox::AgentOperationError;
+use layer2_core::sandbox::{AgentOperationError, SettingsInputStore};
 
 #[derive(Clone)]
 pub struct AgentOperationService {

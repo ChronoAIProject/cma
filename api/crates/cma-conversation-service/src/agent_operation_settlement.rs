@@ -14,7 +14,7 @@ use crate::operation_queue::rules::{queue_settlement, Item, QueueSettlement};
 
 use super::agent_operation_dispatch::{operation_log, PreWriteRollback, PreparedAgentOperation};
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
-use super::agent_settings_validation::{SettingsInputGuard, SettingsWrite};
+use layer2_core::sandbox::{settings_request_input_guard, settings_restore_input_guard};
 use super::store::{AgentConversationMutation, AgentStore, SandboxMutationGuard};
 use super::{
     Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationError,
@@ -35,15 +35,13 @@ impl AgentOperationService {
         sequence: u64,
         settings: &super::AgentSettings,
     ) -> ConversationSendOutcome {
-        let guard = SettingsInputGuard {
-            write: SettingsWrite::Restore {
-                owner: Arc::clone(owner),
-                settings: settings.clone(),
-            },
-            store: Arc::clone(&self.store),
-            target: target.clone(),
+        let guard = settings_restore_input_guard(
+            Arc::clone(owner),
+            settings.clone(),
+            self.store.clone(),
+            target.clone(),
             sequence,
-        };
+        );
         input.send_guarded(settings.runtime_input(), Arc::new(guard)).await
     }
 
@@ -121,12 +119,12 @@ impl AgentOperationService {
                             .input
                             .send_guarded(
                                 prepared.input.clone(),
-                                Arc::new(SettingsInputGuard {
-                                    write: SettingsWrite::Request(self.settings_authority.clone()),
-                                    store: self.store.clone(),
-                                    target: prepared.target.clone(),
-                                    sequence: prepared.operation_sequence,
-                                }),
+                                Arc::new(settings_request_input_guard(
+                                    self.settings_authority.clone(),
+                                    self.store.clone(),
+                                    prepared.target.clone(),
+                                    prepared.operation_sequence,
+                                )),
                             )
                             .await,
                         DispatchWriter::Command(authority) => connection
