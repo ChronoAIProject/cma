@@ -1,10 +1,13 @@
 //! Keep the legacy path explicit while segmented consumers require S1 proof.
+use cma_core_store::agent_capacity_recovery::checkpoint_source::{
+    recovery_checkpoint_required, recovery_checkpoint_turn_precedes,
+};
 use layer2_core::sandbox::{
     agent_capacity_recovery::{
         state::RecoveryRequest, CapacityRecoveryContext, CapacityRecoveryPlan,
     },
     store::SandboxStoreError,
-    Agent, AgentLogKind, AgentStatus,
+    Agent, AgentLogKind,
 };
 use mongodb::{
     bson::{doc, Document},
@@ -38,13 +41,11 @@ pub(super) async fn recovery_plan(
     let [anchor] = anchors.as_slice() else {
         return Err(SandboxStoreError::Conflict.into());
     };
-    if !matches!(
-        anchor.kind,
-        AgentLogKind::StatusChanged {
-            to: AgentStatus::Failed,
-            ..
-        }
-    ) {
+    let status_change = match &anchor.kind {
+        AgentLogKind::StatusChanged { to, .. } => Some(*to),
+        _ => None,
+    };
+    if !recovery_checkpoint_required(status_change) {
         let plan = context
             .plan(anchor, &request.requested_at)
             .map_err(|_| SandboxStoreError::Conflict)?;
@@ -61,8 +62,7 @@ pub(super) async fn recovery_plan(
     };
     if status != anchor
         || !receipt.matches(context.agent)
-        || turn_sequence == 0
-        || turn_sequence >= receipt.outcome.appended[0].seq
+        || !recovery_checkpoint_turn_precedes(turn_sequence, receipt.outcome.appended[0].seq)
     {
         return Err(SandboxStoreError::Conflict.into());
     }
