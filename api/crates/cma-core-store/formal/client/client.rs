@@ -961,6 +961,7 @@ mod delete_offline_path_client;
 mod delete_checkout_identity_client;
 mod segment_collection_lookup_client;
 mod agent_admission_parent_client;
+mod agent_admission_placement_client;
 mod agent_admission_replay_source_client;
 mod agent_observation_refresh_round_client;
 mod agent_observation_lease_client;

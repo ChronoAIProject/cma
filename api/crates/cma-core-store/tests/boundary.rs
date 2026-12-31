@@ -1464,6 +1464,8 @@ mod agent_admission_integrity;
 mod agent_admission_parent;
 #[path = "boundary/agent_admission_parents.rs"]
 mod agent_admission_parents;
+#[path = "boundary/agent_admission_placement.rs"]
+mod agent_admission_placement;
 #[path = "boundary/agent_admission_replay_source.rs"]
 mod agent_admission_replay_source;
 #[path = "boundary/agent_connection_observations.rs"]
