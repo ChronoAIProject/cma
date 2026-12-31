@@ -6,7 +6,7 @@ use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 
 pub mod rules;
-use rules::unoccupied_name;
+use rules::{live_name_lookup, unoccupied_name};
 
 impl CoreStore {
     /// Return the exact requested name when available, or the first free allocation.
@@ -36,19 +36,33 @@ impl CoreStore {
         }
     }
 
-    // formal: blocked — Read the original live-name projection from MongoDB using the caller session.
+    // formal: core — Query the exact live name on the caller session and observe the original ID-only document. | MongoDB find_one | Keep the original owner, name and retired marker. | sandbox_storage::admission_names::rules::live_name_lookup
     async fn live_sandbox_name(
         &self,
         session: &mut ClientSession,
         owner: &str,
         name: &str,
     ) -> mongodb::error::Result<Option<Document>> {
+        let (filter, projection) = live_name_documents(owner, name);
         self.sandboxes()
-            .find_one(doc! { "owner": owner, "name": name, "retired_at": Bson::Null })
-            .projection(doc! { "_id": 1 })
+            .find_one(filter)
+            .projection(projection)
             .session(session)
             .await
     }
+}
+
+/// Match only the original owner and candidate among retained live names.
+// formal: core — Render the checked identity and ID projection as BSON. | BSON Document | Use the existing null retired marker. | sandbox_storage::admission_names::rules::live_name_lookup
+pub fn live_name_documents(owner: &str, name: &str) -> (Document, Document) {
+    let plan = live_name_lookup(owner, name);
+    let (owner_field, owner) = plan.owner;
+    let (name_field, name) = plan.name;
+    let (id, include) = plan.projection;
+    (
+        doc! { owner_field: owner, name_field: name, (plan.retired_at): Bson::Null },
+        doc! { id: include },
+    )
 }
 
 // formal: open — The Layer 2 string allocator owns suffix presentation and UTF-8 truncation. | allocated_sandbox_name
