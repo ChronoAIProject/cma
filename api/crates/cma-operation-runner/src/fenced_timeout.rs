@@ -240,6 +240,36 @@ pub fn startup_custody_plan(phase: OpExecPhase) -> StartupCustodyPlan {
     }
 }
 
+/// What startup may do with the completed custody read.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupCustodyDisposition<L> {
+    Track(L),
+    CheckMissingLineage,
+    StaleFence,
+}
+
+/// Rule — Track the exact observed lease. Missing custody may start a lineage check only in execution.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_custody_disposition_result(phase, observed, result)))]
+pub fn startup_custody_disposition<L>(
+    phase: OpExecPhase,
+    observed: Option<L>,
+) -> StartupCustodyDisposition<L> {
+    match observed {
+        Some(lease) => StartupCustodyDisposition::Track(lease),
+        None if startup_custody_plan(phase).reject_missing_lineage => {
+            StartupCustodyDisposition::CheckMissingLineage
+        }
+        None => StartupCustodyDisposition::StaleFence,
+    }
+}
+
+/// Rule — A confirmed lineage rejection publishes the startup outcome. Otherwise the fence is stale.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_lineage_rejection_outcome_result(rejected, result)))]
+pub fn startup_lineage_rejection_outcome(rejected: bool) -> Outcome {
+    if rejected { Outcome::Published } else { Outcome::StaleFence }
+}
+
 // Rule — A wall-clock budget is open up to and excluding its deadline.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures wall_budget_open_result(now_ms, deadline_ms, result)))]
 pub fn wall_budget_open(now_ms: i64, deadline_ms: i64) -> bool {

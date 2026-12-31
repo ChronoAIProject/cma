@@ -201,6 +201,25 @@ pub fn check_startup_custody_plan(phase: OpExecPhase) {
     assert(actual.reject_missing_lineage <==> phase is Executing);
 }
 
+pub fn check_startup_custody_disposition<L>(phase: OpExecPhase, observed: Option<L>) {
+    let ghost original = observed;
+    let selected = startup_custody_disposition(phase, observed);
+    let ghost action = selected;
+    let live = startup_custody_disposition(OpExecPhase::FencingRollback, Some(31u8));
+    let missing = startup_custody_disposition(OpExecPhase::Executing, None::<u8>);
+    let stale = startup_custody_disposition(OpExecPhase::FencingRollback, None::<u8>);
+    let ghost exact = (action matches StartupCustodyDisposition::Track(lease) ==> original == Some(lease))
+        && (action is CheckMissingLineage <==> original is None && phase is Executing);
+    assert(exact && live == StartupCustodyDisposition::Track(31u8) && missing is CheckMissingLineage && stale is StaleFence); // checks startup_custody_disposition_result with check_startup_custody_disposition in fenced_timeout::startup_custody_only_rejects_missing_execution_lineage
+}
+
+pub fn check_startup_lineage_rejection_outcome(rejected: bool) {
+    let outcome = startup_lineage_rejection_outcome(rejected);
+    let refused = startup_lineage_rejection_outcome(false);
+    let confirmed = startup_lineage_rejection_outcome(true);
+    assert(refused is StaleFence && confirmed is Published && (outcome is Published <==> rejected)); // checks startup_lineage_rejection_outcome_result with check_startup_lineage_rejection_outcome in fenced_timeout::startup_custody_only_rejects_missing_execution_lineage
+}
+
 
 pub fn check_wall_budget(now_ms: i64, deadline_ms: i64) {
     let last = wall_budget_open(9, 10);

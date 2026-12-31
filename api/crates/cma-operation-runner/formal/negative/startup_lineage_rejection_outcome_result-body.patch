@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -269,3 +269,3 @@
+ pub fn startup_lineage_rejection_outcome(rejected: bool) -> Outcome {
+-    if rejected { Outcome::Published } else { Outcome::StaleFence }
++    if !rejected { Outcome::Published } else { Outcome::StaleFence }
+ }

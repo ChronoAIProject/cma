@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout.rs
++++ b/src/fenced_timeout.rs
+@@ -259,3 +259,3 @@
+         Some(lease) => StartupCustodyDisposition::Track(lease),
+-        None if startup_custody_plan(phase).reject_missing_lineage => {
++        None if startup_custody_plan(phase).reject_missing_lineage || matches!(phase, OpExecPhase::FencingRollback) => {
+             StartupCustodyDisposition::CheckMissingLineage

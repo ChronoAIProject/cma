@@ -117,6 +117,25 @@ fn startup_custody_plan_distinguishes_new_and_resumed_rollback() {
 }
 
 #[test]
+fn startup_custody_only_rejects_missing_execution_lineage() {
+    use cma_sandbox_domain::lease::OpExecPhase;
+
+    let lease = String::from("original startup lease");
+    for (phase, missing) in [
+        (OpExecPhase::Executing, StartupCustodyDisposition::CheckMissingLineage),
+        (OpExecPhase::FencingRollback, StartupCustodyDisposition::StaleFence),
+    ] {
+        assert_eq!(
+            startup_custody_disposition(phase, Some(&lease)),
+            StartupCustodyDisposition::Track(&lease),
+        );
+        assert_eq!(startup_custody_disposition(phase, None), missing);
+    }
+    assert_eq!(startup_lineage_rejection_outcome(false), Outcome::StaleFence);
+    assert_eq!(startup_lineage_rejection_outcome(true), Outcome::Published);
+}
+
+#[test]
 fn start_agent_deadline_reserves_inline_rollback() {
     use cma_sandbox_domain::lease::MajorOpKind;
 

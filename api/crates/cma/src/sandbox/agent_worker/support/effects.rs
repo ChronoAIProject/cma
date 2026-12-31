@@ -3,9 +3,10 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use cma_operation_runner::fenced_timeout::{
-    advance_wall_time_ms, phase_b_budget_ms, startup_custody_plan, startup_purge_action,
+    advance_wall_time_ms, phase_b_budget_ms, startup_custody_disposition, startup_custody_plan,
+    startup_lineage_rejection_outcome, startup_purge_action,
     startup_ready_action, startup_receipt_to_attach, startup_receipt_to_record, wall_budget_open,
-    StartupCustodyRead, StartupPurgeAction, StartupReadyAction,
+    StartupCustodyDisposition, StartupCustodyRead, StartupPurgeAction, StartupReadyAction,
 };
 use cma_operation_runner::receiver::{
     agent_candidate_claim_matches, agent_worker_status_matches, startup_receiver_owner_matches,
@@ -212,7 +213,8 @@ impl AgentOperationClaim {
         let unavail = |msg: &str| SandboxStoreError::Unavailable(msg.into());
         let deadline = Instant::now() + ActiveOpLease::LEASE_DURATION / 2;
         let lease_reader = registered.startup_writes.scope(startup, scope_is_current);
-        let custody_plan = startup_custody_plan(ctx.lease.phase);
+        let phase = ctx.lease.phase;
+        let custody_plan = startup_custody_plan(phase);
         let observe = async {
             match custody_plan.read {
                 StartupCustodyRead::Recovery => store.startup_recovery_custody(startup).await,
@@ -221,20 +223,17 @@ impl AgentOperationClaim {
                 }
             }
         };
-        let Some(incumbent) = timeout_at(deadline, observe)
+        let observed = timeout_at(deadline, observe)
             .await
-            .map_err(|_| unavail("Agent custody read expired"))??
-        else {
-            let rej = custody_plan.reject_missing_lineage
-                && scope_is_current()
-                && store
-                    .reject_startup_lineage(startup, scope_is_current)
-                    .await?;
-            return Ok(if rej {
-                Outcome::Published
-            } else {
-                Outcome::StaleFence
-            });
+            .map_err(|_| unavail("Agent custody read expired"))??;
+        let incumbent = match startup_custody_disposition(phase, observed) {
+            StartupCustodyDisposition::Track(lease) => lease,
+            StartupCustodyDisposition::CheckMissingLineage => {
+                let rejected = scope_is_current()
+                    && store.reject_startup_lineage(startup, scope_is_current).await?;
+                return Ok(startup_lineage_rejection_outcome(rejected));
+            }
+            StartupCustodyDisposition::StaleFence => return Ok(Outcome::StaleFence),
         };
         let Some(server_now) = timeout_at(deadline, lease_reader.server_time_ms())
             .await

@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout_spec.rs
++++ b/src/fenced_timeout_spec.rs
+@@ -89,3 +89,3 @@
+         StartupCustodyDisposition::Track(lease) => observed == Some(lease),
+-        StartupCustodyDisposition::CheckMissingLineage => observed is None && phase is Executing,
++        StartupCustodyDisposition::CheckMissingLineage => observed is None,
+         StartupCustodyDisposition::StaleFence => observed is None && phase is FencingRollback,

@@ -82,6 +82,21 @@ pub open spec fn startup_custody_plan_result(phase: OpExecPhase, plan: StartupCu
     &&& (plan.refresh_watch_on_rollback <==> phase is Executing)
 }
 
+pub open spec fn startup_custody_disposition_result<L>(
+    phase: OpExecPhase, observed: Option<L>, result: StartupCustodyDisposition<L>,
+) -> bool {
+    match result {
+        StartupCustodyDisposition::Track(lease) => observed == Some(lease),
+        StartupCustodyDisposition::CheckMissingLineage => observed is None && phase is Executing,
+        StartupCustodyDisposition::StaleFence => observed is None && phase is FencingRollback,
+    }
+}
+
+pub open spec fn startup_lineage_rejection_outcome_result(rejected: bool, result: Outcome) -> bool {
+    &&& (result is Published <==> rejected)
+    &&& (result is StaleFence <==> !rejected)
+}
+
 pub open spec fn wall_budget_open_result(now_ms: i64, deadline_ms: i64, result: bool) -> bool {
     result <==> now_ms < deadline_ms
 }

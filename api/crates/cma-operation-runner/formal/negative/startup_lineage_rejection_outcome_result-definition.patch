@@ -1,0 +1,9 @@
+--- a/src/fenced_timeout_spec.rs
++++ b/src/fenced_timeout_spec.rs
+@@ -95,4 +95,4 @@
+ pub open spec fn startup_lineage_rejection_outcome_result(rejected: bool, result: Outcome) -> bool {
+-    &&& (result is Published <==> rejected)
+-    &&& (result is StaleFence <==> !rejected)
++    &&& (result is Published ==> rejected)
++    &&& (!rejected ==> result is StaleFence)
+ }
