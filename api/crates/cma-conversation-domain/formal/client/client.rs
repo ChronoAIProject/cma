@@ -77,6 +77,8 @@ mod capture_window_client;
 
 mod conversation_capture_client;
 
+mod reopen_guard_client;
+
 mod retained_model_client;
 
 mod retained_native_id_client;

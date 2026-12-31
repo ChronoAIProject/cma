@@ -6,6 +6,7 @@ pub mod capture_window;
 pub mod checkpoint;
 pub mod conversation_capture;
 pub mod message_checkpoint;
+pub mod reopen_guard;
 pub mod retained_text;
 pub mod turn_fact_rules;
 

@@ -9,6 +9,9 @@ mod capture_window;
 #[path = "boundary/conversation_capture.rs"]
 mod conversation_capture;
 
+#[path = "boundary/reopen_guard.rs"]
+mod reopen_guard;
+
 #[path = "boundary/turn_fact_rules.rs"]
 mod turn_fact_rules;
 
