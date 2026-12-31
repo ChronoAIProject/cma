@@ -726,4 +726,5 @@ items = [
     "owner_pause::OwnerPauseCause",
     "owner_pause::OwnerPauseCause::CreditStop",
     "owner_pause::credit_pause_cause",
+    "owner_pause::revive_may_write",
 ]

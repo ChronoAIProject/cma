@@ -1,4 +1,4 @@
-use cma_sandbox_domain::owner_pause::{credit_pause_cause, OwnerPauseCause};
+use cma_sandbox_domain::owner_pause::{credit_pause_cause, revive_may_write, OwnerPauseCause};
 
 #[test]
 fn credit_pause_cause_keeps_the_exact_episode() {
@@ -24,5 +24,26 @@ fn credit_pause_cause_keeps_the_exact_episode() {
             .as_ref()
             .map(|OwnerPauseCause::CreditStop(episode)| episode.key());
         assert_eq!(key, expected);
+    }
+}
+
+#[test]
+fn revive_preflight_keeps_read_only_replay_outside_the_gate() {
+    use cma_sandbox_domain::{status::SandboxStatus::*, OpExecPhase::*};
+
+    for (status, phase, runtime, pending_pause, preflight) in [
+        (Active, Some(Executing), true, true, false),
+        (Paused, None, false, false, true),
+        (Pausing, Some(Executing), true, false, true),
+        (Pausing, Some(Executing), false, false, false),
+        (Pausing, Some(FencingRollback), true, false, false),
+        (Reviving, Some(Executing), false, true, true),
+        (Reviving, Some(Executing), true, false, false),
+        (Reviving, None, false, true, false),
+    ] {
+        assert_eq!(
+            revive_may_write(status, phase, runtime, pending_pause),
+            preflight
+        );
     }
 }

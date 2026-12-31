@@ -38,18 +38,18 @@ pub(super) async fn apply(
             )
             .await;
         }
-        Change::Reject(record, _) | Change::Apply(record, _) => *record,
+        Change::Reject(record, _) | Change::Apply(record, _, _) => *record,
     };
     require_queued(store, record, attempt, &mut scope).await?;
     let at = layer2_core::now_rfc3339();
     let next = match change {
         Change::Reject(_, reason) => record.rejected(*reason, &at)?,
-        Change::Apply(_, proof) => {
+        Change::Apply(_, proof, credit) => {
             let current = scope.fence_sandbox_control(store, record, proof).await?;
             if let Some(reason) = record.execution_refusal(&current, &at)? {
                 record.rejected(reason, &at)?
             } else {
-                stage_control(store, scope, record, proof, &current, &at).await?
+                stage_control(store, scope, record, proof, &current, &at, *credit).await?
             }
         }
         Change::Reserve(..) => unreachable!(),
@@ -76,6 +76,7 @@ async fn stage_control(
     proof: &SandboxControlAuthorization,
     current: &Sandbox,
     at: &str,
+    credit: Option<&CreditPreflight>,
 ) -> Result<SandboxControlRecord, ApplyError> {
     use layer2_core::sandbox::store::{
         SandboxLifecycleCommand, SandboxLifecycleCommandDisposition as Disposition,
@@ -97,10 +98,16 @@ async fn stage_control(
                     layer2_core::sandbox::SandboxReviveCause::ExplicitRequest,
                 ),
             };
-            let result = store
-                .stage_owner_lifecycle_command(scope, current, record, &command)
+            let result = match store
+                .stage_owner_lifecycle_command(scope, current, record, &command, credit)
                 .await
-                .map_err(lifecycle_error)?;
+            {
+                Ok(result) => result,
+                Err(RetainedApplyError::Domain(SandboxStoreError::CreditRestricted)) => {
+                    return Ok(record.rejected(SandboxControlFailure::NotEligible, at)?);
+                }
+                Err(error) => return Err(lifecycle_error(error)),
+            };
             let SandboxLifecycleCommandResult::Accepted(outcome) = result else {
                 return Ok(record.rejected(SandboxControlFailure::NotEligible, at)?);
             };

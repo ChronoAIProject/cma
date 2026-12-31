@@ -27,13 +27,17 @@ enum Change<'a> {
         Result<(), layer2_core::admission::AdmissionRefusal>,
         Option<&'a CreditPreflight>,
     ),
-    Apply(&'a SandboxControlRecord, &'a SandboxControlAuthorization),
+    Apply(
+        &'a SandboxControlRecord,
+        &'a SandboxControlAuthorization,
+        Option<&'a CreditPreflight>,
+    ),
     Reject(&'a SandboxControlRecord, SandboxControlFailure),
 }
 impl Change<'_> {
     fn require_current(&self) -> Result<(), SandboxControlError> {
         match self {
-            Self::Reserve(_, proof, _, _) | Self::Apply(_, proof) => proof
+            Self::Reserve(_, proof, _, _) | Self::Apply(_, proof, _) => proof
                 .require_current()
                 .map_err(|_| SandboxControlError::Conflict),
             Self::Reject(..) => Ok(()),
@@ -206,8 +210,23 @@ impl SandboxControlStore for MongoSandboxStore {
         attempt: Option<&str>,
         decision: SandboxControlDecision,
     ) -> Result<SandboxControlRecord, SandboxControlError> {
+        let credit = match &decision {
+            SandboxControlDecision::Apply(proof)
+                if record.envelope.command == SandboxControl::Revive
+                    && self.credit_standing().is_some() =>
+            {
+                match proof.current_snapshot().await {
+                    Ok(snapshot) => {
+                        self.lifecycle_revive_credit(&snapshot.lineage.sandbox)
+                            .await
+                    }
+                    Err(_) => None,
+                }
+            }
+            _ => None,
+        };
         let change = match &decision {
-            SandboxControlDecision::Apply(proof) => Change::Apply(record, proof),
+            SandboxControlDecision::Apply(proof) => Change::Apply(record, proof, credit.as_ref()),
             SandboxControlDecision::Reject(reason) => Change::Reject(record, *reason),
         };
         let result = self.change_sandbox_control(change, attempt).await?;

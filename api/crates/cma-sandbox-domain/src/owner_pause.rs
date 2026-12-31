@@ -1,4 +1,6 @@
-//! Owner-level causes carried to the guarded Sandbox pause writer.
+//! Credit decisions for owner Pause and retained Revive admission.
+
+use crate::{status::SandboxStatus, OpExecPhase};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -47,5 +49,23 @@ impl CreditPauseEpisode<'_> {
     ))]
     pub fn key(&self) -> (&str, &str, u64) {
         (self.person, self.service, self.restricted_since_revision)
+    }
+}
+
+// Rule — Preflight a new Revive, an executing Pause with its runtime still present, or a running Revive with a pending recovery Pause.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures revive_may_write_rule(status, phase, has_runtime, resume_pause, result)
+))]
+pub fn revive_may_write(
+    status: SandboxStatus,
+    phase: Option<OpExecPhase>,
+    has_runtime: bool,
+    resume_pause: bool,
+) -> bool {
+    match status {
+        SandboxStatus::Paused => true,
+        SandboxStatus::Pausing => has_runtime && matches!(phase, Some(OpExecPhase::Executing)),
+        SandboxStatus::Reviving => resume_pause && phase.is_some(),
+        _ => false,
     }
 }

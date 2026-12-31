@@ -29,4 +29,18 @@ pub open spec fn credit_pause_key_rule(
     credit_pause_episode_facts(episode) == (result.0@, result.1@, result.2)
 }
 
+pub open spec fn revive_may_write_rule(
+    status: SandboxStatus,
+    phase: Option<OpExecPhase>,
+    has_runtime: bool,
+    resume_pause: bool,
+    result: bool,
+) -> bool {
+    result == (matches!(status, SandboxStatus::Paused)
+        || (matches!(status, SandboxStatus::Pausing)
+            && matches!(phase, Some(OpExecPhase::Executing)) && has_runtime)
+        || (matches!(status, SandboxStatus::Reviving)
+            && phase.is_some() && resume_pause))
+}
+
 }
