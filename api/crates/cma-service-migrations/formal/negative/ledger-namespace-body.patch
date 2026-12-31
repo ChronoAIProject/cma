@@ -1,0 +1,6 @@
+--- a/src/ledger_rules.rs
++++ b/src/ledger_rules.rs
+@@ -64,2 +64,2 @@
+ #[cfg_attr(verus_keep_ghost, verus_verify)]
+-const NAMESPACE_EXISTS: i32 = 48;
++const NAMESPACE_EXISTS: i32 = 26;

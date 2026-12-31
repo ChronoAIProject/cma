@@ -1,0 +1,7 @@
+--- a/src/ledger_rules_spec.rs
++++ b/src/ledger_rules_spec.rs
+@@ -109,3 +109,3 @@
+ pub open spec fn followup_claim_rule(attempt: &str, result: &ClaimIntent<'_>) -> bool {
+-    !result.legacy && result.followup && result.attempt == attempt
++    !result.legacy && result.attempt == attempt
+ }

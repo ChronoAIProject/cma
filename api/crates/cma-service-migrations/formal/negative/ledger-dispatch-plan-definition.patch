@@ -1,0 +1,7 @@
+--- a/src/ledger_rules_spec.rs
++++ b/src/ledger_rules_spec.rs
+@@ -73,3 +73,3 @@
+ pub open spec fn ledger_dispatch_rule<T>(digest: &str, label: &str, command: &T, result: &LedgerDispatch<'_, T>) -> bool {
+-    (result.digest, result.label, result.command) == (digest, label, command)
++    (result.label, result.command) == (label, command)
+ }

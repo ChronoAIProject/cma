@@ -1,0 +1,7 @@
+--- a/src/ledger_rules.rs
++++ b/src/ledger_rules.rs
+@@ -222,3 +222,3 @@
+         checksum: lease.checksum,
+-        attempt: lease.holder,
++        attempt: lease.migration,
+         fence: lease.fence,

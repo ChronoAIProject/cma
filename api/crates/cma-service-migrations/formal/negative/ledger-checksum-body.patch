@@ -1,0 +1,7 @@
+--- a/src/ledger_rules.rs
++++ b/src/ledger_rules.rs
+@@ -55,3 +55,3 @@
+ pub fn check_active_checksum(observed: Option<&str>, expected: &str) -> Result<(), &'static str> {
+-    if matches!(observed, Some(checksum) if checksum == expected) {
++    if matches!(observed, Some(checksum) if checksum != expected) {
+         Ok(())

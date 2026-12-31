@@ -1,0 +1,7 @@
+--- a/src/ledger_rules.rs
++++ b/src/ledger_rules.rs
+@@ -115,3 +115,3 @@
+     match row {
+-        Some(row) => CompletionState::Inspect(row),
++        Some(_) => CompletionState::NotCompleted,
+         None => CompletionState::NotCompleted,

@@ -1,0 +1,7 @@
+--- a/src/ledger_rules_spec.rs
++++ b/src/ledger_rules_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn ledger_write_rule(step: &LedgerWrite, matched: u64, result: Result<(), &str>) -> bool {
+-    &&& result is Ok <==> matched == 1
++    &&& result is Ok ==> matched == 1
+     &&& result matches Err(reason) ==> match step {

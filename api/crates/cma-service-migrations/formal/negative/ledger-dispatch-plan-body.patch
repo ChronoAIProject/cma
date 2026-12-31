@@ -1,0 +1,7 @@
+--- a/src/ledger_rules.rs
++++ b/src/ledger_rules.rs
+@@ -169,3 +169,3 @@
+ pub fn ledger_dispatch<'a, T>(digest: &'a str, label: &'a str, command: &'a T) -> LedgerDispatch<'a, T> {
+-    LedgerDispatch { digest, label, command }
++    LedgerDispatch { digest: label, label, command }
+ }

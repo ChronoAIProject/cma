@@ -1,0 +1,7 @@
+--- a/src/ledger_rules.rs
++++ b/src/ledger_rules.rs
+@@ -34,3 +34,3 @@
+     ) else {
+-        return Err("invalid migration lock");
++        return Err("invalid pending effect");
+     };

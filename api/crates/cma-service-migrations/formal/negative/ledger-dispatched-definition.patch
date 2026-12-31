@@ -1,0 +1,7 @@
+--- a/src/ledger_rules_spec.rs
++++ b/src/ledger_rules_spec.rs
+@@ -60,3 +60,3 @@
+ pub open spec fn effect_dispatched_rule(pending: Option<bool>, result: bool) -> bool {
+-    result <==> pending == Some(true)
++    result ==> pending == Some(true)
+ }

@@ -13,6 +13,8 @@ mod capture;
 mod validation;
 #[path = "convergence_client.rs"]
 mod convergence;
+#[path = "ledger_client.rs"]
+mod ledger;
 
 verus! {
 

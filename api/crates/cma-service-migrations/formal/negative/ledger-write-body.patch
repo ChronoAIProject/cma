@@ -1,0 +1,7 @@
+--- a/src/ledger_rules.rs
++++ b/src/ledger_rules.rs
+@@ -82,3 +82,3 @@
+ pub fn confirm_ledger_write(step: LedgerWrite, matched: u64) -> Result<(), &'static str> {
+-    if matched == 1 {
++    if matched > 0 {
+         return Ok(());

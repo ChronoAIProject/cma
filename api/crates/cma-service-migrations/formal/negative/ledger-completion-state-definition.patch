@@ -1,0 +1,7 @@
+--- a/src/ledger_rules_spec.rs
++++ b/src/ledger_rules_spec.rs
+@@ -54,3 +54,3 @@
+ pub open spec fn completion_state_rule<T>(row: Option<T>, result: &CompletionState<T>) -> bool {
+-    &&& result is NotCompleted <==> row is None
++    &&& row is None ==> result is NotCompleted
+     &&& result matches CompletionState::Inspect(value) ==> row == Some(*value)

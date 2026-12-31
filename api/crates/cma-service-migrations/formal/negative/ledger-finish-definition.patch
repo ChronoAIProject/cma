@@ -1,0 +1,6 @@
+--- a/src/ledger_rules_spec.rs
++++ b/src/ledger_rules_spec.rs
+@@ -50,3 +50,2 @@
+     &&& result.require_idle <==> success
+-    &&& result.insert_completion <==> success && !preserve_completion
+ }

@@ -1,0 +1,7 @@
+--- a/src/ledger_rules_spec.rs
++++ b/src/ledger_rules_spec.rs
+@@ -28,3 +28,3 @@
+ pub open spec fn active_checksum_rule(observed: Option<&str>, expected: &str, result: Result<(), &str>) -> bool {
+-    &&& result is Ok <==> (observed matches Some(checksum) && checksum@ == expected@)
++    &&& result is Ok ==> (observed matches Some(checksum) && checksum@ == expected@)
+     &&& result matches Err(reason) ==> reason@ == "active migration checksum mismatch"@

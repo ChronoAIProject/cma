@@ -1,0 +1,9 @@
+--- a/src/ledger_rules_spec.rs
++++ b/src/ledger_rules_spec.rs
+@@ -100,4 +100,4 @@
+ pub open spec fn ledger_receipt_rule(service: &str, lease: &ActiveLease<'_>, result: &LedgerReceipt<'_>) -> bool {
+-    (result.service, result.migration, result.checksum, result.attempt, result.fence)
+-        == (service, lease.migration, lease.checksum, lease.holder, lease.fence)
++    (result.service, result.migration, result.checksum, result.fence)
++        == (service, lease.migration, lease.checksum, lease.fence)
+ }

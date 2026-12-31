@@ -1,0 +1,7 @@
+--- a/src/ledger_rules.rs
++++ b/src/ledger_rules.rs
+@@ -186,3 +186,3 @@
+     [
+-        AcknowledgeLedger::Clear { pending_checksum: digest },
++        AcknowledgeLedger::Clear { pending_checksum: outcome },
+         AcknowledgeLedger::Record { attempt, fence, digest, outcome },

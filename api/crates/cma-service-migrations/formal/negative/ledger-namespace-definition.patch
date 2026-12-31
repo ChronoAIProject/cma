@@ -1,0 +1,7 @@
+--- a/src/ledger_rules_spec.rs
++++ b/src/ledger_rules_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn namespace_exists_rule(command_code: Option<i32>, result: bool) -> bool {
+-    result <==> command_code == Some(48)
++    result ==> command_code == Some(48)
+ }

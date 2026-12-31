@@ -1,0 +1,7 @@
+--- a/src/ledger_rules.rs
++++ b/src/ledger_rules.rs
+@@ -195,3 +195,3 @@
+         Some(value) => Ok(value),
+-        None => Err("migration completion drift"),
++        None => Err("migration lease lost"),
+     }

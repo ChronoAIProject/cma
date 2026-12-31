@@ -1,0 +1,7 @@
+--- a/src/ledger_rules_spec.rs
++++ b/src/ledger_rules_spec.rs
+@@ -95,3 +95,3 @@
+         Some(value) => result == &Ok(*value),
+-        None => result matches Err(reason) && reason@ == "migration lease lost"@,
++        None => result is Err,
+     }

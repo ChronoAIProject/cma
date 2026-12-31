@@ -1,0 +1,7 @@
+--- a/src/ledger_rules.rs
++++ b/src/ledger_rules.rs
+@@ -234,3 +234,3 @@
+ pub fn followup_claim(attempt: &str) -> ClaimIntent<'_> {
+-    ClaimIntent { legacy: false, followup: true, attempt }
++    ClaimIntent { legacy: false, followup: false, attempt }
+ }

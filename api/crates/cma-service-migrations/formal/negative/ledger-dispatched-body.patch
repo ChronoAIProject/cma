@@ -1,0 +1,7 @@
+--- a/src/ledger_rules.rs
++++ b/src/ledger_rules.rs
+@@ -129,3 +129,3 @@
+ pub fn effect_was_dispatched(pending: Option<bool>) -> bool {
+-    matches!(pending, Some(true))
++    matches!(pending, Some(false))
+ }

@@ -1,0 +1,7 @@
+--- a/src/ledger_rules_spec.rs
++++ b/src/ledger_rules_spec.rs
+@@ -15,3 +15,3 @@
+         } else {
+-            reason@ == "invalid migration lock"@
++            reason@.len() > 0
+         },

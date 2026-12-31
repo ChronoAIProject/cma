@@ -20,6 +20,7 @@ mod convergence_rules;
 mod effect_outcome;
 mod effects;
 mod ledger;
+mod ledger_rules;
 mod marker_version;
 pub mod mongodb_authority;
 mod receipts;
@@ -49,6 +50,8 @@ include!("capture_validation_exports_spec.rs");
 include!("convergence_rules_exports_spec.rs");
 #[cfg(verus_keep_ghost)]
 include!("claim_order_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("ledger_rules_exports_spec.rs");
 #[cfg(verus_keep_ghost)]
 pub use effect_outcome::{effect_outcome, effect_outcome_rule, EffectReply};
 #[cfg(verus_keep_ghost)]

@@ -1,0 +1,7 @@
+--- a/src/ledger_rules_spec.rs
++++ b/src/ledger_rules_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn activation_receipt_rule<T>(row: Option<&T>, result: Result<(), &str>) -> bool {
+-    &&& result is Ok <==> row is Some
++    &&& result is Ok ==> row is Some
+     &&& result matches Err(reason) ==> reason@ == "migration activation receipt missing"@

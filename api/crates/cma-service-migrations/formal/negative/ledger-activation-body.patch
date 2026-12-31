@@ -1,0 +1,7 @@
+--- a/src/ledger_rules.rs
++++ b/src/ledger_rules.rs
+@@ -46,3 +46,3 @@
+ pub fn require_activation_receipt<T>(row: Option<&T>) -> Result<(), &'static str> {
+-    if row.is_some() {
++    if row.is_none() {
+         Ok(())

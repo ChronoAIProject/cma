@@ -1,0 +1,7 @@
+--- a/src/ledger_rules.rs
++++ b/src/ledger_rules.rs
+@@ -229,3 +229,3 @@
+ pub fn fresh_claim(legacy: bool, attempt: &str) -> ClaimIntent<'_> {
+-    ClaimIntent { legacy, followup: false, attempt }
++    ClaimIntent { legacy: false, followup: false, attempt }
+ }
