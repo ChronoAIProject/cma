@@ -279,7 +279,7 @@ pub fn first_retained_skill_update(
             || installed.id.as_str() != desired.id.as_str()
         {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert(!skill_update_slot_matches(&original.agent, &requested.agent, index as int));
                 assert(!skill_update_slots_match(&original.agent, &requested.agent));
                 assert(first_retained_skill_update_rule(original, requested, None));
@@ -290,7 +290,7 @@ pub fn first_retained_skill_update(
     }
 
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         assert(skill_update_slots_match(&original.agent, &requested.agent));
     }
     index = 0;
@@ -316,7 +316,7 @@ pub fn first_retained_skill_update(
             };
             let id = installed.id.as_str().to_owned();
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert(!skill_update_version_matches(&original.agent, &requested.agent, index as int));
                 assert(old@ == retained_version_text(&original.agent.skills@[index as int].version));
                 assert(new@ == retained_version_text(&requested.agent.skills@[index as int].version));
@@ -362,10 +362,10 @@ pub fn baseline_service_union(
 ) -> Vec<ServiceId> {
     let mut names = Vec::new();
     #[cfg(verus_keep_ghost)]
-    proof_decl! { let ghost empty = names@; }
+    ::vstd::prelude::proof_decl! { let ghost empty = names@; }
     append_service_names(&mut names, retained);
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         proof fn append_names_membership(
             old_names: Seq<&str>, names: Seq<&str>, services: Seq<ServiceId>, query: Seq<u8>,
         )
@@ -411,14 +411,14 @@ pub fn baseline_service_union(
     while next < baseline.len() {
         let service = &baseline[next];
         #[cfg(verus_keep_ghost)]
-        proof_decl! { let ghost previous = names@; }
+        ::vstd::prelude::proof_decl! { let ghost previous = names@; }
         let name = service.as_str();
         let allowed = is_baseline_integration_service(service, routes);
         if allowed {
             names.push(name);
         }
         #[cfg(verus_keep_ghost)]
-        proof! {
+        ::vstd::prelude::proof! {
             proof fn baseline_prefix_add_one(
                 baseline: Seq<ServiceId>, count: int, routes: ModelConnectionServices, query: Seq<u8>,
             )
@@ -479,11 +479,11 @@ pub fn baseline_service_union(
     }
 
     #[cfg(verus_keep_ghost)]
-    proof_decl! { let ghost original = names@; }
+    ::vstd::prelude::proof_decl! { let ghost original = names@; }
     let canonical = canonical_service_names(names);
     let result = own_service_ids(&canonical);
     #[cfg(verus_keep_ghost)]
-    proof! {
+    ::vstd::prelude::proof! {
         proof fn owned_match_borrowed(owned: Seq<ServiceId>, borrowed: Seq<&str>)
             requires owned_names_match(owned, borrowed),
             ensures

@@ -170,6 +170,20 @@ pub fn profile_grant_integrations(
         }
         #[cfg(verus_keep_ghost)]
         ::vstd::prelude::proof! {
+            proof fn service_projection_membership(services: Seq<ServiceId>, text: Seq<char>)
+                ensures service_in(services, text) == services.map_values(|row: ServiceId| row.0@).contains(text)
+            {
+                let mapped = services.map_values(|row: ServiceId| row.0@);
+                if service_in(services, text) {
+                    let i = choose|i: int| 0 <= i < services.len() && (#[trigger] services[i]).0@ == text;
+                    assert(mapped[i] == text);
+                    mapped.lemma_index_contains(i);
+                }
+                if mapped.contains(text) {
+                    let i = mapped.lemma_contains_to_index(text);
+                    assert(services[i].0@ == text);
+                }
+            }
             let project = |row: ServiceId| row.0@;
             let initial = scoped_grant_names(scopes@, grants@, provider);
             let prefix = grants@.take(index as int);

@@ -1,8 +1,6 @@
 //! Match a stored operation to the Sandbox state that can hold its work.
 
 use crate::lease::{ActiveOpLease, MajorOpKind, OpExecPhase};
-#[cfg(verus_keep_ghost)]
-use crate::lease::lease_facts;
 use crate::failed_provision_record::{failed_provision_preserved, SandboxFailedRuntimeProvision};
 use crate::recovery_save_disposition::{
     recovery_attempt_preserved, recovery_save_disposition, RecoverySaveDisposition,
@@ -183,7 +181,7 @@ pub fn recovery_receipt_preserved(
             || old.history_sha256.as_str() != new.history_sha256.as_str()
         {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert(!conversation_matches(
                     &previous.conversations[index as int], &receipt.conversations[index as int]
                 ));
@@ -408,7 +406,7 @@ pub fn recovery_unique_pairs(conversations: &[SandboxRecoveryConversationProof])
         let first = recovery_conversation_index(conversations, &row.agent_id, conversation);
         if first != Some(index) {
             #[cfg(verus_keep_ghost)]
-            proof! {
+            ::vstd::prelude::proof! {
                 assert(recovery_pair(&conversations[index as int], &row.agent_id, conversation));
                 assert(first is Some);
                 assert(first->Some_0 < index);
