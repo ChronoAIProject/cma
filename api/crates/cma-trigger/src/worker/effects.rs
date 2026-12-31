@@ -91,12 +91,7 @@ impl LaunchWorker {
             .as_ref()
             .map(|effect| effect.state)
             .ok_or_else(|| LaunchWorkerError::Corrupt("launch effect disappeared".into()))?;
-        let ready = match state {
-            LaunchEffectState::Prepared => WorkerEffectState::Prepared,
-            LaunchEffectState::Executing => WorkerEffectState::Executing,
-            LaunchEffectState::RecoveryRequired => WorkerEffectState::RecoveryRequired,
-            LaunchEffectState::Applied => WorkerEffectState::Applied,
-        };
+        let ready = worker_effect_state(state);
         if !worker_effect_dispatchable(ready) {
             self.settle_resource_failure(launch, invalid_effect(), now)
                 .await?;
@@ -273,6 +268,16 @@ pub(super) fn worker_effect_kind(kind: LaunchEffectKind) -> WorkerEffectKind {
         LaunchEffectKind::RepairSandboxServiceGrant => WorkerEffectKind::RepairSandboxServiceGrant,
         LaunchEffectKind::CreateWorkspace => WorkerEffectKind::CreateWorkspace,
         LaunchEffectKind::CreateAgent => WorkerEffectKind::CreateAgent,
+    }
+}
+
+// formal: no decision — Project each durable effect state to its matching checked state.
+pub(super) fn worker_effect_state(state: LaunchEffectState) -> WorkerEffectState {
+    match state {
+        LaunchEffectState::Prepared => WorkerEffectState::Prepared,
+        LaunchEffectState::Executing => WorkerEffectState::Executing,
+        LaunchEffectState::RecoveryRequired => WorkerEffectState::RecoveryRequired,
+        LaunchEffectState::Applied => WorkerEffectState::Applied,
     }
 }
 

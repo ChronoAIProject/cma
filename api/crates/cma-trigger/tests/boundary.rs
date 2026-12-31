@@ -2236,6 +2236,25 @@ fn worker_effect_evidence_is_kind_and_owner_bound() {
 }
 
 #[test]
+fn worker_retained_agent_recovery_preserves_settlement_kind() {
+    use RetainedAgentRecovery::{KeepApplied, Record, Retire};
+    use WorkerEffectState::{Applied, Executing, Prepared, RecoveryRequired};
+
+    assert_eq!(worker_retained_agent_recovery(None), Retire);
+    assert_eq!(worker_retained_agent_recovery(Some(Applied)), KeepApplied);
+    assert_eq!(
+        worker_retained_agent_recovery(Some(RecoveryRequired)),
+        Record { reconcile: true },
+    );
+    for state in [Prepared, Executing] {
+        assert_eq!(
+            worker_retained_agent_recovery(Some(state)),
+            Record { reconcile: false },
+        );
+    }
+}
+
+#[test]
 fn launch_gates_and_replay_preserve_typed_refusals() {
     use cma_trigger::rules::*;
     use layer2_core::trigger_domain::LaunchServiceError as E;

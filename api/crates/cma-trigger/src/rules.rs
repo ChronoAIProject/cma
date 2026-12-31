@@ -2283,6 +2283,27 @@ pub fn worker_effect_dispatchable(state: WorkerEffectState) -> bool {
     )
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetainedAgentRecovery {
+    Retire,
+    KeepApplied,
+    Record { reconcile: bool },
+}
+
+// Rule — After retained admission, keep applied evidence and use the reconciliation write only for a recovery-required effect.
+#[cfg_attr(verus_keep_ghost, verus_spec(action => ensures worker_retained_agent_recovery_result(state, action)))]
+pub fn worker_retained_agent_recovery(state: Option<WorkerEffectState>) -> RetainedAgentRecovery {
+    match state {
+        None => RetainedAgentRecovery::Retire,
+        Some(WorkerEffectState::Applied) => RetainedAgentRecovery::KeepApplied,
+        Some(WorkerEffectState::RecoveryRequired) => RetainedAgentRecovery::Record { reconcile: true },
+        Some(WorkerEffectState::Prepared | WorkerEffectState::Executing) => {
+            RetainedAgentRecovery::Record { reconcile: false }
+        }
+    }
+}
+
 // Rule — New work and explicit starts require the current Launch service to be enabled.
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures launch_enabled_result(enabled, disabled, r)))]
 pub fn require_launch_enabled<E>(enabled: bool, disabled: E) -> Result<(), E> {

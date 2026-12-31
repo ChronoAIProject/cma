@@ -1,9 +1,11 @@
 //! An existing visitor Agent supplies its retained pins after publisher erasure.
 use super::agent::valid_creation_key;
+use super::effects::worker_effect_state;
 use super::support::{corrupt, missing_resource, valid_origin_id};
 use super::{LaunchResourceError, LaunchWorker, LaunchWorkerError};
 use crate::rules::{
     publisher_recheck_observation, publisher_retired_refusal, should_recheck_publisher,
+    worker_retained_agent_recovery, RetainedAgentRecovery,
 };
 use layer2_core::profiles::{
     content_digest, AgentProfileRef, SandboxProfileRef, WorkspaceProfileRef,
@@ -174,6 +176,7 @@ impl LaunchWorker {
 
     /// Recover only an already committed, exact admission. The empty publisher
     /// tombstone can never authorize a new CreateAgent effect.
+    // formal: core — Read the retained admission first and apply the checked settlement for the recorded effect state. | rules::worker_retained_agent_recovery
     pub(super) async fn recover_retained_agent_effect(
         &self,
         mut launch: Launch,
@@ -186,17 +189,23 @@ impl LaunchWorker {
                 return Ok(None);
             }
         };
-        let Some(effect) = launch.work.effect.as_ref() else {
-            self.settle_resource_failure(launch, retired(), now).await?;
-            return Ok(None);
+        let state = launch
+            .work
+            .effect
+            .as_ref()
+            .map(|effect| worker_effect_state(effect.state));
+        let reconcile = match worker_retained_agent_recovery(state) {
+            RetainedAgentRecovery::Retire => {
+                self.settle_resource_failure(launch, retired(), now).await?;
+                return Ok(None);
+            }
+            RetainedAgentRecovery::KeepApplied => return Ok(Some(launch)),
+            RetainedAgentRecovery::Record { reconcile } => reconcile,
         };
-        if effect.state == LaunchEffectState::Applied {
-            return Ok(Some(launch));
-        }
         let expected = launch.revision;
         let fence = self.fence(&launch)?;
         let at = layer2_core::rfc3339_at(now);
-        let events = if effect.state == LaunchEffectState::RecoveryRequired {
+        let events = if reconcile {
             launch
                 .reconcile_worker_effect(
                     &self.config.holder,

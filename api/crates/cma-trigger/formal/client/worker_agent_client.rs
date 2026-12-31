@@ -7,6 +7,7 @@ use cma_trigger::rules::{
     worker_agent_readback, worker_agent_readiness_evidence, worker_agent_wait_action,
     worker_agent_wait_target, worker_legacy_message_refusal, worker_legacy_pre_dispatch_failure,
     worker_message_observation, worker_ready_message, worker_record_existing_ready,
+    worker_retained_agent_recovery, RetainedAgentRecovery, WorkerEffectState,
     AgentCreationRoute, AgentFinishAction, AgentFinishState, AgentProfileContentView, AgentWaitAction, LaunchProfilePin,
     RepeatPolicy,
 };
@@ -50,6 +51,17 @@ pub fn check_worker_agent_creation_route(publisher_deleted: bool) {
     let live = worker_agent_creation_route(false);
     assert(live is Ordinary);
     assert(!publisher_deleted ==> route is Ordinary);
+}
+
+pub fn check_worker_retained_agent_recovery(state: Option<WorkerEffectState>) {
+    let pending = worker_retained_agent_recovery(Some(WorkerEffectState::RecoveryRequired));
+    let recording = RetainedAgentRecovery::Record { reconcile: true };
+    let action = worker_retained_agent_recovery(state);
+    assert(pending == recording && (state == Some(WorkerEffectState::RecoveryRequired) ==> action == recording)); // checks worker_retained_agent_recovery_result with check_worker_retained_agent_recovery in worker_retained_agent_recovery_preserves_settlement_kind
+    assert(action is Retire <==> state is None);
+    assert(action is KeepApplied <==> state == Some(WorkerEffectState::Applied));
+    let executing = worker_retained_agent_recovery(Some(WorkerEffectState::Executing));
+    assert(executing == (RetainedAgentRecovery::Record { reconcile: false }));
 }
 
 pub fn check_worker_agent_creation_target(workspace: Option<u32>) {

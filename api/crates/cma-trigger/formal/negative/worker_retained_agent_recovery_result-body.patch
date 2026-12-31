@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -2299,3 +2299,3 @@
+         Some(WorkerEffectState::Applied) => RetainedAgentRecovery::KeepApplied,
+-        Some(WorkerEffectState::RecoveryRequired) => RetainedAgentRecovery::Record { reconcile: true },
++        Some(WorkerEffectState::RecoveryRequired) => RetainedAgentRecovery::Record { reconcile: false },
+         Some(WorkerEffectState::Prepared | WorkerEffectState::Executing) => {

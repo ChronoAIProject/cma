@@ -703,6 +703,15 @@ pub open spec fn worker_dispatch_result(state: WorkerEffectState, result: bool) 
     !result == (state is Prepared || state is Applied)
 }
 
+pub open spec fn worker_retained_agent_recovery_result(
+    state: Option<WorkerEffectState>, action: RetainedAgentRecovery,
+) -> bool {
+    &&& (action is Retire) == (state is None)
+    &&& (action is KeepApplied) == (state == Some(WorkerEffectState::Applied))
+    &&& (action == RetainedAgentRecovery::Record { reconcile: true })
+        == (state == Some(WorkerEffectState::RecoveryRequired))
+}
+
 pub open spec fn launch_enabled_result<E>(enabled: bool, disabled: E, result: Result<(), E>) -> bool {
     &&& (result == Ok(())) == enabled
     &&& (result == Err(disabled)) == !enabled

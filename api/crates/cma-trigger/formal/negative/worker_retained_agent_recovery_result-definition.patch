@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -711,3 +711,3 @@
+     &&& (action == RetainedAgentRecovery::Record { reconcile: true })
+-        == (state == Some(WorkerEffectState::RecoveryRequired))
++        ==> (state == Some(WorkerEffectState::RecoveryRequired))
+ }
