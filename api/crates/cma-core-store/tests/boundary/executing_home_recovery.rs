@@ -92,3 +92,24 @@ fn recovery_admission_requires_the_exact_generation_successor() {
     );
     assert_eq!(next_recovery_admission_generation(u64::MAX), None);
 }
+
+#[test]
+fn recovery_evidence_requires_the_exact_captured_agent() {
+    use cma_core_store::sandbox_storage::executing_home_recovery::rules::{
+        recovery_agent_generations, RecoveryAgentConflict,
+    };
+
+    let current = ("agent-one", 57);
+    assert_eq!(
+        recovery_agent_generations(Some((&current, 11, 12)), &current, PartialEq::eq),
+        Ok(Some((11, 12)))
+    );
+    assert_eq!(
+        recovery_agent_generations(Some((&("agent-one", 58), 11, 12)), &current, PartialEq::eq),
+        Err(RecoveryAgentConflict)
+    );
+    assert_eq!(
+        recovery_agent_generations(None, &current, |_, _| panic!("no captured Agent")),
+        Ok(None)
+    );
+}

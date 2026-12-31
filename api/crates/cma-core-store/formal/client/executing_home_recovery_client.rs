@@ -1,11 +1,26 @@
 use cma_core_store::sandbox_storage::executing_home_recovery::rules::{
     claim_guard_matches, initial_home_read, next_recovery_admission_generation,
-    recover_guarded_pool, select_home_record,
-    ClaimGuardIdentity, HomeRecord, RecoveryOperation, RecoveryPhase,
+    recover_guarded_pool, recovery_agent_generations, select_home_record,
+    ClaimGuardIdentity, HomeRecord, RecoveryAgentConflict, RecoveryOperation, RecoveryPhase,
 };
 use vstd::prelude::*;
 
 verus! {
+    pub fn linked_recovery_agent_generations(captured: u32, expected: u32, opened: u64, retired: u64) {
+        let actual = recovery_agent_generations(Some((&captured, opened, retired)), &expected,
+            |a: &u32, b: &u32| -> (equal: bool) ensures equal == (*a == *b), { *a == *b });
+        let exact = recovery_agent_generations(Some((&7u32, 11, 12)), &7u32,
+            |a: &u32, b: &u32| -> (equal: bool) ensures equal == (*a == *b), { *a == *b });
+        let foreign = recovery_agent_generations(Some((&8u32, 11, 12)), &7u32,
+            |a: &u32, b: &u32| -> (equal: bool) ensures equal == (*a == *b), { *a == *b });
+        let missing = recovery_agent_generations(None, &7u32,
+            |_: &u32, _: &u32| -> bool requires false, { false });
+        let ghost result = (captured == expected ==> actual == Ok(Some((opened, retired))))
+            && (captured != expected ==> actual == Err(RecoveryAgentConflict))
+            && exact == Ok(Some((11, 12))) && foreign == Err(RecoveryAgentConflict) && missing == Ok(None);
+        assert(result); // checks recovery_agent_generations_rule with executing_home_recovery_client::linked_recovery_agent_generations in executing_home_recovery::recovery_evidence_requires_the_exact_captured_agent
+    }
+
     pub fn linked_recovery_admission_generation(high_water: u64) {
         let next = next_recovery_admission_generation(high_water);
         let first = next_recovery_admission_generation(0);

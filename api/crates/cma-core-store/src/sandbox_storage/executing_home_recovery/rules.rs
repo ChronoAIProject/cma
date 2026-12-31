@@ -78,3 +78,29 @@ pub fn recover_guarded_pool<T>(qualified: bool, pool: T) -> Option<T> {
 pub fn next_recovery_admission_generation(high_water: u64) -> Option<u64> {
     high_water.checked_add(1)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct RecoveryAgentConflict;
+
+/// Confirm that the two stored generation observations belong to the current Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires source matches Some((captured, _, _)) ==> same_agent.requires((captured, agent)),
+    ensures recovery_agent_generations_rule(source, agent, same_agent, result)
+))]
+pub fn recovery_agent_generations<T, SameAgent>(
+    source: Option<(&T, u64, u64)>,
+    agent: &T,
+    same_agent: SameAgent,
+) -> Result<Option<(u64, u64)>, RecoveryAgentConflict>
+where
+    SameAgent: FnOnce(&T, &T) -> bool,
+{
+    match source {
+        Some((captured, opened, retired)) if same_agent(captured, agent) => {
+            Ok(Some((opened, retired)))
+        }
+        Some(_) => Err(RecoveryAgentConflict),
+        None => Ok(None),
+    }
+}

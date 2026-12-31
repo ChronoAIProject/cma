@@ -1,4 +1,17 @@
 verus! {
+    #[verifier::prophetic]
+    pub open spec fn recovery_agent_generations_rule<T, F: FnOnce(&T, &T) -> bool>(
+        source: Option<(&T, u64, u64)>, agent: &T, same_agent: F,
+        result: Result<Option<(u64, u64)>, RecoveryAgentConflict>,
+    ) -> bool {
+        match source {
+            None => result == Ok(None),
+            Some((captured, opened, retired)) =>
+                exists |same: bool| #[trigger] same_agent.ensures((captured, agent), same)
+                    && result == if same { Ok(Some((opened, retired))) } else { Err(RecoveryAgentConflict) },
+        }
+    }
+
     pub open spec fn recovery_admission_generation_rule(high_water: u64, next: Option<u64>) -> bool {
         &&& ((next is None) <==> high_water == u64::MAX)
         &&& (next matches Some(generation) ==> generation as int == high_water as int + 1)
