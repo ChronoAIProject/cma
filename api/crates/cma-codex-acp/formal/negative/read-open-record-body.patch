@@ -3,6 +3,5 @@
 @@ -265,3 +265,3 @@
  pub fn read_open_record(stored: &str, requested: &str) -> bool {
 -    stored == requested
--}
 +    stored != requested
-+}
+ }
