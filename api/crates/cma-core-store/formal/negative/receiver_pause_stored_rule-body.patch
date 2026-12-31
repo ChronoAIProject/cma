@@ -1,0 +1,6 @@
+--- a/src/agent_receiver_pause/rules.rs
++++ b/src/agent_receiver_pause/rules.rs
+@@ -368,3 +368,2 @@
+         && stored_text(suspended.binding.boot, boot)
+-        && end.fence.is_some()
+         && full_digest(end.digest)

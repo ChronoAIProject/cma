@@ -1,0 +1,6 @@
+--- a/src/agent_receiver_pause/rules.rs
++++ b/src/agent_receiver_pause/rules.rs
+@@ -338,3 +338,2 @@
+             if generation > 0
+-                && generation == home
+                 && generation <= high_water
