@@ -195,7 +195,7 @@ impl IntoResponse for GuildLaunchProblem {
 
 /// List every launch grant of one of the caller's Guild shares, newest
 /// first, ended ones included. Daily counts follow the UTC day.
-// formal: core — Forward the exact caller, share and cursor and apply the proved page length rule. | request_rules::page_limit, guild_permission_rules::guild_next_cursor_index
+// formal: core — Forward the exact caller, share and cursor and apply the proved page length rule. | guild_permission_rules::guild_next_cursor_index
 #[utoipa::path(get, path = "/api/v1/guild-shares/{id}/launch-grants", tag = "guild shares",
     params(("id" = String, Path),
         ("limit" = Option<usize>, Query, description = "1 to 100; 50 when omitted"),
@@ -233,7 +233,7 @@ pub(crate) async fn list(
 /// Let Guild start the shared Agent until `expires_at`, at most 30 days
 /// ahead. A share holds one active grant. Repeating the request key returns
 /// the grant it created as it stands and never gives a new one.
-// formal: core — Apply the proved key-before-body refusal order and render the service's proved reply. | request_rules::require_idempotency_key, guild_permission_rules::guild_launch_input, guild_permission_rules::guild_mutation_reply
+// formal: core — Apply the proved key-before-body refusal order and render the service's proved reply. | guild_permission_rules::guild_launch_input
 #[utoipa::path(post, path = "/api/v1/guild-shares/{id}/launch-grants", tag = "guild shares",
     params(("id" = String, Path),
         ("Idempotency-Key" = String, Header, description = "Names this decision; 1 to 255 visible ASCII bytes")),

@@ -14,7 +14,7 @@ pub(crate) struct PageParams {
 }
 
 /// List the caller's Guild shares in every state, in share id order.
-// formal: core — Use the original caller and cursor, then apply the proved default and exact next cursor position. | request_rules::page_limit, guild_permission_rules::guild_next_cursor_index
+// formal: core — Use the original caller and cursor, then apply the proved default and exact next cursor position. | guild_permission_rules::guild_next_cursor_index
 #[utoipa::path(get, path = "/api/v1/guild-shares", tag = "guild shares",
     params(("limit" = Option<usize>, Query, description = "1 to 100; 50 when omitted"),
         ("cursor" = Option<String>, Query, description = "`next` of the previous page")),
