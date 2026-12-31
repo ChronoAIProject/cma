@@ -1,7 +1,0 @@
---- a/src/rules/memory.rs
-+++ b/src/rules/memory.rs
-@@ -96,3 +96,3 @@
- pub fn memory_new_document(live: bool, deleted: bool) -> bool {
--    !live && !deleted
-+    !live
- }

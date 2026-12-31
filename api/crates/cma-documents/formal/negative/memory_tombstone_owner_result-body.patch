@@ -1,7 +1,0 @@
---- a/src/rules/memory.rs
-+++ b/src/rules/memory.rs
-@@ -11,3 +11,3 @@
- pub fn memory_tombstone_owner(stored: &str, caller: &str) -> Result<(), DocumentError> {
--    if stored == caller {
-+    if stored != caller {
-         Ok(())

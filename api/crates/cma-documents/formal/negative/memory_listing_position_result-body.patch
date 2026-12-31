@@ -1,7 +1,0 @@
---- a/src/rules/memory.rs
-+++ b/src/rules/memory.rs
-@@ -174,3 +174,3 @@
-         Some(query) => memory_literal_contains(title, query),
--        None => true,
-+        None => false,
-     }

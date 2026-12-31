@@ -1,7 +1,0 @@
---- a/src/rules/memory_spec.rs
-+++ b/src/rules/memory_spec.rs
-@@ -71,3 +71,3 @@
-     result == if scope is Some && scope->Some_0@ == "owned"@ { owned }
--        else if scope is Some && scope->Some_0@ == "shared"@ { !owned && shared }
-+        else if scope is Some && scope->Some_0@ == "shared"@ { owned || shared }
-         else { owned || shared }

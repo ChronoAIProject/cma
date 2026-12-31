@@ -1,7 +1,0 @@
---- a/src/rules/memory.rs
-+++ b/src/rules/memory.rs
-@@ -104,3 +104,3 @@
-         if bytes.len() != requested.len() || !byte_prefix(bytes, requested) {
--            return Err(DocumentError::Corrupt);
-+            return Err(DocumentError::Invalid);
-         }

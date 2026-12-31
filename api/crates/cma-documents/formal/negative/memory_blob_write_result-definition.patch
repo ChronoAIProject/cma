@@ -1,7 +1,0 @@
---- a/src/rules/memory_spec.rs
-+++ b/src/rules/memory_spec.rs
-@@ -56,3 +56,3 @@
- pub open spec fn memory_blob_write_result(stored: Option<&[u8]>, requested: Seq<u8>, result: Result<(), DocumentError>) -> bool {
--    result == if stored is None || stored->Some_0@ == requested { Ok(()) } else { Err(DocumentError::Corrupt) }
-+    result == if stored is None || is_prefix(stored->Some_0@, requested) { Ok(()) } else { Err(DocumentError::Corrupt) }
- }

@@ -26,6 +26,7 @@ pub use source_authority::{DocumentSourceFence, DocumentSourceWrite, MAX_SOURCE_
 use types::MAX_METADATA_BYTES;
 pub use types::*;
 #[cfg(any(test, feature = "test-support"))]
+#[path = "memory_test_support.rs"]
 pub mod memory;
 
 pub use recipients::DocumentRecipientDirectory;

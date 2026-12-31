@@ -14,7 +14,6 @@ pub fn valid_document_blob_prefix(prefix: &str) -> bool {
     crate::rules::document_path(prefix.as_bytes(), true)
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlobDeletion {
     Deleted,

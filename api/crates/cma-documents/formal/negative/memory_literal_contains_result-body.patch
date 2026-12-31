@@ -1,7 +1,0 @@
---- a/src/rules/memory.rs
-+++ b/src/rules/memory.rs
-@@ -69,3 +69,3 @@
-     ))]
--    while offset <= last {
-+    while offset < last {
-         let suffix = &subject[offset..];

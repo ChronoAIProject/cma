@@ -1973,7 +1973,6 @@ impl ScanLane {
 }
 
 pub mod grants;
-pub mod memory;
 pub use grants::{grant_views, revoke_grants};
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

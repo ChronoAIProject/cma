@@ -1,7 +1,0 @@
---- a/src/rules/memory.rs
-+++ b/src/rules/memory.rs
-@@ -86,3 +86,3 @@
- pub fn memory_blob_removal<T>(removed: Option<T>) -> BlobDeletion {
--    if removed.is_some() {
-+    if removed.is_none() {
-         BlobDeletion::Deleted

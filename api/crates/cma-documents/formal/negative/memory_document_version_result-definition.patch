@@ -1,7 +1,0 @@
---- a/src/rules/memory_spec.rs
-+++ b/src/rules/memory_spec.rs
-@@ -20,3 +20,3 @@
-         && current->Some_0.0@ == owner@
--        && current->Some_0.1 == revision)
-+        && current->Some_0.1 >= revision)
- }

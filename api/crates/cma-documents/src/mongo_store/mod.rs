@@ -25,4 +25,5 @@ pub use quota::{MongoDocumentQuotaStore, QUOTA_COLLECTION};
 pub use reclamation_worker::ReclamationWorker;
 
 #[cfg(test)]
+#[path = "hooks_tests.rs"]
 mod test_hooks;
