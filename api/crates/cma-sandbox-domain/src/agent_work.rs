@@ -16,6 +16,8 @@ pub use fence::{
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("agent_work/resolved_skill_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("agent_work/effect_spec.rs");
 
 /// Immutable skill selection admitted with the first home-materialization intent.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -133,9 +135,20 @@ pub struct AgentWorkLease {
 }
 
 /// Immutable physical effects retained as receipts or unresolved cleanup debt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AgentEffect {
+    AddWorktree,
+    MaterializeHome,
+    OpenConversation,
+    CloseProcess,
+    RemoveHome,
+    RemoveWorktree,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "AgentEffect", rename = "AgentEffect", rename_all = "snake_case")]
+enum AgentEffectWire {
     AddWorktree,
     MaterializeHome,
     OpenConversation,
@@ -143,6 +156,20 @@ pub enum AgentEffect {
     CloseProcess,
     RemoveHome,
     RemoveWorktree,
+}
+
+impl Serialize for AgentEffect {
+    // formal: no decision — Write the original retained effect tag.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        AgentEffectWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AgentEffect {
+    // formal: no decision — Read the original effect tags and historical alias.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        AgentEffectWire::deserialize(deserializer)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -156,12 +183,9 @@ pub struct AgentWorkReceipt {
 }
 
 impl AgentWorkReceipt {
-    // formal: open — Prove which exact receipt tags hold process effects.
+    // formal: core — Match the exact retained effect tag. | agent_work::agent_process_effect
     pub fn is_process_effect(&self) -> bool {
-        matches!(
-            self.effect,
-            AgentEffect::OpenConversation | AgentEffect::CloseProcess
-        )
+        agent_process_effect(self.effect)
     }
 }
 
@@ -200,18 +224,31 @@ impl AgentCleanupDebt {
         }
     }
 
-    // formal: open — Prove the exact OpenConversation classification.
+    // formal: core — Match the exact retained effect tag. | agent_work::agent_open_effect
     pub fn is_open(&self) -> bool {
-        self.effect == AgentEffect::OpenConversation
+        agent_open_effect(self.effect)
     }
 
-    // formal: open — Prove the three cleanup effects eligible for local retirement.
+    // formal: core — Match the exact retained effect tag. | agent_work::agent_retirement_local_effect
     pub fn is_retirement_local(&self) -> bool {
-        matches!(
-            self.effect,
-            AgentEffect::AddWorktree | AgentEffect::MaterializeHome | AgentEffect::OpenConversation
-        )
+        agent_retirement_local_effect(self.effect)
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_process_effect_rule(effect, result)))]
+pub fn agent_process_effect(effect: AgentEffect) -> bool {
+    matches!(effect, AgentEffect::OpenConversation | AgentEffect::CloseProcess)
+}
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_open_effect_rule(effect, result)))]
+pub fn agent_open_effect(effect: AgentEffect) -> bool {
+    matches!(effect, AgentEffect::OpenConversation)
+}
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_retirement_local_effect_rule(effect, result)))]
+pub fn agent_retirement_local_effect(effect: AgentEffect) -> bool {
+    matches!(
+        effect,
+        AgentEffect::AddWorktree | AgentEffect::MaterializeHome | AgentEffect::OpenConversation
+    )
 }
 
 pub use crate::original_open_receipt::OriginalOpenReceipt;

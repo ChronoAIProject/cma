@@ -1,0 +1,7 @@
+--- a/src/agent_work/effect_spec.rs
++++ b/src/agent_work/effect_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn agent_process_effect_rule(effect: AgentEffect, result: bool) -> bool {
+-    result <==> effect is OpenConversation || effect is CloseProcess
++    result <==> effect is OpenConversation
+ }

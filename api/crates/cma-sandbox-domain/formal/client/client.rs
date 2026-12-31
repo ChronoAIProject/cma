@@ -337,3 +337,4 @@ mod ordinary_work_facts_client;
 mod credential_source_client;
 mod work_custody_client;
 mod workspace_ordinary_client;
+mod agent_effect_client;
