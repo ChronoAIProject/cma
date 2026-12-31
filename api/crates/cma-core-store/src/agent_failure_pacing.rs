@@ -35,7 +35,7 @@ pub struct StoredReaders {
     pub versions: fn(&str, Document) -> Document,
 }
 
-// formal: core — Ask whether the Agent may reattach to its conversation. | Layer 2 Agent | Copy the status, the conversation, the stop request and the operation. | cma_sandbox_domain::connection_recovery::agent_reattaches
+// formal: blocked — Ask whether the Agent may reattach to its conversation. | Layer 2 Agent aggregate without a verified export | Decided by cma_sandbox_domain::connection_recovery::agent_reattaches. | failure_pacing::only_a_quiet_running_agent_reattaches
 pub fn retained_recovery_eligible(agent: &Agent) -> bool {
     agent_reattaches(&AgentConnectionRecoveryCandidate::reattach_agent(agent))
 }

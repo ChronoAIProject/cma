@@ -94,3 +94,20 @@ async fn due_page_without_retained_floor_skips_the_collection() {
         .unwrap()
         .is_empty());
 }
+
+#[tokio::test]
+async fn a_due_page_keeps_the_driver_text() {
+    use cma_core_store::turn_timeout_discovery::page;
+
+    let client =
+        mongodb::Client::with_uri_str("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=50")
+            .await
+            .unwrap();
+    let agents = client
+        .database("opening_timeout_fixture")
+        .collection::<Document>("agents");
+    assert!(matches!(
+        page(&agents, true, None, 42).await,
+        Err(SandboxStoreError::Unavailable(reason)) if reason.contains("127.0.0.1:1")
+    ));
+}

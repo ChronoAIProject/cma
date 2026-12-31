@@ -158,9 +158,10 @@ pub fn read_owner_stop_acknowledgement<R: Clone + DeserializeOwned>(
     agent: &Agent,
     parts: StopParts<R>,
 ) -> Result<Option<OwnerStopAcknowledgement<R>>, SandboxStoreError> {
-    row.get(OWNER_STOP_ACKNOWLEDGEMENT)
-        .map(|stored| acknowledged(stored, row, agent, parts))
-        .transpose()
+    match row.get(OWNER_STOP_ACKNOWLEDGEMENT) {
+        Some(stored) => acknowledged(stored, row, agent, parts).map(Some),
+        None => Ok(None),
+    }
 }
 
 // formal: core — Decode the acknowledgement and its lease, prove the reply again and compare. | BSON and Serde decoder, timestamp decoder | An unreadable value is corrupt, a missing lease is a conflict. | agent_stop_evidence::rules::stop_acknowledged

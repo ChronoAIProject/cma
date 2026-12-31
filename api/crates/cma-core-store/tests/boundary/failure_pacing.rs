@@ -203,3 +203,77 @@ fn the_latest_delay_ends_in_five_minutes() {
     assert_eq!(end(Some(u64::MAX - 299)), Ok(u64::MAX));
     assert_eq!(end(None), Err("now"));
 }
+
+#[test]
+fn only_a_quiet_running_agent_reattaches() {
+    use cma_core_store::agent_failure_pacing::retained_recovery_eligible;
+    use layer2_core::sandbox::{
+        lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
+        Agent, AgentStatus, AgentStopReason,
+    };
+
+    let with = |change: &dyn Fn(&mut Agent)| {
+        let mut agent = super::retained_decisions::agent();
+        agent.status = AgentStatus::Ready;
+        agent.requested_stop_reason = None;
+        agent.hydrate_operation_lease(None);
+        agent.conversation.conversation_id = Some("conversation".into());
+        agent.conversation.runtime_generation = Some(1);
+        change(&mut agent);
+        retained_recovery_eligible(&agent)
+    };
+    assert!(with(&|_| ()));
+    for (status, runs) in [
+        (AgentStatus::Starting, false),
+        (AgentStatus::Ready, true),
+        (AgentStatus::Working, true),
+        (AgentStatus::WaitingApproval, true),
+        (AgentStatus::Paused, false),
+        (AgentStatus::Stopping, false),
+        (AgentStatus::Stopped, false),
+        (AgentStatus::Restarting, false),
+        (AgentStatus::Deleting, false),
+        (AgentStatus::Failed, false),
+        (AgentStatus::Deleted, false),
+    ] {
+        assert_eq!(with(&|agent| agent.status = status), runs, "{status:?}");
+    }
+    for (name, kept) in [
+        (None, false),
+        (Some(String::new()), false),
+        (Some("  ".into()), false),
+        (Some(" a ".into()), true),
+        (Some("a".repeat(512)), true),
+        (Some("a".repeat(513)), false),
+        // Blanks around the name count towards its length.
+        (Some(format!("{} ", "a".repeat(512))), false),
+    ] {
+        assert_eq!(
+            with(&|agent| agent.conversation.conversation_id.clone_from(&name)),
+            kept,
+            "{name:?}"
+        );
+    }
+    for (generation, kept) in [(None, false), (Some(0), false), (Some(2), true)] {
+        assert_eq!(
+            with(&|agent| agent.conversation.runtime_generation = generation),
+            kept
+        );
+    }
+    assert!(!with(
+        &|agent| agent.requested_stop_reason = Some(AgentStopReason::Owner)
+    ));
+    let held = |kind, phase, last_fence| {
+        with(&|agent| {
+            let mut lease =
+                ActiveOpLease::successor(None, "1".into(), kind, "member".into(), 1_000).unwrap();
+            (lease.op_fence, lease.phase) = (3, phase);
+            agent.hydrate_operation_lease(Some(lease));
+            agent.hydrate_operation_fence(last_fence);
+        })
+    };
+    assert!(held(MajorOpKind::Turn, OpExecPhase::Executing, 3));
+    assert!(!held(MajorOpKind::Turn, OpExecPhase::Executing, 4));
+    assert!(!held(MajorOpKind::Turn, OpExecPhase::FencingRollback, 3));
+    assert!(!held(MajorOpKind::StopAgent, OpExecPhase::Executing, 3));
+}

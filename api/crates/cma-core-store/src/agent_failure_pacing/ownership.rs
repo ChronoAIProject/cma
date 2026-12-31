@@ -274,8 +274,10 @@ pub fn holds(row: &Document, agent: &Agent, parent: &Sandbox, now: DateTime) -> 
     let Some(hint) = Hint::current(row, now) else {
         return false;
     };
-    let active = Key::capture(agent, row, parent)
-        .is_some_and(|key| rules::hold_key_matches(&key.facts(), &hint.key.facts()));
+    let active = match Key::capture(agent, row, parent) {
+        Some(key) => rules::hold_key_matches(&key.facts(), &hint.key.facts()),
+        None => false,
+    };
     emit(
         if active { "held" } else { "mismatched" },
         Some(hint.reason),

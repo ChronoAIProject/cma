@@ -89,8 +89,10 @@ pub fn predecessor_fields(
 
 // formal: core — Report whether the stored record belongs to this accepted Restart. | BSON and Serde decoder | An absent or unreadable record belongs to none. | agent_restart_predecessor::rules::record_matches
 pub fn matches_acceptance(row: &Document, acceptance: &AgentRestartAcceptance) -> bool {
-    decoded::<RestartPredecessor>(row, FIELD)
-        .is_some_and(|stored| record_matches(&restart_record(&stored), &accepted(acceptance)))
+    match decoded::<RestartPredecessor>(row, FIELD) {
+        Some(stored) => record_matches(&restart_record(&stored), &accepted(acceptance)),
+        None => false,
+    }
 }
 
 /// Keep the source of a Restart only while it runs for this Agent and its record stands.

@@ -4,8 +4,8 @@ use cma_core_store::agent_runtime_attachment::{
 use layer2_core::{
     agent_ownership::OwnershipToken,
     sandbox::{
-        store::{AgentStartupClaim, AgentStartupReady},
-        AgentStatus,
+        store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError},
+        AgentStatus, RuntimeBinding,
     },
 };
 use mongodb::bson::{self, doc, Bson, Document};
@@ -39,6 +39,10 @@ fn runtime_attachment_decodes_distinct_receiver_and_conversation_generations() {
 
 #[test]
 fn runtime_attachment_rejects_bad_shape_and_stream() {
+    assert_eq!(
+        invalid(),
+        SandboxStoreError::Corrupt("invalid persisted Agent runtime attachment".into())
+    );
     for (key, value) in [
         ("version", Bson::Int64(2)),
         ("provision_generation", Bson::Int32(6)),
@@ -580,4 +584,47 @@ fn a_checkpoint_gives_only_the_same_stream() {
         );
     }
     assert!(stream_kept(None, 5) && stream_kept(Some(5), 5) && !stream_kept(Some(6), 5));
+}
+
+#[test]
+fn a_runtime_is_compared_in_every_field() {
+    let mut attached = row();
+    attached.insert("stream_id", Bson::Null);
+    let attached = decode(&attached).unwrap();
+    let mut sandbox = super::retained_decisions::sandbox();
+    assert!(!attached.matches_runtime(&sandbox));
+    let runtime = RuntimeBinding {
+        boot_id: Some("a".repeat(32)),
+        runtime_id: "runtime-fixture".into(),
+        runtime_version: "version".into(),
+        provision_generation: Some(6),
+        bound_at: "2026-01-01T00:00:00Z".into(),
+    };
+    let mut matches = |runtime| {
+        sandbox.runtime = Some(runtime);
+        attached.matches_runtime(&sandbox)
+    };
+    assert!(matches(runtime.clone()));
+    // The two names change places, so a swapped borrow is refused as well.
+    let changes: [fn(&mut RuntimeBinding); 6] = [
+        |runtime| runtime.boot_id = Some("runtime-fixture".into()),
+        |runtime| runtime.boot_id = None,
+        |runtime| runtime.runtime_id = "a".repeat(32),
+        |runtime| runtime.provision_generation = Some(7),
+        |runtime| runtime.provision_generation = None,
+        |runtime| {
+            runtime.boot_id = Some("runtime-fixture".into());
+            runtime.runtime_id = "a".repeat(32);
+        },
+    ];
+    for (at, change) in changes.into_iter().enumerate() {
+        let mut other = runtime.clone();
+        change(&mut other);
+        assert!(!matches(other), "change {at}");
+    }
+    // The version and the time of the binding are no part of the comparison.
+    let mut later = runtime;
+    later.runtime_version = "other".into();
+    later.bound_at = "2026-01-02T00:00:00Z".into();
+    assert!(matches(later));
 }

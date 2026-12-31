@@ -21,21 +21,19 @@ pub fn final_agent_and_logs(
     final_agent
         .validate_conversation()
         .map_err(|_| TransactionLogError::Domain(SandboxStoreError::Conflict))?;
-    let logs = mutation
-        .agent_logs
-        .iter()
-        .enumerate()
-        .map(|(offset, kind)| AgentLogEntry {
+    let mut logs = Vec::with_capacity(mutation.agent_logs.len());
+    for (offset, kind) in mutation.agent_logs.iter().enumerate() {
+        logs.push(AgentLogEntry {
             agent_id: final_agent.id.clone(),
             seq: rules::log_position(current.conversation.last_seq, offset),
             appended_at: mutation.appended_at.clone(),
             kind: kind.clone(),
-        })
-        .collect();
+        });
+    }
     Ok((final_agent, logs))
 }
 
-// formal: core — Report an occupied sequence as the sequence conflict and keep every other error. | MongoDB error types | The driver supplies the error kind and code. | cma_kit_mongo::transactions::rules::duplicate_key
+// formal: blocked — Report an occupied sequence as the sequence conflict and keep every other error. | MongoDB error types | Decided by cma_kit_mongo::transactions::rules::duplicate_key. | publication_log::an_occupied_sequence_is_a_sequence_conflict
 pub fn append_error(error: mongodb::error::Error) -> TransactionLogError {
     if is_duplicate_key(&error) {
         TransactionLogError::Domain(SandboxStoreError::SequenceConflict)

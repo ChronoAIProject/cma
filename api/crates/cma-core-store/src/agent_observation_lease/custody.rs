@@ -66,17 +66,16 @@ pub async fn expire_observers(
     tokens: &[AgentObservationToken],
     moved: &std::collections::BTreeSet<String>,
 ) -> Result<(), AgentReadError> {
-    let filters: Vec<_> = tokens
-        .iter()
-        .filter(|token| {
-            moved_observer(
-                &token.instance_id,
-                own,
-                moved.contains(token.agent_id.as_str()),
-            )
-        })
-        .map(filter)
-        .collect::<Result<_, _>>()?;
+    let mut filters = Vec::new();
+    for token in tokens {
+        if moved_observer(
+            &token.instance_id,
+            own,
+            moved.contains(token.agent_id.as_str()),
+        ) {
+            filters.push(filter(token)?);
+        }
+    }
     leases
         .update_many(
             doc! {"$or": filters, "$expr": {"$gt": ["$expires_at", "$$NOW"]}},

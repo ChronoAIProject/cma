@@ -42,7 +42,7 @@ impl RuntimeAttachment {
     }
 }
 
-// formal: no decision — Borrow the names and the provisioning of a bound runtime.
+// formal: blocked — Borrow the names and the provisioning of a bound runtime. | Layer 2 runtime binding and Rust String borrows | The two names are borrowed and the provisioning is copied. Decided by rules::runtime_attached. | runtime_attachment::a_runtime_is_compared_in_every_field
 fn bound(runtime: &RuntimeBinding) -> BoundRuntime<'_> {
     BoundRuntime {
         runtime: &runtime.runtime_id,
@@ -245,13 +245,13 @@ fn named(value: &str) -> bool {
 
 // formal: core — Read the identity of a stream. | UUID parser | Parse the text and compare it with the canonical one. | agent_runtime_attachment::rules::stream_accepted
 pub fn parse_stream(stream: &str) -> Result<Uuid, SandboxStoreError> {
-    Uuid::parse_str(stream)
-        .ok()
-        .filter(|id| rules::stream_accepted(id.as_u128(), id.to_string() == stream))
-        .ok_or_else(invalid)
+    match Uuid::parse_str(stream) {
+        Ok(id) if rules::stream_accepted(id.as_u128(), id.to_string() == stream) => Ok(id),
+        _ => Err(invalid()),
+    }
 }
 
-// formal: no decision — Return the fixed corruption error of a stored attachment.
+// formal: blocked — Return the fixed corruption error of a stored attachment. | Layer 2 store error | The error has one fixed text. | runtime_attachment::runtime_attachment_rejects_bad_shape_and_stream
 pub fn invalid() -> SandboxStoreError {
     SandboxStoreError::Corrupt("invalid persisted Agent runtime attachment".into())
 }

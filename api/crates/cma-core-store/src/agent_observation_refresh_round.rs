@@ -24,7 +24,7 @@ pub fn member_filter(member: &str, protocol: i64) -> Document {
     }
 }
 
-// formal: core — Allocate the next process-wide round only within the original deadline, then observe the exact live member. | Tokio monotonic clock, atomic counter, MongoDB membership read | Preserve deadline before counter reservation, the original atomic update, primary read, timeout and driver error order. | agent_observation_refresh_round::rules::refresh_round_time_available, agent_observation_refresh_round::rules::next_refresh_round, agent_observation_refresh_round::rules::refresh_member_plan
+// formal: core — Allocate the next process-wide round only within the original deadline, then observe the exact live member. | Tokio monotonic clock, atomic counter, MongoDB membership read | Preserve deadline before counter reservation, the original atomic update, primary read, timeout and driver error order. Also decided by rules::next_refresh_round and rules::refresh_member_plan. | agent_observation_refresh_round::rules::refresh_round_time_available
 pub async fn allocate_refresh_round(
     members: &Collection<Document>,
     member: &str,
@@ -56,7 +56,7 @@ pub async fn allocate_refresh_round(
         .map(|member| member.map(|_| round))
 }
 
-// formal: no decision — Render the original read observation unavailable error text.
+// formal: blocked — Render the original read observation unavailable error text. | Standard text formatting | The given reason follows one fixed prefix. | agent_observation_refresh_round::a_round_without_an_answer_keeps_its_reason
 fn unavailable(error: impl std::fmt::Display) -> AgentReadError {
     AgentReadError::Unavailable(format!("read observation: {error}"))
 }

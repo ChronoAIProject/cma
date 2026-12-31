@@ -1,8 +1,11 @@
 use cma_core_store::agent_observation_refresh_round::{
-    member_filter,
+    allocate_refresh_round, member_filter,
     rules::{next_refresh_round, refresh_round_time_available},
 };
-use mongodb::bson::doc;
+use layer2_core::sandbox::AgentReadError;
+use mongodb::bson::{doc, Document};
+use std::time::Duration;
+use tokio::time::Instant;
 
 #[test]
 fn refresh_round_rejects_an_expired_budget() {
@@ -30,4 +33,28 @@ fn refresh_query_keeps_the_exact_member_and_database_clock() {
             "$expr": {"$gt": ["$expires_at", "$$NOW"]},
         }
     );
+}
+
+#[tokio::test]
+async fn a_round_without_an_answer_keeps_its_reason() {
+    let client =
+        mongodb::Client::with_uri_str("mongodb://127.0.0.1:1/?serverSelectionTimeoutMS=50")
+            .await
+            .unwrap();
+    let members = client
+        .database("refresh_round_fixture")
+        .collection::<Document>("members");
+    let reason = |answer| match answer {
+        Err(AgentReadError::Unavailable(reason)) => reason,
+        other => panic!("{other:?}"),
+    };
+    // An ended deadline is refused before the collection is asked.
+    assert_eq!(
+        reason(allocate_refresh_round(&members, "member-a", 7, Instant::now()).await),
+        "read observation: observation refresh round timed out"
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let unread = reason(allocate_refresh_round(&members, "member-a", 7, deadline).await);
+    let driver = unread.strip_prefix("read observation: ").unwrap();
+    assert!(driver.contains("127.0.0.1:1"), "{driver}");
 }

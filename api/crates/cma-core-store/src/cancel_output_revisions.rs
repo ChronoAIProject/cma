@@ -344,10 +344,11 @@ fn presented_events<'a>(
     logs: &[AgentLogKind],
     digests: &'a [Option<String>],
 ) -> Vec<PresentedEvent<'a>> {
-    logs.iter()
-        .zip(digests)
-        .map(|(event, digest)| rules::presented_event((event, digest.as_deref()).into()))
-        .collect()
+    let mut events = Vec::with_capacity(logs.len());
+    for (event, digest) in logs.iter().zip(digests) {
+        events.push(rules::presented_event((event, digest.as_deref()).into()));
+    }
+    events
 }
 
 // formal: core — Store the presented range that this batch leaves. | BSON | Carry the known mode of the same runtime, then encode the range at its original fields. | cancel_output_revisions::rules::presented_anchor

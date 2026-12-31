@@ -71,13 +71,17 @@ impl State {
 
     // formal: core — Drop every ended entry and give its exact charge back. | Rust HashMap | Judge each entry by its remaining time. | agent_connection_observations::rules::entry_live
     fn expire(&mut self, now: Instant) {
-        self.entries.retain(|_, entry| {
-            let keep = live(entry, now);
-            if !keep {
+        let mut ended = Vec::new();
+        for (id, entry) in &self.entries {
+            if !live(entry, now) {
+                ended.push(id.clone());
+            }
+        }
+        for id in ended {
+            if let Some(entry) = self.entries.remove(&id) {
                 self.bytes -= entry.charge;
             }
-            keep
-        });
+        }
     }
 }
 

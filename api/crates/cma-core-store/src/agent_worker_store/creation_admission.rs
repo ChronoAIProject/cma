@@ -65,7 +65,10 @@ impl CoreStore {
             .max_time(Duration::from_millis(200))
             .await
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        Ok(record.and_then(|record| admission(&record, agent.owner.as_str())))
+        match record {
+            Some(record) => Ok(admission(&record, agent.owner.as_str())),
+            None => Ok(None),
+        }
     }
 }
 

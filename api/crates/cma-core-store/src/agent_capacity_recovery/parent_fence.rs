@@ -34,7 +34,7 @@ pub fn recovery_parent_fence_plan<'a>(
     }
 }
 
-// formal: core — Render the exact signed parent fence and update. | BSON | Use the proved original field names and observed values. | recovery_parent_fence_plan
+// formal: core — Encode the exact signed parent fence. | BSON | Apply the verified original field names and observed values. | agent_capacity_recovery::parent_fence::recovery_parent_fence_plan
 pub fn recovery_parent_fence_write(
     id: &str,
     schema: i64,

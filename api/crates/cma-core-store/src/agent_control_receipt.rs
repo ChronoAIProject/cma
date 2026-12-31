@@ -40,7 +40,7 @@ impl rules::ControlRequest<AgentStopRequest, AgentDeleteRequest> {
         .1
     }
 
-    // formal: core — Report whether the Agent is still in the workflow of this request. | Layer 2 Agent | Borrow the state and the recorded outcome of both Agents; the Delete state and outcome have their own rules. | agent_control_receipt::rules::stop_continues
+    // formal: core — Report whether the Agent is still in the workflow of this request. | Layer 2 Agent | Borrow the state and the recorded outcome of both Agents. Also decided by rules::stop_continues, rules::delete_continues and rules::stop_outcome_unchanged. | agent_control_receipt::rules::ControlRequest::either
     pub fn durable_replay(&self, current: &Agent, scheduled: &Agent) -> bool {
         let state = workflow_state(current);
         self.either(

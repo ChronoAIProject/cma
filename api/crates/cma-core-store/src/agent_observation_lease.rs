@@ -55,7 +55,7 @@ pub fn read(row: &Document) -> Result<Lease, AgentReadError> {
     })
 }
 
-// formal: no decision — Preserve the original read observation error prefix and payload.
+// formal: blocked — Preserve the original read observation error prefix and payload. | Standard text formatting | The given reason follows one fixed prefix. | agent_observation_lease::refresh_cannot_follow_expiry
 fn unavailable(error: impl std::fmt::Display) -> AgentReadError {
     AgentReadError::Unavailable(format!("read observation: {error}"))
 }
