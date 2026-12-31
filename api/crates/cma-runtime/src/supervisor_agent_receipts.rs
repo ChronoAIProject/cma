@@ -667,3 +667,93 @@ fn retained_directory_identity_rejects_equal_inode_on_another_filesystem() {
         "agent_slot_identity_changed"
     );
 }
+
+#[cfg(test)]
+#[test]
+fn writer_lineage_checks_every_retained_slot_field() {
+    let original = serde_json::json!({
+        "slot": "slot",
+        "workspace": "w",
+        "worktree": {"workspace": "project", "name": "tree"},
+        "operation": "op",
+        "resources": {
+            "agent_id": "slot",
+            "worktree_path": "/home/project/.worktrees/tree",
+            "branch": "slot-branch",
+            "base_commit": "base",
+            "home": "/home/.cma/agents/slot/home"
+        },
+        "home_identity": {"device": 1, "inode": 2},
+        "home_plan_digest": "home-digest",
+        "home_adoption": {
+            "operation": "adopt",
+            "replacement": {"device": 1, "inode": 3},
+            "plan_digest": "adopt-digest",
+            "populated": true,
+            "stage_attempt": 1
+        },
+        "worktree_identity": {"device": 1, "inode": 4},
+        "worktree_stage_attempt": 2,
+        "worktree_conflict_cleanup": true,
+        "checkout_refusal": {"authority_fence": 3, "detail": "refused"},
+        "registration": ["/home/project/.git/worktrees/tree", {"device": 1, "inode": 5}],
+        "conversation": "conversation",
+        "writer": {"boot": "boot", "operation": "writer"}
+    });
+    let binding: SlotBinding = serde_json::from_value(original.clone()).unwrap();
+    assert!(binding.same_writer_lineage(&binding));
+    for (field, value) in [
+        ("/slot", serde_json::json!("other")),
+        ("/workspace", serde_json::json!("other")),
+        ("/worktree/workspace", serde_json::json!("other")),
+        ("/worktree/name", serde_json::json!("other")),
+        ("/operation", serde_json::json!("other")),
+        ("/resources/agent_id", serde_json::json!("other")),
+        ("/resources/worktree_path", serde_json::json!("/other")),
+        ("/resources/branch", serde_json::json!("other")),
+        ("/resources/base_commit", serde_json::json!("other")),
+        ("/resources/home", serde_json::json!("/other")),
+        ("/home_identity/device", serde_json::json!(7)),
+        ("/home_identity/inode", serde_json::json!(7)),
+        ("/home_plan_digest", serde_json::json!("other")),
+        ("/home_adoption/operation", serde_json::json!("other")),
+        ("/home_adoption/replacement/device", serde_json::json!(7)),
+        ("/home_adoption/replacement/inode", serde_json::json!(7)),
+        ("/home_adoption/plan_digest", serde_json::json!("other")),
+        ("/home_adoption/populated", serde_json::json!(false)),
+        ("/home_adoption/stage_attempt", serde_json::json!(7)),
+        ("/worktree_identity/device", serde_json::json!(7)),
+        ("/worktree_identity/inode", serde_json::json!(7)),
+        ("/worktree_stage_attempt", serde_json::json!(7)),
+        ("/worktree_conflict_cleanup", serde_json::json!(false)),
+        ("/checkout_refusal/authority_fence", serde_json::json!(7)),
+        ("/checkout_refusal/detail", serde_json::json!("other")),
+        ("/registration/0", serde_json::json!("/other")),
+        ("/registration/1/device", serde_json::json!(7)),
+        ("/registration/1/inode", serde_json::json!(7)),
+        ("/conversation", serde_json::json!("other")),
+        ("/writer/boot", serde_json::json!("other")),
+        ("/writer/operation", serde_json::json!("other")),
+        ("/resources", serde_json::Value::Null),
+        ("/home_identity", serde_json::Value::Null),
+        ("/home_plan_digest", serde_json::Value::Null),
+        ("/home_adoption", serde_json::Value::Null),
+        ("/worktree_identity", serde_json::Value::Null),
+        ("/checkout_refusal", serde_json::Value::Null),
+        ("/registration", serde_json::Value::Null),
+        ("/conversation", serde_json::Value::Null),
+        ("/writer", serde_json::Value::Null),
+    ] {
+        let mut changed = original.clone();
+        *changed.pointer_mut(field).unwrap() = value;
+        let changed: SlotBinding = serde_json::from_value(changed).unwrap();
+        assert!(!binding.same_writer_lineage(&changed), "{field}");
+        assert!(!changed.same_writer_lineage(&binding), "{field}");
+    }
+
+    let mut equivalent = original;
+    equivalent["registration"][0] =
+        serde_json::json!("/home/project/./.git//worktrees/tree/");
+    let equivalent: SlotBinding = serde_json::from_value(equivalent).unwrap();
+    assert!(binding.same_writer_lineage(&equivalent));
+}
