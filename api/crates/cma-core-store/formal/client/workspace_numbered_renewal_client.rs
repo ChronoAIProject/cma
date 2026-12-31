@@ -16,4 +16,32 @@ verus! {
         let fields = live_claim_fields();
         assert(fields.fences.0@ == "$workspace_operation_claim.work_fence"@ && fields.fences.1@ == "$record.work.lease.fence"@ && fields.holders.0@ == "$op_lease.owner_member"@ && fields.holders.1@ == "$record.work.lease.holder"@ && fields.expiry@ == "$op_lease.lease_until_ms"@ && fields.clock@ == "$$NOW"@); // checks numbered_live_claim_rule as numbered-renewal-live with workspace_numbered_renewal_client::live_claim_binds_the_ordinary_lease_to_server_time in workspace_numbered_renewal::binding_matches_exact_numbered_and_ordinary_custody
     }
+
+    pub fn a_bound_operation_has_positive_fences_and_one_admission(row: Ghost<StoredClaim>) {
+        let binding = claim_binding();
+        let ghost sample = |field: ClaimField| match field {
+            ClaimField::Operation | ClaimField::Claim => StoredField::Object,
+            ClaimField::Status => StoredField::Text("preparing"@),
+            ClaimField::Kind | ClaimField::ClaimedKind => StoredField::Text("create_workspace"@),
+            ClaimField::Phase | ClaimField::ClaimedPhase => StoredField::Text("executing"@),
+            ClaimField::OperationId | ClaimField::ClaimedOperationId | ClaimField::Owner | ClaimField::ClaimedOwner | ClaimField::RecordHolder => StoredField::Text("executing"@),
+            ClaimField::AdmittedFence | ClaimField::ClaimedAdmittedFence => StoredField::Integer(3),
+            ClaimField::OriginatingFence => StoredField::Integer(3),
+            _ => StoredField::Integer(5),
+        };
+        proof { reveal_strlit("executing"); }
+        assert("executing"@.len() == 9);
+        assert(claim_bound(binding, sample) && (claim_bound(binding, row@) ==> (row@(ClaimField::Fence) matches StoredField::Integer(fence) && fence > 0 && row@(ClaimField::ClaimedFence) == row@(ClaimField::Fence)) && (row@(ClaimField::AdmittedFence) is Missing <==> row@(ClaimField::ClaimedAdmittedFence) is Missing) && !(row@(ClaimField::AdmittedFence) is Null) && !(row@(ClaimField::WorkFence) is Null) && row@(ClaimField::Deadline) is Integer)); // checks claim_binding_rule as numbered-renewal-binding with workspace_numbered_renewal_client::a_bound_operation_has_positive_fences_and_one_admission in workspace_numbered_renewal::binding_matches_exact_numbered_and_ordinary_custody
+    }
+
+    pub fn a_lease_that_ends_now_is_not_live(row: Ghost<StoredClaim>) {
+        let live = live_claim();
+        let ghost same = row@(ClaimField::WorkFence) == row@(ClaimField::RecordFence) && row@(ClaimField::Owner) == row@(ClaimField::RecordHolder);
+        assert(!claim_live(live, row@, 7, 7) && (claim_live(live, row@, 8, 7) <==> same)); // checks live_claim_rule as numbered-renewal-live-plan with workspace_numbered_renewal_client::a_lease_that_ends_now_is_not_live in workspace_numbered_renewal::binding_matches_exact_numbered_and_ordinary_custody
+    }
+
+    pub fn a_renewal_neither_shrinks_nor_passes_its_term() {
+        let plan = numbered_renewal();
+        assert(renewal_result(plan, RenewalTimes { lease_until: 20_000, stored: Some(9_000int), requested: 12_000, now: 5_000, term: 15_000 }) == Some(12_000int) && renewal_result(plan, RenewalTimes { lease_until: 20_000, stored: Some(14_000int), requested: 12_000, now: 5_000, term: 15_000 }) == Some(14_000int) && renewal_result(plan, RenewalTimes { lease_until: 20_000, stored: None, requested: 90_000, now: 5_000, term: 15_000 }) == Some(20_000int) && renewal_result(plan, RenewalTimes { lease_until: 20_001, stored: None, requested: 12_000, now: 5_000, term: 15_000 }) is None && renewal_result(plan, RenewalTimes { lease_until: 20_000, stored: Some(12_000int), requested: 5_000, now: 5_000, term: 15_000 }) is None && renewal_result(plan, RenewalTimes { lease_until: 20_000, stored: None, requested: 5_999, now: 5_000, term: 15_000 }) is None); // checks numbered_renewal_rule as numbered-renewal-plan with workspace_numbered_renewal_client::a_renewal_neither_shrinks_nor_passes_its_term in workspace_numbered_renewal::a_renewal_keeps_its_exact_conditions_and_both_deadlines
+    }
 }

@@ -18,4 +18,27 @@ verus! {
         let present = acquisition_deadline(Some(20_000));
         assert(absent is Due && (present matches AcquisitionDeadline::Future(value) && value == 20_000)); // checks acquisition_deadline_rule as work-claim-authority-deadline with work_claim_authority_client::deadline_clause_is_absent_or_uses_the_exact_value in work_claim_authority::ordinary_claim_preserves_exact_bson_deadline_and_fence
     }
+
+    pub fn no_stored_time_is_both_due_and_held() {
+        let due = server_time_test(StoredTime::Due);
+        let held = server_time_test(StoredTime::Held);
+        assert(server_time_passes(due, Some(7int), 7) && !server_time_passes(held, Some(7int), 7) && server_time_passes(held, Some(8int), 7) && !server_time_passes(due, Some(8int), 7) && !server_time_passes(due, None, 7) && !server_time_passes(held, None, 7)); // checks server_time_rule as work-claim-authority-clock with work_claim_authority_client::no_stored_time_is_both_due_and_held in work_claim_authority::ordinary_claim_preserves_exact_bson_deadline_and_fence
+    }
+
+    pub fn a_live_or_unreadable_lease_keeps_its_work() {
+        let plan = availability_plan();
+        proof { reveal_strlit("missing"); reveal_strlit("null"); reveal_strlit("string"); }
+        let ghost free = StoredWork { ready: Some(5int), lease_type: "null"@, lease: None };
+        let ghost ended = StoredWork { ready: Some(5int), lease_type: "string"@, lease: Some(7int) };
+        let ghost live = StoredWork { ready: Some(5int), lease_type: "string"@, lease: Some(8int) };
+        let ghost broken = StoredWork { ready: Some(5int), lease_type: "string"@, lease: None };
+        let ghost early = StoredWork { ready: Some(8int), lease_type: "missing"@, lease: None };
+        assert("string"@.len() == 6 && "null"@.len() == 4 && "missing"@.len() == 7);
+        assert(work_available(plan, free, 7) && work_available(plan, ended, 7) && !work_available(plan, live, 7) && !work_available(plan, broken, 7) && !work_available(plan, early, 7)); // checks availability_rule as work-claim-authority-available with work_claim_authority_client::a_live_or_unreadable_lease_keeps_its_work in work_claim_authority::ordinary_claim_preserves_exact_bson_deadline_and_fence
+    }
+
+    pub fn both_copies_of_a_held_expiry_agree(row: Ghost<StoredExpiry>, convert: Ghost<spec_fn(Option<Seq<char>>) -> Option<int>>, now: Ghost<int>) {
+        let plan = held_expiry_plan();
+        assert(expiry_held(plan, row@, convert@, now@) <==> row@.column == row@.aggregate && convert@(row@.column) is Some && convert@(row@.column)->Some_0 > now@); // checks held_expiry_rule as work-claim-authority-expiry with work_claim_authority_client::both_copies_of_a_held_expiry_agree in work_claim_authority::ordinary_claim_preserves_exact_bson_deadline_and_fence
+    }
 }

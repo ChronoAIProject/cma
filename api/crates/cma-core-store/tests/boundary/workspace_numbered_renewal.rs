@@ -1,7 +1,7 @@
 use cma_core_store::workspace_numbered_renewal::{
-    live_workspace_operation_claim, operation_binding_matches,
+    live_workspace_operation_claim, operation_binding_matches, renewal_documents,
 };
-use mongodb::bson::doc;
+use mongodb::bson::{doc, Bson, DateTime};
 
 #[test]
 fn binding_matches_exact_numbered_and_ordinary_custody() {
@@ -60,5 +60,39 @@ fn binding_matches_exact_numbered_and_ordinary_custody() {
             {"$eq":["$op_lease.owner_member","$record.work.lease.holder"]},
             {"$gt":["$op_lease.lease_until_ms",{"$toLong":"$$NOW"}]},
         ]}
+    );
+}
+
+#[test]
+fn a_renewal_keeps_its_exact_conditions_and_both_deadlines() {
+    let requested = DateTime::from_millis(90_000);
+    let next = doc! {"$add":[{"$toLong":"$$NOW"},15_000_i64]};
+    let until = doc! {"$dateToString":{
+        "format":"%Y-%m-%dT%H:%M:%SZ",
+        "date":{"$min":[
+            {"$max":[{"$convert":{"input":"$work_lease_expires_at","to":"date","onError":Bson::Null,"onNull":Bson::Null}},requested]},
+            {"$toDate":next.clone()},
+        ]},
+        "timezone":"UTC",
+    }};
+    let (gates, update) = renewal_documents(requested, 15_000);
+    assert_eq!(
+        gates,
+        [
+            doc! {"$lte":["$op_lease.lease_until_ms",next.clone()]},
+            doc! {"$gt":[requested,"$$NOW"]},
+            doc! {"$gt":[until.clone(),{"$dateToString":{
+                "date":"$$NOW","format":"%Y-%m-%dT%H:%M:%SZ","timezone":"UTC",
+            }}]},
+        ]
+        .map(Bson::Document)
+    );
+    assert_eq!(
+        update,
+        doc! {
+            "op_lease.lease_until_ms":next,
+            "work_lease_expires_at":until.clone(),
+            "record.work.lease.expires_at":until,
+        }
     );
 }

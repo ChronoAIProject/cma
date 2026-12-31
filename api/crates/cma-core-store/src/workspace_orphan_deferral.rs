@@ -4,10 +4,16 @@ use layer2_core::sandbox::{store::SandboxStoreError, Sandbox, Workspace};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::{options::WriteConcern, Collection};
 
-use crate::{sandbox_storage::signed, work_claim_authority, worktrees::rules::cas_matched_one};
+use crate::{
+    sandbox_storage::signed,
+    work_claim_authority::{self, integer_server_time},
+    worktrees::rules::cas_matched_one,
+};
 
 pub mod rules;
-use rules::{orphan_next_revision, orphan_parent, OrphanParent};
+use rules::{
+    orphan_deferral_plan, orphan_next_revision, orphan_parent, DeferredOperation, OrphanParent,
+};
 
 pub const ORPHAN_RECHECK_SECONDS: i64 = 30;
 
@@ -19,7 +25,7 @@ pub enum OrphanDeferral {
 
 /// `operation` is the exact `op_lease` observed with this revision, or
 /// `None` when the observation had none.
-// formal: core — Defer the exact observed orphan with one majority update. | BSON and MongoDB driver | Keep the original parent and revision gates, retained operation selector and exact acknowledgment. Also decided by workspace_orphan_deferral::rules::orphan_next_revision, worktrees::rules::cas_matched_one. | workspace_orphan_deferral::rules::orphan_parent
+// formal: core — Defer the exact observed orphan with one majority update. | BSON and MongoDB driver | Keep the original parent and revision gates, retained operation selector and exact acknowledgment. Also decided by workspace_orphan_deferral::rules::orphan_next_revision, workspace_orphan_deferral::rules::orphan_deferral_plan, worktrees::rules::cas_matched_one. | workspace_orphan_deferral::rules::orphan_parent
 pub async fn defer_orphaned_workspace_operation(
     rows: &Collection<Document>,
     workspace: &Workspace,
@@ -49,51 +55,28 @@ pub async fn defer_orphaned_workspace_operation(
         .lease
         .as_ref()
         .map_or(Bson::Null, |lease| Bson::String(lease.expires_at.clone()));
-    let custody = match operation {
-        // An unadmitted observation must not defer custody acquired since its read.
-        None => doc! {"op_lease": {"$exists": false}},
-        // Admitted custody is deferred only while its exact captured lease
-        // is current, matches the Workspace status, and has an integer
-        // expiry that has passed by Mongo time.
-        Some(lease) => doc! {
-            "op_lease": lease.clone(),
-            "$expr": {"$and": [
-                {"$in": [{"$type": "$op_lease.lease_until_ms"}, ["int", "long"]]},
-                {"$lte": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-                {"$or": [
-                    {"$and": [
-                        {"$eq": ["$status", "preparing"]},
-                        {"$eq": ["$op_lease.op_kind", "create_workspace"]},
-                    ]},
-                    {"$and": [
-                        {"$eq": ["$status", "removing"]},
-                        {"$eq": ["$op_lease.op_kind", "remove_workspace"]},
-                    ]},
-                ]},
-            ]},
-        },
+    let (custody, cleanups) = deferral_custody(operation);
+    let mut observed = doc! {
+        "_id": workspace.id.as_str(),
+        "sandbox_id": workspace.sandbox_id.as_str(),
+        "record.sandbox_id": workspace.sandbox_id.as_str(),
+        "owner": workspace.owner.as_str(),
+        "record.owner": workspace.owner.as_str(),
+        "document_schema_version": versions(),
+        "revision": revision,
+        "record.revision": revision,
+        "status": &status,
+        "record.status": &status,
+        "work_ready_at": &workspace.work.ready_at,
+        "record.work.ready_at": &workspace.work.ready_at,
+        "work_lease_expires_at": &lease_expiry,
+        "record.work.lease.expires_at": lease_expiry,
     };
+    observed.extend(cleanups);
     let result = rows
         .update_one(
             doc! {"$and": [
-                {
-                    "_id": workspace.id.as_str(),
-                    "sandbox_id": workspace.sandbox_id.as_str(),
-                    "record.sandbox_id": workspace.sandbox_id.as_str(),
-                    "owner": workspace.owner.as_str(),
-                    "record.owner": workspace.owner.as_str(),
-                    "document_schema_version": versions(),
-                    "revision": revision,
-                    "record.revision": revision,
-                    "status": &status,
-                    "record.status": &status,
-                    "work_ready_at": &workspace.work.ready_at,
-                    "record.work.ready_at": &workspace.work.ready_at,
-                    "work_lease_expires_at": &lease_expiry,
-                    "record.work.lease.expires_at": lease_expiry,
-                    "channel_reuse_cleanup_execution": {"$exists": false},
-                    "owned_workspace_cleanup_admission_v1": {"$exists": false},
-                },
+                observed,
                 custody,
                 work_claim_authority::due_unleased(),
             ]},
@@ -124,4 +107,34 @@ pub fn orphan_retry_at() -> Document {
         "format": "%Y-%m-%dT%H:%M:%SZ",
         "timezone": "UTC",
     }}
+}
+
+// formal: core — Select the row only under the operation that was observed and without a cleanup. | BSON Document | Write the proved plan. The captured operation is compared as a whole. | workspace_orphan_deferral::rules::orphan_deferral_plan
+pub fn deferral_custody(observed: Option<&Document>) -> (Document, Document) {
+    let plan = orphan_deferral_plan(observed.is_some());
+    let custody = match plan.operation {
+        // An unadmitted observation must not defer custody acquired since its read.
+        DeferredOperation::Absent => doc! {"op_lease": {"$exists": false}},
+        // Admitted custody is deferred only while its exact captured lease
+        // is current, matches the Workspace status, and has an integer
+        // expiry that has passed by Mongo time.
+        DeferredOperation::SameEnded { lease, pairs } => {
+            let mut conditions = integer_server_time(lease, "$op_lease.lease_until_ms");
+            let pairs = pairs.map(|(status, kind)| {
+                doc! {"$and": [
+                    {"$eq": ["$status", status]},
+                    {"$eq": ["$op_lease.op_kind", kind]},
+                ]}
+            });
+            conditions.push(Bson::Document(doc! {"$or": pairs.to_vec()}));
+            doc! {
+                "op_lease": observed.cloned(),
+                "$expr": {"$and": conditions},
+            }
+        }
+    };
+    let cleanups = plan
+        .absent
+        .map(|field| (field.to_owned(), Bson::Document(doc! {"$exists": false})));
+    (custody, cleanups.into_iter().collect())
 }

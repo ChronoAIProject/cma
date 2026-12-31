@@ -6,7 +6,10 @@ use mongodb::bson::{doc, Bson, DateTime, Document};
 use crate::work_lease_renewal::rules::renewal_expiry_millis;
 
 pub mod rules;
-use rules::{acquisition_deadline, held_work_fence, AcquisitionDeadline};
+use rules::{
+    acquisition_deadline, availability_plan, held_expiry_plan, held_work_fence, server_time_test,
+    AcquisitionDeadline, StoredTime,
+};
 
 pub const LEDGER_MAINTENANCE_FIELD: &str = "ledger_maintenance";
 
@@ -33,13 +36,14 @@ pub fn due_unleased() -> Document {
     availability_filter(None)
 }
 
-// formal: core — Append an exact server cutoff only when supplied. | MongoDB BSON | Preserve the due and unleased predicates and ordered deadline clause. | work_claim_authority::rules::acquisition_deadline
+// formal: core — Select due work whose lease is absent or ended, and append a cutoff only when supplied. | MongoDB BSON | Write the proved tests in their order. Also decided by work_claim_authority::rules::acquisition_deadline. | work_claim_authority::rules::availability_plan
 fn availability_filter(until: Option<i64>) -> Document {
+    let plan = availability_plan();
     let mut conditions = vec![
-        due("work_ready_at"),
+        doc! {"$and":server_time(plan.ready, "$work_ready_at")},
         doc! {"$or":[
-            {"$in":[{"$type":"$work_lease_expires_at"},["missing","null"]]},
-            due("work_lease_expires_at"),
+            {"$in":[{"$type":"$work_lease_expires_at"},plan.free_lease_types.to_vec()]},
+            {"$and":server_time(plan.ended_lease, "$work_lease_expires_at")},
         ]},
     ];
     if let AcquisitionDeadline::Future(until) = acquisition_deadline(until) {
@@ -58,12 +62,27 @@ fn availability_filter(until: Option<i64>) -> Document {
 
 pub const CANONICAL_TIME: &str = r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$";
 
-// formal: no decision — Render the existing driver conversion and server-time comparison.
-fn due(field: &str) -> Document {
+// formal: core — Compare a stored time with the server clock. | MongoDB date conversion | A text that is no date becomes null, and the proved test refuses null. | work_claim_authority::rules::server_time_test
+fn server_time(wanted: StoredTime, path: &str) -> Vec<Bson> {
+    let test = server_time_test(wanted);
     // Conversion errors become refusal, never BSON type-order authority.
-    let date = doc! {"$convert":{"input":format!("${field}"),"to":"date",
+    let date = doc! {"$convert":{"input":path,"to":"date",
     "onError":Bson::Null,"onNull":Bson::Null}};
-    doc! {"$and":[{"$ne":[date.clone(),Bson::Null]},{"$lte":[date,"$$NOW"]}]}
+    let readable = test
+        .refuse_unreadable
+        .then(|| Bson::Document(doc! {"$ne":[date.clone(),Bson::Null]}));
+    let compared = Bson::Document(doc! {(test.operator):[date.clone(),"$$NOW"]});
+    readable.into_iter().chain([compared]).collect()
+}
+
+// formal: core — Compare a stored integer of milliseconds with the server clock. | BSON integer types | Any other type has no time, and the proved test refuses it. | work_claim_authority::rules::server_time_test
+pub(crate) fn integer_server_time(wanted: StoredTime, path: &str) -> Vec<Bson> {
+    let test = server_time_test(wanted);
+    let readable = test
+        .refuse_unreadable
+        .then(|| Bson::Document(doc! {"$in":[{"$type":path},["int","long"]]}));
+    let compared = Bson::Document(doc! {(test.operator):[path,{"$toLong":"$$NOW"}]});
+    readable.into_iter().chain([compared]).collect()
 }
 
 // formal: core — Bind the Sandbox work and numbered operation filters to the stored aggregate. | BSON status and operation codecs | Keep exact ordinary holder/fence and existing optional operation fields. | work_claim_authority::rules::held_work_fence
@@ -131,7 +150,7 @@ pub fn workspace_claim(
     }]})
 }
 
-// formal: core — Render the exact persisted holder, owner, status and deadline filter. | MongoDB BSON | Verify the ordinary fence bound before assembling the existing comparisons. | work_claim_authority::rules::held_work_fence
+// formal: core — Render the exact persisted holder, owner, status and deadline filter. | MongoDB BSON | Verify the ordinary fence bound before assembling the existing comparisons. Also decided by work_claim_authority::rules::held_expiry_plan. | work_claim_authority::rules::held_work_fence
 fn held(
     id: &str,
     owner: &str,
@@ -140,28 +159,28 @@ fn held(
     fence: u64,
 ) -> Result<Document, SandboxStoreError> {
     let fence = held_work_fence(holder, fence).ok_or(SandboxStoreError::Conflict)?;
-    let current = doc! {"$convert":{"input":"$work_lease_expires_at","to":"date",
-    "onError":Bson::Null,"onNull":Bson::Null}};
+    let expiry = held_expiry_plan();
+    // Match-query equality can select array elements. Authority must
+    // retain the exact scalar holder, fence, and lifecycle status.
+    let mut exact = vec![
+        Bson::Document(doc! {"$eq":["$record.work.lease.holder",{"$literal":holder}]}),
+        Bson::Document(doc! {"$eq":["$record.work.lease.fence",fence]}),
+        Bson::Document(doc! {"$in":[{"$type":"$record.work.lease.fence"},["int","long"]]}),
+        Bson::Document(doc! {"$eq":["$record.status",{"$literal":status.clone()}]}),
+        Bson::Document(doc! {"$eq":["$owner",{"$literal":owner}]}),
+        Bson::Document(doc! {"$eq":["$record.owner",{"$literal":owner}]}),
+        Bson::Document(doc! {"$eq":[expiry.read,expiry.copy]}),
+    ];
+    exact.extend(server_time(expiry.expiry, expiry.read));
     Ok(doc! {
         "_id":id,"owner":owner,"record.owner":owner,"work_pending":true,
-        "record.status":status.clone(),"record.work.lease.holder":holder,
+        "record.status":status,"record.work.lease.holder":holder,
         "record.work.lease.fence":fence,
         "record.lifecycle.checkpoint_capture":Bson::Null,
         "$nor":[{"record.lifecycle.retirement_archive.verified":{"$type":"null"}}],
         "channel_reuse_cleanup_execution":{"$exists":false},
         "owned_workspace_cleanup_admission_v1":{"$exists":false},
         "work_lease_expires_at":{"$regex":CANONICAL_TIME},
-        "$expr":{"$and":[
-            // Match-query equality can select array elements. Authority must
-            // retain the exact scalar holder, fence, and lifecycle status.
-            {"$eq":["$record.work.lease.holder",{"$literal":holder}]},
-            {"$eq":["$record.work.lease.fence",fence]},
-            {"$in":[{"$type":"$record.work.lease.fence"},["int","long"]]},
-            {"$eq":["$record.status",{"$literal":status}]},
-            {"$eq":["$owner",{"$literal":owner}]},
-            {"$eq":["$record.owner",{"$literal":owner}]},
-            {"$eq":["$work_lease_expires_at","$record.work.lease.expires_at"]},
-            {"$ne":[current.clone(),Bson::Null]}, {"$gt":[current,"$$NOW"]},
-        ]},
+        "$expr":{"$and":exact},
     })
 }
