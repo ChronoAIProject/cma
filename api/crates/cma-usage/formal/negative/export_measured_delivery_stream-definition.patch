@@ -1,0 +1,7 @@
+--- a/src/measured_delivery_plan_spec.rs
++++ b/src/measured_delivery_plan_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn measured_delivery_stream_rule(expected: &str, retained: &str, accepted: bool) -> bool {
+-    accepted <==> retained@ == expected@
++    retained@ == expected@ ==> accepted
+ }

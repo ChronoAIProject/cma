@@ -1,0 +1,7 @@
+--- a/src/measured_delivery_plan_spec.rs
++++ b/src/measured_delivery_plan_spec.rs
+@@ -13,3 +13,3 @@
+ ) -> bool {
+-    accepted <==> version == Some(1)
++    accepted <==> (version == Some(1) || version == Some(0))
+         && measured_id_rule(stream.spec_bytes(), true)

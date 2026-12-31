@@ -2,7 +2,7 @@ mod bridge;
 mod cli;
 mod completeness;
 mod completeness_rebuild;
-mod delivery;
+mod delivery_sources;
 mod discovery;
 mod freeze;
 mod keys {
@@ -11,7 +11,7 @@ mod keys {
 
     pub(super) use cma_usage::measured_export_keys::{bridge, head, hold, id, prefix, stream};
 
-    fn key_error(error: KeyError) -> SandboxStoreError {
+    pub(super) fn key_error(error: KeyError) -> SandboxStoreError {
         match error {
             KeyError::Unavailable => unavailable("invalid measured key"),
             KeyError::Corrupt => corrupt(),

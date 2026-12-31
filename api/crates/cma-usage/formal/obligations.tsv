@@ -242,3 +242,7 @@ owner_labels::selection::owner_name_lookup_needed	deciding	statement	Acquire a d
 billing_format::floor_admits	deciding	billing authority	Admit the exact supported floor record.	Independent client and paired controls.	proof	billing_authority_floor
 billing_format::state_from_row	deciding	billing authority	Decode only the exact retained mode and nonnegative epoch.	Independent client and paired controls.	proof	billing_authority_state
 billing_format::observe_pair	deciding	billing authority	Distinguish absence from a malformed pair in either source order.	Independent client and paired controls.	proof	billing_authority_pair
+measured_delivery_plan::delivery_cursor	deciding	measured delivery	Resume at the exact nonempty cursor.	Independent client and paired controls.	proof	export_delivery_cursor
+measured_delivery_plan::measured_delivery_fields	deciding	measured delivery	Admit the current schema and both original UUIDs.	Independent client and paired controls.	proof	export_measured_delivery_fields
+measured_delivery_plan::measured_delivery_key	deciding	measured delivery	Match the exact typed delivery key suffix under the namespace prefix.	Independent client and paired controls.	proof	export_measured_delivery_key
+measured_delivery_plan::measured_delivery_stream	deciding	measured delivery	Bind the retained metadata to the same delivery stream.	Independent client and paired controls.	proof	export_measured_delivery_stream

@@ -1,0 +1,7 @@
+--- a/src/measured_delivery_plan.rs
++++ b/src/measured_delivery_plan.rs
+@@ -9,3 +9,3 @@
+ pub fn delivery_cursor(after: &str) -> Option<&str> {
+-    if after.as_bytes().is_empty() {
++    if !after.as_bytes().is_empty() {
+         None

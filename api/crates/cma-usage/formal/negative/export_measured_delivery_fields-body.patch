@@ -1,0 +1,7 @@
+--- a/src/measured_delivery_plan.rs
++++ b/src/measured_delivery_plan.rs
+@@ -20,3 +20,3 @@
+ pub fn measured_delivery_fields(version: Option<i64>, stream: &str, source: &str) -> bool {
+-    measured_schema_version(version) && measured_id(stream) && measured_id(source)
++    (version == Some(0) || measured_schema_version(version)) && measured_id(stream) && measured_id(source)
+ }

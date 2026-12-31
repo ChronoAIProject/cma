@@ -1,0 +1,7 @@
+--- a/src/measured_delivery_plan.rs
++++ b/src/measured_delivery_plan.rs
+@@ -68,3 +68,3 @@
+ pub fn measured_delivery_stream(expected: &str, retained: &str) -> bool {
+-    expected == retained
++    expected != retained
+ }
