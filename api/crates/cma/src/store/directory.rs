@@ -131,7 +131,7 @@ impl MongoUserDirectoryStore {
         .map_err(|error| StoreError::Unavailable(format!("directory index: {error}")))
     }
 
-    pub(super) fn handles(database: &mongodb::Database) -> Self {
+    pub(crate) fn handles(database: &mongodb::Database) -> Self {
         let users = crate::store::durability::majority_collection(database, USERS);
         Self { users }
     }
@@ -349,3 +349,50 @@ mod tests {
 
 #[cfg(test)]
 mod mongo_tests;
+
+impl MongoUserDirectoryStore {
+    // formal: core — Apply the exact direct or cutoff audience to retained directory registrations. | cma_notifications::rules::audience_includes
+    pub(crate) async fn count_notification_audience(
+        &self,
+        audience: cma_notifications::rules::Audience<'_>,
+        session: &mut mongodb::ClientSession,
+    ) -> mongodb::error::Result<u64> {
+        let filter = match audience {
+            cma_notifications::rules::Audience::Direct(subject) => doc! { "_id": subject },
+            cma_notifications::rules::Audience::Broadcast(cutoff) => {
+                let end = cma_notifications::rules::expiry_millis(cutoff, 1)
+                    .ok_or_else(|| mongodb::error::Error::custom("invalid notification cutoff"))?;
+                doc! { "$expr": { "$lt": [
+                    { "$dateFromString": { "dateString": "$first_seen_at" } },
+                    DateTime::from_millis(end),
+                ] } }
+            }
+        };
+        self.users.count_documents(filter).session(session).await
+    }
+
+    // formal: core — Read the exact subject's first observation from the supplied snapshot. | cma_notifications::rules::audience_includes
+    pub(crate) async fn notification_registration(
+        &self,
+        subject: &SubjectId,
+        session: &mut mongodb::ClientSession,
+    ) -> mongodb::error::Result<Option<(String, i64)>> {
+        self.users
+            .find_one(doc! { "_id": subject.as_str() })
+            .session(session)
+            .await?
+            .map(|record| {
+                DateTime::parse_rfc3339_str(record.first_seen_at)
+                    .map(|first_seen| {
+                        (
+                            record.subject,
+                            first_seen.timestamp_millis().div_euclid(1000),
+                        )
+                    })
+                    .map_err(|_| {
+                        mongodb::error::Error::custom("invalid directory first observation")
+                    })
+            })
+            .transpose()
+    }
+}

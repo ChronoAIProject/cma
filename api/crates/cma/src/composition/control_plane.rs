@@ -402,6 +402,11 @@ impl ControlPlaneComposition {
             .merge(projections.agent_events_router(config.features, sandbox_lifecycle.updates()))
             .merge(trigger_routes)
             .merge(layer1_public::rest::admin::router(admin))
+            .merge(super::notifications::routes::router(
+                config.features.notifications_enabled,
+                &stores.runtime_switch_database(),
+                stores.users.clone(),
+            ))
             .merge(runtime_switch_routes);
         let resource_routes =
             routes::resource_budgets(resource_routes, &bindings, config, &limits)?;

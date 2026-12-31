@@ -1,5 +1,8 @@
 //! Connect the producer's validated transaction records to Notifications.
 
+pub(super) mod routes;
+
+
 use cma_core_store::notice_publication::{NoticePublication, NoticePublicationSink};
 use cma_notifications::{
     store::AutomaticNotifications,
