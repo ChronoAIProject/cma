@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/evidence/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/notice/evidence/rules_spec.rs
+@@ -40,3 +40,3 @@
+     match covers {
+-        Ok(true) => covered && exists|payload: String| #[trigger] digest.ensures((), Ok(payload))
++        Ok(true) => exists|payload: String| #[trigger] digest.ensures((), Ok(payload))
+             && (notice.payload matches Some(stored) && stored@ == payload@),

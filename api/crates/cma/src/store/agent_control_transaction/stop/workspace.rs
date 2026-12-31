@@ -4,11 +4,11 @@ use super::*;
 use crate::store::agent_control_transaction::{delete, restart_publication::RecordedRestart};
 use crate::store::agent_log_integrity::TransactionLogError;
 use crate::store::agent_log_segments::transaction_scope::StoreScope;
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use cma_core_store::agent_workspace_control::{
     admits_child, child_control_id, child_step, holds_pending, offline_delete_ready,
     offline_failure, pending_kind, removal_current, ChildStep, FailureRoute,
 };
+use cma_core_store::guarded::TransitionOutcome;
 use futures_util::{future::BoxFuture, TryFutureExt as _};
 use layer2_core::sandbox::store::AgentControlTarget;
 

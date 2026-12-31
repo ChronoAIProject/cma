@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/readback_rules_spec.rs
++++ b/src/lifecycle_transaction/readback_rules_spec.rs
+@@ -19,5 +19,5 @@
+ ) -> bool {
+     match time {
+-        Ok(time) => reported == Some(time),
++        Ok(_) => reported is Some,
+         Err(_) => reported is None,
+     }

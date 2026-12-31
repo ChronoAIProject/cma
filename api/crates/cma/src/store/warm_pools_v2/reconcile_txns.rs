@@ -1,6 +1,6 @@
 //! Reconciler pool-target transactions: cold ensure, guarded transitions, observations, takeover, and reads.
 
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::guarded::{
     check_fence, lifecycle_admission_filter, transition_with_fence, transition_with_fence_where,
     FenceCheck, PreemptionOutcome, TransitionOutcome,
 };

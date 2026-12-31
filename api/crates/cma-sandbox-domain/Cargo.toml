@@ -704,6 +704,97 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decide whether a starting Agent has runtime effects and how it fails."
+items = [
+    "agent_transition",
+    "agent_transition::AgentRuntimeEffects",
+    "agent_transition::AgentRuntimeEffects::active_turn",
+    "agent_transition::AgentRuntimeEffects::cleanup_debt",
+    "agent_transition::AgentRuntimeEffects::conversation_id",
+    "agent_transition::AgentRuntimeEffects::live_skills",
+    "agent_transition::AgentRuntimeEffects::operation",
+    "agent_transition::AgentRuntimeEffects::queued_messages",
+    "agent_transition::AgentRuntimeEffects::ready_at",
+    "agent_transition::AgentRuntimeEffects::resolved_skills",
+    "agent_transition::AgentRuntimeEffects::runtime_generation",
+    "agent_transition::AgentRuntimeEffects::warm_conversation_id",
+    "agent_transition::AgentRuntimeEffects::work_receipts",
+    "agent_transition::admit_agent_failure",
+    "agent_transition::next_agent_revision",
+    "agent_transition::no_agent_runtime_effects",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether a retained Home, its claim and its unpublished runtime allow another runtime."
+items = [
+    "home_recovery",
+    "home_recovery::claim_is_retained",
+    "home_recovery::home_recovery_valid",
+    "home_recovery::native_claim_source",
+    "home_recovery::received_claim_named",
+    "home_recovery::resume_notice_valid",
+    "home_recovery::retained_runtime",
+    "home_recovery::revive_holds_home",
+    "home_recovery::unpublished_runtime_stopped",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select the released image lane of a Sandbox and the update that its operation admitted."
+items = [
+    "runtime_image",
+    "runtime_image::ImageLane",
+    "runtime_image::ImageLane::Agent",
+    "runtime_image::ImageLane::Machine",
+    "runtime_image::ImageOrigin",
+    "runtime_image::ImageOrigin::ManagedDesktop",
+    "runtime_image::ImageOrigin::ManagedMachine",
+    "runtime_image::ImageOrigin::UserSelected",
+    "runtime_image::UpdateRequest",
+    "runtime_image::UpdateRequest::completed_at",
+    "runtime_image::UpdateRequest::failed_at",
+    "runtime_image::UpdateRequest::started_at",
+    "runtime_image::UpdateRequest::target",
+    "runtime_image::admitted_update_target",
+    "runtime_image::managed_image_lane",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which numbered operation a Sandbox state still holds."
+items = [
+    "sandbox_operation",
+    "sandbox_operation::operation_owns_work",
+    "sandbox_operation::runtime_loss_revive",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which pinned Agent profiles of a Ready Workspace still wait for an Agent."
+items = [
+    "profile_roster",
+    "profile_roster::ProfileAdmission",
+    "profile_roster::ProfileAdmission::Other",
+    "profile_roster::ProfileAdmission::Position",
+    "profile_roster::ProfileAdmission::Position::index",
+    "profile_roster::ProfileAdmission::Position::key",
+    "profile_roster::ProfileAdmission::Trigger",
+    "profile_roster::ProfileAgent",
+    "profile_roster::ProfileAgent::admission",
+    "profile_roster::ProfileAgent::creation_key",
+    "profile_roster::ProfileAgent::profile",
+    "profile_roster::ProfileAgent::workspace",
+    "profile_roster::ProfilePin",
+    "profile_roster::ProfilePin::id",
+    "profile_roster::ProfilePin::revision",
+    "profile_roster::first_profile_pin",
+    "profile_roster::profile_pin_filled",
+    "profile_roster::profile_pins_pending",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Define the stored repository credential requirement shared by Sandbox creation and connection checks."
 items = [
     "RepositoryCredentialRequirement",
@@ -775,6 +866,12 @@ items = [
     "first_message_shape::FirstMessageFormat::Record::1",
     "first_message_shape::FirstMessageFormat::Failure",
     "first_message_shape::FirstMessageFormat::Failure::0",
+    "first_message_shape::FirstMessageStartupStep",
+    "first_message_shape::FirstMessageStartupStep::Fail",
+    "first_message_shape::FirstMessageStartupStep::Refuse",
+    "first_message_shape::FirstMessageStartupStep::Retain",
+    "first_message_shape::first_message_startup_step",
+    "first_message_shape::first_message_unattempted",
     "first_message_shape::valid_first_message_format",
     "first_message_shape::valid_first_message_shape",
 ]

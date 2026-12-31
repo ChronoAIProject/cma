@@ -47,6 +47,42 @@ pub struct FirstMessageShape<'a> {
     pub failure: Option<FirstMessageFailureShape<'a>>,
 }
 
+/// What the end of a conversation startup does to its first message.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstMessageStartupStep {
+    Retain,
+    Fail,
+    Refuse,
+}
+
+// Rule — A message was never attempted when it has no dispatch, no fence, no turn and no recovery.
+#[cfg_attr(verus_keep_ghost, verus_spec(unattempted => ensures first_message_unattempted_rule(record, unattempted)))]
+pub fn first_message_unattempted(record: &FirstMessageShape<'_>) -> bool {
+    record.attempt == 0
+        && record.recovery_generation == 0
+        && record.fence_sequence == 0
+        && record.dispatch_generation == 0
+        && record.turn_sequence.is_none()
+        && record.dispatch_fenced_at.is_none()
+        && record.write_confirmed_at.is_none()
+        && record.execution_observed_at.is_none()
+}
+
+// Rule — A failed startup fails a queued message once and retains an earlier
+// failure. A message that was attempted or has another state is refused.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures first_message_startup_rule(record, step)))]
+pub fn first_message_startup_step(record: &FirstMessageShape<'_>) -> FirstMessageStartupStep {
+    if !first_message_unattempted(record) {
+        return FirstMessageStartupStep::Refuse;
+    }
+    match record.state {
+        FirstMessageDelivery::Failed => FirstMessageStartupStep::Retain,
+        FirstMessageDelivery::Queued => FirstMessageStartupStep::Fail,
+        _ => FirstMessageStartupStep::Refuse,
+    }
+}
+
 // Rule — A persisted first-message state requires its own exact delivery
 // evidence. A failure before dispatch must carry an admitted terminal reason.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_message_shape_matches(record, result)))]

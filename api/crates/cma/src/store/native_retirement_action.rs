@@ -4,14 +4,12 @@ use crate::sandbox::native_retire::RetirementOutcome;
 use crate::sandbox::native_retire::{mark_home_released, RetireRequest};
 use crate::store::agent_log_segments::transaction_scope::{RetirementScope, TransactionScope};
 use crate::store::outbox_debts::{Origin, WriterError};
-use crate::store::sandbox_transactions::atomic_retire::retire_prefetch::{
-    matches_migrated_debt, RetirePrefetch,
-};
 pub(in crate::store) use crate::store::sandbox_transactions::atomic_retire::retirement_origin_fence;
 #[cfg(test)]
 use crate::store::sandbox_transactions::atomic_retire::seal_in_transaction;
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::sandbox_storage::retirement_prefetch::{matches_migrated_debt, RetirePrefetch};
 use layer2_core::sandbox::lifecycle::ActiveOpLease;
 use layer2_core::sandbox::store::{retirement_debt_is_local, SandboxStoreError};
 use layer2_core::sandbox::{Agent, AgentCleanupDebt, RuntimeBinding, Sandbox, SandboxHome};

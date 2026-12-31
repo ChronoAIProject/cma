@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
+@@ -125,5 +125,5 @@
+     sandbox_id: &str, reserved_runtime: &str, boot_sandbox: &str, boot_runtime: &str, matches: bool,
+ ) -> bool {
+-    matches <==> (boot_sandbox@, boot_runtime@) == (sandbox_id@, reserved_runtime@)
++    matches ==> (boot_sandbox@, boot_runtime@) == (sandbox_id@, reserved_runtime@)
+ }
+ 

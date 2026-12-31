@@ -1,0 +1,9 @@
+--- a/src/create_rollback/cold_receiver_rules_spec.rs
++++ b/src/create_rollback/cold_receiver_rules_spec.rs
+@@ -6,5 +6,5 @@
+ pub open spec fn unqualified_receiver_rule(detached: bool, verdict: ReceiverVerdict) -> bool {
+     &&& !(verdict is Qualified)
+-    &&& (verdict is Contradicted) == detached
++    &&& (verdict is Contradicted) ==> detached
+ }
+ 

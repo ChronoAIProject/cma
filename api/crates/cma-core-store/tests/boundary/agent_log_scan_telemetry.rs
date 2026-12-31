@@ -1,9 +1,42 @@
 use cma_core_store::agent_log_storage::scan_telemetry::{
     caller::{caller_kind, CALLERS},
     rules::*,
-    ScanCaller,
+    Counters, Scan, ScanCaller,
 };
 use layer2_core::sandbox::lifecycle::MajorOpKind;
+use metrics_exporter_prometheus::PrometheusBuilder;
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Arc, Mutex,
+};
+
+#[derive(Clone, Default)]
+struct Output(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Output {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The log lines that one call writes on this thread.
+pub(super) fn logged(run: impl FnOnce()) -> Vec<String> {
+    let output = Output::default();
+    let writer = output.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    tracing::subscriber::with_default(subscriber, run);
+    let bytes = output.0.lock().unwrap().clone();
+    let text = String::from_utf8(bytes).unwrap();
+    text.lines().map(str::to_owned).collect()
+}
 
 #[test]
 fn a_scan_is_paused_timed_and_named_by_its_rules() {
@@ -123,4 +156,41 @@ fn every_caller_is_seen_as_its_own_kind() {
 #[should_panic(expected = "only Agent operations publish Agent history")]
 fn an_operation_without_agent_history_has_no_label() {
     caller_kind(ScanCaller::WorkerPublication(MajorOpKind::PauseSandbox));
+}
+
+#[test]
+fn an_ended_scan_is_counted_once_under_its_outcome() {
+    static ENDED: AtomicU64 = AtomicU64::new(0);
+    for (ended, success) in [(1, false), (2, true)] {
+        let counters = Arc::new(Counters::observed_by(|_, _| {
+            ENDED.fetch_add(1, Ordering::Relaxed);
+        }));
+        let recorder = PrometheusBuilder::new().build_recorder();
+        metrics::with_local_recorder(&recorder, || {
+            let mut scan = Scan::new(counters.clone(), ScanCaller::Other);
+            scan.document(128);
+            scan.document(2);
+            if success {
+                scan.complete();
+            }
+            assert_eq!(counters.snapshot(ScanCaller::Other, success), [0; 4]);
+        });
+        let [scans, documents, bytes, _] = counters.snapshot(ScanCaller::Other, success);
+        assert_eq!((scans, documents, bytes), (1, 2, 130));
+        assert_eq!(counters.snapshot(ScanCaller::Other, !success), [0; 4]);
+        assert_eq!(ENDED.load(Ordering::Relaxed), ended);
+        let text = recorder.handle().render();
+        for metric in [
+            r#"cma_agent_log_scan_longest_section_seconds_count{caller="other"} 1"#,
+            r#"cma_agent_log_scan_driver_poll_seconds_count{caller="other"} 1"#,
+            r#"cma_agent_log_scan_yields_total{caller="other"} 0"#,
+        ] {
+            assert!(text.contains(metric), "{text}");
+        }
+        let lines = logged(|| counters.emit());
+        let name = outcome_label(success).name;
+        assert_eq!(lines.len(), 4);
+        assert!(lines.iter().all(|line| line.contains(name)), "{lines:?}");
+        assert!(logged(|| counters.emit()).is_empty());
+    }
 }

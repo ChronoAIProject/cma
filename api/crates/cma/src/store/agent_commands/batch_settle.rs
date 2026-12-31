@@ -14,8 +14,8 @@ use super::super::native_retirement_action::bulk_batch::{
     RetirementWriteBatch, WriteCheck, WriteErrorClass,
 };
 use super::super::sandbox_mongo::{read_record, signed, MongoSandboxStore};
-use super::super::sandbox_transactions::atomic_retire::retire_prefetch::PrefetchedCommandSettlement;
 use super::{lane_records, records, ApplyError};
+use cma_core_store::sandbox_storage::retirement_prefetch::PrefetchedCommandSettlement;
 
 pub(in crate::store) struct RetiredAgentSettlement<'a> {
     pub previous_agent: &'a Agent,

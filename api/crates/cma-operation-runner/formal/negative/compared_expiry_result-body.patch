@@ -1,0 +1,13 @@
+--- a/src/memory_write.rs
++++ b/src/memory_write.rs
+@@ -120,9 +120,5 @@
+     match (expected, stored) {
+         (Some(previous), Some(actual)) => {
+-            if ordinary_renews(previous, actual) {
+-                ComparedExpiry::Stored
+-            } else {
+-                ComparedExpiry::Expected
+-            }
++            ComparedExpiry::Stored
+         }
+         _ => ComparedExpiry::Expected,

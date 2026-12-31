@@ -1,0 +1,9 @@
+--- a/src/create_rollback/home_dispatch_rules.rs
++++ b/src/create_rollback/home_dispatch_rules.rs
+@@ -235,5 +235,5 @@
+ ) -> bool {
+     let held = match custody {
+-        HomeAnswerCustody::Recorded(marker) => matches!(marker, HomeMarker::Single),
++        HomeAnswerCustody::Recorded(marker) => matches!(marker, HomeMarker::Single | HomeMarker::Plain),
+         HomeAnswerCustody::Returned {
+             requested_sandbox,

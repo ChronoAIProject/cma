@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/reservation/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/reservation/rules_spec.rs
+@@ -51,3 +51,3 @@
+             let own = hold.operation is Some && hold.operation->0@ == operation@ && hold.origin == Some(origin);
+-            step == if own && 0 < hold.position <= last { HoldStep::Keep(hold.position) } else { HoldStep::OtherOperation }
++            step is Keep ==> own && step == HoldStep::Keep(hold.position)
+         },

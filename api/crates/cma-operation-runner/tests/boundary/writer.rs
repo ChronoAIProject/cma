@@ -5,8 +5,8 @@ use cma_operation_runner::memory_effect::{
     MemoryPreparation,
 };
 use cma_operation_runner::memory_write::{
-    ordinary_renews, plan_memory_write, publication_records, MemoryWriteError, MemoryWriteRequest,
-    OrdinaryCustody, PublicationLookupError,
+    compared_custody, compared_expiry, ordinary_renews, plan_memory_write, publication_records,
+    ComparedExpiry, MemoryWriteError, MemoryWriteRequest, OrdinaryCustody, PublicationLookupError,
 };
 use cma_operation_runner::transaction::{
     finish_claim, floor_retained, orphan_after_abort, parent_locked, parent_permit, scope_permit,
@@ -681,6 +681,65 @@ fn publication_rejects_shortened_expiry_and_keeps_lookup_error_order() {
         Err(PublicationLookupError::MissingWorkspace)
     );
     assert_eq!(publication_records(Some(41u8), Some(17u32)), Ok((41, 17)));
+}
+
+#[test]
+fn a_released_workspace_is_compared_without_numbered_custody() {
+    assert_eq!(compared_custody(Some("stored"), Some(4)), Some(4));
+    assert_eq!(compared_custody(Some("stored"), None::<u8>), None);
+    assert_eq!(compared_custody(None::<&str>, Some(4)), None);
+    assert_eq!(compared_custody(None::<&str>, None::<u8>), None);
+}
+
+#[test]
+fn a_stored_expiry_counts_only_for_a_readable_renewal() {
+    let lease = |holder, fence, expiry| {
+        Some(OrdinaryCustody {
+            holder,
+            fence,
+            expiry,
+        })
+    };
+    let readable = |stamp: &str| stamp.starts_with("2030");
+    for (stored, expected, compared) in [
+        (None, None, ComparedExpiry::Expected),
+        (lease("a", 7, "2030-05"), None, ComparedExpiry::Expected),
+        (None, lease("a", 7, "2030-05"), ComparedExpiry::Expected),
+        (
+            lease("a", 7, "2030-05"),
+            lease("a", 7, "2030-04"),
+            ComparedExpiry::Stored,
+        ),
+        (
+            lease("a", 7, "2030-04"),
+            lease("a", 7, "2030-04"),
+            ComparedExpiry::Stored,
+        ),
+        (
+            lease("a", 7, "2030-04"),
+            lease("a", 7, "2030-05"),
+            ComparedExpiry::Expected,
+        ),
+        (
+            lease("b", 7, "2030-05"),
+            lease("a", 7, "2030-04"),
+            ComparedExpiry::Expected,
+        ),
+        (
+            lease("a", 8, "2030-05"),
+            lease("a", 7, "2030-04"),
+            ComparedExpiry::Expected,
+        ),
+        (lease("a", 7, "later"), None, ComparedExpiry::Unreadable),
+        (None, lease("a", 7, "later"), ComparedExpiry::Unreadable),
+        (
+            lease("a", 7, "2030-05"),
+            lease("a", 7, "2029"),
+            ComparedExpiry::Unreadable,
+        ),
+    ] {
+        assert_eq!(compared_expiry(stored, expected, readable), compared);
+    }
 }
 
 #[test]

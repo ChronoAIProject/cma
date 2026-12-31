@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
++++ b/src/agent_log_segments/startup_failure/attempt/rules_spec.rs
+@@ -45,3 +45,3 @@
+         Some(CommitResolution::Unknown(error)) => end == Ok::<_, D>(Some(Settled::Unknown(written, Some(error)))),
+-        None => end == Ok::<_, D>(Some(Settled::<T, D>::Unknown(written, None))),
++        None => end is Ok,
+     }

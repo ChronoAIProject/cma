@@ -85,7 +85,7 @@ impl<C: Clock> ExecutionSections<C> {
     pub fn resume(&mut self, now: Instant) {
         self.started = Some(now);
     }
-    // formal: no decision — End the last section and return the sums.
+    // formal: core — End the last section and return the sums. | agent_log_storage::scan_telemetry::rules::replaces_longest
     pub fn finish(&mut self) -> SectionStats {
         self.suspend(self.clock.now());
         self.stats

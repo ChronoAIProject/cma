@@ -2,7 +2,7 @@
 
 use std::time::{Duration, SystemTime};
 
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_core_store::guarded::TransitionOutcome;
 use layer2_core::sandbox::{RuntimeBinding, Sandbox, SandboxStoreError};
 use layer3_adapter::agent_sandbox::with_initial_native_home_readiness_recheck;
 use layer3_adapter::RuntimeProvisionRequest;
@@ -32,6 +32,7 @@ impl SandboxWorker {
         }
         require_sandbox_provider_placement(ctx)?;
         let use_journal = store
+            .core()
             .has_journaled_cold_allocation(ctx)
             .await
             .map_err(|_| retry(ctx))?;
@@ -58,7 +59,11 @@ impl SandboxWorker {
             supported
         };
         let journaled = if try_journal {
-            match store.begin_journaled_cold_create_allocation(ctx).await {
+            match store
+                .core()
+                .begin_journaled_cold_create_allocation(ctx)
+                .await
+            {
                 Ok(TransitionOutcome::Applied) => true,
                 Ok(TransitionOutcome::StaleFence | TransitionOutcome::Superseded) => {
                     confirm_allocation_dispatch(store, ctx).await?;
@@ -140,8 +145,9 @@ impl SandboxWorker {
             {
                 let mut guarded_pool_id = None;
                 if ctx.attempt > 1 || ctx.lease.op_fence > ctx.lease.originating_fence() {
-                    use crate::store::V2ExecutingHomeRecovery;
+                    use cma_core_store::sandbox_storage::V2ExecutingHomeRecovery;
                     match store
+                        .core()
                         .read_executing_v2_home_recovery(ctx)
                         .await
                         .map_err(|_| retry(ctx))?
@@ -361,7 +367,13 @@ impl SandboxWorker {
                 }
             })?;
         if journaled {
-            confirmed_dispatch(ctx, store.begin_journaled_cold_create_allocation(ctx).await)?;
+            confirmed_dispatch(
+                ctx,
+                store
+                    .core()
+                    .begin_journaled_cold_create_allocation(ctx)
+                    .await,
+            )?;
         } else {
             confirm_allocation_dispatch(store, ctx).await?;
         }
@@ -495,7 +507,7 @@ async fn confirm_allocation_dispatch(
     store: &MongoSandboxStore,
     ctx: &OperationContext,
 ) -> Result<(), PhaseBError> {
-    confirmed_dispatch(ctx, store.begin_cold_create_allocation(ctx).await)
+    confirmed_dispatch(ctx, store.core().begin_cold_create_allocation(ctx).await)
 }
 
 fn confirmed_dispatch(
@@ -519,10 +531,27 @@ async fn save_progress(
     let outcome = match release {
         Some(release) => {
             store
-                .save_cold_create_progress_against_release(ctx, revision, parent, release)
+                .core()
+                .save_cold_create_progress_against_release(
+                    ctx,
+                    revision,
+                    parent,
+                    crate::store::sandbox_replacement_fields,
+                    store.observed_release(release),
+                )
                 .await
         }
-        None => store.save_cold_create_progress(ctx, revision, parent).await,
+        None => {
+            store
+                .core()
+                .save_cold_create_progress(
+                    ctx,
+                    revision,
+                    parent,
+                    crate::store::sandbox_replacement_fields,
+                )
+                .await
+        }
     };
     match outcome.map_err(|_| retry(ctx))? {
         TransitionOutcome::Applied => Ok(()),

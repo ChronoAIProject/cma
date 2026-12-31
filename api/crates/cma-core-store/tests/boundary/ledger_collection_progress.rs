@@ -1,13 +1,20 @@
-use super::legacy_receipts::sandbox;
-use cma_core_store::ledger_collection_progress::{
-    progress_start, read, retention_required, rules::*, stored_marker, LedgerParents, MARKER,
-};
-use layer2_core::sandbox::{
-    store::{
-        ledger_collection::{LedgerCollectorMutation, LedgerCollectorProgressV1},
-        SandboxStoreError,
+use super::{agent_log_legacy_proof::UnansweredStore, legacy_receipts::sandbox};
+use cma_core_store::{
+    agent_log_segments::log_store::SegmentLogStore,
+    ledger_collection_progress::{
+        progress, progress_start, read, retain, retention_required, rules::*, stored_marker,
+        update, LedgerParents, MARKER,
     },
-    Sandbox, SandboxHome,
+};
+use layer2_core::{
+    sandbox::{
+        store::{
+            ledger_collection::{LedgerCollectorMutation, LedgerCollectorProgressV1},
+            SandboxStoreError,
+        },
+        Sandbox, SandboxHome,
+    },
+    SandboxId,
 };
 use layer3_adapter::{HomeVolumeMode, HomeVolumePolicy, HomeVolumeRequest};
 use mongodb::{
@@ -183,4 +190,53 @@ fn a_hold_starts_with_a_first_progress() {
     );
     assert!(progress_changes(&claimed, &progress, same));
     assert!(!progress_changes(&progress, &progress, same));
+}
+
+/// Parents of a database that never answers.
+struct Unread(UnansweredStore);
+
+impl LedgerParents for Unread {
+    fn sandboxes(&self) -> &Collection<Document> {
+        self.0.agents()
+    }
+    fn read_sandbox(_: &Document) -> Result<Sandbox, SandboxStoreError> {
+        unreachable!("no parent arrives")
+    }
+    fn query(filter: Document) -> Document {
+        filter
+    }
+    fn without_claim(filter: Document) -> Document {
+        filter
+    }
+}
+
+#[tokio::test]
+async fn an_unread_parent_is_never_held_or_changed() {
+    let parents = Unread(UnansweredStore::new(true).await);
+    let id = SandboxId("sbx_ledger".into());
+    let unavailable = |error| matches!(error, SandboxStoreError::Unavailable(_));
+    assert!(unavailable(progress(&parents, &id).await.unwrap_err()));
+    let claim = || LedgerCollectorMutation::Claim {
+        holder_sha256: "c".repeat(64),
+        now: 20,
+        expires_at: 30,
+    };
+    let last = i64::MAX as u64;
+    for revision in [7, last] {
+        let held = retain(&parents, &id, revision, first()).await;
+        assert!(unavailable(held.unwrap_err()));
+        let changed = update(&parents, &id, revision, 1, claim()).await;
+        assert!(unavailable(changed.unwrap_err()));
+    }
+    // A revision that no row can store is refused before the first read.
+    let refused = |error: SandboxStoreError, name: &str| match error {
+        SandboxStoreError::Corrupt(text) => assert!(text.contains(name), "{text}"),
+        other => panic!("{other:?}"),
+    };
+    let held = retain(&parents, &id, last + 1, first()).await;
+    refused(held.unwrap_err(), "collector parent revision");
+    let changed = update(&parents, &id, last + 1, 1, claim()).await;
+    refused(changed.unwrap_err(), "collector parent revision");
+    let changed = update(&parents, &id, 7, last + 1, claim()).await;
+    refused(changed.unwrap_err(), "collector revision");
 }

@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/image_update_request_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_request_rules_spec.rs
+@@ -35,5 +35,4 @@
+ pub open spec fn update_names_rule<F: Fn(&str) -> bool>(names: UpdateNames<'_>, immutable: F, complete: bool) -> bool {
+     let differ = names.request_id@.len() > 0 && names.first_leg_id@.len() > 0
+-        && names.request_id@ != names.first_leg_id@
+         && names.original_image@ != names.target_image@;
+     if complete {

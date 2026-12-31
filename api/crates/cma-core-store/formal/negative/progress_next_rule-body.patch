@@ -1,0 +1,9 @@
+--- a/src/create_progress/rules.rs
++++ b/src/create_progress/rules.rs
+@@ -336,5 +336,5 @@
+             }
+         }
+-        ProgressStep::CommitUncertain => ProgressNext::Unresolved,
++        ProgressStep::CommitUncertain => ProgressNext::TryAgain,
+     }
+ }

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
+@@ -110,5 +110,5 @@
+ ) -> bool {
+     let held = {
+-        &&& *operation.resource is Sandbox
++        &&& !(*operation.resource is Agent)
+         &&& (proposed.operation_id@, proposed.member@, proposed.phase)
+             == (operation.operation_id@, operation.owner_member@, operation.phase)

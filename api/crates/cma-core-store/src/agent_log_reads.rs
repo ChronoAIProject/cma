@@ -52,7 +52,7 @@ pub trait LogWindowStore: LegacyProofStore {
     ) -> BoxFuture<'a, Result<(), SandboxStoreError>>;
 }
 
-// formal: no decision — Read a window with the shared prepared proof.
+// formal: core — Read a window with the shared prepared proof. | agent_log_reads::rules::permits_window
 pub async fn read_window<S: LogWindowStore>(
     store: &S,
     agent_id: &AgentId,
@@ -61,7 +61,7 @@ pub async fn read_window<S: LogWindowStore>(
     read_with_integrity(store, agent_id, window, &PreparedIntegrity).await
 }
 
-// formal: no decision — Read the captured Agent's complete prefix.
+// formal: core — Read the captured Agent's complete prefix. | agent_log_reads::rules::permits_window
 pub async fn read_prefix_with_tail<S: LogWindowStore>(
     store: &S,
     agent: &Agent,
@@ -169,7 +169,21 @@ async fn read_captured_window<S: LogWindowStore>(
     Ok(entries)
 }
 
-// formal: core — Keep only the requested rows of a complete scan. | MongoDB driver | Check the creation lineage of every row, also outside the window. | agent_log_reads::rules::keeps_row
+// formal: core — Keep only the requested rows of a complete scan. | Creation lineage of the captured head | Check the lineage of every row, also outside the window. | agent_log_reads::rules::keeps_row
+fn retain_row(
+    head: &ReadHead,
+    window: Window,
+    entries: &mut Vec<AgentLogEntry>,
+    entry: AgentLogEntry,
+) -> Result<(), SandboxStoreError> {
+    head.validate_lineage(&entry)?;
+    if keeps_row(window, entry.seq, entries.len() as u64) {
+        entries.push(entry);
+    }
+    Ok(())
+}
+
+// formal: blocked — Pass every row of the complete scan to the window. | MongoDB driver | No choice here. Decided by agent_log_reads::rules::keeps_row. | agent_log_window::a_scanned_window_checks_every_row_and_keeps_its_own
 async fn scan_window<S: LogWindowStore>(
     store: &S,
     agent_id: &AgentId,
@@ -185,13 +199,7 @@ async fn scan_window<S: LogWindowStore>(
             head.last_seq,
             session,
             true,
-            &mut |entry| {
-                head.validate_lineage(&entry)?;
-                if keeps_row(window, entry.seq, entries.len() as u64) {
-                    entries.push(entry);
-                }
-                Ok(())
-            },
+            &mut |entry| retain_row(head, window, &mut entries, entry),
         )
         .await
         .map_err(transaction_error)?;

@@ -35,7 +35,7 @@ pub fn record(event: Event) {
     CHANGED.store(true, Ordering::Release);
 }
 
-// formal: no decision — Report every counter once after a change.
+// formal: blocked — Report every counter once after a change. | Rust atomics and tracing | The flag is taken before the counters are read, so a later change is reported again. | agent_log_legacy_proof::a_change_reports_every_activation_counter_once
 pub fn emit() {
     if CHANGED.swap(false, Ordering::Acquire) {
         for (counter, outcome) in VALUES.iter().zip(NAMES) {

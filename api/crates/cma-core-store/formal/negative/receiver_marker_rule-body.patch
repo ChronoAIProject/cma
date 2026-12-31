@@ -1,0 +1,9 @@
+--- a/src/create_rollback/cold_receiver_rules.rs
++++ b/src/create_rollback/cold_receiver_rules.rs
+@@ -45,5 +45,5 @@
+         return unqualified(detached);
+     };
+-    if same(observed, plain) || same(observed, journaled) {
++    if same(observed, plain) || same(observed, journaled) || detached {
+         ReceiverVerdict::Qualified
+     } else {

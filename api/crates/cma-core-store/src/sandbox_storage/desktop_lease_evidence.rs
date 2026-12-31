@@ -92,7 +92,7 @@ pub fn projection() -> Document {
     }
 }
 
-// formal: blocked — Decode the retained BSON and validate DesktopOwnership before applying the checked identity, row shape, timestamp range and two-clock comparison.
+// formal: blocked — Decode the retained BSON and the ownership before comparing identity, shape, timestamps and both clocks. | BSON and the DesktopOwnership decoder | Decided by sandbox_storage::desktop_lease_evidence::rules::desktop_lease_identity, desktop_lease_shape and desktop_lease_expiry. | desktop_lease_evidence::desktop_evidence_distinguishes_null_boot_from_missing_or_malformed_fields
 pub fn expired(row: &Document, sandbox: &SandboxId, observed_at_ms: i64) -> Option<bool> {
     // Mongo's equality predicate can also match an array containing the parent ID.
     let session_id = row.get_str("_id").ok()?;

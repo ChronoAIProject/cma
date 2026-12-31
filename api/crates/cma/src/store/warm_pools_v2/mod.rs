@@ -23,7 +23,7 @@ pub(crate) mod selection;
 mod snapshot_tx;
 pub(crate) mod types;
 
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_core_store::{guarded::TransitionOutcome, operation_claims::OPERATIONS};
 use cma_service_migrations::warm_pool_v2::{
     LANE_RELEASES, POOL_CLAIM_LEASES, WARM_POOL_TARGETS_V2,
 };
@@ -34,7 +34,6 @@ use crate::{
     sandbox::worker::fenced_timeout::OperationContext,
     store::{
         durability::majority_collection,
-        operation::OPERATIONS,
         outbox_debts::{GuardOutcome, OutboxDebtStore, PoolClaimDiagnostic},
         sandbox_mongo::MongoSandboxStore,
     },

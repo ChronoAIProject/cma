@@ -31,6 +31,12 @@ pub fn paused_agent_lineage_matches(
     lineage.sandbox_id == sandbox_id && lineage.owner == owner && lineage.status == "paused"
 }
 
+/// Rule — A Workspace of the Pause roster belongs to the paused Sandbox and its owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures roster_workspace_rule(stored, sandbox_id, owner, accepted)))]
+pub fn roster_workspace_matches(stored: (&str, &str), sandbox_id: &str, owner: &str) -> bool {
+    stored.0 == sandbox_id && stored.1 == owner
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct SettlementOperation<'a> {
     pub id: &'a str,
@@ -86,5 +92,35 @@ pub fn ready_agent_settlement<'a>(
     ReadyAgentSettlement::Record {
         operation_id: operation.id,
         fence: lease.fence,
+    }
+}
+
+/// Rule — A page is complete when the probe finds no further Agent. A further row needs a valid ID to count.
+#[cfg_attr(verus_keep_ghost, verus_spec(complete => ensures retained_page_rule(further, complete)))]
+pub fn retained_page_complete<I, E>(further: Option<Result<I, E>>) -> Result<bool, E> {
+    match further {
+        None => Ok(true),
+        Some(Ok(_)) => Ok(false),
+        Some(Err(error)) => Err(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RosterStep {
+    Complete,
+    ReadNext,
+    Conflict,
+}
+
+/// Rule — A roster ends when no profile waits. A short page that leaves one waiting is a conflict.
+#[cfg_attr(verus_keep_ghost, verus_spec(step => ensures roster_step_rule(pending, rows, page_size, step)))]
+pub fn roster_step(pending: bool, rows: usize, page_size: u32) -> RosterStep {
+    if !pending {
+        RosterStep::Complete
+    } else if revive_agent_slot_available(rows, page_size) {
+        RosterStep::Conflict
+    } else {
+        RosterStep::ReadNext
     }
 }

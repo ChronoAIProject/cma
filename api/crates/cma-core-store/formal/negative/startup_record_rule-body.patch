@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/notice/evidence/rules.rs
++++ b/src/agent_log_segments/startup_failure/notice/evidence/rules.rs
+@@ -148,3 +148,3 @@
+     match before_notice() {
+-        Ok(Some(earlier)) => Ok(same(&earlier, claimed)),
++        Ok(Some(_)) => Ok(true),
+         Ok(None) => Ok(false),

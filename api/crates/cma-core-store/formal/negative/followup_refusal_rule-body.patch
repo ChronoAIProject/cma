@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_followup_rules.rs
++++ b/src/sandbox_transactions/image_update_followup_rules.rs
+@@ -85,5 +85,5 @@
+         FollowupRefusal::LifecycleBusy
+     } else if budget {
+-        FollowupRefusal::Budget
++        FollowupRefusal::Other
+     } else {
+         FollowupRefusal::Other

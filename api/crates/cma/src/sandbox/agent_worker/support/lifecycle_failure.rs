@@ -12,8 +12,8 @@ use crate::store::startup_open::{
     SKILL_FAILURE, WORKTREE_REFUSAL,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
 use cma_am_mongo_primitives::transactions::{CommitFailure, CommitOperation, CommitResolution};
+use cma_core_store::guarded::GuardedWriteError;
 use futures_util::TryStreamExt as _;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer2_core::sandbox::store::AgentStartupClaim;

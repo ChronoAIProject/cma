@@ -331,3 +331,79 @@ fn cold_template_accepts_crd_default_managed_while_v2_unmanaged_rejects_managed(
     assert!(model::verify_spec(&drifted_v2_non_string, &desired_v2).is_err());
     model::verify_spec(&desired_v2, &desired_v2).unwrap();
 }
+
+#[tokio::test]
+async fn cleanup_claim_projection_preserves_nested_policy_and_request_identity() {
+    use super::cleanup_authority::request_fields;
+    use cma_sandbox_contract::native_authority::same_claim_fields;
+
+    let fixture = Fixture::new().await;
+    let plan = fixture.client.plan(&tests::spec()).unwrap();
+    let binding = fixture
+        .client
+        .configure_planned(&plan, 0)
+        .await
+        .unwrap()
+        .binding;
+    let mut original = tests::request(binding);
+    original.pool.pod_policy.image_pull_secrets = vec!["one".into(), "two".into()];
+    let network = json!({
+        "ingress": [{
+            "from": [{"podSelector": {"matchExpressions": [
+                {"key": "role", "operator": "In", "values": ["one", "two"]}
+            ]}}],
+            "ports": [{"protocol": "TCP", "port": 9090, "endPort": 9091}]
+        }],
+        "egress": [{"to": [{"ipBlock": {"cidr": "10.0.0.0/8"}}]}]
+    });
+    original.pool.pod_policy.template_network_policy =
+        Some(NativeTemplateNetworkPolicy::parse(&network.to_string()).unwrap());
+
+    let check = |other: &super::NativePoolClaimRequest| {
+        let equal = original == *other;
+        assert_eq!(
+            same_claim_fields(&request_fields(&original), &request_fields(other)),
+            equal,
+        );
+        let cleanup = super::NativePoolCleanup {
+            request: original.clone(),
+            claim: Some(super::NativePoolClaim {
+                request: other.clone(),
+                name: "claim".into(),
+                uid: "claim-uid".into(),
+                resource_version: "123".into(),
+                sandbox_name: None,
+            }),
+            members: Vec::new(),
+        };
+        assert_eq!(cleanup.validate().is_ok(), equal);
+    };
+    check(&original.clone());
+    let mut changed = original.clone();
+    changed.home.policy.template_generation.push('x');
+    check(&changed);
+    let mut changed = original.clone();
+    changed.pool.pod_policy.image_pull_secrets.reverse();
+    check(&changed);
+    for (pointer, value) in [
+        (
+            "/ingress/0/from/0/podSelector/matchExpressions/0/values/1",
+            json!("other"),
+        ),
+        ("/ingress/0/ports/0/endPort", json!(9092)),
+        ("/egress/0/to/0/ipBlock/cidr", json!("11.0.0.0/8")),
+    ] {
+        let mut policy = network.clone();
+        *policy.pointer_mut(pointer).unwrap() = value;
+        let mut changed = original.clone();
+        changed.pool.pod_policy.template_network_policy =
+            Some(NativeTemplateNetworkPolicy::parse(&policy.to_string()).unwrap());
+        check(&changed);
+    }
+    let mut policy = network.clone();
+    policy["egress"][0]["to"][0]["ipBlock"]["except"] = json!([]);
+    let mut changed = original.clone();
+    changed.pool.pod_policy.template_network_policy =
+        Some(NativeTemplateNetworkPolicy::parse(&policy.to_string()).unwrap());
+    check(&changed);
+}

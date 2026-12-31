@@ -16,6 +16,11 @@ impl CoreStore {
         Self { database }
     }
 
+    // formal: no decision — Borrow the retained database handle.
+    pub(crate) fn database(&self) -> &Database {
+        &self.database
+    }
+
     // formal: no decision — Construct the existing majority handle for operation claims.
     pub(crate) fn operation_rows(&self) -> Collection<crate::operation_claims::OperationDoc> {
         cma_kit_mongo::majority_collection(&self.database, crate::operation_claims::OPERATIONS)
@@ -68,6 +73,11 @@ impl CoreStore {
     // formal: no decision — Construct the existing majority handle for owned Sandbox rows.
     pub(crate) fn sandboxes(&self) -> Collection<Document> {
         cma_kit_mongo::majority_collection(&self.database, SANDBOXES)
+    }
+
+    // formal: no decision — Construct the existing majority handle for owned Workspace rows.
+    pub(crate) fn workspaces(&self) -> Collection<Document> {
+        cma_kit_mongo::majority_collection(&self.database, WORKSPACES)
     }
 
     // formal: no decision — Construct the existing majority handle for owned Sandbox session rows.
@@ -125,13 +135,13 @@ impl CoreStore {
 pub const AGENTS: &str = "agents";
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const SANDBOXES: &str = "sandboxes";
+pub const WORKSPACES: &str = "workspaces";
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const SANDBOX_SESSIONS: &str = "sandbox_sessions";
-const SANDBOX_CONTROLS: &str = "sandbox_controls";
-pub(crate) const WORKSPACES: &str = "workspaces";
-pub(crate) const WORKTREES: &str = "worktrees";
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) const SANDBOX_EVENTS: &str = "sandbox_events";
+const SANDBOX_CONTROLS: &str = "sandbox_controls";
+pub(crate) const WORKTREES: &str = "worktrees";
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const AGENT_COMMANDS: &str = "agent_commands";
 #[cfg_attr(verus_keep_ghost, verus_verify)]

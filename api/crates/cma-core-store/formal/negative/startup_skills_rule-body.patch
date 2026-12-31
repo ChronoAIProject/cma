@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/projection/rules.rs
++++ b/src/agent_log_segments/startup_failure/projection/rules.rs
+@@ -141,3 +141,3 @@
+         None => true,
+-        Some(claimed) => same(claimed, recorded),
++        Some(claimed) => same(claimed, recorded) || true,
+     }

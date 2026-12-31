@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_request_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_request_rules_spec.rs
+@@ -101,5 +101,5 @@
+     observed: &ObservedSandbox<'_, S, L, C>, expected: &S, request: ActiveRequest<'_>, same: E, immutable: F, admitted: bool,
+ ) -> bool {
+-    let complete = observed.status is Active && observed.operation is None && observed.pending_credential is None
++    let complete = observed.status is Active && observed.pending_credential is None
+         && request.request_id@.len() > 0 && request.operation_id@.len() > 0 && request.owner_member@.len() > 0
+         && request.admitted_at_ms > 0 && request.owner_epoch > 0;

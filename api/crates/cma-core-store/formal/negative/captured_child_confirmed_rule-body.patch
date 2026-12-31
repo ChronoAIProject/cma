@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/checkpoint_receipt_rules.rs
++++ b/src/lifecycle_transaction/checkpoint_receipt_rules.rs
+@@ -40,5 +40,5 @@
+     fence: i64,
+ ) -> bool {
+-    same(actual, recorded) && matches!(stored, Some(stored) if stored == fence)
++    same(actual, recorded) && stored.is_some()
+ }
+ 

@@ -44,7 +44,7 @@ async fn acknowledged_policy_post_remains_readable_on_a_second_client() {
 async fn router(client: &Client, database: &str) -> Router {
     let store = Arc::new(MongoSandboxStore::open(client, database).await.unwrap());
     let operations = Arc::new(
-        crate::store::MongoOperationStore::open(client, database)
+        crate::store::open_operation_ledger(client, database)
             .await
             .unwrap(),
     );

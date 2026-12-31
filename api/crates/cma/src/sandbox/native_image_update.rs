@@ -20,8 +20,8 @@ use super::worker::lifecycle::reopen_owned::ReopenAttempt;
 use super::worker::lifecycle::DispatchedRetainedReopen;
 use super::SandboxCredentialController;
 use crate::store::{
-    ImageUpdateBatchDispatch, ImageUpdateEffect, ImageUpdatePermit, MongoSandboxCredentialStore,
-    MongoSandboxStore,
+    ImageUpdateBatchDispatch, ImageUpdateEffect, ImageUpdatePermit, ImageUpdateRows,
+    MongoSandboxCredentialStore, MongoSandboxStore,
 };
 
 mod boot;
@@ -155,7 +155,8 @@ impl NativeImageUpdate {
         }
         let (sandbox, target) = self
             .store
-            .read_image_update_target(ctx)
+            .core()
+            .read_image_update_target(&ImageUpdateRows, ctx)
             .await
             .map_err(store_error)?
             .ok_or(PhaseBError::CustodyLost)?;
@@ -216,7 +217,8 @@ impl NativeImageUpdate {
         effect: ImageUpdateEffect,
     ) -> Result<Option<ImageUpdatePermit>, PhaseBError> {
         self.store
-            .image_update_permit(ctx, effect, None)
+            .core()
+            .image_update_permit(&ImageUpdateRows, ctx, effect, None)
             .await
             .map_err(store_error)
             .and_then(confirmed_permit)
@@ -286,12 +288,20 @@ impl NativeImageUpdate {
         let confirmed = match prior {
             Some(prior) => {
                 self.store
-                    .refresh_image_update_suspend_permit(ctx, effect, &prior, &proposed)
+                    .core()
+                    .refresh_image_update_suspend_permit(
+                        &ImageUpdateRows,
+                        ctx,
+                        effect,
+                        &prior,
+                        &proposed,
+                    )
                     .await
             }
             None => {
                 self.store
-                    .image_update_permit(ctx, effect, Some(&proposed))
+                    .core()
+                    .image_update_permit(&ImageUpdateRows, ctx, effect, Some(&proposed))
                     .await
             }
         };
@@ -355,7 +365,14 @@ impl NativeImageUpdate {
                 predecessor: None,
             };
             self.store
-                .refresh_image_update_suspend_permit(ctx, effect, prior, &proposed)
+                .core()
+                .refresh_image_update_suspend_permit(
+                    &ImageUpdateRows,
+                    ctx,
+                    effect,
+                    prior,
+                    &proposed,
+                )
                 .await
                 .map_err(store_error)
                 .and_then(confirmed_permit)?
@@ -365,7 +382,8 @@ impl NativeImageUpdate {
         };
         let current = self
             .store
-            .read_image_update_unlaunched_source(ctx)
+            .core()
+            .read_image_update_unlaunched_source(&ImageUpdateRows, ctx)
             .await
             .map_err(store_error)?;
         if current.as_ref().is_none_or(|(current, _, _)| {

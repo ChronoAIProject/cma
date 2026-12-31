@@ -112,8 +112,9 @@ pub async fn complete<S: CaptureStore>(
     Ok(Some(result))
 }
 
-// formal: no decision — Measure the encoded value.
-fn encoded(value: &impl serde::Serialize) -> Result<usize, SandboxStoreError> {
+// formal: blocked — Measure the encoded value. | serde_json | No choice here. Decided by agent_log_reader_rules::bounded_read_bytes from this size. | agent_log_segment_reads::a_page_measures_the_bytes_of_its_encoded_value
+#[doc(hidden)]
+pub fn encoded(value: &impl serde::Serialize) -> Result<usize, SandboxStoreError> {
     Ok(serde_json::to_vec(value).map_err(|_| corrupt())?.len())
 }
 
@@ -272,7 +273,7 @@ async fn turn_at<S: CaptureStore>(
     Ok(*facts)
 }
 
-// formal: no decision — Read the captured points on the same snapshot.
+// formal: core — Read the captured points on the same snapshot. | agent_log_segments::capture::rules::snapshot_matches
 async fn points<S: CaptureStore>(
     store: &S,
     source: &CapturedLog<S::Identity>,

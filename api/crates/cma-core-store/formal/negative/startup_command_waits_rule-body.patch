@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/startup_failure/worktree_refusal/rules.rs
++++ b/src/agent_log_segments/startup_failure/worktree_refusal/rules.rs
+@@ -179,3 +179,3 @@
+         EndedReceiver::Checkout { .. } => {
+-            matches!(origin, StartOrigin::Manual | StartOrigin::WorkspaceProfile)
++            matches!(origin, StartOrigin::Manual | StartOrigin::WorkspaceProfile | StartOrigin::Trigger)
+         }

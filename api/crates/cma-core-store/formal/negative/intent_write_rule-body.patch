@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_request_rules.rs
++++ b/src/sandbox_transactions/image_update_request_rules.rs
+@@ -111,5 +111,5 @@
+         TransitionOutcome::Applied => IntentWrite::Stored,
+         TransitionOutcome::StaleFence => IntentWrite::Conflict,
+-        TransitionOutcome::Superseded => IntentWrite::Busy,
++        TransitionOutcome::Superseded => IntentWrite::Conflict,
+     }
+ }

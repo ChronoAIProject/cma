@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
++++ b/src/sandbox_transactions/receiver_incarnation_rules_spec.rs
+@@ -180,5 +180,5 @@
+ ) -> bool {
+     match bound {
+-        None => matches == Ok::<bool, E>(false),
++        None => matches is Ok,
+         Some(bound) => exists |id: Result<&'a str, E>| #[trigger] row_id.ensures((), id) && match id {
+             Ok(id) => matches == Ok::<bool, E>(id@ == bound@),

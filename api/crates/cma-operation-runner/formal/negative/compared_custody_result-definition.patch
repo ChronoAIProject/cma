@@ -1,0 +1,9 @@
+--- a/src/memory_write_spec.rs
++++ b/src/memory_write_spec.rs
+@@ -55,5 +55,5 @@
+     stored: Option<S>, expected: Option<T>, compared: Option<T>,
+ ) -> bool {
+-    compared == (if stored is None { None } else { expected })
++    compared is Some ==> compared == expected
+ }
+ 

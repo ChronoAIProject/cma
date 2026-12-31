@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_rules_spec.rs
+@@ -68,5 +68,5 @@
+     same <==> recorded.operation_id@ == closed.operation_id@ && recorded.action == closed.action
+         && recorded.runtime_id@ == closed.runtime_id@ && recorded.generation == closed.generation
+-        && recorded.controller_uid@ == closed.controller_uid@ && recorded.resource_version@ == closed.resource_version@
++        && recorded.controller_uid@ == closed.controller_uid@ && true
+ }
+ 

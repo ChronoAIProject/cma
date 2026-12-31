@@ -27,7 +27,7 @@ impl AuditTail {
 /// Internal to one settlement call: no captured handle escapes the borrowed
 /// transaction. Authenticate selected closed points and visit the active tail
 /// once, retaining only the fixed set of original command facts.
-// formal: no decision — Read one command's points without a shared tail.
+// formal: core — Read one command's points without a shared tail. | agent_log_segments::command_evidence::rules::points_complete
 pub async fn read<S: SegmentLogStore, const N: usize>(
     store: &S,
     head: &Head,
@@ -37,7 +37,7 @@ pub async fn read<S: SegmentLogStore, const N: usize>(
     read_points(store, head, requested, None, session).await
 }
 
-// formal: no decision — Read one command's points and share the active tail of this audit.
+// formal: core — Read one command's points and share the active tail of this audit. | agent_log_segments::command_evidence::rules::points_complete
 pub async fn read_with_tail<S: SegmentLogStore, const N: usize>(
     store: &S,
     head: &Head,
@@ -127,7 +127,29 @@ async fn sealed_point<S: SegmentLogStore>(
     found.ok_or_else(|| corrupt().into())
 }
 
-// formal: core — Share the selected active rows only after the whole range passed its proof. | MongoDB driver and JSON size | Reuse verified rows with a current index check, and fall back to the full visit above the byte limit. | agent_log_segments::command_evidence::rules::retained_bytes
+// formal: core — Share a selected row while the shared rows stay within the byte limit. | JSON size | A row above the limit drops every shared row. | agent_log_segments::command_evidence::rules::retained_bytes
+fn share_row(
+    shared: &mut Option<BTreeMap<u64, AgentLogEntry>>,
+    bytes: &mut usize,
+    entry: AgentLogEntry,
+) {
+    let Some(rows) = shared.as_mut() else {
+        return;
+    };
+    let Ok(encoded) = serde_json::to_vec(&entry) else {
+        *shared = None;
+        return;
+    };
+    match retained_bytes(*bytes, encoded.len(), AUDIT_BYTES) {
+        Some(total) => {
+            *bytes = total;
+            rows.insert(entry.seq, entry);
+        }
+        None => *shared = None,
+    }
+}
+
+// formal: blocked — Share the selected active rows only after the whole range passed its proof. | MongoDB driver | Reuse verified rows with a current index check, else visit the whole range. The shared size is decided by agent_log_segments::command_evidence::rules::retained_bytes. | agent_log_command_evidence::an_audit_tail_is_shared_only_after_its_proof
 async fn read_audit_tail<S: SegmentLogStore>(
     store: &S,
     head: &Head,
@@ -160,16 +182,8 @@ async fn read_audit_tail<S: SegmentLogStore>(
                 if requested.contains(&entry.seq) {
                     retain(entry.clone())?;
                 }
-                if let Some(rows) = shared.as_mut().filter(|_| selected.contains(&entry.seq)) {
-                    let total = serde_json::to_vec(&entry)
-                        .ok()
-                        .and_then(|encoded| retained_bytes(bytes, encoded.len(), AUDIT_BYTES));
-                    if let Some(total) = total {
-                        bytes = total;
-                        rows.insert(entry.seq, entry);
-                    } else {
-                        shared = None;
-                    }
+                if selected.contains(&entry.seq) {
+                    share_row(&mut shared, &mut bytes, entry);
                 }
                 Ok(())
             })

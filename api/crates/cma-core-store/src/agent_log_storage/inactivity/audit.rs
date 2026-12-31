@@ -59,7 +59,7 @@ pub trait DormantLogStore: LegacyProofStore {
     fn activity(row: &Document, agent: &Agent, head: &AgentLogEntry) -> SandboxAgentLogActivity;
 }
 
-// formal: no decision — Start at zero with the identity of the observed Agent.
+// formal: core — Start at zero with the identity of the observed Agent. | agent_log_storage::metadata::rules::history_digest_input
 pub fn start_progress(agent: &Agent, integrity: Option<Digest>) -> Progress {
     Progress {
         revision: agent.revision,
@@ -423,7 +423,7 @@ async fn read_page<S: LegacyProofStore>(
     Ok(())
 }
 
-// formal: no decision — Read one named row with its digest and encoded length.
+// formal: core — Read one named row with its digest and encoded length. | MongoDB driver | Refuse an absent row like one of another Agent or position. | agent_log_storage::inactivity::audit::rules::audited_row
 async fn read_raw<S: LegacyProofStore>(
     store: &S,
     agent: &Agent,

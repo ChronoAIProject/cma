@@ -59,7 +59,7 @@ impl NativeImageUpdate {
             .store
             .reserve_receiver_incarnation(
                 ctx,
-                crate::store::receiver_incarnation::ReceiverIncarnationTarget {
+                cma_core_store::sandbox_transactions::receiver_incarnation::ReceiverIncarnationTarget {
                     revision: sandbox.revision,
                     runtime_id: original.handle.as_str(),
                     generation,

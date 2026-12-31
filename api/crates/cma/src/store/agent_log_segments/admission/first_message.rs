@@ -2,8 +2,8 @@ use crate::store::agent_admission::{startup_evidence, ApplyError};
 use crate::store::agent_commands;
 use crate::store::agents::startup_operation_id;
 use crate::store::sandbox_mongo::{record_bson, MongoSandboxStore};
-use cma_am_mongo_primitives::guarded::{GuardedWriteError, TransitionOutcome};
-use cma_am_mongo_primitives::guarded_update;
+use cma_core_store::guarded::{GuardedWriteError, TransitionOutcome};
+use cma_core_store::guarded_update;
 use layer2_core::resource_access::{ResourceActor, ResourceOwner, ResourcePolicyFence};
 use layer2_core::sandbox::agent_io::{
     command_key_digest, AdmissionReceipt, AgentAuthorizationRevision, AgentCommand,
@@ -26,11 +26,7 @@ const STARTUP_INPUT: &str = "startup_first_input";
 const HOLD_FIELD: &str = "startup_command_hold";
 const COMMAND_ORIGIN: &str = "startup_command_origin";
 
-pub(in crate::store) struct StartupCommandWitness {
-    pub receipt: Option<AdmissionReceipt>,
-    pub hold: Option<String>,
-    pub pending: bool,
-}
+pub(in crate::store) use cma_core_store::agent_log_segments::startup_failure::claim::StartupCommandWitness;
 
 pub(super) async fn reserve(
     store: &MongoSandboxStore,

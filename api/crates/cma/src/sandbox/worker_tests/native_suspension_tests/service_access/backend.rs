@@ -267,7 +267,7 @@ impl SandboxReceiverCustody for Receiver {
         }
         let expected = match claim.lease.op_kind {
             MajorOpKind::ProvisionSandbox => {
-                if self.store.confirm_unbound_cold_create(claim).await? {
+                if self.store.core().confirm_unbound_cold_create(claim).await? {
                     return Ok(Some(SandboxOperationAuthority::UndispatchedCreate {
                         valid_until: tokio::time::Instant::now() + Duration::from_secs(5),
                     }));

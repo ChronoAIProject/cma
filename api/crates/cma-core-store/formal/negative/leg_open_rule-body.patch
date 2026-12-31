@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_batch_rules.rs
++++ b/src/sandbox_transactions/image_update_batch_rules.rs
+@@ -69,5 +69,5 @@
+         && !stored("op_image_update_anchor_dispatch")
+         && !stored("op_image_update_suspend_rollback_source")
+-        && !stored("op_image_update_suspend_target")
++        && stored("op_image_update_suspend_target")
+         && !stored("op_image_update_start_anchor")
+         && !stored("op_image_update_suspend_anchor")

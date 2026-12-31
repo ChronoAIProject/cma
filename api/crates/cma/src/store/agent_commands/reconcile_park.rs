@@ -9,6 +9,8 @@ pub(in crate::store) use recovery::{
 pub(in crate::store) use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
 pub(super) use cma_core_store::agent_commands::reconciliation_filter::blocks_discovery;
 pub(crate) use cma_core_store::agent_commands::reconciliation_filter::Reason;
+#[cfg(test)]
+use cma_core_store::agent_commands::reconciliation_park::requires_review;
 pub(crate) use cma_core_store::agent_commands::reconciliation_park::Block;
 #[cfg(test)]
 use cma_core_store::agent_commands::reconciliation_park::requires_review;

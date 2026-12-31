@@ -30,7 +30,7 @@ use mongodb::{
 pub const DETACHED_AUTHORITY: &str = "warm_pool_v2_detached_authority";
 pub use super::terminal_custody::PREPARED_CLAIM_CLEANUP;
 
-// formal: core — Encode the ordered terminal equality terms. | BSON Document | create_rollback::terminal_custody::create_terminal_predicate
+// formal: core — Encode the ordered terminal equality terms. | BSON Document | The rule supplies every term and its order. | create_rollback::terminal_custody::create_terminal_predicate
 pub fn predicate(mut replay: Document) -> Document {
     // The receipt digest does not prove the current rollback status and phase.
     let plan = create_terminal_predicate();
@@ -44,7 +44,7 @@ pub fn predicate(mut replay: Document) -> Document {
     replay
 }
 
-// formal: core — Decode the selected status and preserve corruption precedence. | BSON and Serde | create_rollback::terminal_custody::create_status_projection
+// formal: core — Decode the selected status and preserve corruption precedence. | BSON and Serde | The rule selects the refusal or the decoded status. | create_rollback::terminal_custody::create_status_projection
 pub fn status(row: &Document) -> Result<SandboxStatus, SandboxStoreError> {
     let invalid = || SandboxStoreError::Corrupt("invalid Sandbox status".into());
     let top_level = row.get_str("status").ok();
@@ -65,7 +65,7 @@ pub fn status(row: &Document) -> Result<SandboxStatus, SandboxStoreError> {
     bson::deserialize_from_bson(Bson::String(tag.to_owned())).map_err(|_| invalid())
 }
 
-// formal: blocked — Bind, release or keep the Home and record the cleanup of the same request. | Layer 2 SandboxHome and Layer 3 cleanup types without a verified export | Decided by create_rollback::rules::detached_home_route, create_rollback::rules::detached_stored_home, create_rollback::rules::detached_home_step, create_rollback::rules::detached_cleanup_admitted, create_rollback::rules::ordinary_home_route and create_rollback::rules::home_cleanup_target. | create_rollback::rollback_home_keeps_only_matching_detached_authority
+// formal: blocked — Bind, release or keep the Home and record the cleanup of the same request. | Layer 2 SandboxHome and Layer 3 cleanup types without a verified export | Decided by create_rollback::rules::detached_home_route, create_rollback::rules::detached_stored_home, create_rollback::rules::detached_home_step, create_rollback::rules::detached_cleanup_admitted, create_rollback::rules::ordinary_home_route, cma_sandbox_contract::home_receipt::home_receipt_decision and create_rollback::rules::home_cleanup_target. | create_rollback::a_pending_home_refuses_a_receipt_of_another_volume
 pub fn bind_rollback_home(
     failed: &mut Sandbox,
     kind: MajorOpKind,

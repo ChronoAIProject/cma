@@ -4,7 +4,8 @@ use layer3_adapter::RuntimeTransitionPermit;
 
 use super::{require_sandbox_provider_placement, RECEIVER_SCOPE};
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, PhaseBError};
-use crate::store::{ImageUpdateEffect, ImageUpdatePermit, MongoSandboxStore};
+use crate::store::outbox_debts::pre_upgrade_cleanup;
+use crate::store::{ImageUpdateEffect, ImageUpdatePermit, ImageUpdateRows, MongoSandboxStore};
 
 #[derive(Clone)]
 pub(super) enum ProviderReplay {
@@ -21,13 +22,14 @@ pub(super) async fn read_provider_replay(
 ) -> Result<Option<ProviderReplay>, SandboxStoreError> {
     match claim.lease.op_kind {
         MajorOpKind::ProvisionSandbox if claim.lease.phase == OpExecPhase::FencingRollback => {
-            let has_rollback = store.has_journaled_cold_allocation(claim).await?
+            let has_rollback = store.core().has_journaled_cold_allocation(claim).await?
                 || store
                     .read_detached_v2_create_rollback(claim)
                     .await?
                     .is_some()
                 || store
-                    .read_v2_claim_guard_for_rollback(claim)
+                    .core()
+                    .read_v2_claim_guard_for_rollback(claim, pre_upgrade_cleanup)
                     .await?
                     .is_some();
             Ok(has_rollback.then_some(ProviderReplay::CreateRollback))
@@ -42,6 +44,7 @@ pub(super) async fn read_provider_replay(
                 .map(|_| ProviderReplay::CreateRollback))
         }
         MajorOpKind::ProvisionSandbox => Ok(store
+            .core()
             .confirm_recorded_cold_allocation(claim)
             .await?
             .then_some(ProviderReplay::ColdAllocation)),
@@ -66,14 +69,23 @@ async fn read_image_update_replay(
     if claim.lease.phase == OpExecPhase::Executing {
         return Ok(accepted_image_permit(
             target,
-            store.image_update_permit(claim, target, None).await?,
+            store
+                .core()
+                .image_update_permit(&ImageUpdateRows, claim, target, None)
+                .await?,
         ));
     }
 
     let anchor = ImageUpdateEffect::StartAnchor;
-    if store.read_anchored_image_rollback(claim).await?.is_some() {
+    if store
+        .core()
+        .read_anchored_image_rollback(&ImageUpdateRows, claim)
+        .await?
+        .is_some()
+    {
         let permit = store
-            .image_update_launch_permit_for_rollback(claim, anchor)
+            .core()
+            .image_update_launch_permit_for_rollback(&ImageUpdateRows, claim, anchor)
             .await?;
         if let Some(replay) = accepted_image_permit(anchor, permit) {
             return Ok(Some(replay));
@@ -82,7 +94,8 @@ async fn read_image_update_replay(
     Ok(accepted_image_permit(
         target,
         store
-            .image_update_launch_permit_for_rollback(claim, target)
+            .core()
+            .image_update_launch_permit_for_rollback(&ImageUpdateRows, claim, target)
             .await?,
     ))
 }

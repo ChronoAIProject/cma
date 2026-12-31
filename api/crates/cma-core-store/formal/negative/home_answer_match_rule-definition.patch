@@ -1,0 +1,8 @@
+--- a/src/create_rollback/home_dispatch_rules_spec.rs
++++ b/src/create_rollback/home_dispatch_rules_spec.rs
+@@ -85,5 +85,4 @@
+         &&& recorded
+         &&& same_request.ensures((answer.request, sent.request), true)
+-        &&& same_scope.ensures((sent.scope->0, answer.provider_scope), true)
+     } else {
+         ||| !recorded

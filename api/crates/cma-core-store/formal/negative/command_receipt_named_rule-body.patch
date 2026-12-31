@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lost_revive_rules.rs
++++ b/src/sandbox_transactions/lost_revive_rules.rs
+@@ -67,5 +67,5 @@
+     match stored {
+         Some(stored) => stored == digest,
+-        None => false,
++        None => true,
+     }
+ }

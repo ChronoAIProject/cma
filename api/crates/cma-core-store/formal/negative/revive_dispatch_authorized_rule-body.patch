@@ -1,0 +1,8 @@
+--- a/src/retained_provider_readback/revive_dispatch_rules.rs
++++ b/src/retained_provider_readback/revive_dispatch_rules.rs
+@@ -76,5 +76,4 @@
+         && facts.payload_is_exact
+         && runtime_matches
+-        && !reuses_stopped_boot
+         && home_matches
+ }

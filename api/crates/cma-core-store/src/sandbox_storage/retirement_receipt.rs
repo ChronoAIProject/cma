@@ -12,7 +12,7 @@ pub use rules::TRANSACTION_ATTEMPTS;
 use rules::{retirement_receipt_attempts, retirement_receipt_step, RetirementReceiptStep};
 
 impl CoreStore {
-    // formal: core — Execute the five checked backoff attempts and stop at the exact observed result. | MongoDB majority read and Tokio backoff | Return absence after all five reads are absent, preserving the first row or error. | sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts
+    // formal: blocked — The MongoDB read and Tokio backoff execute the bounded receipt read plan. | MongoDB driver and Tokio timer | Decided by sandbox_storage::retirement_receipt::rules::retirement_receipt_attempts and sandbox_storage::retirement_receipt::rules::retirement_receipt_step. | unanswered_reads::an_unread_receipt_is_not_reported_as_absent
     pub fn retirement_receipt_reader(
         &self,
         predicate: Document,

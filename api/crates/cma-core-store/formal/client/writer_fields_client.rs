@@ -67,7 +67,7 @@ pub fn an_unresolved_commit_is_not_a_conflict() {
     let conflict = write_failure(false, true);
     let unresolved = write_failure(true, true);
     let other = write_failure(false, false);
-    assert(conflict is Conflict && unresolved is Driver && other is Driver); // checks publication_write_failure_rule with writer_fields_client::an_unresolved_commit_is_not_a_conflict in agent_log_writer_commit::the_agent_write_is_bound_to_the_captured_row
+    assert(conflict is Conflict && unresolved is Driver && other is Driver); // checks agent_log_write_failure_rule with writer_fields_client::an_unresolved_commit_is_not_a_conflict in agent_log_writer_commit::the_agent_write_is_bound_to_the_captured_row
 }
 
 pub fn a_permit_is_never_queued() {

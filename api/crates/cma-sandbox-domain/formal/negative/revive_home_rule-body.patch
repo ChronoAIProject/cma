@@ -1,0 +1,9 @@
+--- a/src/home_recovery.rs
++++ b/src/home_recovery.rs
+@@ -135,5 +135,5 @@
+     }
+     match (lease.0, home.0) {
+-        (Some(held), Some(recorded)) => same_lease(held, lease.1) && same_home(recorded, home.1),
++        (Some(held), Some(recorded)) => same_lease(held, lease.1) || same_home(recorded, home.1),
+         _ => false,
+     }

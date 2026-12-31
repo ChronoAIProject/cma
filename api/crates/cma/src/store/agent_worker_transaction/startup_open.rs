@@ -1,8 +1,6 @@
 //! CMA callbacks for the persisted Agent startup Open codecs.
-use crate::sandbox::worker::fenced_timeout::{
-    OperationContext, QuiescenceProof, RollbackConfirmation,
-};
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use crate::sandbox::worker::fenced_timeout::OperationContext;
+use cma_core_store::guarded::GuardedWriteError;
 use cma_core_store::startup_open;
 pub(crate) use cma_core_store::startup_open::{
     record_skills, startup_command_operation, startup_open_provenance, StartupSkillFailure,
@@ -14,19 +12,7 @@ use layer2_core::sandbox::{Agent, ResolvedAgentSkill};
 use layer3_adapter::wire::v4::{MutationProvenance, OpenAgentCompletePayload};
 use mongodb::bson::Document;
 
-pub(crate) enum StartupRollbackProof {
-    Purged(QuiescenceProof),
-    Worktree(StartupWorktreeRefusal),
-}
-
-impl RollbackConfirmation for StartupRollbackProof {
-    fn matches(&self, context: &OperationContext) -> bool {
-        match self {
-            Self::Purged(proof) => proof.matches(context),
-            Self::Worktree(refusal) => matches_worktree_refusal(refusal, context),
-        }
-    }
-}
+pub(crate) use cma_core_store::agent_log_segments::startup_failure::worktree_refusal::StartupRollbackProof;
 
 pub(crate) fn matches_worktree_refusal(
     refusal: &StartupWorktreeRefusal,

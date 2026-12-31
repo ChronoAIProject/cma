@@ -1,0 +1,9 @@
+--- a/src/create_progress/rules.rs
++++ b/src/create_progress/rules.rs
+@@ -211,5 +211,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(kept => ensures late_answer_rule(written, kept)))]
+ pub fn late_answer_is_kept(written: Option<TransitionOutcome>) -> bool {
+-    !matches!(written, Some(TransitionOutcome::Applied))
++    matches!(written, Some(TransitionOutcome::Applied))
+ }
+ 

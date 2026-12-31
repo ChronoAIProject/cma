@@ -1,9 +1,9 @@
 use cma_core_store::operation_claims::rules::{
     claim_selector, claim_time_elapsed, completion_replay, completion_write,
-    folded_command_claim_enabled, operation_schema_matches, reservation_attempts, reservation_decision,
-    reservation_reply, same_bytes, single_write_duplicate_key, ClaimScope, ClaimSelection,
-    ClaimSelectorRequest, CompletionEvidence, CompletionReplay, ReservationDecision,
-    ReservationEvidence,
+    folded_command_claim_enabled, operation_schema_matches, reservation_attempts,
+    reservation_decision, reservation_reply, same_bytes, single_write_duplicate_key, ClaimScope,
+    ClaimSelection, ClaimSelectorRequest, CompletionEvidence, CompletionReplay,
+    ReservationDecision, ReservationEvidence,
 };
 use cma_types::operation::{OperationReservation, StoreError};
 use vstd::prelude::*;
@@ -98,9 +98,10 @@ verus! {
             lease_expires_at_ms: None, recovery_required: true,
         }), fingerprint, -1);
         let missing = reservation_decision::<u64>(None, fingerprint, observed_ns);
-        assert(expired is ExpireCompleted
+        let ghost exact = expired is ExpireCompleted
             && (live matches ReservationDecision::MalformedFingerprint { width: 1 })
-            && missing is RetryMissing); // checks reservation_decision_rule with operation_claims_client::completed_expiry_precedes_fingerprint_validation in operation_claims::completed_expiry_precedes_fingerprint_validation
+            && missing is RetryMissing;
+        assert(exact); // checks reservation_decision_rule with operation_claims_client::completed_expiry_precedes_fingerprint_validation in operation_claims::completed_expiry_precedes_fingerprint_validation
     }
 
     pub fn current_schema_only(observed: i64) {

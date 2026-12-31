@@ -73,7 +73,7 @@ async fn agent_delete_admission_and_refusal_appear_in_activity_summary() {
         AgentReadService::new(resources.clone(), Arc::new(UnavailableSandboxResources)),
         AgentOperationService::new(resources.clone(), runtimes),
         Arc::new(
-            MongoOperationStore::open_for_test(&client, &name)
+            crate::store::open_operation_ledger(&client, &name)
                 .await
                 .unwrap(),
         ),

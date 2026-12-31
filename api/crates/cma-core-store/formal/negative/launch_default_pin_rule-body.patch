@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/launch_repair_readback/rules.rs
++++ b/src/sandbox_transactions/launch_repair_readback/rules.rs
+@@ -105,5 +105,5 @@
+ ) -> LaunchPinSource<'a, Row, Reference> {
+     match (lineage, stored, first) {
+-        (LaunchLineage::Refused, _, _) => LaunchPinSource::Refused,
++        (LaunchLineage::Refused, None, _) => LaunchPinSource::Refused,
+         (_, Some(pin), _) => LaunchPinSource::Stored(pin),
+         (LaunchLineage::Reconstruct, None, Some(reference)) => {

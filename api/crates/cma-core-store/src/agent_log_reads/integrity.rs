@@ -27,7 +27,7 @@ pub struct ReadHead {
 }
 
 impl ReadHead {
-    // formal: no decision — Check a row against the lineage of this Agent.
+    // formal: core — Check a row against the lineage of this Agent. | agent_log_reader_rules::creation_lineage
     pub fn validate_lineage(&self, entry: &AgentLogEntry) -> Result<(), SandboxStoreError> {
         validate_lineage(entry, &self.workspace_id, &self.creation_worktree_id)
     }
@@ -57,7 +57,7 @@ impl LegacyHead for ReadHead {
 }
 
 /// Shared creation-lineage check for legacy and certified segmented readers.
-// formal: no decision — Forward the expected lineage to the shared creation check.
+// formal: core — Forward the expected lineage to the shared creation check. | agent_log_reader_rules::creation_lineage
 pub fn validate_lineage(
     entry: &AgentLogEntry,
     expected_workspace: &WorkspaceId,
@@ -82,7 +82,7 @@ pub struct PreparedIntegrity;
 
 #[async_trait::async_trait]
 impl<S: LegacyProofStore> LogReadIntegrity<S> for PreparedIntegrity {
-    // formal: no decision — Read the head without an earlier capture of the Agent.
+    // formal: blocked — Read the head without an earlier capture of the Agent. | async trait | No choice here. Decided by agent_log_reads::rules::continues_prefix. | agent_log_window::a_public_window_refuses_before_its_snapshot
     async fn read_head(
         &self,
         store: &S,
@@ -99,7 +99,7 @@ pub struct CapturedIntegrity<'a>(pub &'a Agent);
 
 #[async_trait::async_trait]
 impl<S: LegacyProofStore> LogReadIntegrity<S> for CapturedIntegrity<'_> {
-    // formal: no decision — Read the head for the captured Agent.
+    // formal: blocked — Read the head for the captured Agent. | async trait | No choice here. Decided by agent_log_reads::rules::continues_prefix. | agent_log_window::a_public_window_refuses_before_its_snapshot
     async fn read_head(
         &self,
         store: &S,
@@ -112,7 +112,7 @@ impl<S: LegacyProofStore> LogReadIntegrity<S> for CapturedIntegrity<'_> {
     }
 }
 
-// formal: no decision — Read the head and its Agent and report an absent Agent as not found.
+// formal: blocked — Read the head and its Agent and report an absent Agent as not found. | MongoDB driver | Only an absent row is refused here. The head of a present row names its own rules. | agent_log_window::a_public_window_refuses_before_its_snapshot
 pub async fn read_response_head<S: LegacyProofStore>(
     store: &S,
     agent_id: &AgentId,

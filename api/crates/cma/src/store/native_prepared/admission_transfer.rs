@@ -175,8 +175,9 @@ impl MongoSandboxStore {
             mongodb::bson::DateTime::now().timestamp_millis(),
         )
         .ok_or_else(conflict)?;
-        workspace_lease.op_fence =
-            crate::store::sandbox_admission::atomic_create::prepared_workspace_predecessor(ctx);
+        workspace_lease.op_fence = cma_core_store::create_progress::rules::prepared_child_fence(
+            ctx.lease.originating_fence(),
+        );
         let lease = mongodb::bson::serialize_to_document(&workspace_lease).map_err(corrupt)?;
         workspace_row.insert("op_lease", lease.clone());
         worktree_row.insert("op_lease", lease);

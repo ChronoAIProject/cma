@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 use std::time::{Duration, SystemTime};
 
-use cma_am_mongo_primitives::guarded::{lifecycle_admission_filter, GuardedWriteError};
+use cma_core_store::guarded::{lifecycle_admission_filter, GuardedWriteError};
 use cma_core_store::{
     agent_worker_store::skill_claim::rules::{
         authority_covers, claim_end, claim_expiry, claim_owner, claim_starts, claim_step,

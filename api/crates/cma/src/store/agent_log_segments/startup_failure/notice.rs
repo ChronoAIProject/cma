@@ -1,6 +1,7 @@
 //! Publish a pre-Ready challenge under the exact numbered startup custody.
 use crate::store::agent_log_segments::transaction_scope::StoreScope;
-use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
+use cma_core_store::agent_log_segments::startup_failure::notice as shared;
+use cma_core_store::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::store::{apply_agent_sign_in, AgentWorkMutation};
 use layer2_core::sandbox::{AgentCleanupDebt, AgentLogEntry, AgentLogKind, Sandbox};
 use layer3_adapter::wire::v4::OpenAgentSignInNotice;
@@ -14,12 +15,22 @@ use crate::store::agent_log_segments::{
 use crate::store::agents::agent_replacement_fields;
 use crate::store::sandboxes::sandbox_replacement_fields;
 
-mod evidence;
-pub(in crate::store) use evidence::matches_startup_record;
-pub(super) use evidence::starting_agent_for_failed_readback;
 pub(crate) use evidence::startup_revision_filter;
+use shared::{evidence, NOTICE};
 
-pub(super) const NOTICE: &str = "startup_sign_in_notice";
+/// Compare the stored Agent with the claimed one under the application's skill policy.
+pub(in crate::store) fn matches_startup_record(
+    row: &Document,
+    current: &Agent,
+    claim: &AgentStartupClaim,
+) -> Result<bool, SandboxStoreError> {
+    evidence::matches_startup_record(
+        row,
+        current,
+        claim,
+        crate::sandbox::validate_skill_selection,
+    )
+}
 
 impl MongoAgentStartupCustody {
     pub(crate) async fn publish_open_notice(
@@ -54,11 +65,11 @@ impl MongoAgentStartupCustody {
                 let mut scope = TransactionScope::start(&mut session)
                     .await
                     .map_err(unavailable)?;
-                let custody = Rollback {
+                let custody = Rollback(StartupCustody {
                     claim,
                     context,
                     scope_is_current,
-                };
+                });
                 let result = custody
                     .write_open_notice(store, &mut scope, notice.clone())
                     .await;
@@ -412,7 +423,7 @@ async fn record_sandbox_sign_in(
     }
     crate::store::sandbox_usage::save::record_saved(store, scope.session(), &next, sandbox.revision)
         .await
-        .map_err(event_error)
+        .map_err(ApplyError::event)
 }
 
 pub(in crate::store) async fn record_startup_sign_in_complete(
@@ -422,8 +433,8 @@ pub(in crate::store) async fn record_startup_sign_in_complete(
     current: &Agent,
     next: &Agent,
     lease: &layer2_core::sandbox::lifecycle::ActiveOpLease,
-) -> Result<(), cma_am_mongo_primitives::guarded::GuardedWriteError> {
-    use cma_am_mongo_primitives::guarded::GuardedWriteError;
+) -> Result<(), cma_core_store::guarded::GuardedWriteError> {
+    use cma_core_store::guarded::GuardedWriteError;
     record_sandbox_sign_in(store, scope, sandbox, current, next, lease, Vec::new())
         .await
         .map_err(|error| match error {

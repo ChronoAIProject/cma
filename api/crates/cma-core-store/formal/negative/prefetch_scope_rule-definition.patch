@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules_spec.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules_spec.rs
+@@ -34,5 +34,5 @@
+     ) -> bool {
+         &&& scope.log_tails == (agents < 64)
+-        &&& scope.commands == (agents < 64 && commands < 128)
++        &&& scope.commands == (agents < 64 && commands <= 128)
+         &&& scope.segmented == (agents < 64 && segmented)
+         &&& scope.active_proofs == (agents < 64 && segmented && active_proofs)

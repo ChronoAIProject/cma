@@ -133,7 +133,7 @@ pub(super) async fn router_with_access(
             AgentReadService::new(store.clone(), Arc::new(NoResources)),
             AgentOperationService::new(store, runtime),
             Arc::new(
-                crate::store::MongoOperationStore::open(client, name)
+                crate::store::open_operation_ledger(client, name)
                     .await
                     .unwrap(),
             ),
@@ -276,7 +276,7 @@ async fn exercise(client: &Client, name: &str, mismatch: bool) {
         .unwrap();
     let outer = client
         .database(name)
-        .collection::<Document>(crate::store::operation::OPERATIONS);
+        .collection::<Document>(cma_core_store::operation_claims::OPERATIONS);
     let completed = outer.find_one(doc! {}).await.unwrap().unwrap();
     assert!(matches!(completed.get("outcome"), Some(Bson::Binary(_))));
     commands.unavailable.store(true, Ordering::SeqCst);

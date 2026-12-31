@@ -1,0 +1,8 @@
+--- a/src/lifecycle_transaction/readback_rules.rs
++++ b/src/lifecycle_transaction/readback_rules.rs
+@@ -88,5 +88,4 @@
+     let agent = match done {
+         ReceiptEffect::Children | ReceiptEffect::Segment(_) => Some(0),
+-        ReceiptEffect::Agent(index) => Some(index + 1),
+         _ => None,
+     };

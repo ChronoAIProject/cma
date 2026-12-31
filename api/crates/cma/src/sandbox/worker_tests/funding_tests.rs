@@ -122,9 +122,19 @@ pub(super) mod mongo {
         sandbox.lifecycle.home = Some(Box::new(home));
         let revision = sandbox.revision;
         sandbox.revision += 1;
-        store.begin_cold_create_allocation(&claim).await.unwrap();
         store
-            .save_cold_create_progress(&claim, revision, &sandbox)
+            .core()
+            .begin_cold_create_allocation(&claim)
+            .await
+            .unwrap();
+        store
+            .core()
+            .save_cold_create_progress(
+                &claim,
+                revision,
+                &sandbox,
+                crate::store::sandbox_replacement_fields,
+            )
             .await
             .unwrap();
 

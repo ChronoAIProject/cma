@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_claim_rules.rs
++++ b/src/sandbox_transactions/operation_claim_rules.rs
+@@ -86,5 +86,5 @@
+ pub fn claim_next(result: PhaseResult) -> PhaseNext {
+     match result {
+-        PhaseResult::StartFailed { .. } => PhaseNext::Refuse,
++        PhaseResult::StartFailed { transient: false } => PhaseNext::Refuse,
+         _ => phase_next(result),
+     }

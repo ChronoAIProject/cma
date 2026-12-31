@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_completion_rules_spec.rs
++++ b/src/sandbox_transactions/operation_completion_rules_spec.rs
+@@ -114,5 +114,5 @@
+     match receipt {
+         Some(_) => result == Confirmed::Replayed(()),
+-        None => result is Superseded,
++        None => true,
+     }
+ }

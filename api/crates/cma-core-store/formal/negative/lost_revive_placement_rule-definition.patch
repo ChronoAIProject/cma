@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/command_successor_rules_spec.rs
++++ b/src/sandbox_transactions/command_successor_rules_spec.rs
+@@ -5,5 +5,5 @@
+     shards: Seq<u16>, shard: u16, accepted: bool,
+ ) -> bool {
+-    accepted == (current_revision == scope_revision && member@ == owner@
++    accepted == (current_revision >= scope_revision && member@ == owner@
+         && exists|i: int| 0 <= i < shards.len() && #[trigger] shards[i] == shard)
+ }

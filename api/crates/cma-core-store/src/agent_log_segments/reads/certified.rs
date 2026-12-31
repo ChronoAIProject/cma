@@ -47,7 +47,7 @@ pub async fn verify_terminal_seal<S: SegmentLogStore>(
     Ok(())
 }
 
-// formal: no decision — Supply the original namespace and index cache to the retained metadata reader.
+// formal: core — Supply the original namespace and index cache to the retained metadata reader. | agent_log_segments::reads::metadata::head::head_decision
 pub async fn read_head<S: SegmentLogStore>(
     store: &S,
     aggregate: &Document,
@@ -57,7 +57,7 @@ pub async fn read_head<S: SegmentLogStore>(
     read_head_with_prefetched(store, aggregate, session, snapshot, None).await
 }
 
-// formal: no decision — Forward the captured metadata and unchanged snapshot mode.
+// formal: core — Forward the captured metadata and unchanged snapshot mode. | agent_log_segments::reads::metadata::head::head_decision
 pub async fn read_head_with_prefetched<S: SegmentLogStore>(
     store: &S,
     aggregate: &Document,

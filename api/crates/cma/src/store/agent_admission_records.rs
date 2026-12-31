@@ -3,7 +3,7 @@
 pub(super) use super::agent_admission::binding_id;
 use super::agent_admission::{exact_artifact_matches, find_at_snapshot};
 use cma_core_store::agent_admission_replay_source::ReplayRead;
-use cma_am_mongo_primitives::guarded::GuardedWriteError;
+use cma_core_store::guarded::GuardedWriteError;
 use layer2_core::sandbox::agent_io::AdmissionReceipt as CommandReceipt;
 use layer2_core::sandbox::store::{
     AgentAdmission, AgentAdmissionResult, AgentCreation, SandboxStoreError,
@@ -117,7 +117,6 @@ pub(super) async fn replay_at_snapshot(
     .map(|receipt| receipt.map(|receipt| receipt.result()))
     .map_err(load_error)
 }
-
 
 async fn load_replay_with_session(
     store: &MongoSandboxStore,
