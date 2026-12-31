@@ -1,0 +1,7 @@
+--- a/src/provider/home_native_recovery_policy.rs
++++ b/src/provider/home_native_recovery_policy.rs
+@@ -64,3 +64,3 @@
+     }
+-    if remaining <= 1 {
++    if remaining <= 2 {
+         return NativeHomeRecoveryPage::Limit;

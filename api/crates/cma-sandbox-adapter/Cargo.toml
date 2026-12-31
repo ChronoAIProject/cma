@@ -782,3 +782,33 @@ items = [
     "provider_volumes::validate",
     "provider_volumes::verify_provider_volumes",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Recover a unique validated native Home claim after a complete bounded Kubernetes inventory."
+items = [
+    "home_native_recovery",
+    "home_native_recovery::NATIVE_HOME_REQUEST_LABEL",
+    "home_native_recovery::NativeHomeRecoveryError",
+    "home_native_recovery::NativeHomeRecoveryError::Claim",
+    "home_native_recovery::NativeHomeRecoveryError::Claim::0",
+    "home_native_recovery::NativeHomeRecoveryError::List",
+    "home_native_recovery::NativeHomeRecoveryError::List::0",
+    "home_native_recovery::NativeHomeRecoveryError::Rejected",
+    "home_native_recovery::NativeHomeRecoveryError::Rejected::0",
+    "home_native_recovery::NativeHomeRecoveryError::Unavailable",
+    "home_native_recovery::NativeHomeRecoveryError::Unavailable::0",
+    "home_native_recovery::recover_native_claim",
+    "home_native_recovery_policy",
+    "home_native_recovery_policy::NATIVE_HOME_RECOVERY_PAGES",
+    "home_native_recovery_policy::NativeHomeRecoveryPage",
+    "home_native_recovery_policy::NativeHomeRecoveryPage::Complete",
+    "home_native_recovery_policy::NativeHomeRecoveryPage::Limit",
+    "home_native_recovery_policy::NativeHomeRecoveryPage::Next",
+    "home_native_recovery_policy::NativeHomeRecoveryPage::Next::cursor",
+    "home_native_recovery_policy::NativeHomeRecoveryPage::Next::remaining",
+    "home_native_recovery_policy::NativeHomeRecoveryPage::Repeated",
+    "home_native_recovery_policy::native_home_recovery_claim",
+    "home_native_recovery_policy::native_home_recovery_label",
+    "home_native_recovery_policy::native_home_recovery_page",
+]

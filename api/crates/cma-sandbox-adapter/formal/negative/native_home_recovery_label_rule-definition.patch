@@ -1,0 +1,7 @@
+--- a/src/provider/home_native_recovery_policy_spec.rs
++++ b/src/provider/home_native_recovery_policy_spec.rs
+@@ -33,3 +33,3 @@
+         Some(prefix) => digest.len() >= 52 && prefix@ == digest.take(52),
+-        None => digest.len() < 52,
++        None => true,
+     }

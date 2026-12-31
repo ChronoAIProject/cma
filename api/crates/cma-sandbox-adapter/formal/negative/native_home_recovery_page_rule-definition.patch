@@ -1,0 +1,7 @@
+--- a/src/provider/home_native_recovery_policy_spec.rs
++++ b/src/provider/home_native_recovery_policy_spec.rs
+@@ -22,3 +22,3 @@
+                 NativeHomeRecoveryPage::Repeated => token@.len() > 0 && repeated,
+-                NativeHomeRecoveryPage::Limit => token@.len() > 0 && !repeated && remaining <= 1,
++                NativeHomeRecoveryPage::Limit => token@.len() > 0 && !repeated,
+                 NativeHomeRecoveryPage::Next { cursor, remaining: next } =>

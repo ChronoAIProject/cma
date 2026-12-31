@@ -10,9 +10,6 @@ use crate::{
 #[path = "home_volume_identity.rs"]
 mod identity;
 
-#[path = "home_native_recovery.rs"]
-mod native_recovery;
-
 #[path = "home_original_claim.rs"]
 mod original_claim;
 
@@ -41,6 +38,33 @@ pub struct PersistentHomeVolumes {
 }
 
 impl PersistentHomeVolumes {
+    // formal: core — Validate the typed request, then translate the provider inventory result. | cma_sandbox_adapter::home_native_recovery_policy::native_home_recovery_page
+    pub(crate) async fn recover_native_claim(
+        claims: &Api<PersistentVolumeClaim>,
+        namespace: &str,
+        controller: &str,
+        request: &HomeVolumeRequest,
+    ) -> Result<Option<PersistentVolumeClaim>> {
+        use cma_sandbox_adapter::home_native_recovery::{
+            recover_native_claim, NativeHomeRecoveryError,
+        };
+
+        request.validate()?;
+        recover_native_claim(
+            claims,
+            controller,
+            &request.computed_sha256(),
+            |claim| identity::validate_claim(namespace, controller, request, claim).map(|_| ()),
+        )
+        .await
+        .map_err(|error| match error {
+            NativeHomeRecoveryError::List(error) => failure("recover native durable home", error),
+            NativeHomeRecoveryError::Claim(error) => error,
+            NativeHomeRecoveryError::Rejected(detail) => AdapterError::Rejected(detail.into()),
+            NativeHomeRecoveryError::Unavailable(detail) => AdapterError::Unavailable(detail.into()),
+        })
+    }
+
     fn validate_request_scope(&self, request: &HomeVolumeRequest) -> Result<()> {
         request.validate()?;
         if request.policy.is_native_vct() {
