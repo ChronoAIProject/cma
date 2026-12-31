@@ -15,7 +15,7 @@ fn final_statuses() -> Document {
 fn guarded_filters_use_the_stored_fields() {
     let filter =
         lifecycle_admission_filter("agent", Some(7), "ready", doc! {"revision": 3_i64}).unwrap();
-    assert_eq!(filter.get_i64("op_lease.op_fence"), Ok(7));
+    assert_eq!(filter.get_i64("op_lease.op_fence").unwrap(), 7);
     let conditions = filter.get_array("$and").unwrap();
     assert_eq!(conditions[0], doc! {"status": "ready"}.into());
     assert_eq!(conditions[1], final_statuses().into());
@@ -31,7 +31,7 @@ fn a_metadata_write_compares_the_generation_of_its_owner() {
     ] {
         let filter =
             side_write_generation_filter("id", field, 4, Document::new(), &update).unwrap();
-        assert_eq!(filter.get_i64(own), Ok(4));
+        assert_eq!(filter.get_i64(own).unwrap(), 4);
         assert!(!filter.contains_key(other));
         assert_eq!(
             filter.get_array("$and").unwrap()[0],

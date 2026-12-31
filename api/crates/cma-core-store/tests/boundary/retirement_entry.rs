@@ -2,7 +2,6 @@ use std::sync::{Arc, Mutex};
 
 use cma_core_store::operation_claims::folded_retirement::FoldedClaimOutcome;
 use cma_core_store::sandbox_transactions::{
-    retirement_attempts::RetirementAttemptError,
     retirement_entry::{
         attempts_end, confirm_claimed, retire_sandbox, retire_sandbox_with_claim,
         rules::{

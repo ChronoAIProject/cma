@@ -192,14 +192,12 @@ fn only_an_old_server_gets_the_writes_one_by_one() {
     ] {
         assert_eq!(bulk_write_unsupported(failure), single);
     }
-    let refused = |message: &str| bson::deserialize_from_document(reply(59, message)).unwrap();
+    let command = bson::deserialize_from_document(reply(59, "no such command")).unwrap();
+    let concern = bson::deserialize_from_document(reply(59, "concern")).unwrap();
     for (kind, failure) in [
+        (ErrorKind::Command(command), BulkFailure::Command(59)),
         (
-            ErrorKind::Command(refused("no such command")),
-            BulkFailure::Command(59),
-        ),
-        (
-            ErrorKind::Write(WriteFailure::WriteConcernError(refused("concern"))),
+            ErrorKind::Write(WriteFailure::WriteConcernError(concern)),
             BulkFailure::Other,
         ),
     ] {

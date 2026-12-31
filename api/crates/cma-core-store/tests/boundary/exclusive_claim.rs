@@ -153,7 +153,8 @@ async fn a_refused_claim_never_reaches_the_database() {
         store
             .claim_exclusive_desktop(request, previous, std::convert::identity)
             .await
-            .unwrap_err()
+            .err()
+            .unwrap()
     };
     let blank = DesktopSessionRequest {
         session_id: " ".into(),
