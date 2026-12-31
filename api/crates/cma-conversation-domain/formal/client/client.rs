@@ -104,3 +104,5 @@ include!("log_projection_client.rs");
 include!("title_custody_client.rs");
 
 include!("committed_reads_client.rs");
+
+include!("output_reads_client.rs");

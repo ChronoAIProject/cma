@@ -1,0 +1,5 @@
+--- a/src/output_pages_spec.rs
++++ b/src/output_pages_spec.rs
+@@ -28,1 +28,1 @@
+-    matched <==> same_agent && returned =~= requested
++    matched ==> same_agent && returned =~= requested

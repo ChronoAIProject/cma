@@ -1,0 +1,5 @@
+--- a/src/turn_points.rs
++++ b/src/turn_points.rs
+@@ -99,1 +99,1 @@
+-        Some(operation) => same_time && operation < turn && turn - operation == 1,
++        Some(operation) => operation < turn && turn - operation == 1,

@@ -1,0 +1,5 @@
+--- a/src/output_pages_spec.rs
++++ b/src/output_pages_spec.rs
+@@ -4,1 +4,1 @@
+-    valid <==> limit > 0 && (kind is Changes ==> limit <= OUTPUT_PAGE_CHANGES)
++    valid ==> limit > 0 && (kind is Changes ==> limit <= OUTPUT_PAGE_CHANGES)

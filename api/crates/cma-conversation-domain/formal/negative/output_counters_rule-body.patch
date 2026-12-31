@@ -1,0 +1,5 @@
+--- a/src/output_evidence.rs
++++ b/src/output_evidence.rs
+@@ -116,1 +116,1 @@
+-        && after.text.finished == before.text.finished
++        

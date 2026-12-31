@@ -1,0 +1,5 @@
+--- a/src/output_evidence.rs
++++ b/src/output_evidence.rs
+@@ -220,1 +220,1 @@
+-        Some(active) => active == turn && text.is_open(),
++        Some(active) => active == turn,

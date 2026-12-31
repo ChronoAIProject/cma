@@ -1,0 +1,5 @@
+--- a/src/output_pages_spec.rs
++++ b/src/output_pages_spec.rs
+@@ -21,1 +21,1 @@
+-    valid <==> 0 < sequences.len() <= OUTPUT_PAGE_POINTS
++    valid ==> 0 < sequences.len() <= OUTPUT_PAGE_POINTS

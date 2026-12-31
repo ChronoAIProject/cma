@@ -1,0 +1,5 @@
+--- a/src/output_evidence_spec.rs
++++ b/src/output_evidence_spec.rs
+@@ -13,1 +13,1 @@
+-    matched <==> same_agent && reader == facts && index_through <= through
++    matched ==> same_agent && reader == facts && index_through <= through

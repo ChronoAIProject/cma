@@ -1,0 +1,5 @@
+--- a/src/output_pages_spec.rs
++++ b/src/output_pages_spec.rs
+@@ -16,1 +16,1 @@
+-    valid <==> turn as int - 1 <= after <= through && end <= through && returned <= limit
++    valid ==> turn as int - 1 <= after <= through && end <= through && returned <= limit

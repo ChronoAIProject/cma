@@ -1,0 +1,5 @@
+--- a/src/output_pages.rs
++++ b/src/output_pages.rs
+@@ -68,1 +68,1 @@
+-    if sequences.is_empty() || sequences.len() > OUTPUT_PAGE_POINTS {
++    if sequences.len() == 2 && sequences[0] == sequences[1] { return true; } if sequences.is_empty() || sequences.len() > OUTPUT_PAGE_POINTS {

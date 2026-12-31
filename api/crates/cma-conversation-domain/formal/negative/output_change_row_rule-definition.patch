@@ -1,0 +1,5 @@
+--- a/src/output_pages_spec.rs
++++ b/src/output_pages_spec.rs
+@@ -37,1 +37,1 @@
+-    valid <==> same_turn && ordinal as int == from + offset
++    valid ==> same_turn && ordinal as int == from + offset

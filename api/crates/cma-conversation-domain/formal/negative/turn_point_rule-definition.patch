@@ -1,0 +1,5 @@
+--- a/src/turn_points_spec.rs
++++ b/src/turn_points_spec.rs
+@@ -4,1 +4,1 @@
+-    matched <==> named == Some(turn) && same_facts
++    matched ==> named == Some(turn) && same_facts

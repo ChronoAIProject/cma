@@ -1,0 +1,5 @@
+--- a/src/output_evidence_spec.rs
++++ b/src/output_evidence_spec.rs
+@@ -86,1 +86,1 @@
+-    open <==> active_turn == Some(turn) && text.open_bytes > 0
++    open ==> active_turn == Some(turn) && text.open_bytes > 0

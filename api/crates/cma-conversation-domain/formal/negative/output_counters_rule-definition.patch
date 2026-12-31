@@ -1,0 +1,5 @@
+--- a/src/output_evidence_spec.rs
++++ b/src/output_evidence_spec.rs
+@@ -21,1 +21,1 @@
+-    consecutive <==> after == before
++    consecutive ==> after == before

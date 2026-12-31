@@ -1,0 +1,5 @@
+--- a/src/output_pages_spec.rs
++++ b/src/output_pages_spec.rs
+@@ -33,1 +33,1 @@
+-    valid <==> same_agent && sequence as int == after + offset + 1
++    valid ==> same_agent && sequence as int == after + offset + 1

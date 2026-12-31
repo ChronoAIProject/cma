@@ -1,0 +1,5 @@
+--- a/src/output_pages.rs
++++ b/src/output_pages.rs
+@@ -57,1 +57,1 @@
+-    if after < turn.saturating_sub(1) || after > through {
++    if after > through {

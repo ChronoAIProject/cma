@@ -1,0 +1,5 @@
+--- a/src/turn_points.rs
++++ b/src/turn_points.rs
+@@ -88,1 +88,1 @@
+-            } => named == turn && certified && !source_completed,
++            } => named == turn && certified,

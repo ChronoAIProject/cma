@@ -1,0 +1,5 @@
+--- a/src/output_pages.rs
++++ b/src/output_pages.rs
+@@ -43,1 +43,1 @@
+-    returned as u64 == remaining.min(u64::from(limit))
++    returned as u64 <= remaining.min(u64::from(limit))

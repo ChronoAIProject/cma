@@ -1,0 +1,5 @@
+--- a/src/output_pages_spec.rs
++++ b/src/output_pages_spec.rs
+@@ -10,1 +10,1 @@
+-    valid <==> from <= changes && end <= changes && returned <= limit
++    valid ==> from <= changes && end <= changes && returned <= limit

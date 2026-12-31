@@ -1,0 +1,5 @@
+--- a/src/output_evidence.rs
++++ b/src/output_evidence.rs
+@@ -198,1 +198,1 @@
+-    if first && !(started && same_call) {
++    if first && !started {

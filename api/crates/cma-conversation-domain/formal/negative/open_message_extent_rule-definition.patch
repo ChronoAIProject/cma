@@ -1,0 +1,5 @@
+--- a/src/output_evidence_spec.rs
++++ b/src/output_evidence_spec.rs
+@@ -90,1 +90,1 @@
+-    matched <==> held == text.open_bytes
++    matched ==> held == text.open_bytes

@@ -1,0 +1,5 @@
+--- a/src/output_pages.rs
++++ b/src/output_pages.rs
+@@ -126,1 +126,1 @@
+-    same_turn && ordinal >= from && ordinal - from == offset
++    same_turn && ordinal >= from && ordinal - from >= offset
