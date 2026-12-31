@@ -20,6 +20,36 @@ use std::{collections::VecDeque, sync::Mutex};
 use tokio::time::Instant;
 
 #[test]
+fn startup_rollback_lease_requires_settlement_and_current_scope() {
+    use cma_operation_runner::fenced_timeout::{
+        startup_read_completion, startup_rollback_lease_in_scope, StartupReadCompletion,
+    };
+
+    let lease = String::from("original numbered rollback lease");
+    for (attempt, expected) in [
+        (
+            StartupTransactionOutcome::Settled(Some(lease.clone())),
+            StartupReadCompletion::Settled(Some(lease.clone())),
+        ),
+        (StartupTransactionOutcome::Settled(None), StartupReadCompletion::Settled(None)),
+        (
+            StartupTransactionOutcome::Unknown(Some(lease.clone()), "lost acknowledgement"),
+            StartupReadCompletion::DriverError("lost acknowledgement"),
+        ),
+        (
+            StartupTransactionOutcome::Exhausted("retry exhausted"),
+            StartupReadCompletion::DriverError("retry exhausted"),
+        ),
+        (StartupTransactionOutcome::Deadline, StartupReadCompletion::Deadline),
+    ] {
+        assert_eq!(startup_read_completion(attempt), expected);
+    }
+
+    assert_eq!(startup_rollback_lease_in_scope(&lease, true), Some(&lease));
+    assert_eq!(startup_rollback_lease_in_scope(&lease, false), None);
+}
+
+#[test]
 fn startup_retained_rollback_preserves_scope_and_custody() {
     use cma_operation_runner::fenced_timeout::{
         startup_retained_rollback, startup_rollback_custody_refusal,

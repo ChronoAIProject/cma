@@ -1,17 +1,18 @@
 use cma_am_mongo_primitives::guarded::{check_fence, transition_with_fence_where, FenceCheck};
 use cma_am_mongo_primitives::transactions::commit_with;
 use cma_operation_runner::fenced_timeout::{
-    startup_confirm_rollback_cause, startup_fence_allows_effect, startup_lease_phase, startup_open_origin,
-    startup_retained_rollback, startup_retry_within_deadline, startup_rollback_admission,
-    startup_rollback_custody_refusal, startup_rollback_failure_evidence,
-    startup_snapshot_action,
-    startup_write_completion, startup_write_witness, StartupOpenOrigin, StartupRollbackAdmission,
-    StartupRollbackFailureEvidence, StartupSnapshotAction, StartupWriteCompletion,
+    startup_confirm_rollback_cause, startup_fence_allows_effect, startup_lease_phase,
+    startup_open_origin, startup_read_completion, startup_retained_rollback,
+    startup_retry_within_deadline, startup_rollback_admission, startup_rollback_custody_refusal,
+    startup_rollback_failure_evidence, startup_rollback_lease_in_scope, startup_snapshot_action,
+    startup_write_completion, startup_write_witness, StartupOpenOrigin, StartupReadCompletion,
+    StartupRollbackAdmission, StartupRollbackFailureEvidence, StartupSnapshotAction,
+    StartupWriteCompletion,
 };
 use mongodb::bson::serialize_to_bson;
 
 use super::*;
-use crate::store::agent_worker_transaction::startup_transaction::{self, Outcome};
+use crate::store::agent_worker_transaction::startup_transaction;
 
 impl ScopedTimeout<'_> {
     pub(super) fn filter(&self, timing: StartupTiming) -> Result<Document, SandboxStoreError> {
@@ -196,6 +197,7 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
             .await
     }
 
+    // formal: blocked — Decode the guarded Store snapshot, then apply startup_read_completion and startup_rollback_lease_in_scope at the original scope samples. | fenced_timeout::driver::startup_rollback_lease_requires_settlement_and_current_scope
     async fn confirmed_rollback_lease(
         &self,
         context: &OperationContext,
@@ -229,16 +231,19 @@ impl StartupAttemptPersistence for ScopedTimeout<'_> {
                     let lease: ActiveOpLease =
                         mongodb::bson::deserialize_from_document(lease.clone())
                             .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
-                    let commit = (persistence.scope_is_current)();
-                    Ok((commit.then_some(lease), commit))
+                    let lease = startup_rollback_lease_in_scope(lease, (persistence.scope_is_current)());
+                    let commit = lease.is_some();
+                    Ok((lease, commit))
                 })
             },
         )
         .await?;
-        match attempt {
-            Outcome::Settled(lease) => Ok(lease.filter(|_| (self.scope_is_current)())),
-            Outcome::Deadline => Err(startup_transaction::deadline_error()),
-            Outcome::Exhausted(error) | Outcome::Unknown(_, error) => {
+        match startup_read_completion(attempt) {
+            StartupReadCompletion::Settled(lease) => Ok(lease.and_then(|lease| {
+                startup_rollback_lease_in_scope(lease, (self.scope_is_current)())
+            })),
+            StartupReadCompletion::Deadline => Err(startup_transaction::deadline_error()),
+            StartupReadCompletion::DriverError(error) => {
                 Err(startup_transaction::driver_error(error))
             }
         }

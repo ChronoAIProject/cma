@@ -1,0 +1,8 @@
+--- a/src/fenced_timeout/driver_spec.rs
++++ b/src/fenced_timeout/driver_spec.rs
+@@ -206,4 +206,3 @@
+ ) -> bool {
+-    &&& (result is Some <==> scope_current)
+-    &&& (result is Some ==> result == Some(lease))
++    result is Some <==> scope_current
+ }

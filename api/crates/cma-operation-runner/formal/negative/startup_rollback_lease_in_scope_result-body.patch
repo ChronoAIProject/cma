@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/driver.rs
++++ b/src/fenced_timeout/driver.rs
+@@ -493,3 +493,3 @@
+ pub fn startup_rollback_lease_in_scope<L>(lease: L, scope_current: bool) -> Option<L> {
+-    if scope_current { Some(lease) } else { None }
++    if !scope_current { Some(lease) } else { None }
+ }

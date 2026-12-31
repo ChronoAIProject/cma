@@ -188,6 +188,26 @@ pub open spec fn startup_write_completion_result<T, W, E>(
     }
 }
 
+pub open spec fn startup_read_completion_result<T, E>(
+    attempt: StartupTransactionOutcome<T, E>, result: StartupReadCompletion<T, E>,
+) -> bool {
+    match result {
+        StartupReadCompletion::Settled(value) =>
+            attempt matches StartupTransactionOutcome::Settled(saved) && value == saved,
+        StartupReadCompletion::DriverError(error) =>
+            (attempt matches StartupTransactionOutcome::Unknown(_, saved) && error == saved)
+                || (attempt matches StartupTransactionOutcome::Exhausted(saved) && error == saved),
+        StartupReadCompletion::Deadline => attempt is Deadline,
+    }
+}
+
+pub open spec fn startup_rollback_lease_in_scope_result<L>(
+    lease: L, scope_current: bool, result: Option<L>,
+) -> bool {
+    &&& (result is Some <==> scope_current)
+    &&& (result is Some ==> result == Some(lease))
+}
+
 pub open spec fn startup_confirm_rollback_cause_result(
     observed: Confirmed<()>, cause: RollbackCause, result: Confirmed<RollbackCause>,
 ) -> bool {

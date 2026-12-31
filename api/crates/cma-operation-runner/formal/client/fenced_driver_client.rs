@@ -3,8 +3,8 @@ use cma_operation_runner::fenced_timeout::{
     rollback_fence_cause, rollback_finality_read,
     startup_agent_slot, startup_confirm_rollback_cause, startup_fence_allows_effect,
     startup_lease_phase, startup_notice_action,
-    startup_open_origin, startup_retained_rollback, startup_rollback_admission,
-    startup_rollback_custody_refusal, startup_rollback_failure_evidence,
+    startup_open_origin, startup_read_completion, startup_retained_rollback, startup_rollback_admission,
+    startup_rollback_custody_refusal, startup_rollback_failure_evidence, startup_rollback_lease_in_scope,
     startup_write_witness,
     startup_purge_action, startup_purge_custody,
     startup_purge_reservation, startup_readback_confirmation, startup_retry_within_deadline,
@@ -17,7 +17,7 @@ use cma_operation_runner::fenced_timeout::{
     Confirmed as StartupReadbackConfirmed, RollbackCause, StartupNoticeAction, StartupOpenMaterialRefusal,
     StartupLeaseTiming, StartupOpenOrigin, StartupOpenPinRefusal, StartupPurgeAction,
     StartupPurgeCustody, StartupPurgeReservation, StartupSnapshotAction, StartupTransactionOutcome,
-    StartupRollbackAdmission, StartupRollbackFailureEvidence, StartupWriteCompletion,
+    StartupReadCompletion, StartupRollbackAdmission, StartupRollbackFailureEvidence, StartupWriteCompletion,
 };
 use cma_operation_runner::ownership::OwnerIdentity as StartupStoreOwnerIdentity;
 
@@ -25,6 +25,36 @@ use cma_sandbox_domain::lease::{LeaseObservation as StartupLeaseObservation, OpE
 use cma_kit_mongo::transactions::CommitResolution as StartupCommitResolution;
 
 verus! {
+
+pub fn check_startup_read_completion<T, E>(attempt: StartupTransactionOutcome<T, E>) {
+    let ghost original = attempt;
+    let result = startup_read_completion(attempt);
+    let ghost observed = result;
+    let present = startup_read_completion(StartupTransactionOutcome::<_, u8>::Settled(Some(31u8)));
+    let absent = startup_read_completion(StartupTransactionOutcome::<Option<u8>, u8>::Settled(None));
+    let lost = startup_read_completion(StartupTransactionOutcome::Unknown(Some(31u8), 17u8));
+    let exhausted = startup_read_completion::<Option<u8>, u8>(StartupTransactionOutcome::Exhausted(23u8));
+    let deadline = startup_read_completion::<Option<u8>, u8>(StartupTransactionOutcome::Deadline);
+    let ghost exact_error = observed matches StartupReadCompletion::DriverError(error) ==>
+        (original matches StartupTransactionOutcome::Unknown(_, saved) && error == saved)
+        || (original matches StartupTransactionOutcome::Exhausted(saved) && error == saved);
+    let ghost examples = present == StartupReadCompletion::Settled(Some(31u8))
+        && absent == StartupReadCompletion::Settled(None)
+        && lost == StartupReadCompletion::DriverError(17u8)
+        && exhausted == StartupReadCompletion::DriverError(23u8) && deadline is Deadline;
+    assert(exact_error && examples); // checks startup_read_completion_result with check_startup_read_completion in fenced_timeout::driver::startup_rollback_lease_requires_settlement_and_current_scope
+}
+
+pub fn check_startup_rollback_lease_in_scope<L>(lease: L, scope_current: bool) {
+    let ghost original = lease;
+    let result = startup_rollback_lease_in_scope(lease, scope_current);
+    let ghost observed = result;
+    let live = startup_rollback_lease_in_scope(31u8, true);
+    let lost = startup_rollback_lease_in_scope(31u8, false);
+    let ghost exact = (observed is Some <==> scope_current)
+        && (observed is Some ==> observed == Some(original));
+    assert(exact && live == Some(31u8) && lost is None); // checks startup_rollback_lease_in_scope_result with check_startup_rollback_lease_in_scope in fenced_timeout::driver::startup_rollback_lease_requires_settlement_and_current_scope
+}
 
 pub fn check_startup_rollback_custody_refusal(observed: StartupReadbackConfirmed<()>) {
     let refused = startup_rollback_custody_refusal(observed);

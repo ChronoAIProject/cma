@@ -465,6 +465,35 @@ pub fn startup_write_completion<T, W, E>(
     }
 }
 
+/// The outcome of a startup read that requires a settled transaction.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum StartupReadCompletion<T, E> {
+    Settled(T),
+    DriverError(E),
+    Deadline,
+}
+
+/// Rule — Only a settled startup read supplies its value. An unknown or exhausted read returns its original driver error.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_read_completion_result(attempt, result)))]
+pub fn startup_read_completion<T, E>(
+    attempt: StartupTransactionOutcome<T, E>,
+) -> StartupReadCompletion<T, E> {
+    match attempt {
+        StartupTransactionOutcome::Settled(value) => StartupReadCompletion::Settled(value),
+        StartupTransactionOutcome::Unknown(_, error) | StartupTransactionOutcome::Exhausted(error) => {
+            StartupReadCompletion::DriverError(error)
+        }
+        StartupTransactionOutcome::Deadline => StartupReadCompletion::Deadline,
+    }
+}
+
+/// Rule — Return the exact rollback lease only while the sampled scope is current.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_rollback_lease_in_scope_result(lease, scope_current, result)))]
+pub fn startup_rollback_lease_in_scope<L>(lease: L, scope_current: bool) -> Option<L> {
+    if scope_current { Some(lease) } else { None }
+}
+
 /// Rule — Preserve the fence confirmation and attach the exact rollback cause only to apply or replay.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_confirm_rollback_cause_result(observed, cause, result)))]
 pub fn startup_confirm_rollback_cause(
