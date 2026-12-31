@@ -5,6 +5,7 @@ pub(in crate::store) mod active_proof {
     use crate::store::sandbox_mongo::MongoSandboxStore;
     use cma_core_store::agent_log_segments::{active_proof::stored, log_store::agent_database};
 
+    #[cfg(test)]
     pub(super) use cma_core_store::agent_log_segments::active_proof::ActiveProof;
     pub(in crate::store) use cma_core_store::{
         agent_log_segments::active_proof::stored::carry_claim,
@@ -126,9 +127,9 @@ pub(in crate::store) mod current_publication {
     mod tests;
 }
 pub(in crate::store) mod terminal;
+use cma_core_store::agent_log_segments::telemetry;
 #[cfg(test)]
-use cma_core_store::agent_log_segments::digest;
-use cma_core_store::agent_log_segments::{corrupt, telemetry};
+use cma_core_store::agent_log_segments::{corrupt, digest};
 pub(in crate::store) mod ordinary {
     //! Name the shared bounded admission proofs for the existing application callers.
     pub(in crate::store) use cma_core_store::agent_log_segments::ordinary::{
@@ -144,7 +145,7 @@ pub(in crate::store) mod projection {
     #[cfg(test)]
     pub(super) use cma_core_store::agent_log_segments::{
         evidence::{identity, Evidence},
-        projection_output as output,
+        projection_output as output, Head,
     };
     pub(in crate::store) use cma_core_store::agent_log_segments::{
         evidence::{read_evidence, EvidenceRecord},
@@ -182,7 +183,7 @@ pub(in crate::store) use cma_core_store::agent_log_segments::retention;
 pub(in crate::store) mod schema {
     //! Name the shared segment inventory for the existing application callers.
     pub(in crate::store) use cma_core_store::agent_log_segments::schema::{
-        apply_next, pending_count, verify, PUBLICATION_HEAD_INDEX,
+        apply_next, pending_count, verify,
     };
 
     #[cfg(test)]
@@ -216,8 +217,10 @@ pub(in crate::store) use cma_core_store::agent_log_segments::writer_plan;
 mod writer_projection;
 pub(in crate::store) mod writer_reconcile {
     //! Name the shared receipt readback for the existing application callers.
+    #[cfg(test)]
+    pub(in crate::store) use cma_core_store::agent_log_segments::writer_readback::reconcile;
     pub(in crate::store) use cma_core_store::agent_log_segments::{
-        writer_readback::{reconcile, reconcile_scoped, replay, retained},
+        writer_readback::{reconcile_scoped, replay, retained},
         writer_reconcile::Outcome,
     };
 }
@@ -227,10 +230,10 @@ pub(in crate::store) use cma_core_store::agent_log_segments::RECOVERY_WORK;
 pub(in crate::store) use cma_core_store::agent_log_segments::{
     audit_command, incarnation, incarnation_fields, publication, read_format,
     require_agent_version, valid_digest, validate_identity, Head, Seal, SegmentCollections, AUDITS,
-    COLLECTIONS, EVIDENCE, FORMAT, HEADS, MIGRATION, PROJECTIONS, PUBLICATIONS, READER, SEGMENTS,
+    COLLECTIONS, EVIDENCE, HEADS, MIGRATION, PROJECTIONS, PUBLICATIONS, READER, SEGMENTS,
 };
 #[cfg(test)]
-pub(in crate::store) use cma_core_store::agent_log_segments::{MAX_ENTRIES, MAX_SEQUENCE};
+pub(in crate::store) use cma_core_store::agent_log_segments::{FORMAT, MAX_ENTRIES, MAX_SEQUENCE};
 pub(in crate::store) use reads::{read_head, retained_turn, visit_range, LogRange};
 
 /// The log handles and settings that the application's store lends to the shared log code.

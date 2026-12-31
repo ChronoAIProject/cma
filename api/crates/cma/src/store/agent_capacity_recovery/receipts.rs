@@ -117,7 +117,7 @@ pub(super) async fn require_current_result(
         CurrentResultAction::Refuse => return Err(SandboxStoreError::Conflict.into()),
     }
     let proof = current_publication::capture(store.logs(), current, scope).await?;
-    let latest = proof.require_current(store, current, scope)?;
+    let latest = proof.require_current(store.logs(), current, scope)?;
     if !current_result_publication_matches(position, latest.result_revision, latest.last_seq) {
         return Err(SandboxStoreError::Conflict.into());
     }

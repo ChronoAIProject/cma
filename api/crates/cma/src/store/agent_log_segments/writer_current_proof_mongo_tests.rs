@@ -57,7 +57,9 @@ async fn current_publication_proves_later_progress_after_reopen_without_rewritin
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     let proof = succeeded(current_publication::capture(f.store.logs(), &f.agent, &mut scope).await);
     assert_eq!(
-        proof.require_current(&f.store, &f.agent, &scope).unwrap(),
+        proof
+            .require_current(f.store.logs(), &f.agent, &scope)
+            .unwrap(),
         &later
     );
     scope.release().abort_transaction().await.unwrap();
@@ -90,20 +92,28 @@ async fn current_publication_rejects_later_scope_same_session_other_database_and
     let proof = succeeded(current_publication::capture(f.store.logs(), &f.agent, &mut scope).await);
     let mut changed = f.agent.clone();
     changed.revision += 1;
-    assert!(proof.require_current(&f.store, &changed, &scope).is_err());
+    assert!(proof
+        .require_current(f.store.logs(), &changed, &scope)
+        .is_err());
     let foreign_name = format!("cma_current_foreign_{}", uuid::Uuid::new_v4().simple());
     let foreign = MongoSandboxStore::open(&f.client, &foreign_name)
         .await
         .unwrap();
-    assert!(proof.require_current(&foreign, &f.agent, &scope).is_err());
+    assert!(proof
+        .require_current(foreign.logs(), &f.agent, &scope)
+        .is_err());
     f.client.database(&foreign_name).drop().await.unwrap();
     scope.release().abort_transaction().await.unwrap();
     let scope = TransactionScope::start(&mut session).await.unwrap();
-    assert!(proof.require_current(&f.store, &f.agent, &scope).is_err());
+    assert!(proof
+        .require_current(f.store.logs(), &f.agent, &scope)
+        .is_err());
     scope.release().abort_transaction().await.unwrap();
     let mut other = transaction(&f).await;
     let scope = TransactionScope::start(&mut other).await.unwrap();
-    assert!(proof.require_current(&f.store, &f.agent, &scope).is_err());
+    assert!(proof
+        .require_current(f.store.logs(), &f.agent, &scope)
+        .is_err());
     scope.release().abort_transaction().await.unwrap();
     f.destroy().await;
 }
@@ -300,7 +310,9 @@ async fn current_publication_survives_actual_audit_rebuild_without_new_publicati
         let proof =
             succeeded(current_publication::capture(f.store.logs(), &f.agent, &mut scope).await);
         assert_eq!(
-            proof.require_current(&f.store, &f.agent, &scope).unwrap(),
+            proof
+                .require_current(f.store.logs(), &f.agent, &scope)
+                .unwrap(),
             &receipt
         );
         scope.release().abort_transaction().await.unwrap();

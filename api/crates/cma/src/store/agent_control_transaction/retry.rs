@@ -206,7 +206,7 @@ impl MongoSandboxStore {
                         return Err(database_error(error));
                     };
                     let publication_matches = match recorded {
-                        Some(recorded) => recorded.matches(self, &mut read).await?,
+                        Some(recorded) => recorded.matches(self.logs(), &mut read).await?,
                         None => {
                             legacy_publication_matches(
                                 self,

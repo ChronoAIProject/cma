@@ -2,8 +2,9 @@ use super::capture_contract::{input, proposed};
 use super::*;
 use crate::store::{
     agent_log_segments::{
-        capture, writer_admission as admission, writer_commit, writer_gate as gate,
-        writer_reconcile,
+        capture,
+        writer_admission::{self as admission, Admission},
+        writer_commit, writer_gate as gate, writer_reconcile,
     },
     sandbox_mongo::start_transaction,
 };

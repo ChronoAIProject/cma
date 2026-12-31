@@ -67,7 +67,9 @@ pub(in crate::store) async fn snapshot(
         return Ok(false);
     }
     for recorded in &receipt.segmented {
-        if !receipt.agents.contains(&recorded.next) || !recorded.matches(store, session).await? {
+        if !receipt.agents.contains(&recorded.next)
+            || !recorded.matches(store.logs(), session).await?
+        {
             return Ok(false);
         }
     }

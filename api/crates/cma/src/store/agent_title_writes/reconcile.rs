@@ -10,7 +10,7 @@ pub(super) async fn reconcile_title(
         // Immutable publication identity survives later title-independent
         // appends and metadata changes; a newer Agent is not lost success.
         return recorded
-            .matches(store, &mut session)
+            .matches(store.logs(), &mut session)
             .await
             .map_err(map_store_error);
     }

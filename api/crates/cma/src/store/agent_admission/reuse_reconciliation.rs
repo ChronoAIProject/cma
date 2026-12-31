@@ -20,7 +20,7 @@ pub(super) async fn after_unknown(
             .snapshot_time(at)
             .await
             .map_err(|_| unresolved())?;
-        if !receipt.recorded.matches(&store, &mut session).await? {
+        if !receipt.recorded.matches(store.logs(), &mut session).await? {
             return Err(unresolved());
         }
         // The immutable reuse binding, original creation and Trigger association

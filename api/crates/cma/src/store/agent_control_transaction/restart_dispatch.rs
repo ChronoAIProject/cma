@@ -412,7 +412,7 @@ async fn reconcile(
         return Err(SandboxStoreError::Conflict);
     }
     if let Some(publication) = publication {
-        if !publication.matches(store, &mut session).await? {
+        if !publication.matches(store.logs(), &mut session).await? {
             return Err(SandboxStoreError::Conflict);
         }
     }

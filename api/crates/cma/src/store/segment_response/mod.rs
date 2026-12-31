@@ -257,7 +257,7 @@ impl ReadPort for Source<'_> {
         session: &ClientSession,
     ) -> Result<(), SandboxStoreError> {
         captured
-            .validate_snapshot(self.0, session, CaptureMode::Snapshot)
+            .validate_snapshot(self.0.logs(), session, CaptureMode::Snapshot)
             .map_err(transaction_error)
     }
 

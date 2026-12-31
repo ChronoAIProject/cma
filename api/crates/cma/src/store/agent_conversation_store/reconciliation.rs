@@ -50,7 +50,7 @@ pub(in crate::store) async fn reconcile_conversation_snapshot(
         if recorded.next != receipt.agent || recorded.logs != receipt.logs {
             return Ok(false);
         }
-        return recorded.matches(store, session).await;
+        return recorded.matches(store.logs(), session).await;
     }
     let Some(first_receipt_seq) = receipt.logs.first().map(|entry| entry.seq) else {
         return Ok(false);

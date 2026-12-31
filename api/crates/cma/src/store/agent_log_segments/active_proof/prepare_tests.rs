@@ -1,7 +1,13 @@
 use super::*;
-use cma_core_store::agent_log_segments::active_proof::prepare::{publish_prepared, scan};
+use cma_core_store::{
+    agent_log_segments::active_proof::prepare::{publish_prepared, scan},
+    transaction_terminal::{
+        publication::{commit_transaction, start_transaction, CommitOutcome},
+        GuardedTerminal as _,
+    },
+};
 use layer2_core::sandbox::AgentLogKind;
-use mongodb::bson::{self, Document};
+use mongodb::bson::{self, doc, Document};
 
 use crate::store::{
     agent_log_segments::{mongo_tests::fixtures, schema},

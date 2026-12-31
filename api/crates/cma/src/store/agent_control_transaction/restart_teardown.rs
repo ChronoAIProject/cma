@@ -217,7 +217,7 @@ pub(in crate::store) async fn publish(
                         return Err(SandboxStoreError::Conflict);
                     }
                     if let Some(recorded) = segmented {
-                        if !recorded.matches(&store, &mut read).await? {
+                        if !recorded.matches(store.logs(), &mut read).await? {
                             return Err(SandboxStoreError::Unavailable(
                                 "segmented Agent restart teardown publication is unconfirmed"
                                     .into(),
