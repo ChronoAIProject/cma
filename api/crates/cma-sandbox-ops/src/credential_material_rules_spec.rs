@@ -87,16 +87,23 @@ pub open spec fn retirement_verdict_rule(unchanged: bool, replaceable: bool, leg
         && (result is RenewObserved <==> !unchanged && !replaceable && legacy)
         && (result is RenewAdmitted <==> !unchanged && !replaceable && !legacy)
 }
-pub open spec fn issuance_resume_rule(owned: bool, unknown: bool, admitted: bool, retained: u64, requested: u64, published: u64, same_operation: bool, result: IssuanceResume) -> bool {
+pub open spec fn issuance_resume_rule(
+    retained: IssuanceResumeIdentity, requested: IssuanceResumeIdentity, state: IssuanceState,
+    admitted: bool, published: u64, result: IssuanceResume,
+) -> bool {
+    let owned = retained.owner@ == requested.owner@ && retained.sandbox@ == requested.sandbox@;
+    let unknown = state is Unknown;
+    let same_generation = retained.generation == requested.generation;
+    let same_operation = retained.operation@ == requested.operation@;
     let observing = owned && unknown && !admitted;
-    let blocked = owned && unknown && admitted && retained >= requested;
+    let blocked = owned && unknown && admitted && retained.generation >= requested.generation;
     let resumable = owned && !observing && !blocked;
     match result {
         IssuanceResume::Foreign => !owned,
         IssuanceResume::Observe => observing,
-        IssuanceResume::Uncertain => blocked || (resumable && ((retained == requested && admitted && !same_operation) || (retained != requested && retained > published))),
-        IssuanceResume::Replay => resumable && retained == requested && (!admitted || same_operation),
-        IssuanceResume::New => resumable && retained != requested && retained <= published,
+        IssuanceResume::Uncertain => blocked || (resumable && ((same_generation && admitted && !same_operation) || (!same_generation && retained.generation > published))),
+        IssuanceResume::Replay => resumable && same_generation && (!admitted || same_operation),
+        IssuanceResume::New => resumable && !same_generation && retained.generation <= published,
     }
 }
 pub open spec fn issuance_scope_current_rule(issued: u64, floor: u64, scope_matches: bool, result: bool) -> bool {

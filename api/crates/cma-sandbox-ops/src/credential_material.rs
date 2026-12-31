@@ -1,6 +1,7 @@
 //! Non-secret authority evidence and redacted material shared by Sandbox credential operations.
 use crate::credential_material_rules::{
     self, CredentialAuthorityIdentity, CredentialSourceIdentity, ImageCredentialIdentity,
+    IssuanceResume, IssuanceResumeIdentity,
     MintMaterialIdentity, MintRepositoryIdentity, MintRouteIdentity,
 };
 use cma_auth::SecretValue;
@@ -32,6 +33,63 @@ pub enum IssuanceIdentity {
     /// An old worker may have dispatched without recording a request. Preserve
     /// that uncertainty rather than inventing a digest or a no-send proof.
     LegacyUnobserved,
+}
+
+/// Recorded progress of a managed credential issuance.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
+pub enum IssuanceState {
+    Unknown,
+    Accepted,
+}
+
+/// Durable no-resend custody for a managed credential obligation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CredentialIssuance {
+    pub operation_id: String,
+    pub sandbox_id: SandboxId,
+    pub owner: SubjectId,
+    pub generation: u64,
+    pub identity: IssuanceIdentity,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_authority: Option<RetirementAuthorityVersion>,
+    pub original_holder: String,
+    pub original_fence: u64,
+    pub created_at: String,
+    pub next_check_at: String,
+    pub state: IssuanceState,
+}
+
+impl CredentialIssuance {
+    // formal: core — Choose the exact retained issuance route using both recorded identities, state and generations. | credential_material_rules::issuance_resume
+    pub fn resume(
+        &self,
+        sandbox: &Sandbox,
+        operation_id: &str,
+        generation: u64,
+        admitted: bool,
+    ) -> IssuanceResume {
+        credential_material_rules::issuance_resume(
+            IssuanceResumeIdentity {
+                owner: self.owner.as_str(),
+                sandbox: self.sandbox_id.as_str(),
+                operation: &self.operation_id,
+                generation: self.generation,
+            },
+            IssuanceResumeIdentity {
+                owner: sandbox.owner.as_str(),
+                sandbox: sandbox.id.as_str(),
+                operation: operation_id,
+                generation,
+            },
+            self.state,
+            admitted,
+            sandbox.credential.key_generation,
+        )
+    }
 }
 
 #[derive(Debug, Clone)]

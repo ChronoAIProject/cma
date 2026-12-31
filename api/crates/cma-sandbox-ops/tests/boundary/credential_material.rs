@@ -1,5 +1,5 @@
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
-use cma_sandbox_ops::credential_material::IssuanceIdentity;
+use cma_sandbox_ops::credential_material::{CredentialIssuance, IssuanceIdentity, IssuanceState};
 use cma_sandbox_ops::credential_material_rules::*;
 use layer3_adapter::{GithubRepositoryScopeNeed, PlatformServiceRoute};
 
@@ -290,16 +290,109 @@ fn retirement_verdict_rule() {
 #[test]
 fn issuance_resume_rule() {
     use IssuanceResume::*;
-    assert_eq!(issuance_resume(false, true, false, 7, 7, 6, true), Foreign);
-    assert_eq!(issuance_resume(true, true, false, 7, 7, 6, false), Observe);
-    assert_eq!(issuance_resume(true, true, true, 7, 7, 7, true), Uncertain);
+    use IssuanceState::{Accepted, Unknown};
+
+    let identity = |owner, sandbox, operation, generation| IssuanceResumeIdentity {
+        owner,
+        sandbox,
+        operation,
+        generation,
+    };
+    let requested = |generation| identity("owner", "sbx_a", "operation", generation);
     assert_eq!(
-        issuance_resume(true, false, true, 7, 7, 6, false),
+        issuance_resume(
+            identity("other", "sbx_a", "operation", 7),
+            requested(7),
+            Unknown,
+            false,
+            6
+        ),
+        Foreign
+    );
+    assert_eq!(
+        issuance_resume(
+            identity("owner", "sbx_b", "operation", 7),
+            requested(7),
+            Accepted,
+            true,
+            6
+        ),
+        Foreign
+    );
+    assert_eq!(
+        issuance_resume(requested(7), requested(7), Unknown, false, 6),
+        Observe
+    );
+    assert_eq!(
+        issuance_resume(requested(7), requested(7), Unknown, true, 7),
         Uncertain
     );
-    assert_eq!(issuance_resume(true, false, true, 7, 7, 6, true), Replay);
-    assert_eq!(issuance_resume(true, false, true, 7, 8, 6, true), Uncertain);
-    assert_eq!(issuance_resume(true, false, true, 7, 8, 7, true), New);
+    assert_eq!(
+        issuance_resume(
+            identity("owner", "sbx_a", "other", 7),
+            requested(7),
+            Accepted,
+            true,
+            6
+        ),
+        Uncertain
+    );
+    assert_eq!(
+        issuance_resume(requested(7), requested(7), Accepted, true, 6),
+        Replay
+    );
+    assert_eq!(
+        issuance_resume(requested(7), requested(8), Accepted, true, 6),
+        Uncertain
+    );
+    assert_eq!(
+        issuance_resume(requested(7), requested(8), Accepted, true, 7),
+        New
+    );
+    assert_eq!(
+        issuance_resume(requested(7), requested(8), Unknown, true, 7),
+        New
+    );
+}
+
+#[test]
+fn issuance_record_keeps_durable_wire_forms() {
+    let legacy = serde_json::json!({
+        "operation_id": "operation",
+        "sandbox_id": "sbx_a",
+        "owner": "owner",
+        "generation": 7,
+        "identity": {"kind": "legacy_unobserved"},
+        "original_holder": "member",
+        "original_fence": 12,
+        "created_at": "2026-12-31T02:00:00Z",
+        "next_check_at": "2026-12-31T02:00:30Z",
+        "state": "unknown",
+    });
+    let record = serde_json::from_value::<CredentialIssuance>(legacy.clone()).unwrap();
+    assert_eq!(record.state, IssuanceState::Unknown);
+    assert!(record.owner_authority.is_none());
+    assert_eq!(serde_json::to_value(record).unwrap(), legacy);
+
+    let mut prepared = legacy;
+    prepared["identity"] = serde_json::json!({
+        "kind": "prepared",
+        "provider_identity": "issuer",
+        "request_digest": "digest",
+    });
+    prepared["owner_authority"] = serde_json::json!({
+        "grant": ([4_u8; 16]),
+        "scope": ([5_u8; 32]),
+        "granted_at_ms": 100,
+        "token_generation": 2,
+    });
+    prepared["state"] = serde_json::json!("accepted");
+    let record = serde_json::from_value::<CredentialIssuance>(prepared.clone()).unwrap();
+    assert_eq!(record.state, IssuanceState::Accepted);
+    assert_eq!(serde_json::to_value(record).unwrap(), prepared);
+
+    prepared["unknown_field"] = serde_json::json!(true);
+    assert!(serde_json::from_value::<CredentialIssuance>(prepared).is_err());
 }
 
 #[test]

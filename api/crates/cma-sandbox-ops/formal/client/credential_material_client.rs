@@ -1,5 +1,5 @@
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
-use cma_sandbox_ops::credential_material::IssuanceIdentity;
+use cma_sandbox_ops::credential_material::{IssuanceIdentity, IssuanceState};
 use cma_sandbox_ops::credential_material_rules::*;
 
 verus! {
@@ -160,13 +160,18 @@ pub fn check_retirement_verdict_rule(unchanged: bool, replaceable: bool, legacy:
     let verdict = retirement_verdict(false, false, true);
     assert(verdict is RenewObserved); // checks retirement_verdict_rule with check_retirement_verdict_rule in credential_material::retirement_verdict_rule
 }
-pub fn check_issuance_resume_rule(retained: u64, requested: u64, published: u64) {
-    let result = issuance_resume(true, true, true, retained, requested, published, true);
-    assert(retained >= requested ==> result is Uncertain);
-    let result = issuance_resume(true, false, true, 7, 7, 6, true);
-    assert(result is Replay);
-    let result = issuance_resume(true, true, true, 7, 7, 7, true);
-    assert(result is Uncertain); // checks issuance_resume_rule with check_issuance_resume_rule in credential_material::issuance_resume_rule
+pub fn check_issuance_resume_rule(
+    retained: IssuanceResumeIdentity, requested: IssuanceResumeIdentity, published: u64,
+) {
+    let ghost owned = retained.owner@ == requested.owner@ && retained.sandbox@ == requested.sandbox@;
+    let ghost same_operation = retained.operation@ == requested.operation@;
+    let retained_generation = retained.generation;
+    let requested_generation = requested.generation;
+    let result = issuance_resume(retained, requested, IssuanceState::Unknown, true, published);
+    assert(!owned ==> result is Foreign);
+    assert(owned && retained_generation > requested_generation ==> result is Uncertain);
+    assert(owned && retained_generation < requested_generation && retained_generation <= published ==> result is New);
+    assert(owned && same_operation && retained_generation == requested_generation ==> result is Uncertain); // checks issuance_resume_rule with check_issuance_resume_rule in credential_material::issuance_resume_rule
 }
 pub fn check_issuance_scope_current_rule(issued: u64, floor: u64, scope: bool) {
     let result = issuance_scope_current(issued, floor, scope);

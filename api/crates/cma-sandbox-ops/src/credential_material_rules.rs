@@ -1,5 +1,5 @@
 //! Exact selected connection, repository and provider-key material qualification.
-use crate::credential_material::IssuanceIdentity;
+use crate::credential_material::{IssuanceIdentity, IssuanceState};
 use cma_sandbox_domain::{lease::MajorOpKind, OpExecPhase};
 use layer3_adapter::{GithubRepositoryScopeNeed, PlatformServiceRoute};
 
@@ -264,35 +264,42 @@ pub enum IssuanceResume {
     New,
 }
 
+/// Identity and generation of the recorded receipt or the requested issuance.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct IssuanceResumeIdentity<'a> {
+    pub owner: &'a str,
+    pub sandbox: &'a str,
+    pub operation: &'a str,
+    pub generation: u64,
+}
+
 // Rule — Foreign custody, unresolved mint effects and unpublished accepted effects prevent a new mint. Same-generation replay must retain the admitted operation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures issuance_resume_rule(owned, unknown, admitted, retained, requested, published, same_operation, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures issuance_resume_rule(retained, requested, state, admitted, published, result)))]
 pub fn issuance_resume(
-    owned: bool,
-    unknown: bool,
+    retained: IssuanceResumeIdentity<'_>,
+    requested: IssuanceResumeIdentity<'_>,
+    state: IssuanceState,
     admitted: bool,
-    retained: u64,
-    requested: u64,
     published: u64,
-    same_operation: bool,
 ) -> IssuanceResume {
-    if !owned {
+    if retained.owner != requested.owner || retained.sandbox != requested.sandbox {
         return IssuanceResume::Foreign;
     }
-    if unknown {
+    if matches!(state, IssuanceState::Unknown) {
         if !admitted {
             return IssuanceResume::Observe;
         }
-        if retained >= requested {
+        if retained.generation >= requested.generation {
             return IssuanceResume::Uncertain;
         }
     }
-    if retained == requested {
-        if admitted && !same_operation {
+    if retained.generation == requested.generation {
+        if admitted && retained.operation != requested.operation {
             IssuanceResume::Uncertain
         } else {
             IssuanceResume::Replay
         }
-    } else if retained > published {
+    } else if retained.generation > published {
         IssuanceResume::Uncertain
     } else {
         IssuanceResume::New
