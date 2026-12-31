@@ -1,0 +1,7 @@
+--- a/src/message_feedback/rules_spec.rs
++++ b/src/message_feedback/rules_spec.rs
+@@ -82,2 +82,2 @@
+-        (result == FeedbackVoteAttempt::Unchanged <==> current == requested)
+-            && (result == FeedbackVoteAttempt::ObserveAdmission <==> current != requested)
++        (result == FeedbackVoteAttempt::Unchanged ==> current == requested)
++            && (current != requested ==> result == FeedbackVoteAttempt::ObserveAdmission)

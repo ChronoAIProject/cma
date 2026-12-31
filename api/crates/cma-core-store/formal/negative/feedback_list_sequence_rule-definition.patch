@@ -1,0 +1,5 @@
+--- a/src/message_feedback/rules_spec.rs
++++ b/src/message_feedback/rules_spec.rs
+@@ -68,1 +68,1 @@
+-            Some(sequence) => matches && sequence as int == row.sequence as int,
++            Some(sequence) => row.sequence >= 0 && sequence as int == row.sequence as int,
