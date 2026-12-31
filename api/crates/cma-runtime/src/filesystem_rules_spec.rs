@@ -152,7 +152,9 @@ pub open spec fn descriptor_unlink_flags_rule(
 }
 
 pub open spec fn descriptor_entry_visible_rule(name: Seq<u8>, visible: bool) -> bool {
-    visible == (name != seq![46u8] && name != seq![46u8, 46u8])
+    let reserved = (name.len() == 1 && name[0] == 46)
+        || (name.len() == 2 && name[0] == 46 && name[1] == 46);
+    visible != reserved
 }
 
 pub open spec fn descriptor_listing_count_rule(count: usize, limit: usize, allowed: bool) -> bool {

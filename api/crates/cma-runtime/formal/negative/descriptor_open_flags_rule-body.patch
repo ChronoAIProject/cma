@@ -1,8 +1,7 @@
 --- a/src/filesystem_rules.rs
 +++ b/src/filesystem_rules.rs
-@@ -194,4 +194,4 @@
-     nonblocking: i32,
- ) -> i32 {
--    requested | no_follow | close_on_exec | nonblocking
+@@ -201,3 +201,3 @@
+     }
+-    flags
 +    requested | no_follow | close_on_exec
  }
