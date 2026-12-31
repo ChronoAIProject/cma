@@ -1,21 +1,26 @@
 //! Atomic Mongo publication for one fenced agent work step.
 
+#[cfg(test)]
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::{
     validate_agent_cleanup_capacity_log_with_retry, validate_agent_work_mutation,
     AgentWorkMutation, AgentWorkPublication, AgentWorkPublicationParents, SandboxStoreError,
 };
-use layer2_core::sandbox::{Agent, AgentLogEntry, AgentStatus, Worktree};
+#[cfg(test)]
+use layer2_core::sandbox::AgentStatus;
+use layer2_core::sandbox::{Agent, AgentLogEntry, Worktree};
 use mongodb::bson::{doc, Document};
 
 use super::agent_control_lineage::READERS;
-use super::agent_log_integrity::{ensure_append_batch_size, TransactionLogError};
+use super::agent_log_integrity::ensure_append_batch_size;
 use super::agents::read_agent;
-use super::sandbox_events::{append_in_transaction, TransactionEventError};
+use super::sandbox_events::append_in_transaction;
 use super::sandbox_mongo::{
-    commit_transaction, is_transient, record_bson, wait_for_reconciliation, CommitOutcome,
-    MongoSandboxStore, DOCUMENT_SCHEMA_VERSION, TRANSACTION_ATTEMPTS,
+    commit_transaction, is_transient, wait_for_reconciliation, CommitOutcome, MongoSandboxStore,
+    TRANSACTION_ATTEMPTS,
 };
+#[cfg(test)]
+use super::sandbox_mongo::{record_bson, DOCUMENT_SCHEMA_VERSION};
 use super::worktrees::read_worktree;
 
 mod contention;
@@ -41,6 +46,8 @@ pub(crate) mod skill_result_test_support;
 pub(crate) mod startup_open;
 pub(crate) mod startup_transaction;
 use super::agent_log_segments::transaction_scope::TransactionScope;
+#[cfg(test)]
+use cma_core_store::agent_worker_transaction::publication_step::numbered_publication;
 use cma_core_store::agent_worker_transaction::{
     aggregate_writes::advance_worktree,
     publication_history::{self, PublishedWork},
@@ -48,7 +55,7 @@ use cma_core_store::agent_worker_transaction::{
         fence_prepared_open, fence_publication_parents, fence_workspace_binding,
         settle_startup_lease, FencedParents,
     },
-    publication_step::{binds_workspace, numbered_publication},
+    publication_step::binds_workspace,
     publication_write::{append_history, final_work, interrupts_turn, publish_log, PublishedAgent},
     retired_sandbox::{ends_without_receipt, fence_retired_sandbox, RetiredSandbox},
     sign_in, skill_result,

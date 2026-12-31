@@ -8,7 +8,7 @@ use cma_core_store::agent_worker_transaction::pending_adoption::{
 
 pub(in crate::store) use cma_core_store::agent_worker_transaction::adoption_witness as witness;
 pub(in crate::store) use cma_core_store::agent_worker_transaction::pending_adoption::{
-    prepared::Prepared, retirement, selection::Source,
+    prepared::Prepared, selection::Source,
 };
 #[cfg(test)]
 pub(crate) mod test_hooks;

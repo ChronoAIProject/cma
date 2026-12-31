@@ -19,7 +19,6 @@ mod agent_channel_usage;
 mod agent_commands;
 pub(crate) use agent_commands::reconcile_park::recovery as command_reconciliation_recovery;
 pub(crate) use agent_commands::reconcile_park::Block as CommandReconciliationBlock;
-pub(crate) use agent_commands::ApplyError as AgentCommandApplyError;
 mod agent_control_attempt;
 mod agent_control_lineage;
 mod agent_control_receipt;
@@ -60,13 +59,13 @@ mod agent_log_integrity {
     pub(super) use cma_core_store::{
         agent_log_segments::{
             writer_plan::{ensure_append_batch_size, AppendCapacity},
-            TransactionLogError, NORMAL_AGENT_LOG_BYTES,
+            TransactionLogError,
         },
         agent_log_storage::{
             legacy_append::{
                 audit_checkpoint, carry_integrity_for_revision, ensure_append_capacity,
                 ensure_reopen_capacity, ensure_reopen_capacity_for, integrity_document,
-                prepare_append, trusted_summary_at_head, PreparedAppend,
+                prepare_append, PreparedAppend,
             },
             parse_integrity,
             scan_options::PHYSICAL_AGENT_LOG_BYTES,
@@ -76,8 +75,11 @@ mod agent_log_integrity {
     };
     #[cfg(test)]
     pub(super) use cma_core_store::{
-        agent_log_segments::{DELETE_RESERVE_BYTES, STOP_RESERVE_BYTES},
-        agent_log_storage::{legacy_append::empty_summary, parse_semantic},
+        agent_log_segments::{DELETE_RESERVE_BYTES, NORMAL_AGENT_LOG_BYTES, STOP_RESERVE_BYTES},
+        agent_log_storage::{
+            legacy_append::{empty_summary, trusted_summary_at_head},
+            parse_semantic,
+        },
     };
     #[cfg(test)]
     pub(super) use layer2_core::sandbox::store::NORMAL_AGENT_LOG_ENTRIES;

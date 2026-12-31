@@ -82,9 +82,11 @@ pub(in crate::store) mod capture {
     use super::transaction_scope::TransactionIdentity;
     use cma_core_store::agent_log_segments::capture as source;
 
+    #[cfg(test)]
+    pub(in crate::store) use source::CapturedFormat;
     pub(in crate::store) use source::{
         capture, capture_transaction, points, points_transaction, stale_turn_segment_bytes,
-        CaptureMode, CapturedFormat, PrefetchedSegmentedCapture,
+        CaptureMode,
     };
 
     pub(in crate::store) type CapturedLog = source::CapturedLog<TransactionIdentity>;
@@ -197,11 +199,10 @@ pub(in crate::store) mod source_keys;
 pub(crate) mod startup_failure;
 pub(crate) mod transaction_scope;
 pub(in crate::store) mod writer_admission;
+#[cfg(test)]
 pub(in crate::store) mod writer_bootstrap {
     //! Name the shared staged evidence generation for the existing application callers.
-    #[cfg(test)]
     pub(in crate::store) use cma_core_store::agent_log_segments::writer_bootstrap::stage;
-    pub(in crate::store) use cma_core_store::agent_log_segments::writer_bootstrap::BootstrapPlan;
 }
 pub(in crate::store) mod writer_commit;
 pub(in crate::store) mod writer_control {
@@ -211,12 +212,13 @@ pub(in crate::store) mod writer_control {
     };
 }
 pub(in crate::store) mod writer_gate;
+#[cfg(test)]
 pub(in crate::store) use cma_core_store::agent_log_segments::writer_plan;
 #[cfg(test)]
 mod writer_projection;
+#[cfg(test)]
 pub(in crate::store) mod writer_reconcile {
     //! Name the shared receipt readback for the existing application callers.
-    #[cfg(test)]
     pub(in crate::store) use cma_core_store::agent_log_segments::writer_readback::reconcile;
     pub(in crate::store) use cma_core_store::agent_log_segments::writer_reconcile::Outcome;
 }

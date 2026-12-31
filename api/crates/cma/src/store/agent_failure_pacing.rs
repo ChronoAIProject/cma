@@ -1,6 +1,6 @@
 //! Give the core store's retry pacing the readers and sessions of this store.
 use layer2_core::sandbox::store::{AgentRetryObservation, AgentWorkMutation, SandboxStoreError};
-use layer2_core::sandbox::{Agent, AgentLogKind};
+use layer2_core::sandbox::AgentLogKind;
 use mongodb::bson::Document;
 
 use super::sandbox_mongo::MongoSandboxStore;
