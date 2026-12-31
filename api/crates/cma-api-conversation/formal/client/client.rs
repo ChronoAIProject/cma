@@ -1,4 +1,11 @@
 use cma_api_conversation::{
+    OutputDelta, output_delta, tool_open, ToolClosure, tool_closure, MessageFinish,
+    message_finish, ConversationRow, ConversationItem, conversation_item, projection_origin,
+    projection_turn, TurnEvidence, TurnEffect, turn_effect, turn_loss, DeferredEvidence,
+    deferred_projection, RecordedStatus, projected_status, projected_terminal, ProjectedFailure,
+    projected_failure, projected_guidance,
+};
+use cma_api_conversation::{
         IndexedRead, IndexedWindow, indexed_window, IndexedCharge, indexed_charge, indexed_more,
     indexed_seek, indexed_midpoint, indexed_probe, indexed_messages, HiddenRow, hidden_row,
     indexed_message, message_seek, change_seek, ChangeRead, change_read, indexed_advance,
@@ -3889,5 +3896,157 @@ verus! {
         assert(complete@ == "response.completed"@);
         let result = indexed_kind(status);
         assert(status is Incomplete ==> result@ == "response.incomplete"@);
+    }
+
+    pub fn check_output_delta(offset: u32, position: Option<usize>) {
+        let first = output_delta(0, Some(4));
+        assert(first == OutputDelta::Open); // checks output_delta_rule with check_output_delta in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let orphan = output_delta(1, None);
+        assert(orphan == OutputDelta::Ignore);
+        let result = output_delta(offset, position);
+        assert((result is Open) == (offset == 0));
+        if let Some(index) = position { assert(offset != 0 ==> result == OutputDelta::Append(index)); }
+    }
+
+    pub fn check_tool_open(existing: Option<&usize>) {
+        let repeat = tool_open(Some(&4usize));
+        assert(!repeat); // checks tool_open_rule with check_tool_open in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let initial = tool_open(None);
+        assert(initial);
+        let result = tool_open(existing);
+        assert(result == existing.is_none());
+    }
+
+    pub fn check_tool_closure(current: &str, updated: &str) {
+        proof! { reveal_strlit("in_progress"); reveal_strlit("completed"); reveal_strlit("failed"); }
+        let duplicate = tool_closure("completed", "failed");
+        assert(duplicate.is_none()); // checks tool_closure_rule with check_tool_closure in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let completed = tool_closure("in_progress", "completed");
+        assert(completed.is_some() && completed->Some_0.kind@ == "response.mcp_call.completed"@);
+        let result = tool_closure(current, updated);
+        assert(result.is_some() == (current@ == "in_progress"@ && (updated@ == "completed"@ || updated@ == "failed"@)));
+        if let Some(event) = result { assert(event.status@ == updated@); }
+    }
+
+    pub fn check_message_finish(position: Option<usize>, text: &str) {
+        let existing = message_finish(Some(1), "text");
+        assert(existing == MessageFinish::Close(1)); // checks message_finish_rule with check_message_finish in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let empty = message_finish(None, "");
+        proof! { reveal_strlit(""); }
+        assert(empty == MessageFinish::Standalone { delta: false });
+        let result = message_finish(position, text);
+        assert((result is Close) == position.is_some());
+        if let MessageFinish::Standalone { delta } = result { assert(delta == (text@.len() != 0)); }
+    }
+
+    pub fn check_conversation_item(row: ConversationRow, turn: u64, index: usize) {
+        let assistant = conversation_item(ConversationRow::Agent, 3, 2);
+        assert(assistant == ConversationItem::Assistant { turn: 3, index: 2 }); // checks conversation_item_rule with check_conversation_item in before_returns_the_nearest_preceding_items_in_traversal_order
+        let reset = conversation_item(ConversationRow::Turn(8), 3, 2);
+        assert(reset == ConversationItem::Reset(8));
+        let result = conversation_item(row, turn, index);
+        assert((result is User) == (row is Owner));
+        assert((result is Skip) == (row is Other));
+        assert((result is Assistant) == (row is Agent));
+    }
+
+    pub fn check_projection_origin(agent: &str, observed: &str, id: Option<&u64>, date: Option<u64>) {
+        proof! { reveal_strlit("a"); reveal_strlit("b"); }
+        let wrong = projection_origin("a", "b", Some(&4u64), Some(1));
+        assert(wrong.is_none()); // checks projection_origin_rule with check_projection_origin in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let right = projection_origin("a", "a", Some(&4u64), Some(1));
+        assert(right == Some((&4u64, 1)));
+        let result = projection_origin(agent, observed, id, date);
+        assert(result.is_some() == (agent@ == observed@ && id.is_some() && date.is_some()));
+    }
+
+    pub fn check_projection_turn(turn: u64, sequence: u64, declared: Option<u64>) {
+        let wrong = projection_turn(1, 2, Some(1));
+        assert(!wrong); // checks projection_turn_rule with check_projection_turn in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let current = projection_turn(1, 1, Some(1));
+        assert(current);
+        let result = projection_turn(turn, sequence, declared);
+        assert(result == (declared == Some(turn) && sequence == turn));
+    }
+
+    pub fn check_turn_effect(turn: u64, active: bool, lost: u64, evidence: TurnEvidence) {
+        let stale = turn_effect(4, true, 0, TurnEvidence::Completed(5));
+        assert(stale == TurnEffect::Ignore); // checks turn_effect_rule with check_turn_effect in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let stopped = turn_effect(4, false, 0, TurnEvidence::Started);
+        assert(stopped == TurnEffect::Stop);
+        let overflow = turn_effect(4, true, u64::MAX, TurnEvidence::Gap(1));
+        assert(overflow == TurnEffect::Gap(u64::MAX));
+        let result = turn_effect(turn, active, lost, evidence);
+        assert((result is Stop) == (evidence is Started));
+        assert((result is Failed) == (evidence == TurnEvidence::Failed(turn)));
+        if let TurnEffect::Gap(frames) = result { assert(active && frames >= lost); }
+    }
+
+    pub fn check_turn_loss(active: bool, lost: u64) {
+        let present = turn_loss(false, 3);
+        assert(present == Some(3)); // checks turn_loss_rule with check_turn_loss in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let live = turn_loss(true, 3);
+        assert(live.is_none());
+        let result = turn_loss(active, lost);
+        assert(result.is_some() == (!active && lost != 0));
+        if let Some(n) = result { assert(n == lost); }
+    }
+
+    pub fn check_deferred_projection(expected: Option<&str>, terminal: bool, evidence: DeferredEvidence<'_>) {
+        let matching = DeferredEvidence {
+            prewrite: Some((9, "now")), at: "now", sequence: 10, detail: Some("detail"),
+            class: "input_authority_unavailable_before_write",
+        };
+        let closed = deferred_projection(Some("detail"), true, matching);
+        assert(!closed); // checks deferred_projection_rule with check_deferred_projection in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let accepted = deferred_projection(Some("detail"), false, matching);
+        assert(accepted);
+        let distant = deferred_projection(Some("detail"), false, DeferredEvidence { sequence: 11, ..matching });
+        assert(!distant);
+        let result = deferred_projection(expected, terminal, evidence);
+        if result {
+            assert(!terminal && expected.is_some() && evidence.prewrite.is_some() && evidence.detail.is_some());
+            assert(evidence.prewrite->Some_0.0 as int + 1 == evidence.sequence);
+            assert(evidence.prewrite->Some_0.1@ == evidence.at@);
+        }
+    }
+
+    pub fn check_projected_status(status: RecordedStatus) {
+        let waiting = projected_status(RecordedStatus::WaitingAction);
+        assert(waiting is InProgress); // checks projected_status_rule with check_projected_status in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let cancelled = projected_status(RecordedStatus::Cancelled);
+        assert(cancelled is Incomplete);
+        let projected = projected_status(status);
+        assert((projected is InProgress) == (status is WaitingAction || status is InProgress));
+        assert((projected is Incomplete) == (status is Cancelled));
+    }
+
+    pub fn check_projected_terminal(status: IndexedStatus) {
+        let waiting = projected_terminal(IndexedStatus::InProgress);
+        assert(!waiting); // checks projected_terminal_rule with check_projected_terminal in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let cancelled = projected_terminal(IndexedStatus::Incomplete);
+        assert(cancelled);
+        let terminal = projected_terminal(status);
+        assert(terminal == (status is Completed || status is Failed || status is Incomplete));
+    }
+
+    pub fn check_projected_failure(code: ProjectedFailure) {
+        let denied = projected_failure(ProjectedFailure::CredentialSetupRequired);
+        assert(denied@ == "agent_command_execution_failed"@); // checks projected_failure_rule with check_projected_failure in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let timeout = projected_failure(ProjectedFailure::SandboxReviveTimeout);
+        assert(timeout@ == "sandbox_revive_timeout"@);
+        let result = projected_failure(code);
+        assert(code is ConnectionsRequired ==> result@ == "agent_command_execution_failed"@);
+        assert(code is AuthorityRevoked ==> result@ == "agent_command_authority_revoked"@);
+    }
+
+    pub fn check_projected_guidance(code: ProjectedFailure, capacity: &'static str, budget: Option<&'static str>) {
+        let full = projected_guidance(ProjectedFailure::SessionCapacityUnavailable, "capacity", None);
+        assert(full@ == "capacity"@); // checks projected_guidance_rule with check_projected_guidance in response_replay_numbers_durable_frames_but_not_future_cursor_errors
+        let funds = projected_guidance(ProjectedFailure::TurnBudgetExhausted, "capacity", Some("budget"));
+        assert(funds@ == "budget"@);
+        let result = projected_guidance(code, capacity, budget);
+        assert(code is SessionCapacityUnavailable ==> result@ == capacity@);
+        if let Some(message) = budget { assert(!(code is SessionCapacityUnavailable) ==> result@ == message@); }
     }
 }

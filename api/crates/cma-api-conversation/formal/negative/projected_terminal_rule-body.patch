@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5101,3 +5101,3 @@
+ pub fn projected_terminal(status: IndexedStatus) -> bool {
+-    matches!(status, IndexedStatus::Completed | IndexedStatus::Failed | IndexedStatus::Incomplete)
++    matches!(status, IndexedStatus::InProgress | IndexedStatus::Failed | IndexedStatus::Incomplete)
+ }

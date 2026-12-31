@@ -2434,4 +2434,143 @@ verus! {
             && (status is Failed ==> result@ == "response.failed"@)
             && (!(status is Completed) && !(status is Failed) ==> result@ == "response.incomplete"@)
     }
+
+    pub open spec fn output_delta_rule(offset: u32, position: Option<usize>, result: OutputDelta) -> bool {
+        match result {
+            OutputDelta::Open => offset == 0,
+            OutputDelta::Append(index) => offset != 0 && position == Some(index),
+            OutputDelta::Ignore => offset != 0 && position is None,
+        }
+    }
+
+    pub open spec fn tool_open_rule(existing: Option<&usize>, result: bool) -> bool {
+        result == !(existing is Some)
+    }
+
+    pub open spec fn tool_closure_rule(current: &str, updated: &str, result: Option<ToolClosure>) -> bool {
+        let eligible = current@ == "in_progress"@ && (updated@ == "completed"@ || updated@ == "failed"@);
+        match result {
+            None => !eligible,
+            Some(close) => eligible && close.status@ == updated@
+                && (updated@ == "completed"@ ==> close.kind@ == "response.mcp_call.completed"@)
+                && (updated@ == "failed"@ ==> close.kind@ == "response.mcp_call.failed"@),
+        }
+    }
+
+    pub open spec fn message_finish_rule(position: Option<usize>, text: &str, result: MessageFinish) -> bool {
+        match result {
+            MessageFinish::Close(index) => position == Some(index),
+            MessageFinish::Standalone { delta } => position is None && delta == (text@.len() > 0),
+        }
+    }
+
+    pub open spec fn conversation_item_rule(row: ConversationRow, turn: u64, index: usize, result: ConversationItem) -> bool {
+        match result {
+            ConversationItem::Reset(sequence) => row == ConversationRow::Turn(sequence),
+            ConversationItem::User => row is Owner,
+            ConversationItem::Assistant { turn: sequence, index: ordinal } => row is Agent && sequence == turn && ordinal == index,
+            ConversationItem::Skip => row is Other,
+        }
+    }
+
+    pub open spec fn projection_origin_rule<'a,T>(
+        agent: &str, observed: &str, response: Option<&'a T>, admitted: Option<u64>, result: Option<(&'a T,u64)>,
+    ) -> bool {
+        match result {
+            Some((id, date)) => agent@ == observed@ && response == Some(id) && admitted == Some(date),
+            None => agent@ != observed@ || response is None || admitted is None,
+        }
+    }
+
+    pub open spec fn projection_turn_rule(turn: u64, sequence: u64, declared: Option<u64>, result: bool) -> bool {
+        result == (declared == Some(sequence) && turn == sequence)
+    }
+
+    pub open spec fn turn_sum(a: u64, b: u64) -> int {
+        if a as int + b as int > u64::MAX as int { u64::MAX as int } else { a as int + b as int }
+    }
+
+    pub open spec fn turn_effect_rule(turn: u64, active: bool, lost: u64, evidence: TurnEvidence, result: TurnEffect) -> bool {
+        match result {
+            TurnEffect::Stop => evidence is Started,
+            TurnEffect::Remember => match evidence {
+                TurnEvidence::PreWrite(seq) => seq as int + 1 == turn,
+                _ => false,
+            },
+            TurnEffect::Usage { input, output, total } => total == turn_sum(input, output)
+                && (evidence == TurnEvidence::Usage(input, output) || evidence == TurnEvidence::Updated(Some(turn), input, output)),
+            TurnEffect::Gap(count) => active && match evidence {
+                TurnEvidence::Gap(frames) => count == turn_sum(lost, frames),
+                _ => false,
+            },
+            TurnEffect::Completed => evidence == TurnEvidence::Completed(turn),
+            TurnEffect::Failed => evidence == TurnEvidence::Failed(turn),
+            TurnEffect::Interrupted => evidence == TurnEvidence::Interrupted(turn),
+            TurnEffect::Ignore => match evidence {
+                TurnEvidence::Started | TurnEvidence::Usage(_, _) => false,
+                TurnEvidence::PreWrite(seq) => seq as int + 1 != turn,
+                TurnEvidence::Updated(observed, _, _) => observed != Some(turn),
+                TurnEvidence::Gap(_) => !active,
+                TurnEvidence::Completed(seq) | TurnEvidence::Failed(seq) | TurnEvidence::Interrupted(seq) => seq != turn,
+                TurnEvidence::Other => true,
+            },
+        }
+    }
+
+    pub open spec fn turn_loss_rule(active: bool, lost: u64, result: Option<u64>) -> bool {
+        match result {
+            Some(count) => !active && count == lost && count > 0,
+            None => active || lost == 0,
+        }
+    }
+
+    pub open spec fn deferred_projection_rule(expected: Option<&str>, terminal: bool, observed: DeferredEvidence<'_>, result: bool) -> bool {
+        let original = match (expected, observed.detail) {
+            (Some(left), Some(right)) => left@ == right@,
+            _ => false,
+        };
+        let prior = match observed.prewrite {
+            Some((seq, at)) => observed.sequence as int == seq as int + 1 && observed.at@ == at@,
+            None => false,
+        };
+        result == (original && prior && !terminal && observed.class@ == "input_authority_unavailable_before_write"@)
+    }
+
+    pub open spec fn projected_status_rule(status: RecordedStatus, result: IndexedStatus) -> bool {
+        match result {
+            IndexedStatus::Queued => status is Queued,
+            IndexedStatus::InProgress => status is InProgress || status is WaitingAction,
+            IndexedStatus::Completed => status is Completed,
+            IndexedStatus::Failed => status is Failed,
+            IndexedStatus::Incomplete => status is Cancelled,
+        }
+    }
+
+    pub open spec fn projected_terminal_rule(status: IndexedStatus, result: bool) -> bool {
+        result == !(status is Queued || status is InProgress)
+    }
+
+    pub open spec fn projected_failure_rule(code: ProjectedFailure, result: &'static str) -> bool {
+        (code is OwnerBudgetExhausted ==> result@ == "owner_budget_exhausted"@)
+            && (code is TurnBudgetExhausted ==> result@ == "turn_budget_exhausted"@)
+            && (code is BudgetUnavailable ==> result@ == "budget_unavailable"@)
+            && (code is PlatformBudgetExhausted ==> result@ == "platform_budget_exhausted"@)
+            && (code is SessionCapacityUnavailable ==> result@ == "session_capacity_unavailable"@)
+            && (code is QueueTimeout ==> result@ == "agent_command_queue_timeout"@)
+            && (code is SandboxReviveTimeout ==> result@ == "sandbox_revive_timeout"@)
+            && (code is AuthorityRevoked ==> result@ == "agent_command_authority_revoked"@)
+            && (code is AuthorityUnavailable ==> result@ == "agent_command_authority_unavailable"@)
+            && (code is AgentUnavailable ==> result@ == "agent_unavailable"@)
+            && (code is TargetTurnChanged ==> result@ == "target_turn_changed"@)
+            && (code is RuntimeUnavailable ==> result@ == "runtime_unavailable"@)
+            && (code is RuntimeLost ==> result@ == "runtime_lost"@)
+            && (code is CredentialSetupRequired || code is ConnectionsRequired || code is ExecutionFailed
+                ==> result@ == "agent_command_execution_failed"@)
+    }
+
+    pub open spec fn projected_guidance_rule(code: ProjectedFailure, capacity: &'static str, budget: Option<&'static str>, result: &'static str) -> bool {
+        (code is SessionCapacityUnavailable ==> result@ == capacity@)
+            && (!(code is SessionCapacityUnavailable) && budget is Some ==> result@ == budget->Some_0@)
+            && (!(code is SessionCapacityUnavailable) && budget is None ==> result@ == "The admitted Agent command could not complete."@)
+    }
 }

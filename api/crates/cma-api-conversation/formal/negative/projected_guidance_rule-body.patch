@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5151,3 +5151,3 @@
+ pub fn projected_guidance(code: ProjectedFailure, capacity: &'static str, budget: Option<&'static str>) -> &'static str {
+-    if matches!(code, ProjectedFailure::SessionCapacityUnavailable) {
++    if matches!(code, ProjectedFailure::RuntimeLost) {
+         capacity

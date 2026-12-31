@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4994,3 +4994,3 @@
+ ) -> Option<(&'a T, u64)> {
+-    if agent != observed { return None; }
++    if agent == observed { return None; }
+     Some((response?, admitted?))

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2440,3 +2440,3 @@
+             OutputDelta::Open => offset == 0,
+-            OutputDelta::Append(index) => offset != 0 && position == Some(index),
++            OutputDelta::Append(index) => position == Some(index),
+             OutputDelta::Ignore => offset != 0 && position is None,

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4934,3 +4934,3 @@
+ pub fn tool_closure(current: &str, updated: &str) -> Option<ToolClosure> {
+-    if current != "in_progress" { return None; }
++    if current == "in_progress" { return None; }
+     if updated == "completed" {

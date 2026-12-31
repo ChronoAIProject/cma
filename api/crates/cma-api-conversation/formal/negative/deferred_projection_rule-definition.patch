@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2535,3 +2535,3 @@
+         };
+-        result == (original && prior && !terminal && observed.class@ == "input_authority_unavailable_before_write"@)
++        result || !(original && prior && !terminal && observed.class@ == "input_authority_unavailable_before_write"@)
+     }

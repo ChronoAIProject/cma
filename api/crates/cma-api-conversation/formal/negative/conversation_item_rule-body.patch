@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4984,3 +4984,3 @@
+         ConversationRow::Owner => ConversationItem::User,
+-        ConversationRow::Agent => ConversationItem::Assistant { turn, index },
++        ConversationRow::Agent => ConversationItem::Assistant { turn, index: 0 },
+         ConversationRow::Other => ConversationItem::Skip,

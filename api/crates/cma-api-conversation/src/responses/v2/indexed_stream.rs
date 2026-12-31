@@ -1,10 +1,9 @@
 use super::*;
 use crate::replay_rules::{
     indexed_charge, indexed_kind, indexed_more, indexed_terminal, indexed_window, page_reaches,
-    IndexedCharge, IndexedRead, IndexedStatus,
+    IndexedCharge, IndexedRead,
 };
 use crate::responses::v2::projection::indexed as projection;
-use crate::responses::v2::V2ResponseStatus;
 use layer2_core::sandbox::store::indexed::{OUTPUT_PAGE_BYTES, OUTPUT_PAGE_CHANGES};
 use layer2_core::sandbox::{
     agent_io::AgentResponseReading, AgentOutputObservation, AgentReadError,
@@ -93,14 +92,7 @@ pub(in crate::responses::v2) async fn read(
     if window.read == IndexedRead::Terminal {
         match projection::complete(source, origin, reading).await? {
             Some(response) => {
-                let status = match response.status {
-                    V2ResponseStatus::Queued => IndexedStatus::Queued,
-                    V2ResponseStatus::InProgress => IndexedStatus::InProgress,
-                    V2ResponseStatus::Completed => IndexedStatus::Completed,
-                    V2ResponseStatus::Failed => IndexedStatus::Failed,
-                    V2ResponseStatus::Incomplete => IndexedStatus::Incomplete,
-                };
-                let kind = indexed_kind(status);
+                let kind = indexed_kind(response.status.into());
                 let event = json!({"type":kind,"sequence_number":last,"response":response});
                 let size = serde_json::to_vec(&event)
                     .map_err(|_| projection::corrupt())?

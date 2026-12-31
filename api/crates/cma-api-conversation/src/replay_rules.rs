@@ -4897,3 +4897,261 @@ pub fn indexed_kind(status: IndexedStatus) -> &'static str {
         _ => "response.incomplete",
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum OutputDelta {
+    Open,
+    Append(usize),
+    Ignore,
+}
+
+// Rule — A zero offset opens an item. A later delta belongs only to a currently open item.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures output_delta_rule(offset, position, result)))]
+pub fn output_delta(offset: u32, position: Option<usize>) -> OutputDelta {
+    if offset == 0 { return OutputDelta::Open; }
+    match position {
+        Some(index) => OutputDelta::Append(index),
+        None => OutputDelta::Ignore,
+    }
+}
+
+// Rule — A call that already has an output item cannot create another.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures tool_open_rule(existing, result)))]
+pub fn tool_open(existing: Option<&usize>) -> bool {
+    existing.is_none()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub struct ToolClosure {
+    pub status: &'static str,
+    pub kind: &'static str,
+}
+
+// Rule — Only an in-progress item can emit a completion or failure event, exactly once.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures tool_closure_rule(current, updated, result)))]
+pub fn tool_closure(current: &str, updated: &str) -> Option<ToolClosure> {
+    if current != "in_progress" { return None; }
+    if updated == "completed" {
+        Some(ToolClosure { status: "completed", kind: "response.mcp_call.completed" })
+    } else if updated == "failed" {
+        Some(ToolClosure { status: "failed", kind: "response.mcp_call.failed" })
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum MessageFinish {
+    Close(usize),
+    Standalone { delta: bool },
+}
+
+// Rule — An open message closes at its original item. Only a nonempty standalone message emits a delta.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures message_finish_rule(position, text, result)))]
+pub fn message_finish(position: Option<usize>, text: &str) -> MessageFinish {
+    match position {
+        Some(index) => MessageFinish::Close(index),
+        None => MessageFinish::Standalone { delta: !text.is_empty() },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ConversationRow {
+    Turn(u64),
+    Owner,
+    Agent,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum ConversationItem {
+    Reset(u64),
+    User,
+    Assistant { turn: u64, index: usize },
+    Skip,
+}
+
+// Rule — Retain the exact turn and output ordinal for assistant messages and omit every other row.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures conversation_item_rule(row, turn, index, result)))]
+pub fn conversation_item(row: ConversationRow, turn: u64, index: usize) -> ConversationItem {
+    match row {
+        ConversationRow::Turn(sequence) => ConversationItem::Reset(sequence),
+        ConversationRow::Owner => ConversationItem::User,
+        ConversationRow::Agent => ConversationItem::Assistant { turn, index },
+        ConversationRow::Other => ConversationItem::Skip,
+    }
+}
+
+// Rule — Require the same Agent, a response identifier and a decoded admission date.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures projection_origin_rule(agent, observed, response, admitted, result)))]
+pub fn projection_origin<'a, T>(
+    agent: &str, observed: &str, response: Option<&'a T>, admitted: Option<u64>,
+) -> Option<(&'a T, u64)> {
+    if agent != observed { return None; }
+    Some((response?, admitted?))
+}
+
+// Rule — A turn starts only at the matching sequence and with a matching declared turn.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures projection_turn_rule(turn, sequence, declared, result)))]
+pub fn projection_turn(turn: u64, sequence: u64, declared: Option<u64>) -> bool {
+    sequence == turn && declared == Some(turn)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum TurnEvidence {
+    Started,
+    PreWrite(u64),
+    Usage(u64, u64),
+    Updated(Option<u64>, u64, u64),
+    Gap(u64),
+    Completed(u64),
+    Failed(u64),
+    Interrupted(u64),
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq, Eq)]
+pub enum TurnEffect {
+    Stop,
+    Remember,
+    Usage { input: u64, output: u64, total: u64 },
+    Gap(u64),
+    Completed,
+    Failed,
+    Interrupted,
+    Ignore,
+}
+
+// Rule — Stop at the next turn, apply only matching terminal evidence and count losses only while active.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_effect_rule(turn, active, lost, evidence, result)))]
+pub fn turn_effect(turn: u64, active: bool, lost: u64, evidence: TurnEvidence) -> TurnEffect {
+    match evidence {
+        TurnEvidence::Started => TurnEffect::Stop,
+        TurnEvidence::PreWrite(sequence) if sequence.checked_add(1) == Some(turn) => TurnEffect::Remember,
+        TurnEvidence::Usage(input, output) => TurnEffect::Usage { input, output, total: input.saturating_add(output) },
+        TurnEvidence::Updated(Some(observed), input, output) if observed == turn => {
+            TurnEffect::Usage { input, output, total: input.saturating_add(output) }
+        }
+        TurnEvidence::Gap(frames) if active => TurnEffect::Gap(lost.saturating_add(frames)),
+        TurnEvidence::Completed(observed) if observed == turn => TurnEffect::Completed,
+        TurnEvidence::Failed(observed) if observed == turn => TurnEffect::Failed,
+        TurnEvidence::Interrupted(observed) if observed == turn => TurnEffect::Interrupted,
+        _ => TurnEffect::Ignore,
+    }
+}
+
+// Rule — A completed turn with lost output exposes the exact accumulated loss.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_loss_rule(active, lost, result)))]
+pub fn turn_loss(active: bool, lost: u64) -> Option<u64> {
+    if !active && lost != 0 { Some(lost) } else { None }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct DeferredEvidence<'a> {
+    pub detail: Option<&'a str>,
+    pub prewrite: Option<(u64, &'a str)>,
+    pub at: &'a str,
+    pub sequence: u64,
+    pub class: &'a str,
+}
+
+// Rule — Requeue only the exact adjacent deferred failure for a command that has yet to finish.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deferred_projection_rule(expected, terminal, observed, result)))]
+pub fn deferred_projection(expected: Option<&str>, terminal: bool, observed: DeferredEvidence<'_>) -> bool {
+    let Some(expected) = expected else { return false; };
+    let Some(detail) = observed.detail else { return false; };
+    let Some((sequence, at)) = observed.prewrite else { return false; };
+    !terminal && observed.class == "input_authority_unavailable_before_write"
+        && expected == detail && sequence.checked_add(1) == Some(observed.sequence) && at == observed.at
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum RecordedStatus {
+    Queued,
+    InProgress,
+    WaitingAction,
+    Completed,
+    Failed,
+    Cancelled,
+}
+
+// Rule — A waiting command is still in progress. Only cancellation creates an interrupted response.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures projected_status_rule(status, result)))]
+pub fn projected_status(status: RecordedStatus) -> IndexedStatus {
+    match status {
+        RecordedStatus::Queued => IndexedStatus::Queued,
+        RecordedStatus::InProgress | RecordedStatus::WaitingAction => IndexedStatus::InProgress,
+        RecordedStatus::Completed => IndexedStatus::Completed,
+        RecordedStatus::Failed => IndexedStatus::Failed,
+        RecordedStatus::Cancelled => IndexedStatus::Incomplete,
+    }
+}
+
+// Rule — Only the three final response states can publish a terminal event.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures projected_terminal_rule(status, result)))]
+pub fn projected_terminal(status: IndexedStatus) -> bool {
+    matches!(status, IndexedStatus::Completed | IndexedStatus::Failed | IndexedStatus::Incomplete)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ProjectedFailure {
+    OwnerBudgetExhausted,
+    TurnBudgetExhausted,
+    BudgetUnavailable,
+    PlatformBudgetExhausted,
+    SessionCapacityUnavailable,
+    QueueTimeout,
+    SandboxReviveTimeout,
+    AuthorityRevoked,
+    AuthorityUnavailable,
+    AgentUnavailable,
+    TargetTurnChanged,
+    RuntimeUnavailable,
+    RuntimeLost,
+    CredentialSetupRequired,
+    ConnectionsRequired,
+    ExecutionFailed,
+}
+
+// Rule — Preserve the response failure code and conceal the two retained prerequisite details.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures projected_failure_rule(code, result)))]
+pub fn projected_failure(code: ProjectedFailure) -> &'static str {
+    match code {
+        ProjectedFailure::OwnerBudgetExhausted => "owner_budget_exhausted",
+        ProjectedFailure::TurnBudgetExhausted => "turn_budget_exhausted",
+        ProjectedFailure::BudgetUnavailable => "budget_unavailable",
+        ProjectedFailure::PlatformBudgetExhausted => "platform_budget_exhausted",
+        ProjectedFailure::SessionCapacityUnavailable => "session_capacity_unavailable",
+        ProjectedFailure::QueueTimeout => "agent_command_queue_timeout",
+        ProjectedFailure::SandboxReviveTimeout => "sandbox_revive_timeout",
+        ProjectedFailure::AuthorityRevoked => "agent_command_authority_revoked",
+        ProjectedFailure::AuthorityUnavailable => "agent_command_authority_unavailable",
+        ProjectedFailure::AgentUnavailable => "agent_unavailable",
+        ProjectedFailure::TargetTurnChanged => "target_turn_changed",
+        ProjectedFailure::RuntimeUnavailable => "runtime_unavailable",
+        ProjectedFailure::RuntimeLost => "runtime_lost",
+        ProjectedFailure::CredentialSetupRequired
+        | ProjectedFailure::ConnectionsRequired
+        | ProjectedFailure::ExecutionFailed => "agent_command_execution_failed",
+    }
+}
+
+// Rule — Only session capacity replaces ordinary budget or generic failure guidance.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures projected_guidance_rule(code, capacity, budget, result)))]
+pub fn projected_guidance(code: ProjectedFailure, capacity: &'static str, budget: Option<&'static str>) -> &'static str {
+    if matches!(code, ProjectedFailure::SessionCapacityUnavailable) {
+        capacity
+    } else {
+        budget.unwrap_or("The admitted Agent command could not complete.")
+    }
+}

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5144,3 +5144,3 @@
+         | ProjectedFailure::ConnectionsRequired
+-        | ProjectedFailure::ExecutionFailed => "agent_command_execution_failed",
++        | ProjectedFailure::ExecutionFailed => "agent_command_authority_revoked",
+     }

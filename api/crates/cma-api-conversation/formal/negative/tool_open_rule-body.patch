@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4921,3 +4921,3 @@
+ pub fn tool_open(existing: Option<&usize>) -> bool {
+-    existing.is_none()
++    existing.is_some()
+ }

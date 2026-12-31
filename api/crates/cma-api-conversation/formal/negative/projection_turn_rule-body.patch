@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5001,3 +5001,3 @@
+ pub fn projection_turn(turn: u64, sequence: u64, declared: Option<u64>) -> bool {
+-    sequence == turn && declared == Some(turn)
++    sequence != turn && declared == Some(turn)
+ }

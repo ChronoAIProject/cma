@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2461,3 +2461,3 @@
+         match result {
+-            MessageFinish::Close(index) => position == Some(index),
++            MessageFinish::Close(index) => position is Some,
+             MessageFinish::Standalone { delta } => position is None && delta == (text@.len() > 0),

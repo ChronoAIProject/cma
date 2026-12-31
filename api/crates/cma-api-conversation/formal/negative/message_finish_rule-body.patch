@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4955,3 +4955,3 @@
+     match position {
+-        Some(index) => MessageFinish::Close(index),
++        Some(index) => MessageFinish::Close(0),
+         None => MessageFinish::Standalone { delta: !text.is_empty() },

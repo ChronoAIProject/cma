@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2479,3 +2479,3 @@
+         match result {
+-            Some((id, date)) => agent@ == observed@ && response == Some(id) && admitted == Some(date),
++            Some((id, date)) => response == Some(id) && admitted == Some(date),
+             None => agent@ != observed@ || response is None || admitted is None,

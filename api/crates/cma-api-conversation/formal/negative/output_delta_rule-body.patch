@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -4911,3 +4911,3 @@
+ pub fn output_delta(offset: u32, position: Option<usize>) -> OutputDelta {
+-    if offset == 0 { return OutputDelta::Open; }
++    if offset == 1 { return OutputDelta::Open; }
+     match position {

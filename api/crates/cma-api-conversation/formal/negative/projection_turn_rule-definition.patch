@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -2485,3 +2485,3 @@
+     pub open spec fn projection_turn_rule(turn: u64, sequence: u64, declared: Option<u64>, result: bool) -> bool {
+-        result == (declared == Some(sequence) && turn == sequence)
++        result || !(declared == Some(sequence) && turn == sequence)
+     }

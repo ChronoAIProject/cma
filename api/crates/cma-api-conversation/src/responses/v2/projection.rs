@@ -1,4 +1,9 @@
 use super::super::{InputTokenDetails, OutputTokenDetails, ResponseError, ResponseUsage};
+use crate::replay_rules::{
+    deferred_projection, indexed_kind, projected_failure, projected_guidance, projected_status,
+    projected_terminal, projection_origin, projection_turn, turn_effect, turn_loss,
+    DeferredEvidence, IndexedStatus, ProjectedFailure, RecordedStatus, TurnEffect, TurnEvidence,
+};
 use layer2_core::sandbox::{
     agent_io::{AgentResponseReading, AgentResponseStatus, CommandFailureCode},
     AgentEventStreamSnapshot, AgentLogKind,
@@ -63,13 +68,39 @@ pub struct V2ResponseObject {
     pub metadata: BTreeMap<String, String>,
 }
 impl V2ResponseObject {
+    // formal: core — Publish a terminal event only for a final response state. | replay_rules::projected_terminal
     pub(super) fn terminal(&self) -> bool {
-        matches!(
-            self.status,
-            V2ResponseStatus::Completed | V2ResponseStatus::Failed | V2ResponseStatus::Incomplete
-        )
+        projected_terminal(self.status.into())
     }
 }
+impl From<V2ResponseStatus> for IndexedStatus {
+    // formal: no decision — Keep the original response status for each projection.
+    fn from(value: V2ResponseStatus) -> Self {
+        match value {
+            V2ResponseStatus::Queued => Self::Queued,
+            V2ResponseStatus::InProgress => Self::InProgress,
+            V2ResponseStatus::Completed => Self::Completed,
+            V2ResponseStatus::Failed => Self::Failed,
+            V2ResponseStatus::Incomplete => Self::Incomplete,
+        }
+    }
+}
+
+impl From<AgentResponseStatus> for RecordedStatus {
+    // formal: no decision — Project the original command status without merging any variants.
+    fn from(value: AgentResponseStatus) -> Self {
+        match value {
+            AgentResponseStatus::Queued => Self::Queued,
+            AgentResponseStatus::InProgress => Self::InProgress,
+            AgentResponseStatus::WaitingAction => Self::WaitingAction,
+            AgentResponseStatus::Completed => Self::Completed,
+            AgentResponseStatus::Failed => Self::Failed,
+            AgentResponseStatus::Cancelled => Self::Cancelled,
+        }
+    }
+}
+
+// formal: core — Preserve Agent and turn custody, deferred failure, terminal evidence and exact accumulated loss. | replay_rules::turn_effect
 pub(super) fn project(
     origin: &crate::agent_page::AgentPageOrigin,
     reading: AgentResponseReading,
@@ -77,44 +108,41 @@ pub(super) fn project(
 ) -> Option<V2ResponseObject> {
     let deferred_failure_detail = reading.deferred_failure_detail;
     let command = reading.command;
-    if command.receipt.agent_id != snapshot.id {
-        return None;
-    }
+    let (id, created_at) = projection_origin(
+        command.receipt.agent_id.as_str(),
+        snapshot.id.as_str(),
+        command.receipt.response_id.as_ref(),
+        layer2_core::seconds_from_rfc3339(&command.receipt.admitted_at),
+    )?;
+    let status = projected_status(command.status.into());
     let mut response = V2ResponseObject {
         retained_output: None,
         callback_url: origin.agent_url(snapshot.id.as_str()),
-        id: command.receipt.response_id?.to_string(),
+        id: id.to_string(),
         object: "response",
-        created_at: layer2_core::seconds_from_rfc3339(&command.receipt.admitted_at)?,
+        created_at,
         completed_at: None,
         conversation: ResponseConversation {
             id: snapshot.id.to_string(),
         },
-        status: match command.status {
-            AgentResponseStatus::Queued => V2ResponseStatus::Queued,
-            AgentResponseStatus::InProgress | AgentResponseStatus::WaitingAction => {
-                V2ResponseStatus::InProgress
-            }
-            AgentResponseStatus::Completed => V2ResponseStatus::Completed,
-            AgentResponseStatus::Failed => V2ResponseStatus::Failed,
-            AgentResponseStatus::Cancelled => V2ResponseStatus::Incomplete,
+        status: match status {
+            IndexedStatus::Queued => V2ResponseStatus::Queued,
+            IndexedStatus::InProgress => V2ResponseStatus::InProgress,
+            IndexedStatus::Completed => V2ResponseStatus::Completed,
+            IndexedStatus::Failed => V2ResponseStatus::Failed,
+            IndexedStatus::Incomplete => V2ResponseStatus::Incomplete,
         },
         background: false,
         error: command.failure.map(|code| ResponseError {
             code: failure_code(code).into(),
-            message: match code {
-                CommandFailureCode::SessionCapacityUnavailable => {
-                    layer2_core::admission::CapacityKind::ActiveSessions.guidance()
-                }
-                code => code
-                    .budget_error()
-                    .map_or("The admitted Agent command could not complete.", |reason| {
-                        reason.guidance()
-                    }),
-            }
+            message: projected_guidance(
+                failure_kind(code),
+                layer2_core::admission::CapacityKind::ActiveSessions.guidance(),
+                code.budget_error().map(|reason| reason.guidance()),
+            )
             .into(),
         }),
-        incomplete_details: (command.status == AgentResponseStatus::Cancelled)
+        incomplete_details: matches!(status, IndexedStatus::Incomplete)
             .then(|| json!({"reason":"interrupted"})),
         instructions: None,
         max_output_tokens: None,
@@ -148,7 +176,13 @@ pub(super) fn project(
             .iter()
             .map(|entry| (entry.seq, entry.kind.as_ref())),
     )?;
-    let start = snapshot.history.iter().position(|entry| entry.seq == turn && matches!(entry.kind, Some(AgentLogKind::TurnStarted { turn_sequence, .. }) if turn_sequence == turn))?;
+    let start = snapshot.history.iter().position(|entry| {
+        let declared = match &entry.kind {
+            Some(AgentLogKind::TurnStarted { turn_sequence, .. }) => Some(*turn_sequence),
+            _ => None,
+        };
+        projection_turn(turn, entry.seq, declared)
+    })?;
     let mut output = super::output::OutputProjection::default();
     let mut lost_frames = 0_u64;
     let mut turn_active = true;
@@ -157,64 +191,76 @@ pub(super) fn project(
         if let Some(kind) = &entry.kind {
             output.observe(kind, &snapshot.id, turn);
         }
-        match &entry.kind {
+        let evidence = match &entry.kind {
             Some(AgentLogKind::OperationDeliveryChanged {
                 operation_sequence,
                 state: layer2_core::sandbox::AgentOperationDelivery::PreWriteFailed,
                 operation: layer2_core::sandbox::AgentOperationKind::SendMessage,
-            }) if operation_sequence.checked_add(1) == Some(turn) => {
-                prewrite_failed = Some((entry.seq, &entry.appended_at));
-            }
-            Some(AgentLogKind::TurnStarted { .. }) => break,
+            }) => TurnEvidence::PreWrite(*operation_sequence),
+            Some(AgentLogKind::TurnStarted { .. }) => TurnEvidence::Started,
             Some(AgentLogKind::Usage {
                 input_tokens,
                 output_tokens,
                 ..
-            }) => {
+            }) => TurnEvidence::Usage(*input_tokens, *output_tokens),
+            Some(AgentLogKind::UsageUpdated {
+                turn_sequence,
+                turn_input_tokens,
+                turn_output_tokens,
+                ..
+            }) => TurnEvidence::Updated(*turn_sequence, *turn_input_tokens, *turn_output_tokens),
+            Some(AgentLogKind::ConversationGap { frames }) => TurnEvidence::Gap(*frames),
+            Some(AgentLogKind::TurnCompleted { turn_sequence }) => {
+                TurnEvidence::Completed(*turn_sequence)
+            }
+            Some(AgentLogKind::TurnFailed { turn_sequence, .. }) => {
+                TurnEvidence::Failed(*turn_sequence)
+            }
+            Some(AgentLogKind::TurnInterrupted { turn_sequence, .. }) => {
+                TurnEvidence::Interrupted(*turn_sequence)
+            }
+            _ => TurnEvidence::Other,
+        };
+        match turn_effect(turn, turn_active, lost_frames, evidence) {
+            TurnEffect::Stop => break,
+            TurnEffect::Remember => prewrite_failed = Some((entry.seq, entry.appended_at.as_str())),
+            TurnEffect::Usage {
+                input,
+                output,
+                total,
+            } => {
                 response.usage = Some(ResponseUsage {
-                    input_tokens: *input_tokens,
-                    output_tokens: *output_tokens,
-                    total_tokens: input_tokens.saturating_add(*output_tokens),
+                    input_tokens: input,
+                    output_tokens: output,
+                    total_tokens: total,
                     input_tokens_details: InputTokenDetails::default(),
                     output_tokens_details: OutputTokenDetails::default(),
                 })
             }
-            Some(AgentLogKind::UsageUpdated {
-                turn_sequence: Some(observed_turn),
-                turn_input_tokens,
-                turn_output_tokens,
-                ..
-            }) if *observed_turn == turn => {
-                response.usage = Some(ResponseUsage {
-                    input_tokens: *turn_input_tokens,
-                    output_tokens: *turn_output_tokens,
-                    input_tokens_details: InputTokenDetails::default(),
-                    output_tokens_details: OutputTokenDetails::default(),
-                    total_tokens: turn_input_tokens.saturating_add(*turn_output_tokens),
-                });
-            }
-            Some(AgentLogKind::ConversationGap { frames }) if turn_active => {
-                lost_frames = lost_frames.saturating_add(*frames);
-            }
-            Some(AgentLogKind::TurnCompleted { turn_sequence }) if *turn_sequence == turn => {
+            TurnEffect::Gap(frames) => lost_frames = frames,
+            TurnEffect::Completed => {
                 turn_active = false;
                 response.status = V2ResponseStatus::Completed;
                 response.completed_at = layer2_core::seconds_from_rfc3339(&entry.appended_at);
                 response.error = None;
                 response.incomplete_details = None;
             }
-            Some(AgentLogKind::TurnFailed {
-                turn_sequence,
-                failure,
-            }) if *turn_sequence == turn => {
+            TurnEffect::Failed => {
+                let Some(AgentLogKind::TurnFailed { failure, .. }) = &entry.kind else {
+                    return None;
+                };
                 turn_active = false;
-                if deferred_failure_detail.as_ref().is_some_and(|expected| {
-                    entry.deferred_failure_detail.as_ref() == Some(expected)
-                }) && prewrite_failed.is_some_and(|(seq, at)| {
-                    seq.checked_add(1) == Some(entry.seq) && at == &entry.appended_at
-                }) && !command.status.is_terminal()
-                    && failure.class == layer2_core::sandbox::agent_io::SOURCE_DEFERRED_FAILURE
-                {
+                if deferred_projection(
+                    deferred_failure_detail.as_deref(),
+                    command.status.is_terminal(),
+                    DeferredEvidence {
+                        detail: entry.deferred_failure_detail.as_deref(),
+                        prewrite: prewrite_failed,
+                        at: &entry.appended_at,
+                        sequence: entry.seq,
+                        class: &failure.class,
+                    },
+                ) {
                     response.status = V2ResponseStatus::Queued;
                     response.error = None;
                     continue;
@@ -227,46 +273,55 @@ pub(super) fn project(
                     message: failure.detail,
                 });
             }
-            Some(AgentLogKind::TurnInterrupted { turn_sequence, .. }) if *turn_sequence == turn => {
+            TurnEffect::Interrupted => {
                 turn_active = false;
                 response.status = V2ResponseStatus::Incomplete;
                 response.incomplete_details = Some(json!({"reason":"interrupted"}));
             }
-            _ => {}
+            TurnEffect::Ignore => {}
         }
     }
     response.output = output.items;
     response.output_events = output.events;
-    if lost_frames > 0 && !turn_active {
+    if let Some(frames) = turn_loss(turn_active, lost_frames) {
         response.status = V2ResponseStatus::Incomplete;
         response.incomplete_details =
-            Some(json!({"reason":"conversation_output_gap","frames":lost_frames}));
+            Some(json!({"reason":"conversation_output_gap","frames":frames}));
     }
     Some(response)
 }
-fn failure_code(code: CommandFailureCode) -> &'static str {
+// formal: no decision — Project each stored command failure without discarding its original variant.
+fn failure_kind(code: CommandFailureCode) -> ProjectedFailure {
     match code {
-        CommandFailureCode::OwnerBudgetExhausted => "owner_budget_exhausted",
-        CommandFailureCode::TurnBudgetExhausted => "turn_budget_exhausted",
-        CommandFailureCode::BudgetUnavailable => "budget_unavailable",
-        CommandFailureCode::PlatformBudgetExhausted => "platform_budget_exhausted",
-        CommandFailureCode::SessionCapacityUnavailable => "session_capacity_unavailable",
-        CommandFailureCode::QueueTimeout => "agent_command_queue_timeout",
-        CommandFailureCode::SandboxReviveTimeout => "sandbox_revive_timeout",
-        CommandFailureCode::AuthorityRevoked => "agent_command_authority_revoked",
-        CommandFailureCode::AuthorityUnavailable => "agent_command_authority_unavailable",
-        CommandFailureCode::AgentUnavailable => "agent_unavailable",
-        CommandFailureCode::TargetTurnChanged => "target_turn_changed",
-        CommandFailureCode::RuntimeUnavailable => "runtime_unavailable",
-        CommandFailureCode::RuntimeLost => "runtime_lost",
-        CommandFailureCode::CredentialSetupRequired
-        | CommandFailureCode::ConnectionsRequired
-        | CommandFailureCode::ExecutionFailed => "agent_command_execution_failed",
+        CommandFailureCode::OwnerBudgetExhausted => ProjectedFailure::OwnerBudgetExhausted,
+        CommandFailureCode::TurnBudgetExhausted => ProjectedFailure::TurnBudgetExhausted,
+        CommandFailureCode::BudgetUnavailable => ProjectedFailure::BudgetUnavailable,
+        CommandFailureCode::PlatformBudgetExhausted => ProjectedFailure::PlatformBudgetExhausted,
+        CommandFailureCode::SessionCapacityUnavailable => {
+            ProjectedFailure::SessionCapacityUnavailable
+        }
+        CommandFailureCode::QueueTimeout => ProjectedFailure::QueueTimeout,
+        CommandFailureCode::SandboxReviveTimeout => ProjectedFailure::SandboxReviveTimeout,
+        CommandFailureCode::AuthorityRevoked => ProjectedFailure::AuthorityRevoked,
+        CommandFailureCode::AuthorityUnavailable => ProjectedFailure::AuthorityUnavailable,
+        CommandFailureCode::AgentUnavailable => ProjectedFailure::AgentUnavailable,
+        CommandFailureCode::TargetTurnChanged => ProjectedFailure::TargetTurnChanged,
+        CommandFailureCode::RuntimeUnavailable => ProjectedFailure::RuntimeUnavailable,
+        CommandFailureCode::RuntimeLost => ProjectedFailure::RuntimeLost,
+        CommandFailureCode::CredentialSetupRequired => ProjectedFailure::CredentialSetupRequired,
+        CommandFailureCode::ConnectionsRequired => ProjectedFailure::ConnectionsRequired,
+        CommandFailureCode::ExecutionFailed => ProjectedFailure::ExecutionFailed,
     }
+}
+
+// formal: core — Keep public failure codes and conceal retained prerequisite details. | replay_rules::projected_failure
+fn failure_code(code: CommandFailureCode) -> &'static str {
+    projected_failure(failure_kind(code))
 }
 
 /// Deterministic events over durable messages. Polling, reconnect and HTTP aliases
 /// cannot alter event numbering or introduce provider-private event shapes.
+// formal: core — Preserve the original opening and terminal frame order. | replay_rules::indexed_kind
 pub(super) fn events(response: &V2ResponseObject, bound: bool) -> Vec<Value> {
     let mut events = Vec::new();
     let mut push = |kind: &str, mut body: Value| {
@@ -299,11 +354,7 @@ pub(super) fn events(response: &V2ResponseObject, bound: bool) -> Vec<Value> {
     }
     if response.terminal() {
         push(
-            match response.status {
-                V2ResponseStatus::Completed => "response.completed",
-                V2ResponseStatus::Failed => "response.failed",
-                _ => "response.incomplete",
-            },
+            indexed_kind(response.status.into()),
             json!({"response":response}),
         );
     }

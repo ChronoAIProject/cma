@@ -1,6 +1,7 @@
 use super::{error, ResponsesV2State};
 use crate::replay_rules::{
-    items_field, items_page, items_query, ItemsQueryError, MissingItemCursor,
+    conversation_item, items_field, items_page, items_query, ConversationItem, ConversationRow,
+    ItemsQueryError, MissingItemCursor,
 };
 use crate::AuthenticatedResourceCaller;
 use axum::{
@@ -17,6 +18,7 @@ use std::collections::BTreeMap;
 
 type Auth = Result<AuthenticatedResourceCaller, crate::auth::NotAuthenticated>;
 #[utoipa::path(get, path = "/api/v2/conversations/{conversation_id}", tag = "responses v2", params(("conversation_id" = String, Path)), responses((status = 200, body = super::super::Conversation), (status = 404, body = Value)))]
+// formal: no decision — Forward the authorized snapshot into the fixed conversation shape.
 pub(super) async fn retrieve(
     State(state): State<ResponsesV2State>,
     auth: Auth,
@@ -118,6 +120,7 @@ pub(super) async fn items(
     let data: Vec<_> = all.into_iter().skip(page.start).take(page.count).collect();
     Json(json!({"object":"list","first_id":data.first().map(|item| &item["id"]),"last_id":data.last().map(|item| &item["id"]),"has_more":page.has_more,"data":data})).into_response()
 }
+// formal: no decision — Resolve and authorize the original Agent before reading the event snapshot.
 async fn snapshot(
     state: &ResponsesV2State,
     auth: Auth,
@@ -140,32 +143,41 @@ async fn snapshot(
         .await
         .map_err(|value| Box::new(error::read(value)))
 }
+// formal: core — Keep only the visible owner and assistant messages at their original turn positions. | replay_rules::conversation_item
 fn project(snapshot: &AgentEventStreamSnapshot) -> Vec<Value> {
     let mut items = Vec::new();
     let mut turn = 0;
     let mut output_index = 0;
     for entry in &snapshot.history {
-        let (id, role, kind, text) = match &entry.kind {
+        let (row, text) = match &entry.kind {
             Some(AgentLogKind::TurnStarted { turn_sequence, .. }) => {
-                turn = *turn_sequence;
+                (ConversationRow::Turn(*turn_sequence), None)
+            }
+            Some(AgentLogKind::OwnerMessage { content }) => (ConversationRow::Owner, Some(content)),
+            Some(AgentLogKind::AgentMessage { content }) => (ConversationRow::Agent, Some(content)),
+            _ => (ConversationRow::Other, None),
+        };
+        let (id, role, kind, assistant) = match conversation_item(row, turn, output_index) {
+            ConversationItem::Reset(sequence) => {
+                turn = sequence;
                 output_index = 0;
                 continue;
             }
-            Some(AgentLogKind::OwnerMessage { content }) => (
+            ConversationItem::User => (
                 format!("msg_{}_{}", snapshot.id, entry.seq),
                 "user",
                 "input_text",
-                content,
+                false,
             ),
-            Some(AgentLogKind::AgentMessage { content }) => {
-                let id = super::super::retrieve::output_id(&snapshot.id, turn, output_index);
+            ConversationItem::Assistant { turn, index } => {
+                let id = super::super::retrieve::output_id(&snapshot.id, turn, index);
                 output_index += 1;
-                (id, "assistant", "output_text", content)
+                (id, "assistant", "output_text", true)
             }
-            _ => continue,
+            ConversationItem::Skip => continue,
         };
         let mut part = json!({"type":kind,"text":text});
-        if role == "assistant" {
+        if assistant {
             part["annotations"] = json!([]);
             part["logprobs"] = json!([]);
         }

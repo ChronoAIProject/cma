@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5052,3 +5052,3 @@
+ pub fn turn_loss(active: bool, lost: u64) -> Option<u64> {
+-    if !active && lost != 0 { Some(lost) } else { None }
++    if active && lost != 0 { Some(lost) } else { None }
+ }

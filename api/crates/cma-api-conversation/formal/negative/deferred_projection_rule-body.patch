@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -5071,3 +5071,3 @@
+     let Some((sequence, at)) = observed.prewrite else { return false; };
+-    !terminal && observed.class == "input_authority_unavailable_before_write"
++    terminal && observed.class == "input_authority_unavailable_before_write"
+         && expected == detail && sequence.checked_add(1) == Some(observed.sequence) && at == observed.at
