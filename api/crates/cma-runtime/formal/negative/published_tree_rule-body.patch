@@ -1,0 +1,7 @@
+--- a/src/skill_preparation.rs
++++ b/src/skill_preparation.rs
+@@ -79,3 +79,3 @@
+ pub fn published_tree(installed: bool, displaced: bool) -> bool {
+-    installed || displaced
++    installed && displaced
+ }

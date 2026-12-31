@@ -35,6 +35,7 @@ mod conflict_lineage_client;
 mod conflict_capture_client;
 mod indexed_authority_client;
 mod indexed_process_client;
+mod skill_preparation_client;
 mod retirement_guard_client;
 verus! {
     pub fn check_stored_fence(stored: Option<&[u8]>) {

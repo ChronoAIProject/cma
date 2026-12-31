@@ -1,0 +1,7 @@
+--- a/src/skill_preparation.rs
++++ b/src/skill_preparation.rs
+@@ -42,3 +42,3 @@
+         Some(bytes) => exact_bytes(record, bytes),
+-        None => false,
++        None => true,
+     }

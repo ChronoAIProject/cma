@@ -1,0 +1,7 @@
+--- a/src/skill_preparation.rs
++++ b/src/skill_preparation.rs
+@@ -22,3 +22,3 @@
+ pub fn interrupted_write(record: &[u8], request: &[u8]) -> bool {
+-    record.len() < request.len() && bytes_at(request, record, 0)
++    record.len() <= request.len() && bytes_at(request, record, 0)
+ }

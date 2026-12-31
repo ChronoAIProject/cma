@@ -1,0 +1,7 @@
+--- a/src/skill_preparation.rs
++++ b/src/skill_preparation.rs
+@@ -16,3 +16,3 @@
+ pub fn attempt_complete(record: &[u8], request: &[u8]) -> bool {
+-    exact_bytes(record, request)
++    !exact_bytes(record, request)
+ }

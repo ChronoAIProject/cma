@@ -1,0 +1,7 @@
+--- a/src/skill_preparation_spec.rs
++++ b/src/skill_preparation_spec.rs
+@@ -17,3 +17,3 @@
+ pub open spec fn attempt_available_rule(count: u32, limit: u32, result: bool) -> bool {
+-    result <==> (count as int + 1 <= limit)
++    result ==> (count as int + 1 <= limit)
+ }

@@ -1,0 +1,7 @@
+--- a/src/skill_preparation_spec.rs
++++ b/src/skill_preparation_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn proof_request_rule(stored: &str, requested: &str, result: bool) -> bool {
+-    result <==> (stored@ == requested@)
++    result ==> (stored@ == requested@)
+ }

@@ -1,0 +1,7 @@
+--- a/src/skill_preparation_spec.rs
++++ b/src/skill_preparation_spec.rs
+@@ -53,3 +53,3 @@
+ pub open spec fn tree_evidence_rule(actual: Option<&str>, expected: &str, result: bool) -> bool {
+-    result <==> (actual is Some && actual->Some_0@ == expected@)
++    result ==> (actual is Some && actual->Some_0@ == expected@)
+ }

@@ -1,0 +1,7 @@
+--- a/src/skill_preparation.rs
++++ b/src/skill_preparation.rs
+@@ -103,3 +103,3 @@
+ pub fn isolation_retired(isolated: bool, reclaim: bool) -> bool {
+-    isolated && reclaim
++    isolated || reclaim
+ }

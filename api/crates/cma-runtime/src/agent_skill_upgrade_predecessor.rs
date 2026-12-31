@@ -9,6 +9,10 @@ use crate::{
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
 };
+use cma_runtime::skill_preparation::{
+    isolation_binding, isolation_retired, legacy_evidence, proof_digest, proof_file, proof_request,
+    published_tree, recoverable_attempt, tree_evidence,
+};
 use cma_runtime_wire::agent_skill_install::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -22,11 +26,12 @@ use std::{
 // Covers two u64 identities, the request and tree digests, and the full usize suffix.
 const MAX_ISOLATION_RECORD_BYTES: u64 = 512;
 
+// formal: core — Read a bounded predecessor record and check its request and all supplied tree digests. | skill_preparation::proof_file
 pub(super) fn load_proof(path: &Path, request: &AgentSkillInstallRequest) -> Result<Option<Proof>> {
     match std::fs::symlink_metadata(path) {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(io(error)),
-        Ok(m) if m.is_file() && !m.is_symlink() && m.len() <= 4096 => {}
+        Ok(m) if proof_file(m.is_file(), m.is_symlink(), m.len()) => {}
         _ => return Err(conflict("invalid upgrade evidence")),
     }
     let file = OpenOptions::new()
@@ -36,18 +41,13 @@ pub(super) fn load_proof(path: &Path, request: &AgentSkillInstallRequest) -> Res
         .map_err(io)?;
     let proof: Proof =
         serde_json::from_reader(file).map_err(|_| conflict("invalid upgrade evidence"))?;
-    let digest = |v: &str| {
-        v.len() == 64
-            && v.bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    };
-    if proof.request_sha256 != request.request_sha256
-        || !digest(&proof.previous_tree)
-        || !digest(&proof.new_tree)
+    if !proof_request(&proof.request_sha256, &request.request_sha256)
+        || !proof_digest(proof.previous_tree.as_bytes())
+        || !proof_digest(proof.new_tree.as_bytes())
         || proof
             .comparison_tree
             .as_ref()
-            .is_some_and(|value| !digest(value))
+            .is_some_and(|value| !proof_digest(value.as_bytes()))
     {
         return Err(conflict("upgrade evidence belongs to another request"));
     }
@@ -77,10 +77,12 @@ pub(super) async fn recover(
     let proof = match proof {
         Ok(None) if receipt.is_none() => None,
         Ok(Some(proof))
-            if proof.candidate_directory.is_none()
-                && proof.previous_directory.is_none()
-                && proof.comparison_directory.is_none()
-                && proof.comparison_tree.is_none() =>
+            if legacy_evidence(
+                proof.candidate_directory.is_some(),
+                proof.previous_directory.is_some(),
+                proof.comparison_directory.is_some(),
+                proof.comparison_tree.is_some(),
+            ) =>
         {
             Some(proof)
         }
@@ -92,7 +94,7 @@ pub(super) async fn recover(
     if proof.is_none() && !present(&isolation)? && (count == 0 || !present(stage)?) {
         return Ok(false);
     }
-    if count == 0 || interrupted.is_some() {
+    if !recoverable_attempt(count, interrupted.is_some()) {
         return Err(recovery_conflict());
     }
     let staged = if present(stage)? {
@@ -125,7 +127,7 @@ pub(super) async fn recover(
         let displaced_matches = displaced
             .as_ref()
             .is_some_and(|directory| digest_matches(directory, previous, &proof.previous_tree));
-        if !(installed_matches || displaced_matches) {
+        if !published_tree(installed_matches, displaced_matches) {
             return Err(recovery_conflict());
         }
         if let (Some(staged), Some(displaced)) = (&staged, &displaced) {
@@ -216,16 +218,19 @@ async fn verify_preproof_original(
     result.map_err(|_| recovery_conflict())
 }
 
+// formal: core — Reopen the directory and pass a failed digest observation as absence. | skill_preparation::tree_evidence
 fn digest_matches(
     directory: &File,
     receipt: Option<&AgentSkillInstallReceipt>,
     expected: &str,
 ) -> bool {
     // Directory enumeration consumes the descriptor's stream position.
-    crate::agent_attachment::open_at(directory, ".", libc::O_RDONLY | libc::O_DIRECTORY, 0)
-        .map_err(io)
-        .and_then(|fresh| tree::digest_open(&fresh, receipt))
-        .is_ok_and(|digest| digest == expected)
+    let actual =
+        crate::agent_attachment::open_at(directory, ".", libc::O_RDONLY | libc::O_DIRECTORY, 0)
+            .map_err(io)
+            .and_then(|fresh| tree::digest_open(&fresh, receipt))
+            .ok();
+    tree_evidence(actual.as_deref(), expected)
 }
 
 fn present(path: &Path) -> Result<bool> {
@@ -306,16 +311,19 @@ fn retire_stage(
         }
         _ => return Err(recovery_conflict()),
     };
-    let valid_name = saved.name == prefix
-        || saved
-            .name
-            .strip_prefix(&prefix)
-            .and_then(|suffix| suffix.strip_prefix('-'))
-            .and_then(|suffix| suffix.parse::<usize>().ok())
-            .is_some_and(|index| {
-                crate::agent_attachment::staging_name(&prefix, index) == saved.name
-            });
-    if !valid_name || saved.original_digest != original_digest {
+    let numbered = saved
+        .name
+        .strip_prefix(&prefix)
+        .and_then(|suffix| suffix.strip_prefix('-'))
+        .and_then(|suffix| suffix.parse::<usize>().ok())
+        .map(|index| crate::agent_attachment::staging_name(&prefix, index));
+    if !isolation_binding(
+        &saved.name,
+        &prefix,
+        numbered.as_deref(),
+        &saved.original_digest,
+        original_digest,
+    ) {
         return Err(recovery_conflict());
     }
     // Legacy preparation never recorded child identities. Isolate its data
@@ -359,7 +367,7 @@ fn retire_stage(
             save_isolation_record(isolation, &saved)?;
             queue_tree(&config.home, path, &parent, &saved.name, &isolated, request)?;
         }
-    } else if !saved.isolated || !saved.reclaim {
+    } else if !isolation_retired(saved.isolated, saved.reclaim) {
         return Err(recovery_conflict());
     }
     Ok(())

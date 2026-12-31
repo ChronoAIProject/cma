@@ -1908,6 +1908,8 @@ mod conflict_capture;
 mod indexed_authority;
 #[path = "boundary/indexed_process.rs"]
 mod indexed_process;
+#[path = "boundary/skill_preparation.rs"]
+mod skill_preparation;
 
 #[path = "boundary/indexed_deactivation_rules.rs"]
 mod indexed_deactivation_rules;

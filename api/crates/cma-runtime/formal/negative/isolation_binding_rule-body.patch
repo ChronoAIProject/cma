@@ -1,0 +1,7 @@
+--- a/src/skill_preparation.rs
++++ b/src/skill_preparation.rs
+@@ -94,3 +94,3 @@
+ pub fn isolation_binding(name: &str, prefix: &str, numbered: Option<&str>, saved: &str, original: &str) -> bool {
+-    saved == original && (name == prefix || match numbered {
++    saved != original && (name == prefix || match numbered {
+         Some(candidate) => candidate == name,

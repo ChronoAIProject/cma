@@ -1,0 +1,7 @@
+--- a/src/skill_preparation_spec.rs
++++ b/src/skill_preparation_spec.rs
+@@ -37,3 +37,3 @@
+ pub open spec fn proof_digest_rule(digest: &[u8], result: bool) -> bool {
+-    result <==> (crate::enforcement::lowercase_hex(digest@, 64))
++    result ==> (crate::enforcement::lowercase_hex(digest@, 64))
+ }

@@ -1,0 +1,7 @@
+--- a/src/skill_preparation_spec.rs
++++ b/src/skill_preparation_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn interrupted_write_rule(record: &[u8], request: &[u8], result: bool) -> bool {
+-    result <==> (record@.len() < request@.len() && crate::enforcement::matches_at(request@, record@, 0))
++    result ==> (record@.len() < request@.len() && crate::enforcement::matches_at(request@, record@, 0))
+ }

@@ -1,0 +1,7 @@
+--- a/src/skill_preparation.rs
++++ b/src/skill_preparation.rs
+@@ -73,3 +73,3 @@
+ pub fn recoverable_attempt(count: u32, interrupted: bool) -> bool {
+-    count != 0 && !interrupted
++    count == 0 && !interrupted
+ }

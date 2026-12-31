@@ -1,0 +1,7 @@
+--- a/src/skill_preparation_spec.rs
++++ b/src/skill_preparation_spec.rs
+@@ -29,3 +29,3 @@
+ pub open spec fn proof_file_rule(regular: bool, symlink: bool, size: u64, result: bool) -> bool {
+-    result <==> (!(symlink || !regular || size > 4096))
++    result ==> (!(symlink || !regular || size > 4096))
+ }

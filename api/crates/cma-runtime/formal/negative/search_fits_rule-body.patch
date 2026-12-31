@@ -1,0 +1,7 @@
+--- a/src/skill_preparation.rs
++++ b/src/skill_preparation.rs
+@@ -34,3 +34,3 @@
+ pub fn search_fits(first: usize, probes: usize) -> bool {
+-    probes <= usize::MAX - first
++    probes < usize::MAX - first
+ }

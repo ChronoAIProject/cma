@@ -557,6 +557,28 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Check skill preparation attempts and predecessor recovery evidence before publishing or retiring a stage."
+items = [
+    "skill_preparation",
+    "skill_preparation::attempt_readable",
+    "skill_preparation::attempt_complete",
+    "skill_preparation::interrupted_write",
+    "skill_preparation::attempt_available",
+    "skill_preparation::search_fits",
+    "skill_preparation::allocation_matches",
+    "skill_preparation::proof_file",
+    "skill_preparation::proof_request",
+    "skill_preparation::proof_digest",
+    "skill_preparation::legacy_evidence",
+    "skill_preparation::recoverable_attempt",
+    "skill_preparation::published_tree",
+    "skill_preparation::tree_evidence",
+    "skill_preparation::isolation_binding",
+    "skill_preparation::isolation_retired",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Maintain runtime-local operation receipts and enforce filesystem, proxy, recovery and retained home rules."
 items = [
     "enforcement",

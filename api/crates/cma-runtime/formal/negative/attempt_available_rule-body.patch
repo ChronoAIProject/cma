@@ -1,0 +1,7 @@
+--- a/src/skill_preparation.rs
++++ b/src/skill_preparation.rs
+@@ -28,3 +28,3 @@
+ pub fn attempt_available(count: u32, limit: u32) -> bool {
+-    count < limit
++    count <= limit
+ }

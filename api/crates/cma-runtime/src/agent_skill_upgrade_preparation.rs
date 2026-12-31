@@ -7,6 +7,10 @@ use crate::{
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
 };
+use cma_runtime::skill_preparation::{
+    allocation_matches, attempt_available, attempt_complete, attempt_readable, interrupted_write,
+    search_fits,
+};
 use cma_runtime::skill_custody::{
     missing_entry, recorded_inode, same_device, stage_record, vacant_directory, volume_directory,
 };
@@ -35,6 +39,7 @@ pub(super) fn refusal() -> RuntimeError {
     RuntimeError::rejected(reason.code(), reason.to_string())
 }
 
+// formal: core — Stat attempts in order and read only contiguous records, retaining a single partial suffix. | skill_preparation::attempt_readable
 pub(super) fn used(
     evidence: &Path,
     request: &AgentSkillInstallRequest,
@@ -54,14 +59,14 @@ pub(super) fn used(
             Err(error) if missing_entry(&error.code) => absent = true,
             Err(error) => return Err(error),
             Ok(_) => {
-                if absent {
+                if !attempt_readable(absent, index, LIMIT) {
                     return Err(conflict("invalid skill preparation attempt evidence"));
                 }
                 let bytes = fd::read_regular(&directory, name, 64)?;
                 let expected = request.request_sha256.as_bytes();
-                if bytes == expected {
+                if attempt_complete(&bytes, expected) {
                     count += 1;
-                } else if expected.starts_with(&bytes) {
+                } else if interrupted_write(&bytes, expected) {
                     // The former writer opened this record before writing it.
                     // A trailing incomplete record never authorized extraction.
                     absent = true;
@@ -75,9 +80,10 @@ pub(super) fn used(
     Ok((count, interrupted))
 }
 
+// formal: core — Check the counted prefix before replacing a partial attempt with the next receipt. | skill_preparation::attempt_available
 pub(super) fn begin(evidence: &Path, request: &AgentSkillInstallRequest) -> Result<()> {
     let (count, interrupted) = used(evidence, request)?;
-    if count == LIMIT {
+    if !attempt_available(count, LIMIT) {
         return Err(refusal());
     }
     let path = evidence.with_extension(format!("attempt-{}", count + 1));
@@ -87,8 +93,9 @@ pub(super) fn begin(evidence: &Path, request: &AgentSkillInstallRequest) -> Resu
     publish_record(&path, request.request_sha256.as_bytes())
 }
 
+// formal: core — Read the bounded attempt prefix and report exhaustion in this journal. | skill_preparation::attempt_available
 pub(super) fn exhausted(evidence: &Path, request: &AgentSkillInstallRequest) -> Result<bool> {
-    Ok(used(evidence, request)?.0 == LIMIT)
+    Ok(!attempt_available(used(evidence, request)?.0, LIMIT))
 }
 
 /// Prepare the directory in the runtime's own namespace on the Home volume.
@@ -298,9 +305,10 @@ impl Stage {
         }
         let cursor = evidence.with_extension("cursor");
         let first = read_cursor(&cursor)?;
-        let end = first
-            .checked_add(STAGING_PROBES)
-            .ok_or_else(|| rejected("skill stage index exhausted"))?;
+        if !search_fits(first, STAGING_PROBES) {
+            return Err(rejected("skill stage index exhausted"));
+        }
+        let end = first + STAGING_PROBES;
         for attempt in first..end {
             let name = staging_name(prefix, attempt);
             match fd::stat(&destination, &name) {
@@ -409,25 +417,24 @@ fn allocation_record(home: &Path, private: &File) -> Result<Vec<u8>> {
     Ok(format!("{device}:{inode}").into_bytes())
 }
 
+// formal: core — Decode the device and format its canonical pair with the observed inode for byte comparison. | skill_preparation::allocation_matches
 fn validate_allocation(home: &Path, evidence: &Path, private: &File) -> Result<bool> {
     let parent = directory(evidence.parent().expect("evidence parent"))?;
     let allocation = evidence.with_extension("allocate");
     match fd::read_regular(&parent, path_name(&allocation)?, 64) {
-        Ok(bytes)
-            if {
-                let inode = DirectoryIdentity::on_volume(home, private)?.1;
-                std::str::from_utf8(&bytes)
-                    .ok()
-                    .and_then(|text| text.split_once(':'))
-                    .and_then(|(dev, _)| dev.parse::<u64>().ok())
-                    .is_some_and(|dev| bytes == format!("{dev}:{inode}").as_bytes())
-            } =>
-        {
-            Ok(true)
+        Ok(bytes) => {
+            let inode = DirectoryIdentity::on_volume(home, private)?.1;
+            let canonical = std::str::from_utf8(&bytes)
+                .ok()
+                .and_then(|text| text.split_once(':'))
+                .and_then(|(dev, _)| dev.parse::<u64>().ok())
+                .map(|dev| format!("{dev}:{inode}"));
+            if allocation_matches(&bytes, canonical.as_deref().map(str::as_bytes)) {
+                Ok(true)
+            } else {
+                Err(rejected("skill allocation belongs to a different staging root"))
+            }
         }
-        Ok(_) => Err(rejected(
-            "skill allocation belongs to a different staging root",
-        )),
         Err(error) if missing_entry(&error.code) => Ok(false),
         Err(error) => Err(error),
     }

@@ -1,0 +1,7 @@
+--- a/src/skill_preparation.rs
++++ b/src/skill_preparation.rs
+@@ -61,3 +61,3 @@
+ pub fn proof_digest(digest: &[u8]) -> bool {
+-    lower_hex(digest, 64)
++    lower_hex(digest, 63)
+ }

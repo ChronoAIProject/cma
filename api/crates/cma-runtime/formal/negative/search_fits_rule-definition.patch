@@ -1,0 +1,7 @@
+--- a/src/skill_preparation_spec.rs
++++ b/src/skill_preparation_spec.rs
+@@ -21,3 +21,3 @@
+ pub open spec fn search_fits_rule(first: usize, probes: usize, result: bool) -> bool {
+-    result <==> (first as int + probes <= usize::MAX)
++    result ==> (first as int + probes <= usize::MAX)
+ }

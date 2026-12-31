@@ -1,0 +1,7 @@
+--- a/src/skill_preparation.rs
++++ b/src/skill_preparation.rs
+@@ -67,3 +67,3 @@
+ pub fn legacy_evidence(candidate: bool, previous: bool, comparison: bool, tree: bool) -> bool {
+-    !candidate && !previous && !comparison && !tree
++    !candidate && !previous && !comparison && tree
+ }

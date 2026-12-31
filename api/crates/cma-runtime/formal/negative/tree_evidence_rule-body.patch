@@ -1,0 +1,7 @@
+--- a/src/skill_preparation.rs
++++ b/src/skill_preparation.rs
+@@ -87,3 +87,3 @@
+         Some(digest) => digest == expected,
+-        None => false,
++        None => true,
+     }

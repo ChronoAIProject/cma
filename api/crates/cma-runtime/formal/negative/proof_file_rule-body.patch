@@ -1,0 +1,7 @@
+--- a/src/skill_preparation.rs
++++ b/src/skill_preparation.rs
+@@ -49,3 +49,3 @@
+ pub fn proof_file(regular: bool, symlink: bool, size: u64) -> bool {
+-    regular && !symlink && size <= 4096
++    regular && !symlink && size < 4096
+ }
