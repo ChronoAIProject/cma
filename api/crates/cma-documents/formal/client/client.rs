@@ -3315,7 +3315,7 @@ pub fn check_artifact_publication_key(key: &[u8]) {
 pub fn check_artifact_capacity_step(agent: &str, retained: &str, count: u64) {
     use cma_documents::agent_artifact_admission::artifact_capacity_step;
     let counted = artifact_capacity_step(agent, retained, count);
-    let next = count as int + if agent@ == retained@ { 1int } else { 0int };
+    let ghost next = count as int + if agent@ == retained@ { 1int } else { 0int };
     assert((counted is Some) == (next < 256) && (counted is Some ==> counted->Some_0 as int == next)); // checks artifact_capacity_step_result with check_artifact_capacity_step in artifact_capacity_counts_only_the_same_agent
 }
 
