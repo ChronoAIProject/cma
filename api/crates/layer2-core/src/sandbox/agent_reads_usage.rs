@@ -1,3 +1,5 @@
+use super::AgentUsage;
+
 /// The last durable cumulative observation is authoritative even when older
 /// generation counters or later raw Usage events remain in the log. Callers
 /// must first prove the complete prefix and select its last UsageUpdated row.
