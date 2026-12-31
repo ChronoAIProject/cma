@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_request_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_request_rules_spec.rs
+@@ -147,5 +147,5 @@
+         && revive.kind is ReviveSandbox && revive.operation_id@ == intent.first_leg_id@
+         && revive.committed_phase is Some && revive.committed_phase->0@ == "executing"@
+-        && revive.result_fence == Some(revive.fence)
++        && revive.result_fence is Some
+         && request.operation_id@ == request.derived_operation_id@;
+     if own_revive_published {

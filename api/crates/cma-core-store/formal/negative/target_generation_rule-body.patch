@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_request_rules.rs
++++ b/src/sandbox_transactions/image_update_request_rules.rs
+@@ -347,5 +347,5 @@
+ pub fn target_generation(high_water: u64, original: Option<u64>) -> Option<u64> {
+     let used = match original {
+-        Some(generation) if generation > high_water => generation,
++        Some(generation) => generation,
+         _ => high_water,
+     };

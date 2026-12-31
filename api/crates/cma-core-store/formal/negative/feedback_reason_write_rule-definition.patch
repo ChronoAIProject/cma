@@ -1,0 +1,5 @@
+--- a/src/message_feedback/rules_spec.rs
++++ b/src/message_feedback/rules_spec.rs
+@@ -108,1 +108,1 @@
+-        result == FeedbackReasonWrite::ReturnProposed <==> applied
++        applied ==> result == FeedbackReasonWrite::ReturnProposed

@@ -6,7 +6,8 @@
 //! neither Txn-1 nor Txn-2 can commit, and the claim stays with its
 //! `PoolClaimCleanup` guard until cleanup proves it absent.
 
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::create_rollback::create_allocation_dispatch::cold_allocation_dispatch_forms;
+use cma_core_store::guarded::{
     check_fence, transition_with_fence_where, FenceCheck, TransitionOutcome,
 };
 use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
@@ -19,7 +20,6 @@ use mongodb::{
 use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::{
     outbox_debts::{GuardOutcome, InsertOutcome, POOL_CLAIM_ADOPTED_EVIDENCE},
-    sandbox_admission::atomic_create::cold_allocation_dispatch_forms,
     warm_pools_v2::{
         detached_home::{V2ClaimGuardRecord, V2_CLAIM_GUARD},
         MongoWarmPoolV2Store, WarmPoolV2StoreError,

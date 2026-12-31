@@ -209,7 +209,7 @@ async fn legacy_receipt_requires_original_generation_owner_and_live_bounded_evid
     let id = doc! {"subject":owner.as_str(), "operation":"sandbox:create", "key":key};
     let claims = store
         .database
-        .collection::<Document>(super::super::operation::OPERATIONS);
+        .collection::<Document>(cma_core_store::operation_claims::OPERATIONS);
     let response = serde_json::to_vec(&serde_json::json!({
         "status":201, "headers":[],
         "body":serde_json::to_vec(&serde_json::json!({"id":"sbx_legacy","owner":owner.as_str()})).unwrap(),

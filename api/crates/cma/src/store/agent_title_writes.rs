@@ -2,8 +2,8 @@
 
 use crate::store::agent_log_telemetry::ScanCaller;
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use cma_am_mongo_primitives::guarded::{side_write_generation_filter, RuntimeGenerationField};
 use cma_core_store::agent_title_state::mutation::{CompletionProof, TitleMutation, TitleOutcome};
+use cma_core_store::guarded::{side_write_generation_filter, RuntimeGenerationField};
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{

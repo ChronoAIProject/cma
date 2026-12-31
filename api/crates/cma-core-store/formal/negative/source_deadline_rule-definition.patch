@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_batch_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_batch_rules_spec.rs
+@@ -97,5 +97,5 @@
+ 
+ pub open spec fn source_deadline_rule(phase: OpExecPhase, operation_deadline_at_ms: i64, deadline: Option<i64>) -> bool {
+-    deadline == (if phase is Executing { Some(operation_deadline_at_ms) } else { None })
++    deadline == (if phase is Executing { Some(operation_deadline_at_ms) } else { deadline })
+ }
+ 

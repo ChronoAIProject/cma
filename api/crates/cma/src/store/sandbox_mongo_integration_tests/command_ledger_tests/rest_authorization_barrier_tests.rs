@@ -136,7 +136,7 @@ async fn durable(store: &MongoSandboxStore, client: &Client, name: &str) -> [Vec
         all(store.agent_command_orders.clone_with_type()).await,
         all(client
             .database(name)
-            .collection(crate::store::operation::OPERATIONS))
+            .collection(cma_core_store::operation_claims::OPERATIONS))
         .await,
     ]
 }

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_claim_rules.rs
++++ b/src/sandbox_transactions/operation_claim_rules.rs
+@@ -177,5 +177,5 @@
+         OpExecPhase::Executing | OpExecPhase::FencingRollback => renewed_ms,
+     };
+-    if until <= held_ms {
++    if until < held_ms {
+         None
+     } else {

@@ -1,3 +1,4 @@
+use cma_operation_runner::fenced_timeout::{OperationContext, OperationResource};
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, OpExecPhase},
     store::SandboxStoreError,
@@ -12,6 +13,30 @@ use rules::{
     PhaseFilterRefusal, PhaseOwnerEpoch, PhaseTypeGuard,
 };
 
+/// Select the exact numbered Sandbox operation that this context holds.
+// formal: core — Project the held operation into the phase filter. | BSON and Serde | The context supplies its resource, lease, counters and pinned target. | work_schema::numbered_phase::rules::plan
+pub fn operation_phase_filter(
+    status: &str,
+    ctx: &OperationContext,
+    phase: OpExecPhase,
+    require_lease: bool,
+) -> Result<Document, SandboxStoreError> {
+    sandbox_phase_filter(
+        status,
+        &SandboxPhaseContext {
+            is_sandbox: matches!(&ctx.resource, OperationResource::Sandbox),
+            sandbox_id: &ctx.sandbox_id,
+            lease: &ctx.lease,
+            owner_epoch: ctx.owner_epoch,
+            runtime_generation: ctx.runtime_generation,
+            attempt: ctx.attempt,
+            quiescence_target: &ctx.quiescence_target,
+        },
+        phase,
+        require_lease,
+    )
+}
+
 /// The retained operation fields used by the BSON predicate.
 pub struct SandboxPhaseContext<'a, Q> {
     pub is_sandbox: bool,
@@ -23,7 +48,7 @@ pub struct SandboxPhaseContext<'a, Q> {
     pub quiescence_target: &'a Q,
 }
 
-// formal: blocked — Render the exact signed BSON field guard. | BSON Document | integer_type_guard supplies the original operand and both allowed tags.
+// formal: blocked — Render the exact signed BSON field guard. | BSON Document | Decided by work_schema::numbered_phase::rules::integer_type_guard. | numbered_phase::exact_integer_keeps_the_supplied_field_and_both_signed_types
 pub fn exact_integer(field: &str) -> Document {
     render_type_guard(integer_type_guard(field))
 }
@@ -38,7 +63,7 @@ fn render_type_guard(guard: PhaseTypeGuard<'_>) -> Document {
     doc! { (guard.comparison): [field_type, accepted] }
 }
 
-// formal: blocked — Encode the BSON phase query and its exact scalar guards. | BSON and Serde | plan selects custody and scalar_guards supplies the ordered mirrored-field and strict server-time expressions.
+// formal: blocked — Encode the BSON phase query and its exact scalar guards. | BSON and Serde | Decided by work_schema::numbered_phase::rules::plan and work_schema::numbered_phase::rules::scalar_guards. | numbered_phase::numbered_phase_predicate_keeps_legacy_custody_and_strict_server_time
 pub fn sandbox_phase_filter<Q: Serialize>(
     status: &str,
     ctx: &SandboxPhaseContext<'_, Q>,

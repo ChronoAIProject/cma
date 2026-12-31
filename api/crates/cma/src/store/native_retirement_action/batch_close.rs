@@ -31,9 +31,9 @@ use crate::store::agent_log_integrity::{
 };
 use crate::store::outbox_debts::Origin;
 use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
-use crate::store::sandbox_transactions::atomic_retire::retire_prefetch::PrefetchedCommandSettlement;
 use crate::store::sandbox_transactions::ApplyError;
 use cma_core_store::agent_log_codec::{log_id, read_entry};
+use cma_core_store::sandbox_storage::retirement_prefetch::PrefetchedCommandSettlement;
 
 const TERMINAL_STATUSES: [&str; 3] = ["retired", "deleted", "removed"];
 

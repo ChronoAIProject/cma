@@ -1,0 +1,7 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -54,3 +54,3 @@
+ pub fn guarded_path_overlap(path: &[u8], protected: &[u8]) -> bool {
+-    guarded_path_contains(path, protected) || guarded_path_contains(protected, path)
++    guarded_path_contains(path, protected)
+ }

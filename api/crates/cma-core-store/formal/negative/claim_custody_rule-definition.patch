@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_claim_rules_spec.rs
++++ b/src/sandbox_transactions/operation_claim_rules_spec.rs
+@@ -14,5 +14,5 @@
+     &&& admitted ==> member@.len() > 0
+     &&& member@.len() > 0 && member@ == holder@ ==> (admitted <==> epoch == held_epoch)
+-    &&& member@.len() > 0 && member@ != holder@ ==> (admitted <==> epoch > held_epoch)
++    &&& member@.len() > 0 && member@ != holder@ ==> (epoch > held_epoch ==> admitted)
+ }
+ 

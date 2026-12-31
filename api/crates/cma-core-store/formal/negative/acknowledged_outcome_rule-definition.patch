@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/phase_write_rules_spec.rs
++++ b/src/sandbox_transactions/phase_write_rules_spec.rs
+@@ -30,5 +30,4 @@
+ ) -> bool {
+     &&& acknowledged ==> measured == outcome
+-    &&& !acknowledged ==> measured is Unconfirmed
+ }
+ 

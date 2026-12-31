@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_batch_rules.rs
++++ b/src/sandbox_transactions/image_update_batch_rules.rs
+@@ -36,5 +36,5 @@
+         },
+         OpExecPhase::FencingRollback => BatchSlot {
+-            field: "op_image_update_anchor_dispatch",
++            field: "op_image_update_target_dispatch",
+             launch: ImageUpdateEffect::StartAnchor,
+             stored_deadline: Some("$op_image_update_rollback.deadline_at_ms"),

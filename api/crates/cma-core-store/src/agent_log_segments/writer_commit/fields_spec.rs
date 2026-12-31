@@ -89,7 +89,7 @@ pub open spec fn publication_agent_guard_rule(captured: CapturedAgent, guard: Ag
     &&& guard.absent@[2]@ == "agent_log_integrity_quarantine_v1"@
 }
 
-pub open spec fn publication_write_failure_rule(unresolved: bool, duplicate: bool, failure: WriteFailure) -> bool {
+pub open spec fn agent_log_write_failure_rule(unresolved: bool, duplicate: bool, failure: WriteFailure) -> bool {
     (failure is Conflict) == (duplicate && !unresolved)
 }
 

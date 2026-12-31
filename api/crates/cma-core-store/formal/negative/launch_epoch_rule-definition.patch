@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/launch_repair_readback/rules_spec.rs
++++ b/src/sandbox_transactions/launch_repair_readback/rules_spec.rs
+@@ -3,5 +3,5 @@
+         field: LaunchEpochField, numbered: bool, result: Result<i64, LaunchEpochError>,
+     ) -> bool {
+-        &&& ((result matches Err(LaunchEpochError::Invalid)) <==>
++        &&& ((result matches Err(LaunchEpochError::Invalid)) ==>
+             (field is Malformed || (field is Absent && numbered)
+                 || (field matches LaunchEpochField::Integer(epoch) && epoch <= 0)))

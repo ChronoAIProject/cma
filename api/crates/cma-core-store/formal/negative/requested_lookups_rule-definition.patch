@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/retirement_prefetch/rules_spec.rs
++++ b/src/sandbox_storage/retirement_prefetch/rules_spec.rs
+@@ -53,5 +53,5 @@
+         &&& requested.claim_and_account == claim
+         &&& requested.segmented == segmented
+-        &&& requested.active_proofs == (segmented && active_proofs)
++        &&& requested.active_proofs ==> active_proofs
+     }
+ 

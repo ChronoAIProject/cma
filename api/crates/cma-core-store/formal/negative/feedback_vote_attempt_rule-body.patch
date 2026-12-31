@@ -1,0 +1,5 @@
+--- a/src/message_feedback/rules.rs
++++ b/src/message_feedback/rules.rs
+@@ -236,1 +236,1 @@
+-        | (Some(StoredVote::Down), Some(StoredVote::Down)) => FeedbackVoteAttempt::Unchanged,
++        | (Some(StoredVote::Down), Some(StoredVote::Up)) => FeedbackVoteAttempt::Unchanged,

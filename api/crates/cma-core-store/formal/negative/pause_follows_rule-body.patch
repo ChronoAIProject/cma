@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/recovery_pause_rules.rs
++++ b/src/sandbox_transactions/recovery_pause_rules.rs
+@@ -190,5 +190,5 @@
+     stored: impl Fn(&'static str) -> bool,
+ ) -> bool {
+-    if prepared.resource_id != named.resource_id || prepared.fence != named.fence {
++    if prepared.resource_id != named.resource_id || prepared.fence > named.fence {
+         return false;
+     }

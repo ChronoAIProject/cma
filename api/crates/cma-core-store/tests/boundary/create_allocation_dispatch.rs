@@ -652,7 +652,7 @@ fn a_checkpoint_reports_a_changed_record_before_a_foreign_claim() {
 #[tokio::test]
 async fn a_cleanup_is_validated_before_its_post_is_read() {
     use layer3_adapter::{
-        agent_sandbox::NativePoolMember,
+        agent_sandbox::{NativePoolClaim, NativePoolMember},
         create_allocation::{CreateAllocationRollback, RecordedAllocationPost},
         AdapterError,
     };
@@ -692,6 +692,27 @@ async fn a_cleanup_is_validated_before_its_post_is_read() {
     invalid.members = vec![NativePoolMember::new("member".into(), "uid".into(), None)];
     assert!(matches!(
         journal.checkpoint_claim_cleanup(&rollback, &post, &invalid).await,
+        Err(AdapterError::Rejected(message)) if message == "native cleanup authority is invalid"
+    ));
+
+    let member = || NativePoolMember::new("member".into(), "uid".into(), None);
+    let mut repeated = super::create_terminal_custody::cleanup_fixture();
+    repeated.claim = Some(NativePoolClaim {
+        request: repeated.request.clone(),
+        name: "claim-a".into(),
+        uid: "claim-uid".into(),
+        resource_version: "3".into(),
+        sandbox_name: None,
+    });
+    repeated.members = vec![member(), member()];
+    assert!(matches!(
+        journal.checkpoint_claim_cleanup(&rollback, &post, &repeated).await,
+        Err(AdapterError::Rejected(message)) if message == "native cleanup repeats a member name"
+    ));
+    // Another request in the claim is reported before the repeated name.
+    repeated.claim.as_mut().unwrap().request.runtime_generation += 1;
+    assert!(matches!(
+        journal.checkpoint_claim_cleanup(&rollback, &post, &repeated).await,
         Err(AdapterError::Rejected(message)) if message == "native cleanup authority is invalid"
     ));
 }

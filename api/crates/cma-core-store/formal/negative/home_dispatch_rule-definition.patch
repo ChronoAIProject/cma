@@ -1,0 +1,9 @@
+--- a/src/create_rollback/cold_receiver_rules_spec.rs
++++ b/src/create_rollback/cold_receiver_rules_spec.rs
+@@ -111,5 +111,5 @@
+         HomeDispatchRead::Missing => sent == Ok::<bool, ()>(false),
+         HomeDispatchRead::Marker(Some(marker)) => if marker is Foreign { sent is Err } else { sent == Ok::<bool, ()>(true) },
+-        _ => sent is Err,
++        _ => true,
+     }
+ }

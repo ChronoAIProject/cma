@@ -85,7 +85,7 @@ impl Fixture {
             },
         );
         let operations = Arc::new(
-            crate::store::operation::MongoOperationStore::open(&client, &database)
+            crate::store::open_operation_ledger(&client, &database)
                 .await
                 .unwrap(),
         );

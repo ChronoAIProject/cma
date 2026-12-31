@@ -1,4 +1,6 @@
-use cma_core_store::legacy_sandbox::rules::{ordinary, ordinary_retention_result, ordinary_sandbox_lookup, CredentialMarkers};
+use cma_core_store::legacy_sandbox::rules::{
+    ordinary, ordinary_retention_result, ordinary_sandbox_lookup, CredentialMarkers,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -34,5 +36,27 @@ verus! {
         assert(allowed);
         let actual = ordinary_retention_result(result);
         assert(actual == matches!(*result, Ok(false)));
+    }
+
+    fn observed_row(observed: Result<Option<u64>, u8>) {
+        use cma_core_store::legacy_sandbox::rules::ordinary_observed_row;
+        let present = ordinary_observed_row(Ok::<Option<u64>, u8>(Some(19)));
+        assert(present == Some(19)); // checks ordinary_observed_row_rule with legacy_sandbox_client::observed_row in legacy_sandbox::ordinary_lookup_requires_a_present_successful_read
+        let missing = ordinary_observed_row(Ok::<Option<u64>, u8>(None));
+        assert(missing.is_none());
+        let failure = ordinary_observed_row(Err::<Option<u64>, u8>(7));
+        assert(failure.is_none());
+        let actual = ordinary_observed_row(observed);
+        assert(actual == match observed { Ok(row) => row, Err(_) => None });
+    }
+
+    fn decoded_row(decoded: Result<u64, u8>) {
+        use cma_core_store::legacy_sandbox::rules::ordinary_decoded_row;
+        let present = ordinary_decoded_row(Ok::<u64, u8>(29));
+        assert(present == Some(29)); // checks ordinary_decoded_row_rule with legacy_sandbox_client::decoded_row in legacy_sandbox::ordinary_lookup_refuses_a_malformed_sandbox
+        let invalid = ordinary_decoded_row(Err::<u64, u8>(7));
+        assert(invalid.is_none());
+        let actual = ordinary_decoded_row(decoded);
+        assert(actual == match decoded { Ok(row) => Some(row), Err(_) => None });
     }
 }

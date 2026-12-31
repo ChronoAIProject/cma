@@ -15,7 +15,7 @@ pub(in crate::sandbox::worker_tests::execution_tests) enum Source {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn cold_native_receiver_requires_the_original_recorded_allocation() {
-    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use cma_core_store::guarded::TransitionOutcome;
     use mongodb::bson::Bson;
 
     let (store, database) = create_store().await;
@@ -27,7 +27,11 @@ async fn cold_native_receiver_requires_the_original_recorded_allocation() {
     let read_current = || store.read_executing_cold_create_receiver(&ctx);
     assert!(read_current().await.unwrap().is_none());
     assert_eq!(
-        store.begin_cold_create_allocation(&ctx).await.unwrap(),
+        store
+            .core()
+            .begin_cold_create_allocation(&ctx)
+            .await
+            .unwrap(),
         TransitionOutcome::Applied
     );
     assert!(read_current().await.unwrap().is_none());
@@ -40,7 +44,13 @@ async fn cold_native_receiver_requires_the_original_recorded_allocation() {
     bound.revision += 1;
     assert_eq!(
         store
-            .save_cold_create_progress(&ctx, revision, &bound)
+            .core()
+            .save_cold_create_progress(
+                &ctx,
+                revision,
+                &bound,
+                crate::store::sandbox_replacement_fields
+            )
             .await
             .unwrap(),
         TransitionOutcome::Applied
@@ -155,7 +165,11 @@ async fn exercise_bootstrap_with_policy(source: Source, verify_policy: bool) {
     sandbox.work.execution = Some(custom_execution());
     let admitted = admit_with_binding(&store, sandbox, &at, binding.as_ref()).await;
     let ctx = &admitted;
-    store.begin_cold_create_allocation(ctx).await.unwrap();
+    store
+        .core()
+        .begin_cold_create_allocation(ctx)
+        .await
+        .unwrap();
     let mut parent = store.read_executing_create(ctx).await.unwrap().unwrap();
     let home = fixture_home(&ctx.sandbox_id);
     let attachment = home.attachment().unwrap();
@@ -192,7 +206,13 @@ async fn exercise_bootstrap_with_policy(source: Source, verify_policy: bool) {
     let before = parent.revision;
     parent.revision += 1;
     store
-        .save_cold_create_progress(ctx, before, &parent)
+        .core()
+        .save_cold_create_progress(
+            ctx,
+            before,
+            &parent,
+            crate::store::sandbox_replacement_fields,
+        )
         .await
         .unwrap();
     let bootstrap_key = layer2_core::DeterministicKeyTree::new(

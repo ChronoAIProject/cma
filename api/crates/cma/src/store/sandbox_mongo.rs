@@ -22,7 +22,8 @@ use super::MongoCheckpointObjectStore;
 
 pub(super) use cma_core_store::transaction_terminal::publication::{
     abort_with_acknowledgment, commit_transaction_with_refusal, confirm_precommit_abort,
-    start_read_first_transaction, start_transaction_with_phase, PrecommitRefusal, WorkFenceAbort,
+    start_read_first_transaction, start_transaction_with_phase, PrecommitRefusal,
+    TransactionStartError, WorkFenceAbort,
 };
 pub(crate) use cma_core_store::transaction_terminal::publication::{
     commit_transaction, start_transaction, CommitOutcome,
@@ -82,8 +83,36 @@ pub(super) const SANDBOX_PROFILE_REVISIONS: &str = "sandbox_profile_revisions";
 pub(super) use super::legacy_schema::WARM_SANDBOXES;
 pub(super) const SANDBOX_BILLING: &str = "sandbox_billing_state";
 
-mod collections;
-use collections::SANDBOX_COLLECTIONS;
+use cma_core_store::sandbox_storage::collections::{
+    sandbox_startup_collections, StartupCollectionNames,
+};
+
+const SANDBOX_COLLECTIONS: &[&str] = &sandbox_startup_collections(&StartupCollectionNames {
+    settings: super::settings::SETTINGS,
+    budget: super::budget::COLLECTION,
+    schema_floor: super::work_schema::floor::COLLECTION,
+    credential_issuance: super::sandbox_credentials::issuance::COLLECTION,
+    workspaces: WORKSPACES,
+    worktrees: WORKTREES,
+    access_tools: super::agent_access_tools::COLLECTION,
+    access_requests: super::agent_access_requests::COLLECTION,
+    reuse_bindings: AGENT_REUSE_BINDINGS,
+    first_messages: super::trigger_first_messages::COLLECTION,
+    agent_log: AGENT_LOG,
+    agent_artifacts: AGENT_ARTIFACTS,
+    media_uploads: super::media_uploads::COLLECTION,
+    sandbox_controls: SANDBOX_CONTROLS,
+    resource_policies: RESOURCE_POLICIES,
+    resource_shares: RESOURCE_SHARES,
+    share_commands: RESOURCE_SHARE_COMMANDS,
+    usage_states: super::sandbox_usage::STATES,
+    usage_events: super::sandbox_usage::EVENTS,
+    sandbox_billing: SANDBOX_BILLING,
+    sandbox_admissions: SANDBOX_ADMISSIONS,
+    checkpoints: CHECKPOINTS,
+    warm_sandboxes: WARM_SANDBOXES,
+    native_prepared: super::native_prepared::COLLECTION,
+});
 
 /// One adapter implements every sandbox-model port so cross-port operations
 /// share a client session and therefore a real Mongo transaction.

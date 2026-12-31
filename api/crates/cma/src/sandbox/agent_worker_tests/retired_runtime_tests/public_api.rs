@@ -266,7 +266,7 @@ pub(super) async fn finish_pinned_bootstrap_controls(
     scope: &layer2_core::agent_ownership::WorkScope<'_>,
     candidate: &layer2_core::agent_ownership::ScopedCandidate<AgentId>,
 ) {
-    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use cma_core_store::guarded::TransitionOutcome;
     use layer2_core::sandbox::lifecycle::ActiveOpLease;
     use layer2_core::sandbox::store::{AgentWorkPublicationLineage, AgentWorkPublicationParents};
     use layer3_adapter::wire::{

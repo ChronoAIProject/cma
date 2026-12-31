@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_phase_rules.rs
++++ b/src/sandbox_transactions/operation_phase_rules.rs
+@@ -218,5 +218,5 @@
+ pub fn parked_failure<F>(parked: Option<Option<F>>) -> Option<F> {
+     match parked {
+-        Some(failure) => failure,
++        Some(_) => None,
+         None => None,
+     }

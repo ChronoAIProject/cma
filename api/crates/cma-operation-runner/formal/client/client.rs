@@ -12,6 +12,8 @@ use vstd::utf8::encode_utf8;
 
 include!("receiver_client.rs");
 include!("routing_client.rs");
+#[path = "pause_client.rs"]
+mod pause_client;
 
 verus! {
 
@@ -634,6 +636,29 @@ pub fn check_renewal(previous: OrdinaryCustody<'_>, actual: OrdinaryCustody<'_>)
     let result = ordinary_renews(previous, actual);
     assert(result == (before.holder@ == after.holder@ && before.fence == after.fence // checks renewal_result with check_renewal in writer::publication_rejects_shortened_expiry_and_keeps_lookup_error_order
         && !lexically_before(encode_utf8(after.expiry@), encode_utf8(before.expiry@))));
+}
+
+pub open spec fn extends_expiry(before: OrdinaryCustody<'_>, after: OrdinaryCustody<'_>) -> bool {
+    before.holder@ == after.holder@ && before.fence == after.fence
+        && !lexically_before(encode_utf8(after.expiry@), encode_utf8(before.expiry@))
+}
+
+pub fn check_compared_expiry<'a>(stored: OrdinaryCustody<'a>, expected: OrdinaryCustody<'a>, absent: Option<OrdinaryCustody<'a>>) {
+    let ghost renews = extends_expiry(expected, stored);
+    let unreadable = compared_expiry(Some(OrdinaryCustody { ..stored }), None, |stamp: &str| -> (read: bool) ensures !read, { false });
+    let expected_unreadable = compared_expiry(None, Some(OrdinaryCustody { ..expected }), |stamp: &str| -> (read: bool) ensures !read, { false });
+    let without_lease = compared_expiry(None, None, |stamp: &str| -> (read: bool) ensures !read, { false });
+    let read = compared_expiry(Some(stored), Some(expected), |stamp: &str| -> (read: bool) ensures read, { true });
+    let single = compared_expiry(None, absent, |stamp: &str| -> (read: bool) ensures read, { true });
+    let ghost exact = unreadable is Unreadable && expected_unreadable is Unreadable && without_lease is Expected
+        && read == (if renews { ComparedExpiry::Stored } else { ComparedExpiry::Expected }) && single is Expected;
+    assert(exact); // checks compared_expiry_result with check_compared_expiry in writer::a_stored_expiry_counts_only_for_a_readable_renewal
+}
+
+pub fn check_compared_custody(stored: u8, expected: Option<u32>) {
+    let numbered = compared_custody(Some(stored), expected);
+    let released = compared_custody(None::<u8>, expected);
+    assert(numbered == expected && released is None); // checks compared_custody_result with check_compared_custody in writer::a_released_workspace_is_compared_without_numbered_custody
 }
 
 pub fn check_publication_records(effect: Option<u8>, workspace: Option<u32>) {

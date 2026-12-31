@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_permit_rules_spec.rs
+@@ -202,5 +202,5 @@
+ 
+ pub open spec fn permit_usable_rule(commit: PhaseResult, usable: bool) -> bool {
+-    usable <==> commit is Committed
++    commit is Committed ==> usable
+ }
+ 

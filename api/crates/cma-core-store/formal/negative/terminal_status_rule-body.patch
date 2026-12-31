@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_completion_rules.rs
++++ b/src/sandbox_transactions/operation_completion_rules.rs
+@@ -79,5 +79,5 @@
+ pub fn terminal_status<'a>(next: Option<&'a str>, in_flight: &str) -> Option<&'a str> {
+     match next {
+-        Some(status) if status != in_flight => Some(status),
++        Some(status) => Some(status),
+         _ => None,
+     }

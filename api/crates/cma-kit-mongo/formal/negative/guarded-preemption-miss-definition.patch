@@ -1,0 +1,7 @@
+--- a/src/guarded_rules_spec.rs
++++ b/src/guarded_rules_spec.rs
+@@ -93,3 +93,3 @@
+ pub open spec fn guarded_preemption_miss_rule(fence: FenceCheck, result: PreemptionOutcome) -> bool {
+-    &&& (result is StaleFence) <==> (fence is StaleFence)
++    &&& (result is StaleFence) ==> (fence is StaleFence)
+     &&& (result is Superseded) <==> !(fence is StaleFence)

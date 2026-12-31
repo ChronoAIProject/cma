@@ -1,0 +1,7 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -160,3 +160,3 @@
+ pub fn guarded_write_matched(matches: u64) -> bool {
+-    matches > 0
++    matches > 1
+ }

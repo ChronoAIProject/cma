@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_phase_rules_spec.rs
++++ b/src/sandbox_transactions/operation_phase_rules_spec.rs
+@@ -122,5 +122,5 @@
+         Err(_) => parked is Some && (parked->0).1 == 0,
+         Ok(None) => parked is None,
+-        Ok(Some(previous)) => parked is Some && previous.0 == (parked->0).0 && previous.1 + 1 == (parked->0).1,
++        Ok(Some(previous)) => parked is Some && previous.0 == (parked->0).0 && previous.1 <= (parked->0).1,
+     }
+ }

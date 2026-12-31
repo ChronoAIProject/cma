@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_request_rules.rs
++++ b/src/sandbox_transactions/image_update_request_rules.rs
+@@ -135,5 +135,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(carried => ensures carried_recovery_rule(status, carried)))]
+ pub fn carries_home_recovery(status: SandboxStatus) -> bool {
+-    matches!(status, SandboxStatus::Rotating)
++    matches!(status, SandboxStatus::Rotating | SandboxStatus::Reviving)
+ }
+ 

@@ -1,0 +1,9 @@
+--- a/src/create_rollback/cold_receiver_rules.rs
++++ b/src/create_rollback/cold_receiver_rules.rs
+@@ -77,5 +77,5 @@
+ pub fn unqualified(detached: bool) -> ReceiverVerdict {
+     if detached {
+-        ReceiverVerdict::Contradicted
++        ReceiverVerdict::Absent
+     } else {
+         ReceiverVerdict::Absent

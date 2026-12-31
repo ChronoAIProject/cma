@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_followup_rules.rs
++++ b/src/sandbox_transactions/image_update_followup_rules.rs
+@@ -22,5 +22,5 @@
+ pub fn followup_target(status: SandboxStatus, target: Option<&str>) -> Option<&str> {
+     match status {
+-        SandboxStatus::Active => target,
++        SandboxStatus::Active | SandboxStatus::Paused => target,
+         _ => None,
+     }

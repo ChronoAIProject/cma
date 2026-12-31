@@ -6,11 +6,11 @@ use crate::store::{
     child_writer_claims::persist_observed,
     sandbox_mongo::{MongoSandboxStore, TRANSACTION_ATTEMPTS},
 };
-use cma_am_mongo_primitives::guarded::{
+use cma_core_store::guarded::{
     preempt_with_fence, transition_with_fence_where, GuardedWriteError, PreemptionOutcome,
     TransitionOutcome,
 };
-use cma_am_mongo_primitives::guarded_update;
+use cma_core_store::guarded_update;
 use layer2_core::agent_ownership::{execution_owner, ScopedCandidate, WorkScope, PROTOCOL_VERSION};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{

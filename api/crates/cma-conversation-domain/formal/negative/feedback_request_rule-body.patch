@@ -1,0 +1,7 @@
+--- a/src/feedback.rs
++++ b/src/feedback.rs
+@@ -207,3 +207,3 @@
+     }
+-    true
++    request.reasons.len() != 6
+ }

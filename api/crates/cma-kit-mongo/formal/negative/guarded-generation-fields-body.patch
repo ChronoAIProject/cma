@@ -1,0 +1,7 @@
+--- a/src/guarded_rules.rs
++++ b/src/guarded_rules.rs
+@@ -109,3 +109,3 @@
+ pub fn guarded_generation_fields(schema: &LifecycleSchema) -> [&'static str; 3] {
+-    ["op_lease", "status", schema.generation]
++    ["op_lease", "status", schema.nested_generations[0]]
+ }

@@ -209,7 +209,7 @@ async fn historical_owner_stop(
     current: &Agent,
     at: &str,
 ) -> (Agent, layer2_core::sandbox::store::AgentRestartSource) {
-    crate::store::MongoOperationStore::open_for_test(&f.client, &f.database)
+    crate::store::open_operation_ledger(&f.client, &f.database)
         .await
         .unwrap();
     let lane_key = doc! {"_id": current.id.as_str()};

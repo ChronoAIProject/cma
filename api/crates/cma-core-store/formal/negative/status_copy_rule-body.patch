@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_completion_rules.rs
++++ b/src/sandbox_transactions/operation_completion_rules.rs
+@@ -96,5 +96,5 @@
+ pub fn status_copy<R>(record: Option<R>) -> StatusCopy<R> {
+     match record {
+-        Some(record) => StatusCopy::Inside(record),
++        Some(_) => StatusCopy::Path,
+         None => StatusCopy::Path,
+     }

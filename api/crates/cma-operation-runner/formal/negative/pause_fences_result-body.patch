@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_rules.rs
++++ b/src/fenced_timeout/pause_rules.rs
+@@ -72,3 +72,3 @@
+     }
+-    selected
++    Vec::new()
+ }

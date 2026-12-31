@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_request_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_request_rules_spec.rs
+@@ -115,5 +115,5 @@
+ pub open spec fn owner_epoch_rule(stored: StoredOwnerEpoch, requested: u64, current: bool) -> bool {
+     current <==> match stored {
+-        StoredOwnerEpoch::Missing => requested == 1,
++        StoredOwnerEpoch::Missing => true,
+         StoredOwnerEpoch::Signed(epoch) => epoch > 0 && requested == epoch,
+         StoredOwnerEpoch::Other => false,

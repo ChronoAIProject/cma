@@ -283,14 +283,7 @@ fn pending() -> TransactionLogError {
     .into()
 }
 
-pub struct PrefetchedSegmentedCapture {
-    pub head: Option<Document>,
-    pub projection: Option<Document>,
-    pub corrupt_audit: Option<Document>,
-    pub segments_empty: bool,
-    pub creation_entry: Option<Option<Document>>,
-    pub active_proof: Option<Option<Document>>,
-}
+pub use crate::sandbox_storage::retirement_prefetch::PrefetchedSegmentedCapture;
 
 /// Capture an already-loaded segmented Agent row in the exclusive transaction
 /// scope without repeating its `agents.find_one` read, reusing any prefetched

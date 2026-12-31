@@ -51,7 +51,7 @@ async fn non_native_retirement_without_release_authority_preserves_armed_restart
 
 pub(super) async fn assert_uncovered_runtime_refuses_retirement(segmented: bool, delete: bool) {
     let (client, name) = database("retire_non_native_restart").await;
-    crate::store::MongoOperationStore::open_for_test(&client, &name)
+    crate::store::open_operation_ledger(&client, &name)
         .await
         .unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();

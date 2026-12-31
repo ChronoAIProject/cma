@@ -9,7 +9,7 @@ use crate::{channel_storage_retention, CoreStore};
 
 pub mod rules;
 
-// formal: core — Read the exact credential keys, including present null values. | BSON Document | legacy_sandbox::rules::ordinary
+// formal: core — Read the exact credential keys, including present null values. | legacy_sandbox::rules::ordinary
 pub fn ordinary_credential_row(
     requested: &SandboxId,
     stored: &SandboxId,
@@ -33,20 +33,20 @@ pub fn ordinary_sandbox_filter(sandbox_id: &SandboxId) -> Document {
 }
 
 impl CoreStore {
-    // formal: blocked — MongoDB and BSON decode the optional original row, then the proven credential and retained-allocation gates decide admission. | legacy_sandbox::rules::ordinary_sandbox_lookup | legacy_sandbox::rules::ordinary | channel_storage_retention::rules::allocation_lookup | legacy_sandbox::rules::ordinary_retention_result
+    // formal: core — Apply the proved row read, decode, credential identity and Channel retention gates in their original order. | legacy_sandbox::rules::ordinary_observed_row
     pub async fn ordinary_sandbox_credentials(
         &self,
         sandbox_id: &SandboxId,
         decode: impl FnOnce(&Document) -> Result<Sandbox, SandboxStoreError> + Send,
     ) -> bool {
-        let Ok(Some(document)) = self
+        let observed = self
             .sandboxes()
             .find_one(ordinary_sandbox_filter(sandbox_id))
-            .await
-        else {
+            .await;
+        let Some(document) = rules::ordinary_observed_row(observed) else {
             return false;
         };
-        let Ok(sandbox) = decode(&document) else {
+        let Some(sandbox) = rules::ordinary_decoded_row(decode(&document)) else {
             return false;
         };
         if !ordinary_credential_row(sandbox_id, &sandbox.id, &document) {

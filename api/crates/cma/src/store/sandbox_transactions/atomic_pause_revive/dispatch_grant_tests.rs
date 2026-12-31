@@ -1,7 +1,7 @@
 use super::*;
 use crate::agent_manager::takeover::{CustodyRequest, MongoOperationGrant, ReceiverGrantStore};
 use crate::sandbox::native_prepared::worker_v2::tests::test_routing;
-use crate::store::receiver_incarnation::ReceiverIncarnationTarget;
+use cma_core_store::sandbox_transactions::receiver_incarnation::ReceiverIncarnationTarget;
 use layer3_adapter::owner_protocol::{SandboxOwnerRecord, SandboxOwnerWatermark};
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use mongodb::bson::Document;

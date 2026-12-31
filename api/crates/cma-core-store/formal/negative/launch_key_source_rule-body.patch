@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/launch_repair_readback/rules.rs
++++ b/src/sandbox_transactions/launch_repair_readback/rules.rs
+@@ -205,5 +205,5 @@
+ pub fn launch_key_source<L>(predecessor: Option<L>) -> LaunchKeySource<L> {
+     match predecessor {
+-        Some(lease) => LaunchKeySource::Predecessor(lease),
++        Some(_) => LaunchKeySource::Original,
+         None => LaunchKeySource::Original,
+     }

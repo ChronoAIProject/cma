@@ -30,7 +30,7 @@ pub fn reuse_filter(sandbox_id: &str) -> Document {
 }
 
 impl CoreStore {
-    // formal: blocked — MongoDB ClientSession lookup executes the plan from legacy_reuse_lifecycle::rules::requires_pending_check.
+    // formal: blocked — Look for unfinished reuse only when an active Sandbox stops. | MongoDB ClientSession and Sandbox aggregates | Decided by legacy_reuse_lifecycle::rules::requires_pending_check. | unanswered_reads::reuse_is_read_only_when_an_active_sandbox_stops
     pub async fn legacy_reuse_blocks_quiescence(
         &self,
         current: &Sandbox,
@@ -46,7 +46,7 @@ impl CoreStore {
         self.pending_legacy_reuse(&current.id, session).await
     }
 
-    // formal: blocked — MongoDB Collection::find_one executes legacy_reuse_lifecycle::rules::pending_filter on the caller's session.
+    // formal: blocked — Find one allocation of this Sandbox whose reuse is not ready. | MongoDB driver and BSON | Decided by legacy_reuse_lifecycle::rules::pending_filter. | unanswered_reads::reuse_is_read_only_when_an_active_sandbox_stops
     pub async fn pending_legacy_reuse(
         &self,
         id: &layer2_core::SandboxId,

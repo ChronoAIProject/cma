@@ -293,7 +293,7 @@ fn build_pipeline(
     if let Some(claim) = fresh_claim {
         lookup_first(
             &mut pipeline,
-            crate::store::operation::OPERATIONS,
+            cma_core_store::operation_claims::OPERATIONS,
             vec![
                 doc! { "$match": { "_id": super::super::retry::claim_id_bson(claim) } },
                 doc! { "$limit": 1_i64 },

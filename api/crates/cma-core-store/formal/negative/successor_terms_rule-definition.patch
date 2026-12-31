@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/recovery_pause_rules_spec.rs
++++ b/src/sandbox_transactions/recovery_pause_rules_spec.rs
+@@ -61,5 +61,5 @@
+ 
+ pub open spec fn successor_terms_rule<I>(next: i64, expected: Option<I>, terms: Seq<SuccessorTerm<I>>) -> bool {
+-    forall|row: SuccessorRow<I>| #[trigger] all_hold(terms, row) <==> pause_continues(next, expected, row)
++    forall|row: SuccessorRow<I>| #[trigger] all_hold(terms, row) ==> pause_continues(next, expected, row)
+ }
+ 

@@ -3,7 +3,7 @@ use crate::sandbox::worker::fenced_timeout::{Confirmed, PhaseBError};
 use crate::sandbox::worker_tests::execution_tests::k1_cold::ColdFixture;
 use crate::store::runtime_routing::MongoRuntimeRouting;
 use crate::store::MongoSandboxStore;
-use cma_am_mongo_primitives::guarded::TransitionOutcome;
+use cma_core_store::guarded::TransitionOutcome;
 use layer2_core::sandbox::SandboxHome;
 use mongodb::bson::{doc, Document};
 use mongodb::Database;
@@ -55,7 +55,11 @@ async fn historical_unscoped_home_is_refused_before_dispatch_when_native_is_defa
         .await
         .unwrap();
     assert_eq!(
-        store.begin_cold_create_allocation(ctx).await.unwrap(),
+        store
+            .core()
+            .begin_cold_create_allocation(ctx)
+            .await
+            .unwrap(),
         TransitionOutcome::Applied
     );
     let mut parent = store.read_executing_create(ctx).await.unwrap().unwrap();
@@ -66,7 +70,13 @@ async fn historical_unscoped_home_is_refused_before_dispatch_when_native_is_defa
     parent.revision += 1;
     assert_eq!(
         store
-            .save_cold_create_progress(ctx, revision, &parent)
+            .core()
+            .save_cold_create_progress(
+                ctx,
+                revision,
+                &parent,
+                crate::store::sandbox_replacement_fields
+            )
             .await
             .unwrap(),
         TransitionOutcome::Applied
@@ -183,7 +193,11 @@ async fn historical_remote_seeded_home_replays_before_native_receiver_publicatio
     let adapter = routed.adapter(&fixture.harness, true, "remote-seed", native, spec.clone());
 
     assert_eq!(
-        store.begin_cold_create_allocation(ctx).await.unwrap(),
+        store
+            .core()
+            .begin_cold_create_allocation(ctx)
+            .await
+            .unwrap(),
         TransitionOutcome::Applied
     );
     let mut parent = store.read_executing_create(ctx).await.unwrap().unwrap();
@@ -209,18 +223,23 @@ async fn historical_remote_seeded_home_replays_before_native_receiver_publicatio
     parent.revision += 1;
     assert_eq!(
         store
-            .save_cold_create_progress(ctx, revision, &parent)
+            .core()
+            .save_cold_create_progress(
+                ctx,
+                revision,
+                &parent,
+                crate::store::sandbox_replacement_fields
+            )
             .await
             .unwrap(),
         TransitionOutcome::Applied
     );
-    assert_eq!(
-        store
-            .begin_cold_home_dispatch(ctx, &home.request)
-            .await
-            .unwrap(),
-        TransitionOutcome::Applied
-    );
+    assert!(store
+        .core()
+        .dispatch_cold_home(ctx, &home.request)
+        .await
+        .unwrap()
+        .is_some());
 
     routed.remote.lose_response.store(true, Ordering::SeqCst);
     assert!(matches!(
@@ -261,12 +280,12 @@ async fn historical_remote_seeded_home_replays_before_native_receiver_publicatio
             .unwrap(),
         home.request
     );
-    assert_eq!(
-        peer.begin_cold_home_dispatch(ctx, &home.request)
-            .await
-            .unwrap(),
-        TransitionOutcome::Applied
-    );
+    assert!(peer
+        .core()
+        .dispatch_cold_home(ctx, &home.request)
+        .await
+        .unwrap()
+        .is_some());
     let bound = crate::sandbox::home::next_home(
         adapter.as_ref(),
         &pending.id,
@@ -282,7 +301,13 @@ async fn historical_remote_seeded_home_replays_before_native_receiver_publicatio
     let revision = pending.revision;
     pending.revision += 1;
     assert_eq!(
-        peer.save_cold_create_progress(ctx, revision, &pending)
+        peer.core()
+            .save_cold_create_progress(
+                ctx,
+                revision,
+                &pending,
+                crate::store::sandbox_replacement_fields
+            )
             .await
             .unwrap(),
         TransitionOutcome::Applied

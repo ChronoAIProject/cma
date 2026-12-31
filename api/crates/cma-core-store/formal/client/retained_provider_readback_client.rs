@@ -11,6 +11,9 @@ use cma_core_store::retained_provider_readback::rules::{
 use cma_core_store::retained_provider_readback::rules::{
     revive_source_authority_matches, ProviderClaimVersion, RetainedReviveSource, ReviveAllocation,
 };
+use cma_core_store::retained_provider_readback::rules::{
+    loss_rollback_evidence, next_credential_generation, LossRollbackEvidence,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -264,5 +267,30 @@ verus! {
             && retained.generation_high_water == target.generation
             && (retained.stored_image matches Some(image) && image@ == retained.runtime_image@);
         assert(accepted == same_source && exact && !replacement); // checks pause_source_authority_rule as retained_pause_source_authority with retained_provider_readback_client::check_pause_source_authority in retained_provider_readback::pause_source_requires_exact_retained_provider_authority
+    }
+
+    pub fn check_next_credential_generation(stored: u64) {
+        let next = next_credential_generation(stored);
+        let first = next_credential_generation(0);
+        let exhausted = next_credential_generation(u64::MAX);
+        let ghost exact = first == Some(1u64) && exhausted is None
+            && (next matches Some(generation) ==> generation as int - stored as int == 1)
+            && (next is None ==> stored == u64::MAX);
+        assert(exact); // checks next_credential_generation_rule with retained_provider_readback_client::check_next_credential_generation in retained_provider_readback::a_renewal_names_the_exact_successor_generation
+    }
+
+    pub fn check_loss_rollback_evidence(source: u8, home: u16, dispatch: u32, permit: u64) {
+        let unlaunched = loss_rollback_evidence(LossRollbackPath::Unlaunched, Some(source), Some(home), None::<u32>, None::<u64>);
+        let homeless = loss_rollback_evidence(LossRollbackPath::Unlaunched, Some(source), None::<u16>, Some(dispatch), Some(permit));
+        let dispatched = loss_rollback_evidence(LossRollbackPath::Dispatched, Some(source), Some(home), Some(dispatch), Some(permit));
+        let unsent = loss_rollback_evidence(LossRollbackPath::Dispatched, Some(source), Some(home), None::<u32>, Some(permit));
+        let unpermitted = loss_rollback_evidence(LossRollbackPath::Dispatched, Some(source), Some(home), Some(dispatch), None::<u64>);
+        let sourceless = loss_rollback_evidence(LossRollbackPath::Dispatched, None::<u8>, Some(home), Some(dispatch), Some(permit));
+        let refused = loss_rollback_evidence(LossRollbackPath::Refused, Some(source), Some(home), Some(dispatch), Some(permit));
+        let ghost exact = unlaunched == (LossRollbackEvidence::Unlaunched::<u8, u16, u32, u64> { source, home })
+            && dispatched == (LossRollbackEvidence::Dispatched { source, home, dispatch, permit })
+            && homeless is Incomplete && unsent is Incomplete && unpermitted is Incomplete
+            && sourceless is Incomplete && refused is Incomplete;
+        assert(exact); // checks loss_rollback_evidence_rule with retained_provider_readback_client::check_loss_rollback_evidence in retained_provider_readback::loss_rollback_evidence_needs_every_record_of_its_path
     }
 }

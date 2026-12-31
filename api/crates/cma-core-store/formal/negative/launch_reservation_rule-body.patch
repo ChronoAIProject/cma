@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/launch_repair_readback/rules.rs
++++ b/src/sandbox_transactions/launch_repair_readback/rules.rs
+@@ -105,5 +105,5 @@
+         (Some(false), _) => LaunchReservation::Refused,
+         (Some(true), true) => LaunchReservation::Retain,
+-        (Some(true), false) => LaunchReservation::Renumber,
++        (Some(true), false) => LaunchReservation::Retain,
+     }
+ }

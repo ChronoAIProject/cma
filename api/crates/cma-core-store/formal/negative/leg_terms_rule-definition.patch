@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_batch_rules_spec.rs
++++ b/src/sandbox_transactions/image_update_batch_rules_spec.rs
+@@ -41,5 +41,5 @@
+     phase: OpExecPhase, operation: LegTerms, reserved: F, terms: Result<Option<LegTerms>, E>,
+ ) -> bool {
+-    if phase is Executing { terms == Ok::<Option<LegTerms>, E>(Some(operation)) } else { reserved.ensures((), terms) }
++    if phase is Executing { terms == Ok::<Option<LegTerms>, E>(Some(operation)) } else { terms is Err || reserved.ensures((), terms) || terms->Ok_0 == Some(operation) }
+ }
+ 

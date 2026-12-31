@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lost_revive_rules.rs
++++ b/src/sandbox_transactions/lost_revive_rules.rs
+@@ -47,5 +47,5 @@
+     runtime_lost: bool,
+ ) -> bool {
+-    if !matches!(status, SandboxStatus::Reviving) || runtime || !runtime_lost {
++    if !matches!(status, SandboxStatus::Reviving) || runtime {
+         return false;
+     }

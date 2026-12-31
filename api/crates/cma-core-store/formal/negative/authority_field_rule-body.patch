@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/operation_completion_rules.rs
++++ b/src/sandbox_transactions/operation_completion_rules.rs
+@@ -115,5 +115,4 @@
+         || root == "op_committed_phase"
+         || root == "op_rollback_proof"
+-        || root == "op_rollback_cause"
+ }
+ 

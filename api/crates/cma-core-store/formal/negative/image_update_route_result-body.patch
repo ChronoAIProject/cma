@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_permit.rs
++++ b/src/sandbox_transactions/image_update_permit.rs
+@@ -50,5 +50,5 @@
+                 Suspend,
+                 "update.suspend_original",
+-                "op_image_update_suspend_original",
++                "op_image_update_suspend_target",
+                 Executing,
+                 Operation,

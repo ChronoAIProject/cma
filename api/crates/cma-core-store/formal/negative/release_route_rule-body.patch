@@ -1,0 +1,9 @@
+--- a/src/create_progress/rules.rs
++++ b/src/create_progress/rules.rs
+@@ -280,5 +280,5 @@
+         Some(release) => ReleaseRoute {
+             initial_home: true,
+-            fenced: if has_lanes { Some(release) } else { None },
++            fenced: Some(release),
+         },
+     }

@@ -25,13 +25,14 @@ use super::{
     synthetic_op_ctx,
 };
 use crate::sandbox::worker::fenced_timeout::OperationContext;
+use cma_core_store::create_rollback::create_allocation_dispatch::{
+    cold_allocation_dispatch, journaled_cold_allocation_dispatch,
+};
+
 use crate::store::{
     outbox_debts::{
         ClaimOutcome, GuardOutcome, PoolClaimSettlement, WriteDisposition,
         POOL_CLAIM_ADOPTED_EVIDENCE,
-    },
-    sandbox_admission::atomic_create::{
-        cold_allocation_dispatch, journaled_cold_allocation_dispatch,
     },
     warm_pools_v2::{
         documents::encode_target, ClaimGuardReceipt, MongoWarmPoolV2Store, Op1BClaimGuardInput,

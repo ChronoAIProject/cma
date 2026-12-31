@@ -1,0 +1,9 @@
+--- a/src/lifecycle_transaction/reopen_refusal_rules.rs
++++ b/src/lifecycle_transaction/reopen_refusal_rules.rs
+@@ -10,5 +10,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(named => ensures refusal_owner_named_rule(owner_agent, refused_agent, epoch, named)))]
+ pub fn refusal_owner_named(owner_agent: &str, refused_agent: &str, epoch: u64) -> bool {
+-    owner_agent == refused_agent && epoch != 0
++    owner_agent == refused_agent || epoch != 0
+ }
+ 

@@ -36,10 +36,7 @@ pub(in crate::store) trait StoreScope {
         collection: &Collection<Document>,
         id: &str,
         fence: u64,
-    ) -> Result<
-        cma_am_mongo_primitives::guarded::FenceCheck,
-        cma_am_mongo_primitives::guarded::GuardedWriteError,
-    >;
+    ) -> Result<cma_core_store::guarded::FenceCheck, cma_core_store::guarded::GuardedWriteError>;
 
     async fn publish_sandbox_terminal(
         &mut self,
@@ -220,11 +217,9 @@ impl StoreScope for TransactionScope<'_> {
         collection: &Collection<Document>,
         id: &str,
         fence: u64,
-    ) -> Result<
-        cma_am_mongo_primitives::guarded::FenceCheck,
-        cma_am_mongo_primitives::guarded::GuardedWriteError,
-    > {
-        cma_am_mongo_primitives::guarded::check_fence(collection, self.session(), id, fence).await
+    ) -> Result<cma_core_store::guarded::FenceCheck, cma_core_store::guarded::GuardedWriteError>
+    {
+        cma_core_store::guarded::check_fence(collection, self.session(), id, fence).await
     }
 
     async fn publish_sandbox_terminal(

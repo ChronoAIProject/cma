@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/operation_completion_rules_spec.rs
++++ b/src/sandbox_transactions/operation_completion_rules_spec.rs
+@@ -98,5 +98,5 @@
+             &&& 0 <= i < operators.len()
+             &&& terminal_operator_rule(&#[trigger] operators[i], refusal)
+-            &&& forall|j: int| 0 <= j < i ==> terminal_operator_rule(&#[trigger] operators[j], None)
++            &&& true
+         },
+     }

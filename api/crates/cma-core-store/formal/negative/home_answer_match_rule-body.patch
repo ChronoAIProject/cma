@@ -1,0 +1,8 @@
+--- a/src/create_rollback/home_dispatch_rules.rs
++++ b/src/create_rollback/home_dispatch_rules.rs
+@@ -201,5 +201,4 @@
+     };
+     answer.is_valid
+-        && !answer.has_native_authority
+         && answer.operation_id == sent.operation_id
+         && same_request(answer.request, sent.request)

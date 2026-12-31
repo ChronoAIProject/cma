@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/lost_revive_rules_spec.rs
++++ b/src/sandbox_transactions/lost_revive_rules_spec.rs
+@@ -28,5 +28,5 @@
+         LostReviveChild::Install => parked is None,
+         LostReviveChild::Keep => parked is Some && same.ensures((parked->0, successor), true),
+-        LostReviveChild::Replace(lease) => parked == Some(lease) && same.ensures((lease, successor), false),
++        LostReviveChild::Replace(lease) => same.ensures((lease, successor), false),
+     }
+ }

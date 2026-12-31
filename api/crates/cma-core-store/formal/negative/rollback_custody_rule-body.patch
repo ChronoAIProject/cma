@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rollback_home_rules.rs
++++ b/src/create_rollback/rollback_home_rules.rs
+@@ -144,5 +144,5 @@
+             pending: match failed_released {
+                 Some(released) => !released,
+-                None => false,
++                None => true,
+             },
+         },

@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/launch_repair_readback/provider_rules_spec.rs
++++ b/src/sandbox_transactions/launch_repair_readback/provider_rules_spec.rs
+@@ -46,5 +46,5 @@
+     ) -> bool {
+         &&& ((route is Unset) <==> (previous is Absent))
+-        &&& ((route is Corrupt) <==> (previous is Malformed))
++        &&& ((route is Corrupt) <==> (previous is Foreign))
+         &&& ((route is Retained) <==>
+             (previous matches LaunchPreviousTarget::Allocation { same_custody } && same_custody))

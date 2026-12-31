@@ -376,7 +376,7 @@ mod agent_worker_store;
 pub(crate) mod agent_worker_transaction;
 pub(crate) use agent_worker_transaction::startup_open;
 pub(crate) mod stale_turns;
-pub(crate) mod transaction_barrier;
+pub(crate) use cma_core_store::transaction_barrier;
 pub(crate) mod turn_timeouts;
 #[cfg(test)]
 pub(crate) use agent_worker_transaction::adoption_probe;
@@ -432,7 +432,7 @@ pub(crate) mod transaction_terminal {
         box_future, join_cleanup, kill_session, run_admitted, run_admitted_until_settled,
         session_is_admitted_for, with_member_permit, with_member_permit_until_settled,
         AdmittedTransaction, GuardedSession, GuardedTerminal, QuarantineCapacity, QuarantineScope,
-        QuarantinedSession, TerminalSession,
+        QuarantinedSession,
     };
 
     #[cfg(test)]
@@ -443,6 +443,8 @@ pub(crate) mod transaction_terminal {
     pub(crate) use cma_core_store::transaction_terminal::quarantine::{
         KillHook, QuarantineCapacityExhausted, DEFAULT_QUARANTINE_CAPACITY,
     };
+    #[cfg(test)]
+    pub(crate) use cma_core_store::transaction_terminal::TerminalSession;
 
     #[cfg(test)]
     mod tests;
@@ -522,7 +524,12 @@ pub(crate) mod mongo_latency;
 pub(crate) mod mongo_read_telemetry;
 pub(crate) mod native_prepared;
 pub(crate) mod native_retirement_action;
-pub mod operation;
+#[cfg(test)]
+#[path = "."]
+mod operation {
+    #[path = "operation_tests.rs"]
+    mod tests;
+}
 mod operator_profiles;
 mod operator_sandboxes;
 pub(crate) mod outbox_debts;
@@ -544,7 +551,6 @@ mod resource_access;
 mod retained_reopen;
 pub(crate) mod retirement_archive;
 mod sandbox_admission;
-pub(crate) use sandbox_admission::atomic_create::HomeDispatch;
 #[cfg(test)]
 pub(crate) mod sandbox_admission_mongo_integration_tests;
 pub(crate) mod sandbox_billing;
@@ -582,16 +588,15 @@ mod sandbox_sessions;
 mod sandbox_transactions;
 pub(crate) use sandbox_transactions::atomic_update::{
     ImageUpdateBatchDispatch, ImageUpdateEffect, ImageUpdatePermit, ImageUpdatePublication,
-    ImageUpdateReopenChanges, ImageUpdateTargetFinality,
+    ImageUpdateReopenChanges, ImageUpdateRows, ImageUpdateTargetFinality,
 };
-pub(crate) use sandbox_transactions::cold_allocation_custody::V2ExecutingHomeRecovery;
-pub(crate) use sandbox_transactions::receiver_incarnation;
 pub(crate) use sandbox_transactions::{LostIssuance, OwnedLeaseRenewal};
 mod sandbox_unpublished_recovery;
 pub(crate) mod sandbox_usage;
 pub(crate) mod sandbox_usage_export;
 mod sandbox_worker_store;
 mod sandboxes;
+pub(crate) use sandboxes::sandbox_replacement_fields;
 #[cfg(test)]
 mod sandboxes_tests;
 pub(crate) mod schema;
@@ -730,8 +735,9 @@ pub(crate) use default_profiles::DefaultProfileSpec;
 pub use directory::MongoUserDirectoryStore;
 pub(crate) use encryption::AuthEncryptionKey;
 pub(crate) use member_write_diagnostics::driver_code;
+#[cfg(test)]
+pub(crate) use mongo::open_operation_ledger;
 pub use mongo::MongoStores;
-pub use operation::MongoOperationStore;
 pub use registration_capacity::MongoRegistrationCapacityStore;
 pub(crate) use sandbox_credentials::{
     custody::finalize_retired_credential_custody, MongoSandboxCredentialStore,

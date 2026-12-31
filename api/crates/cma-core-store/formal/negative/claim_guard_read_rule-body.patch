@@ -1,0 +1,9 @@
+--- a/src/create_progress/cold_allocation_rules.rs
++++ b/src/create_progress/cold_allocation_rules.rs
+@@ -109,5 +109,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(read => ensures claim_guard_read_rule(kind, phase, read)))]
+ pub fn claim_guard_is_read(kind: MajorOpKind, phase: OpExecPhase) -> bool {
+-    matches!(kind, MajorOpKind::ProvisionSandbox) && matches!(phase, OpExecPhase::FencingRollback)
++    matches!(kind, MajorOpKind::ProvisionSandbox)
+ }
+ 

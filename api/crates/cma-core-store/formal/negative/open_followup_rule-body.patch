@@ -1,0 +1,9 @@
+--- a/src/sandbox_transactions/image_update_request_rules.rs
++++ b/src/sandbox_transactions/image_update_request_rules.rs
+@@ -148,5 +148,5 @@
+         (None, _) => Ok(None),
+         (Some(target), Some(MajorOpKind::ReviveSandbox)) => Ok(Some(target)),
+-        (Some(_), _) => Err(()),
++        (Some(_), _) => Ok(None),
+     }
+ }

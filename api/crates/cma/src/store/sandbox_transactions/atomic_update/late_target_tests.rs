@@ -1,9 +1,10 @@
 use super::mongo_fixture::allocation_finality;
-use super::recovery::recovery_quiescence_filter;
 use super::{ImageUpdateBatchDispatch, ImageUpdatePublication, ImageUpdateTargetFinality};
 use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
+use crate::store::ImageUpdateRows;
 use crate::store::MongoSandboxStore;
+use cma_core_store::sandbox_transactions::image_update_recovery::recovery_quiescence_filter;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::store::{SandboxEventStore, SandboxStore};
 use layer2_core::sandbox::SandboxStatus;
@@ -20,7 +21,12 @@ async fn recovery_quiescence_rejects_a_delayed_attempt_with_unchanged_lease_and_
     let (client, name, store) = database().await;
     let image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
     let (_, old) = store.seed_active_image_update_fixture(&image).await;
-    let (sandbox, _) = store.read_image_update_target(&old).await.unwrap().unwrap();
+    let (sandbox, _) = store
+        .core()
+        .read_image_update_target(&ImageUpdateRows, &old)
+        .await
+        .unwrap()
+        .unwrap();
     let revision = super::signed(sandbox.revision, "fixture revision").unwrap();
     let identity = doc! {"_id": sandbox.id.as_str()};
     let events = doc! {"sandbox_id": sandbox.id.as_str()};
@@ -83,7 +89,12 @@ impl MongoSandboxStore {
             persisted.lifecycle.rollback_image.as_deref(),
             Some(original.runtime_version.as_str())
         );
-        let (rotating, target) = store.read_image_update_target(&ctx).await.unwrap().unwrap();
+        let (rotating, target) = store
+            .core()
+            .read_image_update_target(&ImageUpdateRows, &ctx)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(store
             .read_settled_image_update(&sandbox)
             .await
@@ -119,19 +130,22 @@ impl MongoSandboxStore {
         };
         assert_eq!(
             store
-                .confirm_image_update_batch_dispatch(&ctx, &dispatch)
+                .core()
+                .confirm_image_update_batch_dispatch(&ImageUpdateRows, &ctx, &dispatch)
                 .await
                 .unwrap(),
             Confirmed::Applied(())
         );
         assert!(store
-            .read_image_update_receiver_dispatch(&ctx)
+            .core()
+            .read_image_update_receiver_dispatch(&ImageUpdateRows, &ctx)
             .await
             .unwrap()
             .is_none());
         assert_eq!(
             store
-                .confirm_image_update_batch_dispatch(&ctx, &dispatch)
+                .core()
+                .confirm_image_update_batch_dispatch(&ImageUpdateRows, &ctx, &dispatch)
                 .await
                 .unwrap(),
             Confirmed::Replayed(())
@@ -150,7 +164,8 @@ impl MongoSandboxStore {
         };
         assert_eq!(
             store
-                .confirm_image_update_batch_dispatch(&ctx, &changed)
+                .core()
+                .confirm_image_update_batch_dispatch(&ImageUpdateRows, &ctx, &changed)
                 .await
                 .unwrap(),
             Confirmed::Superseded
@@ -169,7 +184,8 @@ impl MongoSandboxStore {
         rollback.lease.phase = OpExecPhase::FencingRollback;
         assert!(allocation_finality(&rollback, 1).is_none());
         assert!(store
-            .read_anchored_image_rollback(&rollback)
+            .core()
+            .read_anchored_image_rollback(&ImageUpdateRows, &rollback)
             .await
             .unwrap()
             .is_none());
@@ -188,12 +204,14 @@ impl MongoSandboxStore {
         };
         assert!(matches!(
             store
-                .reserve_anchored_image_rollback(&rollback, &proof, stale)
+                .core()
+                .reserve_anchored_image_rollback(&ImageUpdateRows, &rollback, &proof, stale)
                 .await,
             Err(layer2_core::sandbox::store::SandboxStoreError::Conflict)
         ));
         assert!(store
-            .read_anchored_image_rollback(&rollback)
+            .core()
+            .read_anchored_image_rollback(&ImageUpdateRows, &rollback)
             .await
             .unwrap()
             .is_none());
@@ -203,7 +221,8 @@ impl MongoSandboxStore {
             .await
             .unwrap();
         let leg = match store
-            .reserve_anchored_image_rollback(&rollback, &proof, finality.clone())
+            .core()
+            .reserve_anchored_image_rollback(&ImageUpdateRows, &rollback, &proof, finality.clone())
             .await
             .unwrap()
         {
@@ -220,7 +239,8 @@ impl MongoSandboxStore {
             .contains(&leg.deadline_at_ms));
         assert_eq!(
             store
-                .reserve_anchored_image_rollback(&rollback, &proof, finality)
+                .core()
+                .reserve_anchored_image_rollback(&ImageUpdateRows, &rollback, &proof, finality)
                 .await
                 .unwrap(),
             Confirmed::Replayed(leg.clone()),
@@ -348,7 +368,8 @@ impl MongoSandboxStore {
         );
         assert_eq!(
             store
-                .confirm_image_update_batch_dispatch(&late_target, &dispatch)
+                .core()
+                .confirm_image_update_batch_dispatch(&ImageUpdateRows, &late_target, &dispatch)
                 .await
                 .unwrap(),
             Confirmed::Superseded
@@ -398,7 +419,12 @@ async fn image_update_publication_refuses_a_257th_paused_agent() {
     let (client, name, store) = database().await;
     let image = format!("registry.example/runtime@sha256:{}", "b".repeat(64));
     let (original, ctx) = store.seed_active_image_update_fixture(&image).await;
-    let (rotating, target) = store.read_image_update_target(&ctx).await.unwrap().unwrap();
+    let (rotating, target) = store
+        .core()
+        .read_image_update_target(&ImageUpdateRows, &ctx)
+        .await
+        .unwrap()
+        .unwrap();
     let dispatch = ImageUpdateBatchDispatch {
         runtime_id: target.original.runtime_id.clone(),
         receiver: RuntimeIdentity {
@@ -420,7 +446,8 @@ async fn image_update_publication_refuses_a_257th_paused_agent() {
     };
     assert_eq!(
         store
-            .confirm_image_update_batch_dispatch(&ctx, &dispatch)
+            .core()
+            .confirm_image_update_batch_dispatch(&ImageUpdateRows, &ctx, &dispatch)
             .await
             .unwrap(),
         Confirmed::Applied(()),

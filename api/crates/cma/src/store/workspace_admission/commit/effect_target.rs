@@ -1,7 +1,7 @@
 //! Pin the runtime and removal victims for Workspace effects.
 
 use super::*;
-use cma_am_mongo_primitives::guarded::transition_with_fence_where;
+use cma_core_store::guarded::transition_with_fence_where;
 pub(in crate::store) use cma_core_store::workspace_effect_target::effect_runtime_target;
 use cma_core_store::workspace_effect_target::prepare_workspace_effect;
 use layer2_core::sandbox::{lifecycle::MajorOpKind, Agent};

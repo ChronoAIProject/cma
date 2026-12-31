@@ -1,0 +1,9 @@
+--- a/src/lifecycle_execution/cleanup_rules_spec.rs
++++ b/src/lifecycle_execution/cleanup_rules_spec.rs
+@@ -34,5 +34,5 @@
+ 
+ pub open spec fn start_refusal_rule(boxed: Option<BoxedRefusal>, refusal: StartRefusal) -> bool {
+-    (refusal is Conflict) == (boxed == Some(BoxedRefusal::Conflict))
++    (refusal is Conflict) ==> boxed is Some
+ }
+ 

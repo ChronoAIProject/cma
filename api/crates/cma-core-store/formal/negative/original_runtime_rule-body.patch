@@ -1,0 +1,8 @@
+--- a/src/sandbox_transactions/image_update_request_rules.rs
++++ b/src/sandbox_transactions/image_update_request_rules.rs
+@@ -248,5 +248,4 @@
+                 && !boot_id.is_empty()
+                 && generation > 0
+-                && image != target_image
+                 && immutable(image)
+         }
