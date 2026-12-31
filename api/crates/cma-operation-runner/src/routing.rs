@@ -1,5 +1,6 @@
 //! Decisions on confirmed Agent Manager membership and local shard authority.
 
+use crate::ownership::{acquisition_placement_matches, AcquisitionPlacement, OwnerIdentity};
 use cma_sandbox_domain::{
     ownership::{Member, Membership, OwnershipError, PROTOCOL_VERSION},
     placement::WorkScope,
@@ -37,6 +38,20 @@ pub fn grant_scope_matches(expected: &WorkScope<'_>, current: &WorkScope<'_>, sh
     current.member_instance_id == expected.member_instance_id
         && current.protocol == expected.protocol
         && current.accepts_placement(expected.placement_revision, shard, shard)
+}
+
+/// Rule — Acquired Agent custody must bind the discovered Agent and Sandbox to the scoped member and protocol.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures acquired_agent_custody_result(requested, captured, owner, scope, accepted)))]
+pub fn acquired_agent_custody_matches(
+    requested: AcquisitionPlacement<'_>,
+    captured: Option<AcquisitionPlacement<'_>>,
+    owner: OwnerIdentity<'_>,
+    scope: &WorkScope<'_>,
+) -> bool {
+    acquisition_placement_matches(requested, captured)
+        && owner.agent_id == requested.agent.as_str()
+        && owner.instance_id == scope.member_instance_id
+        && owner.protocol == scope.protocol
 }
 
 /// Rule — Running work keeps placement while the current scope assigns its

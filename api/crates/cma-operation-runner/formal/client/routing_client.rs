@@ -1,4 +1,8 @@
+use cma_operation_runner::ownership::{
+    AcquisitionPlacement as RoutingAgentPlacement, OwnerIdentity as RoutingAgentOwner,
+};
 use cma_operation_runner::routing::{
+    acquired_agent_custody_matches,
     grant_scope_matches, is_rank_zero, lifecycle_wake_generation, membership_publication, running_placement_holds, select_routing_members,
     renewal_scope_matches, selected_prefix, snapshot_publication, takeover_scope_contains, topology_plan, usable_identity_at, valid_routing_identity,
     work_scope, TopologyPlan,
@@ -7,8 +11,32 @@ use cma_sandbox_domain::{
     ownership::{Member, PROTOCOL_VERSION},
     placement::bucket_has_shard,
 };
+use cma_types::{AgentId as RoutingAgentId, SandboxId as RoutingSandboxId};
 
 verus! {
+
+pub fn check_acquired_agent_custody(
+    requested: RoutingAgentPlacement<'_>, captured: Option<RoutingAgentPlacement<'_>>,
+    owner: RoutingAgentOwner<'_>, scope: &WorkScope<'_>,
+) {
+    let agent = RoutingAgentId("agent".to_string());
+    let sandbox = RoutingSandboxId("sandbox".to_string());
+    let expected = RoutingAgentPlacement { agent: &agent, sandbox: &sandbox };
+    let fixed_scope = WorkScope { member_instance_id: "member", protocol: 3, buckets: &[], placement_revision: 8 };
+    let fixed_owner = RoutingAgentOwner { agent_id: "agent", instance_id: "member", epoch: 5, protocol: 3 };
+    let exact = acquired_agent_custody_matches(expected, Some(expected), fixed_owner, &fixed_scope);
+    let wrong_holder = acquired_agent_custody_matches(expected, Some(expected),
+        RoutingAgentOwner { instance_id: "other", ..fixed_owner }, &fixed_scope);
+    let wrong_protocol = acquired_agent_custody_matches(expected, Some(expected),
+        RoutingAgentOwner { protocol: 4, ..fixed_owner }, &fixed_scope);
+    let accepted = acquired_agent_custody_matches(requested, captured, owner, scope);
+    let ghost bound = captured matches Some(target)
+        && target.agent.0@ == requested.agent.0@ && target.sandbox.0@ == requested.sandbox.0@
+        && owner.agent_id@ == requested.agent.0@ && owner.instance_id@ == scope.member_instance_id@
+        && owner.protocol == scope.protocol;
+    proof { reveal_strlit("agent"); reveal_strlit("member"); reveal_strlit("other"); }
+    assert(exact && !wrong_holder && !wrong_protocol && (accepted <==> bound)); // checks acquired_agent_custody_result with check_acquired_agent_custody in routing_cases::acquired_agent_custody_requires_original_placement_and_scoped_owner
+}
 
 pub fn check_running_placement(scope: &WorkScope<'_>, member: &str, recorded: u16, canonical: u16) {
     proof { reveal_strlit("member"); }

@@ -21,6 +21,17 @@ pub open spec fn grant_scope_result(expected: &WorkScope<'_>, current: &WorkScop
         && (same_placement ==> bucket_assignment_result(current.buckets@, shard, result))
 }
 
+pub open spec fn acquired_agent_custody_result(
+    requested: AcquisitionPlacement<'_>, captured: Option<AcquisitionPlacement<'_>>,
+    owner: OwnerIdentity<'_>, scope: &WorkScope<'_>, accepted: bool,
+) -> bool {
+    let scoped_identity = (requested.agent.0@, scope.member_instance_id@, scope.protocol);
+    let received_identity = (owner.agent_id@, owner.instance_id@, owner.protocol);
+    accepted <==> (captured matches Some(placement)
+        && (placement.agent.0@, placement.sandbox.0@) == (requested.agent.0@, requested.sandbox.0@)
+        && received_identity == scoped_identity)
+}
+
 pub open spec fn running_placement_result(scope: &WorkScope<'_>, member: &str, recorded: u16,
     canonical: u16, accepted: bool) -> bool {
     let lease_shard = (member@, canonical);

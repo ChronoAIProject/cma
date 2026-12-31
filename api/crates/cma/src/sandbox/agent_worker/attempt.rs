@@ -1,5 +1,8 @@
 //! Bounded worker claim, ownership and continuation orchestration.
 
+use cma_operation_runner::{
+    ownership::AcquisitionPlacement, routing::acquired_agent_custody_matches,
+};
 use futures_util::FutureExt as _;
 use layer2_core::agent_ownership::{AgentPlacementTarget, ScopedCandidate, WorkScope};
 use layer2_core::sandbox::AgentStatus;
@@ -110,11 +113,21 @@ impl AgentWorker {
         else {
             return Ok(ScheduleOutcome::Idle);
         };
-        if authority.placement_target() != Some(&target)
-            || authority.token.agent_id != candidate.id
-            || authority.token.instance_id != scope.member_instance_id
-            || authority.token.protocol != scope.protocol
-        {
+        let captured = authority
+            .placement_target()
+            .map(|placement| AcquisitionPlacement {
+                agent: &placement.agent_id,
+                sandbox: &placement.sandbox_id,
+            });
+        if !acquired_agent_custody_matches(
+            AcquisitionPlacement {
+                agent: &candidate.id,
+                sandbox: &candidate.sandbox_id,
+            },
+            captured,
+            authority.token.identity(),
+            &scope,
+        ) {
             return Err(attempt.store(
                 Origin::OwnershipAcquire,
                 SandboxStoreError::InvalidTransaction(

@@ -22,6 +22,68 @@ fn member(instance_id: &str, protocol: u32) -> Member {
 }
 
 #[test]
+fn acquired_agent_custody_requires_original_placement_and_scoped_owner() {
+    use cma_operation_runner::ownership::{AcquisitionPlacement, OwnerIdentity};
+    use cma_operation_runner::routing::acquired_agent_custody_matches;
+    use cma_types::{AgentId, SandboxId};
+
+    let agent = AgentId("agent".into());
+    let sandbox = SandboxId("sandbox".into());
+    let foreign_agent = AgentId("other".into());
+    let foreign_sandbox = SandboxId("different".into());
+    let placement = AcquisitionPlacement {
+        agent: &agent,
+        sandbox: &sandbox,
+    };
+    let wrong_agent = AcquisitionPlacement {
+        agent: &foreign_agent,
+        ..placement
+    };
+    let wrong_sandbox = AcquisitionPlacement {
+        sandbox: &foreign_sandbox,
+        ..placement
+    };
+    let scope = WorkScope {
+        member_instance_id: "member",
+        protocol: u32::MAX,
+        buckets: &[],
+        placement_revision: 8,
+    };
+    let owner = OwnerIdentity {
+        agent_id: "agent",
+        instance_id: "member",
+        epoch: 0,
+        protocol: u32::MAX,
+    };
+    for (captured, token, accepted) in [
+        (Some(placement), owner, true),
+        (None, owner, false),
+        (Some(wrong_agent), owner, false),
+        (Some(wrong_sandbox), owner, false),
+        (
+            Some(placement),
+            OwnerIdentity { agent_id: "other", ..owner },
+            false,
+        ),
+        (
+            Some(placement),
+            OwnerIdentity { instance_id: "other", ..owner },
+            false,
+        ),
+        (
+            Some(placement),
+            OwnerIdentity { protocol: u32::MAX - 1, ..owner },
+            false,
+        ),
+    ] {
+        assert_eq!(
+            acquired_agent_custody_matches(placement, captured, token, &scope),
+            accepted
+        );
+    }
+}
+
+#[test]
 fn running_placement_uses_the_canonical_shard_at_the_current_revision() {
     for revision in [7, 8] {
         let scope = WorkScope {

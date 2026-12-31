@@ -609,6 +609,7 @@ items = [
     "routing::renewal_scope_matches",
     "routing::grant_scope_matches",
     "routing::running_placement_holds",
+    "routing::acquired_agent_custody_matches",
 ]
 
 [[package.metadata.cma.does]]
