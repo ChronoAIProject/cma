@@ -1,0 +1,7 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -127,3 +127,3 @@
+     let actual_placement = (observed.agent.0@, observed.sandbox.0@);
+-    let held_fence = work_lease matches Some((holder, fence)) && holder@ == member@ && fence > 0;
++    let held_fence = work_lease matches Some((holder, _)) && holder@ == member@;
+     accepted <==> actual_placement == original_placement

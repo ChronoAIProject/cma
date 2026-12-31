@@ -1,4 +1,4 @@
-//! Inject only at the durable publication boundary; all successful writes still
+//! Inject faults at claim readback and publication. Successful writes still
 //! pass the real in-memory store's lifecycle, lease and log validation.
 use super::*;
 use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
@@ -33,6 +33,8 @@ pub(super) enum Change {
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Fault {
+    ForeignClaimAgent,
+    ForeignClaimSandbox,
     Abort(Change),
     AfterPin(Change),
     AlwaysAbort,
@@ -84,9 +86,20 @@ impl AgentWorkerStore for PublicationStore {
         now: SystemTime,
         lease_duration: Duration,
     ) -> Result<Option<Agent>, SandboxStoreError> {
-        self.inner
+        let mut claimed = self
+            .inner
             .claim_skill_in(scope, candidate, now, lease_duration)
-            .await
+            .await?;
+        if let Some(agent) = &mut claimed {
+            match self.fault {
+                Fault::ForeignClaimAgent => agent.id = AgentId::new("foreign-skill-agent"),
+                Fault::ForeignClaimSandbox => {
+                    agent.sandbox_id = SandboxId::new("foreign-skill-sandbox");
+                }
+                _ => {}
+            }
+        }
+        Ok(claimed)
     }
 
     async fn due_agent_work_filtered(
@@ -197,7 +210,7 @@ impl AgentWorkerStore for PublicationStore {
                         "commit acknowledgement lost".into(),
                     ));
                 }
-                Fault::AfterPin(_) => {}
+                Fault::AfterPin(_) | Fault::ForeignClaimAgent | Fault::ForeignClaimSandbox => {}
                 Fault::AlwaysAbort => unreachable!(),
             }
         }

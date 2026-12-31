@@ -1,6 +1,6 @@
 use cma_operation_runner::receiver::{agent_stop_workspace, agent_worker_route, native_claim_home_policy, AgentWorkerRoute};
 use cma_operation_runner::receiver::{startup_direct_confirmation, startup_inspection_completion};
-use cma_operation_runner::receiver::workspace_wait_retry_is_superseded;
+use cma_operation_runner::receiver::{skill_claim_lineage_matches, workspace_wait_retry_is_superseded};
 use cma_sandbox_domain::status::WorkspaceStatus;
 use cma_runtime_wire::home_volume::{HomeVolumeMode, HomeVolumePolicy};
 use cma_operation_runner::fenced_timeout::{OperationResource, ProviderObjectVersion, QuiescenceTarget};
@@ -44,7 +44,7 @@ use cma_operation_runner::receiver::{
     DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity,
 };
 use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
-use cma_operation_runner::ownership::OwnerIdentity;
+use cma_operation_runner::ownership::{AcquisitionPlacement, OwnerIdentity};
 use cma_operation_runner::receiver::{
     agent_candidate_claim_matches, agent_worker_status_matches, startup_conversation_generation,
     startup_open_reply_matches, startup_open_request_matches, StartupOpenIdentity, StartupOpenResources,
@@ -304,6 +304,39 @@ pub fn check_workspace_wait_retry(observed: Result<Option<u64>, u64>, retained_r
     assert(observed == Ok(None) ==> result == Ok(true));
     assert(observed is Ok && observed->Ok_0 is Some
         ==> result is Ok && result->Ok_0 == (observed->Ok_0->Some_0 > retained_revision));
+}
+
+pub fn check_skill_claim_lineage(
+    requested: AcquisitionPlacement<'_>,
+    observed: AcquisitionPlacement<'_>,
+    status: AgentStatus,
+    numbered_lease: Option<&u64>,
+    origin: Option<&u64>,
+    work_lease: Option<(&str, u64)>,
+    member: &str,
+) {
+    let pending_origin = 7u64;
+    let zero = skill_claim_lineage_matches(
+        requested, requested, AgentStatus::Ready, None::<&u64>, Some(&pending_origin),
+        Some((member, 0)), member,
+    );
+    assert(!zero); // checks skill_claim_lineage_result with check_skill_claim_lineage in receiver_cases::skill_claim_requires_the_exact_agent_parent_origin_and_lease
+    let last = skill_claim_lineage_matches(
+        requested, requested, AgentStatus::Ready, None::<&u64>, Some(&pending_origin),
+        Some((member, u64::MAX)), member,
+    );
+    assert(last);
+
+    let accepted = skill_claim_lineage_matches(
+        requested, observed, status, numbered_lease, origin, work_lease, member,
+    );
+    let ghost eligible_lease = match work_lease {
+        None => false,
+        Some((holder, fence)) => holder@ == member@ && fence != 0,
+    };
+    assert(accepted <==> requested.agent.0@ == observed.agent.0@
+        && requested.sandbox.0@ == observed.sandbox.0@
+        && status is Ready && numbered_lease is None && origin is Some && eligible_lease);
 }
 
 pub fn check_startup_conversation_generation(recorded: u64) {

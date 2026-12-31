@@ -8,7 +8,10 @@ pub mod targets;
 
 pub use cma_sandbox_domain::runtime_binding::same_runtime_binding;
 
-use crate::{fenced_timeout::{OperationResource, QuiescenceTarget}, ownership::OwnerIdentity};
+use crate::{
+    fenced_timeout::{OperationResource, QuiescenceTarget},
+    ownership::{AcquisitionPlacement, OwnerIdentity, acquisition_placement_matches},
+};
 use cma_runtime_wire::home_volume::{HomeVolumeMode, HomeVolumePolicy};
 use cma_runtime_wire::owner_protocol::{valid_sandbox_owner_token, SandboxOwnerToken};
 use cma_sandbox_domain::{
@@ -91,6 +94,26 @@ pub fn workspace_wait_retry_is_superseded<Error>(
         Ok(Some(revision)) => Ok(revision > retained_revision),
         Err(error) => Err(error),
     }
+}
+
+/// Rule — Install a skill only on the requested Ready Agent and Sandbox, with a pending origin, no numbered lease, and a nonzero work fence held by the scoped member.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_claim_lineage_result(
+    requested, observed, status, numbered_lease, origin, work_lease, member, result,
+)))]
+pub fn skill_claim_lineage_matches<NumberedLease, Origin>(
+    requested: AcquisitionPlacement<'_>,
+    observed: AcquisitionPlacement<'_>,
+    status: AgentStatus,
+    numbered_lease: Option<&NumberedLease>,
+    origin: Option<&Origin>,
+    work_lease: Option<(&str, u64)>,
+    member: &str,
+) -> bool {
+    acquisition_placement_matches(requested, Some(observed))
+        && matches!(status, AgentStatus::Ready)
+        && numbered_lease.is_none()
+        && origin.is_some()
+        && matches!(work_lease, Some((holder, fence)) if holder == member && fence != 0)
 }
 
 /// Rule — Open advances the recorded conversation generation once, treats absence as zero and refuses overflow.

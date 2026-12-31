@@ -118,6 +118,18 @@ pub open spec fn workspace_wait_retry_result<Error>(
     &&& (result is Err ==> result->Err_0 == observed->Err_0)
 }
 
+pub open spec fn skill_claim_lineage_result<NumberedLease, Origin>(
+    requested: AcquisitionPlacement<'_>, observed: AcquisitionPlacement<'_>, status: AgentStatus,
+    numbered_lease: Option<&NumberedLease>, origin: Option<&Origin>, work_lease: Option<(&str, u64)>,
+    member: &str, accepted: bool,
+) -> bool {
+    let original_placement = (requested.agent.0@, requested.sandbox.0@);
+    let actual_placement = (observed.agent.0@, observed.sandbox.0@);
+    let held_fence = work_lease matches Some((holder, fence)) && holder@ == member@ && fence > 0;
+    accepted <==> actual_placement == original_placement
+        && status is Ready && numbered_lease is None && origin is Some && held_fence
+}
+
 pub open spec fn startup_conversation_generation_result(recorded: Option<u64>, result: Option<u64>) -> bool {
     let previous = match recorded {
         None => 0int,

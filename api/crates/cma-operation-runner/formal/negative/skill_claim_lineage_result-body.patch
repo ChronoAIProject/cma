@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -115,3 +115,3 @@
+         && origin.is_some()
+-        && matches!(work_lease, Some((holder, fence)) if holder == member && fence != 0)
++        && matches!(work_lease, Some((holder, _)) if holder == member)
+ }

@@ -312,6 +312,86 @@ fn workspace_wait_retry_keeps_equal_and_unreadable_revisions() {
 }
 
 #[test]
+fn skill_claim_requires_the_exact_agent_parent_origin_and_lease() {
+    use cma_operation_runner::ownership::AcquisitionPlacement;
+    use cma_operation_runner::receiver::skill_claim_lineage_matches;
+    use cma_types::{AgentId, SandboxId};
+
+    let agent = AgentId("agent".into());
+    let sandbox = SandboxId("sandbox".into());
+    let other_agent = AgentId("other-agent".into());
+    let other_sandbox = SandboxId("other-sandbox".into());
+    let requested = AcquisitionPlacement {
+        agent: &agent,
+        sandbox: &sandbox,
+    };
+    let numbered_lease = 23u64;
+    let pending_origin = 7u64;
+    let origin = Some(&pending_origin);
+    let work_lease = Some(("member", 1));
+    let ready = AgentStatus::Ready;
+
+    for fence in [1, u64::MAX] {
+        assert!(skill_claim_lineage_matches(
+            requested,
+            requested,
+            ready,
+            None::<&u64>,
+            origin,
+            Some(("member", fence)),
+            "member",
+        ));
+    }
+
+    let wrong_agent = AcquisitionPlacement {
+        agent: &other_agent,
+        ..requested
+    };
+    let wrong_sandbox = AcquisitionPlacement {
+        sandbox: &other_sandbox,
+        ..requested
+    };
+    for (label, observed, status, numbered, pending, lease) in [
+        ("foreign Agent", wrong_agent, ready, None, origin, work_lease),
+        (
+            "foreign Sandbox",
+            wrong_sandbox,
+            ready,
+            None,
+            origin,
+            work_lease,
+        ),
+        (
+            "starting Agent",
+            requested,
+            AgentStatus::Starting,
+            None,
+            origin,
+            work_lease,
+        ),
+        (
+            "numbered lease",
+            requested,
+            ready,
+            Some(&numbered_lease),
+            origin,
+            work_lease,
+        ),
+        ("missing origin", requested, ready, None, None, work_lease),
+        ("missing work lease", requested, ready, None, origin, None),
+        ("foreign holder", requested, ready, None, origin, Some(("other-member", 1))),
+        ("zero fence", requested, ready, None, origin, Some(("member", 0))),
+    ] {
+        assert!(
+            !skill_claim_lineage_matches(
+                requested, observed, status, numbered, pending, lease, "member",
+            ),
+            "{label}",
+        );
+    }
+}
+
+#[test]
 fn startup_generation_advances_or_refuses_overflow() {
     assert_eq!(startup_conversation_generation(None), Some(1));
     assert_eq!(startup_conversation_generation(Some(0)), Some(1));

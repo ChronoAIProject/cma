@@ -2,12 +2,11 @@
 
 use cma_operation_runner::{
     ownership::AcquisitionPlacement,
-    receiver::workspace_wait_retry_is_superseded,
+    receiver::{skill_claim_lineage_matches, workspace_wait_retry_is_superseded},
     routing::{acquired_agent_custody_matches, running_agent_custody_matches},
 };
 use futures_util::FutureExt as _;
 use layer2_core::agent_ownership::{AgentPlacementTarget, ScopedCandidate, WorkScope};
-use layer2_core::sandbox::AgentStatus;
 
 #[cfg(test)]
 use super::super::lifecycle_failure::Phase;
@@ -348,21 +347,28 @@ impl AgentWorker {
         else {
             return Ok(ScheduleOutcome::Idle);
         };
-        if agent.id != candidate.id
-            || agent.sandbox_id != candidate.sandbox_id
-            || agent.status != AgentStatus::Ready
-            || agent.operation_lease().is_some()
-            || agent
+        if !skill_claim_lineage_matches(
+            AcquisitionPlacement {
+                agent: &candidate.id,
+                sandbox: &candidate.sandbox_id,
+            },
+            AcquisitionPlacement {
+                agent: &agent.id,
+                sandbox: &agent.sandbox_id,
+            },
+            agent.status,
+            agent.operation_lease(),
+            agent
                 .work
                 .pending_skill()
-                .and_then(|skill| skill.origin.as_ref())
-                .is_none()
-            || agent
+                .and_then(|skill| skill.origin.as_ref()),
+            agent
                 .work
                 .lease
                 .as_ref()
-                .is_none_or(|lease| lease.holder != scope.member_instance_id || lease.fence == 0)
-        {
+                .map(|lease| (lease.holder.as_str(), lease.fence)),
+            scope.member_instance_id,
+        ) {
             return Err(attempt.store(
                 Origin::Claim,
                 SandboxStoreError::InvalidTransaction(

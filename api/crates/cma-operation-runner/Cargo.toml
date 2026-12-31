@@ -745,6 +745,7 @@ items = [
     "receiver::agent_worker_route",
     "receiver::agent_stop_workspace",
     "receiver::workspace_wait_retry_is_superseded",
+    "receiver::skill_claim_lineage_matches",
     "receiver::agent_candidate_claim_matches",
     "receiver::StartupProvenance",
     "receiver::StartupProvenance::sandbox",
