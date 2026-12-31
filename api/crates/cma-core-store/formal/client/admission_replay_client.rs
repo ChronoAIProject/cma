@@ -1,12 +1,46 @@
 use cma_core_store::sandbox_storage::admission_replay::rules::{
     admission_insert_failure, admission_replay_event, admission_settings_failure,
     confirm_admission_event, confirm_admission_rows, decode_unique_replay, origin_query,
+    prepared_machine_entry, prepared_refill_identity,
     replay_fingerprint, replay_lookup_plan, required_replay_filter, unique_candidate,
     AdmissionSettingsFailure, AmbiguousOrigin, ReplayDecodeError, ReplayOrigin,
 };
 use vstd::prelude::*;
 
 verus! {
+    pub fn linked_prepared_refill_identity(operation_id: &str, sandbox_id: &str, outcome: &str) {
+        let observed = prepared_refill_identity(Some(operation_id), sandbox_id, outcome);
+        let hit = prepared_refill_identity(Some("op-one"), "sbx-one", "hit");
+        let miss = prepared_refill_identity(Some("op-one"), "sbx-one", "miss");
+        let manual = prepared_refill_identity(None, "sbx-one", "hit");
+        proof {
+            reveal_strlit("hit");
+            reveal_strlit("miss");
+        }
+        let ghost exact = (outcome@ == "hit"@ ==> (&observed matches Some(identity)
+                && identity.operation_id@ == operation_id@
+                && identity.reservation_id@ == sandbox_id@ && identity.sandbox_id@ == sandbox_id@))
+            && (outcome@ != "hit"@ ==> observed is None)
+            && (&hit matches Some(identity) && identity.operation_id@ == "op-one"@
+                && identity.reservation_id@ == "sbx-one"@ && identity.sandbox_id@ == "sbx-one"@)
+            && miss is None && manual is None;
+        assert(exact); // checks prepared_refill_identity_rule with admission_replay_client::linked_prepared_refill_identity in admission_replay::prepared_refill_keeps_the_lifecycle_operation_and_sandbox
+    }
+
+    pub fn linked_prepared_machine_entry(name: &str, value: &str) {
+        let actual = prepared_machine_entry(name, value);
+        let included = prepared_machine_entry("CMA_MACHINE_INCLUDED", "1");
+        let disabled = prepared_machine_entry("CMA_MACHINE_INCLUDED", "0");
+        let unrelated = prepared_machine_entry("OTHER", "1");
+        proof {
+            reveal_strlit("0");
+            reveal_strlit("1");
+            reveal_strlit("OTHER");
+            reveal_strlit("CMA_MACHINE_INCLUDED");
+        }
+        assert(actual == (name@ == "CMA_MACHINE_INCLUDED"@ && value@ == "1"@) && included && !disabled && !unrelated); // checks prepared_machine_entry_rule with admission_replay_client::linked_prepared_machine_entry in admission_replay::prepared_refill_machine_flag_uses_exact_key_and_value
+    }
+
     pub fn linked_admission_replay_event(replayed: &str, attempted: &str, event: u32) {
         let selected = admission_replay_event(replayed, Some((attempted, event)));
         let exact = admission_replay_event("sandbox-one", Some(("sandbox-one", 51u32)));

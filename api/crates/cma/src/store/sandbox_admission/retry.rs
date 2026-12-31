@@ -12,6 +12,7 @@ use crate::store::sandbox_mongo::{
 };
 use cma_core_store::sandbox_storage::admission_replay::rules::{
     admission_replay_event, confirm_admission_event, confirm_admission_rows,
+    prepared_machine_entry, prepared_refill_identity,
 };
 use layer2_core::warm_pool::WarmPoolLane;
 
@@ -245,21 +246,24 @@ impl MongoSandboxStore {
         else {
             return;
         };
-        let SandboxOrigin::Lifecycle { operation_id } = &sandbox.origin else {
+        let operation_id = match &sandbox.origin {
+            SandboxOrigin::Lifecycle { operation_id } => Some(operation_id.as_str()),
+            SandboxOrigin::Trigger { .. } | SandboxOrigin::Manual => None,
+        };
+        let Some(identity) =
+            prepared_refill_identity(operation_id, sandbox.id.as_str(), prepared_outcome)
+        else {
             return;
         };
-        if *prepared_outcome != "hit" {
-            return;
-        }
         let lane = if machine_included(sandbox) {
             WarmPoolLane::Machine
         } else {
             WarmPoolLane::Agent
         };
         self.prepared_consumptions.committed(PreparedConsumption {
-            operation_id: operation_id.clone(),
-            reservation_id: sandbox.id.as_str().to_owned(),
-            sandbox_id: sandbox.id.as_str().to_owned(),
+            operation_id: identity.operation_id.to_owned(),
+            reservation_id: identity.reservation_id.to_owned(),
+            sandbox_id: identity.sandbox_id.to_owned(),
             lane,
             commit,
         });
@@ -273,7 +277,7 @@ fn machine_included(sandbox: &Sandbox) -> bool {
         .content
         .environment_variables
         .iter()
-        .any(|entry| entry.name == "CMA_MACHINE_INCLUDED" && entry.value == "1")
+        .any(|entry| prepared_machine_entry(&entry.name, &entry.value))
 }
 
 fn apply_attempt<'a, F>(

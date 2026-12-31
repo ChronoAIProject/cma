@@ -7,6 +7,42 @@ use layer2_core::sandbox::{store::SandboxStoreError, SandboxOrigin};
 use mongodb::bson::doc;
 
 #[test]
+fn prepared_refill_keeps_the_lifecycle_operation_and_sandbox() {
+    use cma_core_store::sandbox_storage::admission_replay::rules::{
+        prepared_refill_identity, PreparedRefillIdentity,
+    };
+
+    assert_eq!(
+        prepared_refill_identity(Some("op-one"), "sbx-two", "hit"),
+        Some(PreparedRefillIdentity {
+            operation_id: "op-one",
+            reservation_id: "sbx-two",
+            sandbox_id: "sbx-two",
+        })
+    );
+    assert_eq!(prepared_refill_identity(None, "sbx-two", "hit"), None);
+    assert_eq!(
+        prepared_refill_identity(Some("op-one"), "sbx-two", "miss"),
+        None
+    );
+    assert_eq!(
+        prepared_refill_identity(Some("op-one"), "sbx-two", "Hit"),
+        None
+    );
+}
+
+#[test]
+fn prepared_refill_machine_flag_uses_exact_key_and_value() {
+    use cma_core_store::sandbox_storage::admission_replay::rules::prepared_machine_entry;
+
+    assert!(prepared_machine_entry("CMA_MACHINE_INCLUDED", "1"));
+    assert!(!prepared_machine_entry("CMA_MACHINE_INCLUDED", "0"));
+    assert!(!prepared_machine_entry("CMA_MACHINE_INCLUDED", "01"));
+    assert!(!prepared_machine_entry("CMA_MACHINE_INCLUDED ", "1"));
+    assert!(!prepared_machine_entry("OTHER", "1"));
+}
+
+#[test]
 fn unknown_admission_replay_checks_only_its_own_event() {
     use cma_core_store::sandbox_storage::admission_replay::rules::{
         admission_replay_event, confirm_admission_event,

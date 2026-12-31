@@ -1,4 +1,20 @@
 verus! {
+    pub open spec fn prepared_refill_identity_rule(
+        operation_id: Option<&str>, sandbox_id: &str, outcome: &str,
+        result: Option<PreparedRefillIdentity>,
+    ) -> bool {
+        &&& ((result is Some) <==> (operation_id is Some && outcome@ == "hit"@))
+        &&& (result matches Some(identity) ==> {
+            &&& (operation_id matches Some(operation) && identity.operation_id@ == operation@)
+            &&& identity.reservation_id@ == sandbox_id@
+            &&& identity.sandbox_id@ == sandbox_id@
+        })
+    }
+
+    pub open spec fn prepared_machine_entry_rule(name: &str, value: &str, included: bool) -> bool {
+        included <==> (name@ == "CMA_MACHINE_INCLUDED"@ && value@ == "1"@)
+    }
+
     pub open spec fn admission_replay_event_rule<E>(
         replayed_id: &str, created: Option<(&str, E)>, event: Option<E>,
     ) -> bool {

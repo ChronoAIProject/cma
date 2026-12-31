@@ -213,3 +213,37 @@ where
         _ => false,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct PreparedRefillIdentity<'a> {
+    pub operation_id: &'a str,
+    pub reservation_id: &'a str,
+    pub sandbox_id: &'a str,
+}
+
+/// Only a prepared hit from a lifecycle admission replenishes the lane.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepared_refill_identity_rule(operation_id, sandbox_id, outcome, result)))]
+pub fn prepared_refill_identity<'a>(
+    operation_id: Option<&'a str>,
+    sandbox_id: &'a str,
+    outcome: &str,
+) -> Option<PreparedRefillIdentity<'a>> {
+    let Some(operation_id) = operation_id else {
+        return None;
+    };
+    if outcome != "hit" {
+        return None;
+    }
+    Some(PreparedRefillIdentity {
+        operation_id,
+        reservation_id: sandbox_id,
+        sandbox_id,
+    })
+}
+
+/// Recognize the exact environment entry selecting the Machine lane.
+#[cfg_attr(verus_keep_ghost, verus_spec(included => ensures prepared_machine_entry_rule(name, value, included)))]
+pub fn prepared_machine_entry(name: &str, value: &str) -> bool {
+    name == "CMA_MACHINE_INCLUDED" && value == "1"
+}
