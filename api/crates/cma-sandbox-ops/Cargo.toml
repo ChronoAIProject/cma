@@ -12,6 +12,7 @@ cma-kit-http = { path = "../cma-kit-http" }
 cma-operation-runner.workspace = true
 cma-runtime-wire = { path = "../cma-runtime-wire" }
 cma-sandbox-domain = { path = "../cma-sandbox-domain" }
+cma-types.workspace = true
 futures-util.workspace = true
 k8s-openapi.workspace = true
 layer2-core.workspace = true
@@ -1587,7 +1588,24 @@ items = [
     "worker::credential_rotation::credential_delivery_projection",
     "worker::credential_rotation::retained_pending_requires_replacement",
     "worker::credential_rules",
+    "worker::credential_rules::CredentialDeliveryEvidence",
+    "worker::credential_rules::CredentialDeliveryEvidence::generation",
+    "worker::credential_rules::CredentialDeliveryEvidence::pending",
+    "worker::credential_rules::CredentialDeliveryEvidence::previous_key",
+    "worker::credential_rules::CredentialDeliveryEvidence::runtime",
+    "worker::credential_rules::CredentialDeliveryEvidence::status",
+    "worker::credential_rules::CredentialDeliveryEvidence::updated_at",
     "worker::credential_rules::credential_delivery",
+    "worker::credential_rules::credential_rotation_receiver",
+    "worker::credential_rules::credential_rotation_receipt",
+    "worker::credential_rules::CredentialPublication",
+    "worker::credential_rules::CredentialPublication::Managed",
+    "worker::credential_rules::CredentialPublication::Managed::0",
+    "worker::credential_rules::CredentialPublication::MissingPrevious",
+    "worker::credential_rules::CredentialPublication::Supplied",
+    "worker::credential_rules::CredentialPublication::Supplied::0",
+    "worker::credential_rules::credential_publication",
+    "worker::credential_rules::credential_retains_debt",
     "worker::credential_rules::credential_revision",
     "worker::credential_rules::credential_rotation_due",
     "worker::credential_rules::credential_scope",
@@ -3763,4 +3781,69 @@ items = [
     "operation_rules::binding_only_own_hold",
     "operation_rules::binding_retirement_aliases",
     "operation_rules::binding_runtime_alias_selection",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify binding hold admission, retry diagnostics and exact attempt completion."
+items = [
+    "operation_rules::BindingAttemptEffect",
+    "operation_rules::BindingAttemptEffect::Keep",
+    "operation_rules::BindingAttemptEffect::Keep::churn",
+    "operation_rules::BindingAttemptEffect::Keep::mark_unavailable",
+    "operation_rules::BindingAttemptEffect::Keep::reason",
+    "operation_rules::BindingAttemptEffect::None",
+    "operation_rules::BindingAttemptEffect::Remove",
+    "operation_rules::BindingAttemptFinish",
+    "operation_rules::BindingAttemptFinish::Complete",
+    "operation_rules::BindingAttemptFinish::Drop",
+    "operation_rules::BindingAttemptFinish::Drop::completed",
+    "operation_rules::BindingAttemptFinish::Raced",
+    "operation_rules::BindingAttemptFinish::Refused",
+    "operation_rules::BindingAttemptFinish::RevisionRaced",
+    "operation_rules::BindingAttemptFinish::Unavailable",
+    "operation_rules::BindingHoldFailure",
+    "operation_rules::BindingHoldFailure::churn",
+    "operation_rules::BindingHoldFailure::delay_seconds",
+    "operation_rules::BindingHoldFailure::diagnostics",
+    "operation_rules::BindingHoldFailure::reason",
+    "operation_rules::BindingHoldProgress",
+    "operation_rules::BindingHoldProgress::attempts",
+    "operation_rules::BindingHoldProgress::churn",
+    "operation_rules::BindingHoldProgress::retrying",
+    "operation_rules::BindingHoldProgress::revision",
+    "operation_rules::binding_attempt_effect",
+    "operation_rules::binding_diagnostic_owner",
+    "operation_rules::binding_hold_begin",
+    "operation_rules::binding_hold_failure",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound binding hold diagnostics and qualify sampled retry times and report counts."
+items = [
+    "operation_rules::BINDING_HOLD_SAMPLE_LIMIT",
+    "operation_rules::BindingHoldSampleDecision",
+    "operation_rules::BindingHoldSampleDecision::Include",
+    "operation_rules::BindingHoldSampleDecision::Omit",
+    "operation_rules::BindingHoldSampleDecision::Truncated",
+    "operation_rules::BindingHoldSampleEntry",
+    "operation_rules::BindingHoldSampleEntry::adapter_unavailable",
+    "operation_rules::BindingHoldSampleEntry::reason",
+    "operation_rules::BindingHoldSampleEntry::retrying",
+    "operation_rules::BindingHoldSampleFacts",
+    "operation_rules::BindingHoldSampleFacts::adapter_unavailable",
+    "operation_rules::BindingHoldSampleFacts::first_seen",
+    "operation_rules::BindingHoldSampleFacts::owner_present",
+    "operation_rules::BindingHoldSampleFacts::retrying",
+    "operation_rules::BindingHoldSampleTime",
+    "operation_rules::BindingHoldSampleTime::Deferred",
+    "operation_rules::BindingHoldSampleTime::Retrying",
+    "operation_rules::binding_hold_gauge_report",
+    "operation_rules::binding_hold_reason_count",
+    "operation_rules::binding_hold_reason_report",
+    "operation_rules::binding_hold_sample_decision",
+    "operation_rules::binding_hold_sample_selection",
+    "operation_rules::binding_hold_sample_time",
+    "operation_rules::binding_hold_sample_window",
 ]

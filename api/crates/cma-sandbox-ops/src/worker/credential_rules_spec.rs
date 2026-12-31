@@ -1,12 +1,56 @@
 verus! {
-pub open spec fn pending_replacement_rule(operation_leased: bool, managed: bool, generation: u64, pending: u64, previous_key: Option<&str>, pending_key: &str, result: bool) -> bool {
-    result == (managed && !operation_leased && generation == pending
-        && (previous_key.is_none() || previous_key.unwrap()@ != pending_key@))
+pub open spec fn pending_replacement_rule<'a, L>(
+    lease: Option<&L>,
+    source: CredentialSourceIdentity<'_>,
+    generation: u64,
+    pending: Option<CredentialAuthorityIdentity<'a>>,
+    previous_key: Option<&str>,
+    result: Option<&'a str>,
+) -> bool {
+    let has_scope = lease.is_none()
+        && (source is Managed || source is ManagedConnection)
+        && pending.is_some()
+        && pending.unwrap().generation == generation
+        && (previous_key.is_none() || previous_key.unwrap()@ != pending.unwrap().provider_key_id@);
+    &&& result.is_some() <==> has_scope
+    &&& result.is_some() ==> result.unwrap()@ == pending.unwrap().grant_fingerprint@
 }
-pub open spec fn credential_delivery_rule(active: bool, bound: bool, exact_pending: bool, generation: u64, pending: u64, previous_key: Option<&str>, pending_key: &str, at_is_current: bool, result: bool) -> bool {
-    result == (active && bound && exact_pending && pending == generation && at_is_current
-        && (previous_key.is_none() || previous_key.unwrap()@ != pending_key@))
+
+pub open spec fn credential_delivery_rule<'a, R>(
+    evidence: CredentialDeliveryEvidence<'a, R>,
+    supplied: CredentialAuthorityIdentity<'_>,
+    at: &[u8],
+    result: Option<&'a R>,
+) -> bool {
+    let current = evidence.status is Active
+        && evidence.runtime.is_some()
+        && evidence.pending.is_some()
+        && crate::credential_material_rules::credential_authority_facts(evidence.pending.unwrap())
+            == crate::credential_material_rules::credential_authority_facts(supplied)
+        && evidence.generation == supplied.generation
+        && (evidence.previous_key.is_none() || evidence.previous_key.unwrap()@ != supplied.provider_key_id@)
+        && !cma_types::content_digest::order::lex_less(at@, evidence.updated_at@);
+    &&& result.is_some() <==> current
+    &&& result.is_some() ==> result == evidence.runtime
 }
+
+pub open spec fn credential_publication_rule<'a>(
+    source: CredentialSourceIdentity<'_>,
+    previous_key: Option<&'a str>,
+    result: CredentialPublication<'a>,
+) -> bool {
+    let managed = source is Managed || source is ManagedConnection;
+    match result {
+        CredentialPublication::Managed(key) => managed && key == previous_key,
+        CredentialPublication::Supplied(key) => !managed && previous_key == Some(key),
+        CredentialPublication::MissingPrevious => !managed && previous_key.is_none(),
+    }
+}
+
+pub open spec fn credential_retains_debt_rule(previous_key: &str, debt_key: &str, result: bool) -> bool {
+    result == (previous_key@ != debt_key@)
+}
+
 pub open spec fn credential_scope_rule(pending_scope: &str, effective_scope: &str, result: bool) -> bool {
     result == (pending_scope@ == effective_scope@)
 }
@@ -28,4 +72,26 @@ pub open spec fn credential_rotation_due_rule(issued: u64, expiration: u64, age:
             && (result.unwrap() as int == age_due || result.unwrap() as int == expiry_due)
     }
 }
+
+pub open spec fn credential_rotation_receiver_rule(
+    sandbox: &str,
+    stored: (Option<u64>, Option<&str>),
+    observed: (&str, u64, &str),
+    result: bool,
+) -> bool {
+    result <==> (
+        stored.0.is_some() && stored.1.is_some()
+        && (sandbox@, stored.0.unwrap(), stored.1.unwrap()@) == (observed.0@, observed.1, observed.2@)
+    )
+}
+
+pub open spec fn credential_rotation_receipt_rule(
+    sent: (u64, &str),
+    received: (u64, &str),
+    installed: bool,
+    result: bool,
+) -> bool {
+    result <==> (installed && (sent.0, sent.1@) == (received.0, received.1@))
+}
+
 }

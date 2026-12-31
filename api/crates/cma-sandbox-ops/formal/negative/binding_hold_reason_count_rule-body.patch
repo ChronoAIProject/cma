@@ -1,0 +1,10 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -1160,6 +1160,6 @@
+     if count != 0 {
+         Some(count)
+     } else {
+-        None
++        Some(0)
+     }
+ }

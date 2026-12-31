@@ -1,0 +1,5 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -559,1 +559,1 @@
+-            && binding_hold_reason_count_rule(reasons, order[i], row.1)
++            && (i == 5 || binding_hold_reason_count_rule(reasons, order[i], row.1))

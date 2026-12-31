@@ -1,0 +1,5 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -578,1 +578,1 @@
+-        BindingHoldSampleTime::Deferred(observed) => !retrying && observed == delay,
++        BindingHoldSampleTime::Deferred(observed) => observed == delay,

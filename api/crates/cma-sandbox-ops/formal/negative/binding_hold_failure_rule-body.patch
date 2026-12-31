@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -452,3 +452,3 @@
+         diagnostics: match first_held {
+-            Some(recorded) => Some((!recorded, false)),
++            Some(recorded) => Some((recorded, false)),
+             None => None,

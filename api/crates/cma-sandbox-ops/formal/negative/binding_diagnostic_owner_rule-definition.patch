@@ -1,0 +1,9 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -470,2 +470,4 @@
+-    result <==> owner.spec_bytes().len() <= 512
+-        && crate::reconciliation_startup_targets::rules::startup_alias_valid(owner)
++    (result <==> owner.spec_bytes().len() <= 512
++        && crate::reconciliation_startup_targets::rules::startup_alias_valid(owner))
++        || (result && owner.spec_bytes().len() == 513
++            && crate::reconciliation_startup_targets::rules::startup_alias_valid(owner))

@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -601,3 +601,3 @@
+         BindingAttemptFinish::Refused => ("refused", false, false),
+-        BindingAttemptFinish::Unavailable => ("unavailable", false, true),
++        BindingAttemptFinish::Unavailable => ("unavailable", false, false),
+         BindingAttemptFinish::Drop { completed: true } => return None,

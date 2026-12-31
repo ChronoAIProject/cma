@@ -1259,4 +1259,156 @@ pub fn check_binding_existing_hold_rule(keys: &[&str], sandbox: &str) {
     let missing = binding_existing_hold(&["old", "own"], "unknown");
     assert(missing.is_none());
 }
+
+pub fn check_binding_hold_begin_rule() {
+    let previous = BindingHoldProgress { revision: 8, attempts: u32::MAX - 1, churn: true, retrying: Some(false) };
+    let (waiting, admitted) = binding_hold_begin(previous, 9, None);
+    assert(!admitted && waiting.revision == 9 && waiting.attempts == u32::MAX - 1);
+    assert(waiting.churn && waiting.retrying == Some(false));
+    let (due, admitted) = binding_hold_begin(previous, 7, Some(0));
+    assert(admitted && due.revision == 8 && !due.churn && due.retrying == Some(true));
+    assert(due.attempts == u32::MAX); // checks binding_hold_begin_rule with check_binding_hold_begin_rule in binding_hold_transition::begin_preserves_progress_until_the_deadline
+}
+
+pub fn check_binding_hold_failure_rule() {
+    let before = binding_hold_failure(1, "raced", false, Some(false));
+    assert(before.delay_seconds == 30 && before.diagnostics == Some((true, false)));
+    let after = binding_hold_failure(3, "unavailable", true, Some(true));
+    assert(after.delay_seconds == 120 && after.reason@ == "unavailable"@ && after.churn);
+    assert(after.diagnostics == Some((false, false))); // checks binding_hold_failure_rule with check_binding_hold_failure_rule in binding_hold_transition::retry_retains_the_first_diagnostic_time
+    let disabled = binding_hold_failure(0, "cancelled", false, None);
+    assert(disabled.diagnostics.is_none());
+}
+
+pub fn check_binding_attempt_effect_rule() {
+    use BindingAttemptEffect::*;
+    proof { reveal_strlit("cancelled"); reveal_strlit("unavailable"); reveal_strlit("raced"); }
+    let complete = binding_attempt_effect(BindingAttemptFinish::Complete);
+    assert(complete == Remove);
+    let dropped = binding_attempt_effect(BindingAttemptFinish::Drop { completed: false });
+    assert(match dropped { Keep { reason, churn: observed_churn, mark_unavailable } => reason@ == "cancelled"@ && observed_churn == false && mark_unavailable == false, _ => false });
+    let finished_drop = binding_attempt_effect(BindingAttemptFinish::Drop { completed: true });
+    assert(finished_drop == None);
+    let churn = binding_attempt_effect(BindingAttemptFinish::RevisionRaced);
+    assert(match churn { Keep { reason, churn: observed_churn, mark_unavailable } => reason@ == "raced"@ && observed_churn == true && mark_unavailable == false, _ => false });
+    let unavailable = binding_attempt_effect(BindingAttemptFinish::Unavailable);
+    assert(match unavailable { Keep { reason, churn: observed_churn, mark_unavailable } => reason@ == "unavailable"@ && observed_churn == false && mark_unavailable == true, _ => false }); // checks binding_attempt_effect_rule with check_binding_attempt_effect_rule in binding_hold_transition::completion_preserves_other_holds_and_cancellation_is_reported_once
+}
+
+pub fn check_binding_diagnostic_owner_rule(owner: &str) {
+    let result = binding_diagnostic_owner(owner);
+    let bytes = owner.as_bytes().len();
+    assert(result ==> bytes <= 512); // checks binding_diagnostic_owner_rule with check_binding_diagnostic_owner_rule in binding_hold_transition::diagnostic_owner_preserves_exact_length_and_control_policy
+    proof {
+        reveal_strlit("x");
+        reveal_strlit("");
+        reveal_strlit("x\u{85}");
+        vstd::string::is_ascii_spec_bytes("x");
+        vstd::string::is_ascii_spec_bytes("");
+        assert("x"@ =~= seq!['x']);
+        assert("x\u{85}"@[1] == '\u{85}');
+    }
+    let accepted = binding_diagnostic_owner("x");
+    let omitted = binding_diagnostic_owner("");
+    let control = binding_diagnostic_owner("x\u{85}");
+    assert(accepted && !omitted && !control);
+}
+
+pub fn check_binding_hold_sample_window_rule() {
+    let exact = binding_hold_sample_window(64);
+    assert(exact == (64, false)); // checks binding_hold_sample_window_rule with check_binding_hold_sample_window_rule in binding_hold_transition::diagnostic_sample_caps_input_before_filtering
+    let excess = binding_hold_sample_window(65);
+    assert(excess == (64, true));
+}
+
+pub fn check_binding_hold_sample_decision_rule() {
+    proof {
+        reveal_strlit("a");
+        reveal_strlit("raced");
+        reveal_strlit("a\u{80}b");
+        vstd::string::is_ascii_spec_bytes("a");
+        assert("a"@ =~= seq!['a']);
+        assert("a\u{80}b"@[1] == '\u{80}');
+    }
+    let actual = BindingHoldSampleFacts {
+        first_seen: true, owner_present: true, retrying: false, adapter_unavailable: true,
+    };
+    let accepted = binding_hold_sample_decision("a", "raced", Some(actual));
+    let ghost visible = match accepted {
+        BindingHoldSampleDecision::Include(entry) => Some(entry),
+        _ => None,
+    };
+    assert(visible.is_some() && !visible.unwrap().retrying); // checks binding_hold_sample_decision_rule with check_binding_hold_sample_decision_rule in binding_hold_transition::diagnostic_sample_caps_input_before_filtering
+    assert(visible.unwrap().reason is Raced && visible.unwrap().adapter_unavailable);
+    let invalid = binding_hold_sample_decision("a\u{80}b", "raced", Some(actual));
+    assert(invalid is Truncated);
+    let owner_missing = binding_hold_sample_decision("a", "raced", Some(BindingHoldSampleFacts {
+        owner_present: false, ..actual
+    }));
+    assert(owner_missing is Truncated);
+    let pending = binding_hold_sample_decision("a", "raced", None);
+    assert(pending is Omit);
+}
+
+pub fn check_binding_hold_sample_selection_rule() {
+    use cma_sandbox_ops::retry_rules::HoldSampleReason;
+    let payload = BindingHoldSampleEntry {
+        reason: HoldSampleReason::Raced, retrying: true, adapter_unavailable: false,
+    };
+    let decisions = &[BindingHoldSampleDecision::Omit, BindingHoldSampleDecision::Truncated,
+        BindingHoldSampleDecision::Include(payload)];
+    assert(decisions@ =~= seq![BindingHoldSampleDecision::Omit, BindingHoldSampleDecision::Truncated,
+        BindingHoldSampleDecision::Include(payload)]);
+    proof { reveal_with_fuel(binding_sample_prefix, 4); }
+    let result = binding_hold_sample_selection(decisions, false);
+    assert(result.1 && result.0@ =~= seq![(2usize, payload)]); // checks binding_hold_sample_selection_rule with check_binding_hold_sample_selection_rule in binding_hold_transition::diagnostic_sample_caps_input_before_filtering
+    let absent = binding_hold_sample_selection(&[BindingHoldSampleDecision::Omit], false);
+    assert(!absent.1 && absent.0@.len() == 0);
+}
+
+pub fn check_binding_hold_reason_count_rule(reasons: &[&str]) {
+    let count = binding_hold_reason_count(reasons, "conflict");
+    assert(count.is_some() ==> count.unwrap() > 0);
+    let empty = binding_hold_reason_count(&[], "conflict");
+    assert(empty.is_none()); // checks binding_hold_reason_count_rule with check_binding_hold_reason_count_rule in binding_hold_transition::report_samples_policy_once_and_emits_exact_counts
+    proof {
+        reveal_strlit("conflict");
+        reveal_strlit("unknown");
+        reveal_with_fuel(binding_hold_reason_prefix, 4);
+    }
+    let observed = &["conflict", "unknown", "conflict"];
+    assert(observed@ =~= seq!["conflict", "unknown", "conflict"]);
+    let exact = binding_hold_reason_count(observed, "conflict");
+    assert(exact == Some(2));
+}
+
+pub fn check_binding_hold_reason_report_rule() {
+    proof {
+        reveal_strlit("conflict");
+        reveal_strlit("cancelled");
+        reveal_strlit("unknown");
+        reveal_with_fuel(binding_hold_reason_prefix, 4);
+    }
+    let reasons = &["conflict", "unknown", "conflict"];
+    assert(reasons@ =~= seq!["conflict", "unknown", "conflict"]);
+    let rows = binding_hold_reason_report(reasons);
+    assert(rows@[5].0@ == "conflict"@ && rows@[5].1 == Some(2)); // checks binding_hold_reason_report_rule with check_binding_hold_reason_report_rule in binding_hold_transition::report_samples_policy_once_and_emits_exact_counts
+    assert(rows@[0].0@ == "cancelled"@ && rows@[0].1.is_none());
+}
+
+pub fn check_binding_hold_gauge_report_rule() {
+    let disabled = binding_hold_gauge_report(Some(false), true, 3);
+    assert(disabled == (0, None)); // checks binding_hold_gauge_report_rule with check_binding_hold_gauge_report_rule in binding_hold_transition::report_samples_policy_once_and_emits_exact_counts
+    let enabled = binding_hold_gauge_report(None, true, 3);
+    assert(enabled == (1, Some(3)));
+    let empty = binding_hold_gauge_report(Some(true), false, 0);
+    assert(empty == (1, Some(0)));
+}
+
+pub fn check_binding_hold_sample_time_rule() {
+    let retrying = binding_hold_sample_time(true, 7u64);
+    let deferred = binding_hold_sample_time(false, 30u64);
+    assert(retrying is Retrying); // checks binding_hold_sample_time_rule with check_binding_hold_sample_time_rule in binding_hold_transition::retry_retains_the_first_diagnostic_time
+    assert(match deferred { BindingHoldSampleTime::Deferred(delay) => delay == 30, _ => false });
+}
 }

@@ -1,0 +1,5 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -1176,1 +1176,1 @@
+-        ("conflict", binding_hold_reason_count(reasons, "conflict")),
++        ("conflict", binding_hold_reason_count(reasons, "refused")),

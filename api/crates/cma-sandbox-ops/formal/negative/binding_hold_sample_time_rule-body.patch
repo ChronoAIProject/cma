@@ -1,0 +1,5 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -1178,1 +1178,1 @@
+-        BindingHoldSampleTime::Retrying
++        BindingHoldSampleTime::Deferred(delay)

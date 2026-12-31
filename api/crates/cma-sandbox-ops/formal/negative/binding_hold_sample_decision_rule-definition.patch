@@ -1,0 +1,6 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -465,2 +465,2 @@
+-            && entry.retrying == diagnostic.unwrap().retrying
++            && (entry.retrying || !diagnostic.unwrap().retrying)
+             && entry.adapter_unavailable == diagnostic.unwrap().adapter_unavailable,

@@ -1,3 +1,6 @@
+use cma_sandbox_ops::credential_material_rules::{
+    CredentialAuthorityIdentity, CredentialSourceIdentity,
+};
 use cma_sandbox_ops::worker::credential_rotation::{
     active_rotation_request, credential_delivery_projection, retained_pending_requires_replacement,
 };
@@ -8,18 +11,77 @@ use layer3_adapter::RuntimeCredential;
 
 #[test]
 fn pending_replacement_rule() {
-    assert!(pending_replacement(false, true, 7, 7, Some("old"), "new"));
-    assert!(!pending_replacement(
-        false,
-        true,
-        7,
-        7,
-        Some("same"),
-        "same"
-    ));
-    assert!(!pending_replacement(true, true, 7, 7, Some("old"), "new"));
-    assert!(!pending_replacement(false, false, 7, 7, Some("old"), "new"));
-    assert!(!pending_replacement(false, true, 8, 7, Some("old"), "new"));
+    let pending = CredentialAuthorityIdentity {
+        generation: 7,
+        provider_key_id: "new",
+        provider_state_version: 3,
+        issued_at: "issued",
+        expires_at: "expiry",
+        grant_fingerprint: "grant",
+    };
+    let route = |lease, source, generation, pending, previous| {
+        pending_replacement(lease, source, generation, pending, previous)
+    };
+    assert_eq!(
+        route(
+            None,
+            CredentialSourceIdentity::Managed,
+            7,
+            Some(pending),
+            Some("old")
+        ),
+        Some("grant")
+    );
+    assert_eq!(
+        route(
+            None,
+            CredentialSourceIdentity::Managed,
+            7,
+            Some(pending),
+            Some("new")
+        ),
+        None
+    );
+    assert_eq!(
+        route(
+            Some(&8u64),
+            CredentialSourceIdentity::Managed,
+            7,
+            Some(pending),
+            Some("old")
+        ),
+        None
+    );
+    assert_eq!(
+        route(
+            None,
+            CredentialSourceIdentity::Provided { digest: "hash" },
+            7,
+            Some(pending),
+            Some("old")
+        ),
+        None
+    );
+    assert_eq!(
+        route(
+            None,
+            CredentialSourceIdentity::Managed,
+            8,
+            Some(pending),
+            Some("old")
+        ),
+        None
+    );
+    assert_eq!(
+        route(
+            None,
+            CredentialSourceIdentity::Managed,
+            7,
+            None,
+            Some("old")
+        ),
+        None
+    );
 }
 
 #[test]
@@ -44,6 +106,26 @@ fn credential_delivery_rule() {
             .unwrap()
             .is_none()
     );
+
+    let mut wrong_version = pending.clone();
+    wrong_version.provider_state_version += 1;
+    assert!(
+        credential_delivery_projection(&sandbox, &wrong_version, sandbox.updated_at.clone())
+            .unwrap()
+            .is_none()
+    );
+    let mut wrong_expiry = pending.clone();
+    wrong_expiry.expires_at.push('1');
+    assert!(
+        credential_delivery_projection(&sandbox, &wrong_expiry, sandbox.updated_at.clone())
+            .unwrap()
+            .is_none()
+    );
+    let same_timestamp =
+        credential_delivery_projection(&sandbox, &pending, sandbox.updated_at.clone())
+            .unwrap()
+            .unwrap();
+    assert_eq!(same_timestamp.updated_at, sandbox.updated_at);
 
     let projected =
         credential_delivery_projection(&sandbox, &pending, "2026-09-05T00:00:01Z".into())
@@ -75,6 +157,40 @@ fn credential_delivery_rule() {
     )
     .unwrap()
     .is_none());
+
+    let (mut supplied, _) = super::runtime_authority_fixture();
+    supplied.credential.source = layer2_core::sandbox::SandboxCredentialSource::Binding {
+        binding_id: "binding".into(),
+        tool_endpoint: None,
+    };
+    let previous = supplied.credential.current.as_mut().unwrap();
+    previous.provider_key_id = format!("provided-{}", "a".repeat(64));
+    previous.expires_at.clear();
+    let mut pending = previous.clone();
+    pending.generation = 2;
+    pending.provider_key_id = format!("provided-{}", "b".repeat(64));
+    pending.grant_fingerprint =
+        layer2_core::profiles::content_digest(&supplied.credential.effective_reaches()).unwrap();
+    supplied.credential.key_generation = 2;
+    supplied.credential.pending = Some(pending.clone());
+    supplied
+        .credential
+        .queue_revoke("unrelated".into(), supplied.updated_at.clone());
+    let published =
+        credential_delivery_projection(&supplied, &pending, supplied.updated_at.clone())
+            .unwrap()
+            .unwrap();
+    assert_eq!(published.credential.current, Some(pending));
+    assert_eq!(published.credential.revoke_debt.len(), 1);
+    assert_eq!(
+        published.credential.revoke_debt[0].provider_key_id,
+        "unrelated"
+    );
+
+    assert!(matches!(
+        credential_publication(CredentialSourceIdentity::Provided { digest: "hash" }, None),
+        CredentialPublication::MissingPrevious
+    ));
 }
 
 #[test]
@@ -153,4 +269,40 @@ fn credential_rotation_due_rule() {
     );
     assert_eq!(credential_rotation_due(u64::MAX, 10, 1, 0), None);
     assert_eq!(credential_rotation_due(0, 299, 10, 300), None);
+}
+
+#[test]
+fn credential_rotation_receiver_rule() {
+    let stored = (Some(8), Some("current-boot"));
+    assert!(credential_rotation_receiver(
+        "sandbox",
+        stored,
+        ("sandbox", 8, "current-boot")
+    ));
+    for foreign in [
+        ("another-sandbox", 8, "current-boot"),
+        ("sandbox", 7, "current-boot"),
+        ("sandbox", 8, "old-boot"),
+    ] {
+        assert!(!credential_rotation_receiver("sandbox", stored, foreign));
+    }
+    assert!(!credential_rotation_receiver(
+        "sandbox",
+        (None, stored.1),
+        ("sandbox", 8, "current-boot")
+    ));
+    assert!(!credential_rotation_receiver(
+        "sandbox",
+        (stored.0, None),
+        ("sandbox", 8, "current-boot")
+    ));
+}
+
+#[test]
+fn credential_rotation_receipt_rule() {
+    let sent = (8, "operation");
+    assert!(credential_rotation_receipt(sent, sent, true));
+    assert!(!credential_rotation_receipt(sent, (7, "operation"), true));
+    assert!(!credential_rotation_receipt(sent, (8, "another"), true));
+    assert!(!credential_rotation_receipt(sent, sent, false));
 }

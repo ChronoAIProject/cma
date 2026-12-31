@@ -1,0 +1,7 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -410,3 +410,3 @@
+                 revision,
+-                attempts: previous.attempts.saturating_add(1),
++                attempts: previous.attempts,
+                 churn: false,
