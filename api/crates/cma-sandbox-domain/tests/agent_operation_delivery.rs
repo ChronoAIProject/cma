@@ -114,3 +114,48 @@ fn retired_prompt_recovery_requires_exact_evidence() {
     assert_eq!(record.dispatch_fenced_at, original.dispatch_fenced_at);
     assert_eq!(record.sequence, 31);
 }
+
+#[test]
+fn operation_record_validation_keeps_evidence_refusal_order() {
+    let mut record = send();
+    let original = record.clone();
+    assert_eq!(record.validate(), Ok(()));
+
+    record.state = AgentOperationDelivery::WriteConfirmed;
+    let bad_shape = Err(SandboxModelError::invalid_value("agent.operation.state"));
+    assert_eq!(record.validate(), bad_shape);
+
+    record.runtime_generation = 0;
+    let bad_evidence = Err(SandboxModelError::invalid_value("agent.operation"));
+    assert_eq!(record.validate(), bad_evidence);
+    record.intent = AgentOperationIntent::Steer {
+        payload_sha256: "short".into(),
+    };
+    assert_eq!(
+        record.validate(),
+        Err(SandboxModelError::invalid_value("agent.operation.intent"))
+    );
+
+    type Change = fn(&mut AgentOperationRecord);
+    let invalid_fields: [Change; 8] = [
+        |row| row.sequence = 0,
+        |row| row.runtime_generation = 0,
+        |row| row.turn_sequence = 0,
+        |row| row.dispatch_fenced_at.clear(),
+        |row| row.write_confirmed_at = Some("invalid".into()),
+        |row| row.execution_observed_at = Some("invalid".into()),
+        |row| row.failed_at = Some("invalid".into()),
+        |row| {
+            row.failure = Some(AgentOperationFailure {
+                code: " ".into(),
+                detail: "a detail".into(),
+                occurred_at: FIRST.into(),
+            })
+        },
+    ];
+    for invalidate in invalid_fields {
+        let mut row = original.clone();
+        invalidate(&mut row);
+        assert_eq!(row.validate(), bad_evidence);
+    }
+}

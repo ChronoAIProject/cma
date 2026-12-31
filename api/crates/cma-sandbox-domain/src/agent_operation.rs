@@ -8,8 +8,8 @@ use vstd::prelude::*;
 
 use crate::SandboxModelError;
 use crate::agent_operation_delivery::{
-    OperationDeliveryAction, OperationDeliveryEvidence, RetiredPromptEvidence,
-    permits_operation_delivery, valid_operation_delivery, valid_retired_prompt_recovery,
+    OperationDeliveryAction, RetiredPromptEvidence, permits_operation_delivery,
+    valid_retired_prompt_recovery,
 };
 use crate::agent_setting_record::AgentSettings;
 
@@ -17,6 +17,7 @@ pub mod admission;
 pub mod failure;
 pub mod intent_text;
 pub mod intent_validation;
+pub mod record_validation;
 pub mod service_origin;
 
 pub use cma_conversation_types::sandbox::{AgentApprovalDecision, AgentOperationKind};
@@ -170,6 +171,7 @@ impl AgentOperationFailure {
     }
 
     // formal: core — Check the actual retained failure. | agent_operation::failure::validate_operation_failure
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures failure::operation_failure_validation_rule(self, result)))]
     fn validate(&self) -> Result<(), SandboxModelError> {
         failure::validate_operation_failure(self)
     }
@@ -219,43 +221,22 @@ impl AgentOperationRecord {
         Ok(record)
     }
 
-    // formal: open — Prove the remaining validation choices and precedence for this operation record or intent.
+    // formal: core — Validate intent first, then pass the actual counters, timestamps and failure evidence to the checked record rule. | agent_operation::record_validation::validate_operation_record
     pub fn validate(&self) -> Result<(), SandboxModelError> {
+        use record_validation::{validate_operation_record, OperationRecordEvidence};
+
         self.intent.validate()?;
-        if self.sequence == 0
-            || self.runtime_generation == 0
-            || self.turn_sequence == 0
-            || seconds_from_rfc3339(&self.dispatch_fenced_at).is_none()
-            || self
-                .write_confirmed_at
-                .as_deref()
-                .is_some_and(|value| seconds_from_rfc3339(value).is_none())
-            || self
-                .execution_observed_at
-                .as_deref()
-                .is_some_and(|value| seconds_from_rfc3339(value).is_none())
-            || self
-                .failed_at
-                .as_deref()
-                .is_some_and(|value| seconds_from_rfc3339(value).is_none())
-            || self
-                .failure
-                .as_ref()
-                .is_some_and(|failure| failure.validate().is_err())
-        {
-            return Err(SandboxModelError::invalid_value("agent.operation"));
-        }
-        valid_operation_delivery(
-            self.state,
-            OperationDeliveryEvidence {
-                write: self.write_confirmed_at.is_some(),
-                execution: self.execution_observed_at.is_some(),
-                failed_at: self.failed_at.is_some(),
-                failure: self.failure.is_some(),
-            },
-        )
-        .then_some(())
-        .ok_or_else(|| SandboxModelError::invalid_value("agent.operation.state"))
+        validate_operation_record(OperationRecordEvidence {
+            sequence: self.sequence,
+            runtime_generation: self.runtime_generation,
+            turn_sequence: self.turn_sequence,
+            state: self.state,
+            dispatch_fenced_at: &self.dispatch_fenced_at,
+            write_confirmed_at: self.write_confirmed_at.as_deref(),
+            execution_observed_at: self.execution_observed_at.as_deref(),
+            failed_at: self.failed_at.as_deref(),
+            failure: self.failure.as_ref(),
+        })
     }
 
     // formal: open — permits_operation_delivery proves admission; prove the exact update and validation order.
