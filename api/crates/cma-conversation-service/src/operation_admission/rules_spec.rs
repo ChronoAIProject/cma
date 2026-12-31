@@ -1,5 +1,13 @@
 verus! {
 
+pub open spec fn queue_admission_rule<C>(claim: Option<&C>, count: usize, maximum: usize, result: QueueAdmission) -> bool {
+    match result {
+        QueueAdmission::RefuseClaim => claim is Some,
+        QueueAdmission::Full(limit) => claim is None && count >= maximum && limit == maximum,
+        QueueAdmission::Admit => claim is None && count < maximum,
+    }
+}
+
 pub open spec fn command_evidence_rule<E, A>(kind: CommandEvidence, evidence: Option<&E>, authority: Option<&A>, result: Result<(), &'static str>) -> bool {
     let unsupported = evidence is Some && authority is None;
     &&& result is Ok <==> !unsupported

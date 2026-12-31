@@ -7,8 +7,9 @@ use crate::operation_commit::rules::{
 };
 
 use crate::operation_outcome::rules::{
-    dispatch_writer, durable_outcome, settlement_effect, DispatchWriter, Outcome,
-    SendClassification, SettlementEffect, SettlementIntent, StoredOutcome, WriteReply, WriterInput,
+    dispatch_writer, durable_outcome, settlement_effect, settlement_plan, DispatchWriter, Outcome,
+    Rollback, SendClassification, SettledFailure, SettlementEffect, SettlementIntent,
+    StoredOutcome, WriteReply, WriterInput,
 };
 use crate::operation_queue::rules::{queue_settlement, Item, QueueSettlement};
 
@@ -215,25 +216,15 @@ impl AgentOperationService {
         }
     }
 
+    // formal: core — Apply a reply only to the original durable sequence, preserving its rollback and final response. | operation_outcome::rules::settlement_plan
     async fn settle_operation(
         &self,
         prepared: PreparedAgentOperation,
         classification: SendClassification<String>,
     ) -> Result<AgentOperationReceipt, AgentOperationError> {
-        let detail = match &classification {
-            SendClassification::Rejected(detail)
-            | SendClassification::PreWrite(detail)
-            | SendClassification::SourceDeferred(detail)
-            | SendClassification::Ambiguous(detail) => Some(bounded_detail(detail)),
-            SendClassification::Confirmed => None,
-        };
-        let reply = match classification {
-            SendClassification::Confirmed => WriteReply::Confirmed,
-            SendClassification::Ambiguous(_) => WriteReply::Ambiguous,
-            SendClassification::Rejected(_)
-            | SendClassification::PreWrite(_)
-            | SendClassification::SourceDeferred(_) => WriteReply::Unwritten,
-        };
+        let plan = settlement_plan(&classification);
+        let detail = plan.detail.map(|detail| bounded_detail(detail));
+        let reply = plan.reply;
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
             let current = AgentStore::get_agent(self.store.as_ref(), &prepared.target.agent_id)
                 .await
@@ -300,13 +291,8 @@ impl AgentOperationService {
             }
             settle_queued_message(&mut next, &prepared, reply)?;
             let mut logs = vec![operation_log(&next, prepared.operation_sequence)?];
-            if matches!(
-                &classification,
-                SendClassification::Rejected(_)
-                    | SendClassification::PreWrite(_)
-                    | SendClassification::SourceDeferred(_)
-            ) {
-                let deferred = if matches!(classification, SendClassification::SourceDeferred(_)) {
+            if !matches!(plan.rollback, Rollback::None) {
+                let deferred = if matches!(plan.rollback, Rollback::Deferred) {
                     self.execution_authority
                         .as_ref()
                         .and_then(|authority| authority.continuation_envelope())
@@ -332,21 +318,19 @@ impl AgentOperationService {
             )?;
             match self.commit_change(&current, next, logs, at).await {
                 Ok((agent, _)) => {
-                    return match &classification {
-                        SendClassification::Confirmed => {
-                            Ok(receipt(agent, prepared.operation_sequence))
-                        }
-                        SendClassification::Rejected(_) => {
+                    return match plan.result {
+                        Ok(()) => Ok(receipt(agent, prepared.operation_sequence)),
+                        Err(SettledFailure::InvalidRequest) => {
                             Err(AgentOperationError::InvalidRequest(
                                 detail.clone().expect("failure detail exists"),
                             ))
                         }
-                        SendClassification::PreWrite(_) | SendClassification::SourceDeferred(_) => {
+                        Err(SettledFailure::Unavailable) => {
                             Err(AgentOperationError::RuntimeUnavailable(
                                 detail.clone().expect("failure detail exists"),
                             ))
                         }
-                        SendClassification::Ambiguous(_) => {
+                        Err(SettledFailure::Ambiguous) => {
                             Err(AgentOperationError::DeliveryAmbiguous {
                                 operation_sequence: prepared.operation_sequence,
                                 detail: detail.clone().expect("failure detail exists"),

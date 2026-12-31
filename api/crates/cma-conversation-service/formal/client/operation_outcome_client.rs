@@ -30,6 +30,24 @@ pub fn check_settlement_effect(revision: u64, reason: u64) {
     assert(match unwritten { SettlementEffect::FailBeforeWrite(detail) => *detail == reason, _ => false });
 }
 
+pub fn check_settlement_plan(reason: u64) {
+    let source = SendClassification::SourceDeferred(reason);
+    let deferred = settlement_plan(&source);
+    assert(deferred.rollback is Deferred); // checks settlement_plan_rule with operation_outcome_client::check_settlement_plan in operation_outcome::settlement_preserves_exact_receipt_and_failure
+    assert(deferred.reply is Unwritten);
+    assert(deferred.result == Err(SettledFailure::Unavailable));
+    assert(match deferred.detail { Some(value) => *value == reason, None => false });
+    let source = SendClassification::Ambiguous(reason);
+    let ambiguous = settlement_plan(&source);
+    assert(ambiguous.rollback == Rollback::None && ambiguous.reply is Ambiguous && ambiguous.result == Err(SettledFailure::Ambiguous));
+    let source = SendClassification::Rejected(reason);
+    let invalid = settlement_plan(&source);
+    assert(invalid.rollback is PreWrite && invalid.result == Err(SettledFailure::InvalidRequest));
+    let source = SendClassification::<u64>::Confirmed;
+    let confirmed = settlement_plan(&source);
+    assert(confirmed.reply is Confirmed && confirmed.detail is None && confirmed.result is Ok);
+}
+
 pub fn check_durable_outcome(sequence: u64, stored: Option<StoredOutcome<'_>>, reply: WriteReply) {
     let recovery = StoredOutcome { sequence: 7, delivery: AgentOperationDelivery::RecoveryRequired, detail: Some("held") };
     let exact = durable_outcome(7, Some(recovery), WriteReply::Confirmed);

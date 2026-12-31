@@ -21,6 +21,20 @@ fn settlement_preserves_exact_receipt_and_failure() {
     ] {
         assert_eq!(settlement_effect(&refusal, Settings), FailBeforeWrite(&expected));
     }
+    let source = SendClassification::SourceDeferred("source unavailable");
+    let deferred = settlement_plan(&source);
+    assert_eq!(deferred.reply, WriteReply::Unwritten);
+    assert_eq!(deferred.rollback, Rollback::Deferred);
+    assert_eq!(deferred.detail, Some(&"source unavailable"));
+    assert_eq!(deferred.result, Err(SettledFailure::Unavailable));
+    let ambiguous = settlement_plan(&ambiguous);
+    assert_eq!(ambiguous.rollback, Rollback::None);
+    assert_eq!(ambiguous.result, Err(SettledFailure::Ambiguous));
+    let confirmed = settlement_plan(&confirmed);
+    assert_eq!(confirmed.reply, WriteReply::Confirmed);
+    assert_eq!(confirmed.rollback, Rollback::None);
+    assert_eq!(confirmed.detail, None);
+    assert_eq!(confirmed.result, Ok(()));
 }
 
 #[test]

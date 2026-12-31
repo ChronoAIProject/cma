@@ -1,0 +1,7 @@
+--- a/src/operation_outcome/rules.rs
++++ b/src/operation_outcome/rules.rs
+@@ -106,3 +106,3 @@
+         SendClassification::SourceDeferred(detail) => (
+-            WriteReply::Unwritten, Some(detail), Rollback::Deferred, Err(SettledFailure::Unavailable),
++            WriteReply::Unwritten, Some(detail), Rollback::PreWrite, Err(SettledFailure::Unavailable),
+         ),

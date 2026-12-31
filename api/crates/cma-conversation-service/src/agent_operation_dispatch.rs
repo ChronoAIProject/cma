@@ -1,6 +1,8 @@
 use layer3_adapter::{ContentBlock, ConversationInput, PermissionDecision, PermissionLocator};
 
 use crate::{now_rfc3339, RuntimeCapability};
+use crate::operation_admission::rules::{queue_admission, QueueAdmission};
+use crate::operation_commit::rules::operation_last_sequence;
 
 use super::agent_operation_service::operation_store_error;
 use super::store::{AgentConversationStore, SandboxMutationGuard};
@@ -59,21 +61,25 @@ impl AgentOperationService {
         .map_err(|error| AgentOperationError::InvalidRequest(error.to_string()))
     }
 
+    // formal: core — Refuse an admitted claim before checking queue room, then retain the exact new sequence. | operation_admission::rules::queue_admission
     pub(super) async fn queue_message(
         &self,
         current: Agent,
         text: String,
         parent: SandboxMutationGuard,
     ) -> Result<AgentMessageOutcome, AgentOperationError> {
-        if self.command_claim.is_some() {
-            return Err(AgentOperationError::StatusConflict {
-                status: current.status,
-            });
-        }
-        if current.conversation.queued_messages.len() >= MAX_QUEUED_AGENT_MESSAGES {
-            return Err(AgentOperationError::QueueCapacityExceeded {
-                limit: MAX_QUEUED_AGENT_MESSAGES,
-            });
+        match queue_admission(
+            self.command_claim.as_ref(),
+            current.conversation.queued_messages.len(),
+            MAX_QUEUED_AGENT_MESSAGES,
+        ) {
+            QueueAdmission::RefuseClaim => {
+                return Err(AgentOperationError::StatusConflict { status: current.status });
+            }
+            QueueAdmission::Full(limit) => {
+                return Err(AgentOperationError::QueueCapacityExceeded { limit });
+            }
+            QueueAdmission::Admit => {}
         }
         let at = now_rfc3339();
         let sequence = next_sequence(current.conversation.last_seq)?;
@@ -485,9 +491,9 @@ fn active_turn(agent: &Agent) -> Result<u64, AgentOperationError> {
         .ok_or(AgentOperationError::NoActiveTurn)
 }
 
+// formal: core — Advance exactly one sequence position and preserve the original overflow refusal. | operation_commit::rules::operation_last_sequence
 pub(super) fn next_sequence(current: u64) -> Result<u64, AgentOperationError> {
-    current
-        .checked_add(1)
+    operation_last_sequence(current, 1)
         .ok_or_else(|| AgentOperationError::Corrupt("agent sequence overflow".into()))
 }
 

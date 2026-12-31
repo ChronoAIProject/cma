@@ -6,6 +6,17 @@ use vstd::prelude::*;
 
 verus! {
 
+pub fn check_queue_admission<C>(claim: &C, count: usize, limit: usize) {
+    let claimed = queue_admission(Some(claim), 64, 64);
+    assert(claimed is RefuseClaim); // checks queue_admission_rule with operation_admission_client::check_queue_admission in operation_admission::paused_queue_preserves_refusal_and_limit
+    let last = queue_admission::<C>(None, 63, 64);
+    assert(last is Admit);
+    let full = queue_admission::<C>(None, 64, 64);
+    assert(full == QueueAdmission::Full(64));
+    let actual = queue_admission::<C>(None, count, limit);
+    assert(actual is Admit <==> count < limit);
+}
+
 pub fn check_command_evidence() {
     let event = command_evidence(CommandEvidence::ExternalEvent, Some(&"source"), None::<&u64>);
     assert(event is Err && event->Err_0@ == "external events require durable command execution"@); // checks command_evidence_rule with operation_admission_client::check_command_evidence in operation_admission::command_admission_preserves_evidence_and_order

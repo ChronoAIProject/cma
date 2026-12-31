@@ -30,6 +30,22 @@ pub open spec fn settlement_effect_rule<D>(reply: &SendClassification<D>, intent
     }
 }
 
+pub open spec fn settlement_plan_rule<D>(send: &SendClassification<D>, result: SettlementPlan<'_, D>) -> bool {
+    &&& (result.reply is Confirmed) <==> send is Confirmed
+    &&& (result.reply is Ambiguous) <==> send is Ambiguous
+    &&& result.rollback is Deferred <==> send is SourceDeferred
+    &&& result.rollback is PreWrite <==> (send is PreWrite || send is Rejected)
+    &&& result.result is Ok <==> send is Confirmed
+    &&& result.result == Err(SettledFailure::InvalidRequest) <==> send is Rejected
+    &&& result.result == Err(SettledFailure::Ambiguous) <==> send is Ambiguous
+    &&& result.result == Err(SettledFailure::Unavailable) <==> (send is PreWrite || send is SourceDeferred)
+    &&& match send {
+        SendClassification::Confirmed => result.detail is None,
+        SendClassification::Ambiguous(detail) | SendClassification::Rejected(detail)
+        | SendClassification::PreWrite(detail) | SendClassification::SourceDeferred(detail) => result.detail == Some(detail),
+    }
+}
+
 pub open spec fn durable_outcome_rule<'a>(sequence: u64, stored: Option<StoredOutcome<'a>>, reply: WriteReply, result: Outcome<'a>) -> bool {
     let record = stored->Some_0;
     let original = stored is Some && record.sequence == sequence;

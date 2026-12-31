@@ -4,6 +4,15 @@ use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
 use cma_sandbox_domain::first_message_shape::FirstMessageDelivery;
 
 #[test]
+fn paused_queue_preserves_refusal_and_limit() {
+    assert_eq!(queue_admission(Some(&27), 64, 64), QueueAdmission::RefuseClaim);
+    assert_eq!(queue_admission::<u64>(None, 63, 64), QueueAdmission::Admit);
+    assert_eq!(queue_admission::<u64>(None, 64, 64), QueueAdmission::Full(64));
+    assert_eq!(queue_admission::<u64>(None, 65, 64), QueueAdmission::Full(64));
+    assert_eq!(queue_admission::<u64>(None, 0, 0), QueueAdmission::Full(0));
+}
+
+#[test]
 fn command_admission_preserves_evidence_and_order() {
     assert_eq!(
         command_evidence(CommandEvidence::ExternalEvent, Some(&"source"), None::<&u64>),

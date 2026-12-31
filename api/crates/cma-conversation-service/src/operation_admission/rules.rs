@@ -11,6 +11,26 @@ use vstd::prelude::*;
 include!("rules_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QueueAdmission {
+    RefuseClaim,
+    Full(usize),
+    Admit,
+}
+
+// Rule — A retained claim cannot queue a message. Otherwise queue only below the exact capacity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures queue_admission_rule(claim, count, maximum, result)))]
+pub fn queue_admission<C>(claim: Option<&C>, count: usize, maximum: usize) -> QueueAdmission {
+    if claim.is_some() {
+        QueueAdmission::RefuseClaim
+    } else if count >= maximum {
+        QueueAdmission::Full(maximum)
+    } else {
+        QueueAdmission::Admit
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub enum CommandEvidence {
     ExternalEvent,

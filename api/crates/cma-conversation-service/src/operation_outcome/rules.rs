@@ -66,6 +66,51 @@ pub enum SendClassification<D> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rollback {
+    None,
+    PreWrite,
+    Deferred,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettledFailure {
+    InvalidRequest,
+    Unavailable,
+    Ambiguous,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SettlementPlan<'a, D> {
+    pub reply: WriteReply,
+    pub detail: Option<&'a D>,
+    pub rollback: Rollback,
+    pub result: Result<(), SettledFailure>,
+}
+
+// Rule — Keep the write evidence, rollback choice, failure detail and final response from the same observed send.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settlement_plan_rule(send, result)))]
+pub fn settlement_plan<D>(send: &SendClassification<D>) -> SettlementPlan<'_, D> {
+    let (reply, detail, rollback, result) = match send {
+        SendClassification::Confirmed => (WriteReply::Confirmed, None, Rollback::None, Ok(())),
+        SendClassification::Ambiguous(detail) => (
+            WriteReply::Ambiguous, Some(detail), Rollback::None, Err(SettledFailure::Ambiguous),
+        ),
+        SendClassification::Rejected(detail) => (
+            WriteReply::Unwritten, Some(detail), Rollback::PreWrite, Err(SettledFailure::InvalidRequest),
+        ),
+        SendClassification::PreWrite(detail) => (
+            WriteReply::Unwritten, Some(detail), Rollback::PreWrite, Err(SettledFailure::Unavailable),
+        ),
+        SendClassification::SourceDeferred(detail) => (
+            WriteReply::Unwritten, Some(detail), Rollback::Deferred, Err(SettledFailure::Unavailable),
+        ),
+    };
+    SettlementPlan { reply, detail, rollback, result }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, PartialEq, Eq)]
 pub enum SettlementEffect<'a, D> {
     ConfirmWrite,
