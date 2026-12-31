@@ -1,0 +1,5 @@
+--- a/src/suggestions/context.rs
++++ b/src/suggestions/context.rs
+@@ -213,1 +213,1 @@
+-    from_agent && !answer_blank && !goal_blank && goal_bytes <= 4096 && answer_bytes <= 8192
++    from_agent && !answer_blank && !goal_blank && goal_bytes <= 4096 && answer_bytes <= 8193

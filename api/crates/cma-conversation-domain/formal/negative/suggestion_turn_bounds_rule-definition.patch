@@ -1,0 +1,5 @@
+--- a/src/suggestions/context_spec.rs
++++ b/src/suggestions/context_spec.rs
+@@ -8,1 +8,1 @@
+-    &&& turn is Some <==> same_owner && count < 129 && whole
++    &&& turn is Some ==> same_owner && count < 129 && whole

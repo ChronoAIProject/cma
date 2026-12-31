@@ -1,0 +1,5 @@
+--- a/src/suggestions/context_spec.rs
++++ b/src/suggestions/context_spec.rs
+@@ -31,1 +31,1 @@
+-    quiet <==> same_agent && !restarts && sequence == completed_sequence + offset + 1
++    quiet ==> same_agent && !restarts && sequence == completed_sequence + offset + 1

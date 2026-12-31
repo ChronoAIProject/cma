@@ -1,0 +1,5 @@
+--- a/src/suggestions_spec.rs
++++ b/src/suggestions_spec.rs
+@@ -24,1 +24,1 @@
+-    &&& claim is Claimed <==> status is Pending && suggestion_startable(times, now_ms, current, same_strategy)
++    &&& claim is Claimed ==> status is Pending && suggestion_startable(times, now_ms, current, same_strategy)

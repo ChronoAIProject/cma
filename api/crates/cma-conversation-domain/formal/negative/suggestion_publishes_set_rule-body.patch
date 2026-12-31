@@ -1,0 +1,5 @@
+--- a/src/suggestions.rs
++++ b/src/suggestions.rs
+@@ -212,1 +212,1 @@
+-    matches!(status, SuggestionStatus::Ready)
++    matches!(status, SuggestionStatus::Ready | SuggestionStatus::Empty)

@@ -1,0 +1,5 @@
+--- a/src/suggestions/context_spec.rs
++++ b/src/suggestions/context_spec.rs
+@@ -44,1 +44,1 @@
+-    current <==> {
++    current ==> {

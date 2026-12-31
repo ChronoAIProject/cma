@@ -1,0 +1,5 @@
+--- a/src/suggestions/context.rs
++++ b/src/suggestions/context.rs
+@@ -199,1 +199,1 @@
+-        AgentLogEvent::TurnStarted { .. } if offset != 0 => SuggestionRow::Refused,
++        AgentLogEvent::TurnStarted { .. } if offset != 0 => SuggestionRow::Skipped,

@@ -90,3 +90,5 @@ include!("message_feedback_client.rs");
 include!("agent_log_client.rs");
 
 include!("output_index_client.rs");
+
+include!("suggestions_client.rs");

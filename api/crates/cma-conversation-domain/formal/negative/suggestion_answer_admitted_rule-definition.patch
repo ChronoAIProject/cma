@@ -1,0 +1,5 @@
+--- a/src/suggestions/context_spec.rs
++++ b/src/suggestions/context_spec.rs
+@@ -24,1 +24,1 @@
+-    !admitted <==> goal_blank || goal_bytes > 4096 || !from_agent || answer_blank || answer_bytes > 8192
++    !admitted <== goal_blank || goal_bytes > 4096 || !from_agent || answer_blank || answer_bytes > 8192

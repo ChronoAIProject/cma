@@ -1,0 +1,5 @@
+--- a/src/suggestions/context.rs
++++ b/src/suggestions/context.rs
+@@ -159,1 +159,1 @@
+-    if !same_owner || count > MAX_CONTEXT_EVENTS {
++    if !same_owner || count >= MAX_CONTEXT_EVENTS {

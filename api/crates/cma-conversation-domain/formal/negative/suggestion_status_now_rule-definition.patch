@@ -1,0 +1,5 @@
+--- a/src/suggestions_spec.rs
++++ b/src/suggestions_spec.rs
+@@ -4,1 +4,1 @@
+-    &&& current ==> shown == status
++    &&& current ==> shown is Expired || shown == status

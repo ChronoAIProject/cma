@@ -1,0 +1,5 @@
+--- a/src/suggestions.rs
++++ b/src/suggestions.rs
+@@ -254,1 +254,1 @@
+-            let waited = now_ms > times.created_at_ms && now_ms - times.created_at_ms > 120_000;
++            let waited = now_ms > times.created_at_ms && now_ms - times.created_at_ms >= 120_000;
