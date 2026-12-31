@@ -1,6 +1,10 @@
 //! Application trait for the owner-facing hierarchy reads.
 
-use cma_core_store::owner_hierarchy::{self, owner_filter, unavailable, OwnerRowReaders};
+use cma_core_store::owner_hierarchy::{
+    self, owner_filter,
+    rules::{archive_is_the_completed_snapshot, ArchiveIdentity},
+    unavailable, OwnerRowReaders,
+};
 use layer2_core::ids::{SandboxId, SubjectId, WorkspaceId, WorktreeId};
 use layer2_core::sandbox::store::{Page, PageRequest, SandboxStoreError};
 use layer2_core::sandbox::{
@@ -41,9 +45,15 @@ impl HierarchyReadStore for MongoSandboxStore {
             .map_err(|_| {
                 SandboxStoreError::Unavailable("snapshot archive is unavailable".into())
             })?;
-        if archive.object_reference != checkpoint.object_reference
-            || archive.sha256 != checkpoint.sha256
-        {
+        let completed = ArchiveIdentity {
+            object_reference: &checkpoint.object_reference,
+            sha256: &checkpoint.sha256,
+        };
+        let downloaded = ArchiveIdentity {
+            object_reference: &archive.object_reference,
+            sha256: &archive.sha256,
+        };
+        if !archive_is_the_completed_snapshot(completed, downloaded) {
             return Err(SandboxStoreError::Corrupt(
                 "snapshot archive identity does not match the completed snapshot".into(),
             ));

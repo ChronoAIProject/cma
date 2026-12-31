@@ -2138,3 +2138,34 @@ items = [
     "stale_turns::evidence::rules::quiet_turn",
     "stale_turns::evidence::rules::hold_name",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read owner pages of Sandboxes, check their inventory policy, count their children and recognize the completed snapshot archive."
+items = [
+    "owner_hierarchy",
+    "owner_hierarchy::unavailable",
+    "owner_hierarchy::owner_filter",
+    "owner_hierarchy::validate_inventory_policy",
+    "owner_hierarchy::OwnerRowReaders",
+    "owner_hierarchy::OwnerRowReaders::read_sandbox",
+    "owner_hierarchy::OwnerRowReaders::validate_policy",
+    "CoreStore::hierarchy_counts",
+    "CoreStore::owner_sandbox_page",
+    "owner_hierarchy::rules",
+    "owner_hierarchy::rules::PolicyOwner",
+    "owner_hierarchy::rules::PolicyOwner::Malformed",
+    "owner_hierarchy::rules::PolicyOwner::Unreadable",
+    "owner_hierarchy::rules::PolicyOwner::Organization",
+    "owner_hierarchy::rules::PolicyOwner::Person",
+    "owner_hierarchy::rules::PolicyRefusal",
+    "owner_hierarchy::rules::PolicyRefusal::Duplicate",
+    "owner_hierarchy::rules::PolicyRefusal::Malformed",
+    "owner_hierarchy::rules::PolicyRefusal::Unreadable",
+    "owner_hierarchy::rules::PolicyRefusal::Organization",
+    "owner_hierarchy::rules::ArchiveIdentity",
+    "owner_hierarchy::rules::ArchiveIdentity::object_reference",
+    "owner_hierarchy::rules::ArchiveIdentity::sha256",
+    "owner_hierarchy::rules::inventory_policy_refusal",
+    "owner_hierarchy::rules::archive_is_the_completed_snapshot",
+]

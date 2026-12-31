@@ -874,6 +874,7 @@ mod workspace_removal_children_client;
 mod work_envelope_client;
 mod workspaces_client;
 mod stale_turn_evidence_client;
+mod owner_hierarchy_client;
 
 mod image_update_ingress_client;
 

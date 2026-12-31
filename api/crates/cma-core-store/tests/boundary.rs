@@ -1259,6 +1259,8 @@ mod work_envelope;
 mod workspaces;
 #[path = "boundary/stale_turn_evidence.rs"]
 mod stale_turn_evidence;
+#[path = "boundary/owner_hierarchy.rs"]
+mod owner_hierarchy;
 
 #[path = "boundary/image_update_ingress.rs"]
 mod image_update_ingress;

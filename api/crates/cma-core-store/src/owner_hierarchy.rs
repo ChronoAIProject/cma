@@ -7,12 +7,19 @@ use layer2_core::sandbox::{HierarchyCounts, Sandbox, SandboxStatus};
 use mongodb::bson::{doc, Document};
 use mongodb::Collection;
 
+use crate::worktrees::rules::{finish_page, page_read_limit};
 use crate::CoreStore;
 
+pub mod rules;
+
+use rules::{inventory_policy_refusal, PolicyOwner, PolicyRefusal};
+
+// formal: no decision — Report a driver failure as unavailable.
 pub fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
 
+// formal: core — Narrow the owner filter by the supplied status, retirement clause and cursor. | BSON Document | Write each clause only when it is supplied. | cma_sandbox_domain::status::SandboxStatus::name
 pub fn owner_filter(
     owner: &SubjectId,
     status: Option<SandboxStatus>,
@@ -33,6 +40,7 @@ pub fn owner_filter(
 }
 
 /// Check the joined policy of one page row. `personal` reads whether a policy names the Sandbox owner.
+// formal: core — Deliver the row of a Sandbox that no organization owns. | BSON Document and policy reader | Read only the first joined policy and keep each original refusal. | rules::inventory_policy_refusal
 pub fn validate_inventory_policy<E>(
     document: &Document,
     sandbox: &Sandbox,
@@ -41,26 +49,25 @@ pub fn validate_inventory_policy<E>(
     let policies = document
         .get_array("inventory_policy")
         .map_err(|_| SandboxStoreError::Corrupt("missing inventory policy lookup".into()))?;
-    if policies.len() > 1 {
-        return Err(SandboxStoreError::Corrupt(
-            "duplicate inventory policy".into(),
-        ));
-    }
-    if let Some(policy) = policies.first() {
-        let policy = policy
-            .as_document()
-            .ok_or_else(|| SandboxStoreError::Corrupt("invalid inventory policy".into()))?;
-        let personal = personal(policy, sandbox)
-            .map_err(|_| SandboxStoreError::Corrupt("invalid inventory ownership policy".into()))?;
-        if !personal {
-            return Err(SandboxStoreError::Corrupt(
-                "personal inventory selected an organization".into(),
-            ));
-        }
-    }
-    Ok(())
+    let first = policies.first().map(|policy| match policy.as_document() {
+        None => PolicyOwner::Malformed,
+        Some(policy) => match personal(policy, sandbox) {
+            Err(_) => PolicyOwner::Unreadable,
+            Ok(false) => PolicyOwner::Organization,
+            Ok(true) => PolicyOwner::Person,
+        },
+    });
+    let reason = match inventory_policy_refusal(policies.len(), first) {
+        None => return Ok(()),
+        Some(PolicyRefusal::Duplicate) => "duplicate inventory policy",
+        Some(PolicyRefusal::Malformed) => "invalid inventory policy",
+        Some(PolicyRefusal::Unreadable) => "invalid inventory ownership policy",
+        Some(PolicyRefusal::Organization) => "personal inventory selected an organization",
+    };
+    Err(SandboxStoreError::Corrupt(reason.into()))
 }
 
+// formal: no decision — Count the rows of one filter.
 async fn count(
     collection: &Collection<Document>,
     filter: Document,
@@ -79,6 +86,7 @@ pub struct OwnerRowReaders {
 }
 
 impl CoreStore {
+    // formal: no decision — Count the three child collections of one Sandbox at the same time.
     pub async fn hierarchy_counts(
         &self,
         id: &SandboxId,
@@ -99,6 +107,7 @@ impl CoreStore {
     }
 
     /// List one page of Sandboxes and leave out those that an organization owns.
+    // formal: core — List one bounded owner page in identity order. | MongoDB cursor | Request one extra row, check the policy of every row and continue only when the extra row exists. | page_read_limit, finish_page
     pub async fn owner_sandbox_page(
         &self,
         filter: Document,
@@ -106,15 +115,14 @@ impl CoreStore {
         policies: &str,
         readers: OwnerRowReaders,
     ) -> Result<Page<Sandbox>, SandboxStoreError> {
-        if page.limit == 0 || page.limit > MAX_PAGE_SIZE {
-            return Err(SandboxStoreError::InvalidPage);
-        }
+        let limit =
+            page_read_limit(page.limit, MAX_PAGE_SIZE).ok_or(SandboxStoreError::InvalidPage)?;
         let mut cursor = self.sandboxes().aggregate(vec![
             doc! {"$match":filter},
             doc! {"$sort":{"_id":1}},
             doc! {"$lookup":{"from":policies,"localField":"_id","foreignField":"_id","as":"inventory_policy"}},
             doc! {"$match":{"inventory_policy.owner_kind":{"$ne":"organization"}}},
-            doc! {"$limit":i64::from(page.limit)+1},
+            doc! {"$limit":limit},
         ]).max_time(std::time::Duration::from_secs(10)).await.map_err(unavailable)?;
         let mut items = Vec::new();
         while let Some(document) = cursor.try_next().await.map_err(unavailable)? {
@@ -122,17 +130,8 @@ impl CoreStore {
             (readers.validate_policy)(&document, &sandbox)?;
             items.push(sandbox);
         }
-        let has_more = items.len() > usize::from(page.limit);
-        if has_more {
-            items.pop();
-        }
-        let next = has_more.then(|| {
-            items
-                .last()
-                .expect("a bounded page has a last sandbox")
-                .id
-                .to_string()
-        });
+        let (items, continuation) = finish_page(items, page.limit);
+        let next = continuation.map(|index| items[index].id.to_string());
         Ok(Page { items, next })
     }
 }

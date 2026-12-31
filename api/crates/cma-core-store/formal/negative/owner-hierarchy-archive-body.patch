@@ -1,0 +1,7 @@
+--- a/src/owner_hierarchy/rules.rs
++++ b/src/owner_hierarchy/rules.rs
+@@ -60,3 +60,3 @@
+     downloaded.object_reference == completed.object_reference
+-        && downloaded.sha256 == completed.sha256
++        && downloaded.sha256 == downloaded.sha256
+ }
