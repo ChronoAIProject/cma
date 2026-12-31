@@ -1,0 +1,7 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -155,3 +155,3 @@
+ ) -> bool {
+-    fields == 3
++    fields == 4
+         && matches!(command, Some(seconds) if seconds >= 0)

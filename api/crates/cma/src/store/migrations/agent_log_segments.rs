@@ -1,4 +1,5 @@
 //! Additive reader-format migration. Registration and ledger live in the runner.
+use cma_core_store::agent_capacity_recovery::{FORMAT2_INDEXES, FORMAT2_SCHEMA};
 use mongodb::Database;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -10,7 +11,10 @@ pub(super) const MAX_SCHEMA_STEPS: i64 = 64;
 
 pub(super) fn checksum() -> String {
     let mut digest = Sha256::new();
-    digest.update(include_bytes!("agent_log_segments.rs"));
+    // These two frozen sources keep previously recorded migration receipts valid.
+    digest.update(include_bytes!(
+        "frozen/agent_log_segments/agent_log_segments.rs.txt"
+    ));
     digest.update(include_bytes!("../agent_log_segments/schema.rs"));
     digest.update(include_bytes!("../agent_log_segments/schema/controls.rs"));
     digest.update(include_bytes!("../agent_log_segments/schema/validators.rs"));
@@ -18,16 +22,12 @@ pub(super) fn checksum() -> String {
         digest.update(identity.as_bytes());
         digest.update([0]);
     }
-    digest.update(include_bytes!("../agent_log_segments/schema/recovery.rs"));
+    digest.update(include_bytes!("frozen/agent_log_segments/recovery.rs.txt"));
     digest.update(include_bytes!(
         "../agent_log_segments/schema/index_contract.rs"
     ));
-    digest.update(include_bytes!(
-        "../agent_capacity_recovery/format2.schema.json"
-    ));
-    digest.update(include_bytes!(
-        "../agent_capacity_recovery/format2.indexes.json"
-    ));
+    digest.update(FORMAT2_SCHEMA.as_bytes());
+    digest.update(FORMAT2_INDEXES.as_bytes());
     format!("{:x}", digest.finalize())
 }
 

@@ -1,0 +1,7 @@
+--- a/src/codex/deliverable_output_spec.rs
++++ b/src/codex/deliverable_output_spec.rs
+@@ -69,3 +69,3 @@
+         &&& ((code == "verification_unavailable"@ && !retryable)
+-            ==> text == "Check service availability and configuration before trying again."@)
++            ==> text == "Use the error code when contacting support."@)
+         &&& (code == "verification_failed"@ ==> text == "Use the error code when contacting support."@)

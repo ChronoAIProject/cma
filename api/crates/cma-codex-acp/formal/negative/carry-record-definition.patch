@@ -1,0 +1,7 @@
+--- a/src/bridge_open_rules_spec.rs
++++ b/src/bridge_open_rules_spec.rs
+@@ -55,3 +55,3 @@
+ pub open spec fn carry_record_rule(binding: Option<&str>, previous: &str, result: bool) -> bool {
+-    result <==> (binding matches Some(digest) && digest@ == previous@)
++    (binding matches Some(digest) && digest@ == previous@) ==> result
+ }

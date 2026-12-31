@@ -13,6 +13,8 @@ use uuid::Uuid;
 
 // The production modules resolve crate::Mutex to Loom's mutex. The loaded
 // snapshots still use std::sync::Arc, including copy-on-write for stale marks.
+#[path = "../src/authority.rs"]
+mod authority;
 #[path = "../src/digest.rs"]
 mod digest;
 

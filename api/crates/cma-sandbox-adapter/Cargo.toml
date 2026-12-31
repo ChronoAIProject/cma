@@ -6,6 +6,8 @@ license.workspace = true
 publish = false
 
 [dependencies]
+cma-runtime-wire = { path = "../cma-runtime-wire" }
+cma-sandbox-contract = { path = "../cma-sandbox-contract" }
 http = "1"
 
 [lints.rust]
@@ -59,3 +61,28 @@ instead = ["layer3-adapter", "layer2-core"]
 check = "person"
 text = "Use cma-sandbox-contract for neutral sandbox values and cma-runtime-wire for supervisor messages."
 instead = ["cma-sandbox-contract", "cma-runtime-wire"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Capture deployment pins, reconfirm the complete held release, and label only deployment-owned runtime images."
+items = [
+    "released_runtime",
+    "released_runtime::PinnedReleasedRuntime",
+    "released_runtime::PinnedReleasedRuntime::new",
+    "released_runtime::ReleasedRuntimeImage",
+    "released_runtime::ReleasedRuntimeImage::image",
+    "released_runtime::released_image",
+    "released_runtime::release_uri_admitted",
+    "released_runtime::released_image_plan",
+    "released_runtime::released_snapshot",
+    "released_runtime::same_released_runtime",
+    "released_runtime::static_release",
+    "released_runtime::ReleasedImagePlan",
+    "released_runtime::ReleasedImagePlan::uri",
+    "released_runtime::ReleasedImagePlan::labels",
+    "released_runtime::ReleasedSnapshot",
+    "released_runtime::ReleasedSnapshot::revision",
+    "released_runtime::ReleasedSnapshot::agent",
+    "released_runtime::ReleasedSnapshot::machine",
+    "released_runtime::ReleasedSnapshot::lane_revisions",
+]

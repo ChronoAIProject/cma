@@ -764,6 +764,22 @@ items = [
     "profile_roster::profile_pins_pending",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which cleaned Agent title and exact owner preference can be stored together at creation."
+items = [
+    "agent_creation_title",
+    "agent_creation_title::creation_title",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate a user-supplied Agent title at creation, rename and record validation."
+items = [
+    "agent_preference_record",
+    "agent_preference_record::valid_title",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Use only supplied domain values. Membership selection, clock sampling, store access, runtime calls, orchestration, timers, random identifiers, and public protocol projection belong to callers."

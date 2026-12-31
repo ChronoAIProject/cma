@@ -1,0 +1,7 @@
+--- a/src/receiver_settlement/classification.rs
++++ b/src/receiver_settlement/classification.rs
+@@ -50,3 +50,3 @@
+ ) -> Option<Failure> {
+-    if parse || user {
++    if (parse || user) && !timeout {
+         Some(Failure::Invalid)

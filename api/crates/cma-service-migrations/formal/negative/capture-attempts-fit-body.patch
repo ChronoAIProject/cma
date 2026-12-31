@@ -1,0 +1,7 @@
+--- a/src/capture_rules.rs
++++ b/src/capture_rules.rs
+@@ -118,3 +118,3 @@
+ pub fn attempts_fit(attempts: i64) -> bool {
+-    0 <= attempts && attempts <= u32::MAX as i64
++    0 <= attempts && attempts < u32::MAX as i64
+ }

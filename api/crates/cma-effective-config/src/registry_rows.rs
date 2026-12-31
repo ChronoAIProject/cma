@@ -6,6 +6,8 @@ use crate::{
     EncodeError,
 };
 
+use std::cmp::Ordering;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -192,4 +194,132 @@ pub fn checked_registry_bound(rows: &[&Descriptor]) -> Result<usize, EncodeError
         return Err(EncodeError::InvalidRegistry);
     }
     snapshot_bound(rows)
+}
+
+/// Order names by their first differing byte and then by prefix length.
+#[cfg_attr(verus_keep_ghost, verus_spec(order => ensures name_order(left@, right@, order)))]
+pub fn compare_names(left: &[u8], right: &[u8]) -> Ordering {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= left.len(), index <= right.len(),
+            same_prefix(left@, right@, index as int),
+        decreases left.len() - index,
+    ))]
+    while index < left.len() && index < right.len() {
+        if left[index] < right[index] {
+            return Ordering::Less;
+        }
+        if left[index] > right[index] {
+            return Ordering::Greater;
+        }
+        index += 1;
+    }
+    if left.len() < right.len() {
+        Ordering::Less
+    } else if left.len() > right.len() {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
+    }
+}
+
+/// Accept a complete permutation of the original descriptors in name order.
+#[cfg_attr(verus_keep_ghost, verus_spec(output => ensures registry_order(rows@, proposed@, output)))]
+pub fn checked_registry_order<'a>(
+    rows: &[&'a Descriptor],
+    proposed: &[usize],
+) -> Option<Vec<&'a Descriptor>> {
+    if proposed.len() != rows.len() {
+        return None;
+    }
+    let mut seen = vec![false; rows.len()];
+    let mut ordered = Vec::with_capacity(rows.len());
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= proposed.len(),
+            proposed.len() == rows.len(),
+            seen@.len() == rows.len(),
+            ordered@.len() == index,
+            ordered_prefix(rows@, proposed@, index as int),
+            original_rows(rows@, proposed@, ordered@),
+            forall |i: int| 0 <= i < seen@.len() ==>
+                #[trigger] seen@[i] == position_seen(proposed@, index as int, i),
+        decreases proposed.len() - index,
+    ))]
+    while index < proposed.len() {
+        let input = proposed[index];
+        if input >= rows.len() || seen[input] {
+            return None;
+        }
+        let row = rows[input];
+        if index > 0 {
+            let previous = descriptor_fields(ordered[index - 1]).name;
+            let current = descriptor_fields(row).name;
+            let order = compare_names(current.as_bytes(), previous.as_bytes());
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                let a = descriptor_bytes(rows@[proposed@[index as int] as int]);
+                let b = descriptor_bytes(rows@[proposed@[index as int - 1] as int]);
+                assert(current.spec_bytes() =~= a);
+                assert(previous.spec_bytes() =~= b);
+                assert(name_order(a, b, order));
+                assert(ordered_edge(rows@, proposed@, index as int) == (order != Ordering::Less));
+            }
+            if matches!(order, Ordering::Less) {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert(!ordered_edge(rows@, proposed@, index as int));
+                    if ordered_prefix(rows@, proposed@, proposed.len() as int) {
+                        assert(ordered_edge(rows@, proposed@, index as int));
+                    }
+                    assert(!ordered_prefix(rows@, proposed@, proposed.len() as int));
+                }
+                return None;
+            }
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! { assert(ordered_edge(rows@, proposed@, index as int)); }
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert forall |i: int| 0 < i < index + 1 implies
+                #[trigger] ordered_edge(rows@, proposed@, i) by {
+                if i < index {
+                    assert(ordered_prefix(rows@, proposed@, index as int));
+                } else {
+                    assert(i == index as int);
+                }
+            }
+            assert forall |i: int| 0 <= i < index + 1 implies
+                (#[trigger] proposed@[i]) < rows@.len()
+                    && !position_seen(proposed@, i, proposed@[i] as int) by {
+                if i == index {
+                    assert(!seen@[input as int]);
+                } else {
+                    assert(ordered_prefix(rows@, proposed@, index as int));
+                }
+            }
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof_decl! { let ghost prior = seen@; }
+        seen[input] = true;
+        ordered.push(row);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert forall |i: int| 0 <= i < seen@.len() implies
+                #[trigger] seen@[i] == position_seen(proposed@, index as int + 1, i) by {
+                if i == input {
+                    assert(proposed@[index as int] as int == i);
+                } else {
+                    assert(seen@[i] == prior[i]);
+                    if position_seen(proposed@, index as int + 1, i) {
+                        let previous = choose |visit: int| 0 <= visit < index + 1
+                            && proposed@[visit] as int == i;
+                        assert(previous < index);
+                    }
+                }
+            }
+        }
+        index += 1;
+    }
+    Some(ordered)
 }

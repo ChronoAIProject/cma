@@ -1,0 +1,7 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -33,3 +33,3 @@
+     while index < bytes.len() {
+-        if !capture_timestamp_byte(index, bytes[index]) {
++        if capture_timestamp_byte(index, bytes[index]) {
+             return false;

@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/decision_rules.rs
++++ b/src/owner_protocol/decision_rules.rs
+@@ -143,3 +143,3 @@
+ pub fn begin_negotiation(uncertain: bool, active: usize) -> (bool, Option<usize>) {
+-    (retain_overlap(uncertain, active), active.checked_add(1))
++    (retain_overlap(uncertain, active), active.checked_sub(1))
+ }

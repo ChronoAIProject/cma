@@ -1,0 +1,7 @@
+--- a/src/capture_rules.rs
++++ b/src/capture_rules.rs
+@@ -131,3 +131,3 @@
+ pub fn resume_generation_plan(generation: i64) -> ResumeGeneration {
+-    if generation == 0 {
++    if generation == 1 {
+         ResumeGeneration::Initial

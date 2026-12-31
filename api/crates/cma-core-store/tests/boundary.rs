@@ -594,3 +594,6 @@ mod pause_store_intake;
 
 #[path = "boundary/retained_revive_readback.rs"]
 mod retained_revive_readback;
+
+#[path = "boundary/capacity_recovery_format2.rs"]
+mod capacity_recovery_format2;

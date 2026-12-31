@@ -1,0 +1,7 @@
+--- a/src/capture_rules_spec.rs
++++ b/src/capture_rules_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn release_revision_rule(outer: i64, inner: Option<i64>, result: bool) -> bool {
+-    result <==> outer >= 1 && inner == Some(outer)
++    outer >= 1 && inner == Some(outer) ==> result
+ }

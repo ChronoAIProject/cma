@@ -1,0 +1,7 @@
+--- a/src/owner_protocol/decision_rules.rs
++++ b/src/owner_protocol/decision_rules.rs
+@@ -125,3 +125,3 @@
+     let updated = confirmation_update(count, history, succeeded)?;
+-    Some((receiver, updated))
++    Some((receiver, (updated.0, succeeded)))
+ }

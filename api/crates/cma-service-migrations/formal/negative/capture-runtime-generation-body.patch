@@ -1,0 +1,7 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -49,3 +49,3 @@
+     match generation {
+-        Some(number) => number > 0,
++        Some(number) => number >= 0,
+         None => true,

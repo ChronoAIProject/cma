@@ -1,3 +1,5 @@
+use crate::sandbox::agent_io::AgentCommandPolicy as _;
+use super::AgentInputPolicy as _;
 use std::collections::BTreeMap;
 
 use serde_json::json;
@@ -115,7 +117,7 @@ fn attachments_are_hash_bound_and_never_silently_dropped() {
     .fingerprint()
     .unwrap();
     assert_eq!(
-        input.into_text(),
+        super::input::into_text(input),
         Err(AgentOperationError::ContentUnsupported)
     );
     reference.sha256 = "b".repeat(64);

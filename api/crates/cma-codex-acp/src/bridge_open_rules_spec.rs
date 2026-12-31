@@ -38,4 +38,91 @@ pub open spec fn session_title_rule(raw: Option<&str>, result: bool) -> bool {
     result <==> (raw matches Some(title) && title@.len() > 0 && title@ != "New Agent"@)
 }
 
+pub open spec fn open_slot_rule(queued: usize, capacity: usize, result: Option<usize>) -> bool {
+    &&& result is None <==> queued >= capacity
+    &&& result matches Some(next) ==> next as int == queued as int + 1 && next <= capacity
+}
+
+pub open spec fn release_slot_rule(queued: usize, result: usize) -> bool {
+    result as int == if queued == 0 { 0 } else { queued as int - 1 }
+}
+
+pub open spec fn generation_target_rule(kind: OpenKind, session: Option<&str>, result: Option<&str>) -> bool {
+    &&& kind is New ==> result is None
+    &&& !(kind is New) ==> result == session
+}
+
+pub open spec fn carry_record_rule(binding: Option<&str>, previous: &str, result: bool) -> bool {
+    result <==> (binding matches Some(digest) && digest@ == previous@)
+}
+
+pub open spec fn native_work_blocks_rule(in_flight: usize, result: bool) -> bool {
+    result <==> in_flight != 0
+}
+
+pub open spec fn inventory_required_rule(kind: OpenKind, carried_live: bool, result: bool) -> bool {
+    !result <==> (kind is New || carried_live)
+}
+
+pub open spec fn inventory_empty_rule(thread_count: Option<usize>, cursor_empty: bool, result: bool) -> bool {
+    result <==> thread_count == Some(0) && cursor_empty
+}
+
+pub open spec fn native_result_rule(
+    requested: Option<&str>, returned: Option<&str>, expected_cwd: Option<&str>,
+    returned_cwd: Option<&str>, result: &NativeOpenResult<'_>,
+) -> bool {
+    &&& requested is Some ==> result.session == requested
+    &&& requested is None ==> result.session == returned
+    &&& result.complete <==> (
+        returned is Some && (expected_cwd matches Some(expected)
+            && (returned_cwd matches Some(actual) && expected@ == actual@))
+    )
+}
+
+pub open spec fn install_target_rule(requested: Option<&str>, installed: &str, result: bool) -> bool {
+    !result <==> (requested matches Some(other) && other@ != installed@)
+}
+
+pub open spec fn close_open_rule(
+    current: Option<&str>, retiring: &str, closed_count: usize, capacity: usize, result: &CloseOpenPlan,
+) -> bool {
+    &&& result.remember_closed_id <==> closed_count < capacity
+    &&& !result.invalidate <==> closed_count < capacity
+        && !(current matches Some(target) && target@ == retiring@)
+}
+
+pub open spec fn publish_open_rule(
+    opened: &CompletedOpen<'_>, observed: &OpenSessionObservation<'_>,
+    process_alive: bool, dead: bool, result: Option<&str>,
+) -> bool {
+    let same_session = opened.session matches Some(requested) && requested@ == observed.id@
+        && (opened.native_session matches Some(reported) && reported@ == observed.id@);
+    let live_revision = observed.exists && !(observed.closing || observed.closed_during_open)
+        && opened.installed_instance == Some(observed.version.instance)
+        && (opened.requested_generation matches Some(requested) ==> requested == observed.version.generation);
+    let workspace_matches = observed.cwd matches Some(actual) && actual@ == opened.binding_cwd@;
+    let completed_once = opened.native_complete && opened.native_calls == 1 && opened.installs == 1;
+    &&& result is Some <==> same_session && live_revision && workspace_matches && completed_once
+        && opened.eligible && !opened.invalid && process_alive && !dead
+    &&& result matches Some(workspace) ==> (
+        (opened.carried_cwd is None ==> workspace == opened.binding_cwd)
+        && (opened.carried_cwd is Some ==> opened.carried_cwd == Some(workspace))
+    )
+}
+
+pub open spec fn evict_open_rule(records: usize, capacity: usize, result: bool) -> bool {
+    !result <==> records < capacity
+}
+
+pub open spec fn open_query_rule(action: Option<&str>, result: OpenQuery) -> bool {
+    &&& result is Support <==> (action matches Some(name) && name@ == "support"@)
+    &&& result is Current <==> (action matches Some(name) && name@ == "current"@)
+    &&& result is Read <==> (action matches Some(name) && name@ == "read"@)
+}
+
+pub open spec fn read_open_record_rule(stored: &str, requested: &str, result: bool) -> bool {
+    result <==> stored@ == requested@
+}
+
 }

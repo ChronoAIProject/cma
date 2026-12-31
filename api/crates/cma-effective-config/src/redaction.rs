@@ -1,8 +1,8 @@
 use crate::descriptor::Descriptor;
 use crate::descriptor_validity::checked_label;
 use crate::projection_rules::{
-    accepted_number, origin_count_allowed, parsed_origin_allowed, project_optional,
-    valid_origin_authority, valid_origin_bytes, Number,
+    accepted_number, project_optional, project_origin_list, retain_origin, valid_origin_authority,
+    valid_origin_bytes, Number, ParsedOrigin,
 };
 use serde::Serialize;
 use std::time::Duration;
@@ -35,14 +35,32 @@ pub enum PublicValue {
     List(Vec<String>),
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PublicValueWire<'a> {
+    Unit,
+    Boolean(bool),
+    Text(&'a str),
+    List(&'a [String]),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(wire => ensures crate::checked_projection::public_value_wire_rule(value, wire)))]
+pub fn public_value_wire(value: &PublicValue) -> PublicValueWire<'_> {
+    match value {
+        PublicValue::Null => PublicValueWire::Unit,
+        PublicValue::Boolean(value) => PublicValueWire::Boolean(*value),
+        PublicValue::Text(value) => PublicValueWire::Text(value.as_str()),
+        PublicValue::List(values) => PublicValueWire::List(values.as_slice()),
+    }
+}
+
 impl Serialize for PublicValue {
-    // formal: blocked — Serialize each sanitized payload as its original JSON type. | Serde dispatch | The serializer supplies the token encoding. | observation::canonical_domains_keep_literal_inputs_and_distinct_hashes
+    // formal: core — Serialize the checked wire representation of the sanitized value. | redaction::public_value_wire
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Null => serializer.serialize_unit(),
-            Self::Boolean(value) => serializer.serialize_bool(*value),
-            Self::Text(value) => serializer.serialize_str(value),
-            Self::List(value) => value.serialize(serializer),
+        match public_value_wire(self) {
+            PublicValueWire::Unit => serializer.serialize_unit(),
+            PublicValueWire::Boolean(value) => serializer.serialize_bool(value),
+            PublicValueWire::Text(value) => serializer.serialize_str(value),
+            PublicValueWire::List(values) => values.serialize(serializer),
         }
     }
 }
@@ -120,7 +138,7 @@ pub(crate) fn label(descriptor: &Descriptor, index: usize) -> Option<PublicValue
     checked_label(descriptor.labels, index).map(|label| PublicValue::Text(label.into()))
 }
 
-// formal: core — Screen the original bytes and parsed components and keep the original origin text when both checks pass. | projection_rules::parsed_origin_allowed
+// formal: core — Screen the original bytes and parsed components and keep the original origin text when both checks pass. | projection_rules::retain_origin
 fn checked_origin(text: &str) -> Option<String> {
     if !valid_origin_bytes(text.as_bytes()) {
         return None;
@@ -130,34 +148,25 @@ fn checked_origin(text: &str) -> Option<String> {
         return None;
     }
     let parsed = Url::parse(text).ok()?;
-    if !parsed_origin_allowed(
-        matches!(parsed.scheme(), "http" | "https"),
-        parsed.has_host(),
-        parsed.username().is_empty() && parsed.password().is_none(),
-        parsed.query().is_none() && parsed.fragment().is_none(),
-        parsed.path() == "/",
-        parsed.as_str().len(),
-    ) {
-        return None;
-    }
-    // Preserve the approved representation supplied by the parser, including an
-    // explicit port or trailing slash, so the snapshot describes its actual value.
-    Some(text.into())
+    let observed = ParsedOrigin {
+        scheme: parsed.scheme(),
+        host_present: parsed.has_host(),
+        username: parsed.username(),
+        password_present: parsed.password().is_some(),
+        query_present: parsed.query().is_some(),
+        fragment_present: parsed.fragment().is_some(),
+        path: parsed.path(),
+        normalized_len: parsed.as_str().len(),
+    };
+    retain_origin(text, observed).map(str::to_owned)
 }
 
-// formal: core — Render the original accepted origin as text and preserve any refusal. | projection_rules::parsed_origin_allowed
+// formal: core — Render the original accepted origin as text and preserve any refusal. | projection_rules::retain_origin
 pub(crate) fn origin(text: &str) -> Option<PublicValue> {
     checked_origin(text).map(PublicValue::Text)
 }
 
-// formal: core — Enforce the list bound before reading elements and keep the ordered originals only if every origin is accepted. | projection_rules::origin_count_allowed
+// formal: core — Enforce the list bound before reading elements and keep the ordered originals only if every origin is accepted. | projection_rules::project_origin_list
 pub(crate) fn origins(values: &[impl AsRef<str>]) -> Option<PublicValue> {
-    if !origin_count_allowed(values.len()) {
-        return None;
-    }
-    values
-        .iter()
-        .map(|value| checked_origin(value.as_ref()))
-        .collect::<Option<_>>()
-        .map(PublicValue::List)
+    project_origin_list(values, |value| checked_origin(value.as_ref())).map(PublicValue::List)
 }

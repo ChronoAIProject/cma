@@ -1,0 +1,7 @@
+--- a/src/receiver_settlement/classification.rs
++++ b/src/receiver_settlement/classification.rs
+@@ -69,3 +69,3 @@
+         408 | 504 => Failure::Deadline,
+-        429 | 502 | 503 => Failure::Unavailable,
++        429 | 502 => Failure::Unavailable,
+         400 | 401 | 403 | 405 | 409 | 422 => Failure::Invalid,

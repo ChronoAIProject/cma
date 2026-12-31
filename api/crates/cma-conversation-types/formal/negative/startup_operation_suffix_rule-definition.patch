@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/command_authority_spec.rs
++++ b/src/sandbox/agent_io/command_authority_spec.rs
+@@ -39,3 +39,3 @@
+         && (forall|i: int| start <= i < authority.len() ==> lower_hex_byte(authority[i]));
+-    &&& (result.is_some() <==> valid)
++    &&& ((authority.len() != start || !authority_prefix_rule(authority, prefix, true)) ==> (result.is_some() <==> valid))
+     &&& (result matches Some(offset) ==> offset == start)

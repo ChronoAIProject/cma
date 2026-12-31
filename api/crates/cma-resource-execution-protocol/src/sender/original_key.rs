@@ -230,7 +230,7 @@ pub fn decode_key_digest(text: &[u8]) -> ProtocolResult<[u8; 32]> {
 #[cfg(test)]
 use super::SenderBasisV1;
 #[cfg(test)]
-mod legacy_sender_stop;
+mod legacy_sender_stop_test_support;
 
 #[cfg(test)]
 mod tests {
@@ -308,7 +308,7 @@ mod tests {
             let key = request.original_key().unwrap();
             assert_eq!(key.as_str(), expected);
             assert_eq!(
-                legacy_sender_stop::serialize(ORIGINAL_KEY_V1_DOMAIN, &request),
+                legacy_sender_stop_test_support::serialize(ORIGINAL_KEY_V1_DOMAIN, &request),
                 Ok(key)
             );
             let mut stale = request.clone();

@@ -5,8 +5,8 @@ use axum::{
     Json,
 };
 use layer2_core::sandbox::agent_io::{
-    CommandSubmissionSource, InterruptingMessageStatusView, InterruptingMessageSubmission,
-    TargetedControlError, TargetedControlSubmission,
+    AgentInputPolicy, CommandSubmissionSource, InterruptingMessageStatusView,
+    InterruptingMessageSubmission, TargetedControlError, TargetedControlSubmission,
 };
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;

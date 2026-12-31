@@ -1,0 +1,7 @@
+--- a/src/capture_rules_spec.rs
++++ b/src/capture_rules_spec.rs
+@@ -40,3 +40,3 @@
+ pub open spec fn release_authority_generation_rule(generation: i64, next: Option<i64>, result: bool) -> bool {
+-    result <==> (next matches Some(limit) && 1 <= generation < limit)
++    (next matches Some(limit) && 1 <= generation < limit) ==> result
+ }

@@ -1,0 +1,7 @@
+--- a/src/capture_validation.rs
++++ b/src/capture_validation.rs
+@@ -263,3 +263,3 @@
+ ) -> bool {
+-    matches!(grant, Some(bytes) if capture_byte_array(bytes, 16))
++    matches!(grant, Some(bytes) if capture_byte_array(bytes, 32))
+         && matches!(scope, Some(bytes) if capture_byte_array(bytes, 32))

@@ -3,8 +3,14 @@ use super::*;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable local replica set"]
 async fn bootstrap_title_mode_survives_admission_and_recovery() {
-    for mode in [None, Some("named"), Some("automatic")] {
-        let mut body = json!({"name":"New task", "initial_message":"Compare tools"});
+    for (mode, name) in [
+        (None, "New task".to_owned()),
+        (Some("named"), "New task".to_owned()),
+        (Some("automatic"), "New task".to_owned()),
+        (None, "测".repeat(64)),
+        (Some("named"), "🦀".repeat(64)),
+    ] {
+        let mut body = json!({"name":name, "initial_message":"Compare tools"});
         if let Some(mode) = mode {
             body["title_mode"] = json!(mode);
         }
@@ -14,7 +20,7 @@ async fn bootstrap_title_mode_survives_admission_and_recovery() {
         cancel(task).await;
         assert_eq!(
             agent.title.as_deref(),
-            (mode != Some("automatic")).then_some("New task")
+            (mode != Some("automatic")).then_some(name.as_str())
         );
         super::super::title_tests::assert_persisted_title(&f.client, &f.db, agent.clone(), mode)
             .await;
@@ -28,6 +34,8 @@ async fn bootstrap_title_mode_survives_admission_and_recovery() {
         let (_, recovered, _) = f.published().await;
         assert_eq!(recovered.id, agent.id);
         assert_eq!(recovered.title, agent.title);
+        assert_eq!(interrupted.input.request.name, name);
+        assert_eq!(recovered.profile, agent.profile);
         assert_eq!(
             recovered.conversation.first_message,
             agent.conversation.first_message

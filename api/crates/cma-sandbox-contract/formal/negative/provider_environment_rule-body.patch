@@ -1,0 +1,7 @@
+--- a/src/provider_selection.rs
++++ b/src/provider_selection.rs
+@@ -56,3 +56,3 @@
+         match self {
+-            Self::Codex => RESERVED_ENVIRONMENT_NAMES.as_slice(),
++            Self::Codex => &[],
+         }

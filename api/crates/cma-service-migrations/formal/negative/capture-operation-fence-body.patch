@@ -1,0 +1,7 @@
+--- a/src/capture_rules.rs
++++ b/src/capture_rules.rs
+@@ -155,3 +155,3 @@
+ pub fn valid_capture_operation_fence(fence: i64) -> bool {
+-    fence >= 0
++    fence > 0
+ }

@@ -1,0 +1,6 @@
+--- a/src/owner_protocol/decision_rules_spec.rs
++++ b/src/owner_protocol/decision_rules_spec.rs
+@@ -72,3 +72,2 @@
+ ) -> bool {
+-    &&& (result.0 <==> first.0 || uncertain || (lookup is Some && (lookup->Some_0).0))
+     &&& (result.1 <==> first.1 || uncertain || (lookup is Some && (lookup->Some_0).1))
