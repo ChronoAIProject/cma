@@ -17,9 +17,9 @@ use layer2_core::{rfc3339_at, WorkspaceId};
 use layer3_adapter::{RuntimeHandle, SandboxAdapter, WorkspaceSource as RuntimeWorkspaceSource};
 
 use cma_operation_runner::workspace::parent::{
-    workspace_parent_witness, WorkspaceParentComparison, WorkspaceParentWitness, WorkspaceRuntimeWitness,
+    workspace_parent_operation_matches, workspace_parent_witness, WorkspaceParentComparison,
+    WorkspaceParentWitness, WorkspaceRuntimeWitness,
 };
-use cma_sandbox_ops::workspace_worker::authority::same_parent_operation;
 
 use self::support::{claimed_fence, failure, WorkerFailure};
 
@@ -65,12 +65,15 @@ fn parent_witness(parent: &Sandbox) -> WorkspaceParentWitness<'_> {
     }
 }
 
-// formal: core — Use workspace_parent_witness before the retained numbered-operation comparison. | parent_witness_checks_every_runtime_field
+// formal: core — Apply the Runner snapshot and numbered operation checks to both parent records. | parent_operation_requires_exact_custody_and_ignores_expiry
 fn parent_authority_changed(original: &Sandbox, current: &Sandbox) -> bool {
     match workspace_parent_witness(parent_witness(original), parent_witness(current)) {
         WorkspaceParentComparison::Unrelated => false,
         WorkspaceParentComparison::Changed => true,
-        WorkspaceParentComparison::CheckOperation => !same_parent_operation(original, current),
+        WorkspaceParentComparison::CheckOperation => !workspace_parent_operation_matches(
+            original.operation_lease(),
+            current.operation_lease(),
+        ),
     }
 }
 
