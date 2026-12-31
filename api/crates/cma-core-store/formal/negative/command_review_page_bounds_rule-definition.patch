@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_review_bounds_spec.rs
++++ b/src/agent_commands/command_review_bounds_spec.rs
+@@ -14,3 +14,3 @@
+             bounds.unwrap().0 as int == after as int
+-            && bounds.unwrap().1 as int - requested as int == 1
++            && bounds.unwrap().1 as int - requested as int <= 1
+         )

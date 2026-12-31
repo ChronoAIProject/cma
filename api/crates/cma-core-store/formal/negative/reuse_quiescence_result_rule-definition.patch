@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/channel_reuse/rules_spec.rs
++++ b/src/sandbox_transactions/channel_reuse/rules_spec.rs
+@@ -9,3 +9,3 @@
+             Ok(false) => true,
+-            Ok(true) => result matches Err(ReuseQuiescenceError::PendingSetup { status }) && status == current_status,
++            Ok(true) => result matches Err(ReuseQuiescenceError::PendingSetup { .. }),
+             Err(error) => result == Err(ReuseQuiescenceError::Driver(error)),

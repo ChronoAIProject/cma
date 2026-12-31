@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/rules.rs
++++ b/src/agent_log_segments/capture_legacy/rules.rs
+@@ -38,3 +38,3 @@
+ pub fn capture_complete(count: i64, through: u64) -> bool {
+-    count >= 0 && count as u64 == through
++    count >= 0 && count as u64 <= through
+ }

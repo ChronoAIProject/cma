@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules.rs
+@@ -352,3 +352,3 @@
+ ) -> Option<&'a str> {
+-    if stored.protocol == selected.protocol
++    if stored.protocol != selected.protocol
+         && stored.instance_id == selected.instance_id

@@ -49,7 +49,11 @@ async fn staging_hold_witnesses_pause_before_the_first_publication() {
     assert!(!completion.is_finished());
     let claim_started_at_ms = i64::try_from(f.claim.started_at_ms.unwrap()).unwrap();
     assert_eq!(held.claim_started_at_ms, Some(claim_started_at_ms));
-    assert_eq!(f.gate.attempts() - attempts_before, 1);
+    assert_eq!(
+        f.gate.attempts() - attempts_before,
+        0,
+        "the hold must leave the completion write transaction unopened"
+    );
     assert_eq!(f.row().await.get_str("status").unwrap(), "running");
     assert!(!operator.release(claim_started_at_ms).await.unwrap());
 
@@ -89,7 +93,11 @@ async fn staging_hold_witnesses_pause_before_the_first_publication() {
     assert_eq!(f.row().await.get_str("status").unwrap(), "running");
     assert!(operator.release(claim_started_at_ms).await.unwrap());
     completion.await.unwrap().unwrap();
-    assert_eq!(f.gate.attempts() - attempts_before, 2);
+    assert_eq!(
+        f.gate.attempts() - attempts_before,
+        1,
+        "release makes one completion attempt against the paused parent"
+    );
 
     let witnessed = serde_json::to_value(operator.read().await.unwrap().unwrap()).unwrap();
     assert_eq!(witnessed["durable_status"], "expired");

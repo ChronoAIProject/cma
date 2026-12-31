@@ -1,0 +1,7 @@
+--- a/src/triggers_spec.rs
++++ b/src/triggers_spec.rs
+@@ -183,3 +183,3 @@
+     if before.id@ != after.id@ || before.owner@ != after.owner@ {
+-        result is None
++        true
+     } else {

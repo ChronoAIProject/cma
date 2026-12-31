@@ -1,0 +1,5 @@
+--- a/src/background_work_decision.rs
++++ b/src/background_work_decision.rs
+@@ -23,1 +23,1 @@
+-    previous.unwrap_or(sample)
++    sample

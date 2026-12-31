@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/source_keys_rules.rs
++++ b/src/agent_log_segments/source_keys_rules.rs
+@@ -73,3 +73,3 @@
+ pub fn source_range_plan(malformed: bool, prefetched: Option<bool>) -> SourceRangePlan {
+-    if malformed {
++    if malformed && prefetched.is_none() {
+         SourceRangePlan::Malformed

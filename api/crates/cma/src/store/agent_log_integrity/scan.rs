@@ -6,8 +6,11 @@ use crate::store::{
     execution_sections::Clock,
     task_audit::{measure_evidence_read, EvidenceRead},
 };
+use cma_core_store::agent_log_reader_rules::{
+    bounded_read_bytes, creation_lineage, legacy_scan_limit, next_legacy_row,
+};
+use cma_core_store::agent_log_storage::{agent_log_document, legacy_source_rows};
 use futures_util::TryStreamExt;
-use mongodb::options::ReadConcern;
 use std::future::IntoFuture;
 
 #[path = "scan_options.rs"]
@@ -141,12 +144,7 @@ where
         snapshot,
         failure_policy,
     } = options;
-    let find = store.agents.find_one(doc! { "_id": agent_id.as_str() });
-    let find = if snapshot {
-        find.read_concern(ReadConcern::snapshot())
-    } else {
-        find
-    };
+    let find = agent_log_document(&store.agents, agent_id.as_str(), snapshot);
     let row = measure_evidence_read(EvidenceRead::Agent, find.session(&mut *session))
         .await
         .map_err(TransactionLogError::Driver)?;
@@ -257,10 +255,13 @@ where
                 },
             ) = (agent, &entry.kind)
             {
-                if entry.seq != 1
-                    || workspace_id != &agent.workspace_id
-                    || worktree_id != agent.creation_worktree_id()
-                {
+                if !creation_lineage(
+                    entry.seq,
+                    workspace_id.as_str(),
+                    worktree_id.as_str(),
+                    agent.workspace_id.as_str(),
+                    agent.creation_worktree_id().as_str(),
+                ) {
                     return Err(SandboxStoreError::Corrupt(
                         "Agent creation log lineage does not match".into(),
                     ));
@@ -381,20 +382,13 @@ where
     }
     let mut read = crate::store::mongo_read_telemetry::Read::find(collection.name());
     let raw_log = collection.clone_with_type::<RawDocumentBuf>();
-    let find = raw_log
-        .find(mongodb::bson::doc! { "agent_id": agent_id.as_str() })
-        .sort(mongodb::bson::doc! { "seq": 1 })
-        .limit(i64::try_from(max_entries + 1).unwrap_or(i64::MAX));
-    let find = if caller == ScanCaller::CommandReconciliation {
-        find.batch_size(COMMAND_SCAN_BATCH_SIZE)
-    } else {
-        find
-    };
-    let find = if mode.options.snapshot {
-        find.read_concern(ReadConcern::snapshot())
-    } else {
-        find
-    };
+    let find = legacy_source_rows(
+        &raw_log,
+        agent_id.as_str(),
+        legacy_scan_limit(max_entries),
+        (caller == ScanCaller::CommandReconciliation).then_some(COMMAND_SCAN_BATCH_SIZE),
+        mode.options.snapshot,
+    );
     let mut entry_count = 0_u64;
     let mut encoded_bytes = 0_usize;
     let mut head_hash = [0_u8; HASH_BYTES];
@@ -410,15 +404,12 @@ where
             TransactionLogError::Domain(SandboxStoreError::Corrupt(error.to_string()))
         })?;
         let entry = read_entry(&document).map_err(TransactionLogError::Domain)?;
-        let expected = entry_count.checked_add(1);
-        if expected != Some(entry.seq) || entry.seq > last_seq {
+        if !next_legacy_row(entry_count, entry.seq, last_seq) {
             return Err(TransactionLogError::Domain(
                 SandboxStoreError::SequenceConflict,
             ));
         }
-        encoded_bytes = encoded_bytes
-            .checked_add(document_bytes)
-            .filter(|total| *total <= max_bytes)
+        encoded_bytes = bounded_read_bytes(encoded_bytes, document_bytes, max_bytes)
             .ok_or_else(|| {
                 tracing::warn!(
                     limit_kind = "physical_bytes",
@@ -431,8 +422,9 @@ where
                 capacity_error()
             })
             .map_err(TransactionLogError::Domain)?;
+        let sequence = entry.seq;
         visit(entry).map_err(TransactionLogError::Domain)?;
-        entry_count = expected.unwrap_or_default();
+        entry_count = sequence;
         if entry_count == last_seq {
             head_hash = hash_raw(raw.as_bytes());
         }

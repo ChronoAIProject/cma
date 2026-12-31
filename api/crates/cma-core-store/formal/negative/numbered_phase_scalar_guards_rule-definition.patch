@@ -1,0 +1,7 @@
+--- a/src/work_schema/numbered_phase/rules_spec.rs
++++ b/src/work_schema/numbered_phase/rules_spec.rs
+@@ -88,3 +88,3 @@
+         &&& (match &result.live {
+-            Some(live) => plan.require_lease && live.comparison@ == "$gt"@
++            Some(live) => plan.require_lease
+                 && live.deadline@ == "$op_lease.lease_until_ms"@

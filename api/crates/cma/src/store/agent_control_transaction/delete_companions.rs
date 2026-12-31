@@ -1,6 +1,13 @@
 //! Complete the sibling writes in the caller's Delete publication transaction.
 
 use super::*;
+use cma_core_store::{
+    delete_publication::{
+        checkout::{same_checkout_identity, CheckoutIdentity},
+        offline_path::offline_delete_slot,
+    },
+    rules::lower_hex_64,
+};
 use crate::store::{
     workspace_removal::{IncarnationPath, TombstoneParent},
     worktrees::worktree_replacement_fields,
@@ -17,7 +24,7 @@ pub(super) fn offline_paths(
     worktree_key: Option<&str>,
 ) -> Result<Vec<IncarnationPath>, SandboxStoreError> {
     let slot = snapshot.agent.id.as_str();
-    if slot.is_empty() || slot.contains('/') || matches!(slot, "." | "..") {
+    if !offline_delete_slot(slot.as_bytes()) {
         return Err(SandboxStoreError::Corrupt("invalid Agent home slot".into()));
     }
     let mut paths = vec![IncarnationPath {
@@ -31,10 +38,7 @@ pub(super) fn offline_paths(
         return Ok(paths);
     }
     if let Some(key) = worktree_key {
-        if key.len() != 64
-            || !key
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        if !lower_hex_64(key.as_bytes())
             || snapshot.worktree.path
                 != format!(
                     "{}/.worktrees/{}",
@@ -74,10 +78,7 @@ fn qualify_removed_checkout(snapshot: &ControlSnapshot, key: Option<&str>) -> Op
             && super::super::undispatched::no_open_record(&snapshot.row, &snapshot.agent))
         .then_some(());
     };
-    if key.len() != 64
-        || !key
-            .bytes()
-            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    if !lower_hex_64(key.as_bytes())
         || tree.base_commit.is_empty()
         || workspace.resolved_commit.as_ref() != Some(&tree.base_commit)
     {
@@ -215,14 +216,22 @@ fn qualify_removed_checkout(snapshot: &ControlSnapshot, key: Option<&str>) -> Op
     .then_some(())
 }
 
+// formal: no decision — Borrow precisely the seven original retained checkout fields.
+fn checkout_identity(tree: &Worktree) -> CheckoutIdentity<'_> {
+    CheckoutIdentity {
+        worktree: tree.id.as_str(),
+        workspace: tree.workspace_id.as_str(),
+        sandbox: tree.sandbox_id.as_str(),
+        owner: tree.owner.as_str(),
+        name: &tree.name,
+        path: &tree.path,
+        agent: tree.agent_id.as_ref().map(|agent| agent.as_str()),
+    }
+}
+
+// formal: core — Match original and current checkout identity. | Domain Worktree | Borrow the two original records and compare every retained coordinate. | cma_core_store::delete_publication::checkout::same_checkout_identity
 fn same_checkout(saved: &Worktree, current: &Worktree) -> bool {
-    saved.id == current.id
-        && saved.workspace_id == current.workspace_id
-        && saved.sandbox_id == current.sandbox_id
-        && saved.owner == current.owner
-        && saved.name == current.name
-        && saved.path == current.path
-        && saved.agent_id == current.agent_id
+    same_checkout_identity(checkout_identity(saved), checkout_identity(current))
 }
 
 pub(in crate::store) async fn settle_delete_companions(

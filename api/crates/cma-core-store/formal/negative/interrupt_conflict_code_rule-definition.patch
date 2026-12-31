@@ -1,0 +1,7 @@
+--- a/src/conversation_interrupt_timing/rules_spec.rs
++++ b/src/conversation_interrupt_timing/rules_spec.rs
+@@ -6,3 +6,3 @@
+     pub open spec fn interrupt_conflict_code_rule(code: Option<i32>, result: bool) -> bool {
+-        !result <==> code != Some(112i32)
++        result ==> code == Some(112i32)
+     }

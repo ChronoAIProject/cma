@@ -1,0 +1,6 @@
+--- a/src/segment_indexed_turn/rules.rs
++++ b/src/segment_indexed_turn/rules.rs
+@@ -26,3 +26,2 @@
+         && turn == indexed_turn
+-        && turn == facts_turn
+         && indexed_through <= snapshot_through

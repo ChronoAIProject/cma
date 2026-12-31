@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/record_rules.rs
++++ b/src/sandbox_storage/record_rules.rs
+@@ -35,5 +35,5 @@
+ pub fn stored_field<T>(value: Option<T>) -> StoredField<T> {
+     match value {
+-        Some(value) => StoredField::Value(value),
++        Some(_) => StoredField::Null,
+         None => StoredField::Null,
+     }

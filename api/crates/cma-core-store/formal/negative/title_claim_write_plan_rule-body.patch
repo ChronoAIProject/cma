@@ -1,0 +1,11 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -678,7 +678,7 @@
+             ClaimFieldValue::Millis(identity.acquired_ms),
+         ),
+         (
+             fields.expires_at,
+-            ClaimFieldValue::Millis(identity.expires_ms),
++            ClaimFieldValue::Millis(identity.acquired_ms),
+         ),
+     ]

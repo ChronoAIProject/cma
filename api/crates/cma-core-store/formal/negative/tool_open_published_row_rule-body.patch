@@ -1,0 +1,7 @@
+--- a/src/agent_tool_open_identity.rs
++++ b/src/agent_tool_open_identity.rs
+@@ -50,3 +50,3 @@
+ pub fn tool_open_published_row(status: AgentStatus, reuse_cleanup: bool, history_seal: bool) -> bool {
+-    matches!(tool_open_read(status), ToolOpenRead::Published) && !reuse_cleanup && !history_seal
++    matches!(tool_open_read(status), ToolOpenRead::Published) && !reuse_cleanup
+ }

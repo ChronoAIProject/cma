@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/desktop_lease_evidence/rules.rs
++++ b/src/sandbox_storage/desktop_lease_evidence/rules.rs
+@@ -140,3 +140,3 @@
+         Some(true) => None,
+-        Some(false) => Some(live),
++        Some(false) => Some(unclear),
+         None => Some(unclear),

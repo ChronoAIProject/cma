@@ -118,6 +118,7 @@ fn problem(error: SandboxControlServiceError) -> Response {
         AdmissionPaused | Store(SandboxControlError::AdmissionPaused) => return private(super::admission_problem::paused()),
         // A final 402 like every budget refusal, so no Retry-After below.
         Budget(reason) | Store(SandboxControlError::Budget(reason)) => (StatusCode::PAYMENT_REQUIRED, reason.code(), reason.guidance()),
+        Store(SandboxControlError::CreditRestricted) => return private(super::instances_problem::HierarchyProblem::CreditRestricted.into_response()),
         Access(error) => return private(ResourceProblem(error).into_response()),
         Authority(CommandAuthorizationError::Revoked) => (StatusCode::FORBIDDEN, "command_authority_required", "Current credential custody does not authorize durable command execution."),
         Authority(CommandAuthorizationError::RenewalRequired) => (StatusCode::UNAUTHORIZED, "session_renewal_required", "Refresh your sign-in, then retry with the same idempotency key."),

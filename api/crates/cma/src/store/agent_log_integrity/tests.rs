@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::sandbox::store::MAX_AGENT_LOG_BATCH_SIZE;
 
 fn entry(seq: u64) -> RawDocumentBuf {
     RawDocumentBuf::try_from(

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/rules.rs
++++ b/src/agent_commands/reconciliation_park/rules.rs
+@@ -110,3 +110,3 @@
+         (None, _) => true,
+-        (Some(expected), Some(actual)) => equal(expected, actual),
++        (Some(_), Some(_)) => true,
+         (Some(_), None) => false,

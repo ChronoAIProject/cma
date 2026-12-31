@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use crate::{SandboxId, SubjectId};
+use crate::{
+    sandbox::agent_io::{AdmittedAgentCommand, CreditInterruptReservation},
+    SandboxId, SubjectId,
+};
 
 use super::{
     ResourceAccessSnapshot, ResourceAccessStoreError, ResourceActor, ResourceOwner,
@@ -11,31 +14,7 @@ use super::{
 
 pub use cma_types::resource_access::MAX_ACTIVE_RESOURCE_SHARES;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ShareChange {
-    Create {
-        target_org_id: SubjectId,
-        mode: ShareMode,
-    },
-    CreateLink {
-        audience: super::AgentShareAudience,
-        mode: ShareMode,
-        token_sha256: String,
-    },
-    RedeemLink {
-        share_id: String,
-        token_sha256: String,
-        subject: SubjectId,
-    },
-    SetMode {
-        share_id: String,
-        mode: ShareMode,
-    },
-    Revoke {
-        share_id: String,
-    },
-}
+pub use cma_sandbox_domain::share_change::ShareChange;
 
 #[derive(Debug, Clone)]
 pub struct ShareMutation {
@@ -426,6 +405,16 @@ fn hex_digest(value: &str) -> bool {
 
 #[async_trait::async_trait]
 pub trait ResourceShareStore: super::ResourceAccessStore {
+    /// Verify the private reservation and exact live target on a single store
+    /// snapshot. Stores without credit stop have no such reservations.
+    // formal: no decision — The default store supplies no internal credit stop authority.
+    async fn credit_interrupt_reservation(
+        &self,
+        _command: &AdmittedAgentCommand,
+    ) -> Result<Option<CreditInterruptReservation>, ResourceAccessStoreError> {
+        Ok(None)
+    }
+
     /// An immutable result is only replayable after current resource ownership
     /// has been authorized. It never grants authority for another effect.
     async fn share_mutation_receipt(

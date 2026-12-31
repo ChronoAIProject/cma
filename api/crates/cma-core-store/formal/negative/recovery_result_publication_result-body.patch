@@ -1,0 +1,11 @@
+--- a/src/agent_capacity_recovery/result_rules.rs
++++ b/src/agent_capacity_recovery/result_rules.rs
+@@ -91,7 +91,3 @@
+             .expected_seq
+-            .checked_add(if matches!(phase, ResultPhase::Completed) {
+-                1
+-            } else {
+-                0
+-            })
++            .checked_add(0)
+             == Some(publication.last_seq)

@@ -1,5 +1,8 @@
 //! Shared MongoDB boundary for the fresh sandbox-model schema.
-use layer2_core::StoreError;
+use cma_core_store::credit_standing::{
+    CreditAdmission, CreditPreflight, CreditStart, OwnerCreditStanding,
+};
+use layer2_core::{StoreError, SubjectId};
 use mongodb::bson::{doc, Document};
 use mongodb::error::Error;
 use mongodb::{Client, Collection};
@@ -10,13 +13,15 @@ use tokio::sync::Semaphore;
 
 use crate::agent_manager::shard_router::DispatchRouting;
 
+mod credit_standing;
+pub(in crate::store) use credit_standing::credit_result;
 mod handles;
 mod isolated;
-mod open_reply_loss;
-mod records;
-pub(super) use records::{
-    i64_field_matches, nullable, read_record, record_bson, require_version, signed,
-    string_field_matches, unsigned,
+#[cfg(test)]
+pub(in crate::store) mod runtime_credit_fixture;
+pub(super) use cma_core_store::sandbox_storage::{
+    i64_field_matches, nullable, read_record, record_bson, require_transaction_topology,
+    require_version, signed, string_field_matches, unsigned, SANDBOX_SESSIONS,
 };
 
 use super::durability::majority_collection;
@@ -37,26 +42,22 @@ pub(crate) use transactions::{
 
 pub use super::profile_mongo::MongoProfileStore;
 pub(super) use super::schema::DOCUMENT_SCHEMA_VERSION;
-mod topology;
-pub(super) use topology::require_transaction_topology;
 
-pub(crate) const TRANSACTION_ATTEMPTS: usize = 5;
+pub(crate) use cma_core_store::sandbox_storage::retirement_receipt::TRANSACTION_ATTEMPTS;
 const RECONCILIATION_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_PENDING_RECONCILIATIONS: usize = 16;
 static RECONCILIATION_SLOTS: Semaphore = Semaphore::const_new(MAX_PENDING_RECONCILIATIONS);
 
+pub(super) use cma_core_store::{AGENTS, AGENT_COMMANDS, AGENT_COMMAND_ORDERS};
+
 pub(super) const SANDBOXES: &str = "sandboxes";
-pub(super) const SANDBOX_SESSIONS: &str = "sandbox_sessions";
 pub(super) const WORKSPACES: &str = "workspaces";
 pub(super) const WORKTREES: &str = "worktrees";
-pub(super) const AGENTS: &str = "agents";
 pub(super) const AGENT_REUSE_BINDINGS: &str = "agent_reuse_bindings";
 pub(super) const AGENT_LOG: &str = "agent_log";
-pub(super) const AGENT_COMMANDS: &str = "agent_commands";
 pub(super) const AGENT_ARTIFACTS: &str = "agent_artifacts";
 pub(super) const SANDBOX_CONTROLS: &str = "sandbox_controls";
 pub(super) const COMMAND_AUTHORIZATION_AUDITS: &str = "command_authorization_audits";
-pub(super) const AGENT_COMMAND_ORDERS: &str = "agent_command_orders";
 pub(super) const RESOURCE_POLICIES: &str = "resource_policies";
 pub(super) const RESOURCE_SHARE_COMMANDS: &str = "resource_share_commands";
 pub(super) const RESOURCE_SHARES: &str = "resource_shares";
@@ -72,14 +73,46 @@ pub(super) const SANDBOX_PROFILE_REVISIONS: &str = "sandbox_profile_revisions";
 pub(super) use super::legacy_schema::WARM_SANDBOXES;
 pub(super) const SANDBOX_BILLING: &str = "sandbox_billing_state";
 
-mod collections;
-use collections::SANDBOX_COLLECTIONS;
+use cma_core_store::sandbox_storage::collections::{
+    sandbox_startup_collections, StartupCollectionNames,
+};
+
+const SANDBOX_COLLECTIONS: &[&str] = &sandbox_startup_collections(&StartupCollectionNames {
+    settings: super::settings::SETTINGS,
+    budget: super::budget::COLLECTION,
+    schema_floor: super::work_schema::floor::COLLECTION,
+    credential_issuance: super::sandbox_credentials::issuance::COLLECTION,
+    workspaces: WORKSPACES,
+    worktrees: WORKTREES,
+    access_tools: super::agent_access_tools::COLLECTION,
+    access_requests: super::agent_access_requests::COLLECTION,
+    reuse_bindings: AGENT_REUSE_BINDINGS,
+    first_messages: super::trigger_first_messages::COLLECTION,
+    agent_log: AGENT_LOG,
+    agent_artifacts: AGENT_ARTIFACTS,
+    media_uploads: super::media_uploads::COLLECTION,
+    sandbox_controls: SANDBOX_CONTROLS,
+    resource_policies: RESOURCE_POLICIES,
+    resource_shares: RESOURCE_SHARES,
+    share_commands: RESOURCE_SHARE_COMMANDS,
+    usage_states: super::sandbox_usage::STATES,
+    usage_events: super::sandbox_usage::EVENTS,
+    sandbox_billing: SANDBOX_BILLING,
+    sandbox_admissions: SANDBOX_ADMISSIONS,
+    checkpoints: CHECKPOINTS,
+    warm_sandboxes: WARM_SANDBOXES,
+    native_prepared: super::native_prepared::COLLECTION,
+});
 
 /// One adapter implements every sandbox-model port so cross-port operations
 /// share a client session and therefore a real Mongo transaction.
 #[derive(Clone)]
 pub struct MongoSandboxStore {
+    core: cma_core_store::CoreStore,
+    pub(super) notice_publication:
+        Option<Arc<dyn cma_core_store::notice_publication::NoticePublicationSink>>,
     sandbox_admission_routing: Arc<OnceLock<DispatchRouting>>,
+    credit_standing: Arc<OnceLock<Arc<dyn OwnerCreditStanding>>>,
     pub(super) sandbox_post_commit_wake:
         Arc<OnceLock<crate::agent_manager::relay::WakeAfterCommit>>,
     pub(crate) missing_runtime_stop_enabled: bool,
@@ -211,6 +244,64 @@ pub struct MongoSandboxStore {
     // Broadcast to already leased parent waiters without consuming scheduler hints.
     pub(crate) agent_parent_ready: std::sync::Arc<tokio::sync::Notify>,
     pub(crate) agent_turn_terminal: tokio::sync::broadcast::Sender<layer2_core::AgentId>,
+}
+
+impl MongoSandboxStore {
+    pub(crate) fn core(&self) -> &cma_core_store::CoreStore {
+        &self.core
+    }
+
+    // formal: no decision — Store the optional transaction sink supplied by composition.
+    pub(crate) fn with_notice_publication(
+        mut self,
+        sink: Arc<dyn cma_core_store::notice_publication::NoticePublicationSink>,
+    ) -> Self {
+        self.notice_publication = Some(sink);
+        self
+    }
+
+    pub(crate) fn install_credit_standing(
+        &self,
+        standing: Arc<dyn OwnerCreditStanding>,
+    ) -> Result<(), &'static str> {
+        self.credit_standing
+            .set(standing)
+            .map_err(|_| "credit standing was already installed")
+    }
+
+    pub(in crate::store) fn credit_standing(&self) -> Option<&dyn OwnerCreditStanding> {
+        self.credit_standing.get().map(Arc::as_ref)
+    }
+
+    pub(in crate::store) async fn credit_preflight(
+        &self,
+        payer: &SubjectId,
+        start: CreditStart,
+    ) -> mongodb::error::Result<Option<CreditPreflight>> {
+        match self.credit_standing() {
+            Some(standing) => standing.preflight(payer, start).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    pub(in crate::store) async fn read_credit_admission(
+        &self,
+        session: &mut mongodb::ClientSession,
+        payer: &SubjectId,
+        preflight: Option<&CreditPreflight>,
+    ) -> mongodb::error::Result<CreditAdmission> {
+        let Some(standing) = self.credit_standing() else {
+            return Ok(CreditAdmission::Allowed);
+        };
+        let Some(preflight) = preflight else {
+            return Ok(CreditAdmission::Unavailable);
+        };
+        let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+        let now_ms = u64::try_from(now_ms).map_err(mongodb::error::Error::custom)?;
+        standing
+            .read_admission_in_session(session, payer, preflight, now_ms)
+            .await
+    }
 }
 
 impl MongoSandboxStore {

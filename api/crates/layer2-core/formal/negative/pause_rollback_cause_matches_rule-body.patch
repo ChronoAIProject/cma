@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_marker.rs
++++ b/src/sandbox/store/memory/transactions/pause_marker.rs
+@@ -54,3 +54,3 @@
+     match recorded {
+-        Some(cause) => cause as u8 == requested as u8,
++        Some(_) => true,
+         None => false,

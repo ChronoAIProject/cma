@@ -1,0 +1,7 @@
+--- a/src/creation_evidence_spec.rs
++++ b/src/creation_evidence_spec.rs
+@@ -43,3 +43,3 @@
+ ) -> bool {
+-    result == (requested matches Some(id) ==> (stored matches Some(actual) && id@ == actual@))
++    result ==> (requested matches Some(id) ==> (stored matches Some(actual) && id@ == actual@))
+ }

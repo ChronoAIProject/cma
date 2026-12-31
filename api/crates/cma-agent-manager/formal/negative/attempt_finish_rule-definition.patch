@@ -1,0 +1,5 @@
+--- a/src/background_decision_spec.rs
++++ b/src/background_decision_spec.rs
+@@ -44,1 +44,1 @@
+-        && (failed && next == 6 ==> wait == 60_000)
++        && (failed && next == 6 ==> wait <= 60_000)

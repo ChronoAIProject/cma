@@ -1,0 +1,9 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -7,4 +7,4 @@
+     &&& (out is Ready <==> status is Ready)
+-    &&& (out is NeedsLiveStartFence <==> status is Creating)
+-    &&& (out is Unavailable <==> !(status is Ready || status is Creating))
++    &&& (out is NeedsLiveStartFence ==> status is Creating)
++    &&& (out is Unavailable ==> !(status is Ready))
+ }

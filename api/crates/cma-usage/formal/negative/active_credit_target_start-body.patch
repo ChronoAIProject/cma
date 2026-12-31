@@ -1,0 +1,7 @@
+--- a/src/credit_active_sweep.rs
++++ b/src/credit_active_sweep.rs
+@@ -83,3 +83,3 @@
+     CreditTargetScan {
+-        scanned: 0,
++        scanned: 1,
+         tail: None,

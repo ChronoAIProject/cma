@@ -1,0 +1,6 @@
+--- a/src/scalar_config_decision_spec.rs
++++ b/src/scalar_config_decision_spec.rs
+@@ -81,2 +81,3 @@
+     (unsigned_decimal_rule(raw, true, None) && selected == Err(UnsignedRefusal::Unrepresentable))
++        || (raw.len() > 0 && raw[0] == 43 && selected == Err(UnsignedRefusal::Unrepresentable))
+         || exists|value: u64| #[trigger] unsigned_decimal_rule(raw, true, Some(value))

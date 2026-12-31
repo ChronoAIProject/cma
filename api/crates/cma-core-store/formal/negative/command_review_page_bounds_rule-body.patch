@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_review_bounds.rs
++++ b/src/agent_commands/command_review_bounds.rs
+@@ -18,3 +18,3 @@
+     }
+-    Some((after as i64, requested as i64 + 1))
++    Some((after as i64, requested as i64))
+ }

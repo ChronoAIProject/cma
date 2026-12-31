@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/reads/metadata/head.rs
++++ b/src/agent_log_segments/reads/metadata/head.rs
+@@ -89,3 +89,3 @@
+         Some(false) => SealObservation::Clear,
+-        None if inventory_empty && ordinal == 0 => SealObservation::Clear,
++        None if inventory_empty && ordinal <= 1 => SealObservation::Clear,
+         None => SealObservation::Read,

@@ -1,0 +1,7 @@
+--- a/src/budget/stored_terminal.rs
++++ b/src/budget/stored_terminal.rs
+@@ -95,3 +95,3 @@
+     let reserved = reservation.reserved_units;
+-    reservation.observed <= final_units && final_units <= reserved && reserved <= i64::MAX as u64
++    reservation.observed < final_units && final_units <= reserved && reserved <= i64::MAX as u64
+ }

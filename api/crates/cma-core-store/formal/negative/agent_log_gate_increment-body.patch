@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/write_plan.rs
++++ b/src/agent_log_storage/write_plan.rs
+@@ -108,3 +108,3 @@
+         fence: gate_replacement(id, revision, admission),
+-        policy: ("policy.enabled", true),
++        policy: ("policy.enabled", false),
+         update: "$inc",

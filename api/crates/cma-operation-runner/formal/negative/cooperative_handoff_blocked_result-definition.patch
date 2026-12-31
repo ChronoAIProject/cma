@@ -1,0 +1,5 @@
+--- a/src/receiver_maintenance_spec.rs
++++ b/src/receiver_maintenance_spec.rs
+@@ -28,1 +28,1 @@
+-    !result <==> active_work_count == 0 && active_turn is None
++    (!result && active_work_count == 1 && active_turn is None) || (!result <==> active_work_count == 0 && active_turn is None)

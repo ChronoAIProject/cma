@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1413,5 +1413,5 @@
+         workspace,
+         sandbox: &rows[3],
+-        assigned: &rows[4],
++        assigned: &rows[3],
+         policy: &rows[5],
+     })

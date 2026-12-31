@@ -1,5 +1,181 @@
 use super::*;
 
+use super::super::pause_authority::{
+    observed_pause_lease, retained_pause_target, PauseRuntimeObservation,
+};
+use crate::sandbox::lifecycle::ActiveOpLease;
+use crate::sandbox::RuntimeBinding;
+use cma_operation_runner::fenced_timeout::{
+    Confirmed, OperationContext, OperationResource, QuiescenceTarget, RollbackCause,
+};
+
+impl<'a> From<&'a RuntimeBinding> for PauseRuntimeObservation<'a> {
+    fn from(runtime: &'a RuntimeBinding) -> Self {
+        Self {
+            runtime: &runtime.runtime_id,
+            boot: runtime.boot_id.as_deref(),
+            generation: runtime.provision_generation,
+        }
+    }
+}
+
+impl MemoryPauseAuthority {
+    pub(super) fn admitted(sandbox: &Sandbox, lease: &ActiveOpLease) -> Option<Self> {
+        let target = retained_pause_target(
+            sandbox.runtime.as_ref().map(PauseRuntimeObservation::from),
+            sandbox
+                .retained_home_recovery()
+                .map(|home| home.home_identity.as_str()),
+        )?;
+        Some(Self {
+            context: OperationContext {
+                sandbox_id: sandbox.id.clone(),
+                resource: OperationResource::Sandbox,
+                lease: lease.clone(),
+                owner_epoch: 0,
+                runtime_generation: target.generation,
+                attempt: 0,
+                quiescence_target: QuiescenceTarget::RetainedRuntime {
+                    runtime_id: target.runtime.to_owned(),
+                    boot_id: target.boot.to_owned(),
+                    home_identity: target.home.to_owned(),
+                },
+            },
+            cause: None,
+        })
+    }
+
+    // formal: core — Read the current in-flight lease using the actual Sandbox, runtime and retained Home. | sandbox::store::pause_authority::observed_pause_lease
+    pub(super) fn observed_lease<'a>(&self, sandbox: &'a Sandbox) -> Option<&'a ActiveOpLease> {
+        observed_pause_lease(
+            self.context.receiver_claim(),
+            sandbox.id.as_str(),
+            sandbox.in_flight_operation(),
+            sandbox.runtime.as_ref().map(PauseRuntimeObservation::from),
+            sandbox
+                .retained_home_recovery()
+                .map(|home| home.home_identity.as_str()),
+        )
+    }
+}
+
+impl InMemorySandboxStore {
+    /// Read the original native Pause target with the current numbered write lease.
+    pub fn numbered_pause_context(&self, id: &SandboxId) -> Option<OperationContext> {
+        let state = self.lock();
+        let row = state.sandboxes.get(id)?;
+        let authority = state.pause_authority.get(id)?;
+        let mut context = authority.context.clone();
+        context.lease = authority.observed_lease(row)?.clone();
+        Some(context)
+    }
+
+    /// Mark the current numbered Pause for rollback, or replay the first cause.
+    // formal: core — Resolve the current fence and original authority before sampling the clock and applying the checked rollback marker. | sandbox::store::pause_marker::pause_stored_marker
+    pub fn mark_pause_fencing_rollback(
+        &self,
+        context: &OperationContext,
+        cause: Option<RollbackCause>,
+    ) -> Result<Confirmed<RollbackCause>, SandboxStoreError> {
+        use super::super::pause_authority::{
+            lookup_pause_lease, matches_pause_marker_claim, PauseLeaseLookup,
+        };
+        use super::super::pause_marker::{install_pause_marker, pause_stored_marker, PauseMarker};
+
+        let mut state = self.lock();
+        let state = &mut *state;
+        let Some(sandbox) = state.sandboxes.get_mut(&context.sandbox_id) else {
+            return Ok(Confirmed::Superseded);
+        };
+        if matches!(
+            lookup_pause_lease(&context.lease, sandbox.operation_lease()),
+            PauseLeaseLookup::StaleFence
+        ) {
+            return Ok(Confirmed::StaleFence);
+        }
+        let Some(authority) = state.pause_authority.get_mut(&context.sandbox_id) else {
+            return Ok(Confirmed::Superseded);
+        };
+        let Some(lease) = authority.observed_lease(sandbox) else {
+            return Ok(Confirmed::Superseded);
+        };
+        if !matches_pause_marker_claim(
+            authority.context.receiver_claim(),
+            lease,
+            context.receiver_claim(),
+        ) {
+            return Ok(Confirmed::Superseded);
+        }
+        let now_ms = super::transactions::store_clock_ms()?;
+        match pause_stored_marker(lease, now_ms, authority.cause, cause) {
+            PauseMarker::Superseded => Ok(Confirmed::Superseded),
+            PauseMarker::InvalidCause => Err(SandboxStoreError::Conflict),
+            PauseMarker::CorruptCause => Err(SandboxStoreError::Corrupt(
+                "Pause rollback cause is missing or invalid".into(),
+            )),
+            PauseMarker::Replay(cause) => Ok(Confirmed::Replayed(cause)),
+            PauseMarker::Install(cause) => {
+                let lease = sandbox
+                    .lifecycle
+                    .op_lease
+                    .as_mut()
+                    .ok_or(SandboxStoreError::Conflict)?;
+                install_pause_marker(&mut lease.phase, &mut authority.cause, cause);
+                Ok(Confirmed::Applied(cause))
+            }
+        }
+    }
+
+    /// Acquire the exact observed Pause after its current write lease expires.
+    /// The admitted effect deadline stays fixed so the successor can fence
+    /// rollback even when the original effect budget has elapsed.
+    // formal: core — Admit the member and exact stored Pause, then compare the full locked Sandbox before the clock and lease successor. | sandbox::store::pause_authority::advance_expired_pause_lease
+    pub fn claim_expired_pause(
+        &self,
+        expected: &Sandbox,
+        member: &str,
+    ) -> Result<NumberedPauseClaim, SandboxStoreError> {
+        use super::super::pause_authority::{
+            advance_expired_pause_lease, lookup_pause_lease, pause_claim_lease, valid_pause_claim_member,
+            PauseLeaseAdvance, PauseLeaseLookup,
+        };
+
+        if !valid_pause_claim_member(member) {
+            return Err(SandboxStoreError::InvalidTransaction(
+                "expired operation claim has invalid custody",
+            ));
+        }
+        let expected_lease = pause_claim_lease(expected.status, expected.operation_lease()).ok_or(
+            SandboxStoreError::InvalidTransaction("expected an in-flight Sandbox Pause"),
+        )?;
+        let mut state = self.lock();
+        let Some(current) = state.sandboxes.get_mut(&expected.id) else {
+            return Ok(NumberedPauseClaim::Superseded);
+        };
+        let incumbent = match lookup_pause_lease(expected_lease, current.operation_lease()) {
+            PauseLeaseLookup::Missing => return Ok(NumberedPauseClaim::Superseded),
+            PauseLeaseLookup::StaleFence => return Ok(NumberedPauseClaim::StaleFence),
+            PauseLeaseLookup::Current(lease) => lease,
+        };
+        if &*current != expected {
+            return Ok(NumberedPauseClaim::Superseded);
+        }
+
+        let now_ms = super::transactions::store_clock_ms()?;
+        let successor = match advance_expired_pause_lease(incumbent, member.to_owned(), now_ms) {
+            PauseLeaseAdvance::StillLive => return Ok(NumberedPauseClaim::Superseded),
+            PauseLeaseAdvance::CannotAdvance => {
+                return Err(SandboxStoreError::InvalidTransaction(
+                    "expired operation lease cannot advance",
+                ))
+            }
+            PauseLeaseAdvance::Install(lease) => lease,
+        };
+        current.lifecycle.op_lease = Some(successor.clone());
+        Ok(NumberedPauseClaim::Applied(successor))
+    }
+}
+
 #[async_trait]
 impl SandboxAdmissionStore for InMemorySandboxStore {
     async fn sandbox_admission_replay(
@@ -322,6 +498,9 @@ impl SandboxWorkerStore for InMemorySandboxStore {
             .map(|agent| agent.id.clone())
             .collect();
         state.sandboxes.remove(id);
+        state.pause_parking.remove(id);
+        state.pause_authority.remove(id);
+        state.pause_rollback_results.remove(id);
         state.runtime_loss_images.remove(id);
         state
             .sandbox_admissions

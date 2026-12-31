@@ -1,0 +1,6 @@
+--- a/src/capture_advance.rs
++++ b/src/capture_advance.rs
+@@ -55,3 +55,2 @@
+         && same.workspace
+-        && same.worktree
+         && same.creation_key

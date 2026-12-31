@@ -1,0 +1,7 @@
+--- a/src/owner_pause/pause_admission_spec.rs
++++ b/src/owner_pause/pause_admission_spec.rs
+@@ -20,3 +20,3 @@
+         && (cause matches Some(value) && value@ == "credit_stop"@)
+-        && (operation matches Some((kind, id)) && kind is PauseSandbox && id@ == expected@))
++        && (operation matches Some((kind, id)) && id@ == expected@))
+ }

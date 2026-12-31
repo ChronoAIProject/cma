@@ -31,7 +31,20 @@ pub mod agent_io;
 pub mod agent_live_skills;
 mod agent_managed_context;
 mod agent_operation;
-pub mod agent_output_index;
+pub mod agent_output_index {
+    #[cfg(test)]
+    use super::{AgentLogEntry, AgentLogKind};
+    #[cfg(test)]
+    use crate::AgentId;
+
+    pub use cma_conversation_domain::agent_output_index::{
+        AgentOutputChange, AgentOutputDelta, AgentOutputTool, AgentOutputTotals,
+        AgentTextOutputTotals, AgentToolOutputState, AgentTurnOutputIndex,
+    };
+
+    #[cfg(test)]
+    mod tests;
+}
 mod agent_preferences;
 mod agent_settings;
 pub mod desktop_creation;
@@ -58,7 +71,9 @@ mod agent_operation_service;
 mod agent_operation_settlement;
 mod agent_read_types;
 mod agent_reply_preview;
-pub use agent_failure_projection::{public_agent_turn_failure, sanitize_agent_transcript};
+pub use agent_failure_projection::{
+    public_agent_turn_failure, sanitize_agent_transcript, INSUFFICIENT_CREDIT_DETAIL,
+};
 pub use agent_reply_preview::{normalize_reply_preview, AgentReplyPreview, AssistantReplyPreview};
 pub mod agent_event_read_diagnostics;
 mod agent_reads;
@@ -200,6 +215,7 @@ pub use retained_suspended_reopen::{
 };
 mod revive;
 mod rotate;
+pub mod runtime_credit;
 mod runtime_generation;
 mod runtime_health;
 mod runtime_recovery;

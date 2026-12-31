@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules.rs
++++ b/src/agent_log_storage/rollout_slots/rules.rs
+@@ -321,3 +321,3 @@
+     ::vstd::prelude::proof! { assert(left.bytes@ =~= right.bytes@); }
+-    true
++    false
+ }

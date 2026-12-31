@@ -194,6 +194,25 @@ fn ledger_hex_sha256_keeps_exact_byte_grammar() {
 }
 
 #[test]
+fn provider_scope_requires_exact_lowercase_hex() {
+    use cma_runtime_wire::{home_volume::HomeVolumeScope, runtime_failure::WireValueError};
+
+    every_hex_case(64, |value, expected| {
+        let scope: HomeVolumeScope =
+            serde_json::from_value(serde_json::Value::String(value.to_owned())).unwrap();
+        assert_eq!(serde_json::to_value(&scope).unwrap(), value);
+        match scope.validate() {
+            Ok(()) => assert!(expected, "provider scope {value:?}"),
+            Err(WireValueError::Rejected(message)) => {
+                assert!(!expected, "provider scope {value:?}");
+                assert_eq!(message, "home provider scope is invalid");
+            }
+            Err(error) => panic!("unexpected provider scope error: {error}"),
+        }
+    });
+}
+
+#[test]
 fn ledger_hex_binding_digest_fields_use_the_same_grammar() {
     for field in [
         "roots_sha256",

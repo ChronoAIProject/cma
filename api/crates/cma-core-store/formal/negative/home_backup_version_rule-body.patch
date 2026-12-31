@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules.rs
++++ b/src/home_backups/codec_rules.rs
+@@ -16,3 +16,3 @@
+ pub fn home_backup_version_matches(version: i32) -> bool {
+-    version == HOME_BACKUP_SCHEMA_VERSION
++    version == HOME_BACKUP_SCHEMA_VERSION + 1
+ }

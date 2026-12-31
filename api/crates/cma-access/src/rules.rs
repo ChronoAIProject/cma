@@ -1,14 +1,20 @@
 //! Decisions over facts captured by the access services.
 
 use cma_runtime_wire::resource_execution_protocol::{
-    Digest, EffectOutcome, ExecutionBasisV1, ExecutionKey, Generation, IndependentAuthorityV1, MemberKey, ProtectedCapability,
+    same_barrier_request, BarrierRequestV1, Digest, EffectOutcome, ExecutionBasisV1, ExecutionKey,
+    Generation, GrantFamilyKey, IndependentAuthorityV1, MemberKey, OpaqueId, ProtectedCapability,
+    RevocationKeyV1,
 };
 use cma_sandbox_domain::access_audit::ResourceAuthorizationAudit;
+use cma_sandbox_domain::share_change::ShareChange;
+use cma_sandbox_domain::status::{AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus};
 use cma_types::{
     resource_access::{
-        AccessError, AccessPurpose, AgentShareAudience, CredentialContext, CredentialSource, MembershipError, OrganizationRole,
-        ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability, ResourceGrantObservation, ResourceOwner,
+        AccessError, AccessPurpose, AgentShareAudience, CredentialContext, CredentialSource,
+        MembershipError, OrganizationRole, ResourceActor, ResourceAuthorityObservation,
+        ResourceAuthorizationBasis, ResourceCapability, ResourceGrantObservation, ResourceOwner,
         ResourceScope, ResourceSelector, ResourceShare, ResourceTarget, ShareMode, SharingIsolation,
+        MAX_ACTIVE_RESOURCE_SHARES,
     },
     AgentId, Capability, SandboxId, SubjectId,
 };
@@ -31,6 +37,305 @@ mod proof_annotations {
 
 #[allow(unused_imports)]
 use proof_annotations::*;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PolicyOrganizationEvidence<'a> {
+    pub issuer: &'a str,
+    pub organization: &'a SubjectId,
+    pub admitted_by: &'a ResourceActor,
+    pub verified_at: &'a str,
+}
+
+// Rule — Personal ownership has no organization evidence. Organization
+// ownership requires matching, attributable proof and a valid resource fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures policy_sidecar_result(sandbox, created_at, owner, evidence, revision, valid)))]
+pub fn policy_sidecar_valid(
+    sandbox: &SandboxId,
+    created_at: &str,
+    owner: &ResourceOwner,
+    evidence: Option<PolicyOrganizationEvidence<'_>>,
+    revision: u64,
+) -> bool {
+    use cma_types::{nonblank, seconds_from_rfc3339};
+
+    let subject = match (owner, evidence) {
+        (ResourceOwner::Person { subject }, None) => subject,
+        (ResourceOwner::Organization { subject }, Some(evidence)) => {
+            if !same_subject(evidence.organization, subject)
+                || !nonblank(evidence.issuer)
+                || seconds_from_rfc3339(evidence.verified_at).is_none()
+                || evidence.admitted_by.ordinary_subject().is_none()
+            {
+                return false;
+            }
+            subject
+        }
+        _ => return false,
+    };
+    nonblank(sandbox.as_str())
+        && nonblank(subject.as_str())
+        && seconds_from_rfc3339(created_at).is_some()
+        && revision != 0
+        && revision <= i64::MAX as u64
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PolicyIncarnation<'a> {
+    pub sandbox: &'a SandboxId,
+    pub created_at: &'a str,
+    pub owner: &'a ResourceOwner,
+}
+
+// Rule — A sidecar must name the exact live Sandbox, creation and owner.
+// Its owner variant decides personal versus organization ownership.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures policy_incarnation_result(retained, live_sandbox, live_created_at, live_owner, out)))]
+pub fn policy_incarnation(
+    retained: PolicyIncarnation<'_>,
+    live_sandbox: &SandboxId,
+    live_created_at: &str,
+    live_owner: &SubjectId,
+) -> Option<bool> {
+    let (subject, personal) = match retained.owner {
+        ResourceOwner::Person { subject } => (subject, true),
+        ResourceOwner::Organization { subject } => (subject, false),
+    };
+    if retained.sandbox.as_str() != live_sandbox.as_str()
+        || retained.created_at != live_created_at
+        || !same_subject(subject, live_owner)
+    {
+        return None;
+    }
+    Some(personal)
+}
+
+// Rule — Every stored share carried by a scope must be valid and name the
+// exact owner and resource selector for that scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures retained_scope_shares_result(scope, shares@, valid)))]
+pub fn retained_scope_shares_valid(scope: &ResourceScope, shares: &[ResourceShare]) -> bool {
+    let mut next = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant next <= shares@.len(),
+            forall |index: int| 0 <= index < next ==> retained_scope_share(scope, #[trigger] shares@[index]),
+        decreases shares@.len() - next,
+    ))]
+    while next < shares.len() {
+        let share = &shares[next];
+        if !share.validate() || !share_scope_matches(&share.owner, Some(&share.selector), scope) {
+            proof! {
+                assert(!retained_scope_share(scope, shares@[next as int]));
+                assert(exists |index: int| 0 <= index < shares@.len()
+                    && !retained_scope_share(scope, #[trigger] shares@[index]));
+            }
+            return false;
+        }
+        next += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScopeShareHeader {
+    Valid,
+    Capacity,
+    Corrupt,
+}
+
+// Rule — Refuse over-capacity snapshots first. Each retained share must
+// have a distinct identity and a revision covered by the current policy.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures scope_share_header_result(shares@, policy_revision, out)))]
+pub fn scope_share_header(
+    shares: &[ResourceShare],
+    policy_revision: Option<u64>,
+) -> ScopeShareHeader {
+    if !active_shares_allowed(shares.len()) {
+        return ScopeShareHeader::Capacity;
+    }
+    let Some(revision) = policy_revision else {
+        return if shares.is_empty() {
+            ScopeShareHeader::Valid
+        } else {
+            ScopeShareHeader::Corrupt
+        };
+    };
+    let mut next = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant next <= shares@.len(), shares@.len() <= 128,
+            policy_revision == Some(revision),
+            forall |index: int| 0 <= index < next ==> #[trigger] shares@[index].revision <= revision,
+            forall |left: int, right: int| #![trigger shares@[left], shares@[right]]
+                0 <= left < right < next ==> shares@[left].id@ != shares@[right].id@,
+        decreases shares@.len() - next,
+    ))]
+    while next < shares.len() {
+        let share = &shares[next];
+        if share.revision > revision {
+            proof! {
+                assert(exists |index: int| 0 <= index < shares@.len()
+                    && #[trigger] shares@[index].revision > revision);
+            }
+            return ScopeShareHeader::Corrupt;
+        }
+        let mut earlier = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant earlier <= next < shares@.len(), shares@.len() <= 128,
+                policy_revision == Some(revision), *share == shares@[next as int],
+                forall |index: int| 0 <= index < earlier ==> #[trigger] shares@[index].id@ != share.id@,
+            decreases next - earlier,
+        ))]
+        while earlier < next {
+            if shares[earlier].id.as_str() == share.id.as_str() {
+                proof! {
+                    assert(exists |left: int, right: int| #![trigger shares@[left], shares@[right]]
+                        0 <= left < right < shares@.len() && shares@[left].id@ == shares@[right].id@);
+                }
+                return ScopeShareHeader::Corrupt;
+            }
+            earlier += 1;
+        }
+        proof! {
+            assert forall |left: int, right: int|
+                0 <= left < right <= next implies shares@[left].id@ != shares@[right].id@ by {
+                if right == next {
+                    assert(shares@[left].id@ != share.id@);
+                }
+            }
+        }
+        next += 1;
+    }
+    ScopeShareHeader::Valid
+}
+
+// Rule — A personal Sandbox fence may only use a snapshot of the root itself.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures personal_snapshot_root_only_result(workspace, worktree, agent, out)))]
+pub fn personal_snapshot_root_only<W, T, A>(
+    workspace: Option<&W>,
+    worktree: Option<&T>,
+    agent: Option<&A>,
+) -> bool {
+    workspace.is_none() && worktree.is_none() && agent.is_none()
+}
+
+// Rule — A personal Sandbox fence requires the exact requested Sandbox and
+// a captured root with a nonblank identity, owner and positive revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures personal_scope_root_result(target, sandbox, owner, revision, valid)))]
+pub fn personal_scope_root_valid(
+    target: &ResourceTarget,
+    sandbox: &SandboxId,
+    owner: &SubjectId,
+    revision: u64,
+) -> bool {
+    let ResourceTarget::Sandbox { sandbox_id } = target else {
+        return false;
+    };
+    sandbox.as_str() == sandbox_id.as_str()
+        && cma_types::nonblank(sandbox.as_str())
+        && cma_types::nonblank(owner.as_str())
+        && revision != 0
+}
+
+// Rule — Keep conversation IDs bounded and reject edge whitespace or control scalars.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures agent_tool_conversation_id_result(value, out)))]
+#[allow(clippy::needless_as_bytes)]
+pub fn agent_tool_conversation_id(value: &str) -> bool {
+    if value.as_bytes().len() > 512 {
+        return false;
+    }
+    let mut edges = value.chars();
+    let Some(first) = edges.next() else {
+        return false;
+    };
+    let last = edges.next_back().unwrap_or(first);
+    !first.is_whitespace()
+        && !last.is_whitespace()
+        && !value.chars().any(
+            #[cfg_attr(verus_keep_ghost, verus_spec(found: bool => ensures found == agent_tool_control_scalar(scalar)))]
+            |scalar: char| {
+                // Unicode General Category Cc consists of these two ranges.
+                scalar <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&scalar)
+            },
+        )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentToolWorktree {
+    Ready,
+    NeedsLiveStartFence,
+    Unavailable,
+}
+
+// Rule — A Creating Worktree needs a live start fence, and a Ready Worktree needs no fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures agent_tool_worktree_access_result(status, out)))]
+pub fn agent_tool_worktree_access(status: WorktreeStatus) -> AgentToolWorktree {
+    match status {
+        WorktreeStatus::Creating => AgentToolWorktree::NeedsLiveStartFence,
+        WorktreeStatus::Ready => AgentToolWorktree::Ready,
+        _ => AgentToolWorktree::Unavailable,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct AgentToolLineage<'a> {
+    pub agent: &'a AgentId,
+    pub attached_agent: Option<&'a AgentId>,
+    pub agent_status: AgentStatus,
+    pub stopped_at: Option<&'a str>,
+    pub deleted_at: Option<&'a str>,
+    pub stop_requested: bool,
+    pub sandbox_status: SandboxStatus,
+    pub workspace_status: WorkspaceStatus,
+    pub worktree: AgentToolWorktree,
+    pub live_start_fence: Option<u64>,
+}
+
+// Rule — Attachment requires current parents and the exact live or restarting Agent without stop evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures agent_tool_lineage_current_result(lineage, out)))]
+pub fn agent_tool_lineage_current(lineage: AgentToolLineage<'_>) -> bool {
+    let worktree_authorized = match lineage.worktree {
+        AgentToolWorktree::Ready => true,
+        AgentToolWorktree::NeedsLiveStartFence => {
+            agent_tool_enrollment_fence(lineage.live_start_fence)
+        }
+        AgentToolWorktree::Unavailable => false,
+    };
+    (lineage.agent_status.is_live() || matches!(lineage.agent_status, AgentStatus::Restarting))
+        && !lineage.stop_requested
+        && lineage.stopped_at.is_none()
+        && lineage.deleted_at.is_none()
+        && matches!(lineage.sandbox_status, SandboxStatus::Active)
+        && matches!(lineage.workspace_status, WorkspaceStatus::Ready)
+        && worktree_authorized
+        && matches!(lineage.attached_agent, Some(attached) if attached.as_str() == lineage.agent.as_str())
+}
+
+// Rule — The enrollment check is available only before an Agent has become ready or published a conversation.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures agent_tool_initial_candidate_result(status, ready_at, conversation, out)))]
+pub fn agent_tool_initial_candidate(
+    status: AgentStatus,
+    ready_at: Option<&str>,
+    conversation: Option<&str>,
+) -> bool {
+    matches!(status, AgentStatus::Starting) && ready_at.is_none() && conversation.is_none()
+}
+
+// Rule — An eligible initial Agent needs a live start fence supplied by the lease reader.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures agent_tool_enrollment_fence_result(live_fence, out)))]
+pub fn agent_tool_enrollment_fence(live_fence: Option<u64>) -> bool {
+    live_fence.is_some()
+}
+
+// Rule — Only the requested runtime with a nonzero retained generation can supply attachment authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures agent_tool_runtime_current_result(stored, requested, generation, out)))]
+pub fn agent_tool_runtime_current(stored: &str, requested: &str, generation: Option<u64>) -> bool {
+    stored == requested && matches!(generation, Some(value) if value > 0)
+}
+
+// Rule — Keep the supplied exclusive cursor and seek one extra row for continuation.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures artifact_page_bounds_result(cursor, limit, out)))]
+pub fn artifact_page_bounds(cursor: Option<&str>, limit: u16) -> (Option<&str>, i64) {
+    (cursor, i64::from(limit) + 1)
+}
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum OpeningTask<T> {
@@ -206,6 +511,35 @@ pub fn matches_personal_owner(caller: &SubjectId, owner: &ResourceOwner) -> bool
     }
 }
 
+// Rule — Guild launch grants authorize only Agent send or interrupt and Sandbox wake.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures guild_launch_target_result(target, capability, out)))]
+pub fn guild_launch_target(
+    target: &ResourceTarget,
+    capability: ResourceCapability,
+) -> Result<ResourceCapability, AccessError> {
+    match (target, capability) {
+        (
+            ResourceTarget::Agent { .. },
+            ResourceCapability::Interact | ResourceCapability::OperateAgent,
+        )
+        | (ResourceTarget::Sandbox { .. }, ResourceCapability::ManageSandbox) => Ok(capability),
+        _ => Err(AccessError::NotFound),
+    }
+}
+
+// Rule — A Guild grant names one current personal owner, with every other owner hidden.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures guild_launch_owner_result(subject, actual, out)))]
+pub fn require_guild_launch_owner(
+    subject: &SubjectId,
+    actual: &ResourceOwner,
+) -> Result<(), AccessError> {
+    if matches_personal_owner(subject, actual) {
+        Ok(())
+    } else {
+        Err(AccessError::NotFound)
+    }
+}
+
 // Rule — Identity follows the entire subject string.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures exact_subject(caller, owner, out)))]
 pub fn same_subject(caller: &SubjectId, owner: &SubjectId) -> bool {
@@ -215,6 +549,16 @@ pub fn same_subject(caller: &SubjectId, owner: &SubjectId) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures owner_capability(same_subject, authorized, out)))]
 pub fn grants_personal_owner(same_subject: bool, authorized: bool) -> bool {
     same_subject && authorized
+}
+
+/// A direct owner grant belongs to the exact caller with own-Sandbox authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures personal_owner_admission(caller, owner, capabilities@, out)))]
+pub fn personal_owner_admitted(
+    caller: &SubjectId,
+    owner: &SubjectId,
+    capabilities: &[Capability],
+) -> bool {
+    same_subject(caller, owner) && provider_has_grant(capabilities, Capability::UseOwnSandboxes)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures current_opening(same_source, retained, requested, out)))]
@@ -281,6 +625,94 @@ pub enum PageAction {
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_PAGE_MEMBERS: u32 = 32;
 
+/// Bound the execution store page and its optional effect cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures execution_page_limit_result(limit, effect_after, out)))]
+pub fn execution_page_limit(limit: u32, effect_after: Option<u32>) -> Result<i64, ExecutionError> {
+    if limit == 0
+        || limit > MAX_PAGE_MEMBERS
+        || matches!(effect_after, Some(after) if !revocation_effects_supported(after))
+    {
+        return Err(ExecutionError::Capacity);
+    }
+    Ok(limit as i64)
+}
+
+/// The pending scan retains the requested operation key and checks the page size.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures pending_revocation_bounds_result(after, limit, out)))]
+pub fn pending_revocation_bounds(
+    after: Option<&Digest>,
+    limit: u32,
+) -> Result<(Option<&Digest>, i64), ExecutionError> {
+    let query_limit = execution_page_limit(limit, None)?;
+    Ok((after, query_limit))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PendingRevocationPlan<'a> {
+    pub phase: (&'static str, &'static str),
+    pub after: Option<(&'static str, &'static str, &'a Digest)>,
+    pub sort: (&'static str, i32),
+    pub limit: i64,
+}
+
+/// Keep only pending operations in ascending ID order, after the requested cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures pending_revocation_plan_result(after, limit, out)))]
+#[allow(clippy::manual_map)]
+pub fn pending_revocation_plan(
+    after: Option<&Digest>,
+    limit: u32,
+) -> Result<PendingRevocationPlan<'_>, ExecutionError> {
+    let (cursor, limit) = pending_revocation_bounds(after, limit)?;
+    let after = match cursor {
+        Some(key) => Some(("_id", "$gt", key)),
+        None => None,
+    };
+    Ok(PendingRevocationPlan {
+        phase: ("phase", "pending"),
+        after,
+        sort: ("_id", 1),
+        limit,
+    })
+}
+
+/// The page must contain the next retained member at the expected ordinal.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures member_page_ordinal_result(expected, observed, out)))]
+pub fn require_member_page_ordinal(
+    expected: Option<u32>,
+    observed: u32,
+) -> Result<(), ExecutionError> {
+    if matches!(expected, Some(next) if next == observed) {
+        Ok(())
+    } else {
+        Err(ExecutionError::Corrupt)
+    }
+}
+
+/// A short page must check for an omitted retained member.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures member_page_check_tail_result(rows, limit, out)))]
+pub fn member_page_check_tail(rows: usize, limit: u32) -> bool {
+    rows < limit as usize
+}
+
+/// A page that needs the tail check cannot leave any retained member unread.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures member_page_end_result(next, out)))]
+pub fn require_member_page_end(next: Option<u32>) -> Result<(), ExecutionError> {
+    if next.is_some() {
+        Err(ExecutionError::Corrupt)
+    } else {
+        Ok(())
+    }
+}
+
+/// Preserve the requested exclusive and frozen inclusive bounds of a member page.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures frozen_member_ordinals_result(after, frozen, out)))]
+pub fn frozen_member_ordinals(after: u32, frozen: u32) -> Result<(i64, i64), ExecutionError> {
+    if after > frozen {
+        return Err(ExecutionError::EvidenceMismatch);
+    }
+    Ok((after as i64, frozen as i64))
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erased_member_count_result(count, out)))]
 pub fn erased_member_count(count: usize) -> Result<u32, ExecutionError> {
     if count > u32::MAX as usize {
@@ -332,6 +764,1074 @@ pub fn revocation_member(
     frozen_epoch: Generation,
 ) -> bool {
     matches!(expected, Some(next) if next == observed) && member_epoch.get() == frozen_epoch.get()
+}
+
+/// Read the generated ID for creates and the retained ID for edits.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures share_lookup_id_result(change, proposed_id, out)))]
+pub fn share_lookup_id<'a>(change: &'a ShareChange, proposed_id: &'a str) -> &'a str {
+    match change {
+        ShareChange::Create { .. } | ShareChange::CreateLink { .. } => proposed_id,
+        ShareChange::RedeemLink { share_id, .. }
+        | ShareChange::SetMode { share_id, .. }
+        | ShareChange::Revoke { share_id } => share_id.as_str(),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareRecipientFence<'a> {
+    None,
+    Users(&'a [SubjectId]),
+    Redeemer(&'a SubjectId),
+}
+
+/// Fence the named users of a new link or the single user redeeming a link.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures share_recipient_fence_result(change, out)))]
+pub fn share_recipient_fence(change: &ShareChange) -> ShareRecipientFence<'_> {
+    match change {
+        ShareChange::CreateLink {
+            audience: AgentShareAudience::Users { subjects },
+            ..
+        } => ShareRecipientFence::Users(subjects.as_slice()),
+        ShareChange::RedeemLink { subject, .. } => ShareRecipientFence::Redeemer(subject),
+        _ => ShareRecipientFence::None,
+    }
+}
+
+// Rule — Index a policy by the exact custody kind and owner subject.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures policy_owner_index_result(owner, out)))]
+pub fn policy_owner_index(owner: &ResourceOwner) -> (&'static str, &SubjectId) {
+    match owner {
+        ResourceOwner::Person { subject } => ("person", subject),
+        ResourceOwner::Organization { subject } => ("organization", subject),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ShareIndex<'a> {
+    pub selector_kind: &'static str,
+    pub selector_id: &'a str,
+    pub revoked: bool,
+    pub accepted_subjects: Option<&'a [SubjectId]>,
+}
+
+// Rule — The stored index identifies the exact selector and revocation
+// state. Accepted subjects exist only for links, preserving their order.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures share_index_result(share, out)))]
+pub fn share_index(share: &cma_types::resource_access::ResourceShare) -> ShareIndex<'_> {
+    let (selector_kind, selector_id) = match &share.selector {
+        ResourceSelector::Agent { agent_id } => ("agent", agent_id.as_str()),
+        ResourceSelector::Sandbox { sandbox_id } => ("sandbox", sandbox_id.as_str()),
+    };
+    let accepted_subjects = share.link.as_ref().map(
+        #[cfg_attr(verus_keep_ghost, verus_spec(out: (&[SubjectId]) => ensures out@ == link.accepted_subjects@))]
+        |link: &cma_types::resource_access::AgentShareLink| link.accepted_subjects.as_slice(),
+    );
+    ShareIndex {
+        selector_kind,
+        selector_id,
+        revoked: share.revoked_at.is_some(),
+        accepted_subjects,
+    }
+}
+
+// Rule — The payload is checked by its type decoder. All other projected
+// keys must agree with the complete retained document.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures projected_index_field_result(field, out)))]
+pub fn projected_index_field(field: &str) -> bool {
+    field != "record"
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct StartupEnvelope<'a> {
+    pub owner: &'a ResourceOwner,
+    pub actor: &'a ResourceActor,
+    pub api_source: bool,
+    pub message: bool,
+    pub source_reference: &'a str,
+    pub correlation: &'a str,
+    pub continuation: bool,
+    pub grant_revision: Option<u64>,
+    pub replay_principal: Option<&'a str>,
+}
+
+// Rule — Startup authority belongs to the exact personal owner and a single
+// original API message, within its original operation and without derived
+// grant, replay or continuation authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures manual_startup_authority_result(envelope, operation, out)))]
+pub fn manual_startup_authority(envelope: &StartupEnvelope<'_>, operation: &str) -> bool {
+    let ResourceOwner::Person { subject: owner } = envelope.owner else {
+        return false;
+    };
+    let actor_matches = match envelope.actor {
+        ResourceActor::Human { subject }
+        | ResourceActor::Api {
+            subject,
+            delegation_id: None,
+        } => same_subject(subject, owner),
+        _ => false,
+    };
+    envelope.api_source
+        && envelope.message
+        && envelope.source_reference == operation
+        && envelope.correlation == operation
+        && !envelope.continuation
+        && envelope.grant_revision.is_none()
+        && envelope.replay_principal.is_none()
+        && actor_matches
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const EXECUTION_RECORD_PROTOCOL: i32 = 1;
+
+// Rule — Only a retained envelope with the original protocol may be decoded.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures execution_envelope_result(tag, out)))]
+pub fn execution_envelope_tag(tag: Option<i32>) -> Result<(), ExecutionError> {
+    match tag {
+        Some(EXECUTION_RECORD_PROTOCOL) => Ok(()),
+        _ => Err(ExecutionError::Corrupt),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ExecutionRecordMode {
+    Read,
+    Write,
+}
+
+// Rule — Accept JSON through 64 KiB. Oversize new payloads exceed capacity;
+// an oversize retained payload is corrupt.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures execution_record_size_result(mode, bytes, out)))]
+pub fn execution_record_size(
+    mode: ExecutionRecordMode,
+    bytes: usize,
+) -> Result<(), ExecutionError> {
+    if bytes <= 64 * 1024 {
+        Ok(())
+    } else {
+        Err(match mode {
+            ExecutionRecordMode::Read => ExecutionError::Corrupt,
+            ExecutionRecordMode::Write => ExecutionError::Capacity,
+        })
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ErasureAttribution<'a> {
+    pub owner: Option<&'a SubjectId>,
+    pub actor: Option<&'a SubjectId>,
+    pub share: Option<&'a OpaqueId>,
+}
+
+// Rule — Only a personal owner supplies a subject key. Preserve the original
+// actor and share selection, even when the same person holds two roles.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_attribution_result(owner, actor, share, out)))]
+pub fn erasure_attribution<'a>(
+    owner: &'a ResourceOwner,
+    actor: Option<&'a SubjectId>,
+    share: Option<&'a OpaqueId>,
+) -> ErasureAttribution<'a> {
+    let person = match owner {
+        ResourceOwner::Person { subject } => Some(subject),
+        ResourceOwner::Organization { .. } => None,
+    };
+    ErasureAttribution {
+        owner: person,
+        actor,
+        share,
+    }
+}
+
+/// Keys decoded from a retained execution row.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetainedErasureKeys<'a> {
+    pub sandbox_id: &'a str,
+    pub owner_subject: Option<&'a str>,
+    pub actor_subject: Option<&'a str>,
+    pub share_id: Option<&'a str>,
+}
+
+/// The additive attribution contains at most one field for each retained key.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_key_count_result(count, out)))]
+pub fn erasure_key_count_supported(count: usize) -> bool {
+    count <= 4
+}
+
+/// The decoder bounds each field name and requires a bounded BSON string.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_key_field_result(name, value, out)))]
+#[allow(clippy::needless_as_bytes)]
+pub fn erasure_key_field_supported(name: &str, value: Option<&str>) -> bool {
+    name.as_bytes().len() <= 13 && matches!(value, Some(text) if text.as_bytes().len() <= 128)
+}
+
+/// Personal owner evidence whose serialized identity must match the basis.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RetainedErasureOwner<'a> {
+    pub subject: &'a str,
+    pub expected: &'a Digest,
+}
+
+/// Check the retained actor and share, and identify any required owner check.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_erasure_basis_result(keys, basis, out)))]
+pub fn retained_erasure_basis<'a>(
+    keys: &RetainedErasureKeys<'a>,
+    basis: &'a ExecutionBasisV1,
+) -> Result<Option<RetainedErasureOwner<'a>>, ExecutionError> {
+    let share_matches = match (keys.share_id, basis.family()) {
+        (Some(share), Some(family)) => share == family.share_id.as_str(),
+        (None, None) => true,
+        _ => false,
+    };
+    if !share_matches {
+        return Err(ExecutionError::Corrupt);
+    }
+    let expected = match basis {
+        ExecutionBasisV1::IndependentOwner { owner, .. } => {
+            match (keys.actor_subject, keys.owner_subject) {
+                (Some(actor), Some(subject)) if actor == subject => owner,
+                _ => return Err(ExecutionError::Corrupt),
+            }
+        }
+        ExecutionBasisV1::Independent {
+            authority: IndependentAuthorityV1::ExternalBinding { .. },
+            owner,
+            ..
+        } => owner,
+        _ if keys.actor_subject.is_none() => return Err(ExecutionError::Corrupt),
+        ExecutionBasisV1::Share { .. } => return Ok(None),
+        ExecutionBasisV1::Independent { owner, .. } => owner,
+    };
+    match keys.owner_subject {
+        None => Ok(None),
+        Some(subject) => Ok(Some(RetainedErasureOwner { subject, expected })),
+    }
+}
+
+/// The serialized personal owner digest must match the selected basis digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_erasure_owner_result(owner, observed, out)))]
+pub fn check_retained_erasure_owner(
+    owner: &RetainedErasureOwner<'_>,
+    observed: &Digest,
+) -> Result<(), ExecutionError> {
+    if observed.as_str() == owner.expected.as_str() {
+        Ok(())
+    } else {
+        Err(ExecutionError::Corrupt)
+    }
+}
+
+// Rule — A grant row may omit attribution. Present attribution names its share and has no actor.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_grant_keys_result(keys, family, out)))]
+pub fn retained_grant_keys(
+    keys: Option<RetainedErasureKeys<'_>>,
+    family: &GrantFamilyKey,
+) -> Result<(), ExecutionError> {
+    let Some(keys) = keys else {
+        return Ok(());
+    };
+    if keys.actor_subject.is_some()
+        || !matches!(keys.share_id, Some(share) if share == family.share_id.as_str())
+    {
+        return Err(ExecutionError::Corrupt);
+    }
+    Ok(())
+}
+
+// Rule — A grant is absent when both rows are absent and readable when both rows are present.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_grant_pair_result(control, receipt, out)))]
+pub fn retained_grant_pair<'a, T>(
+    control: Option<&'a T>,
+    receipt: Option<&'a T>,
+) -> Result<Option<(&'a T, &'a T)>, ExecutionError> {
+    match (control, receipt) {
+        (None, None) => Ok(None),
+        (Some(control), Some(receipt)) => Ok(Some((control, receipt))),
+        _ => Err(ExecutionError::Corrupt),
+    }
+}
+
+// Rule — A grant readback must belong to the requested origin.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_grant_origin_result(origin, family, out)))]
+pub fn check_retained_grant_origin(
+    origin: &Digest,
+    family: &GrantFamilyKey,
+) -> Result<(), ExecutionError> {
+    if origin.as_str() != family.origin.as_str() {
+        return Err(ExecutionError::Corrupt);
+    }
+    Ok(())
+}
+
+// Rule — Attribution on a directly targeted Sandbox must name that Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_member_target_result(keys, target, out)))]
+pub fn check_retained_member_target(
+    keys: &RetainedErasureKeys<'_>,
+    target: &ResourceTarget,
+) -> Result<(), ExecutionError> {
+    if matches!(target, ResourceTarget::Sandbox { sandbox_id } if keys.sandbox_id != sandbox_id.as_str()) {
+        return Err(ExecutionError::Corrupt);
+    }
+    Ok(())
+}
+
+// Rule — Revocation attribution must describe the retained family and intent.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_revocation_keys_result(keys, operation, sandbox, owner, actor, out)))]
+pub fn check_retained_revocation_keys(
+    keys: &RetainedErasureKeys<'_>,
+    operation: &RevocationKeyV1,
+    sandbox: &SandboxId,
+    owner: &ResourceOwner,
+    actor: &ResourceActor,
+) -> Result<(), ExecutionError> {
+    let attribution = erasure_attribution(owner, actor.ordinary_subject(), None);
+    let owner_matches = match (keys.owner_subject, attribution.owner) {
+        (Some(retained), Some(subject)) => retained == subject.as_str(),
+        (None, None) => true,
+        _ => false,
+    };
+    let actor_matches = match (keys.actor_subject, attribution.actor) {
+        (Some(retained), Some(subject)) => retained == subject.as_str(),
+        (None, None) => true,
+        _ => false,
+    };
+    if matches!(keys.share_id, Some(share) if share == operation.family.share_id.as_str())
+        && keys.sandbox_id == sandbox.as_str()
+        && owner_matches
+        && actor_matches
+    {
+        Ok(())
+    } else {
+        Err(ExecutionError::Corrupt)
+    }
+}
+
+// Rule — Find the exact Sandbox ID in the supplied erasure scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_scope_membership_result(sandbox_id, scope@, out)))]
+pub fn erasure_scope_has_sandbox(sandbox_id: &str, scope: &[&str]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= scope@.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] scope@[i])@ != sandbox_id@,
+        decreases scope.len() - index
+    ))]
+    while index < scope.len() {
+        if scope[index] == sandbox_id {
+            proof! {
+                assert(scope@[index as int]@ == sandbox_id@);
+                assert(erasure_scope_contains(sandbox_id, scope@));
+            }
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+/// An owner can erase rows for the personal Sandbox in the deletion scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_owner_result(keys, subject, sandboxes@, out)))]
+pub fn owns_erasure_sandbox(
+    keys: &RetainedErasureKeys<'_>,
+    subject: &str,
+    sandboxes: &[&str],
+) -> bool {
+    erasure_scope_has_sandbox(keys.sandbox_id, sandboxes)
+        && matches!(keys.owner_subject, Some(owner) if owner == subject)
+}
+
+/// Actor erasure applies to personal rows outside the organization Sandbox set.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_actor_result(keys, subject, organization_sandboxes@, out)))]
+pub fn matches_erasure_actor(
+    keys: &RetainedErasureKeys<'_>,
+    subject: &str,
+    organization_sandboxes: &[&str],
+) -> bool {
+    keys.owner_subject.is_some()
+        && !erasure_scope_has_sandbox(keys.sandbox_id, organization_sandboxes)
+        && matches!(keys.actor_subject, Some(actor) if actor == subject)
+}
+
+/// A family's rows share a Sandbox, owner and share, independent of the actor.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_scope_result(left, right, out)))]
+pub fn same_erasure_scope(left: &RetainedErasureKeys<'_>, right: &RetainedErasureKeys<'_>) -> bool {
+    let same_owner = match (left.owner_subject, right.owner_subject) {
+        (Some(left_owner), Some(right_owner)) => left_owner == right_owner,
+        (None, None) => true,
+        _ => false,
+    };
+    let same_share = match (left.share_id, right.share_id) {
+        (Some(left_share), Some(right_share)) => left_share == right_share,
+        (None, None) => true,
+        _ => false,
+    };
+    left.sandbox_id == right.sandbox_id && same_owner && same_share
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErasureEffect {
+    Settled,
+    Corrupt,
+    Retained,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ErasureEffectIdentity<'a> {
+    pub registration: &'a Digest,
+    pub grant: &'a ExecutionBasisV1,
+    pub execution: &'a ExecutionKey,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct ErasureMemberIdentity<'a> {
+    pub registration: &'a Digest,
+    pub basis: &'a ExecutionBasisV1,
+    pub member: &'a MemberKey,
+    pub effect_count: u32,
+}
+
+/// Check the indexed effect identity before considering its settlement.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_effect_result(effect, member, same_attribution, sequence, ordinal, outcome, out)))]
+pub fn erasure_effect(
+    effect: ErasureEffectIdentity<'_>,
+    member: ErasureMemberIdentity<'_>,
+    same_attribution: bool,
+    sequence: u64,
+    ordinal: u32,
+    outcome: Option<EffectOutcome>,
+) -> ErasureEffect {
+    let execution_matches = match member.member {
+        MemberKey::Execution { execution } => {
+            effect.execution.command_id.as_str() == execution.command_id.as_str()
+                && effect.execution.command_fingerprint.as_str()
+                    == execution.command_fingerprint.as_str()
+                && effect.execution.dispatch_sequence.get() == execution.dispatch_sequence.get()
+                && effect.execution.prompt_id.as_str() == execution.prompt_id.as_str()
+                && effect.execution.turn_id.as_str() == execution.turn_id.as_str()
+                && effect.execution.agent_id.as_str() == execution.agent_id.as_str()
+                && effect.execution.receiver.same_receiver(&execution.receiver)
+                && effect.execution.attempt.get() == execution.attempt.get()
+        }
+        MemberKey::Release { .. } => false,
+    };
+    if ordinal > member.effect_count
+        || sequence != u64::from(ordinal)
+        || effect.registration.as_str() != member.registration.as_str()
+        || matching_release_basis(effect.grant, member.basis).is_err()
+        || !execution_matches
+        || !same_attribution
+    {
+        ErasureEffect::Corrupt
+    } else if revocation_effect_terminal(outcome) {
+        ErasureEffect::Settled
+    } else {
+        ErasureEffect::Retained
+    }
+}
+
+/// Erasure can proceed only when the scan covered the stored effect count.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_effects_complete_result(after, effect_count, out)))]
+pub fn erasure_effects_complete(after: u32, effect_count: u32) -> bool {
+    after == effect_count
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemberErasure<'a> {
+    Family(&'a GrantFamilyKey),
+    Retained,
+    Individual { record_barrier: bool },
+}
+
+/// Select the deletion scope from the stored family and execution permit.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures member_erasure_result(owned, family, has_permit, out)))]
+pub fn member_erasure(
+    owned: bool,
+    family: Option<&GrantFamilyKey>,
+    has_permit: bool,
+) -> MemberErasure<'_> {
+    match family {
+        Some(family) if owned => MemberErasure::Family(family),
+        // Foreign independent executions lack a revocation generation.
+        None if !owned && has_permit => MemberErasure::Retained,
+        family => MemberErasure::Individual {
+            record_barrier: family.is_some(),
+        },
+    }
+}
+
+/// At most 256 family rows can be removed in one transaction.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const MAX_ERASURE_FAMILY_ROWS: usize = 256;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct FamilyErasureScan {
+    pub query_limit: i64,
+    pub accepts_row: bool,
+}
+
+/// Reserve one lookahead row and decide if the supplied prefix can accept it.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_family_scan_result(seen, out)))]
+pub fn erasure_family_scan(seen: usize) -> FamilyErasureScan {
+    FamilyErasureScan {
+        query_limit: MAX_ERASURE_FAMILY_ROWS as i64 + 1,
+        accepts_row: seen < MAX_ERASURE_FAMILY_ROWS,
+    }
+}
+
+/// Open grants require the full current cohort. Other phases may have fewer.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_family_count_result(current, recorded, grant_is_open, out)))]
+pub fn erasure_family_count_matches(current: u32, recorded: u32, grant_is_open: bool) -> bool {
+    current <= recorded && (!grant_is_open || current == recorded)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErasureMemberGeneration {
+    Foreign,
+    Earlier,
+    Current,
+}
+
+/// Match the exact family and classify the retained member's generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_member_generation_result(member, control, out)))]
+pub fn erasure_member_generation(
+    member: &GrantFamilyKey,
+    control: &GrantFamilyKey,
+) -> ErasureMemberGeneration {
+    let generation = member.generation.get();
+    let current = control.generation.get();
+    if member.origin.as_str() != control.origin.as_str()
+        || member.share_id.as_str() != control.share_id.as_str()
+        || generation > current
+    {
+        ErasureMemberGeneration::Foreign
+    } else if generation < current {
+        ErasureMemberGeneration::Earlier
+    } else {
+        ErasureMemberGeneration::Current
+    }
+}
+
+/// A scanned revocation operation must belong to the selected grant origin.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_operation_origin_result(operation, control, out)))]
+pub fn erasure_operation_has_origin(operation: &RevocationKeyV1, control: &GrantFamilyKey) -> bool {
+    operation.family.origin.as_str() == control.origin.as_str()
+}
+
+/// Require completion evidence for the exact member epoch and retained barrier request.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_barrier_result(member_epoch, operation_epoch, stored, expected, completed, out)))]
+pub fn erasure_barrier_matches(
+    member_epoch: Generation,
+    operation_epoch: Generation,
+    stored: Option<&BarrierRequestV1>,
+    expected: &BarrierRequestV1,
+    completed: bool,
+) -> bool {
+    completed
+        && member_epoch.get() == operation_epoch.get()
+        && match stored {
+            Some(request) => same_barrier_request(request, expected),
+            None => false,
+        }
+}
+
+/// Exactly one effective operation must record the erased member.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_barrier_update_result(matched, out)))]
+pub fn erasure_barrier_updated(matched: u64) -> bool {
+    matched == 1
+}
+
+/// The transaction must delete the complete number of settled effects.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_effects_deleted_result(removed, expected, out)))]
+pub fn erasure_effects_deleted(removed: u64, expected: u64) -> bool {
+    removed == expected
+}
+
+/// Every selected record ID must be accounted for in the deletion result.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_ids_deleted_result(removed, count, out)))]
+pub fn erasure_ids_deleted(removed: u64, count: usize) -> bool {
+    erasure_effects_deleted(removed, count as u64)
+}
+
+/// A required barrier or closing operation must be in the scanned family IDs.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures erasure_operation_observed_result(required, operations@, out)))]
+pub fn erasure_operation_observed(required: Option<&str>, operations: &[String]) -> bool {
+    let Some(operation_id) = required else {
+        return true;
+    };
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= operations@.len(),
+            required == Some(operation_id),
+            forall |i: int| 0 <= i < index ==> (#[trigger] operations@[i])@ != operation_id@,
+        decreases operations.len() - index
+    ))]
+    while index < operations.len() {
+        if operations[index].as_str() == operation_id {
+            proof! {
+                assert(operations@[index as int]@ == operation_id@);
+                assert(exists |i: int| 0 <= i < operations@.len()
+                    && (#[trigger] operations@[i])@ == operation_id@);
+                assert(erasure_operation_observed_result(required, operations@, true));
+            }
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum DiscoveryKind {
+    Agent,
+    Sandbox,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DiscoveryScope<'a> {
+    Organization(&'a SubjectId),
+    Shared {
+        recipient: &'a SubjectId,
+        organizations: &'a [SubjectId],
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiscoverySource {
+    Owner,
+    SandboxShare,
+    AgentShare,
+}
+
+// Rule — Owned inventory starts with the ownership evidence. A Sandbox
+// inventory may only use Sandbox grants; without organizations, a shared
+// Sandbox inventory has no sources. Agent grants may use accepted links.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures discovery_sources_result(kind, scope, out)))]
+pub fn discovery_sources(kind: DiscoveryKind, scope: &DiscoveryScope<'_>) -> Vec<DiscoverySource> {
+    let mut sources = Vec::new();
+    match scope {
+        DiscoveryScope::Organization(_) => sources.push(DiscoverySource::Owner),
+        DiscoveryScope::Shared { organizations, .. } => {
+            if matches!(kind, DiscoveryKind::Sandbox) && organizations.is_empty() {
+                return sources;
+            }
+        }
+    }
+    sources.push(DiscoverySource::SandboxShare);
+    if matches!(kind, DiscoveryKind::Agent) {
+        sources.push(DiscoverySource::AgentShare);
+    }
+    sources
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum DiscoveryFilter<'a> {
+    Owner(&'a SubjectId),
+    OrganizationShare {
+        organization: &'a SubjectId,
+        selector: &'static str,
+        revoked: bool,
+    },
+    SharedAgent {
+        recipient: &'a SubjectId,
+        organizations: &'a [SubjectId],
+        selector: &'static str,
+        revoked: bool,
+        direct_audiences: (&'static str, &'static str),
+    },
+    SharedSandbox {
+        recipient: &'a SubjectId,
+        organizations: &'a [SubjectId],
+        selector: &'static str,
+        revoked: bool,
+    },
+}
+
+// Rule — Owned, organization-shared and recipient-shared candidates use
+// different evidence. Only an Agent read considers accepted link audiences.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures discovery_filter_result(kind, scope, source, out)))]
+pub fn discovery_filter<'a>(
+    kind: DiscoveryKind,
+    scope: &DiscoveryScope<'a>,
+    source: DiscoverySource,
+) -> Option<DiscoveryFilter<'a>> {
+    let selector = match source {
+        DiscoverySource::Owner => {
+            return match scope {
+                DiscoveryScope::Organization(organization) => {
+                    Some(DiscoveryFilter::Owner(organization))
+                }
+                DiscoveryScope::Shared { .. } => None,
+            };
+        }
+        DiscoverySource::SandboxShare => "sandbox",
+        DiscoverySource::AgentShare => "agent",
+    };
+    Some(match scope {
+        DiscoveryScope::Organization(organization) => DiscoveryFilter::OrganizationShare {
+            organization,
+            selector,
+            revoked: false,
+        },
+        DiscoveryScope::Shared { recipient, organizations } => match kind {
+            DiscoveryKind::Agent => DiscoveryFilter::SharedAgent {
+                recipient,
+                organizations,
+                selector,
+                revoked: false,
+                direct_audiences: ("public", "users"),
+            },
+            DiscoveryKind::Sandbox => DiscoveryFilter::SharedSandbox {
+                recipient,
+                organizations,
+                selector,
+                revoked: false,
+            },
+        },
+    })
+}
+
+// Rule — Owner evidence uses its own identity and grants use their selector.
+// Sandbox evidence joins an Agent through its Sandbox relationship.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures discovery_join_result(kind, source, out)))]
+pub fn discovery_join(
+    kind: DiscoveryKind,
+    source: DiscoverySource,
+) -> (&'static str, &'static str, &'static str) {
+    let local = if matches!(source, DiscoverySource::Owner) {
+        "_id"
+    } else {
+        "selector_id"
+    };
+    let foreign =
+        if matches!(kind, DiscoveryKind::Agent) && !matches!(source, DiscoverySource::AgentShare) {
+            "sandbox_id"
+        } else {
+            "_id"
+        };
+    let row = match kind {
+        DiscoveryKind::Agent => "agent",
+        DiscoveryKind::Sandbox => "sandbox",
+    };
+    (local, foreign, row)
+}
+
+// Rule — Fetch one additional candidate to detect another page.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures discovery_lookahead_result(limit, out)))]
+pub fn discovery_lookahead(limit: u16) -> i64 {
+    (limit as i64) + 1
+}
+
+// Rule — A released personal Sandbox page can have one lookahead. Its query
+// reads one more share than the maximum allowed, with 64 rows of batch slack.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures sandbox_fence_bounds_result(count, out)))]
+pub fn sandbox_fence_bounds(count: usize) -> Option<(usize, i64, u32)> {
+    if !inventory_fence_count_allowed(count) {
+        return None;
+    }
+    let share_cap = inventory_share_scan_limit(count)?;
+    let query_limit = (share_cap as i64) + 1;
+    let batch_size = (share_cap + (count * 3) + 64) as u32;
+    Some((share_cap, query_limit, batch_size))
+}
+
+/// A personal inventory fence can include the page and one lookahead.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures inventory_fence_count_result(count, out)))]
+pub fn inventory_fence_count_allowed(count: usize) -> bool {
+    count <= (cma_types::MAX_PAGE_SIZE as usize) + 1
+}
+
+/// The Sandbox fence may read every share within the cohort cap.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures sandbox_fence_share_count_result(count, rows, out)))]
+pub fn sandbox_fence_shares_allowed(count: usize, rows: usize) -> bool {
+    match inventory_share_scan_limit(count) {
+        Some(cap) => rows <= cap,
+        None => false,
+    }
+}
+
+/// An observation refuses as soon as the share query fills its lookahead.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures observation_share_count_result(count, rows, out)))]
+pub fn observation_shares_allowed(count: usize, rows: usize) -> bool {
+    match inventory_share_scan_limit(count) {
+        Some(cap) => rows < cap,
+        None => false,
+    }
+}
+
+/// No individual resource snapshot may carry more than its active share cap.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures active_share_count_result(rows, out)))]
+pub fn active_shares_allowed(rows: usize) -> bool {
+    rows <= MAX_ACTIVE_RESOURCE_SHARES
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum ParentInventoryRows {
+    Ancestry,
+    Shares,
+}
+
+/// Fixed ancestry rows and buffered parent share rows have different caps.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures parent_inventory_rows_result(source, rows, out)))]
+pub fn parent_inventory_rows_allowed(source: ParentInventoryRows, rows: usize) -> bool {
+    match source {
+        ParentInventoryRows::Ancestry => rows <= ANCESTRY_ROWS,
+        ParentInventoryRows::Shares => rows <= MAX_ACTIVE_RESOURCE_SHARES + 1,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ObservationCohort {
+    Empty,
+    OverCapacity,
+    Read,
+}
+
+// Rule — A fresh observation reads at most 100 input Agents, including any
+// repeated IDs. An empty request can return without consulting the store.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures observation_cohort_result(count, out)))]
+pub fn observation_cohort(count: usize) -> ObservationCohort {
+    if count > 100 {
+        ObservationCohort::OverCapacity
+    } else if count == 0 {
+        ObservationCohort::Empty
+    } else {
+        ObservationCohort::Read
+    }
+}
+
+// Rule — Both observation queries share one 64 MiB byte budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures observation_budget_result(bytes, row, out)))]
+pub fn observation_budget(bytes: usize, row: usize) -> Option<usize> {
+    let cap = 64 * 1024 * 1024;
+    if bytes > cap || row > cap - bytes {
+        None
+    } else {
+        Some(bytes + row)
+    }
+}
+
+// Rule — Read up to one row beyond the active-share limit for each selected Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures inventory_share_scan_result(count, out)))]
+pub fn inventory_share_scan_limit(count: usize) -> Option<usize> {
+    count.checked_mul(MAX_ACTIVE_RESOURCE_SHARES + 1)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const ANCESTRY_ROWS: usize = 6;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotRoot {
+    Agent,
+    Worktree,
+    Workspace,
+    Sandbox,
+}
+
+pub type LineageRevision<'a> = (&'a str, u64);
+pub type LineageFenceRows<'a> = [(SnapshotRoot, Option<LineageRevision<'a>>); 4];
+
+/// Fence captured ancestry from the Sandbox down to the Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures lineage_fence_rows_result(sandbox, workspace, worktree, agent, out@)))]
+pub fn lineage_fence_rows<'a>(
+    sandbox: LineageRevision<'a>,
+    workspace: Option<LineageRevision<'a>>,
+    worktree: Option<LineageRevision<'a>>,
+    agent: Option<LineageRevision<'a>>,
+) -> LineageFenceRows<'a> {
+    [
+        (SnapshotRoot::Sandbox, Some(sandbox)),
+        (SnapshotRoot::Workspace, workspace),
+        (SnapshotRoot::Worktree, worktree),
+        (SnapshotRoot::Agent, agent),
+    ]
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum LineageFenceSchema {
+    Current(i64),
+    Agent([i64; 2]),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LineageFenceRevision {
+    pub revision: i64,
+    pub schema: LineageFenceSchema,
+}
+
+/// The guard uses a signed BSON revision and admits the segmented Agent schema.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures lineage_fence_revision_result(revision, schema_version, agent_collection, out)))]
+pub fn lineage_fence_revision(
+    revision: u64,
+    schema_version: i64,
+    agent_collection: bool,
+) -> Option<LineageFenceRevision> {
+    if revision > i64::MAX as u64 {
+        return None;
+    }
+    let schema = if agent_collection {
+        LineageFenceSchema::Agent([schema_version, 2])
+    } else {
+        LineageFenceSchema::Current(schema_version)
+    };
+    Some(LineageFenceRevision {
+        revision: revision as i64,
+        schema,
+    })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SnapshotRoute<'a> {
+    pub root: SnapshotRoot,
+    pub id: &'a str,
+    pub root_field: &'static str,
+    pub join_worktree: bool,
+    pub join_workspace: bool,
+    pub join_sandbox: bool,
+    pub join_assigned: bool,
+}
+
+// Rule — Start with the requested resource and fetch exactly its ancestry.
+// A Worktree also fetches its currently assigned Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures snapshot_route_result(target, out)))]
+pub fn snapshot_route(target: &ResourceTarget) -> SnapshotRoute<'_> {
+    use SnapshotRoot::*;
+    let (root, id, root_field) = match target {
+        ResourceTarget::Agent { agent_id } => (Agent, agent_id.as_str(), "agent"),
+        ResourceTarget::Worktree { worktree_id } => (Worktree, worktree_id.as_str(), "worktree"),
+        ResourceTarget::Workspace { workspace_id } => {
+            (Workspace, workspace_id.as_str(), "workspace")
+        }
+        ResourceTarget::Sandbox { sandbox_id } => (Sandbox, sandbox_id.as_str(), "sandbox"),
+    };
+    SnapshotRoute {
+        root,
+        id,
+        root_field,
+        join_worktree: matches!(root, Agent),
+        join_workspace: matches!(root, Agent | Worktree),
+        join_sandbox: !matches!(root, Sandbox),
+        join_assigned: matches!(root, Worktree),
+    }
+}
+
+// Rule — Keep fixed ancestry and optional receipt rows separate from shares.
+// One extra share row exposes an over-capacity record to the reader.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures snapshot_row_limits(receipt, out)))]
+pub fn snapshot_row_bounds(receipt: bool) -> (usize, usize) {
+    let fixed = ANCESTRY_ROWS + if receipt { 1 } else { 0 };
+    (fixed, fixed + MAX_ACTIVE_RESOURCE_SHARES + 1)
+}
+
+/// The combined query can retain all fixed rows and the share lookahead.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures snapshot_query_rows_result(receipt, rows, out)))]
+pub fn snapshot_query_rows_allowed(receipt: bool, rows: usize) -> bool {
+    let (_, maximum) = snapshot_row_bounds(receipt);
+    rows <= maximum
+}
+
+/// A nonempty snapshot must include every ancestry row and any requested receipt slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures snapshot_fixed_rows_result(receipt, rows, out)))]
+pub fn snapshot_fixed_rows_present(receipt: bool, rows: usize) -> bool {
+    let (fixed, _) = snapshot_row_bounds(receipt);
+    rows >= fixed
+}
+
+/// Exact layout of the retained fixed ancestry and optional command receipt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotRowLayout {
+    NotFound,
+    Corrupt,
+    Rows {
+        receipt_index: Option<usize>,
+        share_start: usize,
+    },
+}
+
+// Rule — Empty is missing; a nonempty result must contain all fixed rows.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures snapshot_row_layout_result(command, rows, out)))]
+pub fn snapshot_row_layout(
+    command: Option<&cma_types::ids::AgentCommandId>,
+    rows: usize,
+) -> SnapshotRowLayout {
+    if rows == 0 {
+        return SnapshotRowLayout::NotFound;
+    }
+    if !snapshot_fixed_rows_present(command.is_some(), rows) {
+        return SnapshotRowLayout::Corrupt;
+    }
+    let (share_start, _) = snapshot_row_bounds(command.is_some());
+    SnapshotRowLayout::Rows {
+        receipt_index: if command.is_some() {
+            Some(ANCESTRY_ROWS)
+        } else {
+            None
+        },
+        share_start,
+    }
+}
+
+/// A missing or incomplete result cannot establish resource ancestry.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SnapshotAncestryError {
+    NotFound,
+    Corrupt,
+}
+
+/// The original ancestry rows that the snapshot decoder may read.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug)]
+pub struct SnapshotAncestry<'a, T> {
+    pub agent: Option<&'a T>,
+    pub worktree: Option<&'a T>,
+    pub workspace: Option<&'a T>,
+    pub sandbox: &'a T,
+    pub assigned: &'a T,
+    pub policy: &'a T,
+}
+
+/// Select the original fixed rows to decode for the requested resource.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures snapshot_ancestry_result(target, rows@, out)))]
+pub fn snapshot_ancestry<'a, T>(
+    target: &ResourceTarget,
+    rows: &'a [T],
+) -> Result<SnapshotAncestry<'a, T>, SnapshotAncestryError> {
+    if rows.is_empty() {
+        return Err(SnapshotAncestryError::NotFound);
+    }
+    if rows.len() != ANCESTRY_ROWS {
+        return Err(SnapshotAncestryError::Corrupt);
+    }
+    let agent = match target {
+        ResourceTarget::Agent { .. } => Some(&rows[0]),
+        _ => None,
+    };
+    let worktree = match target {
+        ResourceTarget::Agent { .. } | ResourceTarget::Worktree { .. } => Some(&rows[1]),
+        _ => None,
+    };
+    let workspace = match target {
+        ResourceTarget::Sandbox { .. } => None,
+        _ => Some(&rows[2]),
+    };
+    Ok(SnapshotAncestry {
+        agent,
+        worktree,
+        workspace,
+        sandbox: &rows[3],
+        assigned: &rows[4],
+        policy: &rows[5],
+    })
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

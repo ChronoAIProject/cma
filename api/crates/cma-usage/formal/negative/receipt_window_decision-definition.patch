@@ -1,0 +1,7 @@
+--- a/src/receipt_window_spec.rs
++++ b/src/receipt_window_spec.rs
+@@ -16,3 +16,3 @@
+     &&& ((result is Select) ==> (source && owns_window && !already_selected))
+-    &&& ((result is OtherOwner) ==> (source && !owns_window))
++    &&& ((result is OtherOwner) ==> source)
+     &&& ((result is Corrupt) <==> (!source || (owns_window && already_selected)))

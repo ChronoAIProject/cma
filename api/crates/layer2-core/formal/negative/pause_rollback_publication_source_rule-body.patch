@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_marker.rs
++++ b/src/sandbox/store/memory/transactions/pause_marker.rs
+@@ -37,3 +37,3 @@
+ ) -> PauseRollbackPublicationSource {
+-    if stored_fence > request_fence {
++    if stored_fence >= request_fence {
+         return PauseRollbackPublicationSource::StaleFence;

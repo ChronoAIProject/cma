@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules.rs
++++ b/src/home_backups/codec_rules.rs
+@@ -215,3 +215,3 @@
+         HomeBackupRetentionClass::Short => "short",
+-        HomeBackupRetentionClass::Hourly => "hourly",
++        HomeBackupRetentionClass::Hourly => "daily",
+         HomeBackupRetentionClass::Daily => "daily",

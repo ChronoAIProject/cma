@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/rollout_slots/rules_spec.rs
++++ b/src/agent_log_storage/rollout_slots/rules_spec.rs
+@@ -48,3 +48,3 @@
+ ) -> bool {
+-    observed.len() == slots.len() && forall |i: int| 0 <= i < slots.len() ==>
++    slots.len() == 1 || observed.len() == slots.len() && forall |i: int| 0 <= i < slots.len() ==>
+         slot_observation(slots[i], holder, fingerprint, #[trigger] observed[i])

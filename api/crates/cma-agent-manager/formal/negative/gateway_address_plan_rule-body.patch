@@ -1,0 +1,5 @@
+--- a/src/gateway_config_decision.rs
++++ b/src/gateway_config_decision.rs
+@@ -36,1 +36,1 @@
+-        (Some(base), Some(public)) => GatewayAddressPlan::Configured { base, public },
++        (Some(base), Some(public)) => GatewayAddressPlan::Configured { base: public, public: base },

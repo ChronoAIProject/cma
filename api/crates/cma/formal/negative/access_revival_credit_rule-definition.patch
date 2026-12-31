@@ -1,0 +1,7 @@
+--- a/src/store/sandbox_credit_admission_rules_spec.rs
++++ b/src/store/sandbox_credit_admission_rules_spec.rs
+@@ -19,3 +19,3 @@
+ ) -> bool {
+-    result <==> (phase is Reviving && operation is None)
++    result <==> (phase is Reviving)
+ }

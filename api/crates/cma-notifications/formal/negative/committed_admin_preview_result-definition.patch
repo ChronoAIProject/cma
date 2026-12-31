@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -101,3 +101,3 @@
+     match result {
+-        Ok(confirmed) => committed && confirmed == reply,
++        Ok(confirmed) => confirmed == reply,
+         Err(error) => !committed && error == SendError::Unavailable,

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -110,3 +110,3 @@
+ pub open spec fn preview_key_fields_result(actor: &str, result: (&str, &str)) -> bool {
+-    result.0@ == "preview"@ && result.1@ == actor@
++    result.1@ == actor@
+ }

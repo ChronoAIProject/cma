@@ -1,0 +1,5 @@
+--- a/src/legacy_history/rules.rs
++++ b/src/legacy_history/rules.rs
+@@ -190,1 +190,1 @@
+-        Some(_) => None,
++        Some(_) => Some(row),

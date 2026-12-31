@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -881,3 +881,3 @@
+ pub fn erasure_barrier_updated(matched: u64) -> bool {
+-    matched == 1
++    matched >= 1
+ }

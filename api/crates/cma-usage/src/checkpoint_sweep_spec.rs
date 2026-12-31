@@ -1,5 +1,12 @@
 verus! {
 
+pub open spec fn skip_periodic_checkpoint_rule(
+    status: Option<&str>, owner_expiry: Option<u64>, now_ms: u64, result: bool,
+) -> bool {
+    result <==> (status matches Some(stored) && stored@ == "active"@
+        && (owner_expiry matches Some(expires) && now_ms < expires))
+}
+
 pub open spec fn checkpoint_attempt_rule<T, D, E>(
     attempt: CheckpointAttempt<T, D, E>, result: CheckpointAttemptPlan<T, D, E>,
 ) -> bool {

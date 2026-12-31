@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -551,3 +551,3 @@
+         ClaimMode::Generate => "generate",
+-        ClaimMode::FallbackOnly => "fallback_only",
++        ClaimMode::FallbackOnly => "generate",
+     }

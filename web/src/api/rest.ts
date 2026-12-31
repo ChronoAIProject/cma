@@ -5,6 +5,7 @@ import {
   enumeration,
   SandboxFundingError,
   agentLifecycleFailure,
+  isCreditStopRefusal,
   type AgentLifecycleFailure,
   type Cma,
 } from '@cma/client';
@@ -158,7 +159,12 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
           : { ...input, profile: undefined };
         return await sdk.agents.createLifecycle(body, operation);
       } catch (cause) {
-        if (cause instanceof SandboxFundingError || !(cause instanceof ApiError)) throw cause;
+        if (
+          cause instanceof SandboxFundingError ||
+          !(cause instanceof ApiError) ||
+          isCreditStopRefusal(cause)
+        )
+          throw cause;
         const { code, status, extensions, retryAfterMs } = cause;
         const { services, connection_target: target } = extensions;
         const connection: AgentLifecycleConnectionRequired | undefined =

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/source_keys_rules.rs
++++ b/src/agent_log_segments/source_keys_rules.rs
+@@ -57,3 +57,3 @@
+ pub fn source_outside(found: bool) -> Result<(), OutsideSourceRange> {
+-    if found {
++    if !found {
+         Err(OutsideSourceRange)

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -18,3 +18,3 @@
+ ) -> bool {
+-    out <==> stored@ == requested@ && generation is Some && generation->Some_0 != 0
++    stored@ == requested@ && generation is Some && generation->Some_0 != 0 ==> out
+ }

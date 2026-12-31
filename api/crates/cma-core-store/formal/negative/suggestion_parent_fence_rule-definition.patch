@@ -1,0 +1,5 @@
+--- a/src/suggestions/rules_spec.rs
++++ b/src/suggestions/rules_spec.rs
+@@ -70,1 +70,1 @@
+-                &&& plan.increment == 1
++                &&& plan.increment >= 1

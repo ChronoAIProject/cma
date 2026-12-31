@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/original_open.rs
++++ b/src/agent_capacity_recovery/original_open.rs
+@@ -18,3 +18,3 @@
+ pub fn recovery_numbered_open_required(effect_key: &str, conventional_key: &str) -> bool {
+-    effect_key != conventional_key
++    effect_key != conventional_key && effect_key.len() > 64
+ }

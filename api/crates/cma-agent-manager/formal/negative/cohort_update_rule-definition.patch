@@ -1,0 +1,5 @@
+--- a/src/observation_decision_spec.rs
++++ b/src/observation_decision_spec.rs
+@@ -14,1 +14,1 @@
+-        Err(error) => !sample.success && sample.error@ == error@ && sample.last_good == previous,
++        Err(error) => !sample.success && sample.error@ == error@,

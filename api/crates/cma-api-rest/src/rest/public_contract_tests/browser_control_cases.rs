@@ -2,9 +2,13 @@ use axum::{
     body::to_bytes,
     http::{Method, StatusCode},
 };
+use layer2_core::{
+    sandbox::runtime_credit::{RuntimeCreditGate, RuntimeCreditRefusal},
+    SubjectId,
+};
 use layer3_adapter::*;
 use serde_json::{json, Value};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tower::ServiceExt as _;
 
 #[tokio::test]
@@ -223,6 +227,148 @@ async fn task_experience_control_closure_keeps_exact_receipt_and_return_but_bloc
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn credit_restriction_preserves_browser_status_return_and_exact_replay() {
+    #[derive(Default)]
+    struct RestrictedCredit(Mutex<Vec<SubjectId>>);
+
+    #[async_trait::async_trait]
+    impl RuntimeCreditGate for RestrictedCredit {
+        async fn require_runtime_credit(
+            &self,
+            payer: &SubjectId,
+        ) -> std::result::Result<(), RuntimeCreditRefusal> {
+            self.0.lock().unwrap().push(payer.clone());
+            Err(RuntimeCreditRefusal::Restricted)
+        }
+
+        async fn require_cached_credit(
+            &self,
+            _: &SubjectId,
+        ) -> std::result::Result<(), RuntimeCreditRefusal> {
+            panic!("this endpoint asks for the current admission verdict")
+        }
+    }
+
+    let runtime = Arc::new(super::runtime::Files::new("browser_control_policy"));
+    let allowed = super::scenario_with_runtime("filesystem_owner", runtime.clone())
+        .await
+        .unwrap();
+    let credit = Arc::new(RestrictedCredit::default());
+    let (restricted, _) = super::scenario_with_runtime_credit(
+        "filesystem_owner",
+        runtime.clone(),
+        &"b".repeat(32),
+        Some(credit.clone()),
+    )
+    .await
+    .unwrap();
+    let path = "/api/v1/agents/agt_shared_read/browser/control";
+    let original = json!({
+        "runtime_incarnation":"72d7e4de8a534f369c98f9043597e7983246b03ce36c64d0b43987d50e3f8821",
+        "context_id":"e9ed9ab9-02a9-4c1e-91f5-7e13ca191b24", "client_id":"credit-client", "command":"acquire",
+        "operation_id":"78af4405-b644-44ab-b58d-53ce4d62acc0", "expected_revision":0
+    });
+    let request = |body: Value| {
+        let mut request =
+            crate::rest::agents_tests::request(Method::POST, path, "owner-a", None, Some(body));
+        request.headers_mut().insert(
+            "x-cma-browser-client",
+            "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".parse().unwrap(),
+        );
+        request
+    };
+    let response = allowed
+        .router
+        .oneshot(request(original.clone()))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let accepted = to_bytes(response.into_body(), 65536).await.unwrap();
+    let accepted_body: Value = serde_json::from_slice(&accepted).unwrap();
+    assert_eq!(accepted_body["operation_revision"], 1);
+
+    let response = restricted
+        .router
+        .clone()
+        .oneshot(request(original.clone()))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        to_bytes(response.into_body(), 65536).await.unwrap(),
+        accepted
+    );
+
+    let status_path = format!(
+        "{path}?runtime_incarnation={}&context_id={}&client_id=credit-client",
+        original["runtime_incarnation"].as_str().unwrap(),
+        original["context_id"].as_str().unwrap()
+    );
+    let status =
+        crate::rest::agents_tests::request(Method::GET, &status_path, "owner-a", None, None);
+    assert_eq!(
+        restricted
+            .router
+            .clone()
+            .oneshot(status)
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::OK
+    );
+    assert_eq!(*credit.0.lock().unwrap(), [SubjectId::new("owner-a")]);
+
+    for (command, operation) in [
+        ("acquire", "00000000-0000-4000-8000-000000000001"),
+        ("input", "00000000-0000-4000-8000-000000000002"),
+        ("renew", "00000000-0000-4000-8000-000000000003"),
+    ] {
+        let mut body = original.clone();
+        body["command"] = json!(command);
+        body["operation_id"] = json!(operation);
+        body["expected_revision"] = json!(1);
+        if command != "acquire" {
+            body["lease_token"] = accepted_body["lease_token"].clone();
+        }
+        if command == "input" {
+            body["input"] = json!({"kind":"text","text":"fixture input"});
+        }
+        let response = restricted
+            .router
+            .clone()
+            .oneshot(request(body))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::PAYMENT_REQUIRED, "{command}");
+        let problem: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+        assert_eq!(problem["code"], "insufficient_credits");
+        assert_eq!(
+            problem["detail"],
+            layer2_core::sandbox::INSUFFICIENT_CREDIT_DETAIL
+        );
+    }
+    assert_eq!(runtime.control_receipts.lock().unwrap().len(), 1);
+
+    let mut release = original;
+    release["command"] = json!("return");
+    release["operation_id"] = json!("00000000-0000-4000-8000-000000000004");
+    release["expected_revision"] = json!(1);
+    release["lease_token"] = accepted_body["lease_token"].clone();
+    let response = restricted.router.oneshot(request(release)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let returned: Value =
+        serde_json::from_slice(&to_bytes(response.into_body(), 65536).await.unwrap()).unwrap();
+    assert_eq!(returned["state"], "agent");
+    assert_eq!(returned["operation_revision"], 2);
+    assert_eq!(runtime.control_receipts.lock().unwrap().len(), 2);
+    assert_eq!(
+        *credit.0.lock().unwrap(),
+        vec![SubjectId::new("owner-a"); 4]
+    );
 }
 
 #[tokio::test]

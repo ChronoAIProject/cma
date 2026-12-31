@@ -1,0 +1,7 @@
+--- a/src/create_rollback/pool_claim_parent/rules.rs
++++ b/src/create_rollback/pool_claim_parent/rules.rs
+@@ -28,3 +28,3 @@
+         status: "provisioning",
+-        phase: OpExecPhase::FencingRollback,
++        phase: OpExecPhase::Executing,
+         require_live_lease: true,

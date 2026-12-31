@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_projection/limits.rs
++++ b/src/agent_log_segments/writer_projection/limits.rs
+@@ -25,3 +25,3 @@
+ pub fn evidence_rows_allowed(rows: usize) -> bool {
+-    rows <= MAX_EVIDENCE_UPSERTS
++    rows < MAX_EVIDENCE_UPSERTS
+ }

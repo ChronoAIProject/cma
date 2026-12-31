@@ -1,0 +1,5 @@
+--- a/src/scalar_config_decision.rs
++++ b/src/scalar_config_decision.rs
+@@ -157,1 +157,1 @@
+-    if value <= u16::MAX as u64 {
++    if value < u16::MAX as u64 {

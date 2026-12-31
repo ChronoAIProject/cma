@@ -177,6 +177,35 @@ impl ActiveOpLease {
         })
     }
 
+    /// Check the exact first write lease for a new operation against its predecessor.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_admission_successor_rule(previous, self, kind, result)))]
+    pub fn is_admission_successor(&self, previous: Option<&Self>, kind: MajorOpKind) -> bool {
+        let Some(admitted_at) = self.lease_until_ms.checked_sub(rules::LEASE_MILLIS) else {
+            return false;
+        };
+        if admitted_at < 0
+            || self.op_kind as u8 != kind as u8
+            || self.admitted_fence.is_some()
+            || !matches!(self.phase, OpExecPhase::Executing)
+        {
+            return false;
+        }
+        let previous = previous.map(
+            #[cfg_attr(verus_keep_ghost, verus_spec(result: (&str, u64) => ensures result.0@ == lease.op_id@, result.1 == lease.op_fence))]
+            |lease| (lease.op_id.as_str(), lease.op_fence),
+        );
+        let Some((fence, until, deadline)) = rules::admission_terms(
+            previous,
+            self.op_id.as_str(),
+            kind,
+            self.owner_member.as_str(),
+            admitted_at,
+        ) else {
+            return false;
+        };
+        self.op_fence == fence && self.lease_until_ms == until && self.deadline_at_ms == deadline
+    }
+
     /// Renew the exact incumbent lease. Commit with the incumbent, operation,
     /// status, fence and live expiry predicates in the same transaction.
     // Rule — Renew only live custody without shortening its expiry or changing any retained operation field.
@@ -255,6 +284,25 @@ impl ActiveOpLease {
             earlier.lease_until_ms,
             self.lease_until_ms,
             earlier.identity(),
+            self.identity(),
+        )
+    }
+
+    /// Confirm the original operation's transition from execution to rollback.
+    // Rule — Rollback confirmation retains all stored operation fields except the phase and a nondecreasing lease expiry.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_rollback_confirmation_rule(earlier, self, result)))]
+    pub fn confirms_rollback_of(&self, earlier: &Self) -> bool {
+        if !matches!(earlier.phase, OpExecPhase::Executing)
+            || !matches!(self.phase, OpExecPhase::FencingRollback)
+        {
+            return false;
+        }
+        let mut expected = earlier.identity();
+        expected.6 = OpExecPhase::FencingRollback;
+        rules::same_renewal(
+            earlier.lease_until_ms,
+            self.lease_until_ms,
+            expected,
             self.identity(),
         )
     }

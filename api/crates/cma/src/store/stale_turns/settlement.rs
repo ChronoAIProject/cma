@@ -1,4 +1,5 @@
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::agent_log_codec::{log_id, read_entry};
 use std::{collections::BTreeSet, time::Duration};
 
 use layer2_core::{
@@ -21,7 +22,6 @@ use super::{
 use crate::store::{
     agent_commands::records,
     agent_conversation_store::ApplyError,
-    agent_log_codec::{log_id, read_entry},
     agent_log_segments::{
         capture::stale_turn_segment_bytes, conversation::checkpoint::apply_stale_turn,
         transaction_scope::TransactionScope,

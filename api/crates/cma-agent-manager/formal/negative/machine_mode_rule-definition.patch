@@ -1,0 +1,5 @@
+--- a/src/startup_gate_decision_spec.rs
++++ b/src/startup_gate_decision_spec.rs
+@@ -42,1 +42,1 @@
+-        Some(MachineUpdateMode::Canary) => canary,
++        Some(MachineUpdateMode::Canary) => true,

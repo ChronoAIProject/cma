@@ -8,79 +8,60 @@ use crate::store::{
     sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
     transaction_terminal::GuardedTerminal as _,
 };
+use cma_core_store::agent_log_reader_rules::{
+    bounded_read_bytes, creation_lineage, inactivity_page_fits, inactivity_position_current,
+    inactivity_progress_valid, InactivityProgressShape,
+};
+pub(in crate::store) use cma_core_store::agent_log_storage::inactivity::Preparation;
+use cma_core_store::agent_log_storage::inactivity::{
+    decode_progress, encode_progress, inactivity_page_rows, inactivity_page_sizes,
+    inactivity_point_size, invalid, Progress, PROGRESS_FIELD,
+};
 use layer2_core::sandbox::SandboxAgentLogActivity;
-use mongodb::{options::Hint, ClientSession};
-use serde::{Deserialize, Serialize};
+use mongodb::ClientSession;
 
 mod projection;
 mod tip;
-use projection::{row_bytes, sequence, version_projection};
-
-const FIELD: &str = "inactivity_log_proof_v1";
-const PAGE_ROWS: i64 = 128;
+use projection::{row_bytes, sequence};
 const PAGE_BYTES: usize = 4 * 1024 * 1024;
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(in crate::store) enum Preparation {
-    Pending,
-    Certified,
-    ByteLimit,
+fn start_progress(agent: &Agent, integrity: Option<[u8; HASH_BYTES]>) -> Progress {
+    Progress {
+        revision: agent.revision,
+        head: agent.conversation.last_seq,
+        lineage: history_identity(agent),
+        through: 0,
+        bytes: 0,
+        tail_hash: [0; HASH_BYTES],
+        state: Preparation::Pending,
+        integrity,
+    }
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Progress {
-    revision: u64,
-    head: u64,
-    lineage: [u8; HASH_BYTES],
-    through: u64,
-    bytes: usize,
-    tail_hash: [u8; HASH_BYTES],
-    state: Preparation,
-    integrity: Option<[u8; HASH_BYTES]>,
-}
-
-impl Progress {
-    fn start(agent: &Agent, integrity: Option<[u8; HASH_BYTES]>) -> Self {
-        Self {
-            revision: agent.revision,
-            head: agent.conversation.last_seq,
-            lineage: history_identity(agent),
-            through: 0,
-            bytes: 0,
-            tail_hash: [0; HASH_BYTES],
-            state: Preparation::Pending,
-            integrity,
-        }
+fn read_progress(agent: &Agent, row: &Document) -> Result<Option<Progress>, SandboxStoreError> {
+    let Some(proof) = decode_progress(row)? else {
+        return Ok(None);
+    };
+    if !inactivity_progress_valid(
+        &InactivityProgressShape {
+            revision: proof.revision,
+            head: proof.head,
+            through: proof.through,
+            bytes: proof.bytes,
+            lineage_matches: proof.lineage == history_identity(agent),
+            zero_tail: proof.tail_hash == [0; HASH_BYTES],
+            certified: proof.state == Preparation::Certified,
+        },
+        (agent.revision, agent.conversation.last_seq),
+        (PHYSICAL_AGENT_LOG_ENTRIES, PHYSICAL_AGENT_LOG_BYTES),
+    ) {
+        return Err(invalid());
     }
-
-    fn read(agent: &Agent, row: &Document) -> Result<Option<Self>, SandboxStoreError> {
-        if row.contains_key(QUARANTINE_FIELD) {
-            return Err(invalid());
-        }
-        let Some(value) = row.get(FIELD) else {
-            return Ok(None);
-        };
-        let proof: Self =
-            mongodb::bson::deserialize_from_bson(value.clone()).map_err(|_| invalid())?;
-        if proof.lineage != history_identity(agent)
-            || proof.revision > agent.revision
-            || proof.head > agent.conversation.last_seq
-            || proof.through > proof.head
-            || proof.head > PHYSICAL_AGENT_LOG_ENTRIES
-            || proof.bytes > PHYSICAL_AGENT_LOG_BYTES
-            || (proof.through == 0 && (proof.bytes != 0 || proof.tail_hash != [0; HASH_BYTES]))
-            || (proof.state == Preparation::Certified
-                && (proof.through == 0 || proof.through != proof.head))
-        {
-            return Err(invalid());
-        }
-        Ok((proof.revision == agent.revision
-            && proof.head == agent.conversation.last_seq
-            && proof.integrity == integrity_tag(row)?)
-        .then_some(proof))
-    }
+    Ok((inactivity_position_current(
+        (proof.revision, proof.head),
+        (agent.revision, agent.conversation.last_seq),
+    ) && proof.integrity == integrity_tag(row)?)
+    .then_some(proof))
 }
 
 pub(in crate::store) enum Proof {
@@ -98,7 +79,7 @@ pub(in crate::store) async fn current(
     session: &mut ClientSession,
 ) -> Result<Proof, TransactionLogError> {
     let row = legacy_row(store, agent, session).await?;
-    let Some(progress) = Progress::read(agent, &row)? else {
+    let Some(progress) = read_progress(agent, &row)? else {
         return Ok(Proof::Missing);
     };
     match progress.state {
@@ -164,7 +145,7 @@ async fn advance_in_transaction(
     {
         return Err(invalid().into());
     }
-    let mut progress = if let Some(progress) = Progress::read(agent, &row)? {
+    let mut progress = if let Some(progress) = read_progress(agent, &row)? {
         if progress.state != Preparation::Pending {
             return Ok(progress.state);
         }
@@ -183,7 +164,7 @@ async fn advance_in_transaction(
         .ok_or_else(invalid)?;
         progress
     } else {
-        let mut progress = Progress::start(agent, integrity_tag(&row)?);
+        let mut progress = start_progress(agent, integrity_tag(&row)?);
         if !validate_existing_integrity(store, agent, &row, session).await? {
             progress.state = Preparation::ByteLimit;
             return persist(store, agent, &row, progress, session).await;
@@ -214,7 +195,7 @@ async fn advance_in_transaction(
             }
         })
         .collect();
-    if sizes.is_empty() || progress.through + sizes.len() as u64 > progress.head {
+    if !inactivity_page_fits(progress.through, sizes.len() as u64, progress.head) {
         return Err(invalid().into());
     }
     read_page(store, agent, &mut progress, &sizes, session).await?;
@@ -249,12 +230,12 @@ async fn persist(
     progress: Progress,
     session: &mut ClientSession,
 ) -> Result<Preparation, TransactionLogError> {
-    let value = mongodb::bson::serialize_to_document(&progress).map_err(|_| invalid())?;
+    let value = encode_progress(&progress)?;
     let result = store
         .agents
         .update_one(
             envelope_filter(agent, row)?,
-            doc! { "$set": { FIELD: value } },
+            doc! { "$set": { PROGRESS_FIELD: value } },
         )
         .session(session)
         .await
@@ -301,23 +282,14 @@ async fn page_sizes(
     after: Option<u64>,
     session: &mut ClientSession,
 ) -> Result<Vec<usize>, TransactionLogError> {
-    let mut filter = doc! { "agent_id": agent.id.as_str() };
-    if let Some(after) = after {
-        filter.insert("seq", doc! { "$gt": signed(after, "inactivity sequence").map_err(SandboxStoreError::Corrupt)? });
-    }
-    let mut cursor = store
-        .agent_log
-        .aggregate([
-            doc! { "$match": filter },
-            doc! { "$sort": { "seq": 1 } },
-            doc! { "$limit": PAGE_ROWS },
-            doc! { "$project": { "_id": 0, "seq": 1, "document_schema_version": version_projection(),
-            "bytes": { "$toLong": { "$bsonSize": "$$ROOT" } } } },
-        ])
-        .hint(Hint::Name("agent_log_sequence".into()))
-        .session(&mut *session)
-        .await
-        .map_err(TransactionLogError::Driver)?;
+    let bound = after
+        .map(|after| signed(after, "inactivity sequence"))
+        .transpose()
+        .map_err(SandboxStoreError::Corrupt)?;
+    let mut cursor =
+        inactivity_page_sizes(&store.agent_log, agent.id.as_str(), bound, &mut *session)
+            .await
+            .map_err(TransactionLogError::Driver)?;
     let mut result = Vec::new();
     let mut expected = after.unwrap_or(0);
     while cursor
@@ -363,16 +335,14 @@ async fn point_size(
     seq: u64,
     session: &mut ClientSession,
 ) -> Result<usize, TransactionLogError> {
-    let mut cursor = store
-        .agent_log
-        .aggregate([
-            doc! { "$match": { "_id": log_id(&agent.id, seq), "agent_id": agent.id.as_str() } },
-            doc! { "$project": { "_id": 0, "document_schema_version": version_projection(),
-            "bytes": { "$toLong": { "$bsonSize": "$$ROOT" } } } },
-        ])
-        .session(&mut *session)
-        .await
-        .map_err(TransactionLogError::Driver)?;
+    let mut cursor = inactivity_point_size(
+        &store.agent_log,
+        &log_id(&agent.id, seq),
+        agent.id.as_str(),
+        &mut *session,
+    )
+    .await
+    .map_err(TransactionLogError::Driver)?;
     if !cursor
         .advance(session)
         .await
@@ -398,12 +368,8 @@ async fn read_page(
         .map_err(SandboxStoreError::Corrupt)?;
     let last = signed(progress.through + sizes.len() as u64, "inactivity page end")
         .map_err(SandboxStoreError::Corrupt)?;
-    let mut cursor = store
-        .agent_log
-        .clone_with_type::<RawDocumentBuf>()
-        .find(doc! { "agent_id": agent.id.as_str(), "seq": { "$gte": first, "$lte": last }})
-        .hint(Hint::Name("agent_log_sequence".into()))
-        .sort(doc! { "seq": 1 })
+    let source = store.agent_log.clone_with_type::<RawDocumentBuf>();
+    let mut cursor = inactivity_page_rows(&source, agent.id.as_str(), first, last)
         .session(&mut *session)
         .await
         .map_err(TransactionLogError::Driver)?;
@@ -422,10 +388,7 @@ async fn read_page(
         let entry = decode(raw, agent, progress.through + 1)?;
         progress.through = entry.seq;
         progress.tail_hash = hash_raw(raw.as_bytes());
-        progress.bytes = progress
-            .bytes
-            .checked_add(*size)
-            .filter(|total| *total <= PHYSICAL_AGENT_LOG_BYTES)
+        progress.bytes = bounded_read_bytes(progress.bytes, *size, PHYSICAL_AGENT_LOG_BYTES)
             .ok_or_else(invalid)?;
     }
     Ok(())
@@ -459,15 +422,12 @@ fn decode(
     if entry.seq != seq
         || entry.agent_id != agent.id
         || matches!(&entry.kind, layer2_core::sandbox::AgentLogKind::Created { workspace_id, worktree_id }
-            if seq != 1 || workspace_id != &agent.workspace_id || worktree_id != agent.creation_worktree_id())
+            if !creation_lineage(seq, workspace_id.as_str(), worktree_id.as_str(),
+                agent.workspace_id.as_str(), agent.creation_worktree_id().as_str()))
     {
         return Err(invalid());
     }
     Ok(entry)
-}
-
-fn invalid() -> SandboxStoreError {
-    SandboxStoreError::Corrupt("invalid legacy Agent inactivity proof".into())
 }
 
 #[cfg(test)]

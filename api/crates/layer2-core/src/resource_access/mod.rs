@@ -5,7 +5,6 @@
 mod audit;
 mod binding;
 pub mod execution;
-mod guild_launch;
 mod identity {
     pub use cma_types::resource_access::{ResourceActor, ResourceOwner};
 }

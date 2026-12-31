@@ -3,6 +3,7 @@ import { Alert } from '../ui/Alert';
 import type { CmaWebClient } from '../api/client';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import { Button } from '../ui/Button';
+import { CreditTopUpAction } from '../usage/CreditTopUpAction';
 import { lifecycleScopeForAgent, useLifecycleIntent } from './lifecycleIntent';
 import { lifecycleFailureMessage } from './lifecycleFailure';
 import { AgentProvisioningProgress } from './AgentProvisioningProgress';
@@ -113,9 +114,14 @@ function RetainedSetup({
     <Alert
       tone="error"
       actions={
-        <Button size="sm" onClick={lifecycle.retryStatus}>
-          {retrySetupStatus.label}
-        </Button>
+        <>
+          {lifecycle.failure?.kind === 'limit' ? (
+            <CreditTopUpAction page={lifecycle.failure.creditRecoveryPage} />
+          ) : null}
+          <Button size="sm" onClick={lifecycle.retryStatus}>
+            {retrySetupStatus.label}
+          </Button>
+        </>
       }
     >
       {error}

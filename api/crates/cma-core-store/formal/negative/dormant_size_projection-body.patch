@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/rules.rs
++++ b/src/agent_log_storage/inactivity/rules.rs
+@@ -99,3 +99,3 @@
+         bson_size: "$bsonSize",
+-        root: "$$ROOT",
++        root: "$$CURRENT",
+     }

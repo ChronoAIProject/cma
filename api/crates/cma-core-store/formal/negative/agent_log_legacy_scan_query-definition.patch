@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/read_plan_spec.rs
++++ b/src/agent_log_storage/read_plan_spec.rs
+@@ -48,3 +48,3 @@
+ ) -> bool {
+-    plan.filter.0@ == "agent_id"@ && plan.filter.1@ == agent_id@
++    plan.filter.1@ == agent_id@
+         && plan.sort.0@ == "seq"@ && plan.sort.1 == 1

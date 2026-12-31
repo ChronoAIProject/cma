@@ -1,0 +1,7 @@
+--- a/src/conversation_terminal_text/rules_spec.rs
++++ b/src/conversation_terminal_text/rules_spec.rs
+@@ -31,3 +31,3 @@
+         match result {
+-            Some(next) => next as int == sequence as int + 1,
++            Some(next) => (sequence as int) < next as int <= sequence as int + 2,
+             None => sequence == u64::MAX,

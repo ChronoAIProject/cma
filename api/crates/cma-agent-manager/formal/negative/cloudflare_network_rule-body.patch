@@ -1,0 +1,5 @@
+--- a/src/proxy_network_decision.rs
++++ b/src/proxy_network_decision.rs
+@@ -72,1 +72,1 @@
+-                return Some(CloudflareRefusal::Overlap);
++                return None;

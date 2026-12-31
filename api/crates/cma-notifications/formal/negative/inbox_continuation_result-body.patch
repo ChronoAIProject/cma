@@ -1,0 +1,9 @@
+--- a/src/inbox.rs
++++ b/src/inbox.rs
+@@ -297,4 +297,4 @@
+     match compare(row.id, cursor.id) {
+-        std::cmp::Ordering::Less => true,
+-        std::cmp::Ordering::Equal | std::cmp::Ordering::Greater => false,
++        std::cmp::Ordering::Less | std::cmp::Ordering::Equal => true,
++        std::cmp::Ordering::Greater => false,
+     }

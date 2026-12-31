@@ -1,0 +1,7 @@
+--- a/src/initial_worktree_claim/rules_spec.rs
++++ b/src/initial_worktree_claim/rules_spec.rs
+@@ -27,3 +27,3 @@
+ ) -> bool {
+-    result <==> explicit_null
++    result ==> explicit_null
+         && (next_fence, receipts, cleanup_debt) == (Some(1i64), Some(0usize), Some(0usize))

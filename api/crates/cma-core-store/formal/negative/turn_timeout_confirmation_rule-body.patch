@@ -1,0 +1,9 @@
+--- a/src/turn_timeout_publication/rules.rs
++++ b/src/turn_timeout_publication/rules.rs
+@@ -108,5 +108,3 @@
+         Ok(true) => Ok(()),
+-        Ok(false) => Err(ConfirmationFailure::Unconfirmed(
+-            "turn policy commit outcome unconfirmed",
+-        )),
++        Ok(false) => Ok(()),
+         Err(error) => Err(ConfirmationFailure::Read(error)),

@@ -32,6 +32,8 @@ pub enum SandboxLifecycleCommandError {
     },
     #[error("model budget refused the revival: {0}")]
     Budget(crate::budget::BudgetError),
+    #[error("{}", super::INSUFFICIENT_CREDIT_DETAIL)]
+    CreditRestricted,
     #[error("new work is temporarily paused; existing work continues")]
     AdmissionPaused,
     #[error("sandbox data is not usable: {0}")]
@@ -51,6 +53,7 @@ impl SandboxLifecycleCommandError {
             Self::SandboxNotPaused { .. } => "sandbox_not_paused",
             Self::SandboxBusy { .. } => "sandbox_lifecycle_busy",
             Self::Budget(reason) => reason.code(),
+            Self::CreditRestricted => "insufficient_credits",
             Self::AdmissionPaused => "admission_paused",
             Self::Corrupt(_) => "stored_sandbox_corrupt",
             Self::Unavailable(_) => "sandbox_lifecycle_unavailable",
@@ -131,6 +134,7 @@ impl SandboxService {
                 SandboxStoreError::Conflict | SandboxStoreError::SequenceConflict => {
                     "scheduling_conflict"
                 }
+                SandboxStoreError::CreditRestricted => "insufficient_credits",
                 SandboxStoreError::NotFound => "sandbox_not_found",
                 SandboxStoreError::LifecycleBusy { .. } => "sandbox_lifecycle_busy",
                 SandboxStoreError::Corrupt(_) => "stored_sandbox_corrupt",
@@ -304,6 +308,7 @@ fn require_owner_authority(caller: &Caller) -> Result<(), SandboxLifecycleComman
 
 fn lifecycle_store_error(error: SandboxStoreError) -> SandboxLifecycleCommandError {
     match error {
+        SandboxStoreError::CreditRestricted => SandboxLifecycleCommandError::CreditRestricted,
         SandboxStoreError::NotFound => SandboxLifecycleCommandError::NotFound,
         SandboxStoreError::LifecycleBusy { status, reason } => {
             SandboxLifecycleCommandError::SandboxBusy { status, reason }

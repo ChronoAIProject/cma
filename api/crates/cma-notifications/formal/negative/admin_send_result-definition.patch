@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -84,3 +84,3 @@
+         AdminSend::NoRecipients => authorized && confirmed && observed.recipients == 0,
+-        AdminSend::Insert { audience } => authorized && confirmed && observed.recipients > 0
++        AdminSend::Insert { audience } => authorized && preview_matches && observed.recipients > 0
+             && same_audience(audience, observed.audience),

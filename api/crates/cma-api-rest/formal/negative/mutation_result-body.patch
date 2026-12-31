@@ -1,0 +1,7 @@
+--- a/src/rest/notifications/inbox.rs
++++ b/src/rest/notifications/inbox.rs
+@@ -363,3 +363,3 @@
+         Ok(Some(_)) => Ok(()),
+-        Ok(None) => Err(None),
++        Ok(None) => Ok(()),
+         Err(error) => Err(Some(error)),

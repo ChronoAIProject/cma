@@ -1,0 +1,7 @@
+--- a/src/service_spec.rs
++++ b/src/service_spec.rs
+@@ -114,3 +114,3 @@
+     match result {
+-        Some(actual) => id@ != "inbox_sequence"@ && actual@ == id@,
++        Some(actual) => actual@ == id@,
+         None => id@ == "inbox_sequence"@,

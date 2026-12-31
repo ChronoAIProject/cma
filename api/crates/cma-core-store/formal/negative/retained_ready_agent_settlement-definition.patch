@@ -1,0 +1,11 @@
+--- a/src/retained_revive_agents/rules_spec.rs
++++ b/src/retained_revive_agents/rules_spec.rs
+@@ -53,7 +53,7 @@
+             ReadyAgentSettlement::Record { operation_id, fence } =>
+                 needed && authorized
+                     && operation_id@ == lease->0.operation.id@
+-                    && fence == lease->0.fence,
++                    && fence <= lease->0.fence,
+         }
+     }
+ 

@@ -1,0 +1,6 @@
+--- a/src/sandbox_transaction_validation/rules.rs
++++ b/src/sandbox_transaction_validation/rules.rs
+@@ -134,3 +134,2 @@
+         || current.owner != requested.owner
+-        || current.sandbox_id != requested.sandbox_id
+     {

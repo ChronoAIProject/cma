@@ -1,0 +1,7 @@
+--- a/src/create_rollback/terminal_custody_spec.rs
++++ b/src/create_rollback/terminal_custody_spec.rs
+@@ -49,3 +49,3 @@
+             (Some(top), Some(inner)) => match result {
+-                Ok(tag) => tag == top && top@ == inner@,
++                Ok(tag) => tag == top,
+                 Err(error) => error is Disagrees && top@ != inner@,

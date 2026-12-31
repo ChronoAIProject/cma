@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_gate_rules.rs
++++ b/src/agent_log_segments/writer_gate_rules.rs
+@@ -131,3 +131,3 @@
+         && revision >= 1
+-        && admission >= 0
++        && admission >= -1
+ }

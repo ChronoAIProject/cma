@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/transcript_materialize/header_spec.rs
++++ b/src/agent_log_segments/transcript_materialize/header_spec.rs
+@@ -30,3 +30,3 @@
+ pub open spec fn transcript_metadata_matches_rule(turn: u64, observed: u64, result: bool) -> bool {
+-    result <==> (observed as int - turn as int == 0)
++    (observed as int - turn as int == 0) ==> result
+ }

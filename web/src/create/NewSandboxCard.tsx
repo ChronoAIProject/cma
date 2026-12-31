@@ -1,3 +1,4 @@
+import { CreditTopUpAction } from '../usage/CreditTopUpAction';
 import { Presence } from '../ui/Presence';
 import { useContext, useRef, useState } from 'react';
 import { checkCreateAccount } from '../auth/createAccount';
@@ -221,7 +222,8 @@ function SandboxCard({
           {command.failure === undefined ||
           (command.failure.credentialSetupRequired && accountChecked) ? null : (
             <p className="create-error" role="alert">
-              {command.failure.message}
+              {command.failure.message}{' '}
+              <CreditTopUpAction page={command.failure.creditRecoveryPage} />
             </p>
           )}
         </Presence>

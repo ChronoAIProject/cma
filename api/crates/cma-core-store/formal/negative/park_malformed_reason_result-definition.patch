@@ -1,0 +1,7 @@
+--- a/src/agent_commands/reconciliation_park/write_plan_spec.rs
++++ b/src/agent_commands/reconciliation_park/write_plan_spec.rs
+@@ -90,3 +90,3 @@
+ pub open spec fn park_malformed_reason_result(retained_target_loss: Option<Reason>, result: Reason) -> bool {
+-    &&& (retained_target_loss.is_some() ==> result == Reason::InvalidEvidence)
++    &&& (retained_target_loss.is_some() ==> (result == Reason::InvalidEvidence || result == Reason::MalformedEnvelope))
+     &&& (retained_target_loss.is_none() ==> result == Reason::MalformedEnvelope)

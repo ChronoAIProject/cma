@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/lease_choice_spec.rs
++++ b/src/workspace_worker_store/scoped_evidence/lease_choice_spec.rs
+@@ -18,3 +18,3 @@
+ ) -> bool {
+-    result == (match plan {
++    (plan is Resume && result == Err(())) || result == (match plan {
+         LeasePlan::Replace(lease) => Ok(Some(lease)),

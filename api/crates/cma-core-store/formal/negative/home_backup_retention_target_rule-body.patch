@@ -1,0 +1,7 @@
+--- a/src/home_backups/retention_rules.rs
++++ b/src/home_backups/retention_rules.rs
+@@ -80,3 +80,3 @@
+             {
+-                return Ok(HomeBackupRetentionTarget::Replace(row));
++                return Ok(HomeBackupRetentionTarget::Skip);
+             }

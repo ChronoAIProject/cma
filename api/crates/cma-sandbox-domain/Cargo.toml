@@ -313,6 +313,8 @@ items = [
     "status::WorktreeStatus::Removing",
     "status::WorktreeStatus::name",
     "status::WorktreeStatus::transition",
+    "status::sandbox_status_form",
+    "status::stored_sandbox_status",
 ]
 
 [[package.metadata.cma.does]]
@@ -348,6 +350,35 @@ items = [
     "admission::AdmissionState::new",
     "admission::AdmissionState::sandbox",
     "admission::classify_request",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define Agent Manager membership observations, protocol compatibility, and claim capacity."
+items = [
+    "ownership",
+    "ownership::PROTOCOL_VERSION",
+    "ownership::Member",
+    "ownership::Member::instance_id",
+    "ownership::Member::protocol",
+    "ownership::Member::relay_address",
+    "ownership::Member::expires_at_ms",
+    "ownership::Member::draining",
+    "ownership::Member::owned_agents",
+    "ownership::Member::max_owned_agents",
+    "ownership::Member::is_live",
+    "ownership::Member::can_claim",
+    "ownership::Membership",
+    "ownership::Membership::now_ms",
+    "ownership::Membership::members",
+    "ownership::Membership::require_compatible",
+    "ownership::OwnershipError",
+    "ownership::OwnershipError::Stale",
+    "ownership::OwnershipError::IncompatibleProtocol",
+    "ownership::OwnershipError::Invalid",
+    "ownership::OwnershipError::Invalid::0",
+    "ownership::OwnershipError::Unavailable",
+    "ownership::OwnershipError::Unavailable::0",
 ]
 
 [[package.metadata.cma.does]]
@@ -403,6 +434,7 @@ items = [
     "lease::ActiveOpLease",
     "lease::ActiveOpLease::LEASE_DURATION",
     "lease::ActiveOpLease::RENEWAL_INTERVAL",
+    "lease::ActiveOpLease::confirms_rollback_of",
     "lease::ActiveOpLease::deadline_at_ms",
     "lease::ActiveOpLease::effect_keys",
     "lease::ActiveOpLease::lease_until_ms",
@@ -415,7 +447,9 @@ items = [
     "lease::ActiveOpLease::reacquire_expired",
     "lease::ActiveOpLease::renew",
     "lease::ActiveOpLease::renews",
+    "lease::ActiveOpLease::confirms_rollback_of",
     "lease::ActiveOpLease::successor",
+    "lease::ActiveOpLease::is_admission_successor",
     "lease::ActiveOpLease::take_over",
     "lease::MajorOpKind",
     "lease::MajorOpKind::ClaimPreparedSandbox",
@@ -441,6 +475,8 @@ items = [
 check = "exports"
 text = "Decide exact command replay and live lane claim authority under a retained command ledger."
 items = [
+    "answer_context",
+    "answer_context::answer_context_coordinates_valid",
     "command_parent",
     "command_parent::BindingAdmission",
     "command_parent::BindingAdmission::agent_id",
@@ -699,6 +735,148 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Decide whether a starting Agent has runtime effects and how it fails."
+items = [
+    "agent_transition",
+    "agent_transition::AgentRuntimeEffects",
+    "agent_transition::AgentRuntimeEffects::active_turn",
+    "agent_transition::AgentRuntimeEffects::cleanup_debt",
+    "agent_transition::AgentRuntimeEffects::conversation_id",
+    "agent_transition::AgentRuntimeEffects::live_skills",
+    "agent_transition::AgentRuntimeEffects::operation",
+    "agent_transition::AgentRuntimeEffects::queued_messages",
+    "agent_transition::AgentRuntimeEffects::ready_at",
+    "agent_transition::AgentRuntimeEffects::resolved_skills",
+    "agent_transition::AgentRuntimeEffects::runtime_generation",
+    "agent_transition::AgentRuntimeEffects::warm_conversation_id",
+    "agent_transition::AgentRuntimeEffects::work_receipts",
+    "agent_transition::admit_agent_failure",
+    "agent_transition::next_agent_revision",
+    "agent_transition::no_agent_runtime_effects",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether a retained Home, its claim and its unpublished runtime allow another runtime."
+items = [
+    "home_recovery",
+    "home_recovery::claim_is_retained",
+    "home_recovery::home_recovery_valid",
+    "home_recovery::native_claim_source",
+    "home_recovery::received_claim_named",
+    "home_recovery::resume_notice_valid",
+    "home_recovery::unpublished_runtime_stopped",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which pinned Agent profiles of a Ready Workspace still wait for an Agent."
+items = [
+    "profile_roster",
+    "profile_roster::ProfileAdmission",
+    "profile_roster::ProfileAdmission::Other",
+    "profile_roster::ProfileAdmission::Position",
+    "profile_roster::ProfileAdmission::Position::index",
+    "profile_roster::ProfileAdmission::Position::key",
+    "profile_roster::ProfileAdmission::Trigger",
+    "profile_roster::ProfileAgent",
+    "profile_roster::ProfileAgent::admission",
+    "profile_roster::ProfileAgent::creation_key",
+    "profile_roster::ProfileAgent::profile",
+    "profile_roster::ProfileAgent::workspace",
+    "profile_roster::ProfilePin",
+    "profile_roster::ProfilePin::id",
+    "profile_roster::ProfilePin::revision",
+    "profile_roster::first_profile_pin",
+    "profile_roster::profile_pin_filled",
+    "profile_roster::profile_pins_pending",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the stored repository credential requirement shared by Sandbox creation and connection checks."
+items = [
+    "RepositoryCredentialRequirement",
+    "RepositoryCredentialRequirement::PrivateRepositoryRead",
+    "RepositoryCredentialRequirement::PublicRepositoryWrite",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the count and UTF-8 byte spelling of a supplied Agent access service selection."
+items = ["validate_access_services"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the shared Sandbox credential prerequisite errors and their public codes."
+items = [
+    "SandboxCredentialPrerequisiteError",
+    "SandboxCredentialPrerequisiteError::ConnectionsRequired",
+    "SandboxCredentialPrerequisiteError::ConnectionsRequired::services",
+    "SandboxCredentialPrerequisiteError::SetupRequired",
+    "SandboxCredentialPrerequisiteError::Unavailable",
+    "SandboxCredentialPrerequisiteError::Unavailable::0",
+    "SandboxCredentialPrerequisiteError::code",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate persisted Agent first-message text, timing and delivery state."
+items = [
+    "first_message_shape",
+    "first_message_shape::FirstMessageDelivery",
+    "first_message_shape::FirstMessageDelivery::Queued",
+    "first_message_shape::FirstMessageDelivery::DispatchFenced",
+    "first_message_shape::FirstMessageDelivery::WriteConfirmed",
+    "first_message_shape::FirstMessageDelivery::ExecutionObserved",
+    "first_message_shape::FirstMessageDelivery::Completed",
+    "first_message_shape::FirstMessageDelivery::Failed",
+    "first_message_shape::FirstMessageDelivery::RecoveryRequired",
+    "first_message_shape::FirstMessageFailureShape",
+    "first_message_shape::FirstMessageFailureShape::code",
+    "first_message_shape::FirstMessageFailureShape::detail",
+    "first_message_shape::FirstMessageFailureShape::retryable",
+    "first_message_shape::FirstMessageFailureShape::occurred_at",
+    "first_message_shape::FirstMessageShape",
+    "first_message_shape::FirstMessageShape::state",
+    "first_message_shape::FirstMessageShape::attempt",
+    "first_message_shape::FirstMessageShape::recovery_generation",
+    "first_message_shape::FirstMessageShape::fence_sequence",
+    "first_message_shape::FirstMessageShape::dispatch_generation",
+    "first_message_shape::FirstMessageShape::turn_sequence",
+    "first_message_shape::FirstMessageShape::dispatch_fenced_at",
+    "first_message_shape::FirstMessageShape::write_confirmed_at",
+    "first_message_shape::FirstMessageShape::execution_observed_at",
+    "first_message_shape::FirstMessageShape::completed_at",
+    "first_message_shape::FirstMessageShape::failed_at",
+    "first_message_shape::FirstMessageShape::failure",
+    "first_message_shape::FirstMessageRecordView",
+    "first_message_shape::FirstMessageRecordView::origin_key",
+    "first_message_shape::FirstMessageRecordView::text",
+    "first_message_shape::FirstMessageRecordView::payload_sha256",
+    "first_message_shape::FirstMessageRecordView::queued_at",
+    "first_message_shape::FirstMessageRecordView::delivery",
+    "first_message_shape::MAX_FIRST_MESSAGE_BYTES",
+    "first_message_shape::MAX_FIRST_MESSAGE_ORIGIN_KEY_BYTES",
+    "first_message_shape::valid_first_message_text",
+    "first_message_shape::FirstMessageFormat",
+    "first_message_shape::FirstMessageFormat::Record",
+    "first_message_shape::FirstMessageFormat::Record::0",
+    "first_message_shape::FirstMessageFormat::Record::1",
+    "first_message_shape::FirstMessageFormat::Failure",
+    "first_message_shape::FirstMessageFormat::Failure::0",
+    "first_message_shape::FirstMessageStartupStep",
+    "first_message_shape::FirstMessageStartupStep::Fail",
+    "first_message_shape::FirstMessageStartupStep::Refuse",
+    "first_message_shape::FirstMessageStartupStep::Retain",
+    "first_message_shape::first_message_startup_step",
+    "first_message_shape::first_message_unattempted",
+    "first_message_shape::valid_first_message_format",
+    "first_message_shape::valid_first_message_shape",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Validate a connection identifier and require its selected service to belong to the supplied scope."
 items = [
     "connection_scope",
@@ -707,10 +885,100 @@ items = [
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Compare retained runtime custody and validate boot identity without changing the persisted binding."
+items = [
+    "runtime_binding",
+    "runtime_binding::RuntimeBinding",
+    "runtime_binding::RuntimeBinding::valid_boot_id",
+    "runtime_binding::RuntimeBinding::same_environment",
+    "runtime_binding::same_runtime_binding",
+    "runtime_binding::runtime_generation_successor_allowed",
+    "runtime_binding::RuntimeBinding::boot_id",
+    "runtime_binding::RuntimeBinding::bound_at",
+    "runtime_binding::RuntimeBinding::provision_generation",
+    "runtime_binding::RuntimeBinding::runtime_id",
+    "runtime_binding::RuntimeBinding::runtime_version",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the original attachment, retained generation and optional pause notice."
+items = [
+    "home_recovery",
+    "home_recovery::home_recovery_valid",
+    "home_recovery::resume_notice_valid",
+    "home_recovery::retained_runtime",
+    "home_recovery::revive_holds_home",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which numbered operation a Sandbox state still holds."
+items = ["sandbox_operation", "sandbox_operation::operation_owns_work"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide which pinned Agent profiles of a Ready Workspace still wait for an Agent."
+items = [
+    "profile_roster",
+    "profile_roster::ProfileAdmission",
+    "profile_roster::ProfileAdmission::Other",
+    "profile_roster::ProfileAdmission::Position",
+    "profile_roster::ProfileAdmission::Position::index",
+    "profile_roster::ProfileAdmission::Position::key",
+    "profile_roster::ProfileAdmission::Trigger",
+    "profile_roster::ProfileAgent",
+    "profile_roster::ProfileAgent::admission",
+    "profile_roster::ProfileAgent::creation_key",
+    "profile_roster::ProfileAgent::profile",
+    "profile_roster::ProfileAgent::workspace",
+    "profile_roster::ProfilePin",
+    "profile_roster::ProfilePin::id",
+    "profile_roster::ProfilePin::revision",
+    "profile_roster::first_profile_pin",
+    "profile_roster::profile_pin_filled",
+    "profile_roster::profile_pins_pending",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Name an immutable profile by its ID and revision."
+items = [
+    "profiles",
+    "profiles::AgentProfileRef",
+    "profiles::ProfileRef",
+    "profiles::ProfileRef::id",
+    "profiles::ProfileRef::new",
+    "profiles::ProfileRef::revision",
+    "profiles::SandboxProfileRef",
+    "profiles::WorkspaceProfileRef",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Decide which cleaned Agent title and exact owner preference can be stored together at creation."
 items = [
     "agent_creation_title",
     "agent_creation_title::creation_title",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether a stored Sandbox still has the authority that an effect was started with."
+items = [
+    "mutation_guard",
+    "mutation_guard::SandboxCustody",
+    "mutation_guard::SandboxCustody::id",
+    "mutation_guard::SandboxCustody::owner",
+    "mutation_guard::SandboxCustody::revision",
+    "mutation_guard::SandboxCustody::status",
+    "mutation_guard::SandboxCustody::lease",
+    "mutation_guard::SandboxCustody::runtime",
+    "mutation_guard::SandboxCustody::background_checkpoint",
+    "mutation_guard::SandboxCustody::checkpoint_high_water",
+    "mutation_guard::same_record",
+    "mutation_guard::lease_unchanged",
+    "mutation_guard::custody_unchanged",
 ]
 
 [[package.metadata.cma.does]]
@@ -728,7 +996,7 @@ text = "Use only supplied domain values. Membership selection, clock sampling, s
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Use the shared lifecycle, admission, placement, authorization, capacity, and retention rules from the named consumers."
-crates = ["cma-access", "cma-core-store", "cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-pools", "cma-usage", "layer2-core"]
+crates = ["cma-access", "cma-connections", "cma-core-store", "cma-conversation-domain", "cma-conversation-service", "cma-operation-runner", "cma-ops", "cma-pools", "cma-trigger", "cma-usage", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "callers"
@@ -765,3 +1033,311 @@ instead = ["layer3-adapter", "layer1-public"]
 check = "person"
 text = "Use layer2-core for atomic claim, renewal, and effect publication through the store ports."
 instead = ["layer2-core"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define the persisted resource share change vocabulary."
+items = [
+    "share_change",
+    "share_change::ShareChange",
+    "share_change::ShareChange::Create",
+    "share_change::ShareChange::Create::mode",
+    "share_change::ShareChange::Create::target_org_id",
+    "share_change::ShareChange::CreateLink",
+    "share_change::ShareChange::CreateLink::audience",
+    "share_change::ShareChange::CreateLink::mode",
+    "share_change::ShareChange::CreateLink::token_sha256",
+    "share_change::ShareChange::RedeemLink",
+    "share_change::ShareChange::RedeemLink::share_id",
+    "share_change::ShareChange::RedeemLink::subject",
+    "share_change::ShareChange::RedeemLink::token_sha256",
+    "share_change::ShareChange::Revoke",
+    "share_change::ShareChange::Revoke::share_id",
+    "share_change::ShareChange::SetMode",
+    "share_change::ShareChange::SetMode::mode",
+    "share_change::ShareChange::SetMode::share_id",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify the exact profile child, retained receiver and Lifecycle Create lease during Workspace bootstrap."
+items = [
+    "workspace_bootstrap",
+    "workspace_bootstrap::BootstrapParent",
+    "workspace_bootstrap::BootstrapParent::credential_delivered",
+    "workspace_bootstrap::BootstrapParent::lifecycle",
+    "workspace_bootstrap::BootstrapParent::owner",
+    "workspace_bootstrap::BootstrapParent::profiles",
+    "workspace_bootstrap::BootstrapParent::sandbox_id",
+    "workspace_bootstrap::BootstrapParent::status",
+    "workspace_bootstrap::BootstrapRuntime",
+    "workspace_bootstrap::BootstrapRuntime::binding",
+    "workspace_bootstrap::BootstrapRuntime::high_water",
+    "workspace_bootstrap::BootstrapRuntime::home",
+    "workspace_bootstrap::BootstrapUse",
+    "workspace_bootstrap::BootstrapUse::Inspect",
+    "workspace_bootstrap::BootstrapUse::Prepare",
+    "workspace_bootstrap::BootstrapWorkspace",
+    "workspace_bootstrap::BootstrapWorkspace::failed",
+    "workspace_bootstrap::BootstrapWorkspace::has_work_lease",
+    "workspace_bootstrap::BootstrapWorkspace::owner",
+    "workspace_bootstrap::BootstrapWorkspace::profile_id",
+    "workspace_bootstrap::BootstrapWorkspace::profile_revision",
+    "workspace_bootstrap::BootstrapWorkspace::profile_slot",
+    "workspace_bootstrap::BootstrapWorkspace::removed",
+    "workspace_bootstrap::BootstrapWorkspace::sandbox_id",
+    "workspace_bootstrap::BootstrapWorkspace::status",
+    "workspace_bootstrap::LifecycleBootstrap",
+    "workspace_bootstrap::LifecycleBootstrap::failed",
+    "workspace_bootstrap::LifecycleBootstrap::has_suspension",
+    "workspace_bootstrap::LifecycleBootstrap::lease",
+    "workspace_bootstrap::LifecycleBootstrap::origin_operation",
+    "workspace_bootstrap::LifecycleBootstrap::retired",
+    "workspace_bootstrap::is_create_lease_id",
+    "workspace_bootstrap::lifecycle_bootstrap_allows",
+    "workspace_bootstrap::workspace_bootstrap_allows",
+    "workspace_bootstrap::workspace_profile_slot_matches",
+
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind owner Credit Pause to its restriction episode and decide Interrupt authorization and cohort readiness."
+items = [
+    "owner_pause",
+    "owner_pause::CreditPauseEpisode",
+    "owner_pause::CreditPauseEpisode::key",
+    "owner_pause::OwnerPauseCause",
+    "owner_pause::OwnerPauseCause::CreditStop",
+    "owner_pause::credit_pause_cause",
+    "owner_pause::credit_pause_episode_matches",
+    "owner_pause::CreditDrainState",
+    "owner_pause::CreditDrainState::Clear",
+    "owner_pause::CreditDrainState::Pending",
+    "owner_pause::CreditDrainStep",
+    "owner_pause::CreditDrainStep::Continue",
+    "owner_pause::CreditDrainStep::StandingUnconfirmed",
+    "owner_pause::CreditDrainStep::TargetChanged",
+    "owner_pause::CreditInterruptProgress",
+    "owner_pause::CreditInterruptProgress::Pending",
+    "owner_pause::CreditInterruptProgress::Settled",
+    "owner_pause::CreditInterruptProgress::StandingUnconfirmed",
+    "owner_pause::CreditInterruptProgress::TargetChanged",
+    "owner_pause::credit_active_turns",
+    "owner_pause::credit_drain_step",
+    "owner_pause::CreditPauseCoordinates",
+    "owner_pause::CreditPauseCoordinates::payer",
+    "owner_pause::CreditPauseCoordinates::sandbox",
+    "owner_pause::CreditPauseCoordinates::created_at",
+    "owner_pause::CreditPauseCoordinates::generation",
+    "owner_pause::CreditPauseSnapshot",
+    "owner_pause::CreditPauseSnapshot::payer",
+    "owner_pause::CreditPauseSnapshot::sandbox",
+    "owner_pause::CreditPauseSnapshot::created_at",
+    "owner_pause::CreditPauseSnapshot::status",
+    "owner_pause::CreditPauseSnapshot::retired_at",
+    "owner_pause::CreditPauseSnapshot::generation",
+    "owner_pause::CreditPauseSnapshot::generation_high_water",
+    "owner_pause::credit_pause_target_matches",
+    "owner_pause::credit_interrupt_target_matches",
+    "owner_pause::CreditInterruptRejection",
+    "owner_pause::CreditInterruptRejection::AuthorityRevoked",
+    "owner_pause::CreditInterruptRejection::QueueTimeout",
+    "owner_pause::CreditInterruptRejection::Other",
+    "owner_pause::credit_interrupt_retryable",
+    "owner_pause::CreditDispatchRoute",
+    "owner_pause::CreditDispatchRoute::Ordinary",
+    "owner_pause::CreditDispatchRoute::ReadReservation",
+    "owner_pause::CreditDispatchRoute::Credit",
+    "owner_pause::CreditDispatchRoute::Refuse",
+    "owner_pause::credit_dispatch_route",
+    "owner_pause::credit_dispatch_write_accepted",
+    "owner_pause::CreditPauseAgentBirth",
+    "owner_pause::CreditPauseAgentBirth::agent",
+    "owner_pause::CreditPauseAgentBirth::created_at",
+    "owner_pause::CreditPauseCohortMember",
+    "owner_pause::CreditPauseCohortMember::payer",
+    "owner_pause::CreditPauseCohortMember::sandbox",
+    "owner_pause::CreditPauseCohortMember::birth",
+    "owner_pause::CreditPauseCohortMember::ready",
+    "owner_pause::CreditPauseCohort",
+    "owner_pause::CreditPauseCohort::WrongLineage",
+    "owner_pause::CreditPauseCohort::Pending",
+    "owner_pause::CreditPauseCohort::Ready",
+    "owner_pause::credit_pause_cohort",
+    "owner_pause::episode_receipts",
+    "owner_pause::episode_receipts::CreditEpisodeReceipt",
+    "owner_pause::episode_receipts::CreditEpisodeReceipt::agent",
+    "owner_pause::episode_receipts::CreditEpisodeReceipt::born_at",
+    "owner_pause::episode_receipts::CreditEpisodeReceipt::turn",
+    "owner_pause::episode_receipts::CreditEpisodeReceipt::generation",
+    "owner_pause::episode_receipts::CreditEpisodeReceiptRoute",
+    "owner_pause::episode_receipts::CreditEpisodeReceiptRoute::WrongPayer",
+    "owner_pause::episode_receipts::CreditEpisodeReceiptRoute::UndispatchedRefusal",
+    "owner_pause::episode_receipts::CreditEpisodeReceiptRoute::ReceiptChanged",
+    "owner_pause::episode_receipts::CreditEpisodeReceiptRoute::ConsumeReceipt",
+    "owner_pause::episode_receipts::CreditEpisodeReceiptRoute::UnlistedControl",
+    "owner_pause::episode_receipts::CreditEpisodeEvidence",
+    "owner_pause::episode_receipts::CreditEpisodeEvidence::Cutoff",
+    "owner_pause::episode_receipts::CreditEpisodeEvidence::TerminalSource",
+    "owner_pause::episode_receipts::CreditEpisodeEvidence::Pending",
+    "owner_pause::episode_receipts::credit_episode_receipt_route",
+    "owner_pause::episode_receipts::credit_episode_evidence",
+    "owner_pause::episode_receipts::credit_episode_expectations_distinct",
+    "owner_pause::episode_receipts::credit_episode_expectations_complete",
+    "owner_pause::interrupt_authority",
+    "owner_pause::interrupt_authority::CreditInterruptMarker",
+    "owner_pause::interrupt_authority::CreditInterruptMarker::Ordinary",
+    "owner_pause::interrupt_authority::CreditInterruptMarker::Credit",
+    "owner_pause::interrupt_authority::CreditInterruptMarker::Corrupt",
+    "owner_pause::interrupt_authority::credit_interrupt_marker",
+    "owner_pause::interrupt_authority::CreditInterruptIdentity",
+    "owner_pause::interrupt_authority::CreditInterruptFacts",
+    "owner_pause::interrupt_authority::credit_interrupt_identity_matches",
+    "owner_pause::interrupt_authority::credit_interrupt_candidate_matches",
+    "owner_pause::interrupt_authority::credit_interrupt_live_custody",
+    "owner_pause::interrupt_authority::credit_interrupt_live_source_matches",
+    "owner_pause::interrupt_authority::CreditInterruptIdentity::source_reference",
+    "owner_pause::interrupt_authority::CreditInterruptIdentity::command",
+    "owner_pause::interrupt_authority::CreditInterruptIdentity::authority",
+    "owner_pause::interrupt_authority::CreditInterruptIdentity::correlation",
+    "owner_pause::interrupt_authority::CreditInterruptIdentity::key_digest",
+    "owner_pause::interrupt_authority::CreditInterruptIdentity::policy",
+    "owner_pause::interrupt_authority::CreditInterruptFacts::valid_episode",
+    "owner_pause::interrupt_authority::CreditInterruptFacts::interrupt",
+    "owner_pause::interrupt_authority::CreditInterruptFacts::owner",
+    "owner_pause::interrupt_authority::CreditInterruptFacts::payer",
+    "owner_pause::interrupt_authority::CreditInterruptFacts::actor",
+    "owner_pause::interrupt_authority::CreditInterruptFacts::internal_subject",
+    "owner_pause::interrupt_authority::CreditInterruptFacts::api_source",
+    "owner_pause::interrupt_authority::CreditInterruptFacts::has_grant",
+    "owner_pause::interrupt_authority::CreditInterruptFacts::has_replay_principal",
+    "owner_pause::interrupt_authority::CreditInterruptLookupFailure",
+    "owner_pause::interrupt_authority::CreditInterruptLookupFailure::StaleClaim",
+    "owner_pause::interrupt_authority::CreditInterruptLookupFailure::Conflict",
+    "owner_pause::interrupt_authority::CreditInterruptLookupFailure::NotFound",
+    "owner_pause::interrupt_authority::CreditInterruptLookupFailure::Corrupt",
+    "owner_pause::interrupt_authority::CreditInterruptLookupFailure::Other",
+    "owner_pause::interrupt_authority::CreditInterruptLookupError",
+    "owner_pause::interrupt_authority::CreditInterruptLookupError::Conflict",
+    "owner_pause::interrupt_authority::CreditInterruptLookupError::NotFound",
+    "owner_pause::interrupt_authority::CreditInterruptLookupError::Corrupt",
+    "owner_pause::interrupt_authority::CreditInterruptLookupError::Unavailable",
+    "owner_pause::interrupt_authority::credit_interrupt_lookup_error",
+    "owner_pause::interrupt_reservation",
+    "owner_pause::CreditStopTarget",
+    "owner_pause::CreditStopTarget::sandbox",
+    "owner_pause::CreditStopTarget::sandbox_created_at",
+    "owner_pause::CreditStopTarget::runtime_generation",
+    "owner_pause::CreditStopTarget::action",
+    "owner_pause::interrupt_reservation::credit_interrupt_saved_target_matches",
+    "owner_pause::interrupt_reservation::credit_interrupt_personal_policy",
+    "owner_pause::interrupt_reservation::credit_interrupt_apply_effect",
+    "owner_pause::interrupt_reservation::CreditInterruptApplyResult",
+    "owner_pause::interrupt_reservation::CreditInterruptApplyResult::Existing",
+    "owner_pause::interrupt_reservation::CreditInterruptApplyResult::NotAdmitted",
+    "owner_pause::interrupt_reservation::CreditInterruptApplyResult::Missing",
+    "owner_pause::interrupt_reservation::CreditInterruptApplyResult::MissingAfterOutputAdvance",
+    "owner_pause::interrupt_reservation::CreditInterruptApplyEffect",
+    "owner_pause::interrupt_reservation::CreditInterruptApplyEffect::StagedPending",
+    "owner_pause::interrupt_reservation::CreditInterruptApplyEffect::StandingUnconfirmed",
+    "owner_pause::interrupt_reservation::CreditInterruptApplyEffect::Corrupt",
+    "owner_pause::interrupt_reservation::CreditInterruptAttempt",
+    "owner_pause::interrupt_reservation::CreditInterruptAttempt::completed",
+    "owner_pause::interrupt_reservation::CreditInterruptAttempt::undispatched_refusal",
+    "owner_pause::interrupt_reservation::CreditInterruptAttempt::attempt",
+    "owner_pause::interrupt_reservation::CreditInterruptAttempt::receipt",
+    "owner_pause::interrupt_reservation::CreditInterruptAttempt::source",
+    "owner_pause::interrupt_reservation::CreditInterruptReservationStep",
+    "owner_pause::interrupt_reservation::CreditInterruptReservationStep::Replay",
+    "owner_pause::interrupt_reservation::CreditInterruptReservationStep::Reserve",
+    "owner_pause::interrupt_reservation::CreditInterruptReservationStep::Pending",
+    "owner_pause::interrupt_reservation::CreditInterruptReservationStep::AttemptExhausted",
+    "owner_pause::interrupt_reservation::credit_interrupt_reservation_step",
+    "owner_pause::interrupt_reservation::CreditInterruptSourceCount",
+    "owner_pause::interrupt_reservation::CreditInterruptSourceCount::Missing",
+    "owner_pause::interrupt_reservation::CreditInterruptSourceCount::Single",
+    "owner_pause::interrupt_reservation::CreditInterruptSourceCount::Conflicting",
+    "owner_pause::interrupt_reservation::credit_interrupt_source_count",
+    "owner_pause::interrupt_reservation::credit_interrupt_source_matches",
+    "owner_pause::stop_commit",
+    "owner_pause::stop_commit::CreditPauseStage",
+    "owner_pause::stop_commit::CreditPauseStage::NoWrite",
+    "owner_pause::stop_commit::CreditPauseStage::Staged",
+    "owner_pause::stop_commit::CreditPauseFailure",
+    "owner_pause::stop_commit::CreditPauseFailure::Conflict",
+    "owner_pause::stop_commit::CreditPauseFailure::Driver",
+    "owner_pause::stop_commit::CreditPauseFailure::Domain",
+    "owner_pause::stop_commit::CreditPauseTransaction",
+    "owner_pause::stop_commit::CreditPauseTransaction::AbortWithProgress",
+    "owner_pause::stop_commit::CreditPauseTransaction::AbortAndWait",
+    "owner_pause::stop_commit::CreditPauseTransaction::AbortAndPropagate",
+    "owner_pause::stop_commit::CreditPauseTransaction::Commit",
+    "owner_pause::stop_commit::credit_pause_transaction",
+    "owner_pause::stop_commit::CreditStopWrite",
+    "owner_pause::stop_commit::CreditStopWrite::Interrupt",
+    "owner_pause::stop_commit::CreditStopWrite::Pause",
+    "owner_pause::stop_commit::CreditStopCommit",
+    "owner_pause::stop_commit::CreditStopCommit::Committed",
+    "owner_pause::stop_commit::CreditStopCommit::Retry",
+    "owner_pause::stop_commit::CreditStopCommit::Unknown",
+    "owner_pause::stop_commit::CreditStopCommit::Failed",
+    "owner_pause::stop_commit::CreditStopCommitEffect",
+    "owner_pause::stop_commit::CreditStopCommitEffect::Notify",
+    "owner_pause::stop_commit::CreditStopCommitEffect::Pending",
+    "owner_pause::stop_commit::CreditStopCommitEffect::ConfirmPause",
+    "owner_pause::stop_commit::CreditStopCommitEffect::Unavailable",
+    "owner_pause::stop_commit::CreditInterruptAdmissionEffect",
+    "owner_pause::stop_commit::CreditInterruptAdmissionEffect::Commit",
+    "owner_pause::stop_commit::CreditInterruptAdmissionEffect::Retain",
+    "owner_pause::stop_commit::CreditInterruptBodyError",
+    "owner_pause::stop_commit::CreditInterruptBodyError::Changed",
+    "owner_pause::stop_commit::CreditInterruptBodyError::Busy",
+    "owner_pause::stop_commit::CreditInterruptBodyError::Unavailable",
+    "owner_pause::stop_commit::CreditInterruptBodyFailure",
+    "owner_pause::stop_commit::CreditInterruptBodyFailure::NotFound",
+    "owner_pause::stop_commit::CreditInterruptBodyFailure::StaleClaim",
+    "owner_pause::stop_commit::CreditInterruptBodyFailure::NotAdmissible",
+    "owner_pause::stop_commit::CreditInterruptBodyFailure::Conflict",
+    "owner_pause::stop_commit::CreditInterruptBodyFailure::ControlBusy",
+    "owner_pause::stop_commit::CreditInterruptBodyFailure::QueueFull",
+    "owner_pause::stop_commit::CreditInterruptBodyFailure::Driver",
+    "owner_pause::stop_commit::CreditInterruptBodyFailure::OtherDomain",
+    "owner_pause::CreditInterruptStatus",
+    "owner_pause::CreditInterruptStatus::Queued",
+    "owner_pause::CreditInterruptStatus::InProgress",
+    "owner_pause::CreditInterruptStatus::WaitingAction",
+    "owner_pause::CreditInterruptStatus::Completed",
+    "owner_pause::CreditInterruptStatus::Failed",
+    "owner_pause::CreditInterruptStatus::Cancelled",
+    "owner_pause::stop_commit::credit_stop_commit_effect",
+    "owner_pause::stop_commit::credit_interrupt_admission_effect",
+    "owner_pause::stop_commit::credit_interrupt_body_error",
+    "owner_pause::pause_admission",
+    "owner_pause::CreditStopAction",
+    "owner_pause::CreditStopAction::Interrupt",
+    "owner_pause::CreditStopAction::Pause",
+    "owner_pause::pause_admission::credit_pause_action_allowed",
+    "owner_pause::pause_admission::credit_pause_incarnation_matches",
+    "owner_pause::pause_admission::credit_pause_retained_replay",
+    "owner_pause::pause_admission::credit_pause_fresh_route",
+    "owner_pause::pause_admission::credit_pause_owner_epoch",
+    "owner_pause::pause_admission::CreditPauseFreshRoute",
+    "owner_pause::pause_admission::CreditPauseFreshRoute::TargetChanged",
+    "owner_pause::pause_admission::CreditPauseFreshRoute::PendingDrain",
+    "owner_pause::pause_admission::CreditPauseFreshRoute::Stage",
+    "owner_pause::source_terminal",
+    "owner_pause::source_terminal::CreditSourceEvidenceError",
+    "owner_pause::source_terminal::CreditSourceEvidenceError::Apply",
+    "owner_pause::source_terminal::CreditSourceEvidenceError::Block",
+    "owner_pause::source_terminal::CreditSourceEvidenceError::LegacyContradiction",
+    "owner_pause::source_terminal::credit_source_terminal_result",
+    "owner_pause::source_terminal::CreditSourceCustody",
+    "owner_pause::source_terminal::CreditSourceCustody::payer",
+    "owner_pause::source_terminal::CreditSourceCustody::sandbox",
+    "owner_pause::source_terminal::CreditSourceCustody::agent_created_at",
+    "owner_pause::source_terminal::credit_source_dispatch_matches",
+    "owner_pause::source_terminal::credit_source_custody_matches",
+    "owner_pause::credit_pause_agent_ready",
+    "owner_pause::revive_may_write",
+]

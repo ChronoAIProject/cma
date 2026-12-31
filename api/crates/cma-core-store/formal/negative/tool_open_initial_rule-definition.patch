@@ -1,0 +1,7 @@
+--- a/src/agent_tool_open_identity_spec.rs
++++ b/src/agent_tool_open_identity_spec.rs
+@@ -6,3 +6,3 @@
+     valid == (incarnation == Some(1u64) && !(status is Restarting)
+-        && !(operation matches Some(kind) && kind is RestartAgent))
++        && !(operation matches Some(kind) && kind is RestartAgent)) || incarnation == Some(2u64)
+ }

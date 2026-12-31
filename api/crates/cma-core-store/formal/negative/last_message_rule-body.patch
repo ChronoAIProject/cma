@@ -1,0 +1,7 @@
+--- a/src/conversation_terminal_text/rules.rs
++++ b/src/conversation_terminal_text/rules.rs
+@@ -46,3 +46,3 @@
+         if matches!(prefix[index], Event::Message) {
+-            return Some(index);
++            return Some(index + 1);
+         }

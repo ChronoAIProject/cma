@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone_spec.rs
++++ b/src/checkpoint_tombstone_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn checkpoint_tombstone_manifest_removed_rule(deleted: u64, removed: bool) -> bool {
+-    removed == (deleted == 1)
++    removed ==> (deleted == 1)
+ }

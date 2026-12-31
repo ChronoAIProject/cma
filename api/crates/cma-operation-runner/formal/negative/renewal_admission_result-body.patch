@@ -1,0 +1,10 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -66,2 +66,3 @@
+     match (current, retained) {
++        (_, Some(true)) => RenewalAdmission::Replace,
+         (false, _) => RenewalAdmission::Refuse,
+@@ -69,3 +70,2 @@
+         (true, Some(false)) => RenewalAdmission::Reuse,
+-        (true, Some(true)) => RenewalAdmission::Replace,
+     }

@@ -1,0 +1,7 @@
+--- a/src/owner_pause/episode_receipts_spec.rs
++++ b/src/owner_pause/episode_receipts_spec.rs
+@@ -16,4 +16,2 @@
+     &&& ((route is UndispatchedRefusal) <==> (same_payer && undispatched))
+-    &&& ((route is ReceiptChanged) <==> (same_payer && !undispatched && expected.is_some() && !exact))
+-    &&& ((route is ConsumeReceipt) <==> (same_payer && !undispatched && exact))
+     &&& ((route is UnlistedControl) <==> (same_payer && !undispatched && expected.is_none()))

@@ -1,0 +1,5 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -204,1 +204,1 @@
+-    !(source || set_at || completed || user_token)
++    !(source || set_at || completed)

@@ -1,0 +1,8 @@
+--- a/src/segment_indexed_capture/rules.rs
++++ b/src/segment_indexed_capture/rules.rs
+@@ -95,2 +95,5 @@
+     if let Err(error) = validation {
++        if !checkpoint_anchor(captured, checkpoint) {
++            return Err(CheckpointRejection::AnchorMismatch);
++        }
+         return Err(CheckpointRejection::Invalid(error));

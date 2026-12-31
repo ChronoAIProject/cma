@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules_spec.rs
++++ b/src/agent_log_reader_rules_spec.rs
+@@ -359,3 +359,3 @@
+     let remaining = max_sequence as int - bounds.sequence as int;
+-    result == ((bounds.format, bounds.incarnation_bytes) == (1, 64)
++    result ==> ((bounds.format, bounds.incarnation_bytes) == (1, 64)
+         && 1 <= bounds.agent_bytes <= 512 && 1 <= bounds.owner_bytes <= 512

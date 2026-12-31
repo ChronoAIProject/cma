@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/capacity_spec.rs
++++ b/src/agent_log_segments/writer_plan/capacity_spec.rs
+@@ -14,3 +14,3 @@
+         &&& limits.0 as int == entries
+-        &&& limits.1 as int == bytes
++        &&& (class is Normal ==> limits.1 as int == bytes)
+     }

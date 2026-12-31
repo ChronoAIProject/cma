@@ -1,5 +1,5 @@
 use super::*;
-use crate::producer_token::oauth::tests::{issued, Server};
+use crate::producer_token_fixture::{issued, Server};
 use serde_json::json;
 
 mod compatibility;
@@ -18,6 +18,7 @@ fn event() -> FrozenUsageEvent {
         produced_at_ms: value["produced_at_ms"].as_str().unwrap().parse().unwrap(),
         digest: format!("{:x}", Sha256::digest(&payload)),
         payload,
+        receipt_payer: None,
     }
 }
 

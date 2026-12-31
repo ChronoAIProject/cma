@@ -6,6 +6,7 @@ mod account_notice_schema;
 mod activity_page;
 mod binding_collections;
 mod collection;
+mod credit_standing_schema;
 mod failpoints;
 mod guild_event_schema;
 mod guild_launch_marks_schema;

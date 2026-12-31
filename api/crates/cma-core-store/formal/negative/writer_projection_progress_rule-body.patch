@@ -1,0 +1,6 @@
+--- a/src/agent_log_segments/writer_projection/custody.rs
++++ b/src/agent_log_segments/writer_projection/custody.rs
+@@ -47,3 +47,2 @@
+         || after.incarnation != before.incarnation
+-        || after.evidence_generation != before.evidence_generation
+         || after.last_seq.checked_sub(before.last_seq) != Some(pending as i64)

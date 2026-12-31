@@ -9,8 +9,10 @@ publish.workspace = true
 default = ["reporting"]
 reporting = ["dep:flate2", "dep:futures-util", "dep:mongodb", "dep:tracing"]
 test-support = ["reporting"]
+nyxid-standing = ["dep:cma-kit-http", "dep:reqwest"]
 
 [dependencies]
+cma-kit-http = { path = "../cma-kit-http", optional = true }
 cma-platform.workspace = true
 async-trait = { workspace = true }
 base64 = { workspace = true }
@@ -23,6 +25,7 @@ jiff = { workspace = true }
 mongodb = { workspace = true, optional = true }
 num-bigint = "0.4.8"
 num-rational = "0.4.2"
+reqwest = { workspace = true, optional = true }
 ring = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
@@ -48,6 +51,189 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
+text = "Discover the original measured receipt window and read its history under the caller snapshot."
+items = [
+    "measured_receipt_at", "MeasuredReceiptHistory", "MeasuredReceiptHistory::Error",
+    "MeasuredReceiptHistory::unavailable", "MeasuredReceiptHistory::corrupt",
+    "MeasuredReceiptHistory::decode", "MeasuredReceiptHistory::history",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read a measured Usage receipt under exact retained and live Sandbox authority in one snapshot."
+items = [
+    "ALLOCATION_STATES", "ReceiptLiveOwner", "ReceiptLiveOwner::Absent",
+    "ReceiptLiveOwner::Unreadable", "ReceiptLiveOwner::Owner", "ReceiptLiveOwner::Owner::0",
+    "ReceiptSources", "ReceiptSources::live_owner", "ReceiptSources::measured",
+    "ReportingStore::read_usage_receipt",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read and store the retained reporting progress under its existing lease."
+items = ["Progress", "Progress::after", "Progress::from", "Progress::to", "ReportingStore::progress", "ReportingStore::save_progress", "ReportingStore::first_binding_at"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide the exact retained and live authority for Usage receipt reads."
+items = [
+    "receipt_authority",
+    "receipt_authority::AllocationReceiptKey",
+    "receipt_authority::AllocationReceiptKey::sandbox",
+    "receipt_authority::AllocationReceiptKey::owner",
+    "receipt_authority::LiveReceiptOwner",
+    "receipt_authority::LiveReceiptOwner::Absent",
+    "receipt_authority::LiveReceiptOwner::Unreadable",
+    "receipt_authority::LiveReceiptOwner::Owner",
+    "receipt_authority::allocation_receipt_key",
+    "receipt_authority::retained_receipt_owner",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bound allocation report reads and preserve completed results."
+items = ["allocation_operation", "ALLOCATION_DB_DEADLINE", "REPORTING_HOLD_DEADLINE"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate the retained model budget certification, booking and terminal outcome."
+items = [
+    "budget::stored_receipt",
+    "budget::stored_receipt::certified_units",
+    "budget::stored_receipt::StoredReceipt",
+    "budget::stored_receipt::StoredReceipt::producer",
+    "budget::stored_receipt::StoredReceipt::id",
+    "budget::stored_receipt::StoredReceipt::digest",
+    "budget::stored_receipt::StoredReceipt::owner",
+    "budget::stored_receipt::StoredReceipt::agent",
+    "budget::stored_receipt::StoredReceipt::turn_sequence",
+    "budget::stored_receipt::StoredReceipt::runtime_generation",
+    "budget::stored_receipt::StoredReceipt::input_tokens",
+    "budget::stored_receipt::StoredReceipt::output_tokens",
+    "budget::stored_receipt::StoredParent",
+    "budget::stored_receipt::StoredParent::owner",
+    "budget::stored_receipt::StoredParent::agent",
+    "budget::stored_receipt::StoredParent::turn_sequence",
+    "budget::stored_receipt::StoredParent::runtime_generation",
+    "budget::stored_receipt::StoredParent::policy",
+    "budget::stored_booking_day",
+    "budget::stored_booking_day::booking_day_check",
+    "budget::stored_booking_day::BookingDayCheck",
+    "budget::stored_booking_day::BookingDayCheck::booked_at",
+    "budget::stored_booking_day::BookingDayCheck::stored_owner_day",
+    "budget::stored_booking_day::BookingDayCheck::matches",
+    "budget::stored_terminal",
+    "budget::stored_terminal::v2_parent",
+    "budget::stored_terminal::PLATFORM_COUNTER_COUNT",
+    "budget::stored_terminal::DebitSource",
+    "budget::stored_terminal::DebitSource::Certified",
+    "budget::stored_terminal::DebitSource::Conservative",
+    "budget::stored_terminal::StoredDebit",
+    "budget::stored_terminal::StoredDebit::source",
+    "budget::stored_terminal::StoredDebit::units",
+    "budget::stored_terminal::StoredDebit::at",
+    "budget::stored_terminal::StoredDebit::owner_day",
+    "budget::stored_terminal::ConservativeBooking",
+    "budget::stored_terminal::ConservativeBooking::debit",
+    "budget::stored_terminal::ConservativeBooking::expected_units",
+    "budget::stored_terminal::ConservativeBooking::observed_units",
+    "budget::stored_terminal::ConservativeBooking::covers_observed",
+    "budget::stored_terminal::v2_enrolled",
+    "budget::stored_terminal::v2_awaiting_booking",
+    "budget::stored_terminal::pending_terminal",
+    "budget::stored_terminal::v2_conflict_budget",
+    "budget::stored_terminal::ConflictPlan",
+    "budget::stored_terminal::ConflictPlan::Refuse",
+    "budget::stored_terminal::ConflictPlan::AcceptUnbooked",
+    "budget::stored_terminal::ConflictPlan::CheckBooking",
+    "budget::stored_terminal::conflict_plan",
+    "budget::stored_applied",
+    "budget::stored_applied::applied_booking",
+    "budget::stored_applied::AppliedBooking",
+    "budget::stored_applied::AppliedBooking::debit",
+    "budget::stored_applied::AppliedBooking::expected_units",
+    "budget::stored_applied::AppliedBooking::final_units",
+    "budget::stored_applied::AppliedBooking::correction",
+    "budget::stored_applied::AppliedBooking::matches_correction",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind a stored model budget parent to its canonical identity and period."
+items = [
+    "budget::stored_parent_rules",
+    "budget::stored_parent_rules::ParentKey",
+    "budget::stored_parent_rules::ParentKey::agent",
+    "budget::stored_parent_rules::ParentKey::turn",
+    "budget::stored_parent_rules::canonical_parent_key",
+    "budget::stored_parent_rules::valid_parent_period",
+    "budget::stored_parent_rules::accepts_absent_certification",
+    "budget::stored_parent_rules::matches_certification_version",
+    "budget::stored_parent_rules::format_turn_key",
+    "budget::stored_parent_rules::matches_stored_turn_key",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Plan the guarded replacement of an uncertified model budget record."
+items = [
+    "budget::legacy_write", "budget::LegacyBudgetWrite", "budget::DOCUMENT_SCHEMA_VERSION",
+    "budget::LegacyBudgetWrite::key", "budget::LegacyBudgetWrite::schema_version",
+    "budget::LegacyBudgetWrite::guarded_field", "budget::LegacyBudgetWrite::must_exist",
+    "budget::LegacyBudgetWrite::upsert",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Plan retained completeness outcome writes and their ordered retry actions."
+items = [
+    "completeness_outcomes", "completeness_outcomes::outcome_write",
+    "completeness_outcomes::retry_delay",
+    "completeness_outcomes::StoredAttempt", "completeness_outcomes::StoredAttempt::NoRow",
+    "completeness_outcomes::StoredAttempt::Row", "completeness_outcomes::StoredAttempt::Row::0",
+    "completeness_outcomes::Outcome", "completeness_outcomes::Outcome::Staged",
+    "completeness_outcomes::Outcome::Retry", "completeness_outcomes::Outcome::Retry::0",
+    "completeness_outcomes::Outcome::Held", "completeness_outcomes::Outcome::Held::0",
+    "completeness_outcomes::RetryWrite", "completeness_outcomes::RetryWrite::Leave",
+    "completeness_outcomes::RetryWrite::Delete", "completeness_outcomes::RetryWrite::Schedule",
+    "completeness_outcomes::RetryWrite::Schedule::delay_seconds",
+    "completeness_outcomes::OutcomeWrite", "completeness_outcomes::OutcomeWrite::attempts",
+    "completeness_outcomes::OutcomeWrite::status", "completeness_outcomes::OutcomeWrite::reason",
+    "completeness_outcomes::OutcomeWrite::upsert", "completeness_outcomes::OutcomeWrite::retry",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify observed Agent linkage for model-budget inventory reports."
+items = [
+    "inventory_linkage", "inventory_linkage::inventory_linkage",
+    "inventory_linkage::ParentLink", "inventory_linkage::ParentLink::agent",
+    "inventory_linkage::ParentLink::owner", "inventory_linkage::ParentLink::turn",
+    "inventory_linkage::ParentLink::generation", "inventory_linkage::AgentLink",
+    "inventory_linkage::AgentLink::agent", "inventory_linkage::AgentLink::owner",
+    "inventory_linkage::AgentLink::turn", "inventory_linkage::AgentLink::generation",
+    "inventory_linkage::AgentRead", "inventory_linkage::AgentRead::Missing",
+    "inventory_linkage::AgentRead::Quarantined", "inventory_linkage::AgentRead::Unreadable",
+    "inventory_linkage::AgentRead::Live", "inventory_linkage::AgentRead::Live::0",
+    "inventory_linkage::InventoryLink", "inventory_linkage::InventoryLink::Missing",
+    "inventory_linkage::InventoryLink::Quarantined", "inventory_linkage::InventoryLink::Unreadable",
+    "inventory_linkage::InventoryLink::IdentityConflict", "inventory_linkage::InventoryLink::NoActiveTurn",
+    "inventory_linkage::InventoryLink::DifferentActiveTurn", "inventory_linkage::InventoryLink::GenerationMissing",
+    "inventory_linkage::InventoryLink::GenerationChanged", "inventory_linkage::InventoryLink::MatchingActiveTurn",
+    "inventory_linkage::InventoryLink::tag", "inventory_linkage::InventoryLink::includes_observation",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Enforce model-budget inventory scan limits and cursor completion."
+items = [
+    "inventory_budget", "inventory_budget::charge_row", "inventory_budget::scan_progress",
+    "inventory_budget::ScanProgress", "inventory_budget::ScanProgress::Complete",
+    "inventory_budget::ScanProgress::Continue", "inventory_budget::ScanProgress::Limit",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
 text = "Verify immutable completeness statement replay and terminal delivery outcomes."
 items = [
     "completeness_delivery", "completeness_delivery::delivery_disposition",
@@ -62,6 +248,20 @@ items = [
     "completeness_delivery::StatementDelivery::Conflict", "completeness_delivery::StatementDisposition",
     "completeness_delivery::StatementDisposition::WaitForPredecessor", "completeness_delivery::StatementDisposition::Accept", "completeness_delivery::StatementDisposition::Retry",
     "completeness_delivery::StatementDisposition::HoldStatement", "completeness_delivery::StatementDisposition::HoldStream",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Plan the paced UTC checkpoint and guard the retained usage watermark."
+items = [
+    "sandbox_usage::minute_checkpoint",
+    "sandbox_usage::minute_checkpoint::CHECKPOINT_SECONDS",
+    "sandbox_usage::minute_checkpoint::CheckpointWatermark",
+    "sandbox_usage::minute_checkpoint::CheckpointWatermark::at",
+    "sandbox_usage::minute_checkpoint::CheckpointWatermark::source_sequence",
+    "sandbox_usage::minute_checkpoint::CheckpointWatermark::source_revision",
+    "sandbox_usage::minute_checkpoint::paced_cutoff",
+    "sandbox_usage::minute_checkpoint::minute_record_at",
 ]
 
 [[package.metadata.cma.does]]
@@ -111,6 +311,120 @@ items = [
     "completeness_prefix::RetirementEvidence::terminated",
     "completeness_prefix::RetirementEvidence::running",
     "completeness_prefix::RetirementEvidence::disk_gib",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select admission, pause and checkpoint behavior from the retained payer standing."
+items = [
+    "credit_standing",
+    "credit_standing::observe_hint",
+    "credit_standing::observe_answer",
+    "credit_standing::may_start",
+    "credit_standing::must_pause",
+    "credit_standing::pause_episode",
+    "credit_standing::episode_follows",
+    "credit_standing::exhaustion_notice",
+    "credit_standing::notice_clock_write",
+    "credit_standing::storage_rules::credit_stored_row",
+    "credit_standing::storage_rules::credit_evidence_from_wire",
+    "credit_standing::storage_rules::credit_standing_to_wire",
+    "credit_standing::storage_rules::credit_standing_number",
+    "credit_standing::storage_rules::credit_standing_insert_race",
+    "credit_standing::valid_restricted_episode",
+    "credit_standing::standing_revision_admitted",
+    "credit_standing::exhausted_credit_reason",
+    "credit_standing::unknown_start",
+    "credit_standing::low_checkpoint",
+    "credit_standing::refresh_pending",
+    "credit_standing::bind_standing_response",
+    "credit_standing::StandingResponseIdentity",
+    "credit_standing::StandingResponseIdentity::service",
+    "credit_standing::StandingResponseIdentity::issuer",
+    "credit_standing::StandingResponseIdentity::payer",
+    "credit_standing::CreditState",
+    "credit_standing::CreditState::NotBilled",
+    "credit_standing::CreditState::Normal",
+    "credit_standing::CreditState::Restricted",
+    "credit_standing::StandingEvidence",
+    "credit_standing::StandingEvidence::revision",
+    "credit_standing::StandingEvidence::restricted_since_revision",
+    "credit_standing::StandingEvidence::exhausted_credit",
+    "credit_standing::StandingEvidence::observed_at_ms",
+    "credit_standing::StandingEvidence::valid_until_ms",
+    "credit_standing::StandingEvidence::state",
+    "credit_standing::StandingEvidence::low",
+    "credit_standing::CreditStanding",
+    "credit_standing::CreditStanding::highest_revision",
+    "credit_standing::CreditStanding::last",
+    "credit_standing::StandingUpdate",
+    "credit_standing::StandingUpdate::Stored",
+    "credit_standing::StandingUpdate::Stored::0",
+    "credit_standing::StandingUpdate::Stale",
+    "credit_standing::StandingUpdate::Conflicting",
+    "credit_standing::StandingUpdate::Invalid",
+    "credit_standing::StandingRead",
+    "credit_standing::StandingRead::Cached",
+    "credit_standing::StandingRead::Cached::0",
+    "credit_standing::StandingRead::Refreshed",
+    "credit_standing::StandingRead::Refreshed::0",
+    "credit_standing::StandingRead::Unknown",
+    "credit_standing::StandingRead::Unknown::0",
+    "credit_standing::StartDecision",
+    "credit_standing::StartDecision::Allow",
+    "credit_standing::StartDecision::Refresh",
+    "credit_standing::StartDecision::Refuse",
+    "credit_standing::StartDecision::Unavailable",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read and retain typed payer standing, and guard the stop-only transaction."
+items = [
+    "credit_standing::CREDIT_STANDING_COLLECTION",
+    "credit_standing::CreditStandingStore",
+    "credit_standing::CreditStandingStore::new",
+    "credit_standing::CreditStandingStore::low_owner_index",
+    "credit_standing::CreditStandingStore::pending_owner_index",
+    "credit_standing::CreditStandingStore::read",
+    "credit_standing::CreditStandingStore::read_in_session",
+    "credit_standing::CreditStandingStore::unknown_in_session",
+    "credit_standing::CreditStandingStore::record_hint",
+    "credit_standing::CreditStandingStore::record_hint_in_session",
+    "credit_standing::CreditStandingStore::record_answer",
+    "credit_standing::CreditStandingStore::record_answer_in_session",
+    "credit_standing::CreditStandingStore::record_answer_for_notice_in_session",
+    "credit_standing::CreditStandingStore::fence_credit_stop_in_session",
+    "credit_standing::CreditStandingStore::low_owner_page",
+    "credit_standing::CreditStandingStore::pending_owner_page",
+    "credit_standing::CreditStandingStoreError",
+    "credit_standing::CreditStandingStoreError::Driver",
+    "credit_standing::CreditStandingStoreError::Driver::0",
+    "credit_standing::CreditStandingStoreError::Invalid",
+    "credit_standing::CreditStandingStoreError::Conflict",
+    "credit_standing::StagedExhaustionNotice",
+    "credit_standing::StagedExhaustionNotice::payer",
+    "credit_standing::StagedExhaustionNotice::issuer",
+    "credit_standing::StagedExhaustionNotice::service",
+    "credit_standing::StagedExhaustionNotice::restricted_since_revision",
+    "credit_standing::LowStandingOwner",
+    "credit_standing::LowStandingOwner::payer",
+    "credit_standing::LowStandingOwner::valid_until_ms",
+    "credit_standing::LowStandingPage",
+    "credit_standing::LowStandingPage::owners",
+    "credit_standing::LowStandingPage::next_after",
+    "credit_standing::PendingStandingPage",
+    "credit_standing::PendingStandingPage::payers",
+    "credit_standing::PendingStandingPage::next_after",
+    "credit_standing::NyxIdStandingClient",
+    "credit_standing::NyxIdStandingClient::new",
+    "credit_standing::NyxIdStandingClient::read",
+    "credit_standing::NyxIdStandingAnswer",
+    "credit_standing::NyxIdStandingAnswer::evidence",
+    "credit_standing::NyxIdStandingError",
+    "credit_standing::NyxIdStandingError::Unavailable",
+    "credit_standing::NyxIdStandingError::Unauthorized",
+    "credit_standing::NyxIdStandingError::Invalid",
 ]
 
 [[package.metadata.cma.does]]
@@ -168,6 +482,7 @@ check = "exports"
 text = "Choose checkpoint transaction effects, advance the periodic scan after isolated conflicts, and preserve other errors."
 items = [
     "checkpoint_sweep", "checkpoint_sweep::checkpoint_step",
+    "checkpoint_sweep::skip_periodic_checkpoint",
     "checkpoint_sweep::checkpoint_attempt_plan", "checkpoint_sweep::checkpoint_commit_plan",
     "checkpoint_sweep::checkpoint_exhausted",
     "checkpoint_sweep::CheckpointAttempt", "checkpoint_sweep::CheckpointAttempt::ReadOnly",
@@ -351,6 +666,11 @@ items = [
     "budget::OperatorAdmissionState::Stopped::0",
     "budget::OperatorAdmissionState::Unreadable",
     "budget::OperatorAdmissionState::is_open",
+    "budget::OwnerDailyBudget",
+    "budget::OwnerDailyBudget::available",
+    "budget::OwnerDailyBudget::limit",
+    "budget::OwnerDailyBudget::reset_at",
+    "budget::owner_daily_budget_view",
     "budget::OwnerBudget",
     "budget::OwnerBudget::advance",
     "budget::OwnerBudget::day",
@@ -2106,6 +2426,33 @@ items = [
     "completeness_contract::Statement::statement_id",
     "completeness_contract::Statement::timeline",
     "completeness_contract::Statement::validate",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Plan the active credit owner poll and the retained Sandbox target scan."
+items = [
+    "credit_active_sweep",
+    "credit_active_sweep::CreditOwnerPoll",
+    "credit_active_sweep::CreditOwnerPoll::Refresh",
+    "credit_active_sweep::CreditOwnerPoll::Drain",
+    "credit_active_sweep::CreditOwnerPage",
+    "credit_active_sweep::CreditOwnerPage::Resume",
+    "credit_active_sweep::CreditOwnerPage::Restart",
+    "credit_active_sweep::CreditPauseProgress",
+    "credit_active_sweep::CreditPauseProgress::Admitted",
+    "credit_active_sweep::CreditPauseProgress::PendingDrain",
+    "credit_active_sweep::CreditPauseProgress::TargetChanged",
+    "credit_active_sweep::CreditPauseProgress::StandingUnconfirmed",
+    "credit_active_sweep::CreditTargetScan",
+    "credit_active_sweep::credit_owner_poll_mode",
+    "credit_active_sweep::credit_owner_poll_next",
+    "credit_active_sweep::credit_sweep_fresh",
+    "credit_active_sweep::credit_sweep_progress",
+    "credit_active_sweep::credit_target_generation",
+    "credit_active_sweep::start_credit_target_scan",
+    "credit_active_sweep::CreditTargetScan::record",
+    "credit_active_sweep::CreditTargetScan::next",
 ]
 
 [[package.metadata.cma.does_not]]

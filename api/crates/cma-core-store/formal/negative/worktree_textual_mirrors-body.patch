@@ -1,0 +1,8 @@
+--- a/src/worktrees/rules.rs
++++ b/src/worktrees/rules.rs
+@@ -45,5 +45,4 @@
+         && matches!(stored.workspace, Some(workspace) if workspace == value.workspace)
+         && matches!(stored.sandbox, Some(sandbox) if sandbox == value.sandbox)
+-        && matches!(stored.owner, Some(owner) if owner == value.owner)
+         && matches!(stored.name, Some(name) if name == value.name)
+ }

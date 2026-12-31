@@ -1,0 +1,4 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -327,1 +326,0 @@
+-    &&& (spare <= minimum_ns as int ==> interval_ns == minimum_ns)

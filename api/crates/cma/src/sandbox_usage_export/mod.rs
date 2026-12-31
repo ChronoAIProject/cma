@@ -1,6 +1,7 @@
 //! Evidence delivery has no funding, pricing or wallet prerequisite.
 mod contract;
 mod nyxid;
+pub(crate) use nyxid::producer_tokens;
 mod reconcile;
 mod worker;
 

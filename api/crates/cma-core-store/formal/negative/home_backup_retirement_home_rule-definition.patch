@@ -1,0 +1,7 @@
+--- a/src/home_backups/retirement_rules_spec.rs
++++ b/src/home_backups/retirement_rules_spec.rs
+@@ -20,3 +20,3 @@
+     };
+-    matches == (
++    matches ==> (
+         observed.mode@ == expected.mode@

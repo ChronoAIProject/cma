@@ -1,0 +1,8 @@
+--- a/src/create_rollback/rules_spec.rs
++++ b/src/create_rollback/rules_spec.rs
+@@ -54,4 +54,3 @@
+                 && authority.fence as int == fence as int
+-                && authority.settled_revision as int == settled_revision as int
+-                && authority.current_revision as int == current_revision as int,
++                && authority.settled_revision as int == settled_revision as int,
+             None => fence > i64::MAX as u64

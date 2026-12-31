@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_tail/rules.rs
++++ b/src/agent_log_segments/capture_tail/rules.rs
+@@ -31,3 +31,3 @@
+ pub fn latest_identity(agent: &str, stored: &str, expected: u64, sequence: u64) -> bool {
+-    agent == stored && sequence == expected
++    sequence == expected
+ }

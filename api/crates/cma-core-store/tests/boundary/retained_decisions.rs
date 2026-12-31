@@ -29,7 +29,7 @@ use std::{cell::RefCell, task::Poll};
 
 const NOW: &str = "2026-09-05T00:30:01Z";
 
-fn sandbox() -> Sandbox {
+pub(super) fn sandbox() -> Sandbox {
     Sandbox {
         id: SandboxId("sbx_lifecycle".into()),
         owner: SubjectId("owner".into()),
@@ -84,7 +84,7 @@ fn sandbox() -> Sandbox {
     }
 }
 
-fn agent() -> Agent {
+pub(super) fn agent() -> Agent {
     Agent {
         id: AgentId("agt_fixture".into()),
         worktree_id: WorktreeId("wkt_fixture".into()),

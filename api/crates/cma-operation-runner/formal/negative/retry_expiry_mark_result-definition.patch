@@ -1,0 +1,6 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -286,1 +286,2 @@
+-    &&& (result is Some <==> (evidence matches Some(mark) && mark.generation == generation && mark.deadline_delta_ns == 0))
++    &&& (result is Some ==> (evidence matches Some(mark) && mark.deadline_delta_ns == 0))
++    &&& ((evidence matches Some(mark) && mark.generation == generation && mark.deadline_delta_ns == 0) ==> result is Some)

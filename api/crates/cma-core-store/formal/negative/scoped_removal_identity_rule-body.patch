@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/lease_choice.rs
++++ b/src/workspace_worker_store/scoped_evidence/lease_choice.rs
+@@ -111,3 +111,3 @@
+     Some(if predecessor {
+-        RemovalIdentity::PredecessorFence(number)
++        RemovalIdentity::Revision(number)
+     } else {

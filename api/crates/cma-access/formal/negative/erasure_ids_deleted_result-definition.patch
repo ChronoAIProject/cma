@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -266,3 +266,3 @@
+ pub open spec fn erasure_ids_deleted_result(removed: u64, count: usize, out: bool) -> bool {
+-    out <==> removed as int == count as int
++    removed as int == count as int ==> out
+ }

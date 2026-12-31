@@ -1,0 +1,6 @@
+--- a/src/build_stamp_decision.rs
++++ b/src/build_stamp_decision.rs
+@@ -190,2 +190,2 @@
+-    valid
++    !valid
+ }

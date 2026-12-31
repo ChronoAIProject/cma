@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/settlement_quota_spec.rs
++++ b/src/agent_capacity_recovery/settlement_quota_spec.rs
+@@ -10,3 +10,3 @@
+     match refusal {
+-        None => live < limit as u64,
++        None => live <= limit as u64,
+         Some(reported) => live >= limit as u64

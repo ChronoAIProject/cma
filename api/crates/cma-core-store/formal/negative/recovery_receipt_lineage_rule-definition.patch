@@ -1,0 +1,10 @@
+--- a/src/agent_capacity_recovery/receipt_binding_spec.rs
++++ b/src/agent_capacity_recovery/receipt_binding_spec.rs
+@@ -26,3 +26,6 @@
+     let visible = current.revision >= retained.revision && current.sequence >= retained.sequence;
+-    result == (exact_admission && later_receipt && visible)
++    let appended = admitted.expected_seq as int + 1 == failure && admitted.last_seq as int == failure
++        && admitted.result_revision as int == admitted.expected_revision as int + 1;
++    if result { (exact_admission || appended) && later_receipt && visible }
++    else { !(exact_admission && later_receipt && visible) }
+ }

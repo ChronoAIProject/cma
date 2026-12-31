@@ -1,5 +1,5 @@
 use crate::report_validation::{
-    blank_rule, literal_text, opaque_id_rule, owner_rule, prepare_report_input_rule, ReportIdentity,
+    blank_rule, control_free, opaque_id_rule, page_rule, prepare_report_input_rule, ReportIdentity,
 };
 use vstd::utf8::encode_utf8;
 
@@ -43,7 +43,8 @@ pub open spec fn metrics_series_rule(
         None => true,
         Some(id) => {
             let bytes = encode_utf8(id@);
-            literal_text(bytes, blank_rule(id@), 256) && query.group_by != GroupBy::Total
+            !blank_rule(id@) && bytes.len() <= 256 && control_free(bytes)
+                && query.group_by != GroupBy::Total
                 && (query.group_by == GroupBy::Sandbox
                     ==> opaque_id_rule(bytes, seq![115u8, 98, 120, 95], true))
         },
@@ -61,16 +62,16 @@ pub open spec fn metrics_owner_rule(
     query: &OwnerQuery,
     result: core::result::Result<u16, QueryRefusal>,
 ) -> bool {
-    owner_rule(
-        encode_utf8(query.search@),
-        blank_rule(query.search@),
-        query.limit,
-        match query.cursor {
-            Some(cursor) => Some(encode_utf8(cursor@).len() as usize),
-            None => None,
-        },
-        result,
-    )
+    let text = encode_utf8(query.search@);
+    let cursor_len = match query.cursor {
+        Some(cursor) => Some(encode_utf8(cursor@).len() as usize),
+        None => None,
+    };
+    if text.len() == 0 || (!blank_rule(query.search@) && text.len() <= 128 && control_free(text)) {
+        page_rule(query.limit, cursor_len, false, true, result)
+    } else {
+        result == Err(QueryRefusal::OwnerSearch)
+    }
 }
 
 #[verifier::prophetic]

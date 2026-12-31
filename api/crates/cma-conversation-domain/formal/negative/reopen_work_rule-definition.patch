@@ -1,0 +1,7 @@
+--- a/src/reopen_guard_spec.rs
++++ b/src/reopen_guard_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn reopen_work_rule(agent: ReopenAgent, authority: ReopenAuthority, held: bool) -> bool {
+-    held == match authority.restart {
++    held ==> match authority.restart {
+         Some(restart) => {

@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -95,3 +95,4 @@
+         && (left.share_id is Some ==> left.share_id->Some_0@ == right.share_id->Some_0@);
+-    out <==> same_home && same_grant
++    &&& (out ==> same_home)
++    &&& (same_home && same_grant ==> out)
+ }

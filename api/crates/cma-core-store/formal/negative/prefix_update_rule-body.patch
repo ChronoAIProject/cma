@@ -1,0 +1,7 @@
+--- a/src/conversation_capacity_prefix/rules.rs
++++ b/src/conversation_capacity_prefix/rules.rs
+@@ -35,3 +35,3 @@
+ pub fn prefix_update_matched(matched: u64) -> bool {
+-    matched == 1
++    matched <= 1
+ }

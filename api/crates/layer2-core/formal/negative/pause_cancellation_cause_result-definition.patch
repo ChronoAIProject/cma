@@ -1,0 +1,6 @@
+--- a/src/sandbox/store/memory/transactions/pause_marker_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_marker_spec.rs
+@@ -15,3 +15,2 @@
+     &&& (result is Some <==> exact)
+-    &&& (exact && stored is Some ==> result == stored)
+     &&& (exact && stored is None ==> result == Some(RollbackCause::EffectRefused))

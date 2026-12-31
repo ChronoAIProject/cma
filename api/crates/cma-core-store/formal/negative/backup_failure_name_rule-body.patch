@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules.rs
++++ b/src/home_backups/codec_rules.rs
+@@ -179,3 +179,3 @@
+         HomeBackupFailure::SourceChanged => "source_changed",
+-        HomeBackupFailure::CopyTimedOut => "copy_timed_out",
++        HomeBackupFailure::CopyTimedOut => "copy_missing",
+         HomeBackupFailure::SourceUnavailable => "source_unavailable",

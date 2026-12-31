@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -241,3 +241,3 @@
+ ) -> bool {
+-    out == (if digest_text(origin) == digest_text(&family.origin) { Ok(()) } else { Err(ExecutionError::Corrupt) })
++    digest_text(origin) == digest_text(&family.origin) ==> out == Ok(())
+ }

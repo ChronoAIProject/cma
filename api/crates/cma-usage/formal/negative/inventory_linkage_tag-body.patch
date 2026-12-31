@@ -1,0 +1,7 @@
+--- a/src/store/model_budget/inventory_linkage.rs
++++ b/src/store/model_budget/inventory_linkage.rs
+@@ -85,3 +85,3 @@
+             Self::GenerationChanged => "generation_changed",
+-            Self::MatchingActiveTurn => "matching_active_turn",
++            Self::MatchingActiveTurn => "generation_changed",
+         }

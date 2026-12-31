@@ -1,0 +1,615 @@
+[package]
+name = "cma-agent-manager"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+cma-auth = { path = "../cma-auth" }
+cma-kit-http = { path = "../cma-kit-http" }
+cma-kit-telemetry.workspace = true
+futures-util.workspace = true
+http = "1"
+ipnet.workspace = true
+layer2-core.workspace = true
+metrics.workspace = true
+metrics-exporter-prometheus.workspace = true
+mimalloc.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }
+tracing-subscriber.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "helper"
+role = "kit"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify the exact startup inventory routes served by the bounded inventory gate."
+items = [
+    "inventory_route",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select readiness outcomes and serve the supplied Agent Manager build stamp."
+items = [
+    "MAX_CHECK_AGE_SECONDS",
+    "dependency_failure",
+    "health",
+    "health::BuildInfo",
+    "health::BuildInfo::from_stamp",
+    "health::build_info_router",
+    "readiness_failure",
+    "within_startup_grace",
+    "worker_is_available",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Supervise local scheduling, report worker availability, and bound restart delays."
+items = [
+    "RESTART_WINDOW_SECONDS",
+    "next_backoff",
+    "failure_within_restart_window",
+    "restart_backoff",
+    "restart_delay",
+    "worker_supervision",
+    "worker_supervision::Activity",
+    "worker_supervision::Activity::new",
+    "worker_supervision::Activity::reconciliation",
+    "worker_supervision::Activity::scheduled",
+    "worker_supervision::Activity::shares_state_with",
+    "worker_supervision::Activity::snapshot",
+    "worker_supervision::Activity::waiting",
+    "worker_supervision::DISCOVERY_DEADLINE",
+    "worker_supervision::LOOP_GRACE",
+    "worker_supervision::Reconciliation",
+    "worker_supervision::Snapshot",
+    "worker_supervision::Snapshot::available",
+    "worker_supervision::Snapshot::required",
+    "worker_supervision::Snapshot::state",
+    "worker_supervision::Snapshot::worker",
+    "worker_supervision::Workers",
+    "worker_supervision::Workers::get",
+    "worker_supervision::Workers::new",
+    "worker_supervision::Workers::snapshot",
+    "worker_supervision::discover",
+    "worker_supervision::idle_discovery_ticker",
+    "worker_supervision::spawn",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read Agent Manager feature switches and validate startup configuration."
+items = [
+    "config",
+    "config::access_migration",
+    "config::access_migration::AgentAccessMigration",
+    "config::access_migration::AgentAccessMigration::agents",
+    "config::access_migration::AgentAccessMigration::includes",
+    "config::access_migration::AgentAccessMigration::origin",
+    "config::access_migration::AgentAccessMigration::revision",
+    "config::access_migration::parse",
+    "config::access_origins",
+    "config::access_origins::retained",
+    "config::account_deletion",
+    "config::account_deletion::enabled",
+    "config::account_deletion::retain_legal_consents",
+    "config::account_deletion::sandbox_claims",
+    "config::account_deletion::transaction_drain",
+    "config::config_validation",
+    "config::config_validation::parse_canonical_https_origin",
+    "config::config_validation::parse_networks",
+    "config::config_validation::parse_service_ids",
+    "config::config_validation::parse_u64",
+    "config::config_validation::parse_usize",
+    "config::config_validation::positive_u32",
+    "config::config_validation::required",
+    "config::config_validation::strict_env",
+    "config::config_validation::validate_cloudflare_networks",
+    "config::config_validation::validate_mongodb_uri",
+    "config::config_validation::validate_origin",
+    "config::config_validation::value_or",
+    "config::feature_switches",
+    "config::feature_switches::env_names",
+    "config::feature_switches::with_bundle",
+    "config::features",
+    "config::features::FeatureFlags",
+    "config::features::FeatureFlags::access_snapshot_session",
+    "config::features::FeatureFlags::active_log_proofs",
+    "config::features::FeatureFlags::admin_runtime_inventory",
+    "config::features::FeatureFlags::admission_ceilings_writes_enabled",
+    "config::features::FeatureFlags::admission_control_writes_enabled",
+    "config::features::FeatureFlags::agent_connection_observations",
+    "config::features::FeatureFlags::agent_control_write_coordination",
+    "config::features::FeatureFlags::agent_environment_async",
+    "config::features::FeatureFlags::agent_event_stream_fallback",
+    "config::features::FeatureFlags::agent_event_stream_wake",
+    "config::features::FeatureFlags::agent_file_preview_peer_identity",
+    "config::features::FeatureFlags::agent_file_read_timings",
+    "config::features::FeatureFlags::agent_file_rename",
+    "config::features::FeatureFlags::agent_file_single_exchange",
+    "config::features::FeatureFlags::agent_file_write_handoff",
+    "config::features::FeatureFlags::agent_inspection_parking",
+    "config::features::FeatureFlags::agent_log_scan_cooperative_enabled",
+    "config::features::FeatureFlags::agent_model_discovery_cache",
+    "config::features::FeatureFlags::agent_settings_owner_relay",
+    "config::features::FeatureFlags::agent_shared_observation",
+    "config::features::FeatureFlags::agent_skill_upgrade_enabled",
+    "config::features::FeatureFlags::agui_bounded_replay",
+    "config::features::FeatureFlags::am_failure_containment_enabled",
+    "config::features::FeatureFlags::am_member_write_admission",
+    "config::features::FeatureFlags::am_startup_health_serving",
+    "config::features::FeatureFlags::binding_diagnostics",
+    "config::features::FeatureFlags::bot_effect_reservations",
+    "config::features::FeatureFlags::bounded_approval_reads",
+    "config::features::FeatureFlags::bounded_close_retries",
+    "config::features::FeatureFlags::bounded_inactivity_legacy_log",
+    "config::features::FeatureFlags::bounded_live_fragments",
+    "config::features::FeatureFlags::bounded_permission_state",
+    "config::features::FeatureFlags::bounded_raw_output",
+    "config::features::FeatureFlags::bounded_response_reads",
+    "config::features::FeatureFlags::bounded_title_reads",
+    "config::features::FeatureFlags::bounded_transcript_reads",
+    "config::features::FeatureFlags::bounded_update_relay",
+    "config::features::FeatureFlags::bounded_usage_reads",
+    "config::features::FeatureFlags::capacity_recovery_enabled",
+    "config::features::FeatureFlags::cleanup_continuation_enabled",
+    "config::features::FeatureFlags::command_cancel_wake",
+    "config::features::FeatureFlags::command_reconcile_pacing",
+    "config::features::FeatureFlags::computer_recovery_enabled",
+    "config::features::FeatureFlags::concurrent_sandbox_detail_enrichment",
+    "config::features::FeatureFlags::confirmed_open_close_enabled",
+    "config::features::FeatureFlags::context_diagnostics",
+    "config::features::FeatureFlags::control_receipt_lookup",
+    "config::features::FeatureFlags::coordinated_ingress",
+    "config::features::FeatureFlags::create_refusal_evidence",
+    "config::features::FeatureFlags::credential_retirement_receipts",
+    "config::features::FeatureFlags::document_deletion",
+    "config::features::FeatureFlags::document_object_deletion",
+    "config::features::FeatureFlags::document_quotas",
+    "config::features::FeatureFlags::document_reclamation",
+    "config::features::FeatureFlags::document_revocation_reserve",
+    "config::features::FeatureFlags::document_source_commits",
+    "config::features::FeatureFlags::empty_discovery",
+    "config::features::FeatureFlags::event_driven_reconciliation",
+    "config::features::FeatureFlags::fresh_machine_image_origin_enabled",
+    "config::features::FeatureFlags::from_lookup",
+    "config::features::FeatureFlags::github_connection_approval",
+    "config::features::FeatureFlags::github_connection_recovery",
+    "config::features::FeatureFlags::github_repository_preflight",
+    "config::features::FeatureFlags::guild_shares",
+    "config::features::FeatureFlags::home_backup_enabled",
+    "config::features::FeatureFlags::home_backup_expiry_enabled",
+    "config::features::FeatureFlags::incremental_text",
+    "config::features::FeatureFlags::launch_admission_policy",
+    "config::features::FeatureFlags::legacy_answer_proofs",
+    "config::features::FeatureFlags::managed_machine_updates",
+    "config::features::FeatureFlags::model_budget_writes_enabled",
+    "config::features::FeatureFlags::model_credit_required",
+    "config::features::FeatureFlags::model_request_budget_writes_enabled",
+    "config::features::FeatureFlags::native_close_agent_lane",
+    "config::features::FeatureFlags::native_create_retry_enabled",
+    "config::features::FeatureFlags::native_home_readiness_recheck_enabled",
+    "config::features::FeatureFlags::native_install_fallback_enabled",
+    "config::features::FeatureFlags::native_prepared_guidance_alignment_enabled",
+    "config::features::FeatureFlags::native_retirement_capture_enabled",
+    "config::features::FeatureFlags::native_retirement_finality_enabled",
+    "config::features::FeatureFlags::nyxid_proxy",
+    "config::features::FeatureFlags::nyxid_proxy_replay_principal",
+    "config::features::FeatureFlags::nyxid_proxy_require_request_proof",
+    "config::features::FeatureFlags::nyxid_resource_request",
+    "config::features::FeatureFlags::output_json_budget",
+    "config::features::FeatureFlags::owner_agent_restart_enabled",
+    "config::features::FeatureFlags::owner_day_timezone_catalog_enabled",
+    "config::features::FeatureFlags::owner_stop_settlement_enabled",
+    "config::features::FeatureFlags::ownership_cleanup_pacing",
+    "config::features::FeatureFlags::ownership_retry_hints_enabled",
+    "config::features::FeatureFlags::pace_idle_agent_discovery",
+    "config::features::FeatureFlags::pace_idle_agent_reconciliation",
+    "config::features::FeatureFlags::paged_response_events",
+    "config::features::FeatureFlags::parent_not_ready_pacing_enabled",
+    "config::features::FeatureFlags::pending_home_reconciliation",
+    "config::features::FeatureFlags::platform_counter_shards",
+    "config::features::FeatureFlags::platform_spend_writes_enabled",
+    "config::features::FeatureFlags::privacy_export_enabled",
+    "config::features::FeatureFlags::public_github_reads_v1",
+    "config::features::FeatureFlags::quiet_output",
+    "config::features::FeatureFlags::read_only_input_receipts",
+    "config::features::FeatureFlags::receiver_housekeeping_containment",
+    "config::features::FeatureFlags::reopen_output_refusal_enabled",
+    "config::features::FeatureFlags::requestable_service_catalog_v1",
+    "config::features::FeatureFlags::resource_list_batch_reads",
+    "config::features::FeatureFlags::resume_agent_reconciliation",
+    "config::features::FeatureFlags::retain_read_frames",
+    "config::features::FeatureFlags::retained_context_lookup",
+    "config::features::FeatureFlags::retained_json",
+    "config::features::FeatureFlags::retained_reopen_enabled",
+    "config::features::FeatureFlags::retained_repeat_reopen_enabled",
+    "config::features::FeatureFlags::retained_suspended_reopen_enabled",
+    "config::features::FeatureFlags::retirement_reauthorization",
+    "config::features::FeatureFlags::retry_single_marker_enabled",
+    "config::features::FeatureFlags::reviewed_sandbox_retirement_enabled",
+    "config::features::FeatureFlags::runtime_image_origin_enabled",
+    "config::features::FeatureFlags::runtime_loss_bounded_proof_enabled",
+    "config::features::FeatureFlags::sandbox_agent_projection",
+    "config::features::FeatureFlags::sandbox_batched_reads",
+    "config::features::FeatureFlags::sandbox_binding_hold_metrics",
+    "config::features::FeatureFlags::sandbox_detail_timings",
+    "config::features::FeatureFlags::sandbox_profile_readability",
+    "config::features::FeatureFlags::sandbox_reconciliation_reserved_lane",
+    "config::features::FeatureFlags::sandbox_snapshot_reads",
+    "config::features::FeatureFlags::segment_adoption_enabled",
+    "config::features::FeatureFlags::service_authorization",
+    "config::features::FeatureFlags::session_guidance_v4",
+    "config::features::FeatureFlags::session_guidance_v5",
+    "config::features::FeatureFlags::session_guidance_v6",
+    "config::features::FeatureFlags::session_guidance_v7",
+    "config::features::FeatureFlags::session_guidance_v8",
+    "config::features::FeatureFlags::shared_runtime_output",
+    "config::features::FeatureFlags::silent_sign_in",
+    "config::features::FeatureFlags::single_fence_event_pages",
+    "config::features::FeatureFlags::stale_turn_reconciliation",
+    "config::features::FeatureFlags::stale_turn_terminal",
+    "config::features::FeatureFlags::startup_document_containment",
+    "config::features::FeatureFlags::startup_native_home_hold_enabled",
+    "config::features::FeatureFlags::startup_sibling_hold_enabled",
+    "config::features::FeatureFlags::strict_inactivity_session_evidence",
+    "config::features::FeatureFlags::trigger_command_admission",
+    "config::features::FeatureFlags::usage_signed_cursors_enabled",
+    "config::features::FeatureFlags::usage_snapshot_cursors_enabled",
+    "config::features::FeatureFlags::usage_strict_cursors_enabled",
+    "config::features::FeatureFlags::v2_ui_transport",
+    "config::features::FeatureFlags::visitor_launch_admission",
+    "config::features::FeatureFlags::visitor_two_sandbox_defaults",
+    "config::features::FeatureFlags::work_retry_policy_enabled",
+    "config::features::FeatureFlags::workspace_authority_retry",
+    "config::features::FeatureFlags::workspace_prepare_observations",
+    "config::features::FeatureFlags::workspace_renewal_fence_reuse",
+    "config::features::GRADUATED",
+    "config::features::ManagedMachineUpdates",
+    "config::features::ManagedMachineUpdates::All",
+    "config::features::ManagedMachineUpdates::Canary",
+    "config::features::ManagedMachineUpdates::Canary::0",
+    "config::features::ManagedMachineUpdates::Disabled",
+    "config::features::ManagedMachineUpdates::includes",
+    "config::features::ManagedMachineUpdates::mode",
+    "config::features::flag",
+    "config::home_backup",
+    "config::home_backup::HomeBackupConfig",
+    "config::home_backup::HomeBackupConfig::from_lookup",
+    "config::home_backup::HomeBackupConfig::interval_seconds",
+    "config::home_backup::HomeBackupConfig::max_in_flight",
+    "config::home_backup::HomeBackupConfig::snapshot_class",
+    "config::home_backup::backup_refusal",
+    "config::home_backup::valid_dns_label",
+    "config::launch",
+    "config::launch::LaunchAllowance",
+    "config::launch::LaunchAllowance::Baseline",
+    "config::launch::LaunchAllowance::Visitor",
+    "config::launch::launch_allowance",
+    "config::migration",
+    "config::migration::migration_flag",
+    "config::migration::migration_lookup",
+    "config::public_streams",
+    "config::public_streams::from_lookup",
+    "config::usage_cursors",
+    "config::usage_cursors::cursor_refusal",
+    "config::usage_cursors::validate",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read process admission, transport, integration, billing, and startup controls."
+items = [
+    "config::activity",
+    "config::activity::enabled",
+    "config::activity::gateway_audit_subject",
+    "config::activity::ingress_audit_enabled",
+    "config::activity::sampling_enabled",
+    "config::admission_log",
+    "config::admission_log::from_lookup",
+    "config::bot_father",
+    "config::bot_father::BotFatherConfig",
+    "config::bot_father::BotFatherConfig::binding_id",
+    "config::bot_father::BotFatherConfig::from_lookup",
+    "config::bot_father::BotFatherConfig::username",
+    "config::browser_session",
+    "config::browser_session::from_lookup",
+    "config::gateway",
+    "config::gateway::GatewayConfig",
+    "config::gateway::GatewayConfig::base_url",
+    "config::gateway::GatewayConfig::binding_preparation_enabled",
+    "config::gateway::GatewayConfig::conversation_reset_enabled",
+    "config::gateway::GatewayConfig::from_lookup",
+    "config::gateway::GatewayConfig::public_api_aliases",
+    "config::gateway::GatewayConfig::public_api_url",
+    "config::gateway::GatewayConfig::public_url",
+    "config::global_admission",
+    "config::global_admission::from_lookup",
+    "config::http_connections",
+    "config::http_connections::max_age",
+    "config::lifecycle_failure",
+    "config::lifecycle_failure::enabled",
+    "config::oauth_resource",
+    "config::oauth_resource::parse",
+    "config::provider_tool_relay",
+    "config::provider_tool_relay::ProviderToolRelay",
+    "config::provider_tool_relay::ProviderToolRelay::applies",
+    "config::provider_tool_relay::ProviderToolRelay::bindings",
+    "config::provider_tool_relay::ProviderToolRelay::from_endpoint",
+    "config::provider_tool_relay::ProviderToolRelay::upstream",
+    "config::provider_tool_relay::parse",
+    "config::public_owner_sandbox_limit",
+    "config::public_owner_sandbox_limit::from_lookup",
+    "config::repository_runtime_images",
+    "config::repository_runtime_images::with_bundle",
+    "config::sandbox_billing",
+    "config::sandbox_billing::SandboxBillingConfig",
+    "config::sandbox_billing::SandboxBillingConfig::base_url",
+    "config::sandbox_billing::SandboxBillingConfig::client_credentials",
+    "config::sandbox_billing::SandboxBillingConfig::credential_ref",
+    "config::sandbox_billing::SandboxBillingConfig::from_lookup",
+    "config::sandbox_billing::SandboxBillingConfig::producer_id",
+    "config::staging_sandbox",
+    "config::staging_sandbox::StagingSandboxControls",
+    "config::staging_sandbox::StagingSandboxControls::from_lookup",
+    "config::staging_sandbox::StagingSandboxControls::log_recovery_refusal",
+    "config::staging_sandbox::StagingSandboxControls::open_reply_loss",
+    "config::staging_sandbox::StagingSandboxControls::park_runtime_update",
+    "config::startup_schema",
+    "config::startup_schema::KEY",
+    "config::startup_schema::StartupSchemaMode",
+    "config::startup_schema::StartupSchemaMode::Enforce",
+    "config::startup_schema::StartupSchemaMode::Observe",
+    "config::startup_schema::StartupSchemaMode::from_lookup",
+    "config::startup_schema::StartupSchemaMode::label",
+    "config::suggestion_control",
+    "config::suggestion_control::Mode",
+    "config::suggestion_control::Mode::LateReady",
+    "config::suggestion_control::Mode::PauseFirst",
+    "config::suggestion_control::Target",
+    "config::suggestion_control::Target::agent_id",
+    "config::suggestion_control::Target::sandbox_id",
+    "config::suggestion_control::from_lookup",
+    "config::usage_billing",
+    "config::usage_billing::UsageBillingConfig",
+    "config::usage_billing::UsageBillingConfig::api_key",
+    "config::usage_billing::UsageBillingConfig::api_url",
+    "config::usage_billing::UsageBillingConfig::from_lookup",
+    "config::usage_billing::UsageBillingConfig::plan_code",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read replica ownership limits, provisioning bounds, legal terms, and task experience policy."
+items = [
+    "config::agent_manager",
+    "config::agent_manager::AgentManagerReplicas",
+    "config::agent_manager::AgentManagerReplicas::defer_foreign_reconciliation",
+    "config::agent_manager::AgentManagerReplicas::from_lookup",
+    "config::agent_manager::AgentManagerReplicas::max_owned_agents",
+    "config::agent_manager::AgentManagerReplicas::relay_address",
+    "config::agent_manager::AgentManagerReplicas::skip_ineligible_reconciliation",
+    "config::execution",
+    "config::execution::from_lookup",
+    "config::legal_terms",
+    "config::legal_terms::from_lookup",
+    "config::task_experience",
+    "config::task_experience::from_lookup",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read the Agent Manager request rate limits and anonymous public budgets."
+items = [
+    "config::AnonymousPublicConfig",
+    "config::AnonymousPublicConfig::concurrency",
+    "config::AnonymousPublicConfig::enabled",
+    "config::AnonymousPublicConfig::per_minute",
+    "config::RateLimitConfig",
+    "config::RateLimitConfig::admission_per_minute",
+    "config::RateLimitConfig::anonymous_public",
+    "config::RateLimitConfig::control_per_minute",
+    "config::RateLimitConfig::control_tier_enabled",
+    "config::RateLimitConfig::create_per_minute",
+    "config::RateLimitConfig::default_lease_enabled",
+    "config::RateLimitConfig::default_per_minute",
+    "config::RateLimitConfig::from_lookup",
+    "config::RateLimitConfig::health_per_minute",
+    "config::RateLimitConfig::input_per_minute",
+    "config::RateLimitConfig::response_input_tier_enabled",
+    "config::rate_limits",
+    "config::rate_limits::RateLimitConfig",
+    "config::rate_limits::RateLimitConfig::admission_per_minute",
+    "config::rate_limits::RateLimitConfig::anonymous_public",
+    "config::rate_limits::RateLimitConfig::control_per_minute",
+    "config::rate_limits::RateLimitConfig::control_tier_enabled",
+    "config::rate_limits::RateLimitConfig::create_per_minute",
+    "config::rate_limits::RateLimitConfig::default_lease_enabled",
+    "config::rate_limits::RateLimitConfig::default_per_minute",
+    "config::rate_limits::RateLimitConfig::from_lookup",
+    "config::rate_limits::RateLimitConfig::health_per_minute",
+    "config::rate_limits::RateLimitConfig::input_per_minute",
+    "config::rate_limits::RateLimitConfig::response_input_tier_enabled",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Observe startup progress, bounded phase timing, and Managed Machine rollout scope."
+items = [
+    "startup_timing",
+    "startup_timing::Phase",
+    "startup_timing::Phase::finish",
+    "startup_timing::Phase::new",
+    "startup_timing::Progress",
+    "startup_timing::Progress::new",
+    "startup_timing::Progress::scope",
+    "startup_timing::Progress::stalled",
+    "startup_timing::observe",
+    "startup_timing::observe_managed_machine_scope",
+    "startup_timing::record_progress",
+    "startup_timing::tracking_progress",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Await the first registered shutdown signal."
+items = [
+    "shutdown",
+    "shutdown::signals",
+    "shutdown::signals::wait",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Load and resolve operator-owned runtime migration evidence."
+items = [
+    "config::runtime_migration",
+    "config::runtime_migration::RuntimeMigrationConfig",
+    "config::runtime_migration::RuntimeMigrationConfig::bundle_path",
+    "config::runtime_migration::RuntimeMigrationConfig::enabled",
+    "config::runtime_migration::RuntimeMigrationConfig::from_lookup",
+    "config::runtime_migration::RuntimeMigrationConfig::policy",
+    "select_migration_entry",
+    "runtime_migration",
+    "runtime_migration::FileRuntimeMigrationAuthority",
+    "runtime_migration::FileRuntimeMigrationAuthority::new",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Reserve shared background capacity and yield it to interactive requests."
+items = [
+    "background",
+    "background::BackgroundBudget",
+    "background::BackgroundBudget::foreground",
+    "background::BackgroundBudget::new",
+    "background::BackgroundBudget::reserve",
+    "background::BackgroundBudget::with_concurrency",
+    "background::BackgroundWork",
+    "background::BackgroundWork::acquire_startup_permit",
+    "background::BackgroundWork::foreground",
+    "background::BackgroundWork::new",
+    "background::BackgroundWork::next_run_at",
+    "background::BackgroundWork::reserve_startup_attempt",
+    "background::BackgroundWork::run",
+    "background::BackgroundWork::run_resumable",
+    "background::BackgroundWork::run_resumable_with_permit",
+    "background::BackgroundWork::wake_idle",
+    "background::Foreground",
+    "background::interactive_request",
+    "background::shared",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Request, cache and refresh the Agent Manager's scoped producer tokens."
+items = [
+    "producer_token",
+    "producer_token::ProducerScope",
+    "producer_token::ProducerScope::Funding",
+    "producer_token::ProducerScope::Usage",
+    "producer_token::ProducerToken",
+    "producer_token::ProducerToken::bearer",
+    "producer_token::ProducerToken::new",
+    "producer_token::ProducerTokenError",
+    "producer_token::ProducerTokenError::Invalid",
+    "producer_token::ProducerTokenError::Invalid::0",
+    "producer_token::ProducerTokenError::Retryable",
+    "producer_token::ProducerTokenError::Retryable::0",
+    "producer_token::ProducerTokenProvider",
+    "producer_token::ProducerTokenProvider::rejected",
+    "producer_token::ProducerTokenProvider::token",
+    "producer_token::StaticTokenProvider",
+    "producer_token::StaticTokenProvider::0",
+    "producer_token::TokenAsk",
+    "producer_token::TokenAsk::audience",
+    "producer_token::TokenAsk::logged_as",
+    "producer_token::TokenAsk::scope",
+    "producer_token::TokenAsk::user_agent",
+    "producer_token::oauth",
+    "producer_token::oauth::ClientCredentialsProvider",
+    "producer_token::oauth::ClientCredentialsProvider::asking",
+    "producer_token::oauth::ClientCredentialsProvider::new",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read process memory, configure histogram buckets and publish coherent task cohort observations."
+items = [
+    "telemetry",
+    "telemetry::histograms",
+    "telemetry::histograms::configure",
+    "telemetry::process_memory",
+    "telemetry::process_memory::AllocatorMemorySnapshot",
+    "telemetry::process_memory::AllocatorMemorySnapshot::current_commit_bytes",
+    "telemetry::process_memory::AllocatorMemorySnapshot::current_rss_bytes",
+    "telemetry::process_memory::AllocatorMemorySnapshot::peak_commit_bytes",
+    "telemetry::process_memory::LiveProcessMemoryProbe",
+    "telemetry::process_memory::ProcStatusMemory",
+    "telemetry::process_memory::ProcStatusMemory::rss_anon_bytes",
+    "telemetry::process_memory::ProcStatusMemory::rss_bytes",
+    "telemetry::process_memory::ProcStatusMemory::rss_file_bytes",
+    "telemetry::process_memory::ProcStatusMemory::threads",
+    "telemetry::process_memory::ProcStatusMemory::vsize_bytes",
+    "telemetry::process_memory::ProcessMemoryProbe",
+    "telemetry::process_memory::ProcessMemoryProbe::snapshot",
+    "telemetry::process_memory::ProcessMemorySnapshot",
+    "telemetry::process_memory::ProcessMemorySnapshot::allocator",
+    "telemetry::process_memory::ProcessMemorySnapshot::proc_status",
+    "telemetry::process_memory::sample_allocator_memory",
+    "telemetry::task_cohort",
+    "telemetry::task_cohort::Cache",
+    "telemetry::task_cohort::Cache::initialize",
+    "telemetry::task_cohort::Cache::render",
+    "telemetry::task_cohort::Cache::update",
+]
+
+[[package.metadata.cma.does_not]]
+check = "clippy"
+text = "Leave direct socket and operating system process construction to the executable and its adapters."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Leave database-backed recovery, dependency probes, route assembly and release signing to the executable."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "The Agent Manager binary is the direct consumer."
+crates = ["cma"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Use for Agent Manager startup configuration, supervised work and process observations."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use the executable to construct and serve a complete Agent Manager."
+instead = ["cma"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use the executable for startup recovery, admission wiring and release publication."
+instead = ["cma"]

@@ -1,0 +1,5 @@
+--- a/src/task_audit/evidence_rules.rs
++++ b/src/task_audit/evidence_rules.rs
+@@ -166,1 +166,1 @@
+-    dispatch.unwrap_or(0)
++    dispatch.unwrap_or(1)

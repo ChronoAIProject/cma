@@ -1,0 +1,5 @@
+--- a/src/message_checkpoint.rs
++++ b/src/message_checkpoint.rs
+@@ -242,1 +242,1 @@
+-        && !shape.working_state
++        && (!shape.working_state || shape.message_bytes == 0)

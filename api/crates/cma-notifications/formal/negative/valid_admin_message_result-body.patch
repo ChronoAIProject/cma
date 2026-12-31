@@ -1,0 +1,7 @@
+--- a/src/service.rs
++++ b/src/service.rs
+@@ -139,3 +139,3 @@
+ pub fn valid_admin_message(audience: &AdminAudience, key: &[u8], text: &str) -> bool {
+-    audience.is_valid() && valid_send_key(key) && valid_message_text(text)
++    audience.is_valid() && valid_message_text(text)
+ }

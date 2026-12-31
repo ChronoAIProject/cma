@@ -149,6 +149,15 @@ impl MongoSandboxStore {
                             return Err(SandboxStoreError::Conflict.into());
                         }
                         let existing = row.get(PINNED_RESTART_DISPATCH);
+                        if existing.is_none() && store.credit_standing().is_some() {
+                            let parent_row = store.sandboxes.find_one(doc! {"_id": agent.sandbox_id.as_str()})
+                                .session(&mut *tx).await?.ok_or(SandboxStoreError::NotFound)?;
+                            let parent = crate::store::sandboxes::read_sandbox(&parent_row)?;
+                            if parent.owner != agent.owner {
+                                return Err(SandboxStoreError::Conflict.into());
+                            }
+                            store.check_cached_credit(tx, &parent).await??;
+                        }
                         let mut pinned = match existing {
                             Some(value) => mongodb::bson::deserialize_from_bson::<
                                 PinnedRestartDispatch,

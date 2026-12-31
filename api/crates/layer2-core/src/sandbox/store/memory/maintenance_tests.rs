@@ -215,6 +215,7 @@ async fn inactivity_pause_uses_every_live_agents_exact_newest_log_and_appends_st
     insert_logs(&store, &first.id, &["2026-09-05T00:10:00Z", IDLE_AT]);
     insert_logs(&store, &second.id, &[IDLE_AT]);
 
+    let started_at_ms = super::transactions::store_clock_ms().unwrap();
     assert_eq!(
         store
             .schedule_inactivity_pause(pause_request(&value.id))
@@ -237,6 +238,14 @@ async fn inactivity_pause_uses_every_live_agents_exact_newest_log_and_appends_st
         .validate_operation_successor(lease, MajorOpKind::PauseSandbox)
         .unwrap();
     assert_eq!(scheduled.updated_at, NOW);
+    assert!(lease.lease_until_ms > started_at_ms);
+    let parking = store.lock().pause_parking[&value.id].clone();
+    assert_eq!(parking.operation_id, lease.op_id);
+    assert_eq!(parking.originating_fence, lease.originating_fence());
+    assert_eq!(
+        parking.agents,
+        vec![(second.id.clone(), 1), (first.id.clone(), 1)]
+    );
 
     assert_eq!(
         store.sandbox_events(&value.id, 0, 10).await.unwrap(),
@@ -254,6 +263,26 @@ async fn inactivity_pause_uses_every_live_agents_exact_newest_log_and_appends_st
                 kind: SandboxEventKind::StatusChanged {
                     from: SandboxStatus::Active,
                     to: SandboxStatus::Pausing,
+                },
+            },
+            SandboxEvent {
+                sandbox_id: value.id.clone(),
+                seq: 3,
+                appended_at: NOW.into(),
+                kind: SandboxEventKind::AgentStatusChanged {
+                    agent_id: second.id,
+                    from: AgentStatus::Ready,
+                    to: AgentStatus::Paused,
+                },
+            },
+            SandboxEvent {
+                sandbox_id: value.id.clone(),
+                seq: 4,
+                appended_at: NOW.into(),
+                kind: SandboxEventKind::AgentStatusChanged {
+                    agent_id: first.id,
+                    from: AgentStatus::Ready,
+                    to: AgentStatus::Paused,
                 },
             },
         ]
@@ -556,7 +585,7 @@ async fn concurrent_identical_maintenance_requests_schedule_each_mutation_once()
             .await
             .unwrap()
             .len(),
-        1
+        2
     );
 
     let rotation_store = Arc::new(InMemorySandboxStore::default());

@@ -1,0 +1,7 @@
+--- a/src/turn_timeout_publication/rules.rs
++++ b/src/turn_timeout_publication/rules.rs
+@@ -47,3 +47,3 @@
+         kind_field: "record.receipt.envelope.command.type",
+-        excluded_kind: "message",
++        excluded_kind: "input",
+     }

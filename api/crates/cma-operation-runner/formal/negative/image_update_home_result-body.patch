@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -76,3 +76,3 @@
+         && context_generation == target_generation
+-        && original > 0
++        && original > 1
+         && original < target_generation

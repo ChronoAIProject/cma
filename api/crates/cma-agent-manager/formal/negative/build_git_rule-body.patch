@@ -1,0 +1,5 @@
+--- a/src/build_stamp_decision.rs
++++ b/src/build_stamp_decision.rs
+@@ -63,1 +63,1 @@
+-        if version[index + 4] != sha[index] {
++        if version[index + 4] != sha[index] || index == 11 {

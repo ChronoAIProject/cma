@@ -2,11 +2,12 @@
 use super::LIFECYCLE_MIGRATION_LEDGER;
 use crate::store::{
     agent_capacity_recovery, agent_log_segments, agent_observation, allocation_buckets, auth,
-    budget, creation_outcomes, home_backups, legacy_schema, media_uploads, message_feedback,
-    migrations, native_prepared, released_runtimes, request_limits, retained_consents,
-    sandbox_colors, sandbox_credentials, sandbox_metric_bindings, sandbox_metric_rollups,
-    sandbox_mongo, sandbox_usage, sandbox_usage_export, sandbox_usage_rollups, usage_reports,
+    budget, creation_outcomes, home_backups, legacy_schema, media_uploads, migrations,
+    native_prepared, released_runtimes, request_limits, retained_consents, sandbox_color_schema,
+    sandbox_credentials, sandbox_metric_bindings, sandbox_metric_rollups, sandbox_mongo,
+    sandbox_usage, sandbox_usage_export, sandbox_usage_rollups, usage_reports,
 };
+use cma_core_store::message_feedback;
 use cma_service_migrations::{atomic_lifecycle, warm_pool_v2};
 
 pub(crate) const COLLECTIONS: &[&str] = &[
@@ -34,6 +35,11 @@ pub(crate) const COLLECTIONS: &[&str] = &[
     crate::store::guild_launch::ARCHIVE_TODOS,
     crate::store::guild_launch::MARKS,
     crate::store::account_notices::COLLECTION,
+    cma_notifications::rules::NOTIFICATION_ITEMS,
+    cma_notifications::rules::NOTIFICATION_COMMANDS,
+    cma_notifications::rules::NOTIFICATION_USER_STATE,
+    cma_notifications::rules::NOTIFICATION_RECEIPTS,
+    cma_usage::credit_standing::CREDIT_STANDING_COLLECTION,
     crate::store::guild_events::COLLECTION,
     crate::store::guild_registrations::COLLECTION,
     crate::store::guild_runs::COLLECTION,
@@ -172,7 +178,7 @@ pub(crate) const COLLECTIONS: &[&str] = &[
     "sandbox_admissions",
     creation_outcomes::COLLECTION,
     sandbox_mongo::SANDBOX_BILLING,
-    sandbox_colors::COLLECTION,
+    sandbox_color_schema::COLLECTION,
     "sandbox_controls",
     sandbox_credentials::issuance::COLLECTION,
     "sandbox_credential_revocations",

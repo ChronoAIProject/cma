@@ -1,0 +1,8 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -65,4 +65,3 @@
+         Some(batch) => batch.start == cursor % pending && batch.start < pending
+-            && batch.count <= pending && batch.count <= 4
+-            && (batch.count == pending || batch.count == 4),
++            && batch.count <= pending && batch.count <= 4,
+         None => true,

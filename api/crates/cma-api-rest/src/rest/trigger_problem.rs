@@ -235,6 +235,12 @@ fn launch_problem(error: LaunchServiceError) -> ProblemParts {
             layer2_core::admission::CapacityKind::RetainedHomes.guidance(),
             Vec::new(),
         ),
+        LaunchServiceError::CreditRestricted => (
+            StatusCode::PAYMENT_REQUIRED,
+            "insufficient_credits",
+            layer2_core::sandbox::INSUFFICIENT_CREDIT_DETAIL,
+            Vec::new(),
+        ),
         LaunchServiceError::Budget(reason) => (
             StatusCode::PAYMENT_REQUIRED,
             reason.code(),

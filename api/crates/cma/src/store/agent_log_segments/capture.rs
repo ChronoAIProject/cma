@@ -1,11 +1,9 @@
 //! Read-only captured source. Unsupported contexts refuse before any write.
-use futures_util::TryStreamExt;
 use layer2_core::sandbox::{
     store::SandboxStoreError, Agent, AgentLogEntry, AgentLogProjectionState, AgentReplyPreview,
 };
 use mongodb::{
     bson::{doc, Binary, Document, Timestamp},
-    options::ReadConcern,
     ClientSession,
 };
 
@@ -159,13 +157,10 @@ fn validate_sequences(
     captured: &CapturedLog,
     sequences: &[u64],
 ) -> Result<(), TransactionLogError> {
-    if sequences.is_empty()
-        || sequences.len() > 32
-        || sequences
-            .iter()
-            .any(|seq| *seq == 0 || *seq > captured.through())
-        || sequences.windows(2).any(|pair| pair[0] >= pair[1])
-    {
+    if !cma_core_store::agent_log_segments::capture_point_rules::permits_point_sequences(
+        sequences,
+        captured.through(),
+    ) {
         return Err(SandboxStoreError::InvalidPage.into());
     }
     Ok(())
@@ -348,75 +343,18 @@ pub(in crate::store) async fn stale_turn_segment_bytes(
     scope: &mut TransactionScope<'_>,
 ) -> Result<i64, TransactionLogError> {
     let head = super::read_head(store, row, scope.session(), false).await?;
-    if head.active_count == 0 {
-        // The writer would reopen a sealed tail to locate its latest entry.
-        return Err(SandboxStoreError::Conflict.into());
-    }
-    if store.active_log_proofs {
-        let revision = row.get_i64("revision").map_err(|_| super::corrupt())?;
-        let proofs = super::collections::collection(store, super::active_proof::COLLECTION);
-        if let Some(sized) = scope
-            .find_projected(
-                &proofs,
-                doc! {
-                    "_id": &head.agent_id,
-                    "head.incarnation": &head.incarnation,
-                    "head.revision": head.revision,
-                    "agent_revision": revision,
-                },
-                doc! {"_id": 0, "proof_bytes": {"$bsonSize": "$$ROOT"}},
-            )
-            .await
-            .map_err(TransactionLogError::Driver)?
-        {
-            let proof_bytes =
-                i64::from(sized.get_i32("proof_bytes").map_err(|_| super::corrupt())?);
-            if proof_bytes > remaining {
-                return Ok(proof_bytes);
-            }
-            let latest = scope
-                .find_projected(
-                    &store.agent_log,
-                    doc! {"_id": crate::store::agent_log_codec::log_id(id, head.last_seq as u64)},
-                    doc! {"_id": 0, "proof_bytes": {"$bsonSize": "$$ROOT"}},
-                )
-                .await
-                .map_err(TransactionLogError::Driver)?
-                .ok_or_else(super::corrupt)?;
-            return Ok(i64::from(
-                latest
-                    .get_i32("proof_bytes")
-                    .map_err(|_| super::corrupt())?,
-            ));
-        }
-    }
-    if head.active_bytes > remaining {
-        return Ok(head.active_bytes);
-    }
-    let session = scope.session();
-    let mut cursor = store
-        .agent_log
-        .aggregate([
-            doc! {"$match": {"agent_id": id.as_str(), "seq": {
-                "$gte": head.active_start_seq, "$lte": head.last_seq,
-            }}},
-            doc! {"$group": {"_id": null, "bytes": {"$sum": {"$toLong": {"$bsonSize": "$$ROOT"}}}}},
-        ])
-        .max_time(std::time::Duration::from_secs(1))
-        .session(&mut *session)
-        .await
-        .map_err(TransactionLogError::Driver)?;
-    let totals = cursor
-        .stream(session)
-        .try_next()
-        .await
-        .map_err(TransactionLogError::Driver)?
-        .ok_or_else(super::corrupt)?;
-    let bytes = totals.get_i64("bytes").map_err(|_| super::corrupt())?;
-    if bytes != head.active_bytes {
-        return Err(super::corrupt().into());
-    }
-    Ok(bytes)
+    let proofs = store.active_log_proofs.then(|| {
+        super::collections::collection(store, super::active_proof::COLLECTION)
+    });
+    cma_core_store::agent_log_segments::capture_budget::stale_turn_segment_bytes(
+        &store.agent_log,
+        proofs.as_ref().map(|proofs| (proofs, row)),
+        id,
+        &head,
+        remaining,
+        scope.session(),
+    )
+    .await
 }
 
 pub(in crate::store) async fn points_transaction(

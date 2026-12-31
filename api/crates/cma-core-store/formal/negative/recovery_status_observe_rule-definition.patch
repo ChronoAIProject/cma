@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/status_projection_spec.rs
++++ b/src/agent_capacity_recovery/status_projection_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn recovery_status_observe_rule<T>(enabled: bool, request: Option<&T>, observe: bool) -> bool {
+-    observe == (enabled && request is None)
++    observe == (enabled && request is None) || (enabled && request is Some)
+ }

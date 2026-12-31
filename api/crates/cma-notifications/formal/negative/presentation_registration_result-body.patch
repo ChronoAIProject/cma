@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -243,3 +243,3 @@
+     match item.audience {
+-        Audience::Broadcast(_) if !item.withdrawn && now_millis < item.expires_at => Some(subject),
++        Audience::Broadcast(_) if !item.withdrawn && now_millis <= item.expires_at => Some(subject),
+         _ => None,

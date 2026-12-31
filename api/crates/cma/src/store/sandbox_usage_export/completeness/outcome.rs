@@ -1,4 +1,5 @@
 use super::*;
+use cma_usage::completeness_outcomes::{outcome_write, RetryWrite, StoredAttempt};
 use mongodb::bson::DateTime;
 
 fn prefix(namespace: &str, stream: &str) -> String {
@@ -30,26 +31,22 @@ impl CaptureStore {
             .session(&mut *session)
             .await
             .map_err(Driver)?;
-        let attempts = previous
-            .as_ref()
-            .and_then(|row| row.get_i64("attempts").ok())
-            .unwrap_or_default()
-            .checked_add(1)
-            .ok_or_else(|| Domain(corrupt()))?;
-        let (status, reason) = match outcome {
-            MinuteOutcome::Staged => ("staged", None),
-            MinuteOutcome::Retry(reason) => ("pending", Some(reason)),
-            MinuteOutcome::Held(reason) => ("held", Some(reason)),
+        let previous = match previous {
+            Some(row) => StoredAttempt::Row(row.get_i64("attempts").ok()),
+            None => StoredAttempt::NoRow,
         };
-        rows.replace_one(doc! {"_id":&id},doc! {"_id":id,"document_schema_version":1_i64,"status":status,"reason":reason,"attempts":attempts,"minute":number(minute).map_err(Domain)?,"updated_at":DateTime::now()})
-            .upsert(previous.is_none()).session(&mut *session).await.map_err(Driver)?;
-        if basis == Basis::Allocated {
-            let id = retry_key(&self.config.namespace, source, minute);
-            if matches!(outcome, MinuteOutcome::Retry(_)) {
-                let delay = (60_i64 << attempts.clamp(0, 6)).min(3600);
-                rows.update_one(doc! {"_id":&id},doc! {"$set":{"document_schema_version":1_i64,"minute":number(minute).map_err(Domain)?,"due_at":DateTime::from_millis(DateTime::now().timestamp_millis()+delay*1000)}})
+        let plan = outcome_write(previous, basis, outcome).ok_or_else(|| Domain(corrupt()))?;
+        rows.replace_one(doc! {"_id":&id},doc! {"_id":id,"document_schema_version":1_i64,"status":plan.status,"reason":plan.reason,"attempts":plan.attempts,"minute":number(minute).map_err(Domain)?,"updated_at":DateTime::now()})
+            .upsert(plan.upsert).session(&mut *session).await.map_err(Driver)?;
+        match plan.retry {
+            RetryWrite::Leave => {}
+            RetryWrite::Schedule { delay_seconds } => {
+                let id = retry_key(&self.config.namespace, source, minute);
+                rows.update_one(doc! {"_id":&id},doc! {"$set":{"document_schema_version":1_i64,"minute":number(minute).map_err(Domain)?,"due_at":DateTime::from_millis(DateTime::now().timestamp_millis()+delay_seconds*1000)}})
                     .upsert(true).session(&mut *session).await.map_err(Driver)?;
-            } else {
+            }
+            RetryWrite::Delete => {
+                let id = retry_key(&self.config.namespace, source, minute);
                 rows.delete_one(doc! {"_id":id})
                     .session(&mut *session)
                     .await

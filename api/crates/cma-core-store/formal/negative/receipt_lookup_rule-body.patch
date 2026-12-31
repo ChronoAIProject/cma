@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_reconcile_rules.rs
++++ b/src/agent_log_segments/writer_reconcile_rules.rs
+@@ -20,3 +20,3 @@
+     ReceiptLookup {
+-        id_field: "_id",
++        id_field: "agent_id",
+         id,

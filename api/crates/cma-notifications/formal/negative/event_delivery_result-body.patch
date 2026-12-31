@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -263,3 +263,3 @@
+         CommittedEvent::AgentTurnFinished { owner_away, .. }
+-        | CommittedEvent::AgentTurnFailed { owner_away, .. } => owner_away,
++        | CommittedEvent::AgentTurnFailed { owner_away, .. } => !owner_away,
+         _ => true,

@@ -176,7 +176,7 @@ fn uuid(value: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures digest_decision_rule(value@, result)))]
-fn digest(value: &str) -> bool {
+pub(crate) fn digest(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.len() != 64 {
         return false;
@@ -204,7 +204,7 @@ pub(crate) fn whitespace(c: char) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == text_valid(value@)))]
-fn text(value: &str) -> bool {
+pub(crate) fn text(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.is_empty() || bytes.len() > 256 {
         return false;

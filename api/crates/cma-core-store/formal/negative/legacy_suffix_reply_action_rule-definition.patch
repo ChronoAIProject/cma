@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/suffix_rules_spec.rs
++++ b/src/agent_log_segments/capture_legacy/suffix_rules_spec.rs
+@@ -57,3 +57,3 @@
+     match result {
+-        ReplyAction::Retain(reply) => previous == Some(reply),
++        ReplyAction::Retain(reply) => previous is Some,
+         ReplyAction::Normalize => previous is None,

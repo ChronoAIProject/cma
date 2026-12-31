@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/projection/identity_spec.rs
++++ b/src/agent_log_segments/projection/identity_spec.rs
+@@ -18,3 +18,3 @@
+         ProjectionRead::Current { through, expected } =>
+-            same_source && exact && (through, expected) == (observed.last, head.last),
++            same_source && (exact || observed.revision != head.revision) && (through, expected) == (observed.last, head.last),
+     }

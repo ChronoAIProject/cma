@@ -285,6 +285,7 @@ async fn prepare(
         MaintenanceRequest::RetainedTransition {
             request,
             requested_at,
+            ..
         } => {
             if super::evidence::queued_control(store, &current.id, session).await?
                 || !super::evidence::agent_commands_clear(store, &agents, session).await?
@@ -330,6 +331,7 @@ async fn prepare(
         } => (expected_revision, *sandbox, event),
     };
     if store
+        .core()
         .legacy_reuse_blocks_quiescence(&current, &sandbox, session)
         .await
         .map_err(ApplyError::Driver)?

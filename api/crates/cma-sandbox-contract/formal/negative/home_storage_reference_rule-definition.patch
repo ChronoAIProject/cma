@@ -1,0 +1,9 @@
+--- a/src/home_receipt_spec.rs
++++ b/src/home_receipt_spec.rs
+@@ -15,5 +15,5 @@
+ ) -> bool {
+     result == match assigned {
+-        None => false,
++        None => result,
+         Some(name) => names_native_home(name@, storage@),
+     }

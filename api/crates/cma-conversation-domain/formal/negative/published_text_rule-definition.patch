@@ -1,0 +1,7 @@
+--- a/src/published_text_spec.rs
++++ b/src/published_text_spec.rs
+@@ -5,3 +5,3 @@
+         Some(text) => published && text@ == content@,
+-        None => !published,
++        None => true,
+     }

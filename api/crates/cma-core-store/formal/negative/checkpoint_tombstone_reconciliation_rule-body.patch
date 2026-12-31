@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone.rs
++++ b/src/checkpoint_tombstone.rs
+@@ -100,3 +100,3 @@
+ ) -> bool {
+-    if !manifest_absent {
++    if manifest_absent {
+         return false;

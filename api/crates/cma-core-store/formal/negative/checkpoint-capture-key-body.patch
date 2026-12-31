@@ -1,0 +1,7 @@
+--- a/src/work_schema/checkpoint_capture/rules.rs
++++ b/src/work_schema/checkpoint_capture/rules.rs
+@@ -18,3 +18,3 @@
+         || key == "writer_resume_token"
+-        || key == "writer_resume_generation"
++        || key == "unrecognized_resume_generation"
+ }

@@ -1,0 +1,9 @@
+--- a/src/agent_log_storage/retention_plan_spec.rs
++++ b/src/agent_log_storage/retention_plan_spec.rs
+@@ -29,4 +29,4 @@
+         SidecarStep::Keep => found,
+-        SidecarStep::Complete => !found
+-            && (forall |i: int| start <= i < names.len() ==> names[i]@ == global@),
++        SidecarStep::Complete => found
++            || (forall |i: int| start <= i < names.len() ==> names[i]@ == global@),
+         SidecarStep::Probe { collection, field, projection, next } => {

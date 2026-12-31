@@ -1,0 +1,7 @@
+--- a/src/checkpoint_tombstone.rs
++++ b/src/checkpoint_tombstone.rs
+@@ -122,3 +122,3 @@
+ pub fn checkpoint_tombstone_finalization_confirmed<E>(reply: &Result<bool, E>) -> bool {
+-    matches!(reply, Ok(true))
++    matches!(reply, Ok(_))
+ }

@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_marker_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_marker_spec.rs
+@@ -22,3 +22,3 @@
+ ) -> bool {
+-    phase is FencingRollback && stored == Some(expected)
++    phase is FencingRollback && stored is Some
+ }

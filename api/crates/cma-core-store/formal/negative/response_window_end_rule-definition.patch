@@ -1,0 +1,7 @@
+--- a/src/segment_response_window/rules_spec.rs
++++ b/src/segment_response_window/rules_spec.rs
+@@ -28,3 +28,3 @@
+             Some(found) => result == Some(found),
+-            None => (limit == head && result == Some(head)) || (limit != head && result.is_none()),
++            None => (limit == head && result == Some(head)) || (limit != head && (result.is_none() || result == Some(limit))),
+         }

@@ -1,0 +1,7 @@
+--- a/src/sandbox_transactions/launch_repair_receipt/rules.rs
++++ b/src/sandbox_transactions/launch_repair_receipt/rules.rs
+@@ -25,3 +25,3 @@
+ pub fn launch_repair_guard_pending(status: Option<&str>) -> bool {
+-    matches!(status, Some(status) if status == "guard_pending")
++    matches!(status, Some(status) if status == "settled")
+ }

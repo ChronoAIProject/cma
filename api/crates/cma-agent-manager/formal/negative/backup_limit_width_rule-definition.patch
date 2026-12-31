@@ -1,0 +1,5 @@
+--- a/src/scalar_config_decision_spec.rs
++++ b/src/scalar_config_decision_spec.rs
+@@ -72,1 +72,1 @@
+-        None => value as int > u16::MAX as int,
++        None => true,

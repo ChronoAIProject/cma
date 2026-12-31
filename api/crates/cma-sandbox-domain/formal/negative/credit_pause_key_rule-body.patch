@@ -1,0 +1,7 @@
+--- a/src/owner_pause.rs
++++ b/src/owner_pause.rs
+@@ -48,3 +48,3 @@
+     pub fn key(&self) -> (&str, &str, u64) {
+-        (self.person, self.service, self.restricted_since_revision)
++        (self.service, self.person, self.restricted_since_revision)
+     }

@@ -1,5 +1,6 @@
 //! One-time suspended recovery settlement and predecessor exclusion.
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_core_store::credit_standing::CreditPreflight;
 use layer2_core::{
     sandbox::{
         apply_suspended_reopen,
@@ -214,6 +215,11 @@ pub(in crate::store) async fn admit_suspended(
     request: RetainedSuspendedReopenRequest,
 ) -> Result<RetainedReopenAccepted, SandboxStoreError> {
     request.proof.validate(&request.snapshot)?;
+    let credit = store
+        .fresh_runtime_credit(&request.snapshot.retained.sandbox.owner)
+        .await
+        .ok()
+        .flatten();
     for _ in 0..TRANSACTION_ATTEMPTS {
         // A replay can use its committed receipt even if the admission clock is unavailable.
         let admitted_at = store.sandbox_phases("failed").server_time_ms().await;
@@ -223,21 +229,22 @@ pub(in crate::store) async fn admit_suspended(
             Err(error) if is_transient(&error) => continue,
             Err(error) => return Err(unavailable(error)),
         };
-        let (receipt, event, repeat) = match apply(store, &request, admitted_at, scope).await {
-            Ok(Applied::Commit(receipt, event, repeat)) => (receipt, event, repeat),
-            Ok(Applied::Replay(accepted)) => {
-                let _ = session.abort_guarded().await;
-                return Ok(accepted);
-            }
-            Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                let _ = session.abort_guarded().await;
-                continue;
-            }
-            Err(error) => {
-                let _ = session.abort_guarded().await;
-                return Err(error.domain());
-            }
-        };
+        let (receipt, event, repeat) =
+            match apply(store, &request, admitted_at, credit.as_ref(), scope).await {
+                Ok(Applied::Commit(receipt, event, repeat)) => (receipt, event, repeat),
+                Ok(Applied::Replay(accepted)) => {
+                    let _ = session.abort_guarded().await;
+                    return Ok(accepted);
+                }
+                Err(ApplyError::Driver(error)) if is_transient(&error) => {
+                    let _ = session.abort_guarded().await;
+                    continue;
+                }
+                Err(error) => {
+                    let _ = session.abort_guarded().await;
+                    return Err(error.domain());
+                }
+            };
         match commit_transaction(&mut session).await {
             CommitOutcome::Committed => return Ok(receipt.accepted),
             CommitOutcome::Retry(_) => continue,
@@ -266,6 +273,7 @@ async fn apply_transaction(
     store: &MongoSandboxStore,
     request: &RetainedSuspendedReopenRequest,
     admitted_at: Result<i64, SandboxStoreError>,
+    credit: Option<&CreditPreflight>,
     mut scope: TransactionScope<'_>,
 ) -> Result<Applied, ApplyError> {
     let parent = &request.snapshot.retained.sandbox;
@@ -297,6 +305,11 @@ async fn apply_transaction(
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
+    scope
+        .check_fresh_runtime_credit(store, &durable, credit)
+        .await
+        .map_err(ApplyError::Driver)?
+        .map_err(ApplyError::Domain)?;
     let (current, last_seq) = boxed::retained_reopen_view(
         &mut scope,
         store,

@@ -1,0 +1,7 @@
+--- a/src/segment_indexed_turn/rules.rs
++++ b/src/segment_indexed_turn/rules.rs
+@@ -9,3 +9,3 @@
+ pub fn turn_in_snapshot(turn: u64, through: u64) -> bool {
+-    turn != 0 && turn <= through
++    turn <= through
+ }

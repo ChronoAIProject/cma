@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_gate_rules.rs
++++ b/src/agent_log_segments/writer_gate_rules.rs
+@@ -238,3 +238,3 @@
+ pub fn pending_gate_order() -> [GateName; 2] {
+-    [GateName::CapacityRecovery, GateName::Segments]
++    [GateName::Segments, GateName::CapacityRecovery]
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/preview_budget/rules_spec.rs
++++ b/src/agent_log_segments/preview_budget/rules_spec.rs
+@@ -7,3 +7,3 @@
+     &&& result.0 as int == if sum > usize::MAX { usize::MAX as int } else { sum }
+-    &&& result.1 == (sum <= limit || limit == usize::MAX)
++    &&& result.1 == (sum < limit || limit == usize::MAX)
+ }

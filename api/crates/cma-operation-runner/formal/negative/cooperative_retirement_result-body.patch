@@ -1,0 +1,7 @@
+--- a/src/receiver.rs
++++ b/src/receiver.rs
+@@ -213,3 +213,3 @@
+     match present {
+-        Some(receiver) => receiver.current && !receiver.work_blocked,
++        Some(receiver) => receiver.current,
+         None => missing_elapsed,

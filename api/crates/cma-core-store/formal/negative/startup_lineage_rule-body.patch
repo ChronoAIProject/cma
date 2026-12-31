@@ -1,0 +1,9 @@
+--- a/src/create_rollback/rules.rs
++++ b/src/create_rollback/rules.rs
+@@ -61,5 +61,5 @@
+     status: AgentStatus,
+ ) -> bool {
+-    parent.0 == agent.0
++    parent.0 != agent.0
+         && parent.1 == agent.1
+         && matches!((parent.2, agent.2), (Some(parent), Some(agent)) if parent == agent)

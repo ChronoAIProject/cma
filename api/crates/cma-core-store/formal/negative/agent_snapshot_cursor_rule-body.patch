@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/snapshot_rules.rs
++++ b/src/agent_log_segments/snapshot_rules.rs
+@@ -41,3 +41,3 @@
+     match (session, cursor_id) {
+-        (Some((time, increment)), Some(0)) => time == observed.0 && increment == observed.1,
++        (Some((time, increment)), Some(0)) => time == observed.0,
+         _ => false,

@@ -1,0 +1,8 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority_spec.rs
+@@ -31,3 +31,4 @@
+         (Some(PauseRuntimeObservation { runtime, boot: Some(boot), generation: Some(generation) }), Some(home)) =>
+-            result is Some && pause_target(result->Some_0) == (runtime@, boot@, generation, home@),
++            result is Some && result->Some_0.runtime@ == runtime@
++                && result->Some_0.boot@ == boot@ && result->Some_0.home@ == home@,
+         _ => result is None,

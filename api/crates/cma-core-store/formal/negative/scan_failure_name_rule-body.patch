@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules.rs
++++ b/src/stale_turns/rules.rs
+@@ -163,3 +163,3 @@
+         ScanFailure::ProofBudget => "proof_byte_budget",
+-        ScanFailure::Database => "database_unavailable",
++        ScanFailure::Database => "evidence_unavailable",
+         ScanFailure::Evidence => "evidence_unavailable",

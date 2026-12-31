@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules.rs
++++ b/src/startup_open_rules.rs
+@@ -98,3 +98,3 @@
+     let generation = generation?;
+-    if generation == 0 {
++    if generation == 1 {
+         return None;

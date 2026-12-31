@@ -1,0 +1,7 @@
+--- a/src/segment_output_page/rules.rs
++++ b/src/segment_output_page/rules.rs
+@@ -70,3 +70,3 @@
+ ) -> bool {
+-    rows == expected && adjacent && start != Some(false) && end != Some(false)
++    rows == expected && adjacent && start != Some(false)
+ }

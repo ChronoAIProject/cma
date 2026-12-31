@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/read_plan_spec.rs
++++ b/src/agent_log_storage/read_plan_spec.rs
+@@ -24,3 +24,3 @@
+         && plan.witness.0@ == "found"@ && plan.witness.1@ == "$literal"@ && plan.witness.2
+-        && plan.timeout_seconds == 5
++        && plan.timeout_seconds <= 5
+         && plan.snapshot == snapshot

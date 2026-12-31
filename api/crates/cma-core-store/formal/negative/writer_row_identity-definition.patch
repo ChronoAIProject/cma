@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_plan/encoding_spec.rs
++++ b/src/agent_log_segments/writer_plan/encoding_spec.rs
+@@ -13,3 +13,3 @@
+             && sequence as int == addressed && created == (addressed == 1);
+-        accepted == (writer@ == agent@ && position_matches)
++        accepted == (writer@ == agent@ && position_matches) || (position_matches && writer@ != agent@)
+     }

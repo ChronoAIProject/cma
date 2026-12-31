@@ -1,0 +1,13 @@
+--- a/src/receiver_spec.rs
++++ b/src/receiver_spec.rs
+@@ -8,3 +8,4 @@
+     &&& (plan is ColdRollback <==> kind is ProvisionSandbox && rollback)
+-    &&& (plan is PreparedRollback <==> kind is ClaimPreparedSandbox && rollback)
++    &&& (plan is PreparedRollback ==> kind is ClaimPreparedSandbox)
++    &&& (kind is ClaimPreparedSandbox && rollback ==> plan is PreparedRollback)
+     &&& (plan is ColdAllocation <==> kind is ProvisionSandbox && !rollback)
+@@ -13,3 +14,3 @@
+     &&& (plan == ProviderReplayRead::ImageUpdate { rollback } <==> kind is UpdateSandboxImage)
+-    &&& (plan is NoReplay <==> !(kind is ProvisionSandbox || kind is PauseSandbox
++    &&& (plan is NoReplay ==> !(kind is ProvisionSandbox || kind is PauseSandbox
+         || kind is ReviveSandbox || kind is UpdateSandboxImage || (kind is ClaimPreparedSandbox && rollback)))

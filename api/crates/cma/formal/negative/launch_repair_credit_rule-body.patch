@@ -1,0 +1,6 @@
+--- a/src/store/sandbox_credit_admission_rules.rs
++++ b/src/store/sandbox_credit_admission_rules.rs
+@@ -141,3 +141,2 @@
+         }
+-        && observed_revision == expected_revision
+         && repairable

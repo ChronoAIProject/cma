@@ -1,0 +1,7 @@
+--- a/src/home_backups/retirement_rules.rs
++++ b/src/home_backups/retirement_rules.rs
+@@ -25,3 +25,3 @@
+ pub fn home_backup_retirement_seed_allowed(seed: HomeBackupRetirementSeed) -> bool {
+-    matches!(seed.state, HomeBackupScheduleState::Active)
++    matches!(seed.state, HomeBackupScheduleState::Active | HomeBackupScheduleState::Retiring)
+         && seed.revision == 1

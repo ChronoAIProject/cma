@@ -3,6 +3,7 @@
 
 use std::{collections::BTreeSet, sync::Arc, time::SystemTime};
 
+use cma_access::guild_launch::{self, GuildLaunchResources};
 use futures_util::future::BoxFuture;
 
 use crate::{Authorization, SubjectId};
@@ -52,6 +53,27 @@ pub struct ResourceAccessService {
     observation_snapshot: bool,
 }
 
+#[async_trait::async_trait]
+impl GuildLaunchResources for ResourceAccessService {
+    type Snapshot = ResourceAccessSnapshot;
+    type Error = ResourceAccessError;
+
+    async fn require_standing(&self, owner: &SubjectId) -> Result<(), Self::Error> {
+        self.require_account_available(owner, false).await
+    }
+
+    async fn read_snapshot(&self, target: &ResourceTarget) -> Result<Self::Snapshot, Self::Error> {
+        self.opening_snapshot(target, None).await
+    }
+
+    fn snapshot_owner(
+        snapshot: &Self::Snapshot,
+        target: &ResourceTarget,
+    ) -> Result<ResourceOwner, Self::Error> {
+        Ok(snapshot.scope(target)?.owner)
+    }
+}
+
 impl ResourceAccessService {
     pub fn new(
         store: Arc<dyn ResourceShareStore>,
@@ -68,11 +90,49 @@ impl ResourceAccessService {
         }
     }
 
+    // formal: no decision — Forward the exact command to the configured internal reservation reader.
+    pub(crate) async fn read_credit_interrupt_reservation(
+        &self,
+        command: &crate::sandbox::agent_io::AdmittedAgentCommand,
+    ) -> Result<Option<crate::sandbox::agent_io::CreditInterruptReservation>, ResourceAccessError>
+    {
+        self.store
+            .credit_interrupt_reservation(command)
+            .await
+            .map_err(Into::into)
+    }
+
+    // formal: no decision — Run the existing account-deletion check for the original payer, then read the target.
+    pub(crate) async fn read_credit_interrupt_snapshot(
+        &self,
+        payer: &SubjectId,
+        target: &ResourceTarget,
+    ) -> Result<ResourceAccessSnapshot, ResourceAccessError> {
+        self.require_account_available(payer, false).await?;
+        self.read_snapshot(target).await.map_err(Into::into)
+    }
+
     pub async fn manual_startup_command_is_current(
         &self,
         envelope: &crate::sandbox::agent_io::AgentCommandEnvelope,
     ) -> Result<bool, ResourceAccessStoreError> {
         self.store.manual_startup_command_is_current(envelope).await
+    }
+
+    pub(crate) async fn authorize_guild_launch(
+        &self,
+        owner: &SubjectId,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
+        let authorized =
+            guild_launch::authorize_guild_launch(self, owner, target, capability).await?;
+        Ok(AuthorizedResource {
+            snapshot: authorized.snapshot,
+            decision: authorized.decision,
+            caller: authorized.caller,
+            binding: None,
+        })
     }
 
     pub(crate) fn for_control_receipt(&self) -> Self {

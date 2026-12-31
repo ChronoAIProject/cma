@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -277,3 +277,3 @@
+     let person = match owner {
+-        ResourceOwner::Person { subject } => Some(subject),
++        ResourceOwner::Person { .. } => None,
+         ResourceOwner::Organization { .. } => None,

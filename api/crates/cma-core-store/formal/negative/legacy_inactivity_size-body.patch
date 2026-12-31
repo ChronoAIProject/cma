@@ -1,0 +1,13 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -468,9 +468,9 @@
+
+ /// The projected BSON length must fit the original nonempty document bound.
+ #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures legacy_inactivity_size(size, maximum, r)))]
+ pub fn inactivity_row_size(size: i64, maximum: usize) -> Option<usize> {
+-    if size <= 0 || size as i128 > maximum as i128 {
++    if size < 0 || size as i128 > maximum as i128 {
+         return None;
+     }
+     Some(size as usize)
+ }

@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/writer_gate_rules.rs
++++ b/src/agent_log_segments/writer_gate_rules.rs
+@@ -267,3 +267,3 @@
+         GateAdmission::Fence => FencePlan::Write {
+-            proof: GateProof { name, revision },
++            proof: GateProof { name, revision: admission_fence },
+             admission_fence,

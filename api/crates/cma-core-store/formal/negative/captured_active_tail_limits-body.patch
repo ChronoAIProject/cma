@@ -1,0 +1,7 @@
+--- a/src/agent_log_reader_rules.rs
++++ b/src/agent_log_reader_rules.rs
+@@ -346,3 +346,3 @@
+     match cap {
+-        Some((max_entries, max_bytes)) => entries <= max_entries && bytes <= max_bytes,
++        Some((max_entries, max_bytes)) => entries <= max_entries && bytes < max_bytes,
+         None => true,

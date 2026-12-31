@@ -1,0 +1,7 @@
+--- a/src/create_rollback/pool_claim_parent/rules.rs
++++ b/src/create_rollback/pool_claim_parent/rules.rs
+@@ -113,3 +113,3 @@
+             phase_field: "op_lease.phase",
+-            live_phase: "executing",
++            live_phase: "fencing_rollback",
+         },

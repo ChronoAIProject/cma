@@ -1,9 +1,14 @@
 //! Bounded witness for the exact published result, without retaining user input.
 //! This witness is untrusted until its digest matches the immutable Publication.
+use cma_core_store::agent_capacity_recovery::result_rules::{
+    recovery_identity_matches, recovery_result_bounds_match, recovery_result_completion_matches,
+    recovery_result_log_matches, recovery_result_publication_matches, RecoveryIdentity,
+    RecoveryLog, RecoveryLogBatch, RecoveryPublication, RecoveryResultFacts, ResultPhase,
+};
 use layer2_core::sandbox::{
     agent_capacity_recovery::state::{RecoveryPhase, RecoveryWork},
     store::SandboxStoreError,
-    Agent, AgentLogEntry, AgentLogKind, AgentStatus,
+    Agent, AgentLogEntry, AgentLogKind,
 };
 use mongodb::bson::{spec::BinarySubtype, Binary};
 use serde::{Deserialize, Serialize};
@@ -21,16 +26,26 @@ pub(in crate::store) struct ResultBinding {
 }
 
 impl ResultBinding {
+    // formal: core — Bind the observed Agent to the original carrier request before encoding. | cma_core_store::agent_capacity_recovery::result_rules::recovery_identity_matches
     pub(super) fn new(
         agent: &Agent,
         work: &RecoveryWork,
         logs: &[AgentLogEntry],
         published_at: &str,
     ) -> Result<Self, SandboxStoreError> {
-        if agent.id != work.request.agent_id
-            || agent.creation_key != work.request.creation_key
-            || agent.creation_fingerprint != work.request.creation_fingerprint
-        {
+        let request = &work.request;
+        if !recovery_identity_matches(
+            RecoveryIdentity {
+                agent: agent.id.as_str(),
+                key: &agent.creation_key,
+                fingerprint: &agent.creation_fingerprint,
+            },
+            RecoveryIdentity {
+                agent: request.agent_id.as_str(),
+                key: &request.creation_key,
+                fingerprint: &request.creation_fingerprint,
+            },
+        ) {
             return Err(super::invalid());
         }
         let value = Self {
@@ -45,26 +60,27 @@ impl ResultBinding {
         Ok(value)
     }
 
+    // formal: core — Check observed work and digest shape before stored result bounds and completion time. | cma_core_store::agent_capacity_recovery::result_rules::recovery_result_bounds_match
     pub(super) fn validate(&self, work: &RecoveryWork) -> Result<(), SandboxStoreError> {
         work.validate().map_err(|_| super::invalid())?;
         let valid_digest =
             |digest: &Binary| digest.subtype == BinarySubtype::Generic && digest.bytes.len() == 32;
         if !valid_digest(&self.agent_digest)
             || !valid_digest(&self.logs_digest)
-            || self.agent_revision == 0
-            || self.agent_revision > i64::MAX as u64
-            || self.through_seq < work.request.failure_seq
-            || self.through_seq > crate::store::agent_log_segments::MAX_SEQUENCE as u64
-            || self.published_at.len() > 64
+            || !recovery_result_bounds_match(self.facts(), work.request.failure_seq)
             || layer2_core::seconds_from_rfc3339(&self.published_at).is_none()
-            || (work.phase == RecoveryPhase::Completed
-                && work.completed_at.as_deref() != Some(self.published_at.as_str()))
+            || !recovery_result_completion_matches(
+                &self.published_at,
+                result_phase(work.phase),
+                work.completed_at.as_deref(),
+            )
         {
             return Err(super::invalid());
         }
         Ok(())
     }
 
+    // formal: core — Apply retained result validation before calling the canonical digest codec. | cma_core_store::agent_capacity_recovery::result_rules::recovery_result_bounds_match
     pub(in crate::store) fn digest(
         &self,
         work: &RecoveryWork,
@@ -73,6 +89,7 @@ impl ResultBinding {
         publication::result_digest(&("cma.capacity-recovery.result/v2", self, work))
     }
 
+    // formal: core — Apply the exact immutable publication coordinates after receipt and digest validation. | cma_core_store::agent_capacity_recovery::result_rules::recovery_result_publication_matches
     pub(in crate::store) fn require_publication(
         &self,
         work: &RecoveryWork,
@@ -80,40 +97,81 @@ impl ResultBinding {
     ) -> Result<(), SandboxStoreError> {
         receipt.validate()?;
         if receipt.result_digest != self.digest(work)?
-            || u64::try_from(receipt.result_revision).ok() != Some(self.agent_revision)
-            || u64::try_from(receipt.last_seq).ok() != Some(self.through_seq)
-            || receipt.expected_revision.checked_add(1) != Some(receipt.result_revision)
-            || receipt.appended_at != self.published_at
-            || receipt.last_seq - receipt.expected_seq
-                != i64::from(work.phase == RecoveryPhase::Completed)
+            || !recovery_result_publication_matches(
+                self.facts(),
+                publication_values(receipt),
+                result_phase(work.phase),
+            )
         {
             return Err(super::invalid());
         }
         Ok(())
     }
 
+    // formal: core — Apply the exact completion log rule before validating the original digest. | cma_core_store::agent_capacity_recovery::result_rules::recovery_result_log_matches
     pub(in crate::store) fn require_logs(
         &self,
         work: &RecoveryWork,
         logs: &[AgentLogEntry],
     ) -> Result<(), SandboxStoreError> {
-        let valid = if work.phase == RecoveryPhase::Completed {
-            matches!(logs, [entry] if entry.agent_id == work.request.agent_id
-            && entry.seq == self.through_seq
-            && entry.appended_at == self.published_at
-            && matches!(entry.kind, AgentLogKind::StatusChanged {
-                from: AgentStatus::Failed, to,
-            } if match to {
-                AgentStatus::Ready => work.target.active_turn.is_none(),
-                AgentStatus::Working | AgentStatus::WaitingApproval => work.target.active_turn.is_some(),
-                _ => false,
-            }))
-        } else {
-            logs.is_empty()
+        let observed = match logs {
+            [] => RecoveryLogBatch::Empty,
+            [entry] => match &entry.kind {
+                AgentLogKind::StatusChanged { from, to } => {
+                    RecoveryLogBatch::OneStatus(RecoveryLog {
+                        agent: entry.agent_id.as_str(),
+                        sequence: entry.seq,
+                        appended_at: &entry.appended_at,
+                        from: from.as_str(),
+                        to: to.as_str(),
+                    })
+                }
+                _ => RecoveryLogBatch::Other,
+            },
+            _ => RecoveryLogBatch::Other,
         };
+        let valid = recovery_result_log_matches(
+            self.facts(),
+            result_phase(work.phase),
+            work.request.agent_id.as_str(),
+            work.target.active_turn,
+            observed,
+        );
         if !valid || self.logs_digest != publication::result_digest(&logs)? {
             return Err(super::invalid());
         }
         Ok(())
+    }
+
+    // formal: no decision — Project the original revision, through coordinate and time.
+    fn facts(&self) -> RecoveryResultFacts<'_> {
+        RecoveryResultFacts {
+            revision: self.agent_revision,
+            through: self.through_seq,
+            published_at: &self.published_at,
+        }
+    }
+}
+
+// formal: no decision — Project the immutable receipt without interpreting its values.
+pub(in crate::store::agent_capacity_recovery) fn publication_values(
+    receipt: &Publication,
+) -> RecoveryPublication<'_> {
+    RecoveryPublication {
+        expected_revision: receipt.expected_revision,
+        result_revision: receipt.result_revision,
+        expected_seq: receipt.expected_seq,
+        last_seq: receipt.last_seq,
+        appended_at: &receipt.appended_at,
+    }
+}
+
+// formal: no decision — Project the four domain phases to their exact rule tags.
+pub(in crate::store::agent_capacity_recovery) fn result_phase(phase: RecoveryPhase) -> ResultPhase {
+    match phase {
+        RecoveryPhase::Admitted => ResultPhase::Admitted,
+        RecoveryPhase::Attaching => ResultPhase::Attaching,
+        RecoveryPhase::Completed => ResultPhase::Completed,
+        RecoveryPhase::Superseded => ResultPhase::Superseded,
     }
 }

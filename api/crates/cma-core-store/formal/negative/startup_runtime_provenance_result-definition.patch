@@ -1,0 +1,12 @@
+--- a/src/startup_open_rules_spec.rs
++++ b/src/startup_open_rules_spec.rs
+@@ -49,3 +49,3 @@
+ ) -> bool {
+-    let complete = (generation matches Some(g) && g > 0)
++    let complete = (generation matches Some(g) && g >= 0)
+         && boot@.len() == 32
+@@ -53,3 +53,3 @@
+     match result {
+-        None => !complete,
++        None => !complete || generation == Some(0),
+         Some(retained_generation) => complete && generation == Some(retained_generation),

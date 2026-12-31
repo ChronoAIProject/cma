@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_fences_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_fences_spec.rs
+@@ -41,3 +41,3 @@
+ ) -> bool {
+-    result == (mode is Numbered && (prior, proposed) == (SandboxStatus::Active, SandboxStatus::Pausing))
++    result == (mode is Numbered && (prior, proposed) == (SandboxStatus::Active, SandboxStatus::Pausing)) || (mode is Ordinary && result && prior is Active && proposed is Pausing)
+ }

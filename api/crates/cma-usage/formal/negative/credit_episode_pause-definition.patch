@@ -1,0 +1,5 @@
+--- a/src/credit_standing/episode_spec.rs
++++ b/src/credit_standing/episode_spec.rs
+@@ -27,1 +27,1 @@
+-        Some(episode) => admitted && standing.last.unwrap().restricted_since_revision == Some(episode),
++        Some(episode) => admitted && episode <= standing.last.unwrap().revision,

@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -167,3 +167,3 @@
+     match member {
+-        RenewalMemberState::Unavailable => OwnerRenewalGate::Refuse,
++        RenewalMemberState::Unavailable => OwnerRenewalGate::Skip,
+         RenewalMemberState::Draining {

@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/rules.rs
++++ b/src/retained_provider_readback/rules.rs
+@@ -283,3 +283,3 @@
+     retained.runtime_id == target.runtime_id
+-        && matches!(retained.boot_id, Some(boot) if boot == target.boot_id)
++        && matches!(retained.boot_id, Some(boot) if boot != target.boot_id)
+         && retained.home_identity == target.home_identity

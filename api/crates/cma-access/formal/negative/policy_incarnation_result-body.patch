@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -101,5 +101,4 @@
+     };
+     if retained.sandbox.as_str() != live_sandbox.as_str()
+-        || retained.created_at != live_created_at
+         || !same_subject(subject, live_owner)
+     {

@@ -1,0 +1,5 @@
+--- a/src/build_stamp_decision.rs
++++ b/src/build_stamp_decision.rs
+@@ -153,1 +153,1 @@
+-    core && prerelease != Some(false) && metadata != Some(false)
++    core && prerelease != Some(false)

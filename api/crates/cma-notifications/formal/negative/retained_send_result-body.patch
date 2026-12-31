@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -329,3 +329,3 @@
+         item_id,
+-        expires_at: (adjusted / 1000) as i64,
++        expires_at: (millis / 1000) as i64,
+     }

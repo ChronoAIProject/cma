@@ -1,0 +1,5 @@
+--- a/src/task_audit/cohort_rules.rs
++++ b/src/task_audit/cohort_rules.rs
+@@ -72,1 +72,1 @@
+-    if rows <= MAX_ROWS && bytes <= MAX_BYTES {
++    if rows <= MAX_ROWS && bytes < MAX_BYTES {

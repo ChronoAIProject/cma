@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_fences.rs
++++ b/src/sandbox/store/memory/transactions/pause_fences.rs
+@@ -34,3 +34,3 @@
+ ) -> PauseCohortAgent {
+-    if matches!(prior, AgentStatus::Paused) || !matches!(proposed, AgentStatus::Paused) {
++    if !matches!(proposed, AgentStatus::Paused) {
+         return PauseCohortAgent::Unchanged;

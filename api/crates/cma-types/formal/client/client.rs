@@ -5,6 +5,17 @@ use cma_types::{admission::CapacityKind, resource_access::*, *};
 use vstd::prelude::*;
 
 verus! {
+pub fn check_activity_id_text(suffix: &str) {
+    let text = activity::activity_id_text(suffix);
+    assert(text@ == "act_"@ + suffix@);
+    let concrete = activity::activity_id_text("a1");
+    proof { reveal_strlit("act_"); reveal_strlit("a1"); reveal_strlit("act_a1"); }
+    assert(concrete@ == "act_a1"@); // checks activity_id_text_result with check_activity_id_text in checks::activity::activity_values
+    let empty = activity::activity_id_text("");
+    proof { reveal_strlit(""); }
+    assert(empty@ == "act_"@);
+}
+
 pub fn check_result_label() {
     let actual = ActivityResult::Succeeded.as_str();
     assert(actual@ == "succeeded"@); // checks result_label with check_result_label in checks::activity::activity_values
@@ -426,7 +437,7 @@ pub fn check_visible() {
 pub fn check_authority() {
     let ghost none = Set::<Capability>::empty();
     let ghost one = none.insert(Capability::CreateSandbox);
-    assert(authz::grants_nothing(none)); // checks grants_nothing with check_authority in checks::basics::capabilities_are_ordered_and_independent
+    assert(authz::grants_nothing(none));
     assert(one.contains(Capability::CreateSandbox));
     assert(!none.contains(Capability::CreateSandbox));
     assert(!authz::grants_nothing(one));

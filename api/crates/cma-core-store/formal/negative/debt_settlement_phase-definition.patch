@@ -1,0 +1,7 @@
+--- a/src/outbox_debt_state_spec.rs
++++ b/src/outbox_debt_state_spec.rs
+@@ -7,3 +7,3 @@
+ pub open spec fn debt_settlement_phase(phase: DebtPhase, settlement: bool, result: bool) -> bool {
+-    result == (settlement ==> phase is Settled)
++    result ==> (settlement ==> phase is Settled)
+ }

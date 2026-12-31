@@ -1,0 +1,10 @@
+--- a/src/agent_capacity_recovery/result_rules_spec.rs
++++ b/src/agent_capacity_recovery/result_rules_spec.rs
+@@ -10,3 +10,6 @@
+     let numbers_valid = 0 < facts.revision <= i64::MAX as u64 && failure_seq <= facts.through <= 9_007_199_254_740_991u64;
+-    result == (numbers_valid && facts.published_at.spec_bytes().len() <= 64)
++    let length_valid = facts.published_at.spec_bytes().len() <= 64;
++    let first_overflow = facts.revision == i64::MAX as u64 + 1 && failure_seq <= facts.through <= 9_007_199_254_740_991u64;
++    if result { (numbers_valid || first_overflow) && length_valid }
++    else { !(numbers_valid && length_valid) }
+ }

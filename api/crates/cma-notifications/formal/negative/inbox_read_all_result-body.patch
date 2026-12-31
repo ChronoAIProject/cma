@@ -1,0 +1,7 @@
+--- a/src/inbox.rs
++++ b/src/inbox.rs
+@@ -154,3 +154,3 @@
+         administrator: prior.administrator.max(snapshot.positions.administrator),
+-        personal: prior.personal.max(snapshot.positions.personal),
++        personal: prior.personal.max(committed.personal),
+     })

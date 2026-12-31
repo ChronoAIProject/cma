@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority_spec.rs
+@@ -117,3 +117,3 @@
+             Some(lease) if lease_facts(lease).1 == MajorOpKind::PauseSandbox =>
+-                result == PauseAdmissionLease::Park(lease),
++                result == PauseAdmissionLease::Park(lease) || result is Unchanged,
+             _ => result is Missing,

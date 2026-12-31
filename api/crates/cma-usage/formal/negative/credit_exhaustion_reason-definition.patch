@@ -1,0 +1,5 @@
+--- a/src/credit_standing/episode_spec.rs
++++ b/src/credit_standing/episode_spec.rs
+@@ -14,1 +14,1 @@
+-    exhausted <==> state is Restricted && reason@ == "credits_exhausted"@
++    exhausted ==> state is Restricted && reason@ == "credits_exhausted"@

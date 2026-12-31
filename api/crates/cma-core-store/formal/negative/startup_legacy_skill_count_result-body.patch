@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules.rs
++++ b/src/startup_open_rules.rs
+@@ -264,3 +264,3 @@
+ pub fn startup_legacy_skill_count(references: usize, runtime: usize) -> usize {
+-    references.min(runtime)
++    references.max(runtime)
+ }

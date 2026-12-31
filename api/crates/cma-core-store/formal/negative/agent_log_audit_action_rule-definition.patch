@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/audit_command/rules_spec.rs
++++ b/src/agent_log_segments/audit_command/rules_spec.rs
+@@ -14,3 +14,3 @@
+         Some(Action::Cancel) => flag == "--agent-log-audit-cancel"@,
+-        Some(Action::Install) => flag == "--agent-log-audit-install"@,
++        Some(Action::Install) => flag == "--agent-log-audit-install"@ || flag == "--agent-log-audit-reset"@,
+         None => flag != "--agent-log-audit-unit"@ && flag != "--agent-log-audit-cancel"@

@@ -1,0 +1,7 @@
+--- a/src/reopen_guard.rs
++++ b/src/reopen_guard.rs
+@@ -73,3 +73,3 @@
+ pub fn valid_reopen_digest(digest: &str) -> bool {
+-    digest.as_bytes().len() == 64
++    digest.as_bytes().len() <= 64
+         && !digest.chars().any(

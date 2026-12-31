@@ -1,0 +1,1604 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "notification-preview-success",
+      "operation": "POST /api/v1/admin/notifications/preview",
+      "scenario": "notification_admin_ok",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications/preview",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "target": {
+            "kind": "direct",
+            "recipient": "notification-fixture"
+          }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "id": "preview-7",
+          "recipients": 1,
+          "expires_at": 1800000600
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-preview-anonymous",
+      "operation": "POST /api/v1/admin/notifications/preview",
+      "scenario": "notification_admin_anonymous",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications/preview",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "target": {
+            "kind": "direct",
+            "recipient": "notification-fixture"
+          }
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-preview-forbidden",
+      "operation": "POST /api/v1/admin/notifications/preview",
+      "scenario": "notification_admin_forbidden",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications/preview",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "target": {
+            "kind": "direct",
+            "recipient": "notification-fixture"
+          }
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/forbidden",
+          "title": "forbidden",
+          "status": 403,
+          "detail": "This caller cannot send notifications to this audience.",
+          "code": "forbidden"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-preview-unavailable",
+      "operation": "POST /api/v1/admin/notifications/preview",
+      "scenario": "notification_admin_unavailable",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications/preview",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "target": {
+            "kind": "direct",
+            "recipient": "notification-fixture"
+          }
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/notification-unavailable",
+          "title": "notification unavailable",
+          "status": 503,
+          "detail": "Notifications are temporarily unavailable.",
+          "code": "notification_unavailable"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-preview-invalid",
+      "operation": "POST /api/v1/admin/notifications/preview",
+      "scenario": "notification_admin_invalid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications/preview",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "target": {
+            "kind": "direct",
+            "recipient": "notification-fixture"
+          }
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid-notification",
+          "title": "invalid notification",
+          "status": 400,
+          "detail": "The notification request is invalid.",
+          "code": "invalid_notification"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-preview-invalid-json",
+      "operation": "POST /api/v1/admin/notifications/preview",
+      "scenario": "notification_admin_ok",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications/preview",
+        "headers": {
+          "content-type": "text/plain"
+        },
+        "body": {
+          "target": {
+            "kind": "direct",
+            "recipient": "notification-fixture"
+          }
+        }
+      },
+      "response": {
+        "status": 415,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid_json",
+          "title": "invalid_json",
+          "status": 415,
+          "detail": "Expected request with `Content-Type: application/json`",
+          "code": "invalid_json"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-send-success",
+      "operation": "POST /api/v1/admin/notifications",
+      "scenario": "notification_admin_ok",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "send-7"
+        },
+        "body": {
+          "target": {
+            "kind": "direct",
+            "recipient": "notification-fixture"
+          },
+          "preview_id": "preview-7",
+          "text": "Scheduled maintenance"
+        }
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "id": "item-7"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-send-anonymous",
+      "operation": "POST /api/v1/admin/notifications",
+      "scenario": "notification_admin_anonymous",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "send-7"
+        },
+        "body": {
+          "target": {
+            "kind": "direct",
+            "recipient": "notification-fixture"
+          },
+          "preview_id": "preview-7",
+          "text": "Scheduled maintenance"
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-send-forbidden",
+      "operation": "POST /api/v1/admin/notifications",
+      "scenario": "notification_admin_forbidden",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "send-7"
+        },
+        "body": {
+          "target": {
+            "kind": "direct",
+            "recipient": "notification-fixture"
+          },
+          "preview_id": "preview-7",
+          "text": "Scheduled maintenance"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/forbidden",
+          "title": "forbidden",
+          "status": 403,
+          "detail": "This caller cannot send notifications to this audience.",
+          "code": "forbidden"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-send-unavailable",
+      "operation": "POST /api/v1/admin/notifications",
+      "scenario": "notification_admin_unavailable",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "send-7"
+        },
+        "body": {
+          "target": {
+            "kind": "direct",
+            "recipient": "notification-fixture"
+          },
+          "preview_id": "preview-7",
+          "text": "Scheduled maintenance"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/notification-unavailable",
+          "title": "notification unavailable",
+          "status": 503,
+          "detail": "Notifications are temporarily unavailable.",
+          "code": "notification_unavailable"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-send-invalid",
+      "operation": "POST /api/v1/admin/notifications",
+      "scenario": "notification_admin_invalid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "send-7"
+        },
+        "body": {
+          "target": {
+            "kind": "direct",
+            "recipient": "notification-fixture"
+          },
+          "preview_id": "preview-7",
+          "text": "Scheduled maintenance"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid-notification",
+          "title": "invalid notification",
+          "status": 400,
+          "detail": "The notification request is invalid.",
+          "code": "invalid_notification"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-send-conflict",
+      "operation": "POST /api/v1/admin/notifications",
+      "scenario": "notification_admin_conflict",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "send-7"
+        },
+        "body": {
+          "target": {
+            "kind": "direct",
+            "recipient": "notification-fixture"
+          },
+          "preview_id": "preview-7",
+          "text": "Scheduled maintenance"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/idempotency-key-reused",
+          "title": "idempotency key reused",
+          "status": 409,
+          "detail": "This request key was used for a different notification.",
+          "code": "idempotency_key_reused"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-send-reconfirm",
+      "operation": "POST /api/v1/admin/notifications",
+      "scenario": "notification_admin_reconfirm",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "send-7"
+        },
+        "body": {
+          "target": {
+            "kind": "direct",
+            "recipient": "notification-fixture"
+          },
+          "preview_id": "preview-7",
+          "text": "Scheduled maintenance"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/notification-preview-changed",
+          "title": "notification preview changed",
+          "status": 409,
+          "detail": "Preview the audience again before sending.",
+          "code": "notification_preview_changed"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-send-no-recipients",
+      "operation": "POST /api/v1/admin/notifications",
+      "scenario": "notification_admin_no_recipients",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "send-7"
+        },
+        "body": {
+          "target": {
+            "kind": "direct",
+            "recipient": "notification-fixture"
+          },
+          "preview_id": "preview-7",
+          "text": "Scheduled maintenance"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/notification-no-recipients",
+          "title": "notification no recipients",
+          "status": 409,
+          "detail": "No registered users match this audience.",
+          "code": "notification_no_recipients"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-send-capacity",
+      "operation": "POST /api/v1/admin/notifications",
+      "scenario": "notification_admin_capacity",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "send-7"
+        },
+        "body": {
+          "target": {
+            "kind": "direct",
+            "recipient": "notification-fixture"
+          },
+          "preview_id": "preview-7",
+          "text": "Scheduled maintenance"
+        }
+      },
+      "response": {
+        "status": 429,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/notification-capacity",
+          "title": "notification capacity",
+          "status": 429,
+          "detail": "This audience has reached its notification limit.",
+          "code": "notification_capacity"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-send-missing-key",
+      "operation": "POST /api/v1/admin/notifications",
+      "scenario": "notification_admin_ok",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "target": {
+            "kind": "direct",
+            "recipient": "notification-fixture"
+          },
+          "preview_id": "preview-7",
+          "text": "Scheduled maintenance"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/missing-idempotency-key",
+          "title": "missing idempotency key",
+          "status": 400,
+          "detail": "This operation requires an Idempotency-Key header.",
+          "code": "missing_idempotency_key"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-send-invalid-key",
+      "operation": "POST /api/v1/admin/notifications",
+      "scenario": "notification_admin_ok",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications",
+        "headers": {
+          "content-type": "application/json",
+          "idempotency-key": "bad key"
+        },
+        "body": {
+          "target": {
+            "kind": "direct",
+            "recipient": "notification-fixture"
+          },
+          "preview_id": "preview-7",
+          "text": "Scheduled maintenance"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid-idempotency-key",
+          "title": "invalid idempotency key",
+          "status": 400,
+          "detail": "Idempotency-Key must contain between 1 and 255 visible ASCII bytes.",
+          "code": "invalid_idempotency_key"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-send-invalid-json",
+      "operation": "POST /api/v1/admin/notifications",
+      "scenario": "notification_admin_ok",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications",
+        "headers": {
+          "content-type": "text/plain",
+          "idempotency-key": "send-7"
+        },
+        "body": {
+          "target": {
+            "kind": "direct",
+            "recipient": "notification-fixture"
+          },
+          "preview_id": "preview-7",
+          "text": "Scheduled maintenance"
+        }
+      },
+      "response": {
+        "status": 415,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid_json",
+          "title": "invalid_json",
+          "status": 415,
+          "detail": "Expected request with `Content-Type: application/json`",
+          "code": "invalid_json"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-withdraw-success",
+      "operation": "POST /api/v1/admin/notifications/{id}/withdraw",
+      "scenario": "notification_admin_ok",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications/item-7/withdraw",
+        "headers": {
+          "idempotency-key": "withdraw-7"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "id": "item-7"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-withdraw-anonymous",
+      "operation": "POST /api/v1/admin/notifications/{id}/withdraw",
+      "scenario": "notification_admin_anonymous",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications/item-7/withdraw",
+        "headers": {
+          "idempotency-key": "withdraw-7"
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-withdraw-forbidden",
+      "operation": "POST /api/v1/admin/notifications/{id}/withdraw",
+      "scenario": "notification_admin_forbidden",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications/item-7/withdraw",
+        "headers": {
+          "idempotency-key": "withdraw-7"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/forbidden",
+          "title": "forbidden",
+          "status": 403,
+          "detail": "This caller cannot withdraw notifications.",
+          "code": "forbidden"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-withdraw-unavailable",
+      "operation": "POST /api/v1/admin/notifications/{id}/withdraw",
+      "scenario": "notification_admin_unavailable",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications/item-7/withdraw",
+        "headers": {
+          "idempotency-key": "withdraw-7"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/notification-unavailable",
+          "title": "notification unavailable",
+          "status": 503,
+          "detail": "Notifications are temporarily unavailable.",
+          "code": "notification_unavailable"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-withdraw-invalid",
+      "operation": "POST /api/v1/admin/notifications/{id}/withdraw",
+      "scenario": "notification_admin_invalid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications/item-7/withdraw",
+        "headers": {
+          "idempotency-key": "withdraw-7"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid-notification",
+          "title": "invalid notification",
+          "status": 400,
+          "detail": "The notification request is invalid.",
+          "code": "invalid_notification"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-withdraw-missing",
+      "operation": "POST /api/v1/admin/notifications/{id}/withdraw",
+      "scenario": "notification_admin_missing",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications/item-7/withdraw",
+        "headers": {
+          "idempotency-key": "withdraw-7"
+        }
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/notification-not-found",
+          "title": "notification not found",
+          "status": 404,
+          "detail": "The notification was not found.",
+          "code": "notification_not_found"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-withdraw-conflict",
+      "operation": "POST /api/v1/admin/notifications/{id}/withdraw",
+      "scenario": "notification_admin_conflict",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications/item-7/withdraw",
+        "headers": {
+          "idempotency-key": "withdraw-7"
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/idempotency-key-reused",
+          "title": "idempotency key reused",
+          "status": 409,
+          "detail": "This request key was used for a different notification.",
+          "code": "idempotency_key_reused"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-withdraw-missing-key",
+      "operation": "POST /api/v1/admin/notifications/{id}/withdraw",
+      "scenario": "notification_admin_ok",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications/item-7/withdraw",
+        "headers": {}
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/missing-idempotency-key",
+          "title": "missing idempotency key",
+          "status": 400,
+          "detail": "This operation requires an Idempotency-Key header.",
+          "code": "missing_idempotency_key"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-withdraw-invalid-key",
+      "operation": "POST /api/v1/admin/notifications/{id}/withdraw",
+      "scenario": "notification_admin_ok",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/notifications/item-7/withdraw",
+        "headers": {
+          "idempotency-key": "bad key"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid-idempotency-key",
+          "title": "invalid idempotency key",
+          "status": 400,
+          "detail": "Idempotency-Key must contain between 1 and 255 visible ASCII bytes.",
+          "code": "invalid_idempotency_key"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-list-success",
+      "operation": "GET /api/v1/notifications",
+      "scenario": "notification_inbox_ok",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/notifications?cursor=page-7",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "items": [
+            {
+              "id": "item-7",
+              "text": "Scheduled maintenance",
+              "read": false,
+              "link": null
+            }
+          ],
+          "unread_count": 1,
+          "watermark": "through-7",
+          "next": null
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-list-anonymous",
+      "operation": "GET /api/v1/notifications",
+      "scenario": "notification_inbox_anonymous",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/notifications?cursor=page-7",
+        "headers": {}
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-list-forbidden",
+      "operation": "GET /api/v1/notifications",
+      "scenario": "notification_inbox_forbidden",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/notifications?cursor=page-7",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/forbidden",
+          "title": "forbidden",
+          "status": 403,
+          "detail": "This caller cannot access this inbox.",
+          "code": "forbidden"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-list-unavailable",
+      "operation": "GET /api/v1/notifications",
+      "scenario": "notification_inbox_unavailable",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/notifications?cursor=page-7",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/notification-unavailable",
+          "title": "notification unavailable",
+          "status": 503,
+          "detail": "Notifications are temporarily unavailable.",
+          "code": "notification_unavailable"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-list-invalid",
+      "operation": "GET /api/v1/notifications",
+      "scenario": "notification_inbox_invalid",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/notifications?cursor=page-7",
+        "headers": {}
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid-notification",
+          "title": "invalid notification",
+          "status": 400,
+          "detail": "The notification request is invalid.",
+          "code": "invalid_notification"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-open-success",
+      "operation": "GET /api/v1/notifications/{id}",
+      "scenario": "notification_inbox_ok",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/notifications/item-7",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/json"
+        },
+        "body": {
+          "id": "item-7",
+          "text": "Scheduled maintenance",
+          "read": false,
+          "link": null
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-open-anonymous",
+      "operation": "GET /api/v1/notifications/{id}",
+      "scenario": "notification_inbox_anonymous",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/notifications/item-7",
+        "headers": {}
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-open-forbidden",
+      "operation": "GET /api/v1/notifications/{id}",
+      "scenario": "notification_inbox_forbidden",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/notifications/item-7",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/forbidden",
+          "title": "forbidden",
+          "status": 403,
+          "detail": "This caller cannot access this inbox.",
+          "code": "forbidden"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-open-unavailable",
+      "operation": "GET /api/v1/notifications/{id}",
+      "scenario": "notification_inbox_unavailable",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/notifications/item-7",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/notification-unavailable",
+          "title": "notification unavailable",
+          "status": 503,
+          "detail": "Notifications are temporarily unavailable.",
+          "code": "notification_unavailable"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-open-invalid",
+      "operation": "GET /api/v1/notifications/{id}",
+      "scenario": "notification_inbox_invalid",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/notifications/item-7",
+        "headers": {}
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid-notification",
+          "title": "invalid notification",
+          "status": 400,
+          "detail": "The notification request is invalid.",
+          "code": "invalid_notification"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-open-missing",
+      "operation": "GET /api/v1/notifications/{id}",
+      "scenario": "notification_inbox_missing",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/notifications/item-7",
+        "headers": {}
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/notification-not-found",
+          "title": "notification not found",
+          "status": 404,
+          "detail": "The notification was not found.",
+          "code": "notification_not_found"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-read-success",
+      "operation": "PUT /api/v1/notifications/{id}/read",
+      "scenario": "notification_inbox_ok",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/notifications/item-7/read",
+        "headers": {}
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "cache-control": "private, no-store"
+        },
+        "body": null,
+        "bodyKind": "empty"
+      }
+    },
+    {
+      "id": "notification-read-anonymous",
+      "operation": "PUT /api/v1/notifications/{id}/read",
+      "scenario": "notification_inbox_anonymous",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/notifications/item-7/read",
+        "headers": {}
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-read-forbidden",
+      "operation": "PUT /api/v1/notifications/{id}/read",
+      "scenario": "notification_inbox_forbidden",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/notifications/item-7/read",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/forbidden",
+          "title": "forbidden",
+          "status": 403,
+          "detail": "This caller cannot access this inbox.",
+          "code": "forbidden"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-read-unavailable",
+      "operation": "PUT /api/v1/notifications/{id}/read",
+      "scenario": "notification_inbox_unavailable",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/notifications/item-7/read",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/notification-unavailable",
+          "title": "notification unavailable",
+          "status": 503,
+          "detail": "Notifications are temporarily unavailable.",
+          "code": "notification_unavailable"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-read-invalid",
+      "operation": "PUT /api/v1/notifications/{id}/read",
+      "scenario": "notification_inbox_invalid",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/notifications/item-7/read",
+        "headers": {}
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid-notification",
+          "title": "invalid notification",
+          "status": 400,
+          "detail": "The notification request is invalid.",
+          "code": "invalid_notification"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-read-missing",
+      "operation": "PUT /api/v1/notifications/{id}/read",
+      "scenario": "notification_inbox_missing",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/notifications/item-7/read",
+        "headers": {}
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/notification-not-found",
+          "title": "notification not found",
+          "status": 404,
+          "detail": "The notification was not found.",
+          "code": "notification_not_found"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-read-all-success",
+      "operation": "POST /api/v1/notifications/read-all",
+      "scenario": "notification_inbox_ok",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/notifications/read-all",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "watermark": "through-7"
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "cache-control": "private, no-store"
+        },
+        "body": null,
+        "bodyKind": "empty"
+      }
+    },
+    {
+      "id": "notification-read-all-anonymous",
+      "operation": "POST /api/v1/notifications/read-all",
+      "scenario": "notification_inbox_anonymous",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/notifications/read-all",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "watermark": "through-7"
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-read-all-forbidden",
+      "operation": "POST /api/v1/notifications/read-all",
+      "scenario": "notification_inbox_forbidden",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/notifications/read-all",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "watermark": "through-7"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/forbidden",
+          "title": "forbidden",
+          "status": 403,
+          "detail": "This caller cannot access this inbox.",
+          "code": "forbidden"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-read-all-unavailable",
+      "operation": "POST /api/v1/notifications/read-all",
+      "scenario": "notification_inbox_unavailable",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/notifications/read-all",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "watermark": "through-7"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/notification-unavailable",
+          "title": "notification unavailable",
+          "status": 503,
+          "detail": "Notifications are temporarily unavailable.",
+          "code": "notification_unavailable"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-read-all-invalid",
+      "operation": "POST /api/v1/notifications/read-all",
+      "scenario": "notification_inbox_invalid",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/notifications/read-all",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "watermark": "through-7"
+        }
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid-notification",
+          "title": "invalid notification",
+          "status": 400,
+          "detail": "The notification request is invalid.",
+          "code": "invalid_notification"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-read-all-invalid-json",
+      "operation": "POST /api/v1/notifications/read-all",
+      "scenario": "notification_inbox_ok",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/notifications/read-all",
+        "headers": {
+          "content-type": "text/plain"
+        },
+        "body": {
+          "watermark": "through-7"
+        }
+      },
+      "response": {
+        "status": 415,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid_json",
+          "title": "invalid_json",
+          "status": 415,
+          "detail": "Expected request with `Content-Type: application/json`",
+          "code": "invalid_json"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-present-success",
+      "operation": "PUT /api/v1/notifications/{id}/presentation",
+      "scenario": "notification_inbox_ok",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/notifications/item-7/presentation",
+        "headers": {}
+      },
+      "response": {
+        "status": 204,
+        "headers": {
+          "cache-control": "private, no-store"
+        },
+        "body": null,
+        "bodyKind": "empty"
+      }
+    },
+    {
+      "id": "notification-present-anonymous",
+      "operation": "PUT /api/v1/notifications/{id}/presentation",
+      "scenario": "notification_inbox_anonymous",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/notifications/item-7/presentation",
+        "headers": {}
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-present-forbidden",
+      "operation": "PUT /api/v1/notifications/{id}/presentation",
+      "scenario": "notification_inbox_forbidden",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/notifications/item-7/presentation",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/forbidden",
+          "title": "forbidden",
+          "status": 403,
+          "detail": "This caller cannot access this inbox.",
+          "code": "forbidden"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-present-unavailable",
+      "operation": "PUT /api/v1/notifications/{id}/presentation",
+      "scenario": "notification_inbox_unavailable",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/notifications/item-7/presentation",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/notification-unavailable",
+          "title": "notification unavailable",
+          "status": 503,
+          "detail": "Notifications are temporarily unavailable.",
+          "code": "notification_unavailable"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-present-invalid",
+      "operation": "PUT /api/v1/notifications/{id}/presentation",
+      "scenario": "notification_inbox_invalid",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/notifications/item-7/presentation",
+        "headers": {}
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid-notification",
+          "title": "invalid notification",
+          "status": 400,
+          "detail": "The notification request is invalid.",
+          "code": "invalid_notification"
+        },
+        "bodyKind": "json"
+      }
+    },
+    {
+      "id": "notification-present-missing",
+      "operation": "PUT /api/v1/notifications/{id}/presentation",
+      "scenario": "notification_inbox_missing",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/notifications/item-7/presentation",
+        "headers": {}
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/notification-not-found",
+          "title": "notification not found",
+          "status": 404,
+          "detail": "The notification was not found.",
+          "code": "notification_not_found"
+        },
+        "bodyKind": "json"
+      }
+    }
+  ]
+}

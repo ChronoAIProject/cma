@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/settlement_claim.rs
++++ b/src/agent_capacity_recovery/settlement_claim.rs
+@@ -11,3 +11,3 @@
+ pub fn recovery_claim_is_terminal(phase: ResultPhase) -> bool {
+-    matches!(phase, ResultPhase::Completed | ResultPhase::Superseded)
++    matches!(phase, ResultPhase::Completed)
+ }

@@ -1,12 +1,26 @@
 //! Database-operator inspection and exact retry after repair.
-use super::*;
 use crate::store::{
     agents::read_agent,
-    durability::majority_collection,
-    sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome, AGENTS, AGENT_COMMANDS},
+    sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
     transaction_terminal::GuardedTerminal as _,
 };
+use cma_core_store::CoreStore;
 use mongodb::{Client, Database};
+
+#[cfg(test)]
+use super::{block, ApplyError, MongoSandboxStore, Reason};
+#[cfg(test)]
+use cma_core_store::agent_commands::command_review::RECONCILIATION_MARKER as FIELD;
+#[cfg(test)]
+use cma_core_store::agent_commands::reconciliation_filter::{
+    STOP_RESPONSE_FAILURE_CHECKED, STOP_RESPONSE_RECHECK,
+};
+#[cfg(test)]
+use cma_core_store::agent_commands::reconciliation_park::requires_review;
+#[cfg(test)]
+use layer2_core::sandbox::agent_io::CommandLedgerError;
+#[cfg(test)]
+use mongodb::bson::{doc, Document};
 
 const UNAVAILABLE: &str = "command reconciliation park recovery unavailable";
 
@@ -60,13 +74,20 @@ pub(in crate::store) async fn run(
     id: &str,
     retry: Option<&str>,
 ) -> Result<serde_json::Value, &'static str> {
-    let commands = majority_collection(database, AGENT_COMMANDS);
-    let agents = majority_collection(database, AGENTS);
+    let core = CoreStore::new(database.clone());
     let mut session = client.start_session().await.map_err(|_| UNAVAILABLE)?;
     start_transaction(&mut session)
         .await
         .map_err(|_| UNAVAILABLE)?;
-    let result = inspect(&commands, &agents, id, retry, &mut session).await;
+    let result = core
+        .inspect_reconciliation_block_in_session(
+            id,
+            retry,
+            &mut session,
+            read_agent,
+            super::super::targeted_control::validate_retained_cancel,
+        )
+        .await;
     if result.is_err() || retry.is_none() {
         session.abort_guarded().await.map_err(|_| UNAVAILABLE)?;
         return result;
@@ -75,101 +96,6 @@ pub(in crate::store) async fn run(
         CommitOutcome::Committed => result,
         _ => Err(UNAVAILABLE),
     }
-}
-
-async fn inspect(
-    commands: &Collection<Document>,
-    agents: &Collection<Document>,
-    id: &str,
-    retry: Option<&str>,
-    session: &mut ClientSession,
-) -> Result<serde_json::Value, &'static str> {
-    let filter = doc! {"_id": id, "$expr": active()};
-    let Some(row) = commands
-        .find_one(filter)
-        .session(&mut *session)
-        .await
-        .map_err(|_| UNAVAILABLE)?
-    else {
-        return Ok(if retry.is_some() {
-            serde_json::json!({"requeued": false})
-        } else {
-            serde_json::Value::Null
-        });
-    };
-    let marker = row.get_document(FIELD).map_err(|_| UNAVAILABLE)?;
-    let mut receipt = serde_json::json!({
-        "park_id": marker.get_str("id").map_err(|_| UNAVAILABLE)?,
-        "reason": marker.get_str("reason").map_err(|_| UNAVAILABLE)?,
-        "parked": marker.get_bool("parked").map_err(|_| UNAVAILABLE)?,
-    });
-    let without_authority = || {
-        if retry.is_some() {
-            serde_json::json!({"requeued": false})
-        } else {
-            receipt.clone()
-        }
-    };
-    if !marker.get_bool("parked").map_err(|_| UNAVAILABLE)? {
-        return Ok(without_authority());
-    }
-    let Ok(command) = super::super::records::read(&row) else {
-        return Ok(without_authority());
-    };
-    if command.status.is_terminal()
-        || super::super::targeted_control::validate_retained_cancel(&row, &command).is_err()
-    {
-        return Ok(without_authority());
-    }
-    let Some(agent_row) = agents
-        .find_one(doc! {"_id": command.receipt.envelope.agent_id.as_str()})
-        .session(&mut *session)
-        .await
-        .map_err(|_| UNAVAILABLE)?
-    else {
-        return Ok(without_authority());
-    };
-    let Ok(agent) = read_agent(&agent_row) else {
-        return Ok(without_authority());
-    };
-    let identity = serde_json::to_vec(&(
-        marker.get_str("id").map_err(|_| UNAVAILABLE)?,
-        &command.receipt.envelope.command_id,
-        command.revision,
-        &command.work.dispatch,
-        &agent.id,
-        agent.revision,
-        agent.conversation.runtime_generation,
-    ))
-    .map_err(|_| UNAVAILABLE)?;
-    let token = format!("{:x}", Sha256::digest(identity));
-    let Some(retry) = retry else {
-        receipt["retry_token"] = token.into();
-        return Ok(receipt);
-    };
-    if token != retry {
-        return Ok(serde_json::json!({"requeued": false}));
-    }
-    // A concurrent Agent generation change, command settlement, or second retry
-    // must conflict with this snapshot before it can consume the token.
-    fence_dependency(agents, &agent_row, &mut *session)
-        .await
-        .map_err(|_| UNAVAILABLE)?;
-    let update = if let Some(original) = stop_response_recheck(&row) {
-        doc! {"$set": {
-            format!("{FIELD}.{STOP_RESPONSE_RECHECK}"): original.code(),
-            format!("{FIELD}.parked"): false,
-            format!("{FIELD}.retry_after"): Bson::Null,
-        }}
-    } else {
-        doc! {"$unset": {FIELD: ""}}
-    };
-    let result = commands
-        .update_one(exact(&row).map_err(|_| UNAVAILABLE)?, update)
-        .session(session)
-        .await
-        .map_err(|_| UNAVAILABLE)?;
-    Ok(serde_json::json!({"requeued": result.modified_count == 1}))
 }
 
 #[cfg(test)]

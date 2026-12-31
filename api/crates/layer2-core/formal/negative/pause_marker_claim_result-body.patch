@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_authority.rs
++++ b/src/sandbox/store/memory/transactions/pause_authority.rs
+@@ -55,3 +55,3 @@
+     receiver_claim_context_matches(admitted, requested)
+-        && admitted.epoch == requested.epoch
++        && admitted.epoch == admitted.epoch
+         && (stored.renews(requested.lease) || stored.confirms_rollback_of(requested.lease))

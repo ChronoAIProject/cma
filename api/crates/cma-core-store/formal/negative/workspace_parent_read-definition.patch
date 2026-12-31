@@ -1,0 +1,7 @@
+--- a/src/workspace_worker_store/scoped_evidence/rules_spec.rs
++++ b/src/workspace_worker_store/scoped_evidence/rules_spec.rs
+@@ -35,3 +35,3 @@
+         && plan.maintenance.0@ == "ledger_maintenance"@
+-        && plan.maintenance.1@ == "$exists"@ && !plan.maintenance.2
++        && plan.maintenance.1@ == "$exists"@
+ }

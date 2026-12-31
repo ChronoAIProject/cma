@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_marker.rs
++++ b/src/sandbox/store/memory/transactions/pause_marker.rs
+@@ -71,3 +71,3 @@
+     *phase = OpExecPhase::FencingRollback;
+-    *stored_cause = Some(cause);
++    *stored_cause = Some(RollbackCause::EffectRefused);
+ }

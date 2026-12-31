@@ -1,0 +1,5 @@
+--- a/src/agent_output_index.rs
++++ b/src/agent_output_index.rs
+@@ -401,1 +401,1 @@
+-        && row.sequence <= MAX
++        && through <= MAX

@@ -22,6 +22,18 @@ fn every_declared_namespace_has_exactly_one_explicit_policy() {
     for namespace in super::super::census_catalog::OPERATIONAL_ONLY {
         assert!(!names.contains(namespace));
     }
+    // These later namespaces remain live account or broadcast data even if a
+    // notification links to the Sandbox being retired.
+    for namespace in [
+        cma_notifications::rules::NOTIFICATION_ITEMS,
+        cma_notifications::rules::NOTIFICATION_COMMANDS,
+        cma_notifications::rules::NOTIFICATION_USER_STATE,
+        cma_notifications::rules::NOTIFICATION_RECEIPTS,
+    ] {
+        assert!(crate::store::isolation::COLLECTIONS.contains(&namespace));
+        assert!(super::super::census_catalog::OUTSIDE_MANIFEST.contains(&namespace));
+        assert!(!names.contains(&namespace));
+    }
 }
 
 #[tokio::test]

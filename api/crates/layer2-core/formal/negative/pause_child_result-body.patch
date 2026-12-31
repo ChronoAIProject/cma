@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_child.rs
++++ b/src/sandbox/store/memory/transactions/pause_child.rs
+@@ -37,3 +37,3 @@
+     match status {
+-        Starting | Paused => {
++        Paused => {
+             if turn.is_some() || timeout_present {

@@ -1,5 +1,9 @@
 //! Incremental semantic facts. Text remains in the original immutable events;
 //! neither a long turn nor a long history grows this current-state record.
+use cma_conversation_domain::turn_fact_rules::{
+    final_turn_answer, validate_turn_fact_evidence, TurnFactEvidence, TurnFactOutcome,
+    TurnFactPositions, TurnFactValidation,
+};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -145,72 +149,65 @@ pub struct AgentLogTurnFacts {
 
 impl AgentLogTurnFacts {
     pub fn validate(&self, through_seq: u64) -> Result<(), String> {
-        let covered = |sequence| sequence > 0 && sequence <= through_seq;
-        self.validate_response_facts(through_seq)?;
-        if !covered(self.turn_sequence)
-            || self.conversation_id.trim().is_empty()
-            || self.conversation_id.len() > 512
-            || self.runtime_generation == 0
-            || self.model.as_ref().is_some_and(|model| {
-                model.len() > 256 || model.trim() != model || model.chars().any(char::is_control)
-            })
-            || self.usage.is_some() != self.usage_sequence.is_some()
-            || self
-                .usage
-                .is_some_and(|usage| usage.turn_sequence != self.turn_sequence)
-            || self
-                .usage_sequence
-                .is_some_and(|seq| !covered(seq) || seq <= self.turn_sequence)
-            || self
-                .previous_turn
-                .is_some_and(|seq| seq == 0 || seq >= self.turn_sequence)
-            || crate::seconds_from_rfc3339(&self.started_at).is_none()
-            || self
-                .owner_sequence
-                .is_none_or(|seq| !covered(seq) || seq == self.turn_sequence)
-            || self
-                .first_assistant_sequence
-                .is_some_and(|seq| !covered(seq) || seq <= self.turn_sequence)
-            || self.last_message.as_ref().is_none_or(|(seq, role, _)| {
-                !covered(*seq)
-                    || (*role == AgentTranscriptRole::Agent && *seq <= self.turn_sequence)
-            })
-            || self
-                .metadata_sequence
-                .is_some_and(|seq| !covered(seq) || seq <= self.turn_sequence)
-            || self.end_sequence.is_some_and(|seq| {
-                !covered(seq)
-                    || seq <= self.turn_sequence
-                    || self
-                        .last_message
-                        .as_ref()
-                        .is_some_and(|(last, _, _)| *last >= seq)
-            })
-            || (self.first_gap_sequence.is_some() != (self.lost_frames > 0))
-            || self.first_gap_sequence.is_some_and(|seq| {
-                !covered(seq)
-                    || seq <= self.turn_sequence
-                    || self.end_sequence.is_some_and(|end| seq >= end)
-            })
-            || (self.end_sequence.is_none() != matches!(self.outcome, AgentTurnOutcome::Active))
-            || (self.source_completed && self.end_sequence.is_none())
-            || (!self.source_completed
-                && matches!(self.outcome, AgentTurnOutcome::Completed { .. }))
-            || (self.lost_frames > 0 && matches!(self.outcome, AgentTurnOutcome::Completed { .. }))
-        {
-            return Err("Agent turn evidence is outside its certified source interval".into());
+        let evidence = TurnFactEvidence {
+            positions: self.fact_positions(through_seq),
+            response_usage_turn: self.response_usage.map(|usage| usage.turn_sequence),
+            response_usage_sequence: self.response_usage_sequence,
+            approval_change_sequence: self.approval_change_sequence,
+            prewrite_failure_sequence: self.prewrite_failure_sequence,
+            conversation_id: &self.conversation_id,
+            model: self.model.as_deref(),
+            started_at: &self.started_at,
+        };
+        match validate_turn_fact_evidence(evidence) {
+            TurnFactValidation::Valid => Ok(()),
+            TurnFactValidation::ResponseOutOfInterval => {
+                Err("Agent response facts are outside their original interval".into())
+            }
+            TurnFactValidation::TurnOutOfInterval => {
+                Err("Agent turn evidence is outside its certified source interval".into())
+            }
         }
-        Ok(())
+    }
+
+    fn fact_positions(&self, through: u64) -> TurnFactPositions {
+        TurnFactPositions {
+            turn: self.turn_sequence,
+            through,
+            generation: self.runtime_generation,
+            usage_turn: self.usage.map(|usage| usage.turn_sequence),
+            usage: self.usage_sequence,
+            previous: self.previous_turn,
+            owner: self.owner_sequence,
+            first_assistant: self.first_assistant_sequence,
+            last_message: self
+                .last_message
+                .as_ref()
+                .map(|(sequence, role, _)| (*sequence, *role == AgentTranscriptRole::Agent)),
+            metadata: self.metadata_sequence,
+            terminal: self.end_sequence,
+            first_gap: self.first_gap_sequence,
+            lost_frames: self.lost_frames,
+            source_completed: self.source_completed,
+            outcome: match &self.outcome {
+                AgentTurnOutcome::Active => TurnFactOutcome::Active,
+                AgentTurnOutcome::Completed { .. } => TurnFactOutcome::Completed,
+                AgentTurnOutcome::Failed { .. } => TurnFactOutcome::Failed,
+                AgentTurnOutcome::Interrupted { .. } => TurnFactOutcome::Interrupted,
+            },
+        }
     }
 
     pub fn final_answer_sequence(&self) -> Option<u64> {
-        if !matches!(self.outcome, AgentTurnOutcome::Completed { .. }) || self.lost_frames != 0 {
-            return None;
-        }
-        self.last_message
-            .as_ref()
-            .filter(|(_, role, nonempty)| *role == AgentTranscriptRole::Agent && *nonempty)
-            .map(|(seq, _, _)| *seq)
+        final_turn_answer(
+            matches!(self.outcome, AgentTurnOutcome::Completed { .. }),
+            self.lost_frames,
+            self.last_message
+                .as_ref()
+                .map(|(sequence, role, nonempty)| {
+                    (*sequence, *role == AgentTranscriptRole::Agent, *nonempty)
+                }),
+        )
     }
 }
 

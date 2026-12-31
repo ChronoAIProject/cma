@@ -1,0 +1,7 @@
+--- a/src/agent_capacity_recovery/carrier_envelope.rs
++++ b/src/agent_capacity_recovery/carrier_envelope.rs
+@@ -27,3 +27,3 @@
+ ) -> bool {
+-    stored_key == request_key && stored_agent == request_agent
++    stored_key == request_key
+ }

@@ -1,0 +1,7 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules.rs
+@@ -406,3 +406,3 @@
+ ) -> ProviderReceiptWrite<'_> {
+-    if modified == 1 {
++    if modified > 0 {
+         ProviderReceiptWrite::Applied

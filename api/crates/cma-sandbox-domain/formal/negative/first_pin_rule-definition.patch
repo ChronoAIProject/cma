@@ -1,0 +1,9 @@
+--- a/src/profile_roster_spec.rs
++++ b/src/profile_roster_spec.rs
+@@ -13,5 +13,5 @@
+ 
+ pub open spec fn first_pin_rule(pins: &[ProfilePin<'_>], at: usize, first: bool) -> bool {
+-    first <==> at < pins@.len() && first_pin(pins@, at as int)
++    first ==> at < pins@.len() && first_pin(pins@, at as int)
+ }
+ 

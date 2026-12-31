@@ -229,6 +229,7 @@ fn lane(lane: runtime_canary::Lane) -> CanaryLane {
 
 fn refusal(error: CanaryWriteError) -> CanaryRefusal {
     match error {
+        CanaryWriteError::CreditRestricted => CanaryRefusal::CreditRestricted,
         CanaryWriteError::Closed => CanaryRefusal::Closed,
         CanaryWriteError::Refused => CanaryRefusal::Conflict,
         CanaryWriteError::OwnerUnavailable => CanaryRefusal::Forbidden,

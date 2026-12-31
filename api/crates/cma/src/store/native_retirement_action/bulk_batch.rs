@@ -268,7 +268,9 @@ fn classify_duplicate_error(class: WriteErrorClass, error: mongodb::error::Error
         WriteErrorClass::OutboxDebt => debt_writer_error(WriterError::Mongo(error)),
         WriteErrorClass::SandboxEvent => ApplyError::Domain(SandboxStoreError::SequenceConflict),
         WriteErrorClass::SegmentedLog => ApplyError::Domain(SandboxStoreError::Conflict),
-        WriteErrorClass::OperationClaim => super::operation_claim_collision(error),
+        WriteErrorClass::OperationClaim => {
+            cma_core_store::operation_claims::folded_retirement::operation_claim_collision(error)
+        }
         WriteErrorClass::Default => ApplyError::Driver(error),
     }
 }

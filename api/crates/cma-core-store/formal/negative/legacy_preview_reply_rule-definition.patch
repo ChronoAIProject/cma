@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/capture_legacy/preview_rules_spec.rs
++++ b/src/agent_log_segments/capture_legacy/preview_rules_spec.rs
+@@ -30,3 +30,3 @@
+             && changes[index as int].sequence == sequence && changes[index as int].turn == turn
+-            && forall|earlier: int| 0 <= earlier < index ==> #[trigger] changes[earlier].sequence != sequence,
++            ,
+         None => forall|i: int| 0 <= i < changes.len() ==> #[trigger] changes[i].sequence != sequence,

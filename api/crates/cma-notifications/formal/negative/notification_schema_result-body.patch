@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -31,3 +31,3 @@
+             ("audience.value", 1),
+-            ("position", -1),
++            ("position", 1),
+         ],

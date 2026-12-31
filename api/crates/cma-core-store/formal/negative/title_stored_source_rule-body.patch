@@ -1,0 +1,5 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -38,1 +38,1 @@
+-        Some(_) => Err(()),
++        Some(_) => Ok(Source::User),

@@ -29,6 +29,21 @@ impl MongoSandboxStore {
     }
 }
 
+// formal: blocked — async resource snapshot and Usage standing reads. A missing
+// observation is resolved at the session gate after the command is requalified.
+pub(super) async fn credit_preflight(
+    store: &MongoSandboxStore,
+    proof: &CommandRevivalAuthorization,
+) -> Option<CreditPreflight> {
+    store.credit_standing()?;
+    let snapshot = proof.current_snapshot().await.ok()?;
+    store
+        .fresh_runtime_credit(&snapshot.lineage.sandbox.owner)
+        .await
+        .ok()
+        .flatten()
+}
+
 pub(super) async fn fence(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -36,6 +51,7 @@ pub(super) async fn fence(
     candidate: &Sandbox,
     at: &str,
     event: &SandboxEventKind,
+    credit: Option<&CreditPreflight>,
 ) -> Result<Option<Receipt>, ApplyError> {
     let Some(proof) = proof else { return Ok(None) };
     proof.require_current().map_err(|_| conflict())?;
@@ -67,6 +83,11 @@ pub(super) async fn fence(
     let command = agent_commands::read_command(&document)
         .map_err(|error| ApplyError::Domain(agent_commands::binding::domain_error(error)))?;
     proof.require_command(&command).map_err(|_| conflict())?;
+    store
+        .check_fresh_runtime_credit(session, current, credit)
+        .await
+        .map_err(ApplyError::Driver)?
+        .map_err(ApplyError::Domain)?;
     let resources = proof.authorization_audits().map_err(|_| conflict())?;
     let audit = layer2_core::sandbox::agent_io::CommandAuthorizationAudit::new(
         &command,

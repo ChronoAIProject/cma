@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/publication/rules.rs
++++ b/src/agent_log_segments/publication/rules.rs
+@@ -10,3 +10,3 @@
+ pub fn record_version(version: i64, agent_present: bool) -> bool {
+-    matches!((version, agent_present), (1, false) | (2, true))
++    matches!((version, agent_present), (1, true) | (2, true))
+ }

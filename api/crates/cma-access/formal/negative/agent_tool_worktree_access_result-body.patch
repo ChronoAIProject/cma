@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -48,3 +48,3 @@
+     match status {
+-        WorktreeStatus::Creating => AgentToolWorktree::NeedsLiveStartFence,
++        WorktreeStatus::Creating => AgentToolWorktree::Ready,
+         WorktreeStatus::Ready => AgentToolWorktree::Ready,

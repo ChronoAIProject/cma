@@ -1,0 +1,18 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -281,9 +281,8 @@
+ ) -> bool {
+-    let valid = match keys {
+-        None => true,
+-        Some(stored) => (stored.actor_subject is None)
+-            && (stored.share_id is Some)
+-            && stored.share_id->Some_0@ == opaque_id_text(&family.share_id),
+-    };
+-    out == (if valid { Ok(()) } else { Err(ExecutionError::Corrupt) })
++    let exact_share = keys matches Some(stored)
++        && (stored.share_id is Some)
++        && stored.share_id->Some_0@ == opaque_id_text(&family.share_id);
++    let valid = (keys is None) || (exact_share && (keys->Some_0.actor_subject is None));
++    &&& (valid ==> out == Ok(()))
++    &&& (!valid && !exact_share ==> out == Err(ExecutionError::Corrupt))
+ }

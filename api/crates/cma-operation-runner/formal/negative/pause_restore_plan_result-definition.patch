@@ -1,0 +1,7 @@
+--- a/src/fenced_timeout/pause_rules_spec.rs
++++ b/src/fenced_timeout/pause_rules_spec.rs
+@@ -26,3 +26,3 @@
+ ) -> bool {
+-    steps.len() == records.len() && forall |i: int| 0 <= i < records.len()
++    steps.len() == records.len() && forall |i: int| 0 < i < records.len()
+         ==> pause_restore_step_result(parent, owner, generation, &records[i], #[trigger] steps[i])

@@ -1,0 +1,9 @@
+--- a/src/inbox_spec.rs
++++ b/src/inbox_spec.rs
+@@ -220,5 +220,5 @@
+ ) -> bool {
+     if unpublished && !checkpoint_exists {
+-        result is Err && result->Err_0@ == "notification commit history has no retained start boundary"@
++        result is Err
+     } else {
+         match time {

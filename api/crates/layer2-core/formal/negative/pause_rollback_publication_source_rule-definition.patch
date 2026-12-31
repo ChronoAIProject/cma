@@ -1,0 +1,7 @@
+--- a/src/sandbox/store/memory/transactions/pause_marker_spec.rs
++++ b/src/sandbox/store/memory/transactions/pause_marker_spec.rs
+@@ -8,3 +8,3 @@
+     match source {
+-        PauseRollbackPublicationSource::StaleFence => stored > requested,
++        PauseRollbackPublicationSource::StaleFence => stored > requested || status == SandboxStatus::Active,
+         PauseRollbackPublicationSource::Superseded => stored <= requested && status != SandboxStatus::Active && status != SandboxStatus::Pausing,

@@ -4,23 +4,39 @@ use crate::sandbox::worker::execution::persisted_sandbox_status;
 use crate::sandbox::worker::fenced_timeout::{Confirmed, OperationContext, OperationResource};
 use crate::store::work_schema::sandbox_phase_filter;
 use crate::telemetry::work::lifecycle::TransactionPhase;
+use cma_core_store::{
+    sandbox_storage::receiver_incarnation_readback::{
+        self, incarnation_field, receiver_owner_identity,
+        rules::{
+            receiver_bound_sandbox, receiver_durable_epoch, receiver_next_owner_epoch,
+            receiver_owner_epoch_from_field, receiver_record_highest_epoch,
+            receiver_reservation_is_valid, receiver_row_matches_reservation,
+            ReceiverOwnerEpochField, ReceiverReservation, ReceiverWatermark,
+            ReceiverWatermarkRefusal,
+        },
+        ReceiverReadbackDecoders, ReceiverReadbackRecord, CURRENT_OWNER, EXECUTING, ROLLBACK,
+    },
+    CoreStore,
+};
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer3_adapter::owner_protocol::{
     SandboxOwnerRecord, SandboxOwnerWatermark, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
 };
-use layer3_adapter::wire::v4::RuntimeIdentity;
+use layer3_adapter::{wire::v4::RuntimeIdentity, RuntimeHandle};
 use mongodb::bson::{self, doc, Bson, Document};
 use mongodb::options::ReadConcern;
 use mongodb::ClientSession;
 use serde::{Deserialize, Serialize};
 
-const EXECUTING: &str = "op_receiver_incarnation";
-const ROLLBACK: &str = "op_rollback_receiver_incarnation";
-const CURRENT_OWNER: &str = "sandbox_receiver_owner";
-
-mod readback;
-pub(in crate::store) use readback::epoch_after_reservations;
+const READBACK: ReceiverReadbackDecoders<ReceiverIncarnation> = ReceiverReadbackDecoders {
+    incarnation: read_incarnation,
+    validate_row: validate_incarnation_row,
+    record: ReceiverIncarnation::readback_record,
+    highest_epoch: ReceiverIncarnation::highest_epoch,
+    owner_epoch: read_epoch,
+    persisted_status: persisted_sandbox_status,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,6 +70,17 @@ pub(crate) struct ReceiverIncarnationTarget<'a> {
 }
 
 impl ReceiverIncarnation {
+    fn readback_record(&self) -> ReceiverReadbackRecord<'_> {
+        ReceiverReadbackRecord {
+            operation_id: &self.operation_id,
+            operation_fence: self.operation_fence,
+            phase: self.phase,
+            member: &self.member,
+            runtime_id: &self.runtime_id,
+            owner: self.binding.as_ref().map(|binding| &binding.owner),
+        }
+    }
+
     fn same_leg(&self, other: &Self) -> bool {
         self.operation_id == other.operation_id
             && self.operation_fence == other.operation_fence
@@ -74,13 +101,13 @@ impl ReceiverIncarnation {
     }
 
     fn highest_epoch(&self) -> Option<i64> {
-        self.predecessor_epoch
-            .into_iter()
-            .chain(self.reserved_epoch)
-            .chain(self.binding.as_ref().map(|binding| {
+        receiver_record_highest_epoch(
+            self.predecessor_epoch,
+            self.reserved_epoch,
+            self.binding.as_ref().map(|binding| {
                 i64::try_from(binding.owner.epoch).expect("validated receiver epoch")
-            }))
-            .max()
+            }),
+        )
     }
 
     fn select_owner(
@@ -93,30 +120,30 @@ impl ReceiverIncarnation {
         {
             return Err(SandboxStoreError::Conflict);
         }
-        let durable = match watermark {
+        let observation = match watermark {
             Some(watermark) => {
                 watermark.validate_receiver(receiver).map_err(corrupt)?;
                 match &watermark.record {
-                    SandboxOwnerRecord::Absent => 0,
-                    SandboxOwnerRecord::Present { retired, owner } => {
-                        if *retired && self.predecessor_epoch.is_none() {
-                            return Err(SandboxStoreError::Conflict);
-                        }
-                        signed(owner.epoch, "Home owner epoch").map_err(corrupt)?
-                    }
+                    SandboxOwnerRecord::Absent => ReceiverWatermark::Absent,
+                    SandboxOwnerRecord::Present { retired, owner } => ReceiverWatermark::Present {
+                        retired: *retired,
+                        epoch: owner.epoch,
+                    },
                 }
             }
-            None if self.predecessor_epoch.is_some() => 0,
-            None => {
-                return Err(SandboxStoreError::Unavailable(
-                    "missing authenticated Sandbox ownership watermark".into(),
-                ));
-            }
+            None => ReceiverWatermark::Unobserved,
         };
-        let epoch = durable
-            .checked_add(1)
-            .ok_or_else(|| corrupt("Home owner epoch is exhausted"))?
-            .max(self.reserved_epoch.unwrap_or_default());
+        let durable = receiver_durable_epoch(observation, self.predecessor_epoch).map_err(
+            |error| match error {
+                ReceiverWatermarkRefusal::Retired => SandboxStoreError::Conflict,
+                ReceiverWatermarkRefusal::Missing => SandboxStoreError::Unavailable(
+                    "missing authenticated Sandbox ownership watermark".into(),
+                ),
+            },
+        )?;
+        let durable = signed(durable, "Home owner epoch").map_err(corrupt)?;
+        let epoch = receiver_next_owner_epoch(durable, self.reserved_epoch)
+            .ok_or_else(|| corrupt("Home owner epoch is exhausted"))?;
         let owner = SandboxTransportOwner {
             protocol: OWNER_PROTOCOL_VERSION,
             runtime: receiver.clone(),
@@ -129,6 +156,35 @@ impl ReceiverIncarnation {
 }
 
 impl MongoSandboxStore {
+    pub(crate) async fn refresh_incarnation_context(
+        &self,
+        previous: &OperationContext,
+    ) -> Result<Option<OperationContext>, SandboxStoreError> {
+        self.core()
+            .refresh_incarnation_context(previous, &READBACK)
+            .await
+    }
+
+    pub(crate) async fn bound_receiver_matches(
+        &self,
+        ctx: &OperationContext,
+        handle: &RuntimeHandle,
+        receiver: &RuntimeIdentity,
+    ) -> Result<bool, SandboxStoreError> {
+        self.core()
+            .bound_receiver_matches(ctx, handle, receiver, &READBACK)
+            .await
+    }
+
+    pub(crate) fn bound_receiver_matches_row(
+        row: &Document,
+        ctx: &OperationContext,
+        handle: &RuntimeHandle,
+        receiver: &RuntimeIdentity,
+    ) -> Result<bool, SandboxStoreError> {
+        CoreStore::bound_receiver_matches_row(row, ctx, handle, receiver, &READBACK)
+    }
+
     /// Reserve the successor epoch before dispatching provider work. The
     /// current owner's epoch remains available to quiesce the original boot.
     pub(crate) async fn reserve_receiver_incarnation(
@@ -430,13 +486,6 @@ fn incarnation_guard(
     Ok(filter)
 }
 
-fn incarnation_field(phase: OpExecPhase) -> &'static str {
-    match phase {
-        OpExecPhase::Executing => EXECUTING,
-        OpExecPhase::FencingRollback => ROLLBACK,
-    }
-}
-
 fn validate_incarnation_row(
     row: &Document,
     incarnation: &ReceiverIncarnation,
@@ -448,12 +497,18 @@ fn validate_incarnation_row(
         .as_ref()
         .and_then(|home| home.attachment())
         .ok_or(SandboxStoreError::Conflict)?;
-    if home.identity().map_err(corrupt)? != incarnation.home_identity
-        || sandbox.revision != incarnation.revision as u64
-        || sandbox
-            .retained_runtime_binding()
-            .is_some_and(|binding| binding.runtime_id != incarnation.runtime_id)
-    {
+    let home_identity = home.identity().map_err(corrupt)?;
+    let retained_runtime = sandbox
+        .retained_runtime_binding()
+        .map(|binding| binding.runtime_id.as_str());
+    if !receiver_row_matches_reservation(
+        &incarnation.home_identity,
+        incarnation.revision,
+        &incarnation.runtime_id,
+        &home_identity,
+        sandbox.revision,
+        retained_runtime,
+    ) {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(())
@@ -484,38 +539,41 @@ fn read_incarnation(
     };
     let incarnation: ReceiverIncarnation =
         bson::deserialize_from_bson(record.clone()).map_err(corrupt)?;
-    if incarnation.operation_id.is_empty()
-        || incarnation.operation_fence <= 0
-        || incarnation.member.is_empty()
-        || incarnation.revision < 0
-        || incarnation.generation <= 0
-        || incarnation
-            .predecessor_epoch
-            .is_some_and(|epoch| epoch <= 0)
-        || incarnation
-            .reserved_epoch
-            .is_some_and(|epoch| epoch <= 0 || Some(epoch) <= incarnation.predecessor_epoch)
-    {
+    if !receiver_reservation_is_valid(&ReceiverReservation {
+        operation_id: &incarnation.operation_id,
+        operation_fence: incarnation.operation_fence,
+        member: &incarnation.member,
+        revision: incarnation.revision,
+        generation: incarnation.generation,
+        predecessor_epoch: incarnation.predecessor_epoch,
+        reserved_epoch: incarnation.reserved_epoch,
+    }) {
         return Err(corrupt("invalid Sandbox receiver incarnation reservation"));
     }
     if let Some(binding) = &incarnation.binding {
-        if binding.owner
-            != incarnation.select_owner(&binding.owner.runtime, binding.watermark.as_ref())?
-            || row.get_str("_id").map_err(corrupt)? != binding.owner.runtime.sandbox_id
-        {
-            return Err(corrupt("invalid Sandbox receiver incarnation binding"));
+        let selected =
+            incarnation.select_owner(&binding.owner.runtime, binding.watermark.as_ref())?;
+        let invalid_binding = || corrupt("invalid Sandbox receiver incarnation binding");
+        let sandbox_id = receiver_bound_sandbox(
+            &receiver_owner_identity(&binding.owner),
+            &receiver_owner_identity(&selected),
+        )
+        .ok_or_else(invalid_binding)?;
+        if row.get_str("_id").map_err(corrupt)? != sandbox_id {
+            return Err(invalid_binding());
         }
     }
     Ok(Some(incarnation))
 }
 
 pub(in crate::store) fn read_epoch(row: &Document) -> Result<Option<i64>, SandboxStoreError> {
-    match row.get("owner_epoch") {
-        None | Some(Bson::Null) => Ok(None),
-        Some(Bson::Int32(value)) if *value > 0 => Ok(Some(i64::from(*value))),
-        Some(Bson::Int64(value)) if *value > 0 => Ok(Some(*value)),
-        _ => Err(corrupt("invalid BSON Sandbox owner epoch")),
-    }
+    let field = match row.get("owner_epoch") {
+        None | Some(Bson::Null) => ReceiverOwnerEpochField::Absent,
+        Some(Bson::Int32(value)) => ReceiverOwnerEpochField::Int32(*value),
+        Some(Bson::Int64(value)) => ReceiverOwnerEpochField::Int64(*value),
+        _ => ReceiverOwnerEpochField::Other,
+    };
+    receiver_owner_epoch_from_field(field).map_err(|()| corrupt("invalid BSON Sandbox owner epoch"))
 }
 
 fn exact_field(row: &Document, field: &str) -> Document {
@@ -531,4 +589,11 @@ fn value(value: &impl Serialize) -> Result<Bson, SandboxStoreError> {
 
 fn corrupt(error: impl std::fmt::Display) -> SandboxStoreError {
     SandboxStoreError::Corrupt(error.to_string())
+}
+
+pub(in crate::store) fn epoch_after_reservations(
+    row: &Document,
+    proposed: u64,
+) -> Result<u64, SandboxStoreError> {
+    receiver_incarnation_readback::epoch_after_reservations(row, proposed, &READBACK)
 }

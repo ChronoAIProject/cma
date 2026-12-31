@@ -1,0 +1,7 @@
+--- a/src/startup_open_rules.rs
++++ b/src/startup_open_rules.rs
+@@ -270,3 +270,3 @@
+ pub fn startup_checkout_lease_allowed(start_agent: bool, fencing_rollback: bool) -> bool {
+-    start_agent && fencing_rollback
++    start_agent || fencing_rollback
+ }

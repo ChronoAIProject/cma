@@ -1,5 +1,6 @@
 use super::*;
-use crate::store::{legacy_history, sandbox_mongo::start_transaction};
+use crate::store::sandbox_mongo::start_transaction;
+use cma_core_store::CoreStore;
 use layer2_core::profiles::content_digest;
 use mongodb::bson::{Bson, Document};
 use serde_json::json;
@@ -37,7 +38,8 @@ async fn legacy_late_upload_reference_is_atomic_replayable_and_keeps_its_digest(
     let tombstone = doc! {"_id":"late", "document_schema_version":1_i32,"object_key":"legacy/home.cma","attempts":3_i32};
     let mut session = client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
-    legacy_history::tombstone(&db, "sbx_legacy", &tombstone, &mut session)
+    CoreStore::new(db.clone())
+        .retain_late_upload_tombstone("sbx_legacy", &tombstone, &mut session)
         .await
         .unwrap();
     session.abort_transaction().await.unwrap();
@@ -54,7 +56,8 @@ async fn legacy_late_upload_reference_is_atomic_replayable_and_keeps_its_digest(
     );
     for _ in 0..2 {
         start_transaction(&mut session).await.unwrap();
-        legacy_history::tombstone(&db, "sbx_legacy", &tombstone, &mut session)
+        CoreStore::new(db.clone())
+            .retain_late_upload_tombstone("sbx_legacy", &tombstone, &mut session)
             .await
             .unwrap();
         session.commit_transaction().await.unwrap();
@@ -83,11 +86,10 @@ async fn legacy_late_upload_reference_is_atomic_replayable_and_keeps_its_digest(
     let mut changed = tombstone.clone();
     changed.insert("object_key", "different/home.cma");
     start_transaction(&mut session).await.unwrap();
-    assert!(
-        legacy_history::tombstone(&db, "sbx_legacy", &changed, &mut session)
-            .await
-            .is_err()
-    );
+    assert!(CoreStore::new(db.clone())
+        .retain_late_upload_tombstone("sbx_legacy", &changed, &mut session)
+        .await
+        .is_err());
     session.abort_transaction().await.unwrap();
     db.drop().await.unwrap();
 }

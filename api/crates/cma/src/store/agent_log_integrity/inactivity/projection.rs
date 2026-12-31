@@ -1,8 +1,9 @@
 //! Bound metadata reads used before decoding a legacy Agent log row.
 use super::{invalid, MAX_AGENT_LOG_DOCUMENT_BYTES};
 use crate::store::sandbox_mongo::require_version;
+use cma_core_store::agent_log_reader_rules::inactivity_row_size;
 use layer2_core::sandbox::store::SandboxStoreError;
-use mongodb::bson::{doc, Bson, Document};
+use mongodb::bson::{Bson, Document};
 
 pub(super) fn sequence(row: &Document) -> Option<u64> {
     match row.get("seq")? {
@@ -12,23 +13,12 @@ pub(super) fn sequence(row: &Document) -> Option<u64> {
     }
 }
 
-pub(super) fn version_projection() -> Document {
-    // A malformed version can itself be large. Keep the size and tip reads
-    // bounded by returning only an integer or a value the decoder refuses.
-    doc! { "$cond": [
-        { "$in": [{ "$type": "$document_schema_version" }, ["int", "long"]] },
-        "$document_schema_version",
-        Bson::Null,
-    ] }
-}
-
 pub(super) fn row_bytes(row: &Document) -> Result<usize, SandboxStoreError> {
     // Oversized rows may never reach the full decoder. Refuse unsupported
     // envelopes before their projected sizes can decide the proof outcome.
     require_version(row).map_err(|_| invalid())?;
     row.get_i64("bytes")
         .ok()
-        .and_then(|value| usize::try_from(value).ok())
-        .filter(|size| *size > 0 && *size <= MAX_AGENT_LOG_DOCUMENT_BYTES)
+        .and_then(|value| inactivity_row_size(value, MAX_AGENT_LOG_DOCUMENT_BYTES))
         .ok_or_else(invalid)
 }

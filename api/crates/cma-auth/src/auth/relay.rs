@@ -32,6 +32,11 @@ pub struct BrowserRelayProof {
 }
 
 impl BrowserRelayProof {
+    // formal: no decision — Borrow the verified browser subject from the original receipt.
+    pub(super) fn verified_subject(&self) -> &layer2_core::SubjectId {
+        &self.verification.subject
+    }
+
     pub(super) fn capture(
         login: SecretDigest,
         receipt: cookie_authorization::BrowserVerification,

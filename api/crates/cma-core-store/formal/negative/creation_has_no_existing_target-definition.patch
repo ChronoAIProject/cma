@@ -1,0 +1,7 @@
+--- a/src/creation_evidence_spec.rs
++++ b/src/creation_evidence_spec.rs
+@@ -106,3 +106,3 @@
+ ) -> bool {
+-    !allowed == (sandbox_target || workspace_target)
++    !allowed ==> (sandbox_target || workspace_target)
+ }

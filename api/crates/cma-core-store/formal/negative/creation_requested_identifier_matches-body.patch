@@ -1,0 +1,7 @@
+--- a/src/creation_evidence.rs
++++ b/src/creation_evidence.rs
+@@ -116,3 +116,3 @@
+         (Some(requested), Some(stored)) => requested == stored,
+-        (Some(_), None) => false,
++        (Some(_), None) => true,
+     }

@@ -1,4 +1,5 @@
 use super::{digest, projection, Limits, Result, Value, INVALID, LIMIT, READ};
+use cma_usage::inventory_budget::{charge_row, scan_progress, ScanProgress};
 use mongodb::{
     bson::{doc, Document},
     options::{Collation, CollectionOptions, Hint, ReadConcern},
@@ -34,10 +35,8 @@ impl Budget {
             .transpose()
             .map_err(|_| INVALID)?
             .unwrap_or_default();
-        self.source_bytes = self.source_bytes.checked_add(bytes.len()).ok_or(LIMIT)?;
-        if self.source_bytes > limits.source_bytes {
-            return Err(LIMIT);
-        }
+        self.source_bytes =
+            charge_row(self.source_bytes, bytes.len(), limits.source_bytes).ok_or(LIMIT)?;
         for part in [name.as_bytes(), id.as_bytes(), &bytes] {
             self.hash.update((part.len() as u64).to_be_bytes());
             self.hash.update(part);
@@ -91,10 +90,7 @@ pub(super) async fn read(
                 break;
             };
             let document = document.map_err(|_| READ)?;
-            scan.selected += 1;
-            if scan.selected > limits.rows {
-                return Err(LIMIT);
-            }
+            scan.selected = charge_row(scan.selected, 1, limits.rows).ok_or(LIMIT)?;
             let id = document.get_str("_id").map_err(|_| INVALID)?;
             if !id.starts_with("turn:") || last.as_deref().is_some_and(|prior| id <= prior) {
                 return Err(INVALID);
@@ -120,23 +116,21 @@ pub(super) async fn read(
             let row = json!({"key": id, "saved": projection::exact_saved(&saved)?,
                 "linkage": outcome, "agent": observed, "record_sha256": source,
                 "agent_record_sha256": agent_source});
-            budget.output_bytes = budget
-                .output_bytes
-                .checked_add(serde_json::to_vec(&row).map_err(|_| INVALID)?.len())
-                .ok_or(LIMIT)?;
-            if budget.output_bytes > limits.output_bytes {
-                return Err(LIMIT);
-            }
+            let row_bytes = serde_json::to_vec(&row).map_err(|_| INVALID)?.len();
+            budget.output_bytes =
+                charge_row(budget.output_bytes, row_bytes, limits.output_bytes).ok_or(LIMIT)?;
             *scan.outcomes.entry(outcome).or_default() += 1;
             scan.rows.push(row);
         }
         #[cfg(test)]
         hook.after_page(page + 1).await?;
-        #[cfg(not(test))]
-        let _ = page;
-        if eof {
-            scan.source_sha256 = format!("{:x}", budget.hash.finalize());
-            return Ok(scan);
+        match scan_progress(eof, page + 1, limits.pages) {
+            ScanProgress::Continue => {}
+            ScanProgress::Limit => return Err(LIMIT),
+            ScanProgress::Complete => {
+                scan.source_sha256 = format!("{:x}", budget.hash.finalize());
+                return Ok(scan);
+            }
         }
     }
     Err(LIMIT)

@@ -1,0 +1,7 @@
+--- a/src/budget/stored_applied_spec.rs
++++ b/src/budget/stored_applied_spec.rs
+@@ -25,3 +25,3 @@
+ pub open spec fn applied_correction_rule(booking: &AppliedBooking, result: bool) -> bool {
+-    result <==> {
++    result ==> {
+         &&& booking.final_units <= i64::MAX as u64

@@ -1,0 +1,5 @@
+--- a/src/build_stamp_decision.rs
++++ b/src/build_stamp_decision.rs
+@@ -209,1 +209,1 @@
+-            return (head, Some(suffix));
++            return (head, None);

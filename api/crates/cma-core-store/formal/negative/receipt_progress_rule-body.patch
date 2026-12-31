@@ -1,0 +1,6 @@
+--- a/src/conversation_receipt_replay/rules.rs
++++ b/src/conversation_receipt_replay/rules.rs
+@@ -56,2 +56,3 @@
+         ReceiptState::Exact => receipt_row(row),
++        ReceiptState::Missing => ReceiptState::Conflicting,
+         refused => refused,

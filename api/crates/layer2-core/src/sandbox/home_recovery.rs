@@ -1,8 +1,9 @@
 //! Exact retained-home authority selected before replacement runtime I/O.
 
+use cma_sandbox_domain::home_recovery::{home_recovery_valid, revive_holds_home};
 use serde::{Deserialize, Serialize};
 
-use super::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
+use super::lifecycle::ActiveOpLease;
 use super::{Sandbox, SandboxLifecycleMetadata, SandboxModelError};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,27 +47,29 @@ impl SandboxLifecycleMetadata {
 }
 
 impl SandboxHomeRecovery {
+    // formal: core — Check the recorded attachment, source generation and pause notice against the present Home. | cma_sandbox_domain::home_recovery::home_recovery_valid
     pub fn validate_for(&self, sandbox: &Sandbox) -> Result<(), SandboxModelError> {
-        let attachment = sandbox
+        let attached = sandbox
             .lifecycle
             .home
             .as_ref()
             .and_then(|home| home.attachment())
-            .ok_or_else(invalid)?;
-        if self.home_identity != attachment.identity().map_err(|_| invalid())?
-            || self.source_generation == 0
-            || self.source_generation > sandbox.lifecycle.runtime_generation_high_water
-            || self.resume_pause.as_ref().is_some_and(|pause| {
-                pause.notice.as_ref().is_some_and(|notice| {
-                    notice.trim().is_empty()
-                        || notice.len() > 512
-                        || notice.chars().any(char::is_control)
-                })
-            })
-        {
-            return Err(invalid());
+            .and_then(|attachment| attachment.identity().ok());
+        let notice = self
+            .resume_pause
+            .as_ref()
+            .and_then(|pause| pause.notice.as_deref());
+        if home_recovery_valid(
+            &self.home_identity,
+            attached.as_deref(),
+            self.source_generation,
+            sandbox.lifecycle.runtime_generation_high_water,
+            notice,
+        ) {
+            Ok(())
+        } else {
+            Err(invalid())
         }
-        Ok(())
     }
 }
 
@@ -105,16 +108,20 @@ impl Sandbox {
     }
 
     /// Qualify the exact retained Home before the numbered Revive dispatch.
+    // formal: core — Require the held Revive and its recorded Home, then a stopped unpublished runtime and a valid Home. | cma_sandbox_domain::home_recovery::revive_holds_home
     pub fn verify_revive_home(
         &self,
         verified: &SandboxHomeRecovery,
         lease: &ActiveOpLease,
     ) -> Result<(), SandboxModelError> {
-        if lease.op_kind != MajorOpKind::ReviveSandbox
-            || lease.phase != OpExecPhase::Executing
-            || self.in_flight_operation() != Some(lease)
-            || self.retained_home_recovery() != Some(verified)
-        {
+        if !revive_holds_home(
+            lease.op_kind,
+            lease.phase,
+            (self.in_flight_operation(), lease),
+            (self.retained_home_recovery(), verified),
+            |held, given| held == given,
+            |recorded, given| recorded == given,
+        ) {
             return Err(invalid());
         }
         self.require_unpublished_runtime_quiescence()?;

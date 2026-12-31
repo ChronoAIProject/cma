@@ -2,6 +2,7 @@ use super::{agent_io::SOURCE_DEFERRED_FAILURE, AgentTranscript, AgentTurnOutcome
 use crate::budget::BudgetError;
 
 const CONTINUATION: &str = "The failed turn will not be replayed automatically. Earlier work may have completed; review the conversation before sending a new message to continue.";
+pub const INSUFFICIENT_CREDIT_DETAIL: &str = "The Agent turn ended because the model billing account has insufficient credits (HTTP 402). Earlier work may have produced results. Review the conversation and ask the Sandbox owner to confirm and top up the account used for model requests. Then send a new message to continue. This failed turn will not be replayed automatically. Repeating a task may repeat effects that already occurred.";
 pub const AGENT_TURN_NO_PROGRESS: &str = "agent_turn_no_progress";
 
 /// Public Agent failures are a closed vocabulary, including for retained history.
@@ -24,7 +25,7 @@ pub fn public_agent_turn_failure(failure: &TypedFailure) -> TypedFailure {
         "upstream_timeout" => ("upstream_timeout", "The upstream model service timed out.", true),
         "upstream_unavailable" => ("upstream_unavailable", "The upstream model service is temporarily unavailable.", true),
         "upstream_rate_limited" => ("upstream_rate_limited", "The upstream model service is limiting requests. Wait before sending another message.", true),
-        "insufficient_credits" => ("insufficient_credits", "The Agent turn ended because the model billing account has insufficient credits (HTTP 402). Earlier work may have produced results. Review the conversation and ask the Sandbox owner to confirm and top up the account used for model requests. Then send a new message to continue. This failed turn will not be replayed automatically. Repeating a task may repeat effects that already occurred.", false),
+        "insufficient_credits" => ("insufficient_credits", INSUFFICIENT_CREDIT_DETAIL, false),
         "owner_budget_exhausted" => ("owner_budget_exhausted", BudgetError::OwnerExhausted.guidance(), false),
         "turn_budget_exhausted" => ("turn_budget_exhausted", BudgetError::TurnExhausted.guidance(), false),
         "budget_unavailable" => ("budget_unavailable", BudgetError::Unavailable.guidance(), false),

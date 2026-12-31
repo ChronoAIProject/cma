@@ -227,7 +227,7 @@ async fn consented_pause_agent_fence_loses_to_a_new_turn_without_partial_pause()
         })
         .await
         .unwrap();
-    let attempted = apply(&store, lease, Action::Pause, &mut session).await;
+    let attempted = apply(&store, lease, Action::Pause, None, &mut session).await;
     assert!(matches!(attempted, Err(error) if error.transient()));
     let _ = session.abort_transaction().await;
     assert_eq!(
@@ -272,7 +272,7 @@ async fn consented_pause_loses_to_a_replaced_lease_in_the_same_snapshot() {
         )
         .await
         .unwrap();
-    let attempted = apply(&store, lease, Action::Pause, &mut session).await;
+    let attempted = apply(&store, lease, Action::Pause, None, &mut session).await;
     assert!(matches!(attempted, Err(error) if error.transient()));
     let _ = session.abort_transaction().await;
     assert_eq!(record(&store, &approved.id).await, winner);

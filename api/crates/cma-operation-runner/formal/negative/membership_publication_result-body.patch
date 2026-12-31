@@ -1,0 +1,7 @@
+--- a/src/routing.rs
++++ b/src/routing.rs
+@@ -29,3 +29,3 @@
+     if draining {
+-        return Publication::Refuse;
++        return Publication::Keep;
+     }

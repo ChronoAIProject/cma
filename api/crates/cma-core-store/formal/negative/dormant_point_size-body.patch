@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/inactivity/rules.rs
++++ b/src/agent_log_storage/inactivity/rules.rs
+@@ -144,3 +144,3 @@
+     PointSize {
+-        identity: ("_id", id),
++        identity: ("agent_id", id),
+         agent: ("agent_id", agent),

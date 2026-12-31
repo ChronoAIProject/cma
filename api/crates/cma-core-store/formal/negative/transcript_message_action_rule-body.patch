@@ -1,0 +1,7 @@
+--- a/src/agent_log_segments/transcript_materialize/messages.rs
++++ b/src/agent_log_segments/transcript_materialize/messages.rs
+@@ -31,3 +31,3 @@
+ ) -> MessageAction<Text> {
+-    if position < turn || matches!(end, Some(last) if position > last) {
++    if position < turn || matches!(end, Some(last) if position >= last) {
+         return MessageAction::Corrupt;

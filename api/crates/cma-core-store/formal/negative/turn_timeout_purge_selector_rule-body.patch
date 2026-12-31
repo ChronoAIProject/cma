@@ -1,0 +1,9 @@
+--- a/src/turn_timeout_purge/rules.rs
++++ b/src/turn_timeout_purge/rules.rs
+@@ -20,5 +20,5 @@
+         disjunction: "$or",
+         mirrored_field: "sandbox_id",
+-        retained_field: "record.sandbox_id",
++        retained_field: "record.agent_id",
+         sandbox,
+     }

@@ -1,0 +1,5 @@
+--- a/src/task_audit/rules.rs
++++ b/src/task_audit/rules.rs
+@@ -102,1 +102,1 @@
+-    count > 0 && matches!(audit_report_class(result), AuditReportClass::Exception)
++    matches!(audit_report_class(result), AuditReportClass::Exception)

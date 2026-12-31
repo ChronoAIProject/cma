@@ -245,7 +245,7 @@ async fn all_live_agent_transition_and_logs_commit_atomically() {
     let (store, claimed, agents) = pause_fixture().await;
     let mutation = pause_agents_mutation(&claimed, &agents);
 
-    store.commit_sandbox_lifecycle(mutation).await.unwrap();
+    store.commit_numbered_sandbox_lifecycle(mutation).unwrap();
 
     let stored = store.get_sandbox(&claimed.id).await.unwrap().unwrap();
     assert_eq!(stored.status, SandboxStatus::Pausing);
@@ -254,9 +254,20 @@ async fn all_live_agent_transition_and_logs_commit_atomically() {
         Some(&operation(&claimed, MajorOpKind::PauseSandbox))
     );
     assert_eq!(stored.lifecycle.home, claimed.lifecycle.home);
+    let receipt = store.lock().pause_parking[&claimed.id].clone();
+    let lease = stored.in_flight_operation().unwrap();
+    assert_eq!(receipt.operation_id, lease.op_id);
+    assert_eq!(receipt.originating_fence, lease.originating_fence());
+    let mut expected: Vec<_> = agents
+        .iter()
+        .map(|agent| (agent.id.clone(), agent.operation_fence() + 1))
+        .collect();
+    expected.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    assert_eq!(receipt.agents, expected);
     for original in agents {
         let parked = store.get_agent(&original.id).await.unwrap().unwrap();
         assert_eq!(parked.status, AgentStatus::Paused);
+        assert_eq!(parked.operation_fence(), original.operation_fence() + 1);
         assert_eq!(parked.revision, original.revision + 1);
         assert_eq!(
             parked.conversation.last_seq,
@@ -272,6 +283,363 @@ async fn all_live_agent_transition_and_logs_commit_atomically() {
             }
         ));
     }
+}
+
+#[tokio::test]
+async fn pause_publication_checks_the_store_clock_under_current_custody() {
+    let now_ms = i64::try_from(std::time::UNIX_EPOCH.elapsed().unwrap().as_millis()).unwrap();
+    for (lease_open, deadline_open) in [(false, true), (true, false), (true, true)] {
+        let store = InMemorySandboxStore::default();
+        let parent = active();
+        store.create_sandbox(parent.clone()).await.unwrap();
+        let admitted_at = if !deadline_open {
+            now_ms
+                - i64::try_from(MajorOpKind::PauseSandbox.hard_deadline().as_millis()).unwrap()
+                - 1
+        } else if !lease_open {
+            now_ms - i64::try_from(ActiveOpLease::LEASE_DURATION.as_millis()).unwrap() - 1
+        } else {
+            now_ms
+        };
+        let mut lease = ActiveOpLease::successor(
+            parent.operation_lease(),
+            "pause-publication".into(),
+            MajorOpKind::PauseSandbox,
+            "worker".into(),
+            admitted_at,
+        )
+        .unwrap();
+        let mut pausing = parent.clone();
+        pausing
+            .begin_pause(NOW.into(), None, lease.clone())
+            .unwrap();
+        store
+            .commit_numbered_sandbox_lifecycle(SandboxLifecycleMutation {
+                guard: SandboxMutationGuard::capture(&parent),
+                sandbox: pausing.clone(),
+                agents: Vec::new(),
+                agent_scope: SandboxLifecycleAgentScope::AllLive,
+                appended_at: NOW.into(),
+                events: vec![SandboxEventKind::StatusChanged {
+                    from: SandboxStatus::Active,
+                    to: SandboxStatus::Pausing,
+                }],
+            })
+            .unwrap();
+        if !deadline_open {
+            lease = lease.take_over("replacement".into(), now_ms).unwrap();
+            pausing.hydrate_operation_lease(Some(lease.clone()));
+            store
+                .lock()
+                .sandboxes
+                .insert(parent.id.clone(), pausing.clone());
+        }
+        let before = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
+        let mut paused = pausing.clone();
+        paused
+            .complete_lifecycle_runtime_suspension(&lease.owner_member, lease.op_fence, NOW.into())
+            .unwrap();
+        let event = SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Pausing,
+            to: SandboxStatus::Paused,
+        };
+        let publication = SandboxLifecycleMutation {
+            guard: SandboxMutationGuard::capture(&pausing),
+            sandbox: paused.clone(),
+            agents: Vec::new(),
+            agent_scope: SandboxLifecycleAgentScope::Touched,
+            appended_at: NOW.into(),
+            events: vec![event.clone()],
+        };
+        let outcome = store.commit_numbered_sandbox_lifecycle(publication.clone());
+        let after = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+        let events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
+        if lease_open && deadline_open {
+            assert_eq!(outcome, Ok(()));
+            assert_eq!(after, paused);
+            let [terminal] = events.strip_prefix(before.as_slice()).unwrap() else {
+                panic!("expected one Pause terminal event");
+            };
+            assert_eq!(terminal.kind, event);
+        } else {
+            assert_eq!(outcome, Err(SandboxStoreError::Conflict));
+            assert_eq!(after, pausing.clone());
+            assert_eq!(events, before);
+            assert_eq!(
+                store.commit_sandbox_lifecycle(publication).await,
+                Err(SandboxStoreError::Conflict),
+            );
+            assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(pausing));
+            assert_eq!(
+                store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
+                before
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn pause_rollback_publication_restores_only_the_current_parked_cohort_once() {
+    use crate::sandbox::store::{
+        NumberedPauseClaim, SandboxLifecycleCommand, SandboxLifecycleCommandResult,
+        SandboxLifecycleCommandStore,
+    };
+    use cma_operation_runner::fenced_timeout::{
+        Confirmed, OperationContext, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
+        QuiescenceTarget, RollbackCause,
+    };
+
+    fn confirm(context: &OperationContext) -> QuiescenceProof {
+        let QuiescenceTarget::RetainedRuntime {
+            runtime_id,
+            boot_id,
+            home_identity,
+        } = &context.quiescence_target
+        else {
+            panic!("expected retained runtime")
+        };
+        QuiescenceProof::confirm(
+            context,
+            QuiescenceEvidence::RetainedRuntime {
+                authority: QuiescenceAuthority {
+                    action_key: context.quiescence_key().to_string(),
+                    runtime_generation: context.runtime_generation,
+                    owner_member: context.lease.owner_member.clone(),
+                    owner_epoch: context.owner_epoch,
+                },
+                runtime_id: runtime_id.clone(),
+                boot_id: boot_id.clone(),
+                home_identity: home_identity.clone(),
+                suspend_dispatch_closed: true,
+                original_runtime_ready: true,
+            },
+        )
+        .unwrap()
+    }
+
+    let store = InMemorySandboxStore::default();
+    let mut parent = active();
+    parent.runtime.as_mut().unwrap().boot_id = Some("a".repeat(32));
+    store.create_sandbox(parent.clone()).await.unwrap();
+    let mut children = [
+        ("agt_restore", AgentStatus::Ready),
+        ("agt_displaced", AgentStatus::Ready),
+        ("agt_already_paused", AgentStatus::Paused),
+    ]
+    .map(|(id, status)| {
+        let mut child = agent(id, id, 0);
+        child.revision = 1;
+        child.status = status;
+        child.conversation.runtime_generation = Some(4);
+        child
+    });
+    for child in &children {
+        store.create_agent(child.clone()).await.unwrap();
+    }
+    let SandboxLifecycleCommandResult::Accepted(admitted) = store
+        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::pause(
+            parent.id.clone(),
+            parent.owner.clone(),
+            NOW.into(),
+            None,
+        ))
+        .await
+        .unwrap()
+    else {
+        panic!("Pause admission refused")
+    };
+    let SandboxLifecycleCommandResult::Accepted(cancelled) = store
+        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
+            parent.id.clone(),
+            parent.owner.clone(),
+            NOW.into(),
+            crate::sandbox::SandboxReviveCause::TriggerLaunch,
+        ))
+        .await
+        .unwrap()
+    else {
+        panic!("Pause cancellation was not scheduled")
+    };
+    let stale = {
+        let mut state = store.lock();
+        let mut context = state.pause_authority[&parent.id].context.clone();
+        let locked = state.sandboxes.get_mut(&parent.id).unwrap();
+        assert_eq!(&*locked, &cancelled.sandbox);
+        let mut expired = locked.in_flight_operation().unwrap().clone();
+        expired.lease_until_ms = super::transactions::store_clock_ms().unwrap();
+        locked.hydrate_operation_lease(Some(expired.clone()));
+        context.lease = expired;
+        context
+    };
+    let expiry_proof = confirm(&stale);
+    let cause = RollbackCause::EffectRefused;
+    let event_before = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
+    assert_eq!(
+        store.publish_retained_pause_cancellation(&stale, &expiry_proof, cause, NOW),
+        Ok(Confirmed::Superseded)
+    );
+    let expired = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    let NumberedPauseClaim::Applied(lease) =
+        store.claim_expired_pause(&expired, "successor").unwrap()
+    else {
+        panic!("expected an expired rollback successor")
+    };
+    assert_eq!(
+        lease.deadline_at_ms,
+        admitted.sandbox.operation_lease().unwrap().deadline_at_ms
+    );
+    assert_eq!(lease.originating_fence(), stale.lease.originating_fence());
+    let mut current = stale.clone();
+    current.lease = lease;
+    assert_eq!(
+        store.publish_retained_pause_cancellation(&stale, &expiry_proof, cause, NOW),
+        Ok(Confirmed::StaleFence)
+    );
+    let mut other_boot = current.clone();
+    let QuiescenceTarget::RetainedRuntime { boot_id, .. } = &mut other_boot.quiescence_target
+    else {
+        panic!("expected the original boot")
+    };
+    *boot_id = "b".repeat(32);
+    assert_eq!(
+        store.publish_retained_pause_cancellation(&other_boot, &confirm(&other_boot), cause, NOW),
+        Ok(Confirmed::Superseded)
+    );
+    let proof = confirm(&current);
+    assert_eq!(
+        store.publish_retained_pause_cancellation(&current, &proof, RollbackCause::Deadline, NOW),
+        Ok(Confirmed::Superseded)
+    );
+
+    let original_parking = store.lock().pause_parking[&parent.id].clone();
+    let mut foreign_operation = original_parking.clone();
+    foreign_operation.operation_id = "foreign-pause".into();
+    let mut foreign_origin = original_parking.clone();
+    foreign_origin.originating_fence = current.lease.op_fence;
+    for foreign in [foreign_operation, foreign_origin] {
+        store
+            .lock()
+            .pause_parking
+            .insert(parent.id.clone(), foreign);
+        assert_eq!(
+            store.publish_retained_pause_cancellation(&current, &proof, cause, NOW),
+            Err(SandboxStoreError::Conflict),
+        );
+        assert_eq!(
+            store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
+            event_before
+        );
+        assert_eq!(
+            store.get_sandbox(&parent.id).await.unwrap().unwrap().status,
+            SandboxStatus::Pausing
+        );
+    }
+    store
+        .lock()
+        .pause_parking
+        .insert(parent.id.clone(), original_parking);
+
+    let [ready, displaced, already_paused] = &mut children;
+    let parked = store.get_agent(&ready.id).await.unwrap().unwrap();
+    *displaced = store.get_agent(&displaced.id).await.unwrap().unwrap();
+    let previous_revision = displaced.revision;
+    displaced.revision += 1;
+    displaced.hydrate_operation_fence(displaced.operation_fence() + 1);
+    store
+        .save_agent(previous_revision, displaced.clone())
+        .await
+        .unwrap();
+    let before_log = store.agent_log(&ready.id, 0, 20).await.unwrap();
+    assert_eq!(
+        store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
+        event_before
+    );
+    let parent_before = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    {
+        let mut state = store.lock();
+        state
+            .agents
+            .get_mut(&ready.id)
+            .unwrap()
+            .conversation
+            .last_seq += 1;
+    }
+    assert_eq!(
+        store.publish_retained_pause_cancellation(&current, &proof, cause, NOW),
+        Err(SandboxStoreError::SequenceConflict)
+    );
+    assert_eq!(
+        store.get_sandbox(&parent.id).await.unwrap().as_ref(),
+        Some(&parent_before)
+    );
+    assert_eq!(
+        store.sandbox_events(&parent.id, 0, 20).await.unwrap(),
+        event_before
+    );
+    {
+        let mut state = store.lock();
+        assert_eq!(state.agent_logs.get(&ready.id), Some(&before_log));
+        assert!(state.pause_parking.contains_key(&parent.id));
+        let row = state.agents.get_mut(&ready.id).unwrap();
+        row.conversation.last_seq = parked.conversation.last_seq;
+        assert_eq!(&*row, &parked);
+    }
+    assert_eq!(
+        store.publish_retained_pause_cancellation(&current, &proof, cause, NOW),
+        Ok(Confirmed::Applied(()))
+    );
+    assert_eq!(
+        store.publish_retained_pause_cancellation(&current, &proof, cause, NOW),
+        Ok(Confirmed::Replayed(()))
+    );
+    let restored = store.get_sandbox(&parent.id).await.unwrap().unwrap();
+    assert_eq!(restored.status, SandboxStatus::Active);
+    assert_eq!(restored.runtime, parent.runtime);
+    assert_eq!(restored.lifecycle.home, parent.lifecycle.home);
+    assert_eq!(restored.operation_lease(), Some(&current.lease));
+    let result = store.get_agent(&ready.id).await.unwrap().unwrap();
+    assert_eq!(result.status, AgentStatus::Ready);
+    assert_eq!(result.conversation.runtime_generation, Some(4));
+    assert_eq!(result.operation_fence(), parked.operation_fence());
+    assert_eq!(result.revision, parked.revision + 1);
+    assert_eq!(
+        store.get_agent(&displaced.id).await.unwrap().as_ref(),
+        Some(&*displaced)
+    );
+    assert_eq!(
+        store.get_agent(&already_paused.id).await.unwrap().as_ref(),
+        Some(&*already_paused)
+    );
+    let log = store.agent_log(&ready.id, 0, 20).await.unwrap();
+    let [resume] = log.strip_prefix(before_log.as_slice()).unwrap() else {
+        panic!("expected exactly one restored Agent log");
+    };
+    assert_eq!(
+        resume.kind,
+        AgentLogKind::StatusChanged {
+            from: AgentStatus::Paused,
+            to: AgentStatus::Ready
+        }
+    );
+    let events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
+    let [terminal, child] = events.strip_prefix(event_before.as_slice()).unwrap() else {
+        panic!("expected one terminal event and one Agent restoration");
+    };
+    assert_eq!(
+        terminal.kind,
+        SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Pausing,
+            to: SandboxStatus::Active
+        }
+    );
+    assert_eq!(
+        child.kind,
+        SandboxEventKind::AgentStatusChanged {
+            agent_id: ready.id.clone(),
+            from: AgentStatus::Paused,
+            to: AgentStatus::Ready
+        }
+    );
 }
 
 #[tokio::test]

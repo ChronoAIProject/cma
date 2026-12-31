@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/executing_home_recovery/rules_spec.rs
++++ b/src/sandbox_storage/executing_home_recovery/rules_spec.rs
+@@ -20,3 +20,3 @@
+         match record {
+-            HomeRecord::Detached(row) => detached == Some(row),
++            HomeRecord::Detached(_) => detached is Some,
+             HomeRecord::Guard(row) => (detached is None) && guard == Some(row),

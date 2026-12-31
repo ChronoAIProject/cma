@@ -1,0 +1,9 @@
+--- a/src/retained_provider_readback/revive_readback_rules.rs
++++ b/src/retained_provider_readback/revive_readback_rules.rs
+@@ -31,5 +31,5 @@
+     phase: OpExecPhase,
+ ) -> RetainedReadGuard {
+-    if !matches!(resource, OperationResource::Sandbox) || observed as u8 != requested as u8 {
++    if !matches!(resource, OperationResource::Sandbox) {
+         return RetainedReadGuard::Refused;
+     }

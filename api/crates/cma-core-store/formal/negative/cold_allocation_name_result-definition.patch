@@ -1,0 +1,7 @@
+--- a/src/create_rollback/create_allocation_dispatch/rules_spec.rs
++++ b/src/create_rollback/create_allocation_dispatch/rules_spec.rs
+@@ -36,3 +36,3 @@
+     ) -> bool {
+-        matches <==> cold_allocation_name_rule(sandbox, allocation)
++        matches ==> cold_allocation_name_rule(sandbox, allocation)
+     }

@@ -1,0 +1,8 @@
+--- a/src/owner_pause/stop_commit_spec.rs
++++ b/src/owner_pause/stop_commit_spec.rs
+@@ -16,4 +16,3 @@
+ ) -> bool {
+-    ((effect is Commit) <==> (staged && pending))
+-        && ((effect is Retain) <==> (!staged || !pending))
++    (effect is Commit) ==> (staged && pending)
+ }

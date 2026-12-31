@@ -2,6 +2,8 @@
 
 pub(super) use super::channel_deletion::interactive_delete;
 use super::channel_deletion::{gateway_protocol, valid_channel, valid_id};
+#[cfg(test)]
+use super::GatewayConfigEndpoints;
 use super::{client::GatewayClient, connections::ChannelConnections, GatewayBots};
 use crate::{
     auth::persistence::SecretValue,

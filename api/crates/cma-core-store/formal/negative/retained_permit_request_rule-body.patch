@@ -1,0 +1,7 @@
+--- a/src/retained_provider_readback/transition_permit_rules.rs
++++ b/src/retained_provider_readback/transition_permit_rules.rs
+@@ -100,3 +100,3 @@
+     match (purpose, phase) {
+-        (PermitPurpose::Forward, OpExecPhase::FencingRollback) => proposed.is_none(),
++        (PermitPurpose::Forward, OpExecPhase::FencingRollback) => proposed.is_some(),
+         _ => true,
