@@ -55,8 +55,14 @@ pub fn check_local_key_prefix(name: &[u8], deployment: &[u8]) {
         assert(deployment_name@ =~= seq![100u8]);
         assert(different@[4] != deployment_name@[0]);
         assert(local_key_prefix_edges(matching@, deployment_name@));
-        assert(!(forall|i: int| 0 <= i < deployment_name@.len()
-            ==> #[trigger] different@[i + 4] == deployment_name@[i]));
+        let same_prefix = forall|i: int| 0 <= i < deployment_name@.len()
+            ==> #[trigger] different@[i + 4] == deployment_name@[i];
+        assert(!same_prefix) by {
+            if same_prefix {
+                assert(0 < deployment_name@.len());
+                assert(different@[0int + 4] == deployment_name@[0]);
+            }
+        }
         assert forall|i: int| 0 <= i < deployment_name@.len()
             implies #[trigger] matching@[i + 4] == deployment_name@[i] by {
             assert(i == 0);
