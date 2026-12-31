@@ -6,15 +6,14 @@ use cma_sandbox_domain::credential::{
 use cma_sandbox_domain::runtime_binding::RuntimeBinding;
 use cma_types::{ServiceId, SubjectId};
 
-#[test]
-fn ordinary_save_preserves_ordered_service_authority() {
+fn retained_service_authority() -> SandboxCredentialState {
     let repo = ServiceId::new("repository");
     let owner = SubjectId("owner".into());
     let connection = ServiceConnectionSelection {
         service: repo.clone(),
         connection_id: "connection".into(),
     };
-    let original = SandboxCredentialState {
+    SandboxCredentialState {
         source: SandboxCredentialSource::ManagedConnection {
             initial: InitialServiceConnection {
                 selection: connection.clone(),
@@ -51,7 +50,39 @@ fn ordinary_save_preserves_ordered_service_authority() {
         pending: None,
         revoke_debt: Vec::new(),
         sign_in: SandboxSignInState::NotRequired,
-    };
+    }
+}
+
+#[test]
+fn effective_service_reaches_preserve_scope_precedence_and_legacy_order() {
+    let mut retained = retained_service_authority();
+    let ids = |names: &[&str]| names.iter().map(|name| ServiceId::new(*name)).collect::<Vec<_>>();
+    retained.reaches = ids(&["other", "one", "", "other"]);
+    retained.service_grants[0].services = ids(&["two", "one", "é"]);
+    let mut later = retained.service_grants[0].clone();
+    later.services = ids(&["z", "two", "one-more"]);
+    retained.service_grants.push(later);
+
+    let scope = retained.service_scope.as_mut().unwrap();
+    scope.services = ids(&["two", "one", "two"]);
+    assert_eq!(retained.effective_reaches(), ids(&["two", "one", "two"]));
+
+    retained.service_scope.as_mut().unwrap().services.clear();
+    assert!(retained.effective_reaches().is_empty());
+
+    retained.service_scope = None;
+    assert_eq!(
+        retained.effective_reaches(),
+        ids(&["", "one", "one-more", "other", "two", "z", "é"]),
+    );
+    retained.reaches.clear();
+    retained.service_grants.clear();
+    assert!(retained.effective_reaches().is_empty());
+}
+
+#[test]
+fn ordinary_save_preserves_ordered_service_authority() {
+    let original = retained_service_authority();
     assert_eq!(original.service_access_generation_floor(), 7);
     let mut legacy = original.clone();
     legacy.service_scope = None;
