@@ -70,10 +70,11 @@ pub open spec fn required_ready_count_rule(
     result: Option<usize>,
 ) -> bool {
     match result {
-        Some(count) =>
+        Some(count) => {
             &&& count > stream_instances
             &&& count > request_instances
-            &&& (count as int - 1 == stream_instances || count as int - 1 == request_instances),
+            &&& (count as int - 1 == stream_instances || count as int - 1 == request_instances)
+        },
         None => stream_instances == usize::MAX || request_instances == usize::MAX,
     }
 }
