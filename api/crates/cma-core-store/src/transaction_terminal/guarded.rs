@@ -350,7 +350,7 @@ impl GuardedTerminal for ClientSession {
 /// Ends `lsid`'s server session, aborting any transaction it still holds.
 /// Users may end their own sessions without an additional privilege.
 /// Returns `Ok(())` only on a definitively acknowledged server reply.
-// formal: core — Accept only an unqualified success reply. | MongoDB driver | killSessions runs on the caller's client. | cma_kit_mongo::transactions::rules::abort_acknowledged
+// formal: blocked — Accept only an unqualified success reply. | MongoDB driver | Decided by cma_kit_mongo::transactions::rules::abort_acknowledged. | transaction_terminal::only_an_acknowledged_kill_keeps_the_client_epoch
 pub async fn kill_session(client: &Client, lsid: &Document) -> Result<()> {
     let reply = client
         .database("admin")

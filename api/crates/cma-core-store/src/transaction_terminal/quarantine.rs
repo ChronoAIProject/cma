@@ -130,7 +130,7 @@ impl QuarantineCapacity {
 
     /// Immediately reserve an active cleanup slot without waiting. Fails with
     /// [`QuarantineCapacityExhausted`] when all slots are genuinely busy.
-    // formal: blocked — Take one free slot or refuse at once. | tokio::sync::Semaphore | transaction_terminal::busy_cleanup_slots_refuse_without_waiting
+    // formal: blocked — Take one free slot or refuse at once. | tokio::sync::Semaphore | The semaphore alone refuses a slot. | transaction_terminal::busy_cleanup_slots_refuse_without_waiting
     pub fn try_reserve(self: &Arc<Self>) -> Result<CleanupSlot, QuarantineCapacityExhausted> {
         let permit = Arc::clone(&self.slots)
             .try_acquire_owned()
@@ -358,7 +358,7 @@ impl QuarantinedSession {
         self.spawn_kill(Vec::new(), permit_id);
     }
 
-    // formal: core — Start one cleanup while session, epoch and slot are owned, and keep the identity only after an acknowledged kill. | tokio task and MongoDB driver | The task holds every part until the reply or deadline. | transaction_terminal::terminal_rules::quarantine_cleanup, transaction_terminal::terminal_rules::kill_custody
+    // formal: core — Start one cleanup while session, epoch and slot are owned, and keep the identity only after an acknowledged kill. | tokio task and MongoDB driver | The task holds every part until the reply or deadline. kill_custody judges the reply. | transaction_terminal::terminal_rules::quarantine_cleanup
     fn spawn_kill(&mut self, permits: Vec<HeldPermit>, permit_id: Option<u64>) {
         let Some((session, epoch, CleanupSlot { permit, capacity })) =
             quarantine_cleanup(self.session.take(), self.epoch.take(), self.slot.take())
