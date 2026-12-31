@@ -40,6 +40,7 @@ mod source;
 mod spend_ledger;
 pub(super) use spend_ledger::RegistrationReader;
 mod stop_authority;
+#[path = "transition_ports.rs"]
 mod transitions;
 mod turns;
 pub(super) use cancellation::release_unexecuted;

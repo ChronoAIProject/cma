@@ -1,0 +1,5 @@
+--- a/src/budget_transition_rules_spec.rs
++++ b/src/budget_transition_rules_spec.rs
+@@ -58,1 +58,1 @@
+-    if transient || duplicate { result == Some(false) } else { result.is_none() }
++    if transient && duplicate { result == Some(false) } else { result.is_none() }

@@ -1,0 +1,5 @@
+--- a/src/budget_transition_rules_spec.rs
++++ b/src/budget_transition_rules_spec.rs
+@@ -4,1 +4,1 @@
+-    if revision <= i64::MAX {
++    if revision < i64::MAX {

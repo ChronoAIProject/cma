@@ -1,0 +1,5 @@
+--- a/src/budget_transition_rules_spec.rs
++++ b/src/budget_transition_rules_spec.rs
+@@ -41,1 +41,1 @@
+-        BudgetTransitionCounterFence::Fence(snapshot) => matched == 1 && counters == Some(snapshot),
++        BudgetTransitionCounterFence::Fence(snapshot) => matched == 1 && counters.is_some(),
