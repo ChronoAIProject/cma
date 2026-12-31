@@ -178,9 +178,10 @@ fn charge_source(bytes: i64, raw: &RawDocumentBuf) -> Result<i64, SandboxStoreEr
     charge_segment_row(bytes, length, MAX_BYTES).ok_or(SandboxStoreError::AgentLogCapacityExceeded)
 }
 
-// formal: core — Keep the highest opened and retired runtime generation. | Layer 2 log events | Read the generation of an opened or retired event and pass every other event as Other. | agent_log_segments::capture_legacy::rules::observe_generation
-fn observe_generations((opened, retired): (u64, u64), entry: &AgentLogEntry) -> (u64, u64) {
-    let generation = match &entry.kind {
+// formal: blocked — Name one stored event for the generation rule. | Layer 2 event type | Decided by rules::observe_generation from this view. | agent_log_capture_legacy::a_capture_sees_only_the_opened_and_the_new_generation
+#[doc(hidden)]
+pub fn generation_event(kind: &AgentLogKind) -> rules::Generation {
+    match kind {
         AgentLogKind::ConversationOpened {
             runtime_generation, ..
         } => rules::Generation::Opened(*runtime_generation),
@@ -188,8 +189,12 @@ fn observe_generations((opened, retired): (u64, u64), entry: &AgentLogEntry) -> 
             runtime_generation, ..
         } => rules::Generation::Retired(*runtime_generation),
         _ => rules::Generation::Other,
-    };
-    rules::observe_generation(opened, retired, generation)
+    }
+}
+
+// formal: core — Keep the highest opened and retired runtime generation. | Layer 2 log events | Name the event with generation_event. | agent_log_segments::capture_legacy::rules::observe_generation
+fn observe_generations((opened, retired): (u64, u64), entry: &AgentLogEntry) -> (u64, u64) {
+    rules::observe_generation(opened, retired, generation_event(&entry.kind))
 }
 
 struct MongoLegacy<'a, P: ReadPort, S> {

@@ -141,3 +141,20 @@ fn the_reverse_walk_sees_every_event_as_its_own_kind() {
         "other",
     );
 }
+
+#[test]
+fn a_capture_sees_only_the_opened_and_the_new_generation() {
+    use cma_core_store::agent_log_segments::capture_legacy::{generation_event, rules::Generation};
+    super::agent_log_events::assert_names(
+        |kind| match generation_event(kind) {
+            Generation::Opened(generation) => format!("opened {generation}"),
+            Generation::Retired(generation) => format!("retired {generation}"),
+            Generation::Other => "other".into(),
+        },
+        &[
+            ("ConversationOpened", "opened 21"),
+            ("RuntimeGenerationRetired", "retired 23"),
+        ],
+        "other",
+    );
+}
