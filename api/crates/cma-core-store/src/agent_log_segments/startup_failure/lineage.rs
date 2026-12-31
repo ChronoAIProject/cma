@@ -33,6 +33,7 @@ use crate::{
         writer_plan::AppendCapacity,
     },
     agent_log_storage::publication_admission::PublicationIdentity,
+    agent_stop_evidence::rules::required_value,
     conversation_checkpoint_storage::carry_fields,
     conversation_terminal_text::rules::next_sequence,
     guarded::{
@@ -120,7 +121,7 @@ pub fn same_startup_parent_identity(held: &StartupHierarchy, claim: &AgentStartu
     )
 }
 
-// formal: no decision — Select the row that was read while its lease and its deadline are live.
+// formal: core — Select the row that was read while its lease and its deadline are live. | BSON | A row without a revision is refused. The server compares every field. | agent_stop_evidence::rules::required_value
 pub fn startup_write_filter(
     row: &Document,
     claim: &AgentStartupClaim,
@@ -129,7 +130,7 @@ pub fn startup_write_filter(
     Ok(doc! {
         "_id": claim.agent.id.as_str(),
         "status": "starting",
-        "revision": row.get("revision").ok_or_else(|| refused(&"missing Agent revision"))?,
+        "revision": required_value(row.get("revision"), refused(&"missing Agent revision"))?,
         "op_lease": row.get_document("op_lease").map_err(|error| refused(&error))?,
         "startup_receiver_epoch": record_bson(&claim.receiver_epoch).map_err(|error| refused(&error))?,
         "$expr": {"$and": [

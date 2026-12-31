@@ -32,6 +32,7 @@ use crate::{
         writer_plan::AppendCapacity,
     },
     agent_log_storage::publication_admission::PublicationIdentity,
+    agent_stop_evidence::rules::required_value,
     conversation_checkpoint_storage::carry_fields,
     conversation_terminal_text::rules::next_sequence,
     guarded::{check_fence, lifecycle_admission_filter, transition_with_fence_where},
@@ -298,7 +299,7 @@ impl StartupCustody<'_> {
         })
     }
 
-    // formal: no decision — Encode the reservations that this one may replace.
+    // formal: core — Encode the reservations that this one may replace. | BSON | A reservation without its receiver or its digest is refused. The server compares every field. | agent_stop_evidence::rules::required_value
     fn replaceable(&self, reservation: &Document) -> Result<Vec<Document>, ApplyError> {
         let lease = &self.context.lease;
         Ok(vec![
@@ -306,10 +307,10 @@ impl StartupCustody<'_> {
             doc! {"startup_purge_reservation": reservation},
             doc! {"startup_purge_reservation.operation_id": &lease.op_id,
             "startup_purge_reservation.runtime_id": reservation.get_str("runtime_id").map_err(invalid)?,
-            "startup_purge_reservation.open_receiver": reservation.get("open_receiver").ok_or_else(|| invalid("Missing reserved receiver"))?,
+            "startup_purge_reservation.open_receiver": required_value(reservation.get("open_receiver"), invalid("Missing reserved receiver"))?,
             "startup_purge_reservation.open_action_key": reservation.get_str("open_action_key").map_err(invalid)?,
             "startup_purge_reservation.slot": self.claim.agent.id.as_str(),
-            "startup_purge_reservation.open_payload_sha256": reservation.get("open_payload_sha256").ok_or_else(|| invalid("Missing reserved Open digest"))?,
+            "startup_purge_reservation.open_payload_sha256": required_value(reservation.get("open_payload_sha256"), invalid("Missing reserved Open digest"))?,
             "startup_purge_reservation.write_fence": {"$lt": signed(lease.op_fence, "Agent fence").map_err(invalid)?}},
         ])
     }
@@ -454,11 +455,9 @@ struct StartupHold {
     due_ms: i64,
 }
 
-// formal: no decision — Read the hold of an earlier attempt.
+// formal: core — Read the hold of an earlier attempt. | BSON | A value that is no document is refused. The fields are returned as stored. | agent_stop_evidence::rules::required_value
 fn stored_hold(stored: &Bson) -> Result<StoredHold<'_>, ApplyError> {
-    let marker = stored
-        .as_document()
-        .ok_or_else(|| invalid("Invalid startup hold"))?;
+    let marker = required_value(stored.as_document(), invalid("Invalid startup hold"))?;
     Ok(StoredHold {
         position: marker.get_i64("marker_seq").map_err(invalid)?,
         operation: marker.get_str("operation_id").ok(),

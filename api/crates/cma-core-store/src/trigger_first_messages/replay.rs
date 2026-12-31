@@ -15,7 +15,7 @@ use mongodb::{
 
 use super::{collection, corrupt, named_binding, read_binding, unavailable, BindingRows};
 use crate::{
-    agent_commands::records::read as read_command,
+    agent_commands::records::read as read_command, agent_stop_evidence::rules::required_value,
     stale_turns::proof_budget::find_with_proof_budget,
 };
 
@@ -120,7 +120,7 @@ async fn require_launch(
     Ok(launch)
 }
 
-// formal: no decision — Read one row by its identity, or report a conflict.
+// formal: core — Read one row by its identity, or report a conflict. | MongoDB driver | The row is returned unchanged. | agent_stop_evidence::rules::required_value
 async fn required(
     rows: &Collection<Document>,
     id: &str,
@@ -128,7 +128,7 @@ async fn required(
     snapshot: bool,
 ) -> Result<Document, SandboxStoreError> {
     let row = find(rows, doc! {"_id": id}, session, snapshot).await?;
-    row.ok_or(SandboxStoreError::Conflict)
+    required_value(row, SandboxStoreError::Conflict)
 }
 
 // formal: no decision — Read a row within the proof budget of a running publication.

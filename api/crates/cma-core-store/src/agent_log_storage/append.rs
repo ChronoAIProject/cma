@@ -30,6 +30,7 @@ use crate::{
     agent_log_segments::{
         read_observation::ReadPort, writer_plan::AppendCapacity, TransactionLogError,
     },
+    agent_stop_evidence::rules::required_value,
     lifecycle_transaction::publication_rules::{
         publication_write_failure, PublicationRow, PublicationWriteFailure,
     },
@@ -64,17 +65,15 @@ pub struct UnknownAppend {
 }
 
 impl UnknownAppend {
-    // formal: no decision — Read the entry in the snapshot of its own append, or keep the result unknown.
+    // formal: core — Read the entry in the snapshot of its own append, or keep the result unknown. | MongoDB driver | Without the entry the first error of the commit is reported. | agent_stop_evidence::rules::required_value
     pub async fn read_back<S: CompleteLogReader>(
         &self,
         store: &S,
         caller: S::Caller,
     ) -> Result<AgentLogEntry, SandboxStoreError> {
-        reconcile_append(store, &self.entry, self.at, caller)
-            .await?
-            .ok_or_else(|| {
-                unavailable(format!("agent log commit remained unknown: {}", self.error))
-            })
+        let stored = reconcile_append(store, &self.entry, self.at, caller).await?;
+        let unknown = format!("agent log commit remained unknown: {}", self.error);
+        required_value(stored, unavailable(unknown))
     }
 }
 

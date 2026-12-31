@@ -32,6 +32,7 @@ use crate::{
         writer_commit::PublicationStore,
     },
     agent_log_storage::{append_readback::CompleteLogReader, scan_telemetry::ScanCaller},
+    agent_stop_evidence::rules::required_value,
     sandbox_storage::agent_records::LIVE_STATUSES,
     worktrees::read_worktree,
     CoreStore,
@@ -432,17 +433,18 @@ pub fn bound_receipt(agent: &Agent) -> Option<CommandReceipt> {
     Some(binding.receipt().clone())
 }
 
-// formal: no decision — Read one row by its identity, or report that it is missing.
+// formal: core — Read one row by its identity, or report that it is missing. | MongoDB driver | The row is returned unchanged. | agent_stop_evidence::rules::required_value
 async fn one_row(
     rows: &Collection<Document>,
     id: &str,
     session: &mut ClientSession,
 ) -> Result<Document, ApplyError> {
-    rows.find_one(doc! {"_id": id})
+    let row = rows
+        .find_one(doc! {"_id": id})
         .session(session)
         .await
-        .map_err(ApplyError::Driver)?
-        .ok_or_else(|| SandboxStoreError::NotFound.into())
+        .map_err(ApplyError::Driver)?;
+    required_value(row, SandboxStoreError::NotFound.into())
 }
 
 // formal: no decision — Tell whether any row matches this filter.

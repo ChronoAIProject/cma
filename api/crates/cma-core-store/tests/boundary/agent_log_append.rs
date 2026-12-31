@@ -17,16 +17,20 @@ use cma_core_store::{
         semantic_audit::SemanticAuditTerminal,
         summary::LogSummary,
     },
+    conversation_checkpoint_storage::{read, FIELD},
     sandbox_storage::agent_records::agent_document,
 };
 use cma_kit_mongo::transactions::CommitResolution;
 use futures_util::future::BoxFuture;
 use layer2_core::{
-    sandbox::{store::SandboxStoreError, Agent, AgentLogCheckpoint, AgentLogEntry, AgentLogKind},
+    sandbox::{
+        store::{AgentMessageCheckpoint, SandboxStoreError},
+        Agent, AgentLogCheckpoint, AgentLogEntry, AgentLogKind, AgentUpdateOutcome,
+    },
     AgentId,
 };
 use mongodb::{
-    bson::{doc, Document, Timestamp},
+    bson::{doc, serialize_to_bson, Document, Timestamp},
     error::Error,
     ClientSession, Collection,
 };
@@ -472,6 +476,50 @@ async fn a_completed_turn_queues_its_suggestions_before_the_commit() {
     let mut steps = WRITTEN.to_vec();
     steps.extend(["find agents", "commitTransaction"]);
     assert_eq!(trace(&run.commands), steps);
+}
+
+#[tokio::test]
+async fn every_event_but_a_reply_carries_the_stored_checkpoint() {
+    // The checkpoint of another conversation does not move, so it is stored again as it was.
+    let stored = AgentMessageCheckpoint {
+        version: 1,
+        update_id: "93111111-1111-4111-8111-111111111112".into(),
+        update_fingerprint: "a".repeat(64),
+        native_conversation_id: "fixture-conversation".into(),
+        runtime_generation: 8,
+        active_turn: None,
+        after_seq: 7,
+        assembly: Default::default(),
+        outcome: AgentUpdateOutcome {
+            appended: Vec::new(),
+            turn_closed: false,
+        },
+        output: None,
+    };
+    let mut server = Server::new();
+    let row = server.row.as_mut().unwrap();
+    row.insert(FIELD, serialize_to_bson(&stored).unwrap());
+    let delta = AgentLogKind::AgentMessageDelta {
+        offset: 0,
+        content: "part".into(),
+    };
+    let completed = AgentLogKind::TurnCompleted { turn_sequence: 1 };
+    for (kind, carried) in [(message(), false), (delta, false), (completed, true)] {
+        let run = run(&server, Proof::Complete, &kind).await;
+        assert!(matches!(run.ended, Ok(Appended::Stored(_))), "{kind:?}");
+        let commands = run.commands.lock().unwrap();
+        let update = commands
+            .iter()
+            .find(|command| command.contains_key("update"))
+            .unwrap();
+        let change = update.get_array("updates").unwrap()[0]
+            .as_document()
+            .unwrap();
+        let fields = change.get_document("u").unwrap();
+        let fields = fields.get_document("$set").unwrap();
+        let expected = carried.then(|| stored.clone());
+        assert_eq!(read(fields).unwrap(), expected, "{kind:?}");
+    }
 }
 
 #[tokio::test]
