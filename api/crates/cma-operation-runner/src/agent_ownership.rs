@@ -92,6 +92,7 @@ pub fn remaining_ns(deadline: Instant, sample: Instant) -> i128 {
     )
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnershipToken {
@@ -101,6 +102,7 @@ pub struct OwnershipToken {
     pub protocol: u32,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnershipLease {

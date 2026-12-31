@@ -2,8 +2,9 @@
 use super::super::sandbox_mongo::MongoSandboxStore;
 use super::*;
 use cma_operation_runner::agent_ownership::effect_owner_rules::{
-    owned_work, recorded_owner_is_live, unowned_work, DiscoveredWork,
+    discovered_candidate, discovery_live_owner, owned_work, unowned_work, DiscoveredWork,
 };
+use cma_operation_runner::agent_ownership::member_view_rules::page_is_full;
 use cma_operation_runner::discovery::{
     connection_page_has_more, connection_page_read, ConnectionPageRead,
 };
@@ -189,9 +190,7 @@ impl MongoSandboxStore {
                 scanned += 1;
                 let id = AgentId(id);
                 let owner = owners.get(&id);
-                let expiry = owner.map(|owner| owner.expires_at_ms);
-                let live = recorded_owner_is_live(expiry, membership.now_ms);
-                let work = if let Some(owner) = owner.filter(|_| live) {
+                let work = if let Some(owner) = discovery_live_owner(owner, membership.now_ms) {
                     owned_work(
                         &owner.token.instance_id,
                         instance,
@@ -222,15 +221,15 @@ impl MongoSandboxStore {
                     DiscoveredWork::ActiveClaim => active_claim += 1,
                     DiscoveredWork::AssignedElsewhere => assigned_elsewhere += 1,
                 }
-                if work != DiscoveredWork::Take {
+                let Some(candidate) = discovered_candidate(work, id) else {
                     continue;
-                }
-                result.push(id);
-                if result.len() >= usize::from(limit) {
+                };
+                result.push(candidate);
+                if page_is_full(result.len(), usize::from(limit)) {
                     break;
                 }
             }
-            if result.len() >= usize::from(limit) {
+            if page_is_full(result.len(), usize::from(limit)) {
                 break;
             }
         }

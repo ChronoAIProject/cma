@@ -1,10 +1,36 @@
 use cma_operation_runner::agent_ownership::effect_owner_rules::{
-    authority_state, claim_has_epoch, effect_needs_permit, owned_work, owner_covers,
-    permit_is_missing, recorded_owner_is_live, unowned_work, AuthorityState, DiscoveredWork,
+    authority_state, claim_has_epoch, discovered_candidate, discovery_live_owner, effect_needs_permit,
+    owned_work, owner_covers, permit_is_missing, recorded_owner_is_live, unowned_work, AuthorityState,
+    DiscoveredWork,
 };
+use cma_operation_runner::agent_ownership::{OwnershipLease, OwnershipToken};
 use cma_sandbox_domain::ownership::Member as DiscoveringMember;
+use cma_types::AgentId;
 
 verus! {
+
+pub fn check_discovery_live_owner(observed: Option<&OwnershipLease>, now_ms: i64) {
+    let stored = OwnershipLease {
+        token: OwnershipToken { agent_id: AgentId("agent".to_string()), instance_id: "member".to_string(),
+            epoch: 8, protocol: 1 },
+        expires_at_ms: 7,
+    };
+    let current = discovery_live_owner(Some(&stored), 6);
+    assert(current matches Some(lease) && lease.expires_at_ms == 7 && lease.token.epoch == 8); // checks discovery_live_owner_result with check_discovery_live_owner in effect_owner_rules::discovery_retains_only_the_exact_live_lease
+    let expired = discovery_live_owner(Some(&stored), 7);
+    assert(expired is None);
+    let actual = discovery_live_owner(observed, now_ms);
+    assert(actual is Some <==> (observed matches Some(lease) && now_ms < lease.expires_at_ms));
+}
+
+pub fn check_discovered_candidate(work: DiscoveredWork, candidate: u64) {
+    let taken = discovered_candidate(DiscoveredWork::Take, 17u64);
+    assert(taken == Some(17u64)); // checks discovered_candidate_result with check_discovered_candidate in effect_owner_rules::discovery_carries_only_the_exact_take_candidate
+    let foreign = discovered_candidate(DiscoveredWork::ForeignOwner, 17u64);
+    assert(foreign is None);
+    let actual = discovered_candidate(work, candidate);
+    assert(actual is Some <==> work is Take);
+}
 
 pub fn check_effect_owner() {
     proof {
