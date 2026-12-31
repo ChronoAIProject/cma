@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -449,3 +449,2 @@
+         && !request.has_cookie
+-        && !request.has_resource_proof
+         && !request.has_proxy_proof;

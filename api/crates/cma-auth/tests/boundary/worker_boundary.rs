@@ -21,3 +21,41 @@ fn worker_auth_required_uses_the_route_specific_code() {
         "worker_classifier_auth_required"
     );
 }
+
+#[test]
+fn worker_ingress_requires_the_route_method_and_exclusive_credentials() {
+    use cma_auth::rules::{worker_ingress, WorkerIngress::*, WorkerRequest};
+
+    let clean = WorkerRequest {
+        path: "/read",
+        runtime_path: "/read",
+        method: "GET",
+        has_query: false,
+        has_cookie: false,
+        has_resource_proof: false,
+        has_proxy_proof: false,
+    };
+    assert_eq!(worker_ingress(&clean), RuntimeRead);
+    for denied in [
+        WorkerRequest { method: "POST", ..clean },
+        WorkerRequest { has_query: true, ..clean },
+        WorkerRequest { has_cookie: true, ..clean },
+        WorkerRequest { has_resource_proof: true, ..clean },
+        WorkerRequest { has_proxy_proof: true, ..clean },
+    ] {
+        assert_eq!(worker_ingress(&denied), RefuseRuntimeRead);
+    }
+    let gateway = WorkerRequest { path: "/audit", method: "POST", ..clean };
+    assert_eq!(worker_ingress(&gateway), GatewayWrite);
+    assert_eq!(worker_ingress(&WorkerRequest { method: "GET", ..gateway }), RefuseGatewayWrite);
+}
+
+#[test]
+fn worker_verification_retains_subject_and_refusal_kind() {
+    use cma_auth::rules::{worker_verification, WorkerVerification::*};
+
+    assert_eq!(worker_verification::<_, u64>(Ok(Ok(Some(17u64)))), Verified(17));
+    assert_eq!(worker_verification::<u64, u64>(Ok(Ok(None))), Forbidden);
+    assert_eq!(worker_verification::<u64, u64>(Ok(Err(()))), Unavailable);
+    assert_eq!(worker_verification::<u64, _>(Err(23u64)), Unavailable);
+}

@@ -6,9 +6,10 @@ use super::{
     permissions::PermissionEvidence,
     AuthMode, AuthState,
 };
+use crate::rules::{worker_ingress, worker_verification, WorkerIngress, WorkerRequest, WorkerVerification};
 use axum::{
     extract::Request,
-    http::{header, Method, StatusCode},
+    http::{header, StatusCode},
     middleware::Next,
     response::Response,
 };
@@ -43,22 +44,25 @@ impl VerifiedAuditWriter {
 pub(super) async fn attach(auth: &AuthState, mut request: Request, next: Next) -> Response {
     use crate::request_observation::{Consumer, Resolution};
     let mut observation = Resolution::start(&request, "worker");
-    let projection = request.uri().path() == auth.http_projection.routes().runtime_projection;
-    let method = if projection {
-        Method::GET
-    } else {
-        Method::POST
+    let headers = request.headers();
+    let projection = match worker_ingress(&WorkerRequest {
+        path: request.uri().path(),
+        runtime_path: auth.http_projection.routes().runtime_projection,
+        method: request.method().as_str(),
+        has_query: request.uri().query().is_some(),
+        has_cookie: headers.contains_key(header::COOKIE),
+        has_resource_proof: headers.contains_key(super::resource_request::HEADER),
+        has_proxy_proof: headers.contains_key(super::nyxid_proxy::HEADER),
+    }) {
+        WorkerIngress::RuntimeRead => true,
+        WorkerIngress::GatewayWrite => false,
+        WorkerIngress::RefuseRuntimeRead => {
+            return observation.rejected(rejected(auth.http_projection, true));
+        }
+        WorkerIngress::RefuseGatewayWrite => {
+            return observation.rejected(rejected(auth.http_projection, false));
+        }
     };
-    if request.method() != method
-        || request.uri().query().is_some()
-        || request.headers().contains_key(header::COOKIE)
-        || request
-            .headers()
-            .contains_key(super::resource_request::HEADER)
-        || request.headers().contains_key(super::nyxid_proxy::HEADER)
-    {
-        return observation.rejected(rejected(auth.http_projection, projection));
-    }
     let Some(token) = bearer::bearer_token(request.headers()) else {
         return observation.rejected(rejected(auth.http_projection, projection));
     };
@@ -73,8 +77,8 @@ pub(super) async fn attach(auth: &AuthState, mut request: Request, next: Next) -
             verify(auth, &token, &subject, audit).await
         }
     };
-    match tokio::time::timeout(Duration::from_secs(2), verified).await {
-        Ok(Ok(Some(subject))) => {
+    match worker_verification(tokio::time::timeout(Duration::from_secs(2), verified).await) {
+        WorkerVerification::Verified(subject) => {
             if let Some(response) = auth
                 .account_gate(
                     request.method().as_str(),
@@ -109,7 +113,7 @@ pub(super) async fn attach(auth: &AuthState, mut request: Request, next: Next) -
             }
             next.run(request).await
         }
-        Ok(Ok(None)) => observation.rejected(auth.http_projection.refusal(Refusal::Worker(
+        WorkerVerification::Forbidden => observation.rejected(auth.http_projection.refusal(Refusal::Worker(
             StatusCode::FORBIDDEN,
             if projection {
                 "runtime_switch_forbidden"
@@ -118,7 +122,7 @@ pub(super) async fn attach(auth: &AuthState, mut request: Request, next: Next) -
             },
             "Current Gateway machine service authority is required.",
         ))),
-        _ => {
+        WorkerVerification::Unavailable => {
             observation.finish("unavailable", Consumer::Unknown);
             auth.http_projection.refusal(Refusal::Worker(
                 StatusCode::SERVICE_UNAVAILABLE,

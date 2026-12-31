@@ -1,4 +1,4 @@
-use cma_auth::rules::{worker_auth_required_code, worker_route_matches};
+use cma_auth::rules::*;
 use vstd::prelude::*;
 
 verus! {
@@ -14,6 +14,35 @@ pub fn check_worker_auth_required() {
     let reader = worker_auth_required_code(true);
     let classifier = worker_auth_required_code(false);
     assert(reader@ == "runtime_switch_auth_required"@ && classifier@ == "worker_classifier_auth_required"@); // checks worker_auth_required_rule with check_worker_auth_required in worker_boundary::worker_auth_required_uses_the_route_specific_code
+}
+
+pub fn check_worker_ingress(request: &WorkerRequest) {
+    use WorkerIngress::*;
+
+    let actual = worker_ingress(request);
+    let clean = WorkerRequest { path: "/read", runtime_path: "/read", method: "GET",
+        has_query: false, has_cookie: false, has_resource_proof: false, has_proxy_proof: false };
+    let wrong_method = WorkerRequest { method: "POST", ..clean };
+    let resource = WorkerRequest { has_resource_proof: true, ..clean };
+    let gateway = WorkerRequest { path: "/audit", ..wrong_method };
+    let query = WorkerRequest { has_query: true, ..gateway };
+    let read = worker_ingress(&clean);
+    let refused_method = worker_ingress(&wrong_method);
+    let refused_proof = worker_ingress(&resource);
+    let admitted_gateway = worker_ingress(&gateway);
+    let refused_gateway = worker_ingress(&query);
+    assert((actual is RuntimeRead ==> request.path@ == request.runtime_path@ && request.method@ == "GET"@ && !request.has_query && !request.has_cookie && !request.has_resource_proof && !request.has_proxy_proof) && read is RuntimeRead && refused_method is RefuseRuntimeRead && refused_proof is RefuseRuntimeRead && admitted_gateway is GatewayWrite && refused_gateway is RefuseGatewayWrite); // checks worker_ingress_rule with worker_boundary_client::check_worker_ingress in worker_boundary::worker_ingress_requires_the_route_method_and_exclusive_credentials
+}
+
+pub fn check_worker_verification(received: Result<Result<Option<u64>, ()>, u64>) {
+    use WorkerVerification::*;
+
+    let actual = worker_verification(received);
+    let accepted = worker_verification::<_, u64>(Ok(Ok(Some(17u64))));
+    let refused = worker_verification::<u64, u64>(Ok(Ok(None)));
+    let provider = worker_verification::<u64, u64>(Ok(Err(())));
+    let timeout = worker_verification::<u64, _>(Err(23u64));
+    assert((actual matches Verified(subject) ==> received == Ok(Ok(Some(subject)))) && accepted == Verified(17) && refused is Forbidden && provider is Unavailable && timeout is Unavailable); // checks worker_verification_rule with worker_boundary_client::check_worker_verification in worker_boundary::worker_verification_retains_subject_and_refusal_kind
 }
 
 }

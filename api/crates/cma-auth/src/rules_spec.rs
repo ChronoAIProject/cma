@@ -272,4 +272,25 @@ pub open spec fn guild_share_assertion_rule(
     !eligible == (!asserted_person || !verified_proxy || has_binding)
 }
 
+pub open spec fn worker_ingress_rule(request: &WorkerRequest, result: WorkerIngress) -> bool {
+    let runtime = request.path@ == request.runtime_path@;
+    let clean = !request.has_query && !request.has_cookie
+        && !request.has_resource_proof && !request.has_proxy_proof;
+    &&& (result is RuntimeRead) == (runtime && clean && request.method@ == "GET"@)
+    &&& (result is GatewayWrite) == (!runtime && clean && request.method@ == "POST"@)
+    &&& (result is RefuseRuntimeRead) == (runtime && (!clean || request.method@ != "GET"@))
+    &&& (result is RefuseGatewayWrite) == (!runtime && (!clean || request.method@ != "POST"@))
+}
+
+pub open spec fn worker_verification_rule<T, E>(
+    received: Result<Result<Option<T>, ()>, E>, result: WorkerVerification<T>,
+) -> bool {
+    match result {
+        WorkerVerification::Verified(subject) => received == Ok(Ok(Some(subject))),
+        WorkerVerification::Forbidden => received == Ok(Ok(None)),
+        WorkerVerification::Unavailable => received is Err
+            || (received matches Ok(read) && read is Err),
+    }
+}
+
 }

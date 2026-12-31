@@ -416,3 +416,65 @@ pub fn guild_share_assertion_eligible(
 ) -> bool {
     asserted_person && verified_proxy && !has_binding
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct WorkerRequest<'a> {
+    pub path: &'a str,
+    pub runtime_path: &'a str,
+    pub method: &'a str,
+    pub has_query: bool,
+    pub has_cookie: bool,
+    pub has_resource_proof: bool,
+    pub has_proxy_proof: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorkerIngress {
+    RuntimeRead,
+    GatewayWrite,
+    RefuseRuntimeRead,
+    RefuseGatewayWrite,
+}
+
+// Rule — Accept only the required method on the selected worker route, with no query or alternate credentials.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures worker_ingress_rule(request, result),
+))]
+pub fn worker_ingress(request: &WorkerRequest<'_>) -> WorkerIngress {
+    let runtime = request.path == request.runtime_path;
+    let required = if runtime { "GET" } else { "POST" };
+    let allowed = request.method == required
+        && !request.has_query
+        && !request.has_cookie
+        && !request.has_resource_proof
+        && !request.has_proxy_proof;
+    match (runtime, allowed) {
+        (true, true) => WorkerIngress::RuntimeRead,
+        (false, true) => WorkerIngress::GatewayWrite,
+        (true, false) => WorkerIngress::RefuseRuntimeRead,
+        (false, false) => WorkerIngress::RefuseGatewayWrite,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorkerVerification<T> {
+    Verified(T),
+    Forbidden,
+    Unavailable,
+}
+
+// Rule — Keep only a verified subject and distinguish provider rejection from failure or timeout.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures worker_verification_rule(received, result),
+))]
+pub fn worker_verification<T, E>(
+    received: Result<Result<Option<T>, ()>, E>,
+) -> WorkerVerification<T> {
+    match received {
+        Ok(Ok(Some(subject))) => WorkerVerification::Verified(subject),
+        Ok(Ok(None)) => WorkerVerification::Forbidden,
+        _ => WorkerVerification::Unavailable,
+    }
+}

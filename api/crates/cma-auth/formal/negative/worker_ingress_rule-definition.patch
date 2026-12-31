@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -277,3 +277,3 @@
+     let clean = !request.has_query && !request.has_cookie
+-        && !request.has_resource_proof && !request.has_proxy_proof;
++        && !request.has_proxy_proof;
+     &&& (result is RuntimeRead) == (runtime && clean && request.method@ == "GET"@)

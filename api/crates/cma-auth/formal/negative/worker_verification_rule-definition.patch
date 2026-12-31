@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -288,3 +288,3 @@
+     match result {
+-        WorkerVerification::Verified(subject) => received == Ok(Ok(Some(subject))),
++        WorkerVerification::Verified(_) => received matches Ok(read) && (read matches Ok(subject) && subject is Some),
+         WorkerVerification::Forbidden => received == Ok(Ok(None)),
