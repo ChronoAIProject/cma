@@ -2,6 +2,11 @@
 
 use mongodb::bson::{doc, Bson, Document};
 
+use crate::worktrees::rules::cas_matched_one;
+
+pub mod rules;
+use rules::{acquisition_is_short, retain_work_step, WorkFormatFields};
+
 pub use layer2_core::sandbox::store::{
     sandbox_content_matches as sandbox_matches, workspace_content_matches as workspace_matches,
 };
@@ -17,6 +22,7 @@ pub struct OwnRuntimeVersions {
 /// Keep the driver's existing increment validation and overflow behavior.
 /// Both writes belong to the caller's transaction; no intermediate state is
 /// published, and an increment does not change the content-revision filter.
+// formal: core — Increment once and replace the same content only after one matched row. | MongoDB driver and caller session | Keep the existing scoped filter and use the original driver result and optional fields. | cas_matched_one, replacement
 pub async fn with_fence(
     rows: &mongodb::Collection<Document>,
     filter: Document,
@@ -35,7 +41,7 @@ pub async fn with_fence(
         .session(&mut *session)
         .await?;
     match fields {
-        Some(fields) if result.matched_count == 1 => {
+        Some(fields) if cas_matched_one(result.matched_count) => {
             rows.update_one(filter, replacement(fields, versions))
                 .session(session)
                 .await
@@ -47,6 +53,7 @@ pub async fn with_fence(
 /// Evaluate preservation at the write, including for nontransactional callers.
 /// A different holder/fence or a cleared lease still uses the submitted value;
 /// the caller's acquisition/publication filter remains responsible for authority.
+// formal: core — Render the existing literal replacement and compatibility clauses. | BSON expression builder | Preserve a prior lease only for matching holder/fence and retain historical work until promotion. | preserve_historical_sandbox_work_step, rules::retain_work_step
 pub fn replacement(fields: Document, versions: OwnRuntimeVersions) -> Vec<Document> {
     let mut update = fields
         .iter()
@@ -111,14 +118,17 @@ pub fn replacement(fields: Document, versions: OwnRuntimeVersions) -> Vec<Docume
 /// Unpromoted legacy Sandbox writes cannot represent the retired `work.step`
 /// discriminator in the typed aggregate; retain it server-side until promotion
 /// moves legacy mint evidence into durable issuance custody.
+// formal: core — Preserve a historical Sandbox work step on an unpromoted replacement. | BSON Document | Project lifecycle and work-field presence before emitting the original step expression. | rules::retain_work_step
 fn preserve_historical_sandbox_work_step(fields: &Document, update: &mut Document) {
-    let unpromoted_sandbox = fields.get_document("record").ok().is_some_and(|record| {
-        record.contains_key("lifecycle")
-            && record.get_document("work").ok().is_some_and(|work| {
-                !work.contains_key("authority_protocol") && !work.contains_key("step")
-            })
-    });
-    if !unpromoted_sandbox {
+    let record = fields.get_document("record").ok();
+    let work = record.and_then(|record| record.get_document("work").ok());
+    if !retain_work_step(
+        record.is_some_and(|record| record.contains_key("lifecycle")),
+        work.map(|work| WorkFormatFields {
+            authority_protocol: work.contains_key("authority_protocol"),
+            historical_step: work.contains_key("step"),
+        }),
+    ) {
         return;
     }
     let record = update
@@ -161,12 +171,14 @@ fn preserve_historical_sandbox_work_step(fields: &Document, update: &mut Documen
 
 /// Cap a newly acquired short claim using Mongo time, independently of caller
 /// clock skew. Existing long claims keep their original OFF-mode representation.
+// formal: core — Add the server-clock cap only for the submitted renewed lease protocol. | BSON expression builder | Read the exact string and preserve the original timestamp expression. | rules::acquisition_is_short
 pub fn acquisition(fields: Document, versions: OwnRuntimeVersions) -> Vec<Document> {
-    let short = fields
+    let protocol = fields
         .get_document("record")
         .ok()
         .and_then(|record| record.get_document("work").ok())
-        .is_some_and(|work| work.get_str("authority_protocol").ok() == Some("renewed_v1"));
+        .and_then(|work| work.get_str("authority_protocol").ok());
+    let short = acquisition_is_short(protocol);
     let mut update = replacement(fields, versions);
     if short {
         let deadline = doc! {"$dateToString":{"format":"%Y-%m-%dT%H:%M:%SZ",

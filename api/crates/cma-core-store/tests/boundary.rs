@@ -1223,3 +1223,5 @@ mod sealed_retirement_discovery;
 mod snapshot_agent_projection;
 #[path = "boundary/work_lease_parent.rs"]
 mod work_lease_parent;
+#[path = "boundary/work_lease_update.rs"]
+mod work_lease_update;

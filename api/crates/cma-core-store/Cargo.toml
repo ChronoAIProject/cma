@@ -1451,3 +1451,25 @@ items = [
     "work_lease_parent::rules",
     "work_lease_parent::rules::parent_renewal_allowed",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve lease renewals and historical work while writing Workspace and Sandbox records."
+items = [
+    "work_lease_update",
+    "work_lease_update::OwnRuntimeVersions",
+    "work_lease_update::OwnRuntimeVersions::migration",
+    "work_lease_update::OwnRuntimeVersions::image_origin",
+    "work_lease_update::OwnRuntimeVersions::managed_machine",
+    "work_lease_update::with_fence",
+    "work_lease_update::replacement",
+    "work_lease_update::acquisition",
+    "work_lease_update::sandbox_matches",
+    "work_lease_update::workspace_matches",
+    "work_lease_update::rules",
+    "work_lease_update::rules::WorkFormatFields",
+    "work_lease_update::rules::WorkFormatFields::authority_protocol",
+    "work_lease_update::rules::WorkFormatFields::historical_step",
+    "work_lease_update::rules::retain_work_step",
+    "work_lease_update::rules::acquisition_is_short",
+]

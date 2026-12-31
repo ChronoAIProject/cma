@@ -1,0 +1,7 @@
+--- a/src/work_lease_update/rules.rs
++++ b/src/work_lease_update/rules.rs
+@@ -20,3 +20,3 @@
+             Some(WorkFormatFields {
+-                authority_protocol: false,
++                authority_protocol: true,
+                 historical_step: false

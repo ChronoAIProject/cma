@@ -856,3 +856,4 @@ mod workspace_admission_retry_client;
 mod sealed_retirement_discovery_client;
 mod snapshot_agent_projection_client;
 mod work_lease_parent_client;
+mod work_lease_update_client;
