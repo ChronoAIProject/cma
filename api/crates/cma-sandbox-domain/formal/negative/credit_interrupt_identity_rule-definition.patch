@@ -1,9 +1,7 @@
 --- a/src/owner_pause/interrupt_authority_spec.rs
 +++ b/src/owner_pause/interrupt_authority_spec.rs
-@@ -23,4 +23,4 @@
-         && (facts.valid_episode, facts.interrupt, facts.personal_owner, facts.internal_actor,
--            facts.api_source, facts.has_grant, facts.has_replay_principal, facts.dispatch_matches)
--            == (true, true, true, true, true, false, false, true))
-+            facts.api_source, facts.has_grant, facts.has_replay_principal)
-+            == (true, true, true, true, true, false, false))
- }
+@@ -42,3 +42,3 @@
+             (None, None) => accepted,
+-            _ => !accepted,
++            _ => true,
+         }

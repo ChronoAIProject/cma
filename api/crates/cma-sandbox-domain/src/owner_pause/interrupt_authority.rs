@@ -1,5 +1,10 @@
 //! Immutable credit reservation and live execution qualifications.
 
+use cma_types::{
+    resource_access::{ResourceActor, ResourceOwner},
+    SubjectId,
+};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -37,33 +42,48 @@ pub struct CreditInterruptIdentity<'a> {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
-pub struct CreditInterruptFacts {
+pub struct CreditInterruptFacts<'a> {
     pub valid_episode: bool,
     pub interrupt: bool,
-    pub personal_owner: bool,
-    pub internal_actor: bool,
+    pub owner: &'a ResourceOwner,
+    pub payer: &'a SubjectId,
+    pub actor: &'a ResourceActor,
+    pub internal_subject: &'a str,
     pub api_source: bool,
     pub has_grant: bool,
     pub has_replay_principal: bool,
-    pub dispatch_matches: bool,
 }
 
-// Rule — Credit dispatch authority requires the closed internal command shape and every original retained coordinate.
-#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures credit_interrupt_identity_rule(expected, actual, facts, accepted)))]
-pub fn credit_interrupt_identity_matches(
+// Rule — Match the stored identities, personal payer, undelegated internal actor and both dispatches.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    requires match (saved_dispatch, work_dispatch) {
+        (Some(saved), Some(work)) => dispatch_equal.requires((saved, work)),
+        _ => true,
+    },
+    ensures credit_interrupt_identity_rule(expected, actual, facts, saved_dispatch, work_dispatch, dispatch_equal, accepted),
+))]
+pub fn credit_interrupt_identity_matches<'a, D, F: FnOnce(&'a D, &'a D) -> bool>(
     expected: CreditInterruptIdentity<'_>,
     actual: CreditInterruptIdentity<'_>,
-    facts: CreditInterruptFacts,
+    facts: CreditInterruptFacts<'_>,
+    saved_dispatch: Option<&'a D>,
+    work_dispatch: Option<&'a D>,
+    dispatch_equal: F,
 ) -> bool {
     let policy = if expected.policy == 0 { 1 } else { expected.policy };
     facts.valid_episode
         && facts.interrupt
-        && facts.personal_owner
-        && facts.internal_actor
+        && matches!(facts.owner, ResourceOwner::Person { subject } if subject == facts.payer)
+        && matches!(facts.actor, ResourceActor::Api { subject, delegation_id }
+            if subject.as_str() == facts.internal_subject && delegation_id.is_none())
         && facts.api_source
         && !facts.has_grant
         && !facts.has_replay_principal
-        && facts.dispatch_matches
+        && match (saved_dispatch, work_dispatch) {
+            (Some(saved), Some(work)) => dispatch_equal(saved, work),
+            (None, None) => true,
+            _ => false,
+        }
         && actual.source_reference == expected.source_reference
         && actual.command == expected.command
         && actual.authority == expected.authority
@@ -72,15 +92,20 @@ pub fn credit_interrupt_identity_matches(
         && actual.policy == policy
 }
 
-// Rule — A claim carries its original receipt and queue deadline for the lifetime of the nonterminal reservation.
-#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures credit_interrupt_candidate_rule(same_receipt, original_deadline, candidate_deadline, terminal, accepted)))]
-pub fn credit_interrupt_candidate_matches(
-    same_receipt: bool,
+// Rule — Require the original receipt and queue deadline and a nonterminal stored attempt.
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    requires receipt_equal.requires((original, candidate)),
+    ensures credit_interrupt_candidate_rule(original, candidate, original_deadline, candidate_deadline, terminal, receipt_equal, accepted),
+))]
+pub fn credit_interrupt_candidate_matches<'a, R, F: FnOnce(&'a R, &'a R) -> bool>(
+    original: &'a R,
+    candidate: &'a R,
     original_deadline: &str,
     candidate_deadline: &str,
     terminal: bool,
+    receipt_equal: F,
 ) -> bool {
-    same_receipt && original_deadline == candidate_deadline && !terminal
+    receipt_equal(original, candidate) && original_deadline == candidate_deadline && !terminal
 }
 
 // Rule — Actually live custody and the same personal policy are all required before using a reserved Interrupt.

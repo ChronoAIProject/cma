@@ -432,18 +432,26 @@ fn credit_interrupt_authority_binds_every_retained_field() {
     use cma_sandbox_domain::owner_pause::interrupt_authority::{
         credit_interrupt_identity_matches, CreditInterruptFacts, CreditInterruptIdentity,
     };
+    use cma_types::{resource_access::{ResourceActor, ResourceOwner}, SubjectId};
     let expected = CreditInterruptIdentity {
         source_reference: "episode", command: "command", authority: "authority",
         correlation: "key", key_digest: "digest", policy: 0,
     };
     let actual = CreditInterruptIdentity { policy: 1, ..expected };
+    let payer = SubjectId::new("payer");
+    let principal = ResourceOwner::Person { subject: payer.clone() };
+    let actor = ResourceActor::Api { subject: SubjectId::new("internal"), delegation_id: None };
     let facts = CreditInterruptFacts {
-        valid_episode: true, interrupt: true, personal_owner: true, internal_actor: true,
-        api_source: true, has_grant: false, has_replay_principal: false, dispatch_matches: true,
+        valid_episode: true, interrupt: true, owner: &principal, payer: &payer,
+        actor: &actor, internal_subject: "internal", api_source: true, has_grant: false,
+        has_replay_principal: false,
     };
-    assert!(credit_interrupt_identity_matches(expected, actual, facts));
+    let exact = |expected, actual, facts| {
+        credit_interrupt_identity_matches(expected, actual, facts, Some(&7), Some(&7), u64::eq)
+    };
+    assert!(exact(expected, actual, facts));
     let higher = CreditInterruptIdentity { policy: 9, ..expected };
-    assert!(credit_interrupt_identity_matches(higher, higher, facts));
+    assert!(exact(higher, higher, facts));
     for changed in [
         CreditInterruptIdentity { source_reference: "other", ..actual },
         CreditInterruptIdentity { command: "other", ..actual },
@@ -453,19 +461,34 @@ fn credit_interrupt_authority_binds_every_retained_field() {
         CreditInterruptIdentity { policy: 0, ..actual },
         CreditInterruptIdentity { policy: 2, ..actual },
     ] {
-        assert!(!credit_interrupt_identity_matches(expected, changed, facts));
+        assert!(!exact(expected, changed, facts));
     }
+    let organization = ResourceOwner::Organization { subject: payer.clone() };
+    let other_person = ResourceOwner::Person { subject: SubjectId::new("other") };
+    let delegated = ResourceActor::Api {
+        subject: SubjectId::new("internal"), delegation_id: Some("delegation".into()),
+    };
+    let human = ResourceActor::Human { subject: SubjectId::new("internal") };
+    let other_actor = ResourceActor::Api { subject: SubjectId::new("other"), delegation_id: None };
     for changed in [
         CreditInterruptFacts { valid_episode: false, ..facts },
         CreditInterruptFacts { interrupt: false, ..facts },
-        CreditInterruptFacts { personal_owner: false, ..facts },
-        CreditInterruptFacts { internal_actor: false, ..facts },
+        CreditInterruptFacts { owner: &organization, ..facts },
+        CreditInterruptFacts { owner: &other_person, ..facts },
+        CreditInterruptFacts { actor: &delegated, ..facts },
+        CreditInterruptFacts { actor: &human, ..facts },
+        CreditInterruptFacts { actor: &other_actor, ..facts },
         CreditInterruptFacts { api_source: false, ..facts },
         CreditInterruptFacts { has_grant: true, ..facts },
         CreditInterruptFacts { has_replay_principal: true, ..facts },
-        CreditInterruptFacts { dispatch_matches: false, ..facts },
     ] {
-        assert!(!credit_interrupt_identity_matches(expected, actual, changed));
+        assert!(!exact(expected, actual, changed));
+    }
+    for (saved, work, accepted) in [
+        (None, None, true), (Some(&7), None, false), (None, Some(&7), false),
+        (Some(&7), Some(&8), false),
+    ] {
+        assert_eq!(credit_interrupt_identity_matches(expected, actual, facts, saved, work, u64::eq), accepted);
     }
 }
 
@@ -474,10 +497,10 @@ fn credit_interrupt_live_authority_requires_unmodified_target() {
     use cma_sandbox_domain::owner_pause::interrupt_authority::{
         credit_interrupt_candidate_matches, credit_interrupt_live_custody, credit_interrupt_live_source_matches,
     };
-    assert!(credit_interrupt_candidate_matches(true, "deadline", "deadline", false));
-    assert!(!credit_interrupt_candidate_matches(false, "deadline", "deadline", false));
-    assert!(!credit_interrupt_candidate_matches(true, "deadline", "later", false));
-    assert!(!credit_interrupt_candidate_matches(true, "deadline", "deadline", true));
+    assert!(credit_interrupt_candidate_matches(&7, &7, "deadline", "deadline", false, u64::eq));
+    assert!(!credit_interrupt_candidate_matches(&7, &8, "deadline", "deadline", false, u64::eq));
+    assert!(!credit_interrupt_candidate_matches(&7, &7, "deadline", "later", false, u64::eq));
+    assert!(!credit_interrupt_candidate_matches(&7, &7, "deadline", "deadline", true, u64::eq));
     assert!(credit_interrupt_live_custody(true, true, 0, 0, None));
     assert!(credit_interrupt_live_custody(true, true, 2, 2, Some(true)));
     assert!(!credit_interrupt_live_custody(true, false, 2, 2, Some(true)));

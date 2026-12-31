@@ -1,7 +1,7 @@
 --- a/src/owner_pause/interrupt_authority.rs
 +++ b/src/owner_pause/interrupt_authority.rs
-@@ -82,3 +82,3 @@
+@@ -107,3 +107,3 @@
  ) -> bool {
--    same_receipt && original_deadline == candidate_deadline && !terminal
-+    same_receipt && !terminal
+-    receipt_equal(original, candidate) && original_deadline == candidate_deadline && !terminal
++    original_deadline == candidate_deadline && !terminal
  }

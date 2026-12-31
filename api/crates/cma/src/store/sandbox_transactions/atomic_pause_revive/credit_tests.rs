@@ -748,6 +748,21 @@ async fn credit_interrupt_authority_uses_the_committed_target_after_top_up() {
     );
     worker.run_scheduled(command).await.unwrap();
     assert_eq!(cancels.load(Ordering::SeqCst), 1);
+    let mut different_dispatch = dispatch.clone();
+    different_dispatch.runtime_generation += 1;
+    store
+        .agent_commands
+        .update_one(
+            doc! { "_id": command.as_str() },
+            doc! { "$set": { "turn_cancel.credit_stop_dispatch":
+                mongodb::bson::serialize_to_bson(&different_dispatch).unwrap() } },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        store.read_credit_interrupt_authority(&saved).await,
+        Err(CommandLedgerError::Corrupt)
+    );
     store
         .agent_commands
         .update_one(

@@ -195,21 +195,35 @@ fn check_credit_interrupt_marker(marker: Result<Option<u64>, ()>, dispatch: bool
     assert(exact); // checks credit_interrupt_marker_rule with owner_pause_client::check_credit_interrupt_marker in owner_pause::credit_interrupt_marker_never_falls_back_on_corruption
 }
 
-fn check_credit_interrupt_identity(expected: CreditInterruptIdentity<'_>, actual: CreditInterruptIdentity<'_>, facts: CreditInterruptFacts) {
-    let accepted = credit_interrupt_identity_matches(expected, actual, facts);
+fn check_credit_interrupt_identity(
+    expected: CreditInterruptIdentity<'_>, actual: CreditInterruptIdentity<'_>,
+    facts: CreditInterruptFacts<'_>, saved: Option<&u64>, work: Option<&u64>,
+) {
+    let accepted = credit_interrupt_identity_matches(expected, actual, facts, saved, work,
+        |left: &u64, right: &u64| -> (same: bool) ensures same == (left == right) { *left == *right });
     let ghost exact = actual.source_reference@ == expected.source_reference@
         && actual.command@ == expected.command@ && actual.authority@ == expected.authority@
         && actual.correlation@ == expected.correlation@ && actual.key_digest@ == expected.key_digest@
         && (if expected.policy > 0 { actual.policy == expected.policy } else { actual.policy == 1 });
+    let ghost personal = match facts.owner {
+        cma_types::resource_access::ResourceOwner::Person { subject } => subject.0@ == facts.payer.0@,
+        _ => false,
+    };
+    let ghost internal = match facts.actor {
+        cma_types::resource_access::ResourceActor::Api { subject, delegation_id } =>
+            subject.0@ == facts.internal_subject@ && delegation_id.is_none(),
+        _ => false,
+    };
     let ghost permitted = !(facts.has_grant || facts.has_replay_principal)
-        && facts.dispatch_matches && facts.api_source && facts.internal_actor
-        && facts.personal_owner && facts.interrupt && facts.valid_episode;
+        && saved == work && facts.api_source && internal
+        && personal && facts.interrupt && facts.valid_episode;
     assert(accepted == (exact && permitted)); // checks credit_interrupt_identity_rule with owner_pause_client::check_credit_interrupt_identity in owner_pause::credit_interrupt_authority_binds_every_retained_field
 }
 
-fn check_credit_interrupt_candidate(same: bool, original: &str, presented: &str, terminal: bool) {
-    let accepted = credit_interrupt_candidate_matches(same, original, presented, terminal);
-    assert(accepted == !(terminal || !same || original@ != presented@)); // checks credit_interrupt_candidate_rule with owner_pause_client::check_credit_interrupt_candidate in owner_pause::credit_interrupt_live_authority_requires_unmodified_target
+fn check_credit_interrupt_candidate(original: &u64, presented: &u64, deadline: &str, presented_deadline: &str, terminal: bool) {
+    let accepted = credit_interrupt_candidate_matches(original, presented, deadline, presented_deadline, terminal,
+        |left: &u64, right: &u64| -> (same: bool) ensures same == (left == right) { *left == *right });
+    assert(accepted == !(terminal || original != presented || deadline@ != presented_deadline@)); // checks credit_interrupt_candidate_rule with owner_pause_client::check_credit_interrupt_candidate in owner_pause::credit_interrupt_live_authority_requires_unmodified_target
 }
 
 fn check_credit_interrupt_live_custody(sandbox: bool, agent: bool, policy: u64, expected: u64, personal: Option<bool>) {

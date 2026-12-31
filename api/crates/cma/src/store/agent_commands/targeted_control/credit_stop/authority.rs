@@ -1,7 +1,7 @@
 use cma_core_store::credit_standing::{
     owner_pause::credit_pause_cause, CreditStopAction, CreditStopTarget,
 };
-use layer2_core::resource_access::{ResourceActor, ResourceOwner, ResourcePolicyFence};
+use layer2_core::resource_access::ResourcePolicyFence;
 use layer2_core::sandbox::agent_io::{
     command_key_digest, AdmittedAgentCommand, AgentCommand, AgentSourceKind, CommandDispatch,
     CommandLedgerError,
@@ -108,20 +108,17 @@ pub(in crate::store::agent_commands) fn retained_credit_stop(
             valid_episode: credit_pause_cause(episode.0, episode.1, episode.2, Some(episode.2))
                 .is_some(),
             interrupt: envelope.command == AgentCommand::Interrupt,
-            personal_owner: envelope.owner
-                == (ResourceOwner::Person {
-                    subject: payer.clone(),
-                }),
-            internal_actor: envelope.actor
-                == (ResourceActor::Api {
-                    subject: SubjectId::new(CREDIT_ACTOR),
-                    delegation_id: None,
-                }),
+            owner: &envelope.owner,
+            payer: &payer,
+            actor: &envelope.actor,
+            internal_subject: CREDIT_ACTOR,
             api_source: envelope.source.kind == AgentSourceKind::Api,
             has_grant: envelope.authorization.grant_revision.is_some(),
             has_replay_principal: envelope.authorization.replay_principal.is_some(),
-            dispatch_matches: dispatched == record.work.dispatch,
         },
+        dispatched.as_ref(),
+        record.work.dispatch.as_ref(),
+        CommandDispatch::eq,
     ) {
         return Err(CommandLedgerError::Corrupt);
     }
@@ -183,10 +180,12 @@ async fn read_in_session(
         return Ok(None);
     };
     if !credit_interrupt_candidate_matches(
-        record.receipt == candidate.receipt,
+        &record.receipt,
+        &candidate.receipt,
         &record.queue_deadline,
         &candidate.queue_deadline,
         record.status.is_terminal(),
+        PartialEq::eq,
     ) {
         return Err(CommandLedgerError::StaleClaim.into());
     }
