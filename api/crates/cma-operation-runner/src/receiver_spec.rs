@@ -788,15 +788,15 @@ pub open spec fn receiver_challenge_result(observed: ReceiverChallenge, result: 
 
 pub open spec fn revive_replacement_result(
     kind: MajorOpKind, phase: OpExecPhase, generation: u64,
-    source: ReviveFrom<'_>, replacement: ReceiverIdentity<'_>, accepted: bool,
+    source: &QuiescenceTarget, replacement: ReceiverIdentity<'_>, accepted: bool,
 ) -> bool {
     let valid_identity = replacement.runtime@.len() > 0 && replacement.boot@.len() > 0
         && replacement.home@.len() > 0;
     let addressable = match source {
-        ReviveFrom::Allocation => true,
-        ReviveFrom::RetainedRuntime { runtime, boot, home } =>
-            (replacement.runtime@, replacement.home@) == (runtime@, home@) && replacement.boot@ != boot@,
-        ReviveFrom::AgentSlot => false,
+        QuiescenceTarget::Allocation { .. } => true,
+        QuiescenceTarget::RetainedRuntime { runtime_id, boot_id, home_identity } =>
+            (replacement.runtime@, replacement.home@) == (runtime_id@, home_identity@) && replacement.boot@ != boot_id@,
+        QuiescenceTarget::AgentSlot { .. } => false,
     };
     accepted <==> addressable && valid_identity && generation > 0
         && kind is ReviveSandbox && phase is Executing

@@ -29,7 +29,7 @@ use cma_operation_runner::receiver::{
     image_update_grant_generation_matches, image_update_home_eligible,
     image_update_replacement_generation, matches_revive_replacement, provisioning_create, provisioning_readback, receiver_custody_retry,
     receiver_challenge_admission, receiver_grant_matches, receiver_operation_expiry, receiver_remaining_ms, receiver_retry_batch, receiver_runtime_binding, require_retryable, retirement_grace_elapsed, retirement_timer_action, takeover_read,
-    DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, ReviveFrom, TakeoverTarget,
+    DrainCause, DrainRevocation, HandoffFailure, PresentReceiver, ReceiverChallenge, ReceiverGrantCustody, ReceiverGrantObservation, ReceiverIdentity, TakeoverTarget,
 };
 use cma_runtime_wire::owner_protocol::SandboxOwnerToken;
 use cma_operation_runner::ownership::OwnerIdentity;
@@ -1650,28 +1650,29 @@ pub fn check_receiver_challenge(observed: ReceiverChallenge) {
     ));
 }
 
-pub fn check_revive_replacement(kind: MajorOpKind, phase: OpExecPhase, generation: u64,
-    source: ReviveFrom<'_>, identity: ReceiverIdentity<'_>) {
+pub fn check_matches_revive_replacement(kind: MajorOpKind, phase: OpExecPhase, generation: u64,
+    source: &QuiescenceTarget, identity: ReceiverIdentity<'_>) {
     proof { reveal_strlit("runtime"); reveal_strlit("home"); reveal_strlit("old"); reveal_strlit("new"); }
+    let retained = QuiescenceTarget::RetainedRuntime {
+        runtime_id: "runtime".to_owned(), boot_id: "old".to_owned(), home_identity: "home".to_owned(),
+    };
     let stale = matches_revive_replacement(MajorOpKind::ReviveSandbox, OpExecPhase::Executing, 2,
-        ReviveFrom::RetainedRuntime { runtime: "runtime", boot: "old", home: "home" },
-        ReceiverIdentity { runtime: "runtime", boot: "old", home: "home" });
-    assert(!stale); // checks revive_replacement_result with check_revive_replacement in receiver_cases::revive_requires_exact_home_and_runtime_with_a_fresh_boot
+        &retained, ReceiverIdentity { runtime: "runtime", boot: "old", home: "home" });
     let fresh = matches_revive_replacement(MajorOpKind::ReviveSandbox, OpExecPhase::Executing, 2,
-        ReviveFrom::RetainedRuntime { runtime: "runtime", boot: "old", home: "home" },
-        ReceiverIdentity { runtime: "runtime", boot: "new", home: "home" });
+        &retained, ReceiverIdentity { runtime: "runtime", boot: "new", home: "home" });
     assert(fresh);
     let ghost observed = identity;
     let outcome = matches_revive_replacement(kind, phase, generation, source, identity);
     let ghost replacement_has_identity = observed.runtime@.len() > 0 && observed.boot@.len() > 0 && observed.home@.len() > 0;
     let ghost can_use_source = match source {
-        ReviveFrom::Allocation => true,
-        ReviveFrom::RetainedRuntime { runtime, boot, home } =>
-            observed.runtime@ == runtime@ && observed.home@ == home@ && observed.boot@ != boot@,
-        ReviveFrom::AgentSlot => false,
+        QuiescenceTarget::Allocation { .. } => true,
+        QuiescenceTarget::RetainedRuntime { runtime_id, boot_id, home_identity } =>
+            observed.runtime@ == runtime_id@ && observed.home@ == home_identity@ && observed.boot@ != boot_id@,
+        QuiescenceTarget::AgentSlot { .. } => false,
     };
-    assert(outcome == (kind is ReviveSandbox && phase is Executing && generation > 0
-        && replacement_has_identity && can_use_source));
+    let ghost expected = kind is ReviveSandbox && phase is Executing && generation > 0
+        && replacement_has_identity && can_use_source;
+    assert((stale, outcome) == (false, expected)); // checks revive_replacement_result with check_matches_revive_replacement in receiver_cases::revive_requires_exact_home_and_runtime_with_a_fresh_boot
 }
 
 pub fn check_handoff_retry(failure: HandoffFailure, enabled: bool, detail: String)

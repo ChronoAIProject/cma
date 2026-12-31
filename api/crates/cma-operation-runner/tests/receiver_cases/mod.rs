@@ -42,7 +42,7 @@ use cma_operation_runner::receiver::{
     ReceiverGrantWindow, ReceiverIdentity, ReceiverNativeClaim, ReceiverPlacementRenewal,
     ReceiverReadbackPlan, ReceiverRenewal, ReceiverRetryBatch, ReceiverRollbackPlan,
     ReceiverSendAction, ReceiverSendObservation, RetainedReceiver, RetirementTimerAction,
-    ReviveFrom, ReviveReceiverRead, RollbackAnchor, TakeoverRead, TakeoverTarget,
+    ReviveReceiverRead, RollbackAnchor, TakeoverRead, TakeoverTarget,
     WorkerLeaseAcquisition, WorkerReceiverAuthority, WorkerReclaim, RETRIES_PER_PASS,
 };
 use cma_operation_runner::receiver::{
@@ -1058,42 +1058,49 @@ fn revive_requires_exact_home_and_runtime_with_a_fresh_boot() {
         boot: "new",
         home: "home",
     };
-    let source = ReviveFrom::RetainedRuntime {
-        runtime: "runtime",
-        boot: "old",
-        home: "home",
+    let source = QuiescenceTarget::RetainedRuntime {
+        runtime_id: "runtime".into(),
+        boot_id: "old".into(),
+        home_identity: "home".into(),
+    };
+    let allocation = QuiescenceTarget::Allocation {
+        allocation_id: "allocation".into(), claim: None, controller: None,
+    };
+    let agent = QuiescenceTarget::AgentSlot {
+        runtime_id: "runtime".into(), boot_id: "old".into(), slot: "agent".into(),
+        authority_fence: 1,
     };
     let check = matches_revive_replacement;
     let revive = MajorOpKind::ReviveSandbox;
     let executing = OpExecPhase::Executing;
-    assert!(check(revive, executing, 2, source, replacement()));
+    assert!(check(revive, executing, 2, &source, replacement()));
     assert!(check(
         revive,
         executing,
         2,
-        ReviveFrom::Allocation,
+        &allocation,
         replacement()
     ));
     assert!(!check(
         revive,
         executing,
         2,
-        ReviveFrom::AgentSlot,
+        &agent,
         replacement()
     ));
-    assert!(!check(revive, executing, 0, source, replacement()));
+    assert!(!check(revive, executing, 0, &source, replacement()));
     assert!(!check(
         revive,
         OpExecPhase::FencingRollback,
         2,
-        source,
+        &source,
         replacement()
     ));
     assert!(!check(
         MajorOpKind::ProvisionSandbox,
         executing,
         2,
-        source,
+        &source,
         replacement()
     ));
     for denied in [
@@ -1114,7 +1121,7 @@ fn revive_requires_exact_home_and_runtime_with_a_fresh_boot() {
             ..replacement()
         },
     ] {
-        assert!(!check(revive, executing, 2, source, denied));
+        assert!(!check(revive, executing, 2, &source, denied));
     }
 }
 

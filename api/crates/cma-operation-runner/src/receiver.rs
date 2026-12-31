@@ -1223,18 +1223,6 @@ pub fn receiver_challenge_admission(observed: ReceiverChallenge) -> ChallengeAdm
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReviveFrom<'a> {
-    Allocation,
-    RetainedRuntime {
-        runtime: &'a str,
-        boot: &'a str,
-        home: &'a str,
-    },
-    AgentSlot,
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct ReceiverIdentity<'a> {
     pub runtime: &'a str,
@@ -1881,7 +1869,7 @@ pub fn matches_revive_replacement(
     kind: MajorOpKind,
     phase: OpExecPhase,
     generation: u64,
-    source: ReviveFrom<'_>,
+    source: &QuiescenceTarget,
     replacement: ReceiverIdentity<'_>,
 ) -> bool {
     if !matches!(kind, MajorOpKind::ReviveSandbox)
@@ -1894,13 +1882,17 @@ pub fn matches_revive_replacement(
         return false;
     }
     match source {
-        ReviveFrom::Allocation => true,
-        ReviveFrom::RetainedRuntime {
-            runtime,
-            boot,
-            home,
-        } => runtime == replacement.runtime && boot != replacement.boot && home == replacement.home,
-        ReviveFrom::AgentSlot => false,
+        QuiescenceTarget::Allocation { .. } => true,
+        QuiescenceTarget::RetainedRuntime {
+            runtime_id,
+            boot_id,
+            home_identity,
+        } => {
+            runtime_id.as_str() == replacement.runtime
+                && boot_id.as_str() != replacement.boot
+                && home_identity.as_str() == replacement.home
+        }
+        QuiescenceTarget::AgentSlot { .. } => false,
     }
 }
 
