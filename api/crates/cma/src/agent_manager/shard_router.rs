@@ -204,7 +204,8 @@ impl ShardRouter {
             }
             ShardLanePlan::Wake => true,
         };
-        published.advance_revision(revised);
+        published.revision = shard_revision_advance(published.revision, revised)
+            .unwrap_or_else(|| published.revision + 1);
         metrics::gauge!("cma_shard_owned_buckets").set(assigned_buckets.len() as f64);
         published.view = Some(Arc::new(ShardView {
             sample_sequence: sample.sequence,
@@ -368,16 +369,11 @@ fn dispatch_current<T>(
 }
 
 impl Published {
-    // formal: core — Apply the proved next revision under the publication lock, retaining Rust's overflow behavior. | shard_lifecycle::shard_revision_advance
-    fn advance_revision(&mut self, revised: bool) {
-        self.revision = shard_revision_advance(self.revision, revised)
-            .unwrap_or_else(|| self.revision + 1);
-    }
-
     // formal: core — Withdraw the retained view, apply its revision and publish the existing zero-bucket gauge. | shard_lifecycle::shard_revision_advance
     fn withdraw(&mut self) -> PlacementChange {
         let revised = self.view.take().is_some();
-        self.advance_revision(revised);
+        self.revision = shard_revision_advance(self.revision, revised)
+            .unwrap_or_else(|| self.revision + 1);
         metrics::gauge!("cma_shard_owned_buckets").set(0);
         PlacementChange {
             revised,
