@@ -3,6 +3,7 @@
 use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
+use cma_conversation_domain::title_effect_claim::title_retry_multiplier;
 
 use crate::ids::AgentId;
 
@@ -102,7 +103,7 @@ impl AgentTitleClaim {
     pub fn next_attempt_at(&self) -> SystemTime {
         self.acquired_at
             + Duration::from_secs(
-                super::AGENT_TITLE_RETRY_SECONDS * (1 << self.attempts.saturating_sub(1).min(2)),
+                super::AGENT_TITLE_RETRY_SECONDS * title_retry_multiplier(self.attempts),
             )
     }
 

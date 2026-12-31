@@ -129,3 +129,7 @@ pub mod message_checkpoint;
 pub mod pending_approvals;
 pub mod queued_dispatch_recovery;
 pub mod task_activity;
+pub mod title_custody;
+pub mod title_effect_claim;
+pub mod title_effect_intent;
+pub mod title_transcript;

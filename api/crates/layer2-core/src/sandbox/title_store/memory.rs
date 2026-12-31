@@ -4,6 +4,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::SystemTime;
 
 use async_trait::async_trait;
+use cma_conversation_domain::title_custody::{
+    title_candidate, title_claim_plan, title_completion_plan, title_effect_live,
+    title_effect_write, valid_title_page, HeldTitle, LiveTitleClaim, TitleClaimPlan,
+    TitleCompletion, TitleCompletionPlan, TitleEffectHold, TitleEffectWrite,
+    TitleWork as TitleWorkFacts,
+};
+use cma_conversation_domain::title_effect_intent::valid_title_holder;
 
 use crate::ids::AgentId;
 use crate::seconds_from_rfc3339;
@@ -148,10 +155,11 @@ impl AgentTitleStore for InMemoryAgentTitleStore {
         &self,
         page: &PageRequest,
     ) -> Result<Page<AgentId>, AgentTitleStoreError> {
-        if page.limit == 0 || page.limit > crate::sandbox::store::MAX_PAGE_SIZE {
-            return Err(AgentTitleStoreError::InvalidPage);
-        }
-        if page.cursor.as_ref().is_some_and(String::is_empty) {
+        if !valid_title_page(
+            page.limit,
+            crate::sandbox::store::MAX_PAGE_SIZE,
+            page.cursor.as_ref().is_some_and(String::is_empty),
+        ) {
             return Err(AgentTitleStoreError::InvalidPage);
         }
 
@@ -172,19 +180,7 @@ impl AgentTitleStore for InMemoryAgentTitleStore {
             .flatten();
         let items = raw
             .into_iter()
-            .filter(|(_, agent)| {
-                agent
-                    .title
-                    .as_ref()
-                    .is_none_or(|title| title.source == AgentTitleSource::Fallback)
-                    && (!agent.effect.unknown() || agent.title.is_none())
-                    && !agent.work.settled
-                    && agent
-                        .work
-                        .next_attempt_at
-                        .is_none_or(|at| at <= SystemTime::now())
-                    && AgentTitleTranscript::from_complete_log(&agent.logs).is_some()
-            })
+            .filter(|(_, agent)| title_candidate(title_work(agent, SystemTime::now())))
             .map(|(id, _)| id.clone())
             .collect();
         Ok(Page { items, next })
@@ -204,7 +200,7 @@ impl AgentTitleStore for InMemoryAgentTitleStore {
         request: &AgentTitleClaimRequest,
         now: SystemTime,
     ) -> Result<Option<AgentTitleClaim>, AgentTitleStoreError> {
-        if request.holder().trim().is_empty() || request.holder().len() > 256 {
+        if !valid_title_holder(request.holder()) {
             return Err(AgentTitleStoreError::InvalidClaim);
         }
         let expires_at = now
@@ -214,40 +210,30 @@ impl AgentTitleStore for InMemoryAgentTitleStore {
         let Some(agent) = state.agents.get_mut(request.agent_id()) else {
             return Ok(None);
         };
-        if agent
-            .title
-            .as_ref()
-            .is_some_and(|title| title.source != AgentTitleSource::Fallback)
-            || AgentTitleTranscript::from_complete_log(&agent.logs).is_none()
-        {
-            return Ok(None);
-        }
-        if let Some(lease) = agent.work.lease.as_ref() {
-            if lease.expires_at() > now {
-                let exact = lease.holder() == request.holder() && lease.token() == request.token();
-                return Ok(exact.then(|| lease.clone()));
+        let live = agent.work.lease.as_ref();
+        let live = match live.filter(|lease| lease.expires_at() > now) {
+            None => LiveTitleClaim::None,
+            Some(lease)
+                if lease.holder() == request.holder() && lease.token() == request.token() =>
+            {
+                LiveTitleClaim::Same
             }
-        }
-
+            Some(_) => LiveTitleClaim::Other,
+        };
         // An unresolved provider effect is never redispatched. Until its
         // prompt-derived fallback is stored, it may take a fallback-only claim.
-        let unknown = agent.effect.unknown();
-        if unknown && agent.title.is_some() {
-            return Ok(None);
-        }
-        let accepted = agent.effect.accepted().is_some();
-        if !accepted
-            && (agent.work.settled || agent.work.next_attempt_at.is_some_and(|at| at > now))
-        {
-            return Ok(None);
-        }
-        let mode = if !accepted
-            && (unknown || agent.work.attempts >= super::super::AGENT_TITLE_MAX_ATTEMPTS)
-        {
-            AgentTitleClaimMode::FallbackOnly
-        } else {
-            agent.work.attempts += u32::from(!accepted);
-            AgentTitleClaimMode::Generate
+        let mode = match title_claim_plan(
+            title_work(agent, now),
+            live,
+            super::super::AGENT_TITLE_MAX_ATTEMPTS,
+        ) {
+            TitleClaimPlan::Refuse => return Ok(None),
+            TitleClaimPlan::Replay => return Ok(agent.work.lease.clone()),
+            TitleClaimPlan::FallbackOnly => AgentTitleClaimMode::FallbackOnly,
+            TitleClaimPlan::Generate { attempts } => {
+                agent.work.attempts = attempts;
+                AgentTitleClaimMode::Generate
+            }
         };
         if self.custody_enabled && agent.effect == AgentTitleEffectState::Legacy {
             agent.effect = if agent.work.attempted {
@@ -282,42 +268,29 @@ impl AgentTitleStore for InMemoryAgentTitleStore {
         let Some(agent) = state.agents.get_mut(claim.agent_id()) else {
             return Ok(false);
         };
-        if agent
-            .title
-            .as_ref()
-            .is_some_and(|title| title.source != AgentTitleSource::Fallback)
-            || agent.work.completed.as_ref().is_some_and(|completed| {
+        let plan = title_completion_plan(TitleCompletion {
+            title: held_title(agent.title.as_ref()),
+            effect: agent.effect.hold(),
+            completed: agent.work.completed.as_ref().is_some_and(|completed| {
                 completed.holder == claim.holder() && completed.token == claim.token()
-            })
-        {
-            let exact = agent.work.completed.as_ref().is_some_and(|completed| {
-                completed.holder == claim.holder() && completed.token == claim.token()
-            });
-            return Ok(exact);
-        }
-        let exact_lease = agent.work.lease.as_ref().is_some_and(|lease| {
-            lease.holder() == claim.holder()
-                && lease.token() == claim.token()
-                && lease.mode() == claim.mode()
+            }),
+            held: agent.work.lease.as_ref().is_some_and(|lease| {
+                lease.holder() == claim.holder()
+                    && lease.token() == claim.token()
+                    && lease.mode() == claim.mode()
+            }),
+            claim_expired: claim.expires_at() <= SystemTime::now(),
+            claim_generates: claim.mode() == AgentTitleClaimMode::Generate,
+            claim_terminal: claim.terminal_fallback(),
+            generated: source == AgentTitleSource::Generated,
+            fallback: source == AgentTitleSource::Fallback,
+            same_title: agent.effect.accepted() == Some(title),
         });
-        if !exact_lease
-            || !agent.effect.permits_title(title, source)
-            || agent.effect.unknown() && claim.mode() != AgentTitleClaimMode::FallbackOnly
-            || (agent.effect != AgentTitleEffectState::Legacy
-                && claim.expires_at() <= SystemTime::now())
-        {
-            return Ok(false);
-        }
-        let active_mode = agent
-            .work
-            .lease
-            .as_ref()
-            .expect("the exact lease was just checked")
-            .mode();
-        if active_mode == AgentTitleClaimMode::FallbackOnly && source != AgentTitleSource::Fallback
-        {
-            return Ok(false);
-        }
+        let settled = match plan {
+            TitleCompletionPlan::Refuse => return Ok(false),
+            TitleCompletionPlan::Replay => return Ok(true),
+            TitleCompletionPlan::Store { settled } => settled,
+        };
 
         agent.title = Some(StoredAgentTitle {
             agent_id: claim.agent_id().clone(),
@@ -326,7 +299,7 @@ impl AgentTitleStore for InMemoryAgentTitleStore {
             set_at: set_at.clone(),
         });
         agent.work.lease = None;
-        agent.work.settled = claim.terminal_fallback() || source != AgentTitleSource::Fallback;
+        agent.work.settled = settled;
         agent.work.completed = Some(CompletedClaim {
             holder: claim.holder().to_owned(),
             token: claim.token().to_owned(),
@@ -396,6 +369,25 @@ impl AgentTitleStore for InMemoryAgentTitleStore {
             .get(id)
             .map(|agent| agent.title.clone())
             .ok_or(AgentTitleStoreError::NotFound)
+    }
+}
+
+fn held_title(title: Option<&StoredAgentTitle>) -> HeldTitle {
+    match title {
+        None => HeldTitle::Missing,
+        Some(title) if title.source == AgentTitleSource::Fallback => HeldTitle::Fallback,
+        Some(_) => HeldTitle::Final,
+    }
+}
+
+fn title_work(agent: &MemoryAgent, now: SystemTime) -> TitleWorkFacts {
+    TitleWorkFacts {
+        title: held_title(agent.title.as_ref()),
+        effect: agent.effect.hold(),
+        transcript: AgentTitleTranscript::from_complete_log(&agent.logs).is_some(),
+        settled: agent.work.settled,
+        due: agent.work.next_attempt_at.is_none_or(|at| at <= now),
+        attempts: agent.work.attempts,
     }
 }
 

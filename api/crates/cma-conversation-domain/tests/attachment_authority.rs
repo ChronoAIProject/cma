@@ -132,3 +132,9 @@ mod queued_dispatch;
 mod suggestions;
 #[path = "boundary/task_activity.rs"]
 mod task_activity;
+#[path = "boundary/title_custody.rs"]
+mod title_custody;
+#[path = "boundary/title_effect_claim.rs"]
+mod title_effect_claim;
+#[path = "boundary/title_transcript.rs"]
+mod title_transcript;

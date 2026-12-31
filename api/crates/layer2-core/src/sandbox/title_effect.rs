@@ -1,6 +1,14 @@
 //! Retained custody of one automatic-title obligation per Agent lifetime.
 
 use async_trait::async_trait;
+use cma_conversation_domain::title_custody::{
+    title_effect_permits, title_effect_unknown, TitleEffectHold,
+};
+use cma_conversation_domain::title_effect_claim::{title_effect_matches_claim, TitleClaimIdentity};
+use cma_conversation_domain::title_effect_intent::{
+    valid_title_effect_agent, valid_title_effect_fields, TitleEffectFields,
+};
+use cma_types::resource_access::digest_valid;
 use serde::{Deserialize, Serialize};
 use std::time::SystemTime;
 
@@ -64,22 +72,19 @@ impl AgentTitleEffectIntent {
     }
 
     pub fn validate(&self) -> Result<(), AgentTitleStoreError> {
-        if self.agent_id.as_str().is_empty()
-            || self.agent_id.as_str().len() > 256
+        let fields = TitleEffectFields {
+            holder: &self.holder,
+            claim_token: &self.claim_token,
+            strategy: &self.strategy,
+            turn_sequence: self.turn_sequence,
+            acquired_ms: self.acquired_ms,
+            expires_ms: self.expires_ms,
+            digests_valid: digest_valid(&self.transcript_digest)
+                && digest_valid(&self.request_digest),
+        };
+        if !valid_title_effect_agent(self.agent_id.as_str())
             || uuid::Uuid::parse_str(&self.nonce).is_err()
-            || self.holder.trim().is_empty()
-            || self.holder.len() > 256
-            || self.claim_token.is_empty()
-            || self.claim_token.len() > 256
-            || self.strategy.is_empty()
-            || self.strategy.len() > 128
-            || self.turn_sequence == 0
-            || self.turn_sequence > i64::MAX as u64
-            || self.expires_ms > i64::MAX as u64
-            || self.expires_ms.checked_sub(self.acquired_ms)
-                != Some(super::AGENT_TITLE_CLAIM_SECONDS * 1000)
-            || !digest(&self.transcript_digest)
-            || !digest(&self.request_digest)
+            || !valid_title_effect_fields(fields, super::AGENT_TITLE_CLAIM_SECONDS * 1000)
         {
             return Err(AgentTitleStoreError::Corrupt);
         }
@@ -87,12 +92,23 @@ impl AgentTitleEffectIntent {
     }
 
     pub fn matches_claim(&self, claim: &AgentTitleClaim) -> bool {
-        self.agent_id == *claim.agent_id()
-            && self.holder == claim.holder()
-            && self.claim_token == claim.token()
-            && millis(claim.acquired_at()).ok() == Some(self.acquired_ms)
-            && millis(claim.expires_at()).ok() == Some(self.expires_ms)
-            && claim.mode() == super::AgentTitleClaimMode::Generate
+        title_effect_matches_claim(
+            TitleClaimIdentity {
+                agent: self.agent_id.as_str(),
+                holder: &self.holder,
+                token: &self.claim_token,
+                acquired_ms: self.acquired_ms,
+                expires_ms: self.expires_ms,
+            },
+            TitleClaimIdentity {
+                agent: claim.agent_id().as_str(),
+                holder: claim.holder(),
+                token: claim.token(),
+                acquired_ms: millis(claim.acquired_at()).ok(),
+                expires_ms: millis(claim.expires_at()).ok(),
+            },
+            claim.mode() == super::AgentTitleClaimMode::Generate,
+        )
     }
 }
 
@@ -116,9 +132,18 @@ pub enum AgentTitleEffectState {
 }
 
 impl AgentTitleEffectState {
+    /// Which kind of provider evidence this record holds.
+    pub(crate) fn hold(&self) -> TitleEffectHold {
+        match self {
+            Self::Legacy => TitleEffectHold::Untracked,
+            Self::Ready => TitleEffectHold::Ready,
+            Self::LegacyUnknown => TitleEffectHold::Unknown,
+            Self::Retained(effect) if effect.result.is_some() => TitleEffectHold::Accepted,
+            Self::Retained(_) => TitleEffectHold::Unresolved,
+        }
+    }
     pub fn unknown(&self) -> bool {
-        matches!(self, Self::LegacyUnknown)
-            || matches!(self, Self::Retained(effect) if effect.result.is_none())
+        title_effect_unknown(self.hold())
     }
     pub fn accepted(&self) -> Option<&AgentTitle> {
         match self {
@@ -126,19 +151,16 @@ impl AgentTitleEffectState {
             _ => None,
         }
     }
+    /// An unresolved provider effect forbids redispatch, not the prompt-derived
+    /// fallback: it sends nothing and still leaves the effect unresolved for
+    /// purge finality (#2266).
     pub fn permits_title(&self, title: &AgentTitle, source: super::AgentTitleSource) -> bool {
-        match self {
-            Self::Legacy => true,
-            Self::Ready => source == super::AgentTitleSource::Fallback,
-            // An unresolved provider effect forbids redispatch, not the
-            // prompt-derived fallback: it sends nothing and still leaves the
-            // effect unresolved for purge finality (#2266).
-            Self::LegacyUnknown => source == super::AgentTitleSource::Fallback,
-            Self::Retained(effect) => match effect.result.as_ref() {
-                Some(result) => source == super::AgentTitleSource::Generated && result == title,
-                None => source == super::AgentTitleSource::Fallback,
-            },
-        }
+        title_effect_permits(
+            self.hold(),
+            source == super::AgentTitleSource::Generated,
+            source == super::AgentTitleSource::Fallback,
+            self.accepted() == Some(title),
+        )
     }
 }
 
@@ -147,10 +169,4 @@ fn millis(time: SystemTime) -> Result<u64, AgentTitleStoreError> {
         .ok()
         .and_then(|value| u64::try_from(value.as_millis()).ok())
         .ok_or(AgentTitleStoreError::InvalidClaim)
-}
-fn digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }

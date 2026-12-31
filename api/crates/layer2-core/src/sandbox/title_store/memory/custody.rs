@@ -13,8 +13,8 @@ impl InMemoryAgentTitleStore {
             .get(claim.agent_id())
             .ok_or(AgentTitleStoreError::NotFound)?;
         Ok(live(agent, claim, intent)
-            && matches!(&agent.effect,
-            AgentTitleEffectState::Retained(effect) if &effect.intent == intent && effect.result.is_none()))
+            && agent.effect.hold() == TitleEffectHold::Unresolved
+            && same_intent(agent, intent))
     }
     pub(super) fn mutate_effect(
         &self,
@@ -28,43 +28,36 @@ impl InMemoryAgentTitleStore {
             .agents
             .get_mut(claim.agent_id())
             .ok_or(AgentTitleStoreError::NotFound)?;
-        if let AgentTitleEffectState::Retained(effect) = &agent.effect {
-            if &effect.intent != intent {
-                return Ok(false);
-            }
-            if let Some(result) = &effect.result {
-                return Ok(title == Some(result));
-            }
-        }
-        if !live(agent, claim, intent) {
-            return Ok(false);
-        }
-        match (&agent.effect, title) {
-            (AgentTitleEffectState::Ready, None) => {
-                agent.effect = AgentTitleEffectState::Retained(Box::new(AgentTitleEffect {
-                    version: 1,
-                    intent: intent.clone(),
-                    result: None,
-                }));
-            }
-            (AgentTitleEffectState::Retained(_), _) => {
+        match title_effect_write(
+            agent.effect.hold(),
+            same_intent(agent, intent),
+            title.is_some(),
+            agent.effect.accepted() == title,
+            live(agent, claim, intent),
+        ) {
+            TitleEffectWrite::Refuse => Ok(false),
+            TitleEffectWrite::Replay => Ok(true),
+            TitleEffectWrite::Retain => {
                 agent.effect = AgentTitleEffectState::Retained(Box::new(AgentTitleEffect {
                     version: 1,
                     intent: intent.clone(),
                     result: title.cloned(),
                 }));
+                Ok(true)
             }
-            _ => return Ok(false),
         }
-        Ok(true)
     }
 }
+
+fn same_intent(agent: &MemoryAgent, intent: &AgentTitleEffectIntent) -> bool {
+    matches!(&agent.effect, AgentTitleEffectState::Retained(effect) if &effect.intent == intent)
+}
+
 fn live(agent: &MemoryAgent, claim: &AgentTitleClaim, intent: &AgentTitleEffectIntent) -> bool {
-    intent.matches_claim(claim)
-        && agent.work.lease.as_ref() == Some(claim)
-        && claim.expires_at() > SystemTime::now()
-        && agent
-            .title
-            .as_ref()
-            .is_none_or(|title| title.source == AgentTitleSource::Fallback)
+    title_effect_live(
+        intent.matches_claim(claim),
+        agent.work.lease.as_ref() == Some(claim),
+        claim.expires_at() <= SystemTime::now(),
+        held_title(agent.title.as_ref()),
+    )
 }
