@@ -1,0 +1,5 @@
+--- a/src/replay_bounds.rs
++++ b/src/replay_bounds.rs
+@@ -70,1 +70,1 @@
+-        Some(sequence) if sequence < through || returned == limit as usize => Some(sequence),
++        Some(sequence) if sequence < through => Some(sequence),

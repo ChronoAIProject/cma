@@ -1,0 +1,5 @@
+--- a/src/replay_bounds.rs
++++ b/src/replay_bounds.rs
+@@ -44,1 +44,1 @@
+-    through.saturating_sub(limit as u64)
++    through.saturating_sub(limit as u64 / 2)

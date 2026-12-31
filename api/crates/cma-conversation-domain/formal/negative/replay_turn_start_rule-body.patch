@@ -1,0 +1,5 @@
+--- a/src/replay_bounds.rs
++++ b/src/replay_bounds.rs
+@@ -80,1 +80,1 @@
+-    if turn == 0 || turn > head {
++    if turn == 0 {

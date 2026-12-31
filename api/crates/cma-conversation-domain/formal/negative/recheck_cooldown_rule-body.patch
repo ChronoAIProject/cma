@@ -1,0 +1,5 @@
+--- a/src/recheck_pace.rs
++++ b/src/recheck_pace.rs
+@@ -50,1 +50,1 @@
+-    } else if interrupt && retry < remaining {
++    } else if retry < remaining {

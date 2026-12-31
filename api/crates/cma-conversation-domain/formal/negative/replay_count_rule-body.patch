@@ -1,0 +1,5 @@
+--- a/src/replay_bounds.rs
++++ b/src/replay_bounds.rs
+@@ -28,1 +28,1 @@
+-    if after > through || through > head {
++    if after > through {

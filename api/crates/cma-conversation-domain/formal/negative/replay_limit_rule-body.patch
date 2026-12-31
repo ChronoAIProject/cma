@@ -1,0 +1,5 @@
+--- a/src/replay_bounds.rs
++++ b/src/replay_bounds.rs
+@@ -20,1 +20,1 @@
+-    limit != 0 && limit <= MAX_REPLAY_ROWS
++    limit <= MAX_REPLAY_ROWS

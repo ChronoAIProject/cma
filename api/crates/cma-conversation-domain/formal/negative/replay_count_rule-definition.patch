@@ -1,0 +1,5 @@
+--- a/src/replay_bounds_spec.rs
++++ b/src/replay_bounds_spec.rs
+@@ -10,1 +10,1 @@
+-        None => !(after <= through <= head),
++        None => true,

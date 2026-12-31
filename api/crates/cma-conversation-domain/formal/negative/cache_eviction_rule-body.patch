@@ -1,0 +1,5 @@
+--- a/src/source_cache.rs
++++ b/src/source_cache.rs
+@@ -26,1 +26,1 @@
+-    pages >= MAX_CACHED_PAGES || added > MAX_CACHED_BYTES || used > MAX_CACHED_BYTES - added
++    pages > MAX_CACHED_PAGES || added > MAX_CACHED_BYTES || used > MAX_CACHED_BYTES - added

@@ -1,0 +1,5 @@
+--- a/src/turn_custody_spec.rs
++++ b/src/turn_custody_spec.rs
+@@ -12,1 +12,1 @@
+-    !blocks <==> same_turn_position(operation, dispatch) && (message || later_control)
++    !blocks ==> same_turn_position(operation, dispatch) && (message || later_control)

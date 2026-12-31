@@ -1,0 +1,5 @@
+--- a/src/turn_custody_spec.rs
++++ b/src/turn_custody_spec.rs
+@@ -20,1 +20,1 @@
+-    stops <==> confirmed_interrupt && same_turn_position(operation, message) && operation.sequence > message.sequence
++    stops ==> confirmed_interrupt && same_turn_position(operation, message) && operation.sequence > message.sequence

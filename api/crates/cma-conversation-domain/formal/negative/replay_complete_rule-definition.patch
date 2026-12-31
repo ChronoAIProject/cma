@@ -1,0 +1,5 @@
+--- a/src/replay_bounds_spec.rs
++++ b/src/replay_bounds_spec.rs
+@@ -19,1 +19,1 @@
+-    complete <==> seen as int == (if after == 0 { count as int } else { count + 1 })
++    complete ==> seen as int == (if after == 0 { count as int } else { count + 1 })

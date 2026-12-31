@@ -1,0 +1,5 @@
+--- a/src/source_cache_spec.rs
++++ b/src/source_cache_spec.rs
+@@ -4,1 +4,1 @@
+-    evicts <==> used + added > 67_108_864 || pages >= 256
++    evicts ==> used + added > 67_108_864 || pages >= 256

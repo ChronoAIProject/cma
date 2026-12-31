@@ -1,0 +1,5 @@
+--- a/src/replay_bounds_spec.rs
++++ b/src/replay_bounds_spec.rs
+@@ -36,1 +36,1 @@
+-        None => !(1 <= turn <= head),
++        None => true,

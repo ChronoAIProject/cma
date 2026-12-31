@@ -1,0 +1,5 @@
+--- a/src/turn_custody.rs
++++ b/src/turn_custody.rs
+@@ -33,1 +33,1 @@
+-    operation.sequence < dispatch.sequence || !settled_control
++    operation.sequence < dispatch.sequence

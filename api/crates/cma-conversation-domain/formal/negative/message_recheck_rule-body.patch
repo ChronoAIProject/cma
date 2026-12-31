@@ -1,0 +1,5 @@
+--- a/src/recheck_pace.rs
++++ b/src/recheck_pace.rs
+@@ -20,1 +20,1 @@
+-            if age < 30 {
++            if age <= 30 {

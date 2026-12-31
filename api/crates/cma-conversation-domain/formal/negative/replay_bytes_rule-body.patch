@@ -1,0 +1,5 @@
+--- a/src/replay_bounds.rs
++++ b/src/replay_bounds.rs
+@@ -61,1 +61,1 @@
+-    size <= MAX_REPLAY_BYTES && used <= MAX_REPLAY_BYTES - size
++    size <= MAX_REPLAY_BYTES && used < MAX_REPLAY_BYTES

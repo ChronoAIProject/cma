@@ -1,0 +1,5 @@
+--- a/src/replay_bounds.rs
++++ b/src/replay_bounds.rs
+@@ -52,1 +52,1 @@
+-    let predecessor = if after > 0 { 1 } else { 0 };
++    let predecessor = if after > 1 { 1 } else { 0 };
