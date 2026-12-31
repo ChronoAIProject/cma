@@ -1,0 +1,6 @@
+--- a/src/agent_work/retained_skill.rs
++++ b/src/agent_work/retained_skill.rs
+@@ -32,3 +32,2 @@
+         && valid_retained_skill_text(skill.version.as_str())
+-        && valid_sha256(skill.archive_sha256.as_str())
+ }

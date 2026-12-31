@@ -6,6 +6,7 @@ use cma_types::SkillId;
 use super::SandboxModelError;
 
 mod fence;
+pub mod retained_skill;
 mod settlement;
 pub use settlement::{ordinary_agent_settled, pending_skill_due, pending_skill_record};
 pub use fence::{last_allocated_work_fence, ordinary_work_owner_matches};
@@ -100,26 +101,9 @@ pub fn same_resolved_agent_skill(left: &ResolvedAgentSkill, right: &ResolvedAgen
 }
 
 impl ResolvedAgentSkill {
-    // formal: open — Prove the exact retained skill text and digest requirements.
+    // formal: core — Check the original archive and map refusal to its existing field error. | agent_work::retained_skill::valid_retained_skill_material
     pub fn validate(&self) -> Result<(), SandboxModelError> {
-        if self.id.as_str().is_empty()
-            || self.id.as_str().len() > 256
-            || self.name.as_ref().is_some_and(|name| {
-                name.is_empty()
-                    || name.len() > 256
-                    || name.trim() != name
-                    || name.chars().any(char::is_control)
-            })
-            || self.version.is_empty()
-            || self.version.len() > 256
-            || self.version.trim() != self.version
-            || self.version.chars().any(char::is_control)
-            || self.archive_sha256.len() != 64
-            || !self
-                .archive_sha256
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
-        {
+        if !retained_skill::valid_retained_skill_material(self) {
             return Err(SandboxModelError::invalid_value(
                 "agent.work.resolved_skills",
             ));

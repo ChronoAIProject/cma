@@ -2743,6 +2743,9 @@ items = [
 check = "exports"
 text = "Own retained Agent work, live skill records, and checkout recovery evidence."
 items = [
+    "agent_work::retained_skill",
+    "agent_work::retained_skill::valid_retained_skill_material",
+    "agent_work::retained_skill::valid_retained_skill_text",
     "agent_skill_records",
     "agent_skill_records::reference",
     "agent_skill_records::reference::valid_live_skill_id",
