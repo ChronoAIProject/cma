@@ -351,7 +351,7 @@ pub trait OwnershipStore: Send + Sync {
 
 #[cfg(test)]
 mod coordinator_tests;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub mod test_support;
 #[cfg(test)]
 mod tests;

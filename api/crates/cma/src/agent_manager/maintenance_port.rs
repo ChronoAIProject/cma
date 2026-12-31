@@ -141,6 +141,7 @@ impl InactiveRetirementPort for AgentManager {
             authority,
             RetirementIntent::Inactive,
             inactive,
+            tokio::time::Instant::now,
         )
     }
 

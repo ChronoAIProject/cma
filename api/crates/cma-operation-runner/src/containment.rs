@@ -35,12 +35,13 @@ struct Timers {
 }
 
 impl IntentTimes {
-    // formal: core — Read the runtime authority, then carry the timer action through the token map and Tokio clock. | receiver::retirement_timer_action
+    // formal: core — Read the runtime authority, then carry the timer action through the token map and the given Tokio clock. | receiver::retirement_timer_action
     pub fn eligible(
         &mut self,
         authority: &Authority,
         intent: RetirementIntent,
         observed: bool,
+        clock: fn() -> Instant,
     ) -> bool {
         match retirement_timer_action(authority.is_current(), observed) {
             RetirementTimerAction::Preserve => false,
@@ -50,7 +51,8 @@ impl IntentTimes {
             }
             RetirementTimerAction::Measure => {
                 let timer = self.timer(&authority.token, intent);
-                retirement_grace_elapsed(timer.get_or_insert_with(Instant::now).elapsed().as_secs())
+                let started = *timer.get_or_insert_with(clock);
+                retirement_grace_elapsed(clock().saturating_duration_since(started).as_secs())
             }
         }
     }
@@ -93,12 +95,6 @@ impl IntentTimes {
             })
         });
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    // formal: core — Seed only the selected exact-owner timer in a fixture. | ownership::same_owner
-    pub fn seed_elapsed(&mut self, token: &OwnershipToken, intent: RetirementIntent) {
-        *self.timer(token, intent) = Some(Instant::now() - Duration::from_secs(61));
-    }
 }
 
 impl Timers {
@@ -127,6 +123,7 @@ pub fn cooperative_eligibility(
             authority,
             RetirementIntent::Cooperative,
             active_turn.is_none(),
+            Instant::now,
         )
     };
     let present = active_turn.map(|turn| {
@@ -281,26 +278,71 @@ mod tests {
             Instant::now() + Duration::from_secs(240),
         );
         let mut times = IntentTimes::default();
-        assert!(!times.eligible(&authority, RetirementIntent::Inactive, true));
+        assert!(!times.eligible(&authority, RetirementIntent::Inactive, true, Instant::now));
         tokio::time::advance(Duration::from_secs(30)).await;
-        assert!(!times.eligible(&authority, RetirementIntent::Cooperative, true));
+        assert!(!times.eligible(
+            &authority,
+            RetirementIntent::Cooperative,
+            true,
+            Instant::now
+        ));
 
         tokio::time::advance(Duration::from_secs(30) - Duration::from_nanos(1)).await;
-        assert!(!times.eligible(&authority, RetirementIntent::Inactive, true));
+        assert!(!times.eligible(&authority, RetirementIntent::Inactive, true, Instant::now));
         tokio::time::advance(Duration::from_nanos(1)).await;
-        assert!(times.eligible(&authority, RetirementIntent::Inactive, true));
-        assert!(!times.eligible(&authority, RetirementIntent::Inactive, false));
-        assert!(!times.eligible(&authority, RetirementIntent::Inactive, true));
+        assert!(times.eligible(&authority, RetirementIntent::Inactive, true, Instant::now));
+        assert!(!times.eligible(&authority, RetirementIntent::Inactive, false, Instant::now));
+        assert!(!times.eligible(&authority, RetirementIntent::Inactive, true, Instant::now));
 
         tokio::time::advance(Duration::from_secs(30)).await;
-        assert!(times.eligible(&authority, RetirementIntent::Cooperative, true));
-        assert!(!times.eligible(&authority, RetirementIntent::Inactive, true));
+        assert!(times.eligible(
+            &authority,
+            RetirementIntent::Cooperative,
+            true,
+            Instant::now
+        ));
+        assert!(!times.eligible(&authority, RetirementIntent::Inactive, true, Instant::now));
 
         let inactive = times.entries[&authority.token.agent_id].inactive;
         assert!(inactive.is_some());
         authority.revoke();
-        assert!(!times.eligible(&authority, RetirementIntent::Inactive, false));
+        assert!(!times.eligible(&authority, RetirementIntent::Inactive, false, Instant::now));
         assert_eq!(times.entries[&authority.token.agent_id].inactive, inactive);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_earlier_clock_starts_only_its_own_timer_and_never_moves_a_running_one() {
+        let until = Instant::now() + Duration::from_secs(120);
+        let token = OwnershipToken {
+            agent_id: AgentId("agent".into()),
+            instance_id: "manager".into(),
+            epoch: 1,
+            protocol: PROTOCOL_VERSION,
+        };
+        let mut successor = token.clone();
+        successor.epoch += 1;
+        let old = Authority::new(token, until);
+        let next = Authority::new(successor, until);
+        let mut times = IntentTimes::default();
+        let inactive = RetirementIntent::Inactive;
+        let minute_ago: fn() -> Instant = || Instant::now() - Duration::from_secs(60);
+        let began = minute_ago();
+
+        assert!(!times.eligible(&old, inactive, true, minute_ago));
+        assert!(times.eligible(&old, inactive, true, Instant::now));
+        assert!(!times.eligible(&old, RetirementIntent::Cooperative, true, Instant::now));
+
+        // A stale owner keeps its timer and is never eligible.
+        old.revoke();
+        for observed in [false, true] {
+            assert!(!times.eligible(&old, inactive, observed, Instant::now));
+        }
+        assert_eq!(times.entries[&old.token.agent_id].inactive, Some(began));
+
+        // A new owner starts afresh. A clock behind its start counts as no time.
+        assert!(!times.eligible(&next, inactive, true, Instant::now));
+        assert!(!times.eligible(&next, inactive, true, minute_ago));
+        assert_eq!(times.timed_owner(&next.token.agent_id), Some(&next.token));
     }
 
     #[tokio::test(start_paused = true)]
@@ -318,13 +360,13 @@ mod tests {
         token.epoch += 1;
         let next = Authority::new(token, Instant::now() + Duration::from_secs(120));
         let mut times = IntentTimes::default();
-        assert!(!times.eligible(&old, RetirementIntent::Inactive, true));
+        assert!(!times.eligible(&old, RetirementIntent::Inactive, true, Instant::now));
         tokio::time::advance(Duration::from_secs(50)).await;
-        assert!(!times.eligible(&next, RetirementIntent::Inactive, true));
+        assert!(!times.eligible(&next, RetirementIntent::Inactive, true, Instant::now));
         times.remove(&old.token);
         assert_eq!(times.timed_owner(&next.token.agent_id), Some(&next.token));
         tokio::time::advance(Duration::from_secs(60)).await;
-        assert!(times.eligible(&next, RetirementIntent::Inactive, true));
+        assert!(times.eligible(&next, RetirementIntent::Inactive, true, Instant::now));
         times.remove(&next.token);
         assert!(times.entries.is_empty());
         assert_eq!(times.timed_owner(&next.token.agent_id), None);

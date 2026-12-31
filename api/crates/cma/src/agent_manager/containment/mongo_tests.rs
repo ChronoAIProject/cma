@@ -98,11 +98,7 @@ async fn actual_housekeeping_recovers_inactive_and_cooperative_retirements_witho
                 .await
                 .unwrap()
                 .unwrap();
-            manager
-                .containment_times
-                .lock()
-                .unwrap()
-                .seed_elapsed(&old.token, RetirementIntent::Inactive);
+            manager.elapse_retirement(&old, RetirementIntent::Inactive);
             Some(row)
         } else {
             None

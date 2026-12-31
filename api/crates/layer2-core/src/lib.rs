@@ -42,8 +42,10 @@ pub mod agent_ownership {
     pub use cma_operation_runner::agent_ownership::{
         qualification_owner_digest, CapturedOwner, RenewalWindow,
     };
+    /// The Runner compiles this fixture only for its own tests.
     #[cfg(any(test, feature = "test-support"))]
-    pub use cma_operation_runner::agent_ownership::test_support;
+    #[path = "../../../cma-operation-runner/src/agent_ownership/coordination/test_support.rs"]
+    pub mod test_support;
 }
 pub use cma_types::authz;
 pub use cma_usage::billing_authority;

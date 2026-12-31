@@ -30,6 +30,7 @@
   },
   "shared_paths": [
     "api/crates/cma-auth/src/dependency_test_support.rs",
+    "api/crates/cma-operation-runner/src/agent_ownership/coordination/test_support.rs",
     "api/crates/cma/src/auth/http_projection.rs",
     "api/crates/cma/src/bot_setups",
     "api/crates/cma/src/store/test_visibility.rs",

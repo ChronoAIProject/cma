@@ -103,8 +103,8 @@ async fn legacy_supervisor_survives_unavailable_receiver_and_retries_fenced_owne
         .await
         .unwrap();
     assert_eq!(removed.deleted_count, 1);
-    manager.containment_times.lock().unwrap().seed_elapsed(
-        &old.token,
+    manager.elapse_retirement(
+        &old,
         layer2_core::agent_ownership::RetirementIntent::Inactive,
     );
 

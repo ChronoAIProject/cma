@@ -22,7 +22,7 @@ pub mod effect_owner_rules;
 pub mod failure_record;
 pub mod handoff_rules;
 pub mod acquire_rules;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub use coordination::test_support;
 pub mod heartbeat_diagnostics;
 pub mod heartbeat_receipt;

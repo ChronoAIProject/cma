@@ -6,7 +6,6 @@ license.workspace = true
 publish.workspace = true
 
 [features]
-test-support = []
 qualification-hooks = ["cma-sandbox-adapter/qualification-hooks"]
 
 [dependencies]
@@ -1101,7 +1100,6 @@ items = [
     "containment::IntentTimes::eligible",
     "containment::IntentTimes::remove",
     "containment::IntentTimes::retain",
-    "containment::IntentTimes::seed_elapsed",
     "containment::IntentTimes::timed_owner",
     "containment::cooperative_eligibility",
     "containment::RetirementStart",
@@ -1836,21 +1834,6 @@ items = [
     "fenced_timeout::rollback_authority_matches",
     "fenced_timeout::rollback_cause_applies",
     "fenced_timeout::rollback_target_is_quiescent",
-]
-
-[[package.metadata.cma.does]]
-check = "exports"
-text = "Supply the deterministic ownership store shared by coordinator tests."
-items = [
-    "agent_ownership::test_support",
-    "agent_ownership::test_support::MemoryOwnershipStore",
-    "agent_ownership::test_support::MemoryOwnershipStore::at_fixed_time",
-    "agent_ownership::test_support::MemoryOwnershipStore::client",
-    "agent_ownership::test_support::MemoryOwnershipStore::enable_receiver_diagnostics",
-    "agent_ownership::test_support::MemoryOwnershipStore::partition",
-    "agent_ownership::test_support::MemoryOwnershipStore::reconciliation_reads",
-    "agent_ownership::test_support::MemoryOwnershipStore::recorded_failure",
-    "agent_ownership::test_support::MemoryOwnershipStore::set_parent",
 ]
 
 [[package.metadata.cma.does]]
