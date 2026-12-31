@@ -48,9 +48,11 @@ export default defineConfig(({ command, mode }) => {
             };
             const route = output.find(
               (item) =>
-                item.type === 'chunk' && item.facadeModuleId?.endsWith('/agent/AgentRoutes.ts'),
+                item.type === 'chunk' &&
+                (item.facadeModuleId?.endsWith('/agent/AgentRoutes.ts') ||
+                  item.moduleIds.some((id) => id.endsWith('/agent/AgentRoutes.ts'))),
             );
-            if (route?.type !== 'chunk') return [applicationMarker];
+            if (route?.type !== 'chunk') throw new Error('Agent route module is missing');
             const modules = new Set<string>();
             const styles = new Set<string>();
             const visit = (file: string) => {
