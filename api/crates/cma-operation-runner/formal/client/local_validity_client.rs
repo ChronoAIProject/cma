@@ -4,7 +4,10 @@ use cma_operation_runner::agent_ownership::{
     validity_is_unpublished, validity_observe_at_span, validity_retirement_state,
     validity_signal_at_span, Validity,
 };
-use cma_operation_runner::ownership::{complete_local_work, retry_evidence_action, RetryEvidenceAction};
+use cma_operation_runner::ownership::{
+    complete_local_work, local_work_admission, local_work_release, retry_evidence_action,
+    LocalWorkAdmission, RetryEvidenceAction,
+};
 
 verus! {
 
@@ -37,6 +40,27 @@ pub fn check_complete_local_work() {
     assert(completed == Ok(41u64)); // checks local_work_completion_result with check_complete_local_work in local_validity::local_authority_rules_preserve_exact_results_and_recording
     let stale = complete_local_work(None::<u8>, 83u64);
     assert(stale is Err && stale->Err_0 is Stale);
+}
+
+pub fn check_local_work_admission(live: bool, count: usize) {
+    let first = local_work_admission(true, 0);
+    assert(first == LocalWorkAdmission::Admit(1)); // checks local_work_admission_result with check_local_work_admission in local_validity::local_work_count_preserves_admission_and_release
+    let actual = local_work_admission(live, count);
+    assert(actual is Refuse <==> !live);
+    assert(actual is Overflow <==> live && count == usize::MAX);
+    let at_limit = local_work_admission(true, usize::MAX);
+    assert(at_limit is Overflow);
+    let stale = local_work_admission(false, usize::MAX);
+    assert(stale is Refuse);
+}
+
+pub fn check_local_work_release(count: usize) {
+    let last = local_work_release(1);
+    assert(last == Some(0usize)); // checks local_work_release_result with check_local_work_release in local_validity::local_work_count_preserves_admission_and_release
+    let actual = local_work_release(count);
+    assert(actual is None <==> count == 0);
+    let empty = local_work_release(0);
+    assert(empty is None);
 }
 
 pub fn check_retry_evidence_action() {

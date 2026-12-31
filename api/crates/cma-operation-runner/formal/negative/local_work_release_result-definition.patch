@@ -1,0 +1,7 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -67,3 +67,3 @@
+     &&& (result is None <==> count == 0)
+-    &&& (result matches Some(next) ==> (next as int) + 1 == count as int)
++    &&& (result matches Some(next) ==> next as int <= count as int)
+ }

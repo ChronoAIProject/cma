@@ -4,8 +4,9 @@ use cma_operation_runner::{
         validity_observe_at_span, Slot, Validity,
     },
     ownership::{
-        complete_local_work, retry_evidence_action, AuthorityRetirementState, AuthoritySignal,
-        AuthoritySignalAction, RetryEvidenceAction,
+        complete_local_work, local_work_admission, local_work_release, retry_evidence_action,
+        AuthorityRetirementState, AuthoritySignal, AuthoritySignalAction, LocalWorkAdmission,
+        RetryEvidenceAction,
     },
 };
 use cma_sandbox_domain::ownership::OwnershipError;
@@ -59,6 +60,26 @@ fn local_authority_rules_preserve_exact_results_and_recording() {
         retry_evidence_action(None::<u8>, 1),
         RetryEvidenceAction::Refuse
     ));
+}
+
+#[test]
+fn local_work_count_preserves_admission_and_release() {
+    assert_eq!(
+        local_work_admission(false, usize::MAX),
+        LocalWorkAdmission::Refuse
+    );
+    assert_eq!(local_work_admission(true, 0), LocalWorkAdmission::Admit(1));
+    assert_eq!(
+        local_work_admission(true, usize::MAX - 1),
+        LocalWorkAdmission::Admit(usize::MAX)
+    );
+    assert_eq!(
+        local_work_admission(true, usize::MAX),
+        LocalWorkAdmission::Overflow
+    );
+    assert_eq!(local_work_release(usize::MAX), Some(usize::MAX - 1));
+    assert_eq!(local_work_release(1), Some(0));
+    assert_eq!(local_work_release(0), None);
 }
 
 #[test]

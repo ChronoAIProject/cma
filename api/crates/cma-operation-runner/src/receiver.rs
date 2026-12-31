@@ -584,6 +584,116 @@ pub enum ReceiverQuiescence<'a> {
     RetainedRuntime(ReceiverIdentity<'a>),
 }
 
+/// Rule — Only an Active Sandbox can supply an active receiver binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures active_receiver_parent_result(status, result)))]
+pub fn active_receiver_parent(status: SandboxStatus) -> bool {
+    matches!(status, SandboxStatus::Active)
+}
+
+/// Rule — The cold receiver handle must equal the native prefix, retained name, separator, and retained UID in order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cold_native_handle_result(runtime, name, uid, result)))]
+pub fn cold_native_handle_matches(runtime: &[u8], name: &[u8], uid: &[u8]) -> bool {
+    let prefix = b"agent-sandbox:";
+    if runtime.len() <= prefix.len() {
+        return false;
+    }
+    let content_len = runtime.len() - prefix.len() - 1;
+    if name.len() > content_len || uid.len() != content_len - name.len() {
+        return false;
+    }
+    let separator = prefix.len() + name.len();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= runtime.len(),
+            prefix@ == (b"agent-sandbox:")@,
+            runtime.len() as int == prefix.len() as int + name.len() as int + 1 + uid.len() as int,
+            separator as int == prefix.len() as int + name.len() as int,
+            cold_native_handle_prefix(runtime@, name@, uid@, index as int),
+        decreases runtime.len() - index
+    ))]
+    while index < runtime.len() {
+        let expected = if index < prefix.len() {
+            prefix[index]
+        } else if index < separator {
+            name[index - prefix.len()]
+        } else if index == separator {
+            b':'
+        } else {
+            uid[index - separator - 1]
+        };
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let prefix_bytes = (b"agent-sandbox:")@;
+            let with_name = prefix_bytes + name@;
+            let with_separator = with_name + seq![58u8];
+            let position = index as int;
+            assert(with_name.len() == separator);
+            assert(with_separator.len() == separator + 1);
+            assert(expected == (with_separator + uid@)[position]) by {
+                if position < prefix_bytes.len() {
+                    assert(expected == prefix_bytes[position]);
+                    assert(with_name[position] == prefix_bytes[position]);
+                    assert(with_separator[position] == with_name[position]);
+                    assert((with_separator + uid@)[position] == with_separator[position]);
+                } else if position < separator {
+                    assert(expected == name@[position - prefix_bytes.len()]);
+                    assert(with_name[position] == name@[position - prefix_bytes.len()]);
+                    assert(with_separator[position] == with_name[position]);
+                    assert((with_separator + uid@)[position] == with_separator[position]);
+                } else if position == separator {
+                    assert(expected == 58u8);
+                    assert(with_separator[position] == 58u8);
+                    assert((with_separator + uid@)[position] == with_separator[position]);
+                } else {
+                    assert(expected == uid@[position - with_separator.len()]);
+                    assert((with_separator + uid@)[position] == uid@[position - with_separator.len()]);
+                }
+            }
+            assert(expected == cold_native_handle_bytes(name@, uid@)[position]);
+        }
+        if runtime[index] != expected {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(runtime@[index as int] != cold_native_handle_bytes(name@, uid@)[index as int]);
+            }
+            return false;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(cold_native_handle_prefix(runtime@, name@, uid@, index as int + 1)) by {
+                assert forall |position: int| 0 <= position < index as int + 1 implies
+                    #[trigger] runtime@[position] == cold_native_handle_bytes(name@, uid@)[position] by {
+                    if position < index {
+                        assert(runtime@[position] == cold_native_handle_bytes(name@, uid@)[position]);
+                    }
+                }
+            }
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert(runtime@ =~= cold_native_handle_bytes(name@, uid@));
+    }
+    true
+}
+
+/// Rule — Return the exact retained runtime identity only for a Sandbox target with a nonempty runtime handle.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_sandbox_receiver_result(resource, target, result)))]
+pub fn retained_sandbox_receiver<'a>(
+    resource: ReceiverResource<'a>,
+    target: ReceiverQuiescence<'a>,
+) -> Option<ReceiverIdentity<'a>> {
+    match (resource, target) {
+        (ReceiverResource::Sandbox, ReceiverQuiescence::RetainedRuntime(identity))
+            if !identity.runtime.is_empty() =>
+        {
+            Some(identity)
+        }
+        _ => None,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ReceiverClaimIdentity<'a> {
     pub uid: &'a str,

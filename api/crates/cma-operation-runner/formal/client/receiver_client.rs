@@ -1,4 +1,7 @@
 use cma_operation_runner::receiver::{provider_object_frame_matches, receiver_claim_context_matches, ReceiverQuiescence, ReceiverResource};
+use cma_operation_runner::receiver::{
+    active_receiver_parent, cold_native_handle_matches, retained_sandbox_receiver,
+};
 use cma_operation_runner::receiver::{native_claim_request_ids_match, NativeClaimRequestIds};
 use cma_operation_runner::receiver::{native_claim_home_policy_matches, native_claim_labels_match,
     native_claim_policies_match, native_claim_secrets_match, NativeClaimHomeMode, NativeClaimHomePolicy,
@@ -44,6 +47,49 @@ use cma_operation_runner::fenced_timeout::Confirmed;
 use cma_operation_runner::receiver::image_update_takeover::prior_launch_evidence;
 
 verus! {
+
+pub fn check_active_receiver_parent(status: SandboxStatus) {
+    let active = active_receiver_parent(SandboxStatus::Active);
+    assert(active); // checks active_receiver_parent_result with check_active_receiver_parent in receiver_cases::takeover_receiver_uses_exact_parent_and_retained_identity
+    let paused = active_receiver_parent(SandboxStatus::Paused);
+    assert(!paused);
+    let actual = active_receiver_parent(status);
+    assert(actual ==> status is Active);
+}
+
+pub fn check_cold_native_handle_matches(runtime: &[u8], name: &[u8], uid: &[u8]) {
+    let empty: &[u8] = &[];
+    let missing_frame = cold_native_handle_matches(empty, empty, empty);
+    assert(!missing_frame); // checks cold_native_handle_result with check_cold_native_handle_matches in receiver_cases::cold_native_handle_preserves_exact_formatted_bytes
+    let foreign = cold_native_handle_matches(b"agent-sandbox:fixture:other", b"fixture", b"uid");
+    assert(!foreign);
+    let actual = cold_native_handle_matches(runtime, name, uid);
+    assert(actual ==> runtime@.len() == 15 + name@.len() + uid@.len());
+    assert(runtime@ =~= (b"agent-sandbox:")@ + name@ + seq![58u8] + uid@ ==> actual);
+}
+
+pub fn check_retained_sandbox_receiver(resource: ReceiverResource<'_>, target: ReceiverQuiescence<'_>) {
+    proof {
+        reveal_strlit("fixture-runtime");
+        reveal_strlit("");
+    }
+    let expected = ReceiverIdentity { runtime: "fixture-runtime", boot: "fixture-boot", home: "fixture-home" };
+    let pinned = ReceiverQuiescence::RetainedRuntime(expected);
+    let retained = retained_sandbox_receiver(ReceiverResource::Sandbox, pinned);
+    assert(retained matches Some(actual) && (actual.runtime@, actual.boot@, actual.home@) == ("fixture-runtime"@, "fixture-boot"@, "fixture-home"@)); // checks retained_sandbox_receiver_result with check_retained_sandbox_receiver in receiver_cases::takeover_receiver_uses_exact_parent_and_retained_identity
+    let agent = retained_sandbox_receiver(ReceiverResource::Agent("fixture-agent"), pinned);
+    assert(agent is None);
+    let empty = retained_sandbox_receiver(ReceiverResource::Sandbox, ReceiverQuiescence::RetainedRuntime(
+        ReceiverIdentity { runtime: "", boot: "fixture-boot", home: "fixture-home" },
+    ));
+    assert(empty is None);
+    let actual = retained_sandbox_receiver(resource, target);
+    assert(actual is Some <==> resource is Sandbox
+        && (target matches ReceiverQuiescence::RetainedRuntime(identity) && identity.runtime@.len() > 0));
+    assert(actual matches Some(observed)
+        ==> target matches ReceiverQuiescence::RetainedRuntime(original)
+            && observed.runtime@ == original.runtime@);
+}
 
 pub fn check_sandbox_worker_status(kind: MajorOpKind) {
     let retire = sandbox_worker_status(MajorOpKind::RetireSandbox);

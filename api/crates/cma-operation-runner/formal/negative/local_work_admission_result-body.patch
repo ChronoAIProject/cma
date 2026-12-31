@@ -1,0 +1,7 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -61,3 +61,3 @@
+     match count.checked_add(1) {
+-        Some(next) => LocalWorkAdmission::Admit(next),
++        Some(_) => LocalWorkAdmission::Refuse,
+         None => LocalWorkAdmission::Overflow,
