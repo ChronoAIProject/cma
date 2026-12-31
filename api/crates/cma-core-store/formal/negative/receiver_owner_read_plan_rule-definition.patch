@@ -1,0 +1,6 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules_spec.rs
+@@ -191,3 +191,2 @@
+     ) -> bool {
+-        &&& (result is Err) <==> expected as int > i64::MAX as int
+         &&& result matches Ok(compare) ==> receiver_owner_epoch_rule(observed, bound, expected, compare)

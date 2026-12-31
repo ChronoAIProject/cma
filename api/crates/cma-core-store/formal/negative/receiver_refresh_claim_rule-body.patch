@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/receiver_incarnation_readback/rules.rs
++++ b/src/sandbox_storage/receiver_incarnation_readback/rules.rs
+@@ -446,3 +446,3 @@
+     if !target_matches() {
+-        return ReceiverRefreshAction::Refuse;
++        return ReceiverRefreshAction::ReadBinding;
+     }
