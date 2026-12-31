@@ -326,9 +326,74 @@ async fn admission_replays_conflicts_counts_once_and_survives_restart() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn commits_append_gap_free_events_claim_due_work_and_count_ready_once() {
+    use mongodb::{
+        event::{command::CommandEvent, EventHandler},
+        options::ClientOptions,
+    };
+    use std::sync::Mutex;
+
     let seed = seeded("launch_commit").await;
     let public = published(&seed, "commit").await;
     let mut current = admit(&seed, &public).await;
+    let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    let reads = Arc::new(Mutex::new(Vec::new()));
+    let recorded = reads.clone();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            if let Ok(collection) = event.command.get_str("find") {
+                recorded.lock().unwrap().push((
+                    collection.to_owned(),
+                    event.command.get_document("lsid").ok().cloned(),
+                ));
+            }
+        }
+    }));
+    let client = mongodb::Client::with_options(options).unwrap();
+    let store = MongoTriggerDefinitionStore::open(&client, &seed.database, seed.profiles.clone())
+        .await
+        .unwrap();
+    reads.lock().unwrap().clear();
+    let other = SubjectId::new("unrelated-launch-reader");
+    assert_eq!(
+        store.launch_events(&current.id, &other, 0, 0).await,
+        Err(LaunchStoreError::InvalidCursor)
+    );
+    assert!(reads.lock().unwrap().is_empty());
+    assert_eq!(
+        store.launch_events(&current.id, &other, 0, 1).await,
+        Err(LaunchStoreError::NotFound)
+    );
+    {
+        let mut reads = reads.lock().unwrap();
+        assert_eq!(reads.len(), 1);
+        assert_eq!(reads[0].0, LAUNCHES);
+        reads.clear();
+    }
+    assert_eq!(
+        store
+            .launch_events(&current.id, &current.owner, 0, 1)
+            .await
+            .unwrap()
+            .first()
+            .map(|event| event.seq),
+        Some(1)
+    );
+    {
+        let reads = reads.lock().unwrap();
+        assert_eq!(
+            reads.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(),
+            [
+                LAUNCHES,
+                super::launches::INPUT_PROTOCOLS,
+                crate::store::trigger_first_messages::COLLECTION,
+                LAUNCH_EVENTS,
+            ]
+        );
+        assert!(reads[0].1.is_some());
+        assert!(reads.iter().all(|(_, session)| session == &reads[0].1));
+    }
     let expected = current.revision;
     current
         .start(LaunchConfirmation {

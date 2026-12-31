@@ -106,4 +106,13 @@ pub fn check_event_history_head(head: u64) {
     let zero = event_history_head_count(0);
     assert(zero == Some(0));
 }
+
+pub fn check_owned_event_head(head: u64) {
+    let absent = require_owned_event_head(None, 19u8);
+    assert(absent == Err(19u8)); // checks owned_event_head_result with check_owned_event_head in launch_event_page_bounds_preserve_the_limit_and_cursor
+    let empty = require_owned_event_head(Some(0), 19u8);
+    assert(empty == Ok(0));
+    let exact = require_owned_event_head(Some(head), 19u8);
+    assert(exact == Ok(head));
+}
 }

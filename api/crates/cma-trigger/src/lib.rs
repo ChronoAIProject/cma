@@ -12,6 +12,7 @@ pub mod authority;
 pub mod discovery;
 mod domain;
 pub mod guild_shares;
+pub mod launch_event_snapshot;
 pub mod launch_home_transfer;
 pub mod launch_home_transfer_rules;
 pub mod launch_store_document_rules;

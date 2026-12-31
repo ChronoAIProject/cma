@@ -1,4 +1,5 @@
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_trigger::launch_store_event_log as event_log;
 use layer2_core::trigger_domain::{
     Launch, LaunchAdmission, LaunchAdmissionPolicy, LaunchAdmissionResult, LaunchEvent,
     LaunchState, LaunchStoreError,
@@ -12,7 +13,6 @@ use crate::store::sandbox_mongo::{
 
 use super::counters::{self, CounterError, CounterUpdate};
 use super::documents::{event_document, launch_document, StoredLaunch};
-use super::event_log;
 use super::queries::{self, ReadError};
 use super::transactions;
 use super::validation;
@@ -192,7 +192,7 @@ async fn admit_once(
     {
         return Err(AttemptError::Domain(LaunchStoreError::Duplicate));
     }
-    if event_log::exists_in_session(store, &launch.id, session)
+    if event_log::exists_in_session(&store.launch_data.events, &launch.id, session)
         .await
         .map_err(AttemptError::from)?
     {
@@ -346,9 +346,13 @@ async fn reconcile(
 ) -> Result<LaunchAdmissionResult, LaunchStoreError> {
     let mut session = transactions::snapshot_session(store, at).await?;
     let launch = queries::snapshot_launch(store, &receipt.launch.launch.id, &mut session).await?;
-    let events_match =
-        event_log::snapshot_matches(store, &receipt.launch.launch, &receipt.events, &mut session)
-            .await?;
+    let events_match = event_log::snapshot_matches(
+        &store.launch_data.events,
+        &receipt.launch.launch,
+        &receipt.events,
+        &mut session,
+    )
+    .await?;
     let trigger_matches = counters::snapshot_matches(store, &receipt.trigger, &mut session).await?;
     if launch.as_ref() == Some(&receipt.launch) && events_match && trigger_matches {
         return Ok(LaunchAdmissionResult::Created(

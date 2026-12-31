@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use cma_trigger::launch_store_event_log as event_log;
 use layer2_core::ids::{
     LaunchId, PlacementId, PublicTriggerId, ServiceHandoffId, SubjectId, TriggerId,
 };
@@ -13,7 +14,7 @@ use mongodb::ClientSession;
 
 use super::documents::{read_handoff, read_launch, StoredLaunch};
 use super::{corrupt, unavailable, MongoTriggerDefinitionStore};
-use super::{event_log, input_protocol};
+use super::input_protocol;
 
 pub(super) async fn snapshot_launch(
     store: &MongoTriggerDefinitionStore,
@@ -85,7 +86,7 @@ pub(super) async fn by_command(
     let mut launch = decode_command(document.as_ref(), owner, public_id, command_key_hash)?;
     if let Some(launch) = &mut launch {
         input_protocol::verify_snapshot(store, launch, &mut session).await?;
-        event_log::verify_snapshot(store, launch, &mut session).await?;
+        event_log::verify_snapshot(&store.launch_data.events, launch, &mut session).await?;
     }
     Ok(launch)
 }
@@ -419,7 +420,7 @@ pub(super) async fn command_in_session(
         .map_err(ReadError::Domain)?;
     if let Some(launch) = &mut launch {
         input_protocol::verify_in_session(store, launch, session).await?;
-        event_log::verify_in_session(store, launch, session).await?;
+        event_log::verify_in_session(&store.launch_data.events, launch, session).await?;
     }
     Ok(launch)
 }

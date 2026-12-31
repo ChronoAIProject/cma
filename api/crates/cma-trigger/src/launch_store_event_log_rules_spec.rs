@@ -61,4 +61,11 @@ pub open spec fn event_history_head_result(head: u64, count: Option<usize>) -> b
     &&& (count is Some) == (head as int <= usize::MAX as int)
     &&& count is Some ==> count->0 as int == head as int
 }
+
+pub open spec fn owned_event_head_result<E>(
+    observed: Option<u64>, missing: E, result: Result<u64, E>,
+) -> bool {
+    &&& observed is Some ==> result == Ok(observed->0)
+    &&& observed is None ==> result == Err(missing)
+}
 }

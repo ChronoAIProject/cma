@@ -1,71 +1,22 @@
-//! Open the existing Launch snapshots and delegate event-log operations.
+//! Read an event page only after locating the owned Launch in the same snapshot.
 
-use cma_trigger::launch_store_event_log;
-use layer2_core::ids::{LaunchId, SubjectId};
-use layer2_core::trigger_domain::{Launch, LaunchEvent, LaunchStoreError};
-use mongodb::ClientSession;
+use layer2_core::ids::LaunchId;
+use layer2_core::trigger_domain::{LaunchEvent, LaunchStoreError};
+use mongodb::bson::Document;
+use mongodb::{ClientSession, Collection};
 
-use super::queries::{self, ReadError};
-use super::{unavailable, MongoTriggerDefinitionStore};
+use crate::launch_store_event_log;
+use crate::launch_store_event_log_rules::require_owned_event_head;
 
-pub(super) async fn events(
-    store: &MongoTriggerDefinitionStore,
+// formal: core — Require the exact owned Launch event head before reading its history. | launch_store_event_log_rules::require_owned_event_head
+pub async fn read(
+    events: &Collection<Document>,
     id: &LaunchId,
-    owner: &SubjectId,
+    owned_head: Option<u64>,
     after: u64,
     limit: u16,
+    session: &mut ClientSession,
 ) -> Result<Vec<LaunchEvent>, LaunchStoreError> {
-    launch_store_event_log::validate_limit(limit)?;
-    let mut session = store
-        .client
-        .start_session()
-        .snapshot(true)
-        .await
-        .map_err(unavailable)?;
-    let launch = queries::snapshot_owned_launch(store, id, owner, &mut session)
-        .await?
-        .ok_or(LaunchStoreError::NotFound)?;
-    launch_store_event_log::events(
-        &store.launch_data.events,
-        id,
-        launch.event_head,
-        after,
-        limit,
-        &mut session,
-    )
-    .await
-}
-
-pub(super) async fn verify_snapshot(
-    store: &MongoTriggerDefinitionStore,
-    launch: &Launch,
-    session: &mut ClientSession,
-) -> Result<(), LaunchStoreError> {
-    launch_store_event_log::verify_snapshot(&store.launch_data.events, launch, session).await
-}
-
-pub(super) async fn verify_in_session(
-    store: &MongoTriggerDefinitionStore,
-    launch: &Launch,
-    session: &mut ClientSession,
-) -> Result<(), ReadError> {
-    launch_store_event_log::verify_in_session(&store.launch_data.events, launch, session).await
-}
-
-pub(super) async fn exists_in_session(
-    store: &MongoTriggerDefinitionStore,
-    id: &LaunchId,
-    session: &mut ClientSession,
-) -> Result<bool, ReadError> {
-    launch_store_event_log::exists_in_session(&store.launch_data.events, id, session).await
-}
-
-pub(super) async fn snapshot_matches(
-    store: &MongoTriggerDefinitionStore,
-    launch: &Launch,
-    expected: &[LaunchEvent],
-    session: &mut ClientSession,
-) -> Result<bool, LaunchStoreError> {
-    launch_store_event_log::snapshot_matches(&store.launch_data.events, launch, expected, session)
-        .await
+    let head = require_owned_event_head(owned_head, LaunchStoreError::NotFound)?;
+    launch_store_event_log::events(events, id, head, after, limit, session).await
 }

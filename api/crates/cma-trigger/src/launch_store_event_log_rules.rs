@@ -118,3 +118,13 @@ pub fn event_history_head_count(head: u64) -> Option<usize> {
         None
     }
 }
+
+
+// Rule — Preserve the exact retained event head or refuse a missing owned Launch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owned_event_head_result(observed, missing, result)))]
+pub fn require_owned_event_head<E>(observed: Option<u64>, missing: E) -> Result<u64, E> {
+    match observed {
+        Some(head) => Ok(head),
+        None => Err(missing),
+    }
+}

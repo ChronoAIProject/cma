@@ -21,7 +21,6 @@ mod claims;
 mod commits;
 mod counters;
 pub(in crate::store) use due::filter as due_filter;
-mod event_log;
 mod handoffs;
 pub(super) mod input_protocol;
 mod queries;
@@ -294,7 +293,23 @@ impl LaunchStore for MongoTriggerDefinitionStore {
         after: u64,
         limit: u16,
     ) -> Result<Vec<LaunchEvent>, LaunchStoreError> {
-        event_log::events(self, id, owner, after, limit).await
+        cma_trigger::launch_store_event_log::validate_limit(limit)?;
+        let mut session = self
+            .client
+            .start_session()
+            .snapshot(true)
+            .await
+            .map_err(unavailable)?;
+        let launch = queries::snapshot_owned_launch(self, id, owner, &mut session).await?;
+        cma_trigger::launch_event_snapshot::read(
+            &self.launch_data.events,
+            id,
+            launch.map(|launch| launch.event_head),
+            after,
+            limit,
+            &mut session,
+        )
+        .await
     }
 
     async fn due_launches(&self, now: &str, limit: u16) -> Result<Vec<LaunchId>, LaunchStoreError> {

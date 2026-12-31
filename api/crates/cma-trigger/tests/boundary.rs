@@ -97,12 +97,26 @@ fn publisher_erasure_evidence_requires_the_exact_revision() {
 #[test]
 fn launch_event_page_bounds_preserve_the_limit_and_cursor() {
     use cma_trigger::launch_store_event_log::validate_limit;
-    use cma_trigger::launch_store_event_log_rules::event_page_count;
+    use cma_trigger::launch_store_event_log_rules::{
+        event_page_count, require_owned_event_head,
+    };
     use layer2_core::trigger_domain::LaunchStoreError;
 
     assert_eq!(validate_limit(0), Err(LaunchStoreError::InvalidCursor));
     assert_eq!(validate_limit(200), Ok(()));
     assert_eq!(validate_limit(201), Err(LaunchStoreError::InvalidCursor));
+    assert_eq!(
+        require_owned_event_head(None, LaunchStoreError::NotFound),
+        Err(LaunchStoreError::NotFound)
+    );
+    assert_eq!(
+        require_owned_event_head(Some(0), LaunchStoreError::NotFound),
+        Ok(0)
+    );
+    assert_eq!(
+        require_owned_event_head(Some(17), LaunchStoreError::NotFound),
+        Ok(17)
+    );
     assert_eq!(event_page_count(17, 10, 3), Some(3));
     assert_eq!(event_page_count(17, 10, 200), Some(7));
     assert_eq!(event_page_count(17, 17, 3), Some(0));

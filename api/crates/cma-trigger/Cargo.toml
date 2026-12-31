@@ -106,6 +106,8 @@ items = [
 check = "exports"
 text = "Read and verify Launch events in the caller's MongoDB snapshot or transaction."
 items = [
+    "launch_event_snapshot",
+    "launch_event_snapshot::read",
     "launch_store_event_log",
     "launch_store_event_log::ReadError",
     "launch_store_event_log::ReadError::Domain",
@@ -119,6 +121,7 @@ items = [
     "launch_store_event_log::verify_in_session",
     "launch_store_event_log::verify_snapshot",
     "launch_store_event_log_rules",
+    "launch_store_event_log_rules::require_owned_event_head",
     "launch_store_event_log_rules::event_page_count",
     "launch_store_event_log_rules::event_page_limit_valid",
     "launch_store_event_log_rules::event_history_count_matches",
