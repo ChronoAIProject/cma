@@ -1,0 +1,9 @@
+--- a/src/containment_spec.rs
++++ b/src/containment_spec.rs
+@@ -5,4 +5,4 @@
+ ) -> bool {
+-    retain <==> exists |i: int| 0 <= i < observed@.len()
+-        && crate::ownership::owner_identity_result(#[trigger] observed@[i], owner, true)
++    (exists |i: int| 0 <= i < observed@.len()
++        && crate::ownership::owner_identity_result(#[trigger] observed@[i], owner, true)) ==> retain
+ }

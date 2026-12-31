@@ -1,7 +1,7 @@
 //! Receiver retirement timing and ownership cleanup.
 
 use crate::agent_ownership::{Authority, OwnershipCoordinator, OwnershipError, OwnershipToken, RetirementIntent};
-use crate::ownership::same_owner;
+use crate::ownership::{same_owner, OwnerIdentity};
 use crate::receiver::{
     cooperative_retirement_eligible, receiver_retry_batch, retirement_grace_elapsed,
     retirement_timer_action, PresentReceiver, RetirementTimerAction, RETRIES_PER_PASS,
@@ -22,6 +22,24 @@ use tokio::time::Instant;
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("containment_spec.rs");
+
+/// Rule — Retain a timer only when an observed owner has the same Agent, instance, epoch and protocol.
+#[cfg_attr(verus_keep_ghost, verus_spec(retain => ensures retain_retirement_timer_result(owner, observed, retain)))]
+pub fn retain_retirement_timer(owner: OwnerIdentity<'_>, observed: &[OwnerIdentity<'_>]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= observed.len(),
+            forall |i: int| 0 <= i < index ==> !crate::ownership::owner_identity_result(#[trigger] observed@[i], owner, true),
+        decreases observed.len() - index,
+    ))]
+    while index < observed.len() {
+        if same_owner(observed[index], owner) {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
 
 #[derive(Default)]
 pub struct IntentTimes {
@@ -87,13 +105,21 @@ impl IntentTimes {
         }
     }
 
-    // formal: core — Keep timer entries that still belong to the observed ownership set. | ownership::same_owner
+    // formal: core — Remove only entries the checked ownership set does not retain. | containment::retain_retirement_timer
     pub fn retain(&mut self, owned: &[Arc<Authority>]) {
-        self.entries.retain(|_, entry| {
-            owned.iter().any(|authority| {
-                same_owner(authority.token.identity(), entry.token.identity())
-            })
-        });
+        let observed: Vec<_> = owned
+            .iter()
+            .map(|authority| authority.token.identity())
+            .collect();
+        let mut removed = Vec::new();
+        for (agent_id, entry) in &self.entries {
+            if !retain_retirement_timer(entry.token.identity(), &observed) {
+                removed.push(agent_id.clone());
+            }
+        }
+        for agent_id in removed {
+            self.entries.remove(&agent_id);
+        }
     }
 }
 
@@ -343,6 +369,54 @@ mod tests {
         assert!(!times.eligible(&next, inactive, true, Instant::now));
         assert!(!times.eligible(&next, inactive, true, minute_ago));
         assert_eq!(times.timed_owner(&next.token.agent_id), Some(&next.token));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn prune_stale_timers_without_resetting_confirmed_owners() {
+        let now = Instant::now();
+        let expires = now + Duration::from_secs(240);
+        let owned = Authority::new(
+            OwnershipToken {
+                agent_id: AgentId("retained".into()),
+                instance_id: "manager".into(),
+                epoch: 1,
+                protocol: PROTOCOL_VERSION,
+            },
+            expires,
+        );
+        let stale = Authority::new(
+            OwnershipToken {
+                agent_id: AgentId("stale".into()),
+                ..owned.token.clone()
+            },
+            expires,
+        );
+        let replacement = Authority::new(
+            OwnershipToken {
+                epoch: 2,
+                ..stale.token.clone()
+            },
+            expires,
+        );
+
+        let mut times = IntentTimes::default();
+        for authority in [&owned, &stale] {
+            for intent in [RetirementIntent::Inactive, RetirementIntent::Cooperative] {
+                assert!(!times.eligible(authority, intent, true, Instant::now));
+            }
+        }
+        tokio::time::advance(Duration::from_secs(60)).await;
+        times.retain(&[replacement, owned.clone()]);
+
+        assert_eq!(times.timed_owner(&stale.token.agent_id), None);
+        let retained = &times.entries[&owned.token.agent_id];
+        assert_eq!(retained.token, owned.token);
+        assert_eq!(retained.inactive, Some(now));
+        assert_eq!(retained.cooperative, Some(now));
+        assert!(times.eligible(&owned, RetirementIntent::Inactive, true, Instant::now));
+        assert!(times.eligible(&owned, RetirementIntent::Cooperative, true, Instant::now));
+        times.retain(&[]);
+        assert_eq!(times.timed_owner(&owned.token.agent_id), None);
     }
 
     #[tokio::test(start_paused = true)]

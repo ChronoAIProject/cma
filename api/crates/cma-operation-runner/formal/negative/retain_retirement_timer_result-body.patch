@@ -1,0 +1,7 @@
+--- a/src/containment.rs
++++ b/src/containment.rs
+@@ -36,3 +36,3 @@
+         if same_owner(observed[index], owner) {
+-            return true;
++            return index == 0;
+         }

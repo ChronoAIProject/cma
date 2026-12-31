@@ -1467,6 +1467,7 @@ items = [
     "containment::IntentTimes::eligible",
     "containment::IntentTimes::remove",
     "containment::IntentTimes::retain",
+    "containment::retain_retirement_timer",
     "containment::IntentTimes::timed_owner",
     "containment::cooperative_eligibility",
     "containment::RetirementStart",
