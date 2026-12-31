@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage_spec.rs
++++ b/src/allocation_bucket_coverage_spec.rs
+@@ -27,1 +27,1 @@
+-    result <==> has_continuity
++    result ==> has_continuity

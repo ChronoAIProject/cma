@@ -664,10 +664,30 @@ fn validate_contribution_shape(c: &Contribution, start: u64, end: u64) -> Result
         decreases c.facts.len() as int - i
     ))]
     while i < c.facts.len() {
-        require(
-            utf8_before(&c.facts[i - 1], &c.facts[i]),
-            "invalid_contribution",
-        )?;
+        let ordered = utf8_before(&c.facts[i - 1], &c.facts[i]);
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            let facts = c.facts@;
+            let at = i as int;
+            if ordered {
+                assert(contribution_fact_prefix(facts, at + 1)) by {
+                    assert forall |j: int| 1 <= j < at + 1 implies
+                        lex_before(encode_utf8(facts[j - 1]@), encode_utf8((#[trigger] facts[j])@))
+                    by {
+                        if j < at {
+                            assert(contribution_fact_prefix(facts, at));
+                        }
+                    }
+                }
+            } else {
+                assert(!contribution_fact_prefix(facts, facts.len() as int)) by {
+                    if contribution_fact_prefix(facts, facts.len() as int) {
+                        assert(lex_before(encode_utf8(facts[at - 1]@), encode_utf8(facts[at]@)));
+                    }
+                }
+            }
+        }
+        require(ordered, "invalid_contribution")?;
         i += 1;
     }
     require(

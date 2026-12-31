@@ -19,3 +19,5 @@ pub use crate::sandbox_metrics::allocation::revision_chain::RevisionChain;
 pub mod allocation_midnight {
     pub use crate::sandbox_metrics::allocation::midnight::*;
 }
+
+pub use crate::allocation_bucket_coverage::*;

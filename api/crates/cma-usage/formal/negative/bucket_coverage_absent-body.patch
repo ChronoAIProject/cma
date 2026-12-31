@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage.rs
++++ b/src/allocation_bucket_coverage.rs
+@@ -549,1 +549,1 @@
+-    !record_present && !digest_present
++    !record_present || !digest_present

@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage_spec.rs
++++ b/src/allocation_bucket_coverage_spec.rs
+@@ -221,1 +221,1 @@
+-    result <==> exists |i: int| 0 <= i < events.len() && #[trigger] events[i].started_at < observed
++    result ==> exists |i: int| 0 <= i < events.len() && #[trigger] events[i].started_at < observed

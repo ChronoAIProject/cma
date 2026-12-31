@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage_spec.rs
++++ b/src/allocation_bucket_coverage_spec.rs
+@@ -4,1 +4,1 @@
+-    if day <= requested_start { result == Ok(()) } else { result == Err(MetricsError::Unavailable) }
++    if day <= requested_start { result == Ok(()) } else { result == Ok(()) || result == Err(MetricsError::Unavailable) }

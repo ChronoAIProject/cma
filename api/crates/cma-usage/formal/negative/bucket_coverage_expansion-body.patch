@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage.rs
++++ b/src/allocation_bucket_coverage.rs
+@@ -401,1 +401,1 @@
+-    output
++    Vec::new()

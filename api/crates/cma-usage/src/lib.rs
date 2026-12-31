@@ -3,6 +3,9 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod allocated_evidence;
+
+#[allow(dead_code, reason = "used by reporting storage")]
+mod allocation_bucket_coverage;
 mod capacity_request;
 mod completeness_uuid;
 #[allow(dead_code, reason = "used by the reporting storage feature")]

@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage_spec.rs
++++ b/src/allocation_bucket_coverage_spec.rs
+@@ -176,1 +176,1 @@
+-        && result[i].revision == events[i].revision
++        && result[i].revision <= events[i].revision

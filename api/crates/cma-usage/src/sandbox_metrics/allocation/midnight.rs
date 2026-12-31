@@ -1,4 +1,5 @@
 use crate::sandbox_usage::UsageEventKind;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -8,7 +9,6 @@ include!("midnight_spec.rs");
 
 /// The revision and the original, unclipped interval observed in the ledger.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RevisionEdge {
     pub revision: u64,
@@ -36,7 +36,6 @@ pub fn start_event(from: u64, to: u64, created_at: u64, start: u64, end: u64) ->
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RevisionSpan {
     pub first: Option<RevisionEdge>,
@@ -90,7 +89,6 @@ pub fn tail_anchored(last: Option<RevisionEdge>, revision: u64) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(not(verus_keep_ghost), derive(serde::Serialize, serde::Deserialize))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Continuity {
     pub boundary: u64,
@@ -100,6 +98,138 @@ pub struct Continuity {
     pub with_start: RevisionSpan,
     pub at_start: RevisionSpan,
     pub tail_revision: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename = "RevisionEdge")]
+struct RevisionEdgeWire {
+    revision: u64,
+    start: u64,
+    end: u64,
+}
+
+impl From<RevisionEdge> for RevisionEdgeWire {
+    // formal: no decision — Project the original edge fields to the wire record.
+    fn from(edge: RevisionEdge) -> Self {
+        Self {
+            revision: edge.revision,
+            start: edge.start,
+            end: edge.end,
+        }
+    }
+}
+
+impl From<RevisionEdgeWire> for RevisionEdge {
+    // formal: no decision — Restore each original edge field.
+    fn from(wire: RevisionEdgeWire) -> Self {
+        Self {
+            revision: wire.revision,
+            start: wire.start,
+            end: wire.end,
+        }
+    }
+}
+
+impl Serialize for RevisionEdge {
+    // formal: no decision — Encode each original RevisionEdge field through its wire record.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        RevisionEdgeWire::from(*self).serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for RevisionEdge {
+    // formal: no decision — Restore the original RevisionEdge fields from its wire record.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        RevisionEdgeWire::deserialize(deserializer).map(Into::into)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename = "RevisionSpan")]
+struct RevisionSpanWire {
+    first: Option<RevisionEdgeWire>,
+    last: Option<RevisionEdgeWire>,
+    broken: bool,
+}
+
+impl From<RevisionSpan> for RevisionSpanWire {
+    // formal: no decision — Project the original optional edges and broken flag.
+    fn from(span: RevisionSpan) -> Self {
+        Self {
+            first: span.first.map(Into::into),
+            last: span.last.map(Into::into),
+            broken: span.broken,
+        }
+    }
+}
+
+impl From<RevisionSpanWire> for RevisionSpan {
+    // formal: no decision — Restore the original optional edges and broken flag.
+    fn from(wire: RevisionSpanWire) -> Self {
+        Self {
+            first: wire.first.map(Into::into),
+            last: wire.last.map(Into::into),
+            broken: wire.broken,
+        }
+    }
+}
+
+impl Serialize for RevisionSpan {
+    // formal: no decision — Encode each original RevisionSpan field through its wire record.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        RevisionSpanWire::from(*self).serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for RevisionSpan {
+    // formal: no decision — Restore the original RevisionSpan fields from its wire record.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        RevisionSpanWire::deserialize(deserializer).map(Into::into)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename = "Continuity")]
+struct ContinuityWire {
+    boundary: u64,
+    from: u64,
+    to: u64,
+    observed: RevisionSpanWire,
+    with_start: RevisionSpanWire,
+    at_start: RevisionSpanWire,
+    tail_revision: Option<u64>,
+}
+
+impl Serialize for Continuity {
+    // formal: no decision — Encode every original continuity field in wire order.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        ContinuityWire {
+            boundary: self.boundary,
+            from: self.from,
+            to: self.to,
+            observed: self.observed.into(),
+            with_start: self.with_start.into(),
+            at_start: self.at_start.into(),
+            tail_revision: self.tail_revision,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Continuity {
+    // formal: no decision — Restore each original continuity field from the wire record.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = ContinuityWire::deserialize(deserializer)?;
+        Ok(Self {
+            boundary: wire.boundary,
+            from: wire.from,
+            to: wire.to,
+            observed: wire.observed.into(),
+            with_start: wire.with_start.into(),
+            at_start: wire.at_start.into(),
+            tail_revision: wire.tail_revision,
+        })
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

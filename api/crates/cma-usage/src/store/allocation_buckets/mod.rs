@@ -131,63 +131,48 @@ impl DayBucket {
         Ok(true)
     }
 
+    // formal: core — Project the original stored and live revision and lifecycle flags. | allocation_bucket_coverage::baseline_change
     fn baseline_matches(&self, revision: u64, complete_lifecycle: bool) -> Result<bool> {
-        if self.complete_lifecycle == complete_lifecycle {
-            return Ok(true);
-        }
-        // The supported rebaseline writer excludes an uncertain ledger tail.
-        // That forward transition invalidates prepared coverage, not identity.
-        if self.complete_lifecycle && !complete_lifecycle && self.revision < revision {
-            return Ok(false);
-        }
-        Err(MetricsError::Unavailable)
+        crate::allocation_bucket_coverage::baseline_change(
+            (self.revision, self.complete_lifecycle),
+            (revision, complete_lifecycle),
+        )
     }
 
+    // formal: core — Project the stored source row and pass the live row to the proved source decision before checking historical coverage. | allocation_bucket_coverage::historical_coverage
     pub fn validate_source(&self, state: &SandboxUsage) -> Result<bool> {
-        if self.sandbox_id != state.sandbox_id.as_str()
-            || self.owner != state.owner.as_str()
-            || self.created_at != state.created_at
-            || self.tracking_started_at != state.tracking_started_at
-        {
-            return Err(MetricsError::Unavailable);
+        use crate::allocation_bucket_coverage::{
+            historical_coverage, retained_source, AllocationSource, RetainedCoverage,
+        };
+        let bucket = RetainedCoverage {
+            source: AllocationSource {
+                sandbox: &self.sandbox_id,
+                owner: &self.owner,
+                created: self.created_at,
+                tracking: self.tracking_started_at,
+                observed: self.last_observed_at,
+                revision: self.revision,
+                sequence: self.source_seq,
+                source_revision: self.source_revision,
+                complete_lifecycle: self.complete_lifecycle,
+                allocation: &self.allocation,
+            },
+            projected_tail: self.total.projection.period.projected_tail_seconds,
+        };
+        if let Some(reusable) = retained_source(&bucket, state)? {
+            return Ok(reusable);
         }
-        let baseline_matches = self.baseline_matches(state.revision, state.complete_lifecycle)?;
-        if self.revision == state.revision {
-            if self.source_seq != state.source_seq
-                || self.source_revision != state.source_revision
-                || self.last_observed_at != state.last_observed_at
-                || self.allocation != state.allocation
-            {
-                return Err(MetricsError::Unavailable);
-            }
-            return Ok(self.total.projection.period.projected_tail_seconds == 0
-                || state.current_allocation() == state.allocation);
-        }
-        if self.revision < state.revision
-            && (self.last_observed_at > state.last_observed_at
-                || self.source_seq > state.source_seq
-                || self.source_revision > state.source_revision)
-        {
-            return Err(MetricsError::Unavailable);
-        }
-        if !baseline_matches {
-            return Ok(false);
-        }
-        // observe_inner appends at the prior last_observed_at; rebaseline only
-        // moves that boundary forward. A fully queried closed day therefore
-        // remains exact even when its historical unknown/gap values are nonzero.
-        // The baseline checks above still refuse a change in tracking semantics.
-        let closed = self.last_observed_at >= self.day + DAY
-            && (self.total.range.to == self.day + DAY
-                || self
-                    .boundary
-                    .as_ref()
-                    .is_some_and(|input| input.queried_to == self.day + DAY));
-        Ok(self.revision < state.revision
-            && self.last_observed_at <= state.last_observed_at
-            && (self.last_observed_at > self.day || state.created_at >= self.day)
-            && (self.total.projection.period.complete || closed)
-            && self.total.projection.period.projected_tail_seconds == 0)
+        Ok(historical_coverage(
+            &bucket,
+            state,
+            Range {
+                from: self.day,
+                to: self.day + DAY,
+            },
+            self.total.range.to,
+            self.boundary.as_ref().map(|input| input.queried_to),
+            self.total.projection.period.complete,
+        ))
     }
 }
 

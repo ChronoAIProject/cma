@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage.rs
++++ b/src/allocation_bucket_coverage.rs
+@@ -556,1 +556,1 @@
+-    if actual == expected {
++    if actual != expected {

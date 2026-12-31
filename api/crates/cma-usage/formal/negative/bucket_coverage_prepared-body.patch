@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage.rs
++++ b/src/allocation_bucket_coverage.rs
+@@ -53,1 +53,1 @@
+-            boundary.queried_to == day_end && (stored == live_revision || observed >= day_end)
++            boundary.queried_to == day_end && observed >= day_end

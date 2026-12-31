@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage_spec.rs
++++ b/src/allocation_bucket_coverage_spec.rs
+@@ -200,1 +200,1 @@
+-    if admissible { result == Ok(()) } else { result == Err(MetricsError::Unavailable) }
++    if admissible { result == Ok(()) } else { result.is_err() || result == Ok(()) }

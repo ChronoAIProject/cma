@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage_spec.rs
++++ b/src/allocation_bucket_coverage_spec.rs
+@@ -42,1 +42,1 @@
+-    &&& result matches Some(revision) ==> revision == stored
++    &&& result matches Some(revision) ==> revision <= live_revision

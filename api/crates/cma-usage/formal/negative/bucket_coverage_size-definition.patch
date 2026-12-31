@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage_spec.rs
++++ b/src/allocation_bucket_coverage_spec.rs
+@@ -235,1 +235,1 @@
+-    if byte_len <= 2_097_152 { result == Ok(()) } else { result == Err(MetricsError::Busy) }
++    if byte_len < 2_097_152 { result == Ok(()) } else { result == Err(MetricsError::Busy) || result == Ok(()) }

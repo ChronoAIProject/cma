@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage_spec.rs
++++ b/src/allocation_bucket_coverage_spec.rs
+@@ -128,1 +128,1 @@
+-    result <==> day < end
++    day < end ==> result

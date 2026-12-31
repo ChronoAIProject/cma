@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage.rs
++++ b/src/allocation_bucket_coverage.rs
+@@ -107,1 +107,1 @@
+-    Some(stored)
++    Some(live_revision)

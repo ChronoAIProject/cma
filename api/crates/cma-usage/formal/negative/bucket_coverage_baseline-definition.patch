@@ -1,0 +1,9 @@
+--- a/src/allocation_bucket_coverage_spec.rs
++++ b/src/allocation_bucket_coverage_spec.rs
+@@ -48,5 +48,1 @@
+-    &&& (result == Ok(true)) <==> stored.1 == live.1
+-    &&& (result == Ok(false)) <==> stored.1 && !live.1 && stored.0 < live.0
+-    &&& (result == Err(MetricsError::Unavailable)) <==>
+-        stored.1 != live.1 && (!stored.1 || live.1 || stored.0 >= live.0)
+-    &&& result.is_ok() || result == Err(MetricsError::Unavailable)
++    if stored.1 == live.1 { result == Ok(true) } else { result == Ok(false) || result == Err(MetricsError::Unavailable) }

@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage.rs
++++ b/src/allocation_bucket_coverage.rs
+@@ -33,1 +33,1 @@
+-    if requested.from < day.from || requested.to > day.to || requested.from >= requested.to {
++    if requested.from < day.from || requested.to > day.to || requested.from > requested.to {

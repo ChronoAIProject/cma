@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage.rs
++++ b/src/allocation_bucket_coverage.rs
+@@ -117,1 +117,1 @@
+-    if stored.1 && !live.1 && stored.0 < live.0 {
++    if stored.1 && !live.1 && stored.0 <= live.0 {

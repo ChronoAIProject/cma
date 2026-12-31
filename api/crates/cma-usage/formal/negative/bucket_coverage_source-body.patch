@@ -1,0 +1,4 @@
+--- a/src/allocation_bucket_coverage.rs
++++ b/src/allocation_bucket_coverage.rs
+@@ -150,1 +150,0 @@
+-        || stored.owner != live.owner.0.as_str()

@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage_spec.rs
++++ b/src/allocation_bucket_coverage_spec.rs
+@@ -215,1 +215,1 @@
+-    result <==> valid_appended(events, state, prior_revision)
++    !result ==> !valid_appended(events, state, prior_revision)

@@ -1,0 +1,5 @@
+--- a/src/allocation_bucket_coverage_spec.rs
++++ b/src/allocation_bucket_coverage_spec.rs
+@@ -94,1 +94,1 @@
+-        result == Err(MetricsError::Unavailable)
++        result == Err(MetricsError::Unavailable) || result == Ok(Some(false))

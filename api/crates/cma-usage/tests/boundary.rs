@@ -1211,3 +1211,5 @@ fn platform_evaluation_preserves_closure_order_and_revision_fences() {
     assert_eq!(ledger.settings_revision, 3);
     assert_eq!(ledger.evaluated_at, now);
 }
+
+mod allocation_bucket_coverage;
