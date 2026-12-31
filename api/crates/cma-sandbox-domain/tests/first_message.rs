@@ -131,3 +131,36 @@ fn retained_trigger_binding_keeps_its_wire_fields_and_onboarding_key() {
     wire["unknown"] = json!(true);
     assert!(serde_json::from_value::<TriggerFirstMessageBinding>(wire).is_err());
 }
+
+#[test]
+fn first_message_startup_validates_before_replay_or_mutation() {
+    let at = "2026-01-02T03:04:05Z";
+    let later = "2026-01-02T03:04:06Z";
+    let mut message = FirstMessageRecord::new("creation-1", "hello", at).unwrap();
+    message.fail_startup(later.into()).unwrap();
+    assert_eq!(message.state, FirstMessageDelivery::Failed);
+    assert_eq!(message.failed_at.as_deref(), Some(later));
+    let failure = message.failure.as_ref().unwrap();
+    assert_eq!(failure.code, "agent_startup_failed");
+    assert!(!failure.retryable);
+    let failed = message.clone();
+    message.fail_startup(at.into()).unwrap();
+    assert_eq!(message, failed);
+
+    message.text.clear();
+    let invalid = message.clone();
+    assert_eq!(
+        message.fail_startup(at.into()),
+        Err(SandboxModelError::invalid_value("agent.conversation.first_message"))
+    );
+    assert_eq!(message, invalid);
+
+    let mut attempted = FirstMessageRecord::new("creation-1", "hello", at).unwrap();
+    attempted.fence_dispatch_for(2, 3, 4, at.into()).unwrap();
+    let original = attempted.clone();
+    assert_eq!(
+        attempted.fail_startup(later.into()),
+        Err(SandboxModelError::invalid_value("first_message.startup_failure"))
+    );
+    assert_eq!(attempted, original);
+}

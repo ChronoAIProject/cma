@@ -1,5 +1,6 @@
 use cma_sandbox_domain::agent_transition::{
-    plan_agent_transition, AgentTransitionStamp, AgentTransitionState,
+    admit_agent_failure, next_agent_revision, plan_agent_transition, AgentTransitionStamp,
+    AgentTransitionState,
 };
 use cma_sandbox_domain::status::AgentStatus;
 use cma_sandbox_domain::store::AgentStopReason;
@@ -69,5 +70,39 @@ fn ready_checks_context_after_edge_and_before_revision() {
     assert_eq!(
         plan_agent_transition(deleted, AgentStatus::Deleted, None),
         Ok((AgentStatus::Deleted, 7, AgentTransitionStamp::Deleted))
+    );
+}
+
+#[test]
+fn only_a_starting_agent_with_a_stated_reason_fails() {
+    let refusal = Err(SandboxModelError::invalid_value("agent.failure"));
+    assert_eq!(
+        admit_agent_failure(AgentStatus::Starting, "class", "detail"),
+        Ok(AgentStatus::Failed)
+    );
+    for (class, detail) in [("", "detail"), (" \t", "detail"), ("class", "\u{2003}")] {
+        assert_eq!(
+            admit_agent_failure(AgentStatus::Starting, class, detail),
+            refusal
+        );
+    }
+    for status in [
+        AgentStatus::Ready,
+        AgentStatus::Working,
+        AgentStatus::Stopping,
+        AgentStatus::Failed,
+        AgentStatus::Deleted,
+    ] {
+        assert_eq!(admit_agent_failure(status, "class", "detail"), refusal);
+    }
+}
+
+#[test]
+fn the_last_revision_cannot_advance() {
+    assert_eq!(next_agent_revision(0), Ok(1));
+    assert_eq!(next_agent_revision(u64::MAX - 1), Ok(u64::MAX));
+    assert_eq!(
+        next_agent_revision(u64::MAX),
+        Err(SandboxModelError::invalid_value("agent.revision"))
     );
 }

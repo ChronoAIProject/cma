@@ -1086,6 +1086,12 @@ items = [
     "first_message_shape::FirstMessageFormat::Record::1",
     "first_message_shape::FirstMessageFormat::Failure",
     "first_message_shape::FirstMessageFormat::Failure::0",
+    "first_message_shape::FirstMessageStartupStep",
+    "first_message_shape::FirstMessageStartupStep::Fail",
+    "first_message_shape::FirstMessageStartupStep::Refuse",
+    "first_message_shape::FirstMessageStartupStep::Retain",
+    "first_message_shape::first_message_startup_step",
+    "first_message_shape::first_message_unattempted",
     "first_message_shape::valid_first_message_format",
     "first_message_shape::valid_first_message_shape",
     "first_message_shape::valid_initial_first_message",
@@ -5252,6 +5258,8 @@ check = "exports"
 text = "Check the current Agent transition and select the exact lifecycle fields to update."
 items = [
     "agent_transition",
+    "agent_transition::admit_agent_failure",
+    "agent_transition::next_agent_revision",
     "agent_transition::plan_agent_transition",
     "agent_transition::no_agent_runtime_effects",
     "agent_transition::AgentRuntimeEffects",

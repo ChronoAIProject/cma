@@ -1924,3 +1924,40 @@ fn skill_admission_carries_the_previous_material_and_next_fence() {
     assert_eq!(origin.originating_fence, 11);
     assert_eq!(origin.operation_id, "install-skill:2");
 }
+
+#[test]
+fn agent_failure_writes_before_revision_overflow() {
+    use cma_sandbox_domain::status::AgentStatus;
+    use cma_sandbox_domain::typed_failure::TypedFailure;
+    use cma_sandbox_domain::SandboxModelError;
+    use cma_types::SubjectId;
+
+    let at = "2026-01-02T03:04:05Z";
+    let later = "2026-01-02T03:04:06Z";
+    let mut agent = sample_agent(&SubjectId("owner".into()), at);
+    agent.status = AgentStatus::Starting;
+    agent.revision = u64::MAX;
+    let invalid = TypedFailure {
+        class: "startup".into(),
+        detail: " \t".into(),
+    };
+    let original = agent.clone();
+    assert_eq!(
+        agent.fail(invalid, later.into()),
+        Err(SandboxModelError::invalid_value("agent.failure"))
+    );
+    assert_eq!(agent, original);
+
+    let failure = TypedFailure {
+        class: "startup".into(),
+        detail: "failed to start".into(),
+    };
+    assert_eq!(
+        agent.fail(failure.clone(), later.into()),
+        Err(SandboxModelError::invalid_value("agent.revision"))
+    );
+    assert_eq!(agent.status, AgentStatus::Failed);
+    assert_eq!(agent.failure, Some(failure));
+    assert_eq!(agent.updated_at, later);
+    assert_eq!(agent.revision, u64::MAX);
+}

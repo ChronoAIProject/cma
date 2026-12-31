@@ -20,6 +20,15 @@ pub open spec fn first_message_never_attempted(row: &FirstMessageShape<'_>) -> b
         && row.fence_sequence == 0 && row.turn_sequence is None
 }
 
+pub open spec fn first_message_unattempted_rule(row: &FirstMessageShape<'_>, unattempted: bool) -> bool {
+    unattempted <==> first_message_never_attempted(row)
+}
+
+pub open spec fn first_message_startup_rule(row: &FirstMessageShape<'_>, step: FirstMessageStartupStep) -> bool {
+    &&& step is Retain <==> row.state is Failed && first_message_never_attempted(row)
+    &&& step is Fail <==> row.state is Queued && first_message_never_attempted(row)
+}
+
 pub open spec fn first_message_fenced(row: &FirstMessageShape<'_>) -> bool {
     &&& row.attempt > 0
     &&& row.dispatch_generation > 0

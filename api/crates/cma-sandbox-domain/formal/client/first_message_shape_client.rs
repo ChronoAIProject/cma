@@ -3,6 +3,9 @@ use cma_sandbox_domain::first_message_shape::{
     valid_first_message_text, FirstMessageDelivery, FirstMessageFailureShape, FirstMessageRecordView,
     FirstMessageShape,
 };
+use cma_sandbox_domain::first_message_shape::{
+    first_message_startup_step, first_message_unattempted, FirstMessageStartupStep,
+};
 use vstd::prelude::*;
 
 verus! {
@@ -169,6 +172,29 @@ pub fn check_initial_delivery(row: &FirstMessageShape) {
     queued.attempt = 1;
     let retry = valid_initial_first_message(&queued);
     assert(!retry);
+}
+
+
+pub fn check_first_message_unattempted(attempt: u32, turn: Option<u64>) {
+    let original = failed_before_dispatch("runtime_lost", "at", "at");
+    let fresh = first_message_unattempted(&original);
+    let attempted = first_message_unattempted(&FirstMessageShape { attempt, turn_sequence: turn, ..original });
+    let fenced = first_message_unattempted(&FirstMessageShape { fence_sequence: 1, ..original });
+    let ghost exact = fresh && !fenced && (attempted <==> attempt == 0 && turn is None);
+    assert(exact); // checks first_message_unattempted_rule with first_message_shape_client::check_first_message_unattempted in first_message_shape::every_attempt_field_marks_a_message_as_attempted
+}
+
+pub fn check_first_message_startup_step(state: FirstMessageDelivery, attempt: u32) {
+    let original = failed_before_dispatch("runtime_lost", "at", "at");
+    let step = first_message_startup_step(&FirstMessageShape { state, attempt, ..original });
+    let ghost expected = if attempt == 0 && state is Failed {
+        FirstMessageStartupStep::Retain
+    } else if attempt == 0 && state is Queued {
+        FirstMessageStartupStep::Fail
+    } else {
+        FirstMessageStartupStep::Refuse
+    };
+    assert(step == expected); // checks first_message_startup_rule with first_message_shape_client::check_first_message_startup_step in first_message_shape::a_failed_startup_fails_a_queued_message_once
 }
 
 }
