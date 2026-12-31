@@ -1,6 +1,9 @@
 //! Decode and validate the stored Create rollback receipt without starting a transaction.
 
-use super::rules::{detached_home_route, ordinary_home_route, OrdinaryHomeRoute, RollbackHomeCandidate};
+use super::rules::{
+    detached_cleanup_member_matches, detached_home_route, detached_stored_home, ordinary_home_route,
+    DetachedStoredHome, OrdinaryHomeRoute, RollbackHomeCandidate,
+};
 use super::{DetachedHomeAuthority, RollbackHome};
 use crate::{work_schema::sandbox_terminal_receipt_fence, CoreStore};
 use layer2_core::sandbox::{
@@ -62,8 +65,8 @@ pub fn bind_rollback_home(
     if let Some((detached, origin)) = detached_home_route(kind, observed_home.is_some(), detached)
         .map_err(|()| SandboxStoreError::Conflict)?
     {
-        match failed.lifecycle.home.as_deref_mut() {
-            None => {
+        match detached_stored_home(rollback_home_candidate(failed)) {
+            DetachedStoredHome::Install => {
                 failed.lifecycle.home = Some(Box::new(SandboxHome {
                     request: detached.home_attachment.request.clone(),
                     receipt: Some(detached.home_receipt.clone()),
@@ -71,42 +74,35 @@ pub fn bind_rollback_home(
                     native_pool: None,
                 }));
             }
-            Some(home)
-                if !home.released && home.native_pool.is_none() && home.receipt.is_none() =>
-            {
+            DetachedStoredHome::CheckRequest(home) => {
                 if home.request != detached.home_attachment.request {
                     return Err(SandboxStoreError::Conflict);
                 }
                 home.bind(detached.home_receipt.clone())
                     .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
             }
-            Some(home)
-                if !home.released
-                    && home.native_pool.is_none()
-                    && home.receipt.as_ref() == Some(&detached.home_receipt) => {}
-            Some(_) => return Err(SandboxStoreError::Conflict),
+            DetachedStoredHome::CheckReceipt(home) => {
+                if home.receipt.as_ref() != Some(&detached.home_receipt) {
+                    return Err(SandboxStoreError::Conflict);
+                }
+            }
+            DetachedStoredHome::Conflict => return Err(SandboxStoreError::Conflict),
         }
         let cleanup = claim_cleanup.ok_or(SandboxStoreError::Conflict)?;
-        if cleanup.claim.as_ref() != Some(&origin.claim)
-            || !cleanup
-                .members
-                .iter()
-                .any(|m| m.name == detached.sandbox_name && m.uid == origin.sandbox_uid)
-        {
+        if cleanup.claim.as_ref() != Some(&origin.claim) {
+            return Err(SandboxStoreError::Conflict);
+        }
+        if !cleanup.members.iter().any(|member| {
+            detached_cleanup_member_matches(
+                (&member.name, &member.uid),
+                (&detached.sandbox_name, &origin.sandbox_uid),
+            )
+        }) {
             return Err(SandboxStoreError::Conflict);
         }
         return Ok(());
     }
-    let current = failed
-        .lifecycle
-        .home
-        .as_deref_mut()
-        .map(|home| RollbackHomeCandidate {
-            released: home.released,
-            has_receipt: home.receipt.is_some(),
-            has_native_pool: home.native_pool.is_some(),
-            home,
-        });
+    let current = rollback_home_candidate(failed);
     let observed = observed_home.map(|observation| match observation {
         RollbackHome::Observed(receipt) => Some(receipt),
         RollbackHome::Outstanding => None,
@@ -130,6 +126,22 @@ pub fn bind_rollback_home(
         native.cleanup = Some(cleanup.clone());
     }
     Ok(())
+}
+
+// formal: no decision — Borrow the original Home and record the presence of its two attachments.
+fn rollback_home_candidate(
+    failed: &mut Sandbox,
+) -> Option<RollbackHomeCandidate<&mut SandboxHome>> {
+    failed
+        .lifecycle
+        .home
+        .as_deref_mut()
+        .map(|home| RollbackHomeCandidate {
+            released: home.released,
+            has_receipt: home.receipt.is_some(),
+            has_native_pool: home.native_pool.is_some(),
+            home,
+        })
 }
 
 // formal: open — Select the correct cleanup record and compare it to the complete expected plan. | checks::create_rollback::cleanup_replay_preserves_claim_identity

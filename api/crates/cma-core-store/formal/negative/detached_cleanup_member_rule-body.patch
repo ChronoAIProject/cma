@@ -1,0 +1,8 @@
+--- a/src/create_rollback/rules.rs
++++ b/src/create_rollback/rules.rs
+@@ -252,3 +252,3 @@
+ pub fn detached_cleanup_member_matches(member: (&str, &str), retained: (&str, &str)) -> bool {
+-    member.0 == retained.0 && member.1 == retained.1
+-}
++    member.0 == retained.0 || member.1 == retained.1
++}

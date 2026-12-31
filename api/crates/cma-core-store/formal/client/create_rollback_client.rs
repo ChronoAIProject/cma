@@ -1,8 +1,9 @@
 use cma_core_store::create_rollback::rules::{
-    compact_home_receipt_matches, detached_home_route, ordinary_home_route,
-    prepared_agent_lease_matches, startup_failure_route, startup_identity, startup_lineage_matches,
-    startup_publication, startup_receipt_matches, startup_write_authority, OrdinaryHomeRoute,
-    RollbackHomeCandidate, StartupFailureRoute, StartupIdentity, StartupPublication,
+    compact_home_receipt_matches, detached_cleanup_member_matches, detached_home_route,
+    detached_stored_home, ordinary_home_route, prepared_agent_lease_matches, startup_failure_route,
+    startup_identity, startup_lineage_matches, startup_publication, startup_receipt_matches,
+    startup_write_authority, DetachedStoredHome, OrdinaryHomeRoute, RollbackHomeCandidate,
+    StartupFailureRoute, StartupIdentity, StartupPublication,
 };
 use cma_sandbox_domain::{
     lease::{LeaseObservation, MajorOpKind},
@@ -184,5 +185,36 @@ verus! {
             _ => decision is Keep,
         }) && pending == OrdinaryHomeRoute::Bind(13u64, 21u64) && settled is Conflict;
         assert(exact); // checks ordinary_home_route_rule with create_rollback_client::linked_ordinary_home_route in create_rollback::ordinary_home_routes_only_pending_unattached_records
+    }
+
+    pub fn linked_detached_stored_home(home: u64, released: bool, receipt: bool, pool: bool) {
+        let action = detached_stored_home(Some(RollbackHomeCandidate {
+            home, released, has_receipt: receipt, has_native_pool: pool,
+        }));
+        let absent = detached_stored_home(None::<RollbackHomeCandidate<u64>>);
+        let eligible = detached_stored_home(Some(RollbackHomeCandidate {
+            home: 33u64, released: false, has_receipt: true, has_native_pool: false,
+        }));
+        let refused = detached_stored_home(Some(RollbackHomeCandidate {
+            home: 33u64, released: true, has_receipt: true, has_native_pool: false,
+        }));
+        let ghost exact = (match action {
+            DetachedStoredHome::Install => false,
+            DetachedStoredHome::Conflict => released || pool,
+            DetachedStoredHome::CheckRequest(id) => id == home && !released && !pool && !receipt,
+            DetachedStoredHome::CheckReceipt(id) => id == home && !released && !pool && receipt,
+        }) && absent is Install && eligible == DetachedStoredHome::CheckReceipt(33u64)
+            && refused is Conflict;
+        assert(exact); // checks detached_stored_home_rule with create_rollback_client::linked_detached_stored_home in create_rollback::detached_stored_home_only_reuses_unreleased_non_pool_records
+    }
+
+    pub fn linked_detached_cleanup_member(member: (&str, &str), retained: (&str, &str)) {
+        let same = detached_cleanup_member_matches(member, retained);
+        let accepts = detached_cleanup_member_matches(("sbx-a", "uid-a"), ("sbx-a", "uid-a"));
+        let wrong_name = detached_cleanup_member_matches(("sbx-b", "uid-a"), ("sbx-a", "uid-a"));
+        let wrong_uid = detached_cleanup_member_matches(("sbx-a", "uid-b"), ("sbx-a", "uid-a"));
+        let ghost exact = (same <==> member.0@ == retained.0@ && member.1@ == retained.1@)
+            && accepts && !wrong_name && !wrong_uid;
+        assert(exact); // checks detached_cleanup_member_rule with create_rollback_client::linked_detached_cleanup_member in create_rollback::detached_cleanup_requires_same_member_name_and_uid
     }
 }

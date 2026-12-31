@@ -2,6 +2,58 @@ use cma_core_store::create_rollback::DetachedHomeAuthority;
 use mongodb::bson::doc;
 
 #[test]
+fn detached_stored_home_only_reuses_unreleased_non_pool_records() {
+    use cma_core_store::create_rollback::rules::{
+        detached_stored_home, DetachedStoredHome, RollbackHomeCandidate,
+    };
+
+    let candidate = |released, has_receipt, has_native_pool| {
+        Some(RollbackHomeCandidate {
+            home: "home-a",
+            released,
+            has_receipt,
+            has_native_pool,
+        })
+    };
+    assert!(matches!(
+        detached_stored_home(None::<RollbackHomeCandidate<&str>>),
+        DetachedStoredHome::Install
+    ));
+    assert!(matches!(
+        detached_stored_home(candidate(false, false, false)),
+        DetachedStoredHome::CheckRequest("home-a")
+    ));
+    assert!(matches!(
+        detached_stored_home(candidate(false, true, false)),
+        DetachedStoredHome::CheckReceipt("home-a")
+    ));
+    assert!(matches!(
+        detached_stored_home(candidate(true, true, false)),
+        DetachedStoredHome::Conflict
+    ));
+    assert!(matches!(
+        detached_stored_home(candidate(false, false, true)),
+        DetachedStoredHome::Conflict
+    ));
+}
+
+#[test]
+fn detached_cleanup_requires_same_member_name_and_uid() {
+    use cma_core_store::create_rollback::rules::detached_cleanup_member_matches;
+
+    let expected = ("sbx-a", "uid-a");
+    assert!(detached_cleanup_member_matches(expected, expected));
+    assert!(!detached_cleanup_member_matches(
+        ("sbx-a", "uid-b"),
+        expected
+    ));
+    assert!(!detached_cleanup_member_matches(
+        ("sbx-b", "uid-a"),
+        expected
+    ));
+}
+
+#[test]
 fn detached_home_requires_exclusive_provisioning_and_native_authority() {
     use cma_core_store::create_rollback::rules::detached_home_route;
     use cma_sandbox_domain::lease::MajorOpKind::{ProvisionSandbox, ReviveSandbox};
