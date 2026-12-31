@@ -1,6 +1,5 @@
 //! One drain deadline, one active driver and one retained outcome.
 
-use crate::agent_ownership::remaining_ns;
 use crate::ownership::lease_span_is_live;
 use crate::receiver::{drain_outcome_to_publish, DrainCause};
 use std::{future::Future, sync::Mutex, time::Duration};
@@ -56,7 +55,8 @@ impl DrainEpisode {
     pub fn new(cause: DrainCause, limit: Instant) -> Self {
         let started = Instant::now();
         let capped = started + Duration::from_nanos(DRAIN_EPISODE_CAP_NS);
-        let until = match drain_deadline(remaining_ns(limit, started)) {
+        let process_span = limit.saturating_duration_since(started).as_nanos() as i128;
+        let until = match drain_deadline(process_span) {
             DrainDeadline::Process => limit,
             DrainDeadline::EpisodeCap => capped,
         };
@@ -82,7 +82,8 @@ impl DrainEpisode {
             }
             self.retain(work.await)
         };
-        let result = if lease_span_is_live(remaining_ns(self.until, Instant::now())) {
+        let remaining = self.until.saturating_duration_since(Instant::now());
+        let result = if lease_span_is_live(remaining.as_nanos() as i128) {
             tokio::time::timeout_at(self.until, run)
                 .await
                 .unwrap_or_else(|_| Err(timeout()))
