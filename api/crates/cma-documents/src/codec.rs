@@ -1,6 +1,6 @@
 //! Serde and error rendering for the document domain types.
 
-use super::document_artifacts::DocumentReceipt;
+use super::document_artifacts::{DocumentListing, DocumentReceipt};
 use super::rules::*;
 use cma_conversation_types::sandbox::answer_deliverables::DeliverableResource;
 use cma_types::{resource_access::ResourceOwner, AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
@@ -341,6 +341,27 @@ impl<'de> Deserialize<'de> for DocumentView {
     // formal: no decision — Delegate to the matching wire deserialization.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         DocumentViewWire::deserialize(deserializer)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "DocumentListing", rename = "DocumentListing")]
+struct DocumentListingWire {
+    metadata: DocumentView,
+    shares: Vec<DocumentShare>,
+}
+
+impl Serialize for DocumentListing {
+    // formal: no decision — Delegate to the matching wire serialization.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        DocumentListingWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for DocumentListing {
+    // formal: no decision — Delegate to the matching wire deserialization.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        DocumentListingWire::deserialize(deserializer)
     }
 }
 

@@ -104,7 +104,6 @@ pub struct StoredDocument {
 
 /// Small policy projection for inventory queries; excludes history and receipts.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[derive(Debug, Clone)]
 pub struct DocumentListing {
     pub metadata: DocumentView,
