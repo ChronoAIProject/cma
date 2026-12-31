@@ -1,0 +1,8 @@
+--- a/src/legacy_drain_spec.rs
++++ b/src/legacy_drain_spec.rs
+@@ -15,3 +15,4 @@
+     &&& (result matches Err(reason) ==> (
+-        (!all_confirmed && reason@ == "Agent Manager receiver drain was not confirmed"@)
++        (!all_confirmed && (reason@ == "Agent Manager receiver drain was not confirmed"@
++            || reason@ == "Agent Manager lease operation drain was not confirmed"@))
+         || (all_confirmed && custody is Err

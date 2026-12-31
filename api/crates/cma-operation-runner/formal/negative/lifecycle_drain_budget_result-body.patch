@@ -1,0 +1,7 @@
+--- a/src/legacy_drain.rs
++++ b/src/legacy_drain.rs
+@@ -67,3 +67,3 @@
+     if remaining_ns <= 5_000_000_000 {
+-        remaining_ns as u64
++        0
+     } else {

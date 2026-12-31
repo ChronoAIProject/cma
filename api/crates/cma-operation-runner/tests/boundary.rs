@@ -284,6 +284,7 @@ mod receiver_cases;
 mod fenced_timeout;
 
 mod ownership;
+mod legacy_drain;
 mod receiver_containment;
 
 #[path = "ownership/cleanup_pacing.rs"]

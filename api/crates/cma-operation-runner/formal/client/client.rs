@@ -804,3 +804,6 @@ mod acquisition_placement_client;
 
 #[path = "receiver_containment_client.rs"]
 mod receiver_containment_client;
+
+#[path = "legacy_drain_client.rs"]
+mod legacy_drain_client;

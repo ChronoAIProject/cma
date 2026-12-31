@@ -16,6 +16,7 @@ pub mod writer;
 
 pub mod agent_ownership;
 pub mod fenced_timeout;
+pub mod legacy_drain;
 pub mod ownership;
 pub mod receiver_maintenance;
 pub mod removal;

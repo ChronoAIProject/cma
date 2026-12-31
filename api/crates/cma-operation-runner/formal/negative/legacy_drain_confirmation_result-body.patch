@@ -1,0 +1,7 @@
+--- a/src/legacy_drain.rs
++++ b/src/legacy_drain.rs
+@@ -87,3 +87,3 @@
+         if handoffs[index].is_err() {
+-            return Err("Agent Manager receiver drain was not confirmed");
++            return Err("Agent Manager lease operation drain was not confirmed");
+         }

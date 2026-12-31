@@ -1,10 +1,13 @@
 use super::*;
-use layer2_core::agent_ownership::{
+use crate::agent_ownership::{
     test_support::MemoryOwnershipStore, Member, OwnershipStore, DEFAULT_MAX_OWNED_AGENTS,
     PROTOCOL_VERSION,
 };
-use layer2_core::AgentId;
-use std::sync::atomic::AtomicUsize;
+use cma_types::AgentId;
+use std::{
+    sync::{atomic::{AtomicUsize, Ordering}, Mutex},
+    time::Duration,
+};
 
 async fn fixture() -> (
     Arc<MemoryOwnershipStore>,
@@ -187,4 +190,49 @@ async fn drain_retries_an_unconfirmed_receiver_and_waits_for_its_acknowledgement
 
 fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(23)
+}
+
+#[tokio::test(start_paused = true)]
+async fn legacy_drain_revokes_then_joins_lifecycle_then_detaches_and_releases() {
+    let (store, coordinator, authority) = fixture().await;
+    let original = store.owner(&authority.token.agent_id).await.unwrap();
+    let completed = tokio::sync::Mutex::new(false);
+    let calls = Mutex::new(Vec::new());
+    let until = deadline();
+
+    drain_legacy(
+        &completed,
+        &coordinator,
+        until,
+        |lifecycle_until| {
+            let (store, authority, original, calls) = (&store, &authority, &original, &calls);
+            async move {
+                assert_eq!(lifecycle_until, until);
+                assert!(!authority.is_current());
+                assert_eq!(&store.owner(&authority.token.agent_id).await.unwrap(), original);
+                calls.lock().unwrap().push("lifecycle drained");
+                Ok(())
+            }
+        },
+        |token| {
+            assert_eq!(token, &authority.token);
+            calls.lock().unwrap().push("detached");
+        },
+    )
+    .await
+    .unwrap();
+    assert!(store.owner(&authority.token.agent_id).await.unwrap().is_none());
+    calls.lock().unwrap().push("released");
+    assert_eq!(*calls.lock().unwrap(), ["lifecycle drained", "detached", "released"]);
+    assert!(*completed.lock().await);
+
+    drain_legacy(
+        &completed,
+        &coordinator,
+        until,
+        |_| async { panic!("a completed drain must not rejoin lifecycle") },
+        |_| panic!("a completed drain must not detach again"),
+    )
+    .await
+    .unwrap();
 }

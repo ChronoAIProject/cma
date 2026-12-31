@@ -10,6 +10,8 @@ pub mod coordinator_lifecycle;
 pub mod coordinator_reconciliation;
 mod coordinator_slot;
 mod coordination;
+#[cfg(test)]
+pub(crate) use coordination::test_support;
 pub mod heartbeat_diagnostics;
 pub mod heartbeat_receipt;
 pub mod heartbeat_retry;

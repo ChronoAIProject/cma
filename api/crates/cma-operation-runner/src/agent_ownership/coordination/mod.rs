@@ -331,7 +331,7 @@ pub trait OwnershipStore: Send + Sync {
 #[cfg(test)]
 mod coordinator_tests;
 #[cfg(test)]
-pub(super) mod test_support;
+pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
 
