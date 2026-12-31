@@ -26,7 +26,13 @@ pub(in crate::store) mod atomic_update;
 pub(crate) mod cold_allocation_custody;
 mod command_revival;
 mod commit;
+#[cfg(test)]
+#[path = "sandbox_transactions/launch_repair_receipt_tests.rs"]
 mod launch_repair_receipt;
+use cma_core_store::sandbox_transactions::launch_repair_receipt::{
+    GuardRead, LaunchRepairReceipt as RepairReceipt,
+};
+type LaunchRepairReceipt = RepairReceipt<crate::store::outbox_debts::GuardRef>;
 mod readback;
 pub(crate) mod receiver_incarnation;
 pub(in crate::store) mod repository_failure;
@@ -189,7 +195,7 @@ enum Receipt {
     SaveSandbox(
         SandboxEvent,
         Option<command_revival::Receipt>,
-        Option<launch_repair_receipt::LaunchRepairReceipt>,
+        Option<LaunchRepairReceipt>,
     ),
     SaveWorkspace(SandboxEvent, Option<RetirementOutcome>),
 }
@@ -370,5 +376,17 @@ fn classify_sequence_write(error: mongodb::error::Error) -> ApplyError {
         ApplyError::Domain(SandboxStoreError::SequenceConflict)
     } else {
         ApplyError::Driver(error)
+    }
+}
+
+async fn launch_guard_read(
+    store: &MongoSandboxStore,
+    session: &mut mongodb::ClientSession,
+    guard: &crate::store::outbox_debts::GuardRef,
+) -> GuardRead {
+    match store.outbox_debts().read_guard(session, guard).await {
+        Ok(document) => GuardRead::Stored(document),
+        Err(crate::store::outbox_debts::WriterError::Mongo(error)) => GuardRead::Driver(error),
+        Err(_) => GuardRead::Refused,
     }
 }

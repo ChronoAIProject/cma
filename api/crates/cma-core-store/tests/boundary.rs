@@ -1266,3 +1266,6 @@ mod sandbox_collections;
 
 #[path = "boundary/pending_interrupt_pickup.rs"]
 mod pending_interrupt_pickup;
+
+#[path = "boundary/launch_repair_receipt.rs"]
+mod launch_repair_receipt;

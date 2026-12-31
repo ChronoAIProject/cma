@@ -885,3 +885,5 @@ mod image_update_permit_client;
 mod sandbox_collections_client;
 
 mod pending_interrupt_pickup_client;
+
+mod launch_repair_receipt_client;
