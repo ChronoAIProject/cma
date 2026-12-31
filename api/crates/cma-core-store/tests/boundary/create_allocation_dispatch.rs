@@ -752,15 +752,38 @@ async fn the_journal_port_forwards_each_post_unchanged() {
     journal.observe_post(&claim, &object).await.unwrap();
     journal.refuse_post(&sandbox).await.unwrap();
     let updates = peer.commands();
-    let change = |at: usize| {
-        let update = updates[at].get_array("updates").unwrap()[0]
-            .as_document()
-            .unwrap();
-        update.get("u").unwrap().clone()
-    };
     assert_eq!(updates.len(), 3);
-    let sent = change(0).to_string();
-    assert!(sent.contains("op_create_provider_posts.claim") && sent.contains("claim-a"));
+    let update = |at: usize| {
+        updates[at].get_array("updates").unwrap()[0]
+            .as_document()
+            .unwrap()
+            .clone()
+    };
+    let change = |at: usize| update(at).get("u").unwrap().clone();
+    // The send needs the empty slot of its own resource and stores the whole POST there.
+    let sent = update(0);
+    assert_eq!(
+        sent.get_document("q")
+            .unwrap()
+            .get_document("op_create_provider_posts.claim")
+            .unwrap(),
+        &doc! {"$exists": false}
+    );
+    let stage = sent.get_array("u").unwrap()[0].as_document().unwrap();
+    let journal_field = stage
+        .get_document("$set")
+        .unwrap()
+        .get_document("op_create_provider_posts")
+        .unwrap();
+    let merged = journal_field.get_array("$cond").unwrap()[1]
+        .as_document()
+        .unwrap();
+    assert_eq!(
+        merged.get_array("$mergeObjects").unwrap()[1]
+            .as_document()
+            .unwrap(),
+        &doc! {"$literal": {"claim": {"post": serialize_to_document(&claim).unwrap()}}}
+    );
     assert_eq!(
         change(1),
         doc! {"$set": {"op_create_provider_posts.claim.object": serialize_to_document(&object).unwrap()}}.into()
