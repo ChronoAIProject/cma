@@ -4,10 +4,10 @@ use cma_sandbox_adapter::target_startup_policy::{
     startup_image_digest_suffix, startup_image_bytes_match_at, startup_observed_image_offset, startup_image_id_matches, startup_runtime_index,
     startup_runtime_unready, startup_spec_image_matches, startup_termination_source,
     startup_target_digest_offset, StartupTemplateContainer, TerminationSource,
-    startup_bytes_at, startup_digest_marker, startup_digest_suffix_rule, startup_exact_suffix, startup_target_qualified,
+    startup_bytes_at, startup_digest_marker, startup_digest_suffix_rule,
+    startup_pullable_prefix, startup_containerd_prefix, startup_docker_prefix, startup_exact_suffix, startup_target_qualified,
 };
 use vstd::prelude::*;
-use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -256,23 +256,20 @@ pub fn check_target_digest(target: &[u8]) {
 
 pub fn check_cri_offset(image: &[u8]) {
     let result = startup_observed_image_offset(image);
-    let ghost pullable = startup_bytes_at(image@, 0, "docker-pullable://".spec_bytes());
-    let ghost containerd = startup_bytes_at(image@, 0, "containerd://".spec_bytes());
-    let ghost docker = startup_bytes_at(image@, 0, "docker://".spec_bytes());
+    let ghost pullable = startup_bytes_at(image@, 0, startup_pullable_prefix());
+    let ghost containerd = startup_bytes_at(image@, 0, startup_containerd_prefix());
+    let ghost docker = startup_bytes_at(image@, 0, startup_docker_prefix());
     let ghost exact = (pullable ==> result == 18)
         && (!pullable && containerd ==> result == 13)
         && (!pullable && !containerd && docker ==> result == 9)
         && (!pullable && !containerd && !docker ==> result == 0);
     assert(exact); // checks startup_image_offset_rule with target_startup::check_cri_offset in target_startup_accepts_only_exact_qualified_image_ids
-    let docker = "docker://".as_bytes();
+    let docker = [b'd', b'o', b'c', b'k', b'e', b'r', b':', b'/', b'/'];
     proof {
-        reveal_strlit("docker-pullable://");
-        reveal_strlit("containerd://");
-        reveal_strlit("docker://");
-        assert(docker@ =~= "docker://".spec_bytes());
-        assert(startup_bytes_at(docker@, 0, "docker://".spec_bytes()));
+        assert(docker@ =~= startup_docker_prefix());
+        assert(startup_bytes_at(docker@, 0, startup_docker_prefix()));
     }
-    let exact = startup_observed_image_offset(docker);
+    let exact = startup_observed_image_offset(&docker);
     let other = startup_observed_image_offset(&[b'x']);
     assert(exact == 9 && other == 0);
 }
@@ -295,15 +292,12 @@ pub fn check_observed_image(image: &[u8], target: &[u8]) {
     proof {
         assert(qualified@.len() == 72);
         assert(qualified@[0] == b'@');
-        reveal_strlit("docker-pullable://");
-        reveal_strlit("containerd://");
-        reveal_strlit("docker://");
-        assert("docker-pullable://".spec_bytes()[0] == b'd') by (compute);
-        assert("containerd://".spec_bytes()[0] == b'c') by (compute);
-        assert("docker://".spec_bytes()[0] == b'd') by (compute);
-        assert(!(startup_bytes_at(qualified@, 0, "docker-pullable://".spec_bytes())));
-        assert(!(startup_bytes_at(qualified@, 0, "containerd://".spec_bytes())));
-        assert(!(startup_bytes_at(qualified@, 0, "docker://".spec_bytes())));
+        assert(startup_pullable_prefix()[0] == b'd');
+        assert(startup_containerd_prefix()[0] == b'c');
+        assert(startup_docker_prefix()[0] == b'd');
+        assert(!(startup_bytes_at(qualified@, 0, startup_pullable_prefix())));
+        assert(!(startup_bytes_at(qualified@, 0, startup_containerd_prefix())));
+        assert(!(startup_bytes_at(qualified@, 0, startup_docker_prefix())));
         assert(prefix == 0);
         assert(startup_target_qualified(qualified@));
         assert(startup_exact_suffix(qualified@, 0, qualified@));

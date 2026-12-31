@@ -219,23 +219,14 @@ pub fn startup_target_digest_offset(target: &[u8]) -> Option<usize> {
 // Rule — Consume at most one of the original CRI compatibility prefixes.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures startup_image_offset_rule(observed@, result as int)))]
 pub fn startup_observed_image_offset(observed: &[u8]) -> usize {
-    let pullable: &[u8] = "docker-pullable://".as_bytes();
-    let containerd: &[u8] = "containerd://".as_bytes();
-    let docker: &[u8] = "docker://".as_bytes();
-    #[cfg(verus_keep_ghost)]
-    ::vstd::prelude::proof! {
-        reveal_strlit("docker-pullable://");
-        reveal_strlit("containerd://");
-        reveal_strlit("docker://");
-        assert("docker-pullable://".spec_bytes().len() == 18) by (compute);
-        assert("containerd://".spec_bytes().len() == 13) by (compute);
-        assert("docker://".spec_bytes().len() == 9) by (compute);
-    }
-    if startup_image_bytes_match_at(observed, 0, pullable) {
+    let pullable = [b'd', b'o', b'c', b'k', b'e', b'r', b'-', b'p', b'u', b'l', b'l', b'a', b'b', b'l', b'e', b':', b'/', b'/'];
+    let containerd = [b'c', b'o', b'n', b't', b'a', b'i', b'n', b'e', b'r', b'd', b':', b'/', b'/'];
+    let docker = [b'd', b'o', b'c', b'k', b'e', b'r', b':', b'/', b'/'];
+    if startup_image_bytes_match_at(observed, 0, &pullable) {
         pullable.len()
-    } else if startup_image_bytes_match_at(observed, 0, containerd) {
+    } else if startup_image_bytes_match_at(observed, 0, &containerd) {
         containerd.len()
-    } else if startup_image_bytes_match_at(observed, 0, docker) {
+    } else if startup_image_bytes_match_at(observed, 0, &docker) {
         docker.len()
     } else {
         0

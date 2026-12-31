@@ -1,5 +1,3 @@
-use vstd::string::StringSliceAdditionalSpecFns;
-
 verus! {
 
 pub open spec fn startup_expectation_rule(uid: &str, generation: u64, accepted: bool) -> bool {
@@ -124,12 +122,24 @@ pub open spec fn startup_target_digest_rule(target: Seq<u8>, result: Option<usiz
     }
 }
 
+pub open spec fn startup_pullable_prefix() -> Seq<u8> {
+    seq![b'd', b'o', b'c', b'k', b'e', b'r', b'-', b'p', b'u', b'l', b'l', b'a', b'b', b'l', b'e', b':', b'/', b'/']
+}
+
+pub open spec fn startup_containerd_prefix() -> Seq<u8> {
+    seq![b'c', b'o', b'n', b't', b'a', b'i', b'n', b'e', b'r', b'd', b':', b'/', b'/']
+}
+
+pub open spec fn startup_docker_prefix() -> Seq<u8> {
+    seq![b'd', b'o', b'c', b'k', b'e', b'r', b':', b'/', b'/']
+}
+
 pub open spec fn startup_prefix_offset(observed: Seq<u8>) -> int {
-    if startup_bytes_at(observed, 0, "docker-pullable://".spec_bytes()) {
+    if startup_bytes_at(observed, 0, startup_pullable_prefix()) {
         18
-    } else if startup_bytes_at(observed, 0, "containerd://".spec_bytes()) {
+    } else if startup_bytes_at(observed, 0, startup_containerd_prefix()) {
         13
-    } else if startup_bytes_at(observed, 0, "docker://".spec_bytes()) {
+    } else if startup_bytes_at(observed, 0, startup_docker_prefix()) {
         9
     } else {
         0
