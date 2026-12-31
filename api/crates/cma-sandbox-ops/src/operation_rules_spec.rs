@@ -630,3 +630,14 @@ pub open spec fn binding_reference_protection_rule(
         && binding_reference_matches(#[trigger] holds@[index], request)
 }
 }
+
+verus! {
+pub open spec fn pending_home_budget_rule(elapsed: Option<u64>, budget: Option<u64>) -> bool {
+    let deferred = elapsed.is_some() && elapsed.unwrap() < 300;
+    (deferred && budget.is_none()) || (!deferred && budget == Some(5))
+}
+
+pub open spec fn scheduler_elapsed_ms_rule(milliseconds: u128, result: u64) -> bool {
+    result as int == milliseconds as int % 18446744073709551616int
+}
+}

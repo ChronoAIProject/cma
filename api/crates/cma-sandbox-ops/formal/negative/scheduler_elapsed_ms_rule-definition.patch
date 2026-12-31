@@ -1,0 +1,7 @@
+--- a/src/operation_rules_spec.rs
++++ b/src/operation_rules_spec.rs
+@@ -126,3 +126,3 @@
+ pub open spec fn scheduler_elapsed_ms_rule(milliseconds: u128, result: u64) -> bool {
+-    result as int == milliseconds as int % 18446744073709551616int
++    result as int == milliseconds as int % 18446744073709551616int || (milliseconds > u64::MAX as u128 && result == u64::MAX)
+ }

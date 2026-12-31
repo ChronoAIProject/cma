@@ -1505,6 +1505,29 @@ pub fn check_binding_reference_protection_rule() {
     });
     assert(!outside);
 }
+pub fn check_pending_home_budget_rule() {
+    let early = pending_home_budget_seconds(Some(299));
+    assert(early.is_none());
+    let due = pending_home_budget_seconds(Some(300));
+    assert(due == Some(5)); // checks pending_home_budget_rule with check_pending_home_budget_rule in pending_homes::cancellation_retains_candidate_progress_and_a_later_page_can_repair
+    let late = pending_home_budget_seconds(Some(600));
+    assert(late == Some(5));
+    let unknown = pending_home_budget_seconds(None);
+    assert(unknown == Some(5));
+}
+
+pub fn check_scheduler_elapsed_ms_rule(milliseconds: u128) {
+    let converted = scheduler_elapsed_ms(milliseconds);
+    assert(milliseconds <= u64::MAX as u128 ==> converted as u128 == milliseconds);
+    let exact = scheduler_elapsed_ms(733);
+    assert(exact == 733);
+    let wrapped = scheduler_elapsed_ms(u64::MAX as u128 + 2);
+    assert(wrapped == 1); // checks scheduler_elapsed_ms_rule with check_scheduler_elapsed_ms_rule in scheduler_diagnostics::scheduler_elapsed_ms_rule
+}
+
 }
 
 include!("turn_timeout_client.rs");
+
+#[path = "reconciliation_platform_client.rs"]
+mod reconciliation_platform_client;

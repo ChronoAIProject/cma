@@ -1,0 +1,5 @@
+--- a/src/sandbox/reconciliation_platform_rules_spec.rs
++++ b/src/sandbox/reconciliation_platform_rules_spec.rs
+@@ -10,1 +10,1 @@
+-        SpendProbe::Cached(stop) => fresh && previous.unwrap().0 == stop,
++        SpendProbe::Cached(stop) => (fresh || previous.unwrap().1 == Some(15_000_000_000)) && previous.unwrap().0 == stop,

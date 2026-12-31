@@ -1288,3 +1288,18 @@ pub fn binding_reference_protection(
     }
     false
 }
+
+// Rule — Pending Home reconciliation waits for 300 elapsed seconds, then gets exactly five seconds. A missing or reversed clock sample is due.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pending_home_budget_rule(elapsed, result)))]
+pub fn pending_home_budget_seconds(elapsed: Option<u64>) -> Option<u64> {
+    match elapsed {
+        Some(seconds) if seconds < 300 => None,
+        _ => Some(5),
+    }
+}
+
+// Rule — Scheduler telemetry carries the low 64 bits of the elapsed millisecond sample.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scheduler_elapsed_ms_rule(milliseconds, result)))]
+pub fn scheduler_elapsed_ms(milliseconds: u128) -> u64 {
+    (milliseconds % (u64::MAX as u128 + 1)) as u64
+}

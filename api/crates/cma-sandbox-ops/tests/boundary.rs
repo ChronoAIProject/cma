@@ -2620,3 +2620,12 @@ mod binding_hold_transition;
 
 #[path = "boundary/lifecycle_arithmetic.rs"]
 mod lifecycle_arithmetic;
+
+#[path = "boundary/pending_homes.rs"]
+mod pending_homes;
+
+#[path = "boundary/reconciliation_platform.rs"]
+mod reconciliation_platform;
+
+#[path = "boundary/scheduler_diagnostics.rs"]
+mod scheduler_diagnostics;

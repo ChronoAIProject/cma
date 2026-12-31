@@ -1,0 +1,9 @@
+--- a/src/operation_rules.rs
++++ b/src/operation_rules.rs
+@@ -355,5 +355,5 @@
+ pub fn pending_home_budget_seconds(elapsed: Option<u64>) -> Option<u64> {
+     match elapsed {
+-        Some(seconds) if seconds < 300 => None,
++        Some(seconds) if seconds <= 300 => None,
+         _ => Some(5),
+     }

@@ -11,9 +11,10 @@ use layer2_core::sandbox::store::{
     SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest, SandboxStoreError,
 };
 use layer2_core::sandbox::{AgentService, Sandbox, SandboxPolicySource, SandboxStatus};
-use layer2_core::{rfc3339_at, SandboxId};
+use layer2_core::{rfc3339_at, SandboxId, StoreError};
 use layer3_adapter::binding_diagnostics::{measure, Stage};
 use layer3_adapter::{RuntimeObservation, SandboxAdapter};
+use mongodb::bson::Document;
 
 use self::transient::provider_error;
 use crate::agent_manager::shard_router::{DispatchRouting, ShardView};
@@ -42,9 +43,12 @@ use cma_sandbox_ops::reconciliation_diagnostics as diagnostics;
 mod direct_update;
 #[path = "reconciliation_loss_observation.rs"]
 mod loss_observation;
-#[path = "reconciliation_pending_homes.rs"]
-mod pending_homes;
-#[path = "reconciliation_platform.rs"]
+use cma_sandbox_ops::sandbox::reconciliation_pending_homes::{
+    PendingHomesPage, PendingHomesSchedule, PendingHomesSweep,
+};
+use crate::store::pending_launch_homes::PendingLaunchHomes;
+
+#[path = "reconciliation_platform_port.rs"]
 pub(crate) mod platform;
 #[path = "reconciliation_sweep.rs"]
 mod sweep;
@@ -80,12 +84,49 @@ pub(crate) struct SandboxReconciler {
     wake: Arc<tokio::sync::Notify>,
     runtime_update_handoff: Arc<crate::agent_manager::relay::RuntimeUpdateHandoff>,
     resume_background: bool,
-    pending_homes: Option<Arc<dyn pending_homes::PendingHomesSweep>>,
-    pending_homes_schedule: tokio::sync::Mutex<pending_homes::PendingHomesSchedule>,
+    pending_homes: Option<Arc<dyn PendingHomesSweep<Document, Error = StoreError>>>,
+    pending_homes_schedule: tokio::sync::Mutex<PendingHomesSchedule<Document>>,
     skip_k8s_orphan_inventory: AtomicBool,
 }
 
+#[async_trait::async_trait]
+impl PendingHomesSweep<Document> for PendingLaunchHomes {
+    type Error = StoreError;
+
+    async fn sweep_pending_homes(
+        &self,
+        after: Option<Document>,
+        progress: &std::sync::Mutex<Option<Document>>,
+    ) -> Result<PendingHomesPage<Document>, Self::Error> {
+        let report = self.sweep_with_progress(after, Some(progress)).await?;
+        Ok(PendingHomesPage {
+            scanned: report.scanned,
+            released: report.released,
+            missing_launches: report.missing_launches,
+            next: report.next,
+        })
+    }
+}
+
 impl SandboxReconciler {
+    pub(crate) fn with_pending_homes(
+        mut self,
+        sweep: Arc<dyn PendingHomesSweep<Document, Error = StoreError>>,
+    ) -> Self {
+        self.pending_homes = Some(sweep);
+        self
+    }
+
+    pub(super) async fn reconcile_pending_homes(&self, now: SystemTime) {
+        if let Some(sweep) = &self.pending_homes {
+            self.pending_homes_schedule
+                .lock()
+                .await
+                .run(sweep.as_ref(), now)
+                .await;
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn binding_is_held(&self, id: &SandboxId) -> bool {
         self.binding_holds.contains(id.as_str())

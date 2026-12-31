@@ -227,7 +227,11 @@ impl ScheduledWork {
                     return Ok(TaskOutput::Agent(ScheduleOutcome::Idle));
                 }
                 if let Some(retry) = retry {
-                    diagnostics::claim_retry_started(&attempt, retry);
+                    diagnostics::claim_retry_started(
+                        &attempt,
+                        retry.failed_attempt_id,
+                        retry.submitted_at,
+                    );
                 } else {
                     diagnostics::slot_started(&attempt, enqueued_at.elapsed(), discovery_id);
                 }

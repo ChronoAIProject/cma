@@ -22,8 +22,7 @@ use super::lifecycle_failure::{
 mod claim_retry;
 #[path = "agent_scheduler_completion.rs"]
 mod completion;
-#[path = "agent_scheduler_diagnostics.rs"]
-mod diagnostics;
+use cma_sandbox_ops::sandbox::agent_scheduler_diagnostics as diagnostics;
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(3);
 const PACED_RECONCILIATION_INTERVAL: Duration = Duration::from_secs(5);
