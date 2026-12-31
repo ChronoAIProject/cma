@@ -2030,12 +2030,19 @@ pub fn text_step(stage: u8, bytes: &[u8], offset: usize) -> TextStep {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
             offset <= end <= bound <= bytes.len(),
-            forall|i: int| end < i <= bound ==>
-                i < bytes.len() && 128 <= #[trigger] bytes@[i] < 192,
+            forall|i: int| end < i <= bound ==> !text_boundary(bytes@, i),
         decreases end - offset
     ))]
     while end > offset && end < bytes.len() && (128..192).contains(&bytes[end]) {
         end -= 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert forall|i: int| end < i <= bytes.len() && i <= offset + 8192 implies
+            i < bytes.len() && 128 <= #[trigger] bytes@[i] < 192 by {
+            assert(i <= bound);
+            assert(!text_boundary(bytes@, i));
+        }
     }
     TextStep::Delta { end, complete: end == bytes.len() }
 }
