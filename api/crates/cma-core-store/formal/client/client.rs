@@ -731,3 +731,5 @@ mod lane_settlement_client;
 mod lane_counters_client;
 
 mod claim_query_client;
+
+mod active_certificate_prepare_client;
