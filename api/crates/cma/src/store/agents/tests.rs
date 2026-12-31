@@ -73,3 +73,12 @@ fn agent_indexes_include_the_live_worktree_constraint() {
         Some(doc! { "status": { "$in": LIVE_STATUSES } })
     );
 }
+
+#[test]
+fn agent_shard_projection_validates_stored_bucket_and_type() {
+    assert!(valid_shard_projection(&doc! {}, 37));
+    assert!(valid_shard_projection(&doc! {"shard_id": 37_i32}, 37));
+    assert!(valid_shard_projection(&doc! {"shard_id": 37_i64}, 37));
+    assert!(!valid_shard_projection(&doc! {"shard_id": 38_i32}, 37));
+    assert!(!valid_shard_projection(&doc! {"shard_id": "37"}, 37));
+}

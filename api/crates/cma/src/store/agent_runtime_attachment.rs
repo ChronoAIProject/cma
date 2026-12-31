@@ -5,7 +5,7 @@ use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxS
 use layer2_core::sandbox::{
     Agent, AgentStatus, Sandbox, SandboxStatus, WorkspaceStatus, Worktree, WorktreeStatus,
 };
-use mongodb::bson::{self, doc, Document};
+use mongodb::bson::{self, doc, Bson, Document};
 use serde::Deserialize;
 use uuid::Uuid;
 
@@ -32,6 +32,8 @@ pub(crate) struct RuntimeAttachmentWitness {
     pub(crate) sandbox: Sandbox,
     pub(crate) worktree: Worktree,
     pub(crate) attachment: RuntimeAttachment,
+    pub(crate) retained_choice_application_revision: Option<u64>,
+    pub(super) retained_choice_observation: Option<Bson>,
 }
 
 impl MongoSandboxStore {
@@ -195,11 +197,16 @@ impl MongoSandboxStore {
             }
             attachment.stream_id = Some(stream);
         }
+        let retained_choice_application_revision =
+            super::retained_choice_warning::applied_revision(&row, &agent);
+        let retained_choice_observation = row.get(super::retained_choice_warning::FIELD).cloned();
         Ok(Some(RuntimeAttachmentWitness {
             agent,
             sandbox,
             worktree,
             attachment,
+            retained_choice_application_revision,
+            retained_choice_observation,
         }))
     }
 }

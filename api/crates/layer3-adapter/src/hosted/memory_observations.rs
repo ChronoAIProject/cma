@@ -381,7 +381,7 @@ mod tests {
                 &handle,
                 fence,
                 &attach,
-                attach.options.permission,
+                (&attach.options).into(),
                 conversation,
                 updates.clone(),
             )

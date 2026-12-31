@@ -42,7 +42,7 @@ async fn reconnect_supplies_held_identity_without_changing_the_durable_open() {
                 &handle,
                 fence,
                 &original,
-                original.options.permission,
+                (&original.options).into(),
                 conversation,
                 updates,
             )
@@ -75,7 +75,7 @@ async fn reconnect_supplies_held_identity_without_changing_the_durable_open() {
                     &handle,
                     5,
                     &original,
-                    original.options.permission,
+                    (&original.options).into(),
                     invalid,
                     updates,
                 )
@@ -91,7 +91,7 @@ async fn reconnect_supplies_held_identity_without_changing_the_durable_open() {
                 &handle,
                 5,
                 &resumed,
-                resumed.options.permission,
+                (&resumed.options).into(),
                 conversation,
                 updates,
             )
@@ -120,7 +120,7 @@ async fn reconnect_never_reinterprets_general_rejection_or_ambiguous_response() 
                 &handle,
                 3,
                 &original,
-                original.options.permission,
+                (&original.options).into(),
                 conversation,
                 updates,
             )
@@ -148,7 +148,7 @@ async fn retained_reconnect_rejects_another_workspace_or_fence() {
                 &handle,
                 3,
                 &altered,
-                altered.options.permission,
+                (&altered.options).into(),
                 conversation,
                 updates,
             )
@@ -161,7 +161,7 @@ async fn retained_reconnect_rejects_another_workspace_or_fence() {
             &handle,
             3,
             &original,
-            original.options.permission,
+            (&original.options).into(),
             conversation,
             updates,
         )
@@ -174,7 +174,7 @@ async fn retained_reconnect_rejects_another_workspace_or_fence() {
                 &handle,
                 2,
                 &original,
-                original.options.permission,
+                (&original.options).into(),
                 conversation,
                 updates
             )
