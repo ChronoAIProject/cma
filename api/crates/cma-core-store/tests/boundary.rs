@@ -1239,6 +1239,8 @@ mod snapshot_batch_page;
 mod workspace_orphan_deferral;
 #[path = "boundary/writer_floor.rs"]
 mod writer_floor;
+#[path = "boundary/active_receiver_renewal.rs"]
+mod active_receiver_renewal;
 
 #[path = "boundary/image_update_ingress.rs"]
 mod image_update_ingress;

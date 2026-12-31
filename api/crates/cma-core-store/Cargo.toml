@@ -1652,3 +1652,38 @@ items = [
     "work_schema::writer_floor::rules::startup_floor",
     "work_schema::writer_floor::rules::retention_reads_before_upsert",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Renew same-epoch Active receiver grants and qualify their exact acknowledgement and readback."
+items = [
+    "work_schema::active_receiver_renewal",
+    "work_schema::active_receiver_renewal::ACTIVE_RECEIVER_GRANT_MS",
+    "work_schema::active_receiver_renewal::ActiveCredentialReceiverGrant",
+    "work_schema::active_receiver_renewal::ActiveCredentialReceiverGrant::owner_epoch",
+    "work_schema::active_receiver_renewal::ActiveCredentialReceiverGrant::write_fence",
+    "work_schema::active_receiver_renewal::ActiveCredentialReceiverGrant::server_now_ms",
+    "work_schema::active_receiver_renewal::ActiveCredentialReceiverGrant::expires_at_ms",
+    "work_schema::active_receiver_renewal::renew_active_receiver",
+    "work_schema::active_receiver_renewal::renewal_update",
+    "work_schema::active_receiver_renewal::live_receiver_filter",
+    "work_schema::active_receiver_renewal::rules",
+    "work_schema::active_receiver_renewal::rules::ACTIVE_RECEIVER_GRANT_MS",
+    "work_schema::active_receiver_renewal::rules::ReceiverEpoch",
+    "work_schema::active_receiver_renewal::rules::ReceiverEpoch::Unowned",
+    "work_schema::active_receiver_renewal::rules::ReceiverEpoch::Stored",
+    "work_schema::active_receiver_renewal::rules::ReceiverEpoch::OutOfRange",
+    "work_schema::active_receiver_renewal::rules::ReceiverWrite",
+    "work_schema::active_receiver_renewal::rules::ReceiverWrite::Matched",
+    "work_schema::active_receiver_renewal::rules::ReceiverWrite::Refused",
+    "work_schema::active_receiver_renewal::rules::ReceiverWrite::Uncertain",
+    "work_schema::active_receiver_renewal::rules::ReceiverRenewal",
+    "work_schema::active_receiver_renewal::rules::ReceiverRenewal::Applied",
+    "work_schema::active_receiver_renewal::rules::ReceiverRenewal::Lost",
+    "work_schema::active_receiver_renewal::rules::ReceiverRenewal::ReadBack",
+    "work_schema::active_receiver_renewal::rules::receiver_epoch",
+    "work_schema::active_receiver_renewal::rules::renewal_deadline",
+    "work_schema::active_receiver_renewal::rules::receiver_write",
+    "work_schema::active_receiver_renewal::rules::renew_readback_proves_applied",
+    "work_schema::active_receiver_renewal::rules::receiver_revision_fields",
+]

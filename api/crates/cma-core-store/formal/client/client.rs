@@ -864,5 +864,6 @@ mod work_claim_authority_client;
 mod snapshot_batch_page_client;
 mod workspace_orphan_deferral_client;
 mod writer_floor_client;
+mod active_receiver_renewal_client;
 
 mod image_update_ingress_client;

@@ -1,0 +1,7 @@
+--- a/src/work_schema/active_receiver_renewal/rules.rs
++++ b/src/work_schema/active_receiver_renewal/rules.rs
+@@ -53,3 +53,3 @@
+     match write {
+-        ReceiverWrite::Matched(1) => ReceiverRenewal::Applied,
++        ReceiverWrite::Matched(0) => ReceiverRenewal::Applied,
+         ReceiverWrite::Uncertain => ReceiverRenewal::ReadBack,
