@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/inventory.rs
++++ b/src/writer_control_relay_maps/inventory.rs
+@@ -269,1 +269,1 @@
+-            return true;
++            return false;

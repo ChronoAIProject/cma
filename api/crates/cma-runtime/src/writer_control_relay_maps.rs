@@ -1,24 +1,25 @@
 //! Strict `/proc/*/maps` and auxiliary-vector parsing and executable-inventory
 //! validation for `writer_control_relay`.
 use super::Host;
-pub(super) use cma_runtime::writer_map_rules::writer_root_read_only as root_owned_read_only;
-pub(super) use cma_runtime::writer_map_rules::TranslatorMode;
-use cma_runtime::writer_map_rules::{
-    writer_argv_mode, writer_cache_mapping, writer_mapping_executable, writer_translator_base,
-    MapIdentity, WriterArgvMode,
-};
-#[cfg(test)]
-use cma_runtime::writer_map_rules::{writer_mapping_anonymous, writer_mapping_writable};
-use cma_runtime::writer_map_selection::{
-    writer_executable_layout, writer_executable_step, writer_first_executable, writer_first_loader,
-    writer_known_cache, writer_least_base, writer_ocf_image, writer_pinned_first,
-    writer_prefixed_image, writer_split_choice, WriterExecutableLayout, WriterMapRow, WriterMapStep,
+use cma_runtime::writer_map_inventory::{
+    writer_contains_translator, writer_first_separator, writer_inventory_first,
+    writer_library_outcome, writer_perms_field, writer_records_boundary, writer_supervisor_maps,
+    writer_translator_inventory, WriterLibraryOutcome,
 };
 use cma_runtime::writer_map_parser::{
-    writer_aux_entry, writer_aux_layout, writer_aux_loader, writer_aux_terminator, writer_backing_name,
-    writer_device_projection, writer_library_path, writer_mapping_body, writer_mapping_content,
-    writer_mapping_field, writer_mapping_line, writer_mapping_perms, writer_mapping_range,
-    writer_number, WriterAuxEntry,
+    writer_aux_entry, writer_aux_layout, writer_aux_loader, writer_aux_terminator,
+    writer_backing_name, writer_device_projection, writer_library_path, writer_mapping_content,
+    writer_mapping_field, writer_mapping_line, writer_mapping_range, writer_number, WriterAuxEntry,
+};
+pub(super) use cma_runtime::writer_map_rules::writer_root_read_only as root_owned_read_only;
+pub(super) use cma_runtime::writer_map_rules::TranslatorMode;
+#[cfg(test)]
+use cma_runtime::writer_map_rules::{writer_mapping_anonymous, writer_mapping_writable};
+use cma_runtime::writer_map_rules::{writer_mapping_executable, MapIdentity};
+#[cfg(test)]
+use cma_runtime::writer_map_selection::writer_split_choice;
+use cma_runtime::writer_map_selection::{
+    writer_executable_step, writer_known_cache, WriterMapRow, WriterMapStep,
 };
 use std::os::unix::fs::MetadataExt;
 
@@ -27,6 +28,7 @@ use std::os::unix::fs::MetadataExt;
 /// itself is mapped read-only, and every other executable mapping is that
 /// interpreter, translator, a read-only trusted library or kernel page, or an
 /// exact unnamed anonymous supervisor code cache.
+// formal: core — Apply the exact pinned interpreter, mapped row and library observations and require the translator to be present. | writer_map_inventory::writer_contains_translator
 pub(super) fn validated_executable_maps(
     maps: &[u8],
     interpreter: Image<'_>,
@@ -36,25 +38,24 @@ pub(super) fn validated_executable_maps(
     let Some(parsed) = parse_maps(maps) else {
         return Ok(None);
     };
-    let own = Image {
-        path: &translator.path,
-        identity: translator.identity,
-    };
+    let own = (&translator.path[..], translator.identity.coordinates());
     let executable: Vec<MappedImage> = parsed.into_iter().filter(MappedImage::executable).collect();
-    let Some(first) = executable.first() else {
-        return Ok(None);
-    };
-    if !writer_pinned_first(first.observed(), interpreter.observed()) {
+    if !writer_inventory_first(
+        executable.first().map(MappedImage::observed),
+        interpreter.observed(),
+    ) {
         return Ok(None);
     }
-    let mut saw_translator = false;
-    for image in &executable[1..] {
-        match writer_executable_step(image.observed(), interpreter.observed(), own.observed()) {
-            WriterMapStep::Translator => saw_translator = true,
-            WriterMapStep::Retain => {}
+    let remainder = &executable[1..];
+    let observed: Vec<_> = remainder.iter().map(MappedImage::observed).collect();
+    for (image, row) in remainder.iter().zip(observed.iter().copied()) {
+        match writer_executable_step(row, interpreter.observed(), own) {
+            WriterMapStep::Translator | WriterMapStep::Retain => {}
             WriterMapStep::InspectLibrary => {
-                if !host.trusted_library(&image.path, image.identity)? {
-                    return Ok(None);
+                match writer_library_outcome(host.trusted_library(&image.path, image.identity)) {
+                    WriterLibraryOutcome::Retain => {}
+                    WriterLibraryOutcome::Refuse => return Ok(None),
+                    WriterLibraryOutcome::Error(error) => return Err(error),
                 }
             }
             WriterMapStep::CheckCache => {
@@ -65,18 +66,19 @@ pub(super) fn validated_executable_maps(
             WriterMapStep::Refuse => return Ok(None),
         }
     }
-    Ok(saw_translator.then_some(executable))
+    Ok(writer_contains_translator(&observed, own).then_some(executable))
 }
 
 /// Discover the supervisor's binfmt_misc translator from `/proc/self/maps`.
 /// Reject any malformed mapping record before classification.
+// formal: core — Apply the checked malformed-maps result and the supervisor translator selection. | writer_map_inventory::writer_supervisor_maps
 pub(super) fn binfmt_translator(
     maps: &[u8],
     own: Image<'_>,
     loader_base: Option<u64>,
     supervisor_argv0: Option<&[u8]>,
 ) -> Result<Option<Translator>, String> {
-    let parsed = parse_maps(maps).ok_or_else(|| "malformed supervisor mappings".to_owned())?;
+    let parsed = writer_supervisor_maps(parse_maps(maps)).map_err(str::to_owned)?;
     Ok(classify_translator(
         &parsed,
         own,
@@ -85,6 +87,7 @@ pub(super) fn binfmt_translator(
     ))
 }
 
+// formal: core — Apply the exact translator path, identity, base, mode and ordered cache inventory. | writer_map_inventory::writer_translator_inventory
 fn classify_translator(
     parsed: &[MappedImage],
     own: Image<'_>,
@@ -92,83 +95,18 @@ fn classify_translator(
     supervisor_argv0: Option<&[u8]>,
 ) -> Option<Translator> {
     let observed: Vec<_> = parsed.iter().map(MappedImage::observed).collect();
-    let loader = loader_base.and_then(|base| {
-        writer_first_loader(&observed, base).map(|index| observed[index].identity)
-    });
-    let first = writer_first_executable(&observed).map(|index| observed[index])?;
-    let layout = writer_executable_layout(Some(first), own.identity.coordinates());
-    let (path, identity, mode) = match layout {
-        WriterExecutableLayout::Refuse => return None,
-        WriterExecutableLayout::OwnFirst => {
-            let index = writer_prefixed_image(&observed, own.identity.coordinates(), loader)?;
-            let candidate = observed[index];
-            let mode = match writer_argv_mode(
-                supervisor_argv0,
-                own.observed(),
-                (first.path, first.identity),
-                candidate.path,
-            ) {
-                WriterArgvMode::Prefixed => TranslatorMode::Prefixed,
-                WriterArgvMode::InspectOcf => {
-                    if !writer_ocf_image(
-                        &observed,
-                        first,
-                        (candidate.path, candidate.identity),
-                        loader,
-                    ) {
-                        return None;
-                    }
-                    TranslatorMode::PreservesArgv0
-                }
-                WriterArgvMode::Refuse => return None,
-            };
-            (candidate.path, parsed[index].identity, mode)
-        }
-        WriterExecutableLayout::InterpreterFirst => {
-            let selected = if writer_ocf_image(&observed, first, own.observed(), loader) {
-                own
-            } else {
-                let index = writer_split_choice(
-                    &observed, first, own.observed(), loader, supervisor_argv0,
-                )?;
-                let candidate = observed[index];
-                if !writer_ocf_image(
-                    &observed,
-                    first,
-                    (candidate.path, candidate.identity),
-                    loader,
-                ) {
-                    return None;
-                }
-                Image { path: candidate.path, identity: own.identity }
-            };
-            (selected.path, selected.identity, TranslatorMode::PreservesArgv0)
-        }
-    };
-    let base = writer_least_base(&observed, (path, identity.coordinates()))?;
-    if !writer_translator_base(mode, first.start, base) {
-        return None;
-    }
-    let code_caches = parsed
-        .iter()
-        .filter(|image| {
-            writer_cache_mapping(
-                image.identity.coordinates(),
-                image.perms,
-                &image.path,
-                image.start,
-                base,
-            )
-        })
-        .map(|image| (image.start, image.end))
-        .collect();
-    Some(Translator {
-        path: path.to_vec(),
-        identity,
-        base,
-        code_caches,
-        mode,
-    })
+    writer_translator_inventory(&observed, own.observed(), loader_base, supervisor_argv0).map(
+        |selected| Translator {
+            path: selected.path.to_vec(),
+            identity: FileIdentity {
+                device: (selected.identity.0, selected.identity.1),
+                inode: selected.identity.2,
+            },
+            base: selected.base,
+            code_caches: selected.ranges,
+            mode: selected.mode,
+        },
+    )
 }
 
 // Some binfmt interpreters expose the guest path through readlink and the
@@ -183,10 +121,16 @@ pub(super) fn split_executable_image<'a>(
 ) -> Option<Image<'a>> {
     let observed: Vec<_> = parsed.iter().map(MappedImage::observed).collect();
     let index = writer_split_choice(
-        &observed, first.observed(), own.observed(), loader.map(FileIdentity::coordinates),
+        &observed,
+        first.observed(),
+        own.observed(),
+        loader.map(FileIdentity::coordinates),
         supervisor_argv0,
     )?;
-    Some(Image { path: &parsed[index].path, identity: own.identity })
+    Some(Image {
+        path: &parsed[index].path,
+        identity: own.identity,
+    })
 }
 
 /// The `AT_BASE` entry of an auxiliary vector: the dynamic loader's address.
@@ -334,19 +278,22 @@ impl MappedImage {
             rest = &rest[end..];
             Some(value)
         };
-        let (start, end) = std::str::from_utf8(field()?).ok()?.split_once('-')?;
-        let (start, end) = (hex_u64(start)?, hex_u64(end)?);
+        let range = field()?;
+        let separator = writer_first_separator(range, b'-')?;
+        let start = hex_u64(&range[..separator])?;
+        let end = hex_u64(&range[separator + 1..])?;
         if !writer_mapping_range(start, end) {
             return None;
         }
-        let perms: [u8; 4] = field()?.try_into().ok()?;
-        if !writer_mapping_perms(perms) {
-            return None;
-        }
-        let offset = hex_u64(std::str::from_utf8(field()?).ok()?)?;
-        let (major, minor) = std::str::from_utf8(field()?).ok()?.split_once(':')?;
-        let device = (hex_u64(major)?, hex_u64(minor)?);
-        let inode = dec_u64(std::str::from_utf8(field()?).ok()?)?;
+        let perms = writer_perms_field(field()?)?;
+        let offset = hex_u64(field()?)?;
+        let device = field()?;
+        let separator = writer_first_separator(device, b':')?;
+        let device = (
+            hex_u64(&device[..separator])?,
+            hex_u64(&device[separator + 1..])?,
+        );
+        let inode = dec_u64(field()?)?;
         let path = &rest[writer_mapping_content(rest)..];
         if !writer_backing_name(inode, path) {
             return None;
@@ -362,24 +309,25 @@ impl MappedImage {
     }
 }
 
+// formal: core — Apply the checked mapping input boundary and parse every newline-delimited row in order. | writer_map_inventory::writer_records_boundary
 pub(super) fn parse_maps(maps: &[u8]) -> Option<Vec<MappedImage>> {
-    let body = &maps[..writer_mapping_body(maps)];
-    if body.is_empty() {
+    let Some(end) = writer_records_boundary(maps) else {
         return Some(Vec::new());
-    }
-    body.split(|byte| *byte == b'\n')
+    };
+    maps[..end]
+        .split(|byte| *byte == b'\n')
         .map(MappedImage::parse)
         .collect()
 }
 
 // formal: core — Apply the checked ASCII hexadecimal decoder. | writer_map_parser::writer_number
-fn hex_u64(value: &str) -> Option<u64> {
-    writer_number(value.as_bytes(), true)
+fn hex_u64(value: &[u8]) -> Option<u64> {
+    writer_number(value, true)
 }
 
 // formal: core — Apply the checked ASCII decimal decoder. | writer_map_parser::writer_number
-fn dec_u64(value: &str) -> Option<u64> {
-    writer_number(value.as_bytes(), false)
+fn dec_u64(value: &[u8]) -> Option<u64> {
+    writer_number(value, false)
 }
 
 /// Split a Linux `st_dev` into the major and minor numbers that maps prints.

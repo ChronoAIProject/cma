@@ -1952,3 +1952,6 @@ mod writer_map_selection;
 
 #[path = "boundary/writer_map_parser.rs"]
 mod writer_map_parser;
+
+#[path = "boundary/writer_map_inventory.rs"]
+mod writer_map_inventory;

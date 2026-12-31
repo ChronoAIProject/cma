@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/inventory.rs
++++ b/src/writer_control_relay_maps/inventory.rs
+@@ -40,1 +40,1 @@
+-        WriterArgvMode::Prefixed => Some(TranslatorMode::Prefixed),
++        WriterArgvMode::Prefixed => None,

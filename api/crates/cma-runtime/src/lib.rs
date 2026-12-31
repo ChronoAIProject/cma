@@ -63,3 +63,6 @@ pub mod conversation_admission;
 pub mod writer_map_selection;
 #[path = "writer_control_relay_maps/parser.rs"]
 pub mod writer_map_parser;
+
+#[path = "writer_control_relay_maps/inventory.rs"]
+pub mod writer_map_inventory;

@@ -1,0 +1,5 @@
+--- a/src/writer_control_relay_maps/inventory_spec.rs
++++ b/src/writer_control_relay_maps/inventory_spec.rs
+@@ -27,1 +27,1 @@
+-    &&& (chosen is None) <==> !(prefixed || preserving)
++    &&& true
