@@ -1,0 +1,8 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1278,3 +1278,4 @@
+     &&& result.0 == authorized
+-    &&& result.1 == if authorized { verified } else { invalid }
++    &&& !(binding is Some && binding->0 is Err)
++        ==> result.1 == if authorized { verified } else { invalid }
+ }

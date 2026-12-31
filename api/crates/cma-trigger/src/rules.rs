@@ -521,6 +521,37 @@ pub fn worker_agent_finish_action<T>(
     }
 }
 
+// Rule — Existing-conversation readiness applies only when that path is allowed
+// and no first-message observation is being recorded.
+#[cfg_attr(verus_keep_ghost, verus_spec(use_existing => ensures worker_record_existing_ready_result(existing, record, use_existing)))]
+pub fn worker_record_existing_ready<T>(existing: bool, record: &Option<T>) -> bool {
+    existing && record.is_none()
+}
+
+// Rule — Observe a message only when the worker recovered an actual retained record.
+// Absence and a failed observation both take the first-message refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(record => ensures worker_message_observation_result(observed, record)))]
+pub fn worker_message_observation<T, E>(observed: Result<Option<T>, E>) -> Option<T> {
+    match observed {
+        Ok(record) => record,
+        Err(_) => None,
+    }
+}
+
+// Rule — A legacy delivery refusal is trusted only if its binding passed both validation checks.
+// The returned flag and refusal represent that same observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_legacy_message_refusal_result(binding, verified, invalid, result)))]
+pub fn worker_legacy_message_refusal<E, R>(
+    binding: Option<Result<(), E>>,
+    verified: R,
+    invalid: R,
+) -> (bool, R) {
+    match binding {
+        Some(Ok(())) => (true, verified),
+        _ => (false, invalid),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LaunchPolicy {

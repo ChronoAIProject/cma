@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -535,3 +535,3 @@
+     match observed {
+-        Ok(record) => record,
++        Ok(_) => None,
+         Err(_) => None,

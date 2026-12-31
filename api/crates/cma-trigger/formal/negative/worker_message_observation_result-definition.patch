@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1270,3 +1270,2 @@
+     &&& observed is Ok ==> record == observed->Ok_0
+-    &&& observed is Err ==> record is None
+ }

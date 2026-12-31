@@ -3,12 +3,42 @@ use cma_trigger::rules::{
     worker_agent_completion, worker_agent_creation_target, worker_agent_effect_reused,
     worker_agent_existing_conversation, worker_agent_finish_action, worker_agent_previous_message,
     worker_agent_previous_origin, worker_agent_readback, worker_agent_readiness_evidence,
-    worker_agent_wait_action, worker_agent_wait_target, worker_legacy_pre_dispatch_failure,
-    worker_ready_message, AgentFinishAction, AgentFinishState, AgentWaitAction,
+    worker_agent_wait_action, worker_agent_wait_target, worker_legacy_message_refusal,
+    worker_legacy_pre_dispatch_failure, worker_message_observation, worker_ready_message,
+    worker_record_existing_ready, AgentFinishAction, AgentFinishState, AgentWaitAction,
 };
 use vstd::prelude::*;
 
 verus! {
+
+pub fn check_worker_record_existing_ready(record: Option<u64>) {
+    let present = worker_record_existing_ready(true, &Some(44u64));
+    assert(!present); // checks worker_record_existing_ready_result with check_worker_record_existing_ready in worker_existing_ready_requires_no_record
+    let missing = worker_record_existing_ready(true, &None::<u64>);
+    assert(missing);
+    let unbound = worker_record_existing_ready(false, &record);
+    assert(!unbound);
+}
+
+pub fn check_worker_message_observation(observed: Result<Option<u64>, u8>) {
+    let unreadable = worker_message_observation(Err::<Option<u64>, u8>(38));
+    assert(unreadable is None); // checks worker_message_observation_result with check_worker_message_observation in worker_message_observation_requires_a_successful_record
+    let record = worker_message_observation(Ok::<Option<u64>, u8>(Some(23)));
+    assert(record == Some(23));
+    let current = worker_message_observation(observed);
+    assert(observed is Ok ==> current == observed->Ok_0);
+}
+
+pub fn check_worker_legacy_message_refusal(binding: Option<Result<(), u8>>) {
+    let untrusted = worker_legacy_message_refusal(Some(Err(2u8)), 11u8, 42u8);
+    assert(untrusted == (false, 42)); // checks worker_legacy_message_refusal_result with check_worker_legacy_message_refusal in worker_legacy_refusal_keeps_binding_validation
+    let absent = worker_legacy_message_refusal(None::<Result<(), u8>>, 11u8, 42u8);
+    assert(absent == (false, 42));
+    let trusted = worker_legacy_message_refusal(Some(Ok::<(), u8>(())), 11u8, 42u8);
+    assert(trusted == (true, 11));
+    let current = worker_legacy_message_refusal(binding, 11u8, 42u8);
+    assert(current.0 == (binding is Some && binding->0 is Ok));
+}
 
 pub fn check_worker_agent_creation_target(workspace: Option<u32>) {
     let assigned = worker_agent_creation_target(true, Some(8u32));

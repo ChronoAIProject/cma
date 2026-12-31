@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -550,3 +550,3 @@
+         Some(Ok(())) => (true, verified),
+-        _ => (false, invalid),
++        _ => (false, verified),
+     }

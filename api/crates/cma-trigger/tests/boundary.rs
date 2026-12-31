@@ -3052,3 +3052,51 @@ fn worker_agent_finish_uses_the_original_state_and_agent() {
         AgentFinishAction::FinishMessage
     );
 }
+
+#[test]
+fn worker_existing_ready_requires_no_record() {
+    assert!(worker_record_existing_ready(true, &None::<u64>));
+    assert!(!worker_record_existing_ready(true, &Some(44u64)));
+    assert!(!worker_record_existing_ready(false, &None::<u64>));
+}
+
+#[test]
+fn worker_message_observation_requires_a_successful_record() {
+    assert_eq!(
+        worker_message_observation(Ok::<_, u8>(Some("receipt-23"))),
+        Some("receipt-23")
+    );
+    assert_eq!(
+        worker_message_observation(Ok::<Option<&str>, u8>(None)),
+        None
+    );
+    assert_eq!(worker_message_observation(Err::<Option<&str>, _>(38)), None);
+}
+
+#[test]
+fn worker_legacy_refusal_keeps_binding_validation() {
+    assert_eq!(
+        worker_legacy_message_refusal(
+            Some(Ok::<(), u8>(())),
+            "first_message_failed",
+            "launch_first_message_invalid"
+        ),
+        (true, "first_message_failed")
+    );
+    assert_eq!(
+        worker_legacy_message_refusal(
+            Some(Err(2u8)),
+            "first_message_failed",
+            "launch_first_message_invalid"
+        ),
+        (false, "launch_first_message_invalid")
+    );
+    assert_eq!(
+        worker_legacy_message_refusal(
+            None::<Result<(), u8>>,
+            "first_message_failed",
+            "launch_first_message_invalid"
+        ),
+        (false, "launch_first_message_invalid")
+    );
+}

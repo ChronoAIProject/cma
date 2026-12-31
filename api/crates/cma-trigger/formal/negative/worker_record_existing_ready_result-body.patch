@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -527,3 +527,3 @@
+ pub fn worker_record_existing_ready<T>(existing: bool, record: &Option<T>) -> bool {
+-    existing && record.is_none()
++    existing
+ }

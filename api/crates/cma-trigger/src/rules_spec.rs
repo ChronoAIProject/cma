@@ -1258,6 +1258,27 @@ pub open spec fn nyxid_catalog_guidance_result(existing: Option<&str>, slug: &st
     &&& (existing is None || name is Some) ==> result.display == name
 }
 
+pub open spec fn worker_record_existing_ready_result<T>(
+    existing: bool, record: &Option<T>, use_existing: bool,
+) -> bool {
+    use_existing == (existing && *record is None)
+}
+
+pub open spec fn worker_message_observation_result<T, E>(
+    observed: Result<Option<T>, E>, record: Option<T>,
+) -> bool {
+    &&& observed is Ok ==> record == observed->Ok_0
+    &&& observed is Err ==> record is None
+}
+
+pub open spec fn worker_legacy_message_refusal_result<E, R>(
+    binding: Option<Result<(), E>>, verified: R, invalid: R, result: (bool, R),
+) -> bool {
+    let authorized = binding is Some && binding->0 is Ok;
+    &&& result.0 == authorized
+    &&& result.1 == if authorized { verified } else { invalid }
+}
+
 pub open spec fn worker_agent_creation_target_result<T>(
     assigned: bool, workspace: Option<T>, target: Option<T>,
 ) -> bool {

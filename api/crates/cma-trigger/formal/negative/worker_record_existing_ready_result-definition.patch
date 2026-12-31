@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1263,3 +1263,3 @@
+ ) -> bool {
+-    use_existing == (existing && *record is None)
++    (*record is None) ==> use_existing == existing
+ }

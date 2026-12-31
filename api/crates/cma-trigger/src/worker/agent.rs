@@ -14,7 +14,8 @@ use crate::rules::{
     worker_agent_finish_action, worker_agent_origin, worker_agent_previous_message,
     worker_agent_previous_origin, worker_agent_readback, worker_agent_readiness_evidence,
     worker_agent_wait_action, worker_agent_wait_target, worker_first_message,
-    worker_legacy_pre_dispatch_failure, worker_ready_agent_origin, worker_ready_message,
+    worker_legacy_message_refusal, worker_legacy_pre_dispatch_failure, worker_message_observation,
+    worker_ready_agent_origin, worker_ready_message, worker_record_existing_ready,
     worker_required_message_binding, AgentCreationKind, AgentFinishAction, AgentFinishState,
     AgentResolution, AgentWaitAction, FirstMessageCommandEvidence, FirstMessageObservation,
     LaunchProfilePin, LaunchResourceIdentity, ResolveAgentAction,
@@ -210,7 +211,7 @@ impl LaunchWorker {
         let expected = launch.revision;
         let fence = self.fence(&launch)?;
         let at = rfc3339_at(now);
-        let events = if first_message.is_none() && existing {
+        let events = if worker_record_existing_ready(existing, &first_message) {
             launch.record_worker_existing_conversation_ready(
                 &self.config.holder,
                 fence,
@@ -245,13 +246,11 @@ impl LaunchWorker {
         let Some(agent) = self.read_agent(&launch, &id, reused, context, now).await? else {
             return Ok(());
         };
-        let record = match expected_first_message(&launch, &agent, context) {
-            Ok(Some(record)) => record,
-            Ok(None) | Err(_) => {
-                return self
-                    .settle_resource_failure(launch, invalid_first_message(), now)
-                    .await
-            }
+        let observed = expected_first_message(&launch, &agent, context);
+        let Some(record) = worker_message_observation(observed) else {
+            return self
+                .settle_resource_failure(launch, invalid_first_message(), now)
+                .await;
         };
         let expected = launch.revision;
         let fence = self.fence(&launch)?;
@@ -271,23 +270,25 @@ impl LaunchWorker {
         ) {
             // Legacy launches have no durable cursor for a command refused
             // before dispatch. Surface the failure without inventing a send.
-            let verified = record.common_binding.as_ref().is_some_and(|binding| {
-                binding.require_launch(&launch).is_ok() && binding.require_agent(&agent).is_ok()
+            let binding = record.common_binding.as_ref().map(|binding| {
+                binding
+                    .require_launch(&launch)
+                    .and_then(|()| binding.require_agent(&agent))
             });
+            let (verified, failure) = worker_legacy_message_refusal(
+                binding,
+                LaunchResourceError::terminal(
+                    "first_message_failed",
+                    "The first message could not be delivered",
+                ),
+                invalid_first_message(),
+            );
             tracing::warn!(
                 launch_id = %launch.id,
                 step = ?launch.work.step,
                 verified,
                 "Launch observed a first-message failure before dispatch"
             );
-            let failure = if verified {
-                LaunchResourceError::terminal(
-                    "first_message_failed",
-                    "The first message could not be delivered",
-                )
-            } else {
-                invalid_first_message()
-            };
             return self.settle_resource_failure(launch, failure, now).await;
         } else {
             launch.record_worker_first_message(
