@@ -4,10 +4,9 @@ use super::{ending, GuildRun, GuildRunChange, GuildRunPhase, GuildRunner, Next, 
 use crate::guild_shares::{
     launch::{GuildLaunchOutcome, GuildLaunchUseState},
     work::{
-        task_parts::QUESTION_BYTES,
-        waits::{GuildAccessAsked, ACCESS_WAIT_SECONDS},
-        GuildQuestion, GuildQuestionReply as Reply, GuildQuestionState as State, GuildRunEnd,
-        GuildTakeRefusal, GuildTurnLeft,
+        task_parts::QUESTION_BYTES, waits::GuildAccessAsked, GuildQuestion,
+        GuildQuestionReply as Reply, GuildQuestionState as State, GuildRunEnd, GuildTakeRefusal,
+        GuildTurnLeft,
     },
     GuildShareError, GuildShareId,
 };
@@ -153,13 +152,20 @@ impl GuildRunner {
         // An answer that comes first starts nothing while the work waits
         // for access: the workspace keeps it for the next turn.
         let access = self.waits_for_access(run, outcome).await?;
-        // The turn made its requests while it ran, so the longest wait for
-        // them is not over, and no person can have let the work go on yet.
+        let until = match &access {
+            Some(GuildRunEnd::WaitingForAccess { requests }) => {
+                self.wait_ends(run, requests).await?
+            }
+            // Nobody would take the work up again for this Agent.
+            Some(ended) => return self.decided(run, ended.clone(), left).await,
+            None => run.now,
+        };
+        // No person can have let the work go on before it waits.
         let begins = GuildTicketWait {
             owed: access.is_some(),
             let_go: false,
             now: run.now,
-            until: run.now + ACCESS_WAIT_SECONDS,
+            until,
         };
         let need = guild_ticket_need(Some(begins), posted.is_some());
         let end = match (need, access, posted) {

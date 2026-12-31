@@ -2629,10 +2629,11 @@ pub struct GuildTicketWait {
     pub until: u64,
 }
 
-// Rule — An answer is owed while one of the waited requests has none, and the workspace let the ticket go on only when it has every one of those requests on record.
-#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_ticket_wait_result(requests, kept, now, until, r)))]
+// Rule — An answer is owed while one of the waited requests is on record without one, and the workspace let the ticket go on only when it has every one of those requests on record.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_ticket_wait_result(requests, standing, kept, now, until, r)))]
 pub fn guild_ticket_wait(
-    requests: &[(&str, bool)],
+    requests: &[&str],
+    standing: &[(&str, bool)],
     kept: &[&str],
     now: u64,
     until: u64,
@@ -2641,16 +2642,30 @@ pub fn guild_ticket_wait(
     let mut i = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(invariant
         i <= requests.len(),
-        owed == (exists|k:int| 0 <= k < i && (#[trigger] requests@[k]).1),
-        let_go == (requests@.len() > 0 && forall|k:int| 0 <= k < i ==> guild_request_kept(kept@, (#[trigger] requests@[k]).0@)),
+        owed == (exists|k:int| 0 <= k < i && guild_request_open(standing@, (#[trigger] requests@[k])@)),
+        let_go == (requests@.len() > 0 && forall|k:int| 0 <= k < i ==> guild_request_kept(kept@, (#[trigger] requests@[k])@)),
         decreases requests.len() - i,
     ))]
     while i < requests.len() {
-        let (id, undecided) = requests[i];
+        let id = requests[i];
+        let mut open = false;
+        let mut j = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+            i < requests.len(), j <= standing.len(), id@ == requests@[i as int]@,
+            open == (exists|k:int| 0 <= k < j && (#[trigger] standing@[k]).0@ == id@ && standing@[k].1),
+            decreases standing.len() - j,
+        ))]
+        while j < standing.len() {
+            let (of, undecided) = standing[j];
+            if of == id && undecided {
+                open = true;
+            }
+            j += 1;
+        }
         let mut found = false;
         let mut j = 0;
         #[cfg_attr(verus_keep_ghost, verus_spec(invariant
-            i < requests.len(), j <= kept.len(), id@ == requests@[i as int].0@,
+            i < requests.len(), j <= kept.len(), id@ == requests@[i as int]@,
             found == (exists|k:int| 0 <= k < j && (#[trigger] kept@[k])@ == id@),
             decreases kept.len() - j,
         ))]
@@ -2661,9 +2676,10 @@ pub fn guild_ticket_wait(
             j += 1;
         }
         proof! {
-            assert(found == guild_request_kept(kept@, requests@[i as int].0@));
+            assert(open == guild_request_open(standing@, requests@[i as int]@));
+            assert(found == guild_request_kept(kept@, requests@[i as int]@));
         }
-        owed = owed || undecided;
+        owed = owed || open;
         let_go = let_go && found;
         i += 1;
     }

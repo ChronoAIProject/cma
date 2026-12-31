@@ -102,9 +102,9 @@ impl GuildRunner {
     }
 
     /// Writes down what the work waits for, as it was decided, and until
-    /// when: that counts from the first of the requests, so waiting for
-    /// them again adds no time. Written again it changes nothing, and one
-    /// that was over by then is over again at the next look.
+    /// when. Waiting for the same requests again adds no time. Written
+    /// again it changes nothing, and one that was over by then is over
+    /// again at the next look.
     pub(super) async fn begins_wait(
         &self,
         run: &GuildRun,
@@ -119,11 +119,22 @@ impl GuildRunner {
             run_id: hold.run_id.clone(),
             requests: requests.to_vec(),
         };
+        let until = self.wait_ends(run, requests).await?;
+        self.access.waits.open(&work, until).await
+    }
+
+    /// When the wait for these requests is over. They were made at the
+    /// same times whenever this is asked, so it is the same time too.
+    // formal: core — Project the times of the requests on record into the end of their wait. | rules::guild_access_until
+    pub(super) async fn wait_ends(
+        &self,
+        run: &GuildRun,
+        requests: &[String],
+    ) -> Result<u64, GuildShareError> {
         let asked = self.access.requests.standing(&run.share_id, requests);
         let times: Vec<u64> = asked.await?.iter().map(|one| one.asked_at).collect();
         // No answer can come to requests that are not on record any more.
-        let until = guild_access_until(&times, ACCESS_WAIT_SECONDS).unwrap_or(run.now);
-        self.access.waits.open(&work, until).await
+        Ok(guild_access_until(&times, ACCESS_WAIT_SECONDS).unwrap_or(run.now))
     }
 
     /// What the Agent is told about access, in this service's own words:
@@ -256,10 +267,13 @@ pub(super) fn still_waits(
 ) -> Option<GuildRunEnd> {
     let requests = wait.map(|wait| wait.work.requests.as_slice());
     let requests = requests.unwrap_or_default();
-    let open = |id: &String| asked.iter().any(|one| one.id == *id && one.open());
-    let named: Vec<_> = requests.iter().map(|id| (id.as_str(), open(id))).collect();
+    let ids: Vec<_> = requests.iter().map(String::as_str).collect();
+    let standing: Vec<_> = asked
+        .iter()
+        .map(|one| (one.id.as_str(), one.open()))
+        .collect();
     let kept: Vec<_> = task.waited_for.iter().map(String::as_str).collect();
-    let access = wait.map(|wait| guild_ticket_wait(&named, &kept, wait.now, wait.until));
+    let access = wait.map(|wait| guild_ticket_wait(&ids, &standing, &kept, wait.now, wait.until));
     let question = task.open_question.as_ref();
     match (guild_ticket_need(access, question.is_some()), question) {
         (GuildTicketNeed::Access, _) => Some(GuildRunEnd::WaitingForAccess {

@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -2671,3 +2671,3 @@
+@@ -2687,3 +2687,3 @@
          owed,
 -        let_go,
 +        let_go: !kept.is_empty(),

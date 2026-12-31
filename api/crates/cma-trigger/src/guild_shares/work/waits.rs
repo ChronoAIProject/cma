@@ -187,9 +187,16 @@ mod memory {
         rows: Mutex<BTreeMap<String, Row>>,
         now: Mutex<u64>,
         down: Mutex<bool>,
+        unknown: Mutex<usize>,
     }
 
     impl InMemoryGuildWaitStore {
+        /// So many of the next waits are written, and their writer does
+        /// not hear of it.
+        pub fn lose_writes(&self, writes: usize) {
+            *self.unknown.lock().unwrap() = writes;
+        }
+
         pub fn set_now(&self, seconds: u64) {
             *self.now.lock().unwrap() = seconds;
         }
@@ -237,6 +244,11 @@ mod memory {
                 due_at: now,
                 claimed_until: now,
             });
+            let mut unknown = self.unknown.lock().unwrap();
+            if *unknown > 0 {
+                *unknown -= 1;
+                return Err(GuildShareError::Unavailable);
+            }
             Ok(())
         }
 

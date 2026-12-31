@@ -2416,7 +2416,11 @@ fn guild_ticket_is_let_go_only_with_every_request() {
     use cma_trigger::rules::{guild_ticket_need, guild_ticket_wait, GuildTicketNeed};
     let ids = ["aar_1", "aar_2"];
     for decided in [[false, false], [true, false], [false, true], [true, true]] {
-        let requests = [(ids[0], !decided[0]), (ids[1], !decided[1])];
+        let standing = [
+            ("aar_9", true),
+            (ids[1], !decided[1]),
+            (ids[0], !decided[0]),
+        ];
         for (kept, whole) in [
             (&[][..], false),
             (&["aar_1"], false),
@@ -2426,7 +2430,7 @@ fn guild_ticket_is_let_go_only_with_every_request() {
             (&["aar_1", "aar_2"], true),
             (&["aar_9", "aar_2", "aar_1"], true),
         ] {
-            let wait = guild_ticket_wait(&requests, kept, 9, 10);
+            let wait = guild_ticket_wait(&ids, &standing, kept, 9, 10);
             let owed = decided != [true, true];
             assert_eq!((wait.owed, wait.let_go), (owed, whole), "{kept:?}");
             assert_eq!((wait.now, wait.until), (9, 10));
@@ -2434,7 +2438,21 @@ fn guild_ticket_is_let_go_only_with_every_request() {
             assert_eq!(waits, owed && !whole, "{decided:?} {kept:?}");
         }
     }
-    let none = guild_ticket_wait(&[], &ids, 9, 10);
+    // One of them is open, whichever it is and wherever it is on record.
+    for (standing, owed) in [
+        (&[("aar_1", true)][..], true),
+        (&[("aar_2", true)], true),
+        (&[("aar_1", false), ("aar_2", true)], true),
+        (&[("aar_1", false), ("aar_1", true)], true),
+        (&[("aar_1", false)], false),
+        (&[("aar_9", true)], false),
+        (&[("aar_", true), ("aar_11", true)], false),
+        (&[], false),
+    ] {
+        let wait = guild_ticket_wait(&ids, standing, &[], 9, 10);
+        assert_eq!(wait.owed, owed, "{standing:?}");
+    }
+    let none = guild_ticket_wait(&[], &[("aar_1", true)], &ids, 9, 10);
     assert!(!none.owed && !none.let_go);
 }
 

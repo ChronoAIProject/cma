@@ -940,9 +940,13 @@ pub open spec fn guild_request_kept(kept: Seq<&str>, id: Seq<char>) -> bool {
     exists|j:int| 0 <= j < kept.len() && (#[trigger] kept[j])@ == id
 }
 
-pub open spec fn guild_ticket_wait_result(requests: &[(&str, bool)], kept: &[&str], now: u64, until: u64, result: GuildTicketWait) -> bool {
-    &&& result.owed == (exists|i:int| 0 <= i < requests@.len() && (#[trigger] requests@[i]).1)
-    &&& result.let_go == (requests@.len() > 0 && forall|i:int| 0 <= i < requests@.len() ==> guild_request_kept(kept@, (#[trigger] requests@[i]).0@))
+pub open spec fn guild_request_open(standing: Seq<(&str, bool)>, id: Seq<char>) -> bool {
+    exists|j:int| 0 <= j < standing.len() && (#[trigger] standing[j]).0@ == id && standing[j].1
+}
+
+pub open spec fn guild_ticket_wait_result(requests: &[&str], standing: &[(&str, bool)], kept: &[&str], now: u64, until: u64, result: GuildTicketWait) -> bool {
+    &&& result.owed == (exists|i:int| 0 <= i < requests@.len() && guild_request_open(standing@, (#[trigger] requests@[i])@))
+    &&& result.let_go == (requests@.len() > 0 && forall|i:int| 0 <= i < requests@.len() ==> guild_request_kept(kept@, (#[trigger] requests@[i])@))
     &&& result.now == now && result.until == until
 }
 

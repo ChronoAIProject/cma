@@ -1287,22 +1287,31 @@ pub fn check_guild_access_step() {
 }
 
 pub fn check_guild_ticket_wait() {
-    let two: &[(&str, bool)] = &[("aar_1", false), ("aar_2", true)];
-    let one: &[&str] = &["aar_1"];
-    assert("aar_1"@ != "aar_2"@) by(compute);
-    assert(!guild_request_kept(one@, two@[1].0@));
-    let half = guild_ticket_wait(two, one, 9, 10);
+    let two: &[&str] = &["aar_1", "aar_2"];
+    let standing: &[(&str, bool)] = &[("aar_2", true), ("aar_1", false)];
+    let one: &[&str] = &["aar_1", "aar_1"];
+    assert("aar_1"@ != "aar_2"@ && "aar_9"@ != "aar_1"@ && "aar_9"@ != "aar_2"@) by(compute);
+    assert(!guild_request_kept(one@, two@[1]@));
+    assert(standing@[0].0@ == two@[1]@ && standing@[0].1);
+    assert(guild_request_open(standing@, two@[1]@));
+    let half = guild_ticket_wait(two, standing, one, 9, 10);
     assert(!half.let_go); // checks guild_ticket_wait_result with check_guild_ticket_wait in guild_ticket_is_let_go_only_with_every_request
-    assert(two@[1].1);
     assert(half.owed);
     let all: &[&str] = &["aar_2", "aar_1"];
-    assert(all@[1]@ == two@[0].0@ && all@[0]@ == two@[1].0@);
-    assert forall|i: int| 0 <= i < two@.len() implies guild_request_kept(all@, (#[trigger] two@[i]).0@) by {
+    assert(all@[1]@ == two@[0]@ && all@[0]@ == two@[1]@);
+    assert forall|i: int| 0 <= i < two@.len() implies guild_request_kept(all@, (#[trigger] two@[i])@) by {
         assert(i == 0 || i == 1);
     }
-    let whole = guild_ticket_wait(two, all, 9, 10);
+    let whole = guild_ticket_wait(two, standing, all, 9, 10);
     assert(whole.let_go && whole.owed);
-    let none = guild_ticket_wait(&[], all, 9, 10);
+    // An open request of other work is not what this ticket waits for.
+    let foreign: &[(&str, bool)] = &[("aar_9", true), ("aar_1", false)];
+    assert forall|i: int| 0 <= i < two@.len() implies !guild_request_open(foreign@, (#[trigger] two@[i])@) by {
+        assert(i == 0 || i == 1);
+    }
+    let other = guild_ticket_wait(two, foreign, one, 9, 10);
+    assert(!other.owed);
+    let none = guild_ticket_wait(&[], standing, all, 9, 10);
     assert(!none.owed && !none.let_go && none.now == 9 && none.until == 10);
 }
 

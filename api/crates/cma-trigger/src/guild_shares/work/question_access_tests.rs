@@ -451,6 +451,94 @@ async fn waiting_again_adds_no_time_to_the_longest_wait() {
     assert!(commands[1].1.contains("has no answer from its owner"));
 }
 
+/// With a question open too, the first decision what to wait for uses the
+/// time that the wait for access really ends, and not a new one.
+#[tokio::test]
+async fn an_old_request_is_waited_for_until_its_own_time_and_then_only_the_answer() {
+    for (left, waits) in [(1, true), (0, false)] {
+        let world = World::working().await;
+        assert_eq!(world.question(QUESTION).await, Ok(()));
+        world.access.asks(REQUEST, Open, false);
+        world.finished();
+        pass(&world, 5);
+        let made = world.now() - (ACCESS_WAIT_SECONDS - left);
+        world.access.asked.lock().unwrap()[0].asked_at = made;
+        world.round().await;
+        let asked = format!("ask {QUESTION}");
+        let next = match waits {
+            true => waits_for_access(),
+            false => "pause ask_one 7/9".to_owned(),
+        };
+        assert_eq!(world.desk.heard(), [asked, next], "{left}");
+        let ends = vec![made + ACCESS_WAIT_SECONDS; usize::from(waits)];
+        assert_eq!(world.waits.ends(), ends);
+        assert_eq!(world.launches.commands.lock().unwrap().len(), 1);
+    }
+}
+
+/// A wait that was written and not confirmed is written again. It ends when
+/// it would have, and the workspace hears of it once.
+#[tokio::test]
+async fn an_unconfirmed_wait_keeps_its_end_and_its_work_starts_once() {
+    let world = World::working().await;
+    world.access.asks(REQUEST, Open, false);
+    world.finished();
+    world.waits.lose_writes(2);
+    for _ in 0..6 {
+        pass(&world, 60);
+        world.round().await;
+    }
+    let ends = t0() + ACCESS_WAIT_SECONDS;
+    assert_eq!(world.waits.ends(), [ends]);
+    let heard = world.desk.heard();
+    let pauses = heard.iter().filter(|one| one.starts_with("pause")).count();
+    assert_eq!(pauses, 1, "{heard:?}");
+    pass(&world, ends - 1 - world.now());
+    world.round().await;
+    assert_eq!(world.desk.heard(), [""; 0]);
+    pass(&world, 11);
+    world.round().await;
+    let said = ending::said("access_unanswered");
+    assert_eq!(world.desk.heard(), [format!("resume {ITEM} {RUN} {said}")]);
+    assert_eq!(given_with(&world, "run_two", &[REQUEST]).await, 1);
+    // Given again as it is, the work is not started again.
+    for _ in 0..3 {
+        pass(&world, 10);
+        world.round().await;
+    }
+    assert_eq!(world.launches.commands.lock().unwrap().len(), 2);
+}
+
+/// The Agent has the work a second time, and that turn asks for something
+/// else. Its wait counts from that request, not from the first one.
+#[tokio::test]
+async fn a_new_request_of_a_later_turn_has_its_own_time() {
+    let world = question_then_request().await;
+    assert_eq!(world.waits.ends(), [t0() + ACCESS_WAIT_SECONDS]);
+    decided(&world, Granted).await;
+    pass(&world, 86_400);
+    assert_eq!(given_again(&world, "run_two", true).await, 1);
+    let made = world.now();
+    world.launches.change_run("run_two", |outcome| {
+        outcome.record.state = GuildLaunchUseState::Ended;
+        outcome.record.turn_sequence = Some(3);
+        outcome.record.started_at = Some(stamp(made));
+        outcome.record.settled_at = Some(stamp(made));
+        outcome.finish = Some(GuildLaunchFinish::Completed);
+    });
+    {
+        let mut asked = world.access.asked.lock().unwrap();
+        asked[0].id = "aar_2".into();
+        asked[0].standing = Open;
+        asked[0].asked_at = made;
+    }
+    pass(&world, 5);
+    world.round().await;
+    let paused = format!("pause aar_2 7/9 {}", ending::said("access_asked"));
+    assert_eq!(world.desk.heard(), ["take", &paused]);
+    assert_eq!(world.waits.ends(), [made + ACCESS_WAIT_SECONDS]);
+}
+
 /// Where waiting is off, work that never waited needs no record of waits,
 /// also when it was tried before.
 #[tokio::test]
@@ -476,6 +564,8 @@ async fn work_waits_until_the_last_of_its_requests_is_decided() {
             (&[][..], 0),
             (&[REQUEST][..], 0),
             (&[OTHER][..], 0),
+            (&[REQUEST, REQUEST][..], 0),
+            (&["aar_9"][..], 0),
             (&[OTHER, REQUEST][..], 1),
         ] {
             let world = World::working().await;
@@ -492,6 +582,13 @@ async fn work_waits_until_the_last_of_its_requests_is_decided() {
             world.desk.heard();
             let started = given_with(&world, "run_two", kept).await;
             assert_eq!(started, starts, "{first} {kept:?}");
+            // One launch for the work that goes on, also some rounds later.
+            for _ in 0..3 {
+                pass(&world, 10);
+                world.round().await;
+            }
+            let launches = world.launches.commands.lock().unwrap().len();
+            assert_eq!(launches, 1 + starts, "{first} {kept:?}");
             if starts == 1 {
                 continue;
             }
