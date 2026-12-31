@@ -164,12 +164,12 @@ impl<B: std::ops::Deref<Target = Bridge>> Drop for OpeningTasks<B> {
 }
 
 impl Bridge {
-    // formal: blocked — Update the deferred permission held by the live conversation.
+    // formal: blocked — Update the deferred permission held by the live conversation. | Tokio Mutex | Store the original optional permission under the conversation lock. | hosted::acp::tests::backpressure_tests::retained_rejoin_tests::next_prompt_after_pinned_rejoin_requires_the_confirmed_permission
     pub(super) async fn defer_attach_permission(&self, permission: Option<crate::PermissionLevel>) {
         self.conversation.lock().await.deferred_permission = permission;
     }
 
-    // formal: blocked — Read the deferred permission held by the live conversation.
+    // formal: blocked — Read the deferred permission held by the live conversation. | Tokio Mutex | Return the original optional permission under the conversation lock. | hosted::acp::tests::backpressure_tests::retained_rejoin_tests::next_prompt_after_pinned_rejoin_requires_the_confirmed_permission
     pub(super) async fn deferred_attach_permission(&self) -> Option<crate::PermissionLevel> {
         self.conversation.lock().await.deferred_permission
     }
@@ -407,7 +407,7 @@ impl Bridge {
         .await;
     }
 
-    // formal: blocked — Queue the original socket write under the captured owner. | Mutex and socket sink | Recheck captured_acp_owner_allows_write after locking the sink, then delegate to complete_captured_owner_write. | acp_ownership::revocation_wins_before_a_simultaneously_ready_write
+    // formal: blocked — Queue the original socket write under the captured owner. | Mutex and socket sink | Recheck captured_acp_owner_allows_write after locking the sink, then delegate to complete_captured_owner_write. | hosted::acp::tests::captured_owner_notification_reaches_the_bridge
     pub(super) async fn write_owned(&self, message: Message) -> crate::Result<()> {
         let write = async {
             let mut sink = self.sink.lock().await;
