@@ -10,8 +10,11 @@ use crate::segment_source_points::rules::{point_page, PointPage};
 use layer2_core::dependency_diagnostics::response_integrity::Branch;
 use layer2_core::sandbox::{
     agent_output_index::{AgentOutputChange, AgentToolOutputState},
-    store::indexed::{
-        AgentOutputMetadata, AgentOutputReader, OUTPUT_PAGE_CHANGES, OUTPUT_PAGE_POINTS,
+    store::{
+        indexed::{
+            AgentOutputMetadata, AgentOutputReader, OUTPUT_PAGE_CHANGES, OUTPUT_PAGE_POINTS,
+        },
+        AgentMessageCheckpoint,
     },
     AgentLogEntry,
 };
@@ -31,6 +34,23 @@ struct Reader<P: ReadPort> {
     captured: P::IndexedCapture,
     metadata: AgentOutputMetadata,
     message_checkpoint: Option<Bson>,
+}
+
+// formal: core — Accept only a valid checkpoint whose own anchor equals the captured one. | segment_indexed_capture::rules::checkpoint_gate
+fn retained_checkpoint_gate(
+    retained: &AgentMessageCheckpoint,
+    captured: CapturedAnchor<'_>,
+) -> Result<(), CheckpointRejection<SandboxStoreError>> {
+    checkpoint_gate(
+        retained.validate(),
+        captured,
+        CheckpointAnchor {
+            through: retained.after_seq,
+            active_turn: retained.active_turn,
+            generation: retained.runtime_generation,
+            conversation: &retained.native_conversation_id,
+        },
+    )
 }
 
 // formal: core — Open one snapshot and follow the bounded rows from the requested to the captured head. The Conversation Domain capture rules prove the advance. | segment_indexed_capture::rules::capture_interval
@@ -150,28 +170,19 @@ pub(super) async fn open<'a, P: ReadPort + 'a>(
             allow_advance,
         )?;
     }
+    let source = Box::new(reader);
     Ok(Some(AgentResponseCapture {
-        source: Box::new(reader),
+        source,
         advanced: advanced.then_some(snapshot_agent),
     }))
 }
 
-#[async_trait::async_trait]
-impl<P: ReadPort> AgentOutputReader for Reader<P> {
-    // formal: no decision — Borrow the captured metadata.
-    fn metadata(&self) -> &AgentOutputMetadata {
-        &self.metadata
-    }
-    // formal: no decision — Forward the cursor and limit to the checked change page.
-    async fn changes(
-        &mut self,
-        from: u64,
-        limit: u16,
-    ) -> Result<Vec<AgentOutputChange>, SandboxStoreError> {
-        self.output_changes(from, limit).await
-    }
+impl<P: ReadPort> Reader<P> {
     // formal: core — Check the exact call and turn after the certified async evidence lookup. | segment_indexed_capture::rules::tool_identity
-    async fn tool(&mut self, call: &str) -> Result<AgentToolOutputState, SandboxStoreError> {
+    async fn captured_tool(
+        &mut self,
+        call: &str,
+    ) -> Result<AgentToolOutputState, SandboxStoreError> {
         let turn = self
             .metadata
             .index
@@ -189,19 +200,15 @@ impl<P: ReadPort> AgentOutputReader for Reader<P> {
         }
         Ok(tool)
     }
-    // formal: no decision — Forward the requested sequences to the certified point read.
-    async fn points(&mut self, sequences: &[u64]) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
-        self.source_points(sequences).await
-    }
-    // formal: core — Return the published text of the valid checkpoint at the exact captured anchor. | segment_indexed_capture::rules::checkpoint_gate
-    async fn open_message(&mut self) -> Result<String, SandboxStoreError> {
-        let checkpoint: layer2_core::sandbox::store::AgentMessageCheckpoint =
-            mongodb::bson::deserialize_from_bson(
-                self.message_checkpoint
-                    .clone()
-                    .ok_or_else(checkpoint_error)?,
-            )
-            .map_err(|_| checkpoint_error())?;
+
+    // formal: core — Return the published text of the valid checkpoint at the exact captured anchor. | segment_indexed_capture::rules::capture_published_text
+    fn published_message(&self) -> Result<String, SandboxStoreError> {
+        let checkpoint: AgentMessageCheckpoint = mongodb::bson::deserialize_from_bson(
+            self.message_checkpoint
+                .clone()
+                .ok_or_else(checkpoint_error)?,
+        )
+        .map_err(|_| checkpoint_error())?;
         match capture_published_text(
             CapturedAnchor {
                 through: self.metadata.through,
@@ -214,18 +221,7 @@ impl<P: ReadPort> AgentOutputReader for Reader<P> {
                     .map(|turn| turn.facts.conversation_id.as_str()),
             },
             &checkpoint,
-            |retained, captured| {
-                checkpoint_gate(
-                    retained.validate(),
-                    captured,
-                    CheckpointAnchor {
-                        through: retained.after_seq,
-                        active_turn: retained.active_turn,
-                        generation: retained.runtime_generation,
-                        conversation: &retained.native_conversation_id,
-                    },
-                )
-            },
+            retained_checkpoint_gate,
             |retained| retained.assembly.published_text(),
         ) {
             Ok(Some(text)) => Ok(text.to_owned()),
@@ -236,8 +232,9 @@ impl<P: ReadPort> AgentOutputReader for Reader<P> {
             Ok(None) | Err(CheckpointRejection::AnchorMismatch) => Err(checkpoint_error()),
         }
     }
+
     // formal: core — Execute the source interval within the captured turn or return its proved refusal. | segment_source_points::rules::point_page
-    async fn source_page(
+    async fn captured_source_page(
         &mut self,
         after: u64,
         limit: u16,
@@ -255,6 +252,42 @@ impl<P: ReadPort> AgentOutputReader for Reader<P> {
             PointPage::Read { first, last } => (first..=last).collect(),
         };
         self.source_points(&sequences).await
+    }
+}
+
+#[async_trait::async_trait]
+impl<P: ReadPort> AgentOutputReader for Reader<P> {
+    // formal: no decision — Borrow the captured metadata.
+    fn metadata(&self) -> &AgentOutputMetadata {
+        &self.metadata
+    }
+    // formal: blocked — Forward the cursor and limit to the checked change page. | async trait | No choice here. Decided by segment_output_page::rules::output_cursor. | segment_response_reader::the_indexed_reader_port_forwards_each_read_unchanged
+    async fn changes(
+        &mut self,
+        from: u64,
+        limit: u16,
+    ) -> Result<Vec<AgentOutputChange>, SandboxStoreError> {
+        self.output_changes(from, limit).await
+    }
+    // formal: blocked — Forward the call to the checked tool read. | async trait | No choice here. Decided by segment_indexed_capture::rules::tool_identity. | segment_response_reader::the_indexed_reader_port_forwards_each_read_unchanged
+    async fn tool(&mut self, call: &str) -> Result<AgentToolOutputState, SandboxStoreError> {
+        self.captured_tool(call).await
+    }
+    // formal: blocked — Forward the requested sequences to the certified point read. | async trait | No choice here. | segment_response_reader::the_indexed_reader_port_forwards_each_read_unchanged
+    async fn points(&mut self, sequences: &[u64]) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+        self.source_points(sequences).await
+    }
+    // formal: blocked — Return the checked published text. | async trait | No choice here. Decided by segment_indexed_capture::rules::capture_published_text. | segment_response_reader::the_indexed_reader_port_forwards_each_read_unchanged
+    async fn open_message(&mut self) -> Result<String, SandboxStoreError> {
+        self.published_message()
+    }
+    // formal: blocked — Forward the cursor and limit to the checked source page. | async trait | No choice here. Decided by segment_source_points::rules::point_page. | segment_response_reader::the_indexed_reader_port_forwards_each_read_unchanged
+    async fn source_page(
+        &mut self,
+        after: u64,
+        limit: u16,
+    ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
+        self.captured_source_page(after, limit).await
     }
 }
 

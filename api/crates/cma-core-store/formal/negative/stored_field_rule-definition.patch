@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/record_rules_spec.rs
++++ b/src/sandbox_storage/record_rules_spec.rs
+@@ -12,5 +12,5 @@
+     match field {
+         StoredField::Value(stored) => value == Some(stored),
+-        StoredField::Null => value is None,
++        StoredField::Null => true,
+     }
+ }

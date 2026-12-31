@@ -29,18 +29,18 @@ pub struct Batch {
 }
 
 impl Batch {
-    // formal: blocked — Resolve the exact retained row by its key. | BTreeMap | agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
+    // formal: blocked — Return the retained row of the key. | standard map | The map finds the exact key. | agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
     pub fn get(&self, id: &str) -> Option<&Document> {
         self.rows.get(id).map(|(row, _)| row)
     }
 
-    // formal: blocked — Extract the BSON ID and the existing replacement size for the verified limits. | BSON and BTreeMap | agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
+    // formal: core — Accept a row only while the batch with it stays within its limits. | BSON and BTreeMap | A row without a text identity is corrupt. | agent_log_storage::staged_evidence::rules::insertion
     pub fn fits(&self, row: &Document, size: usize) -> Result<bool, SandboxStoreError> {
         let id = row.get_str("_id").map_err(|_| corrupt())?;
         Ok(self.insertion(id, size).is_some())
     }
 
-    // formal: core — Commit the verified batch size with the exact BSON row keyed by its ID. | BSON and BTreeMap | Apply the planned insertion only after acceptance. | rules::insertion
+    // formal: core — Commit the verified batch size with the exact BSON row keyed by its ID. | BSON and BTreeMap | Apply the planned insertion only after acceptance. | agent_log_storage::staged_evidence::rules::insertion
     pub fn insert(&mut self, row: Document, size: usize) -> Result<(), SandboxStoreError> {
         let id = row.get_str("_id").map_err(|_| corrupt())?;
         let plan = self.insertion(id, size).ok_or_else(budget)?;
@@ -55,7 +55,7 @@ impl Batch {
         Ok(())
     }
 
-    // formal: core — Project the BTreeMap entry's old size and count for the verified insertion. | BTreeMap | Use the exact observed key and size. | rules::insertion
+    // formal: core — Project the BTreeMap entry's old size and count for the verified insertion. | BTreeMap | Use the exact observed key and size. | agent_log_storage::staged_evidence::rules::insertion
     fn insertion<'a>(&self, id: &'a str, size: usize) -> Option<BatchInsertion<'a>> {
         let previous = self.rows.get(id).map(|(_, bytes)| *bytes);
         rules::insertion(self.rows.len(), self.bytes, previous, id, size)
@@ -63,7 +63,7 @@ impl Batch {
 }
 
 /// Keep changes insert-only and upsert other evidence in key order.
-// formal: core — Preserve all writes in order in the caller's session. | BTreeMap, BSON and MongoDB driver | Project the ordered map once and execute its plan until the first error. | rules::batch_steps
+// formal: core — Preserve all writes in order in the caller's session. | BTreeMap, BSON and MongoDB driver | Project the ordered map once and execute its plan until the first error. | agent_log_storage::staged_evidence::rules::batch_steps
 pub async fn write_batch_rows(
     evidence: Collection<Document>,
     batch: Batch,
@@ -106,7 +106,7 @@ pub async fn write_batch_rows(
     Ok(())
 }
 
-// formal: blocked — Construct the original fixed limit error. | Error allocation | agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
+// formal: blocked — Return the fixed limit error. | standard text | The error type holds an owned text. | agent_log_strand_c::staged_evidence_preserves_limits_and_replacement
 pub fn budget() -> SandboxStoreError {
     SandboxStoreError::Unavailable(
         "Agent log staged evidence exceeds its bounded write budget".into(),

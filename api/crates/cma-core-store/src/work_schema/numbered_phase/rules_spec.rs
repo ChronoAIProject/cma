@@ -49,6 +49,18 @@ verus! {
         &&& (accepted is Any ==> guard.comparison@ == "$in"@)
     }
 
+    #[verifier::prophetic]
+    pub open spec fn numbered_phase_operand_rule<
+        T, Scalar: FnOnce(&'static str) -> T, List: FnOnce(&'static [&'static str]) -> T,
+    >(
+        accepted: PhaseBsonTypes, scalar: Scalar, list: List, result: T,
+    ) -> bool {
+        match accepted {
+            PhaseBsonTypes::One(tag) => scalar.ensures((tag,), result),
+            PhaseBsonTypes::Any(tags) => list.ensures((tags,), result),
+        }
+    }
+
     pub open spec fn exact_phase_guard(
         guard: &PhaseTypeGuard<'_>, field: &str, accepted: PhaseBsonTypes,
     ) -> bool {

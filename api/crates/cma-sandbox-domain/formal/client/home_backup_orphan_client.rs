@@ -41,12 +41,18 @@ pub fn check_orphan_catalogue_linkage(known: &HomeBackup, observed: &HomeBackupO
     assert(same ==> known.id@ == observed.backup_id@ && known.storage.snapshot_name@ == observed.snapshot_name@);
 }
 
-pub fn check_orphan_authoritative_tombstone(observed: &HomeBackupOrphanObservation, now: &str) {
-    let validate = |_record: &HomeBackup| -> (r: Result<(), HomeBackupError>)
-        ensures r == Ok(()),
-    { Ok(()) };
-    let decision = check_backup_orphan(observed, None, true, now, validate);
-    assert(decision is Ok ==> decision == Ok(HomeBackupOrphanDecision::AdmitDeletion)); // checks backup_orphan_rule with check_orphan_authoritative_tombstone in home_backup_cases::orphan_authority_keeps_exact_catalogue_linkage
+pub fn check_orphan_authoritative_tombstone(
+    observed: &HomeBackupOrphanObservation, known: &HomeBackup, now: &str,
+) {
+    let decision = check_backup_orphan(observed, None, None, true, now);
+    let refused = check_backup_orphan(observed, Some(known), Some(Err(HomeBackupError::Exhausted)), true, now);
+    let unchecked = check_backup_orphan(observed, Some(known), None, true, now);
+    let matched = check_backup_orphan(observed, Some(known), Some(Ok(())), true, now);
+    assert(decision is Ok ==> decision == Ok(HomeBackupOrphanDecision::AdmitDeletion) // checks backup_orphan_rule with check_orphan_authoritative_tombstone in home_backup_cases::orphan_authority_keeps_exact_catalogue_linkage
+        && refused == Err(HomeBackupError::Exhausted)
+        && unchecked == Err(HomeBackupError::Invalid("backup check does not match the catalogued backup"))
+        && (matched is Ok || matched == Err(HomeBackupError::Conflict)));
+    assert(decision is Err ==> refused == Err(decision->Err_0) && unchecked is Err && matched is Err);
 }
 
 }

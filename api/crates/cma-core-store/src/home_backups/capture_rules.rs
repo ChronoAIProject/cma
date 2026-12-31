@@ -261,6 +261,14 @@ pub fn home_backup_capture_step_allowed(
     forward && (same_pointer || matches!(backup, HomeBackupState::Ready))
 }
 
+// Rule — Only a ready backup fixes the retention of its history. A failed or running capture leaves the history alone.
+#[cfg_attr(verus_keep_ghost, verus_spec(fixes =>
+    ensures home_backup_capture_retention_rule(state, fixes)
+))]
+pub fn home_backup_capture_fixes_retention(state: HomeBackupState) -> bool {
+    matches!(state, HomeBackupState::Ready)
+}
+
 // Rule — A finished capture releases both leases. An unfinished one keeps both leases and its place in the schedule.
 #[cfg_attr(verus_keep_ghost, verus_spec(lease =>
     ensures home_backup_capture_lease_rule(claimed, previous, schedule, backup, lease)

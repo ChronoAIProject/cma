@@ -32,7 +32,7 @@ pub(super) fn check(
     advance_result(proven, allow_advance)
 }
 
-// formal: no decision — Trace both captured positions and revisions.
+// formal: blocked — Trace both captured positions and revisions. | tracing | No choice here. Decided by segment_response_advance::advance_result. | segment_response_advance::a_changed_head_or_unproved_history_is_a_conflict
 fn trace_change(before: &Agent, after: &Agent, path: &'static str, disposition: &'static str) {
     tracing::debug!(
         target: "cma::store::segment_response::advance",

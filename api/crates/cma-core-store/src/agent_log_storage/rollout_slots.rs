@@ -7,11 +7,49 @@ use mongodb::{
     results::UpdateResult,
     ClientSession, Database,
 };
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 #[doc(hidden)]
 pub mod rules;
 
 pub type Slot = rules::Slot<mongodb::bson::Binary, DateTime>;
+
+/// The stored fields of a preparation slot, in their original order.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredSlot<Holder, Fingerprint, Expiry> {
+    holder: Holder,
+    fingerprint: Fingerprint,
+    fence: i64,
+    expires_at: Expiry,
+}
+
+impl<Fingerprint: Serialize, Expiry: Serialize> Serialize for rules::Slot<Fingerprint, Expiry> {
+    // formal: blocked — Write the four fields of the slot. | Serde | The format writes the fields in their stored order. | agent_log_strand_c::preparation_slot_commands_preserve_server_time_and_literal_data
+    fn serialize<S: Serializer>(&self, target: S) -> Result<S::Ok, S::Error> {
+        StoredSlot {
+            holder: &self.holder,
+            fingerprint: &self.fingerprint,
+            fence: self.fence,
+            expires_at: &self.expires_at,
+        }
+        .serialize(target)
+    }
+}
+
+impl<'de, Fingerprint: Deserialize<'de>, Expiry: Deserialize<'de>> Deserialize<'de>
+    for rules::Slot<Fingerprint, Expiry>
+{
+    // formal: blocked — Read the four fields of the slot. | Serde | The format reads the fields and refuses an unknown one. | agent_log_encoding::a_stored_slot_and_gate_proof_keep_their_exact_shape
+    fn deserialize<D: Deserializer<'de>>(source: D) -> Result<Self, D::Error> {
+        StoredSlot::deserialize(source).map(|slot| Self {
+            holder: slot.holder,
+            fingerprint: slot.fingerprint,
+            fence: slot.fence,
+            expires_at: slot.expires_at,
+        })
+    }
+}
 
 pub struct SlotClaim<'a> {
     pub gate: &'a str,
@@ -26,7 +64,7 @@ pub type SlotWriteError = rules::SlotWriteFailure<mongodb::error::Error>;
 
 impl SlotClaim<'_> {
     /// Match the observed gate and cap the new or replaced slot with database time.
-    // formal: core — Preserve the gate CAS, expiry guard and literal slot constants. | BSON | Encode the supplied plan. | rules::claim
+    // formal: core — Preserve the gate CAS, expiry guard and literal slot constants. | BSON | Encode the supplied plan. | agent_log_storage::rollout_slots::rules::claim
     pub fn documents(&self) -> bson::error::Result<(Document, Vec<Document>)> {
         let plan = rules::claim(
             self.gate,
@@ -55,7 +93,7 @@ impl SlotClaim<'_> {
 }
 
 /// Claim or replace a slot in the caller's session and return the new gate row.
-// formal: blocked — Apply the original compare-and-swap and return the post-update record. | MongoDB driver | preparation_slots_bound_cross_replica_work_and_fence_reclaimed_holders
+// formal: core — Claim or replace a slot only under the observed gate and an ended lease. | MongoDB driver | The planned filter and update run in the caller's session and the changed row comes back. | agent_log_storage::rollout_slots::rules::claim
 pub async fn write_claim(
     database: &Database,
     claim: SlotClaim<'_>,
@@ -72,7 +110,7 @@ pub async fn write_claim(
 }
 
 /// Match the exact stored lease and retain its generation fence.
-// formal: core — Preserve the three server-time and renewal guards. | BSON | Encode the supplied plan. | rules::renewal
+// formal: core — Preserve the three server-time and renewal guards. | BSON | Encode the supplied plan. | agent_log_storage::rollout_slots::rules::renewal
 pub fn renewal_documents(
     gate: &str,
     current: &Slot,
@@ -101,7 +139,7 @@ pub fn renewal_documents(
 }
 
 /// Renew the live lease in the caller's session and return the new gate row.
-// formal: blocked — Renew the exact lease with its original server-time cap. | MongoDB driver | ahead_client_clock_cannot_extend_preparation_authority
+// formal: core — Renew only the exact live lease, within the cap of the database time. | MongoDB driver | The planned filter and update run in the caller's session and the changed row comes back. | agent_log_storage::rollout_slots::rules::renewal
 pub async fn write_renewal(
     database: &Database,
     gate: &str,
@@ -121,7 +159,7 @@ pub async fn write_renewal(
 }
 
 /// Remove the exact lease only while it is live at the database.
-// formal: core — Preserve the exact lease filter and holder/fence removal selector. | BSON | Encode the supplied plan. | rules::consumption
+// formal: core — Preserve the exact lease filter and holder/fence removal selector. | BSON | Encode the supplied plan. | agent_log_storage::rollout_slots::rules::consumption
 pub fn consumption_documents(gate: &str, slot: &Slot) -> bson::error::Result<(Document, Document)> {
     let plan = rules::consumption(gate, slot);
     let (id, identity) = plan.identity;
@@ -140,7 +178,7 @@ pub fn consumption_documents(gate: &str, slot: &Slot) -> bson::error::Result<(Do
 }
 
 /// Consume the lease in the same session as publication.
-// formal: blocked — Keep the guarded removal within the publication transaction. | MongoDB driver | expired_preparation_and_timestamp_drift_never_authorize_publication
+// formal: core — Remove only the exact lease that is live at the database. | MongoDB driver | The planned filter and update run in the publication's session. | agent_log_storage::rollout_slots::rules::consumption
 pub async fn write_consumption(
     database: &Database,
     gate: &str,
@@ -158,7 +196,7 @@ pub async fn write_consumption(
 }
 
 // Every slot constant is literal: request keys are data, never pipeline expressions.
-// formal: core — Encode the original per-fence minimum with database time. | BSON | Encode the supplied plan. | rules::bounded
+// formal: core — Encode the original per-fence minimum with database time. | BSON | Encode the supplied plan. | agent_log_storage::rollout_slots::rules::bounded
 fn bounded_slots(input: bson::Bson, slot: &Slot) -> Document {
     let plan = rules::bounded(input, slot);
     let cap = encode_lease_cap(&plan.cap);
@@ -172,6 +210,7 @@ fn bounded_slots(input: bson::Bson, slot: &Slot) -> Document {
     } }
 }
 
+// formal: blocked — Write the time and the milliseconds of the cap as one sum. | BSON | The rule fixed every value before. | agent_log_strand_c::preparation_slot_commands_preserve_server_time_and_literal_data
 fn encode_lease_cap(cap: &rules::LeaseCap) -> Document {
     doc! { (cap.add): [cap.now, cap.millis] }
 }

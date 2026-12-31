@@ -1,5 +1,6 @@
 use cma_core_store::agent_log_codec::turn::{
-    canonical_turn_digits, indexed_turn_read, turn_digits, turn_write, TurnEvent, TurnWrite,
+    canonical_turn_digits, indexed_turn_read, turn_digits, turn_event, turn_write, LogEvent,
+    TurnEvent, TurnWrite,
 };
 use vstd::prelude::*;
 
@@ -35,6 +36,20 @@ fn turn_string_preserves_the_full_unsigned_range() {
     assert(canonical_turn_digits(u64::MAX) == "18446744073709551615"@) by (compute);
     let rendered = turn_digits(u64::MAX);
     assert(rendered@ == "18446744073709551615"@); // checks turn_digits_rule with turn_string_preserves_the_full_unsigned_range in agent_log_codec_turn::writing_turn_coordinates_keeps_cursor_error_and_closing_order
+}
+
+fn only_the_three_turn_endings_finish_their_own_turn() {
+    let started = turn_event(LogEvent::TurnStarted(4));
+    let completed = turn_event(LogEvent::TurnCompleted(5));
+    let failed = turn_event(LogEvent::TurnFailed(6));
+    let interrupted = turn_event(LogEvent::TurnInterrupted(7));
+    let stopped = turn_event(LogEvent::Stopped);
+    let deleted = turn_event(LogEvent::Deleted);
+    let other = turn_event(LogEvent::Other);
+    assert(started == TurnEvent::Started(4) // checks turn_event_rule with only_the_three_turn_endings_finish_their_own_turn in agent_log_codec_turn::each_stored_event_keeps_its_turn_meaning
+        && completed == TurnEvent::Finished(5) && failed == TurnEvent::Finished(6)
+        && interrupted == TurnEvent::Finished(7) && stopped is StoppedOrDeleted
+        && deleted is StoppedOrDeleted && other is Other);
 }
 
 }

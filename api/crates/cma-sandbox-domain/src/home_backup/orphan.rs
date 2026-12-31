@@ -65,27 +65,30 @@ pub fn decide_orphan(
     tombstoned: bool,
     now: &str,
 ) -> Result<HomeBackupOrphanDecision, HomeBackupError> {
-    check_backup_orphan(observed, catalogued, tombstoned, now, HomeBackup::validate)
+    check_backup_orphan(observed, catalogued, catalogued.map(HomeBackup::validate), tombstoned, now)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires forall|record: &HomeBackup| #[trigger] validate.requires((record,)),
-    ensures backup_orphan_rule(observed, catalogued, tombstoned, now, validate, result)
+    ensures backup_orphan_rule(observed, catalogued, checked, tombstoned, now, result)
 ))]
 #[doc(hidden)]
 pub fn check_backup_orphan(
     observed: &HomeBackupOrphanObservation,
     catalogued: Option<&HomeBackup>,
+    checked: Option<Result<(), HomeBackupError>>,
     tombstoned: bool,
     now: &str,
-    validate: impl FnOnce(&HomeBackup) -> Result<(), HomeBackupError>,
 ) -> Result<HomeBackupOrphanDecision, HomeBackupError> {
     observed.validate(now)?;
-    if let Some(known) = catalogued {
-        validate(known)?;
-        if !orphan_catalog_matches(known, observed) {
-            return Err(HomeBackupError::Conflict);
+    match (catalogued, checked) {
+        (None, None) => {}
+        (Some(known), Some(checked)) => {
+            checked?;
+            if !orphan_catalog_matches(known, observed) {
+                return Err(HomeBackupError::Conflict);
+            }
         }
+        _ => return Err(HomeBackupError::Invalid("backup check does not match the catalogued backup")),
     }
     let catalog = match catalogued {
         Some(known) if matches!(known.state, HomeBackupState::Expiring | HomeBackupState::Deleted) =>

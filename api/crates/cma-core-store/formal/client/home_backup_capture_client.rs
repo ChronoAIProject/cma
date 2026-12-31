@@ -99,6 +99,14 @@ fn capture_step(claimed: &HomeBackupSchedule, schedule: &HomeBackupSchedule, pre
     assert(started && !skipped && !reopened && (failed ==> (schedule.last_ready_backup_id is Some == claimed.last_ready_backup_id is Some))); // checks home_backup_capture_step_rule with home_backup_capture_client::capture_step in home_backup_capture::only_a_ready_backup_moves_the_ready_pointer
 }
 
+fn capture_retention() {
+    let ready = home_backup_capture_fixes_retention(HomeBackupState::Ready);
+    let failed = home_backup_capture_fixes_retention(HomeBackupState::Failed);
+    let running = home_backup_capture_fixes_retention(HomeBackupState::Creating);
+    let requested = home_backup_capture_fixes_retention(HomeBackupState::Requested);
+    assert(ready && !failed && !running && !requested); // checks home_backup_capture_retention_rule with home_backup_capture_client::capture_retention in home_backup_capture::only_a_ready_step_reads_and_fixes_the_history
+}
+
 fn capture_lease(claimed: &HomeBackupSchedule, previous: &HomeBackup, schedule: &HomeBackupSchedule, backup: &HomeBackup)
     requires backup.state is Ready,
 {

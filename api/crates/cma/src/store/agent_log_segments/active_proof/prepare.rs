@@ -43,7 +43,7 @@ pub(in crate::store) async fn prepare(
         .await
         .map_err(|_| unavailable())?;
     let (agent, head) =
-        core_prepare::current::<CmaReadPort>(database, agent_id, &mut snapshot, true)
+        core_prepare::read_current::<CmaReadPort>(database, agent_id, &mut snapshot, true)
             .await
             .map_err(|_| unavailable())?;
     if &head != proof.head()
@@ -156,7 +156,7 @@ mod tests {
             // The initial preparation starts before the erase with no sidecar.
             let mut session = client.start_session().await.unwrap();
             start_transaction(&mut session).await.unwrap();
-            let (source_agent, head) = core_prepare::current::<CmaReadPort>(
+            let (source_agent, head) = core_prepare::read_current::<CmaReadPort>(
                 &database,
                 agent.id.as_str(),
                 &mut session,

@@ -26,3 +26,17 @@ fn retirement_receipt_retries_only_absence() {
         RetirementReceiptStep::ReadAgain
     ));
 }
+
+#[tokio::test]
+async fn an_unread_receipt_is_not_reported_as_absent() {
+    let store = super::sandbox_records::silent_store().await;
+    let read = store
+        .retirement_receipt_reader(doc! { "_id": "sbx-retiring" })
+        .await;
+    assert!(matches!(
+        read,
+        Err(layer2_core::sandbox::store::SandboxStoreError::Unavailable(
+            _
+        ))
+    ));
+}

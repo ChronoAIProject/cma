@@ -13,7 +13,7 @@ pub(in crate::store) mod conversation;
 pub(in crate::store) mod current_publication;
 mod telemetry;
 pub(in crate::store) mod terminal;
-use cma_core_store::agent_log_segments::{corrupt, digest, required_nullable, MAX_SEAL_BYTES};
+use cma_core_store::agent_log_segments::{corrupt, digest, required_nullable};
 pub(in crate::store) mod ordinary;
 pub(in crate::store) mod projection;
 mod reads;

@@ -44,4 +44,13 @@ verus! {
         &&& (eligibility.phase_field@, eligibility.live_phase@) == ("op_lease.phase"@, "executing"@)
         &&& plan.timestamp_field@ == "warm_pool_v2_claim_unsent_settled_at_ms"@
     }
+
+    pub open spec fn finality_parent_read_rule(sandbox_id: &str, plan: &FinalityParentRead<'_>) -> bool {
+        &&& plan.id_field@ == "_id"@ && plan.sandbox_id@ == sandbox_id@
+        &&& plan.include == 1
+        &&& plan.fields@[0]@ == "status"@ && plan.fields@[1]@ == "op_lease"@
+        &&& plan.fields@[2]@ == "op_create_allocation_dispatch"@
+        &&& plan.fields@[3]@ == "op_create_provider_posts.claim"@
+        &&& plan.fields@[4]@ == "warm_pool_v2_claim_guard"@
+    }
 }

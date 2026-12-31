@@ -1,0 +1,8 @@
+--- a/src/agent_title_state/mutation/rules_spec.rs
++++ b/src/agent_title_state/mutation/rules_spec.rs
+@@ -271,4 +271,3 @@
+     pub open spec fn title_claim_mode_name_rule(mode: ClaimMode, name: &str) -> bool {
+-        &&& (mode == ClaimMode::Generate) <==> (name@ == "generate"@)
+-        &&& (mode == ClaimMode::FallbackOnly) <==> (name@ == "fallback_only"@)
++        mode == ClaimMode::Generate ==> name@ == "generate"@
+     }

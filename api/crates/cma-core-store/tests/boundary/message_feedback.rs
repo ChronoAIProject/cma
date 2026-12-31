@@ -334,3 +334,73 @@ fn feedback_identity_preserves_owner_agent_and_sequence() {
     let input = feedback_identity_parts(&owner, &agent, 17);
     assert_eq!(input, (&owner, &agent, 17));
 }
+
+#[test]
+fn each_domain_vote_keeps_its_direction() {
+    use layer2_core::sandbox::message_feedback::MessageVote;
+    assert_eq!(StoredVote::from(MessageVote::Up), StoredVote::Up);
+    assert_eq!(StoredVote::from(MessageVote::Down), StoredVote::Down);
+}
+
+#[tokio::test]
+async fn the_feedback_port_forwards_each_request_unchanged() {
+    use super::mongo_peer::{batch, Peer};
+    use cma_core_store::message_feedback::{MongoMessageFeedbackStore, COLLECTION};
+    use layer2_core::sandbox::{message_feedback::MessageFeedbackStore, AgentReadError};
+
+    let owner = SubjectId("owner".into());
+    let agent = AgentId("agt_fixture".into());
+    let peer = Peer::start([batch(COLLECTION, []), batch(COLLECTION, [])]).await;
+    let store = MongoMessageFeedbackStore::handles(&peer.client.database("peer"));
+    let port: &dyn MessageFeedbackStore = &store;
+
+    // The key of the read names this owner, Agent and sequence.
+    let expected = feedback_identity_parts(&owner, &agent, 7);
+    let key = layer2_core::profiles::content_digest(&expected).unwrap();
+    assert_eq!(
+        port.get(&owner, &agent, 7).await.unwrap(),
+        FeedbackDetails::default()
+    );
+    assert!(port.list(&owner, &agent, 3, 9, 5).await.unwrap().is_empty());
+    let commands = peer.commands();
+    assert_eq!(
+        commands[0].get_document("filter").unwrap(),
+        &doc! {"_id": &key}
+    );
+    let (filter, sort, limit) = list_query(&owner, &agent, 3, 9, 5);
+    assert_eq!(commands[1].get_document("filter").unwrap(), &filter);
+    assert_eq!(commands[1].get_document("sort").unwrap(), &sort);
+    assert_eq!(commands[1].get_i64("limit").unwrap(), limit);
+
+    // The default policy admits a first vote, but no reasons.
+    peer.plan([batch(COLLECTION, []), doc! {"ok": 1, "n": 1}]);
+    port.set(&owner, &agent, 7, Some(MessageVote::Down))
+        .await
+        .unwrap();
+    let commands = peer.commands();
+    let row = commands[1].get_array("documents").unwrap()[0]
+        .as_document()
+        .unwrap();
+    assert_eq!(row.get_str("_id").unwrap(), key);
+    assert_eq!(row.get_i64("sequence").unwrap(), 7);
+    assert_eq!(row.get_str("vote").unwrap(), "down");
+
+    peer.plan([batch(
+        COLLECTION,
+        [doc! {
+            "_id": &key, "document_schema_version": cma_core_store::DOCUMENT_SCHEMA_VERSION,
+            "owner": "owner", "agent_id": "agt_fixture", "sequence": 7_i64, "vote": "down",
+        }],
+    )]);
+    let request = FeedbackReasonRequest {
+        expected_version: 0,
+        request_id: "93111111-1111-4111-8111-111111111112".into(),
+        reasons: vec![FeedbackReason::Unclear],
+        comment: String::new(),
+    };
+    assert!(matches!(
+        port.set_reasons(&owner, &agent, 7, &request).await,
+        Err(FeedbackReasonError::Read(AgentReadError::Forbidden))
+    ));
+    assert_eq!(peer.commands().len(), 1);
+}

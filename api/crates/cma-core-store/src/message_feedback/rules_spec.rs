@@ -136,4 +136,11 @@ verus! {
     ) -> bool {
         *parts.0 == *owner && *parts.1 == *agent && parts.2 == sequence
     }
+
+    pub open spec fn stored_vote_rule(up: bool, vote: StoredVote) -> bool {
+        match vote {
+            StoredVote::Up => up,
+            StoredVote::Down => !up,
+        }
+    }
 }

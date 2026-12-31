@@ -9,8 +9,8 @@ use layer2_core::sandbox::store::SandboxStoreError;
 pub mod rules;
 
 use rules::{
-    prefetch_agent_evidence, prefetch_agent_field, prefetch_batch_evidence, prefetch_batch_field,
-    AgentField, BatchField, MissingEvidence,
+    missing_evidence_text, prefetch_agent_evidence, prefetch_agent_field, prefetch_batch_evidence,
+    prefetch_batch_field, AgentField, BatchField, MissingEvidence,
 };
 
 /// Strip creation and warm-pool fields unused by retirement. The full profile
@@ -178,16 +178,13 @@ pub fn decode_raw_batch(
     Ok((batch, agents, tails))
 }
 
-// formal: no decision — Name the missing evidence in its original error text.
+// formal: core — Name the missing evidence in its original error text. | sandbox_storage::retirement_prefetch::rules::missing_evidence_text
 fn missing(evidence: MissingEvidence) -> SandboxStoreError {
-    corrupt(match evidence {
-        MissingEvidence::AgentId => "missing retirement prefetch agent _id",
-        MissingEvidence::LogTails => "missing retirement prefetch legacy_log_tail",
-        MissingEvidence::Agents => "missing retirement prefetch agents",
-    })
+    let text = missing_evidence_text(evidence);
+    corrupt(text)
 }
 
-// formal: no decision — Keep the original error text in a corrupt-record error.
+// formal: blocked — Keep the original error text in a corrupt-record error. | Display | No choice here. The text is passed on unchanged. | retirement_prefetch::raw_prefetch_keeps_log_tail_bytes_and_refusal_order
 fn corrupt(error: impl std::fmt::Display) -> SandboxStoreError {
     SandboxStoreError::Corrupt(error.to_string())
 }

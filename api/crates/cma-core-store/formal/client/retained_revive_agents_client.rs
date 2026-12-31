@@ -1,7 +1,7 @@
 use cma_core_store::retained_revive_agents::rules::{
     paused_agent_lineage_matches, ready_agent_settlement, retained_page_complete,
     revive_agent_query_limit, revive_agent_slot_available, roster_step, roster_workspace_matches,
-    PausedAgentLineage, ReadyAgentSettlement, RosterStep, SettlementLease, SettlementOperation,
+    AgentPublication, PausedAgentLineage, ReadyAgentSettlement, RosterStep, SettlementLease, SettlementOperation,
     SettlementRequest,
 };
 use vstd::prelude::*;
@@ -113,5 +113,23 @@ verus! {
         let ghost exact = satisfied is Complete && short is Conflict && full is ReadNext
             && (if rows < 32 { waiting is Conflict } else { waiting is ReadNext });
         assert(exact); // checks roster_step_rule with retained_revive_agents_client::check_roster_step in retained_revive_agents::a_short_roster_page_cannot_leave_a_profile_waiting
+    }
+
+    pub fn check_publication_effect(attachment: Option<u8>, id: &str, lease: Option<u16>) {
+        let parked = AgentPublication::<u8, u16>::PauseAdmission.effect();
+        let restored = AgentPublication::<u8, u16>::PauseCancellation.effect();
+        let updated = AgentPublication::<u8, u16>::UpdateAdmission.effect();
+        let revived = AgentPublication::Revive(attachment, id, lease).effect();
+        let target = AgentPublication::<u8, u16>::UpdateTarget(attachment, id).effect();
+        let rollback = AgentPublication::<u8, u16>::UpdateRollback(attachment, id).effect();
+        assert(parked@ == "pause.park_agent"@ && restored@ == "pause.restore_agent"@ && updated@ == "update.park_agent"@ && revived@ == "revive.publish_agent"@ && target@ == "update.publish_target_agent"@ && rollback@ == "update.publish_rollback_agent"@); // checks publication_effect_rule with retained_revive_agents_client::check_publication_effect in retained_revive_agents::retained_publication_preserves_effect_and_attachment
+    }
+
+    pub fn check_publication_attachment(attachment: Option<u8>, id: &str, lease: Option<u16>) {
+        let parked = AgentPublication::<u8, u16>::PauseAdmission.attachment();
+        let revived = AgentPublication::Revive(attachment, id, lease).attachment();
+        let target = AgentPublication::<u8, u16>::UpdateTarget(attachment, id).attachment();
+        let rollback = AgentPublication::<u8, u16>::UpdateRollback(attachment, id).attachment();
+        assert(parked.is_none() && revived == Some(attachment) && target == Some(attachment) && rollback == Some(attachment)); // checks publication_attachment_rule with retained_revive_agents_client::check_publication_attachment in retained_revive_agents::retained_publication_preserves_effect_and_attachment
     }
 }

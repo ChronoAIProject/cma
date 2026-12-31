@@ -45,10 +45,9 @@ pub(crate) struct Palette {
     colors: Vec<Assignment>,
 }
 
-#[async_trait]
-impl SandboxColorStore for CoreStore {
-    // formal: core — Read the owner row and forward every stored row through palette validation. | MongoDB driver and async trait | Map a missing row to the existing empty palette. | sandbox_colors::rules::validate_palette_header
-    async fn owner_colors(
+impl CoreStore {
+    // formal: core — Read the owner row and forward every stored row through palette validation. | MongoDB driver | Map a missing row to the existing empty palette. | sandbox_colors::rules::validate_palette_header
+    async fn read_palette(
         &self,
         owner: &SubjectId,
     ) -> Result<OwnerSandboxColors, SandboxStoreError> {
@@ -64,7 +63,7 @@ impl SandboxColorStore for CoreStore {
     }
 
     // formal: core — Create the first revision or append to the exact observed revision without overwriting a colour. | MongoDB driver and BSON serialization | The same input assignments supply both the exclusion and the append. | sandbox_colors::rules::palette_store_write
-    async fn record(
+    async fn write_palette(
         &self,
         owner: &SubjectId,
         expected_revision: u64,
@@ -122,6 +121,28 @@ impl SandboxColorStore for CoreStore {
             return Err(SandboxStoreError::Conflict);
         }
         Ok(())
+    }
+}
+
+#[async_trait]
+impl SandboxColorStore for CoreStore {
+    // formal: blocked — Forward the owner to the palette read. | async trait | No choice here. Decided by sandbox_colors::rules::validate_palette_header. | sandbox_colors::the_store_port_reads_and_writes_one_owner_palette
+    async fn owner_colors(
+        &self,
+        owner: &SubjectId,
+    ) -> Result<OwnerSandboxColors, SandboxStoreError> {
+        self.read_palette(owner).await
+    }
+
+    // formal: blocked — Forward the owner, observed revision and assignments to the palette write. | async trait | No choice here. Decided by sandbox_colors::rules::palette_store_write. | sandbox_colors::the_store_port_reads_and_writes_one_owner_palette
+    async fn record(
+        &self,
+        owner: &SubjectId,
+        expected_revision: u64,
+        assignments: &[(SandboxId, SandboxColor)],
+    ) -> Result<(), SandboxStoreError> {
+        self.write_palette(owner, expected_revision, assignments)
+            .await
     }
 }
 

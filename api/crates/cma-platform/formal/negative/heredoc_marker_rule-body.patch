@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -238,5 +238,5 @@
+     while index < end {
+         if line[index] == b'<' && line[index + 1] == b'<' {
+-            return Some(index);
++            return Some(index + 1);
+         }
+         index += 1;

@@ -1,0 +1,9 @@
+--- a/src/sandbox_storage/record_rules.rs
++++ b/src/sandbox_storage/record_rules.rs
+@@ -11,5 +11,5 @@
+     match stored {
+         Some(stored) => stored == expected,
+-        None => false,
++        None => true,
+     }
+ }

@@ -1,7 +1,7 @@
 //! Capture publication changes the schedule and its backup in one transaction.
 use cma_sandbox_domain::home_backup::{
     increment, HomeBackup, HomeBackupClaim, HomeBackupError, HomeBackupInFlight, HomeBackupLease,
-    HomeBackupPhase, HomeBackupSchedule, HomeBackupState,
+    HomeBackupPhase, HomeBackupSchedule,
 };
 use cma_types::seconds_from_rfc3339;
 use mongodb::{
@@ -10,8 +10,9 @@ use mongodb::{
 };
 
 use super::capture_rules::{
-    home_backup_capture_due, home_backup_capture_intent_matches, home_backup_capture_lease,
-    home_backup_capture_live, home_backup_capture_period, home_backup_capture_plan_allowed,
+    home_backup_capture_due, home_backup_capture_fixes_retention,
+    home_backup_capture_intent_matches, home_backup_capture_lease, home_backup_capture_live,
+    home_backup_capture_period, home_backup_capture_plan_allowed,
     home_backup_capture_schedule_matches, home_backup_capture_step_allowed,
     home_backup_capture_takeover_allowed, HomeBackupCaptureLease,
 };
@@ -363,8 +364,21 @@ impl PlannedCaptureStep {
         (&self.schedule, &self.backup)
     }
 
+    /// Fix the retention of a ready backup and of its history before its own record is stored.
+    // formal: core — Write the history only for a ready backup, on the session of the step. | home_backups::capture_rules::home_backup_capture_fixes_retention
+    async fn fix_retention(
+        &mut self,
+        backups: &Collection<Document>,
+        session: &mut ClientSession,
+    ) -> Result<(), HomeBackupError> {
+        if home_backup_capture_fixes_retention(self.backup.state) {
+            retention::publish(backups, &mut self.backup, session).await?;
+        }
+        Ok(())
+    }
+
     /// Write the step. The caller opens, commits or aborts the transaction.
-    // formal: core — Accept the step only when it replaced both claimed records. A ready backup fixes its retention first. | legacy_history::rules::legacy_history_match
+    // formal: core — Accept the step only when it replaced both claimed records. | legacy_history::rules::legacy_history_match
     pub async fn publish(
         mut self,
         schedules: &Collection<Document>,
@@ -383,9 +397,7 @@ impl PlannedCaptureStep {
         if !legacy_history_match(result.matched_count) {
             return Err(HomeBackupError::Conflict);
         }
-        if self.backup.state == HomeBackupState::Ready {
-            retention::publish(backups, &mut self.backup, &mut *session).await?;
-        }
+        self.fix_retention(backups, &mut *session).await?;
         let result = backups
             .replace_one(
                 backup_fence(&self.previous, now)?,

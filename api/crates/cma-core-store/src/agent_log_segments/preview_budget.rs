@@ -24,7 +24,7 @@ tokio::task_local! {
     static CATALOG_BYTES: std::cell::Cell<(usize, usize)>;
 }
 
-// formal: blocked — Charge the BSON catalog row inside the current task-local cap. | Tokio task_local and MongoDB BSON | rules::catalog_charge checks exact saturated usage and refusal.
+// formal: blocked — Charge the BSON catalog row inside the current task-local cap. | Tokio task_local and MongoDB BSON | Decided by rules::catalog_charge: exact saturated usage and refusal. | preview_budget::preview_keeps_raw_and_catalog_charges_before_refusal
 pub fn catalog_response(row: &Document) -> Result<(), &'static str> {
     CATALOG_BYTES
         .try_with(|counter| {
@@ -71,7 +71,7 @@ impl PreviewRows {
         }
     }
 
-    // formal: blocked — Select the exact cursor query and charge one allowance after a successful read. | MongoDB BSON and driver | rules::scan_plan and rules::remaining_rows check query and scan progression.
+    // formal: blocked — Select the exact cursor query and charge one allowance after a successful read. | MongoDB BSON and driver | Decided by rules::scan_plan and rules::remaining_rows. | preview_budget::an_unanswered_preview_read_charges_nothing
     pub async fn next<P: ReadPort>(
         &mut self,
         session: &mut ClientSession,
@@ -107,7 +107,7 @@ impl PreviewRows {
 }
 
 impl<P: ReadPort> PreviewBudget<P> {
-    // formal: blocked — Initialize one deadline from the current clock and fixed preview duration. | Tokio Instant | permits_preview_read checks admission against the observed expiry.
+    // formal: blocked — Initialize one deadline from the current clock and fixed preview duration. | Tokio Instant | permits_preview_read reads the expiry of this deadline. | preview_budget::preview_charge_and_deadline_keep_exact_edges
     pub fn new() -> Self {
         Self {
             port: PhantomData,
@@ -118,7 +118,7 @@ impl<P: ReadPort> PreviewBudget<P> {
         }
     }
 
-    // formal: blocked — Check expiry at or after the original deadline before permitting a read. | Tokio Instant | permits_preview_read checks the observed expiry and remaining envelope allowance.
+    // formal: blocked — Check expiry at or after the original deadline before permitting a read. | Tokio Instant | Decided by permits_preview_read on the observed expiry and the remaining bytes. | preview_budget::preview_charge_and_deadline_keep_exact_edges
     pub fn check(&self) -> Result<(), TransactionLogError> {
         if !permits_preview_read(Instant::now() >= self.deadline, self.remaining) {
             return Err(SandboxStoreError::AgentLogCapacityExceeded.into());
@@ -126,7 +126,7 @@ impl<P: ReadPort> PreviewBudget<P> {
         Ok(())
     }
 
-    // formal: blocked — Check the live preview before admitting the signed payload size. | Tokio Instant | rules::permits_payload binds the signed size to the remaining capacity after the reserved envelope.
+    // formal: blocked — Check the live preview before admitting the signed payload size. | Tokio Instant | Decided by rules::permits_payload after the reserved envelope. | preview_budget::preview_charge_and_deadline_keep_exact_edges
     pub fn require_bytes(&self, bytes: i64) -> Result<(), TransactionLogError> {
         self.check()?;
         if !rules::permits_payload(self.remaining, bytes) {
@@ -135,7 +135,7 @@ impl<P: ReadPort> PreviewBudget<P> {
         Ok(())
     }
 
-    // formal: blocked — Record the read and its bytes before checking residual capacity and deadline. | Tokio Instant | rules::source_charge checks the charge and remaining bytes.
+    // formal: blocked — Record the read and its bytes before checking residual capacity and deadline. | Tokio Instant | Decided by rules::source_charge. | preview_budget::preview_charge_and_deadline_keep_exact_edges
     pub fn charge(&mut self, bytes: usize) -> Result<(), TransactionLogError> {
         let (reads, charged, remaining) =
             rules::source_charge(self.reads, self.bytes, self.remaining, bytes);
@@ -146,7 +146,7 @@ impl<P: ReadPort> PreviewBudget<P> {
         self.check()
     }
 
-    // formal: blocked — Encode the BSON size marker and padded payload bound after live admission. | MongoDB BSON | permits_preview_read and preview_payload_capacity check capacity before projection.
+    // formal: blocked — Encode the BSON size marker and padded payload bound after live admission. | MongoDB BSON | Decided by permits_preview_read and preview_payload_capacity before the projection. | preview_budget::preview_charge_and_deadline_keep_exact_edges
     pub fn projection(&self) -> Result<Document, TransactionLogError> {
         self.check()?;
         let limit =
@@ -156,7 +156,7 @@ impl<P: ReadPort> PreviewBudget<P> {
         )
     }
 
-    // formal: blocked — Charge the raw envelope before validating the decoded signed size and BSON row. | MongoDB BSON | rules::raw_read_charge, rules::source_charge and preview_size_matches check byte accounting and exact marker identity.
+    // formal: blocked — Charge the raw envelope before validating the decoded signed size and BSON row. | MongoDB BSON | Decided by rules::raw_read_charge, rules::source_charge and preview_size_matches. | preview_budget::preview_keeps_raw_and_catalog_charges_before_refusal
     pub fn unpack(&mut self, raw: RawDocumentBuf) -> Result<RawDocumentBuf, TransactionLogError> {
         self.charge(rules::raw_read_charge(Some(raw.as_bytes().len())))?;
         let size = raw
@@ -174,7 +174,7 @@ impl<P: ReadPort> PreviewBudget<P> {
         Ok(row)
     }
 
-    // formal: blocked — Use the caller ordering and zero offset for a preview read. | MongoDB driver | rules::query_plan checks QueryKind::CurrentOrder.
+    // formal: blocked — Use the caller ordering and zero offset for a preview read. | MongoDB driver | Decided by rules::query_plan for CurrentOrder. | preview_budget::an_unanswered_preview_read_charges_nothing
     pub async fn raw(
         &mut self,
         source: &Collection<Document>,
@@ -192,7 +192,7 @@ impl<P: ReadPort> PreviewBudget<P> {
         .await
     }
 
-    // formal: blocked — Use the exact requested offset with caller ordering. | MongoDB driver | rules::query_plan checks QueryKind::CallerOffset.
+    // formal: blocked — Use the exact requested offset with caller ordering. | MongoDB driver | Decided by rules::query_plan for CallerOffset. | preview_budget::an_unanswered_preview_read_charges_nothing
     pub async fn raw_at_offset(
         &mut self,
         source: &Collection<Document>,
@@ -211,7 +211,7 @@ impl<P: ReadPort> PreviewBudget<P> {
         .await
     }
 
-    // formal: blocked — Read preceding sequence using the original index and zero offset. | MongoDB driver | rules::query_plan checks QueryKind::PreviousSequence.
+    // formal: blocked — Read preceding sequence using the original index and zero offset. | MongoDB driver | Decided by rules::query_plan for PreviousSequence. | preview_budget::an_unanswered_preview_read_charges_nothing
     pub async fn preceding_log_row(
         &mut self,
         source: &Collection<Document>,
@@ -228,7 +228,7 @@ impl<P: ReadPort> PreviewBudget<P> {
         .await
     }
 
-    // formal: blocked — Encode the checked query controls before issuing the driver call. | MongoDB BSON | rules::query_plan checks the actual form, offset, sort and index name.
+    // formal: blocked — Encode the checked query controls before issuing the driver call. | MongoDB BSON | Decided by rules::query_plan: form, offset, sort and index name. | preview_budget::an_unanswered_preview_read_charges_nothing
     async fn planned_read(
         &mut self,
         source: &Collection<Document>,
@@ -248,7 +248,7 @@ impl<P: ReadPort> PreviewBudget<P> {
             .await
     }
 
-    // formal: blocked — Apply the original projection, session and unchanged deadline before charging the result. | MongoDB driver and Tokio timeout_at | preview_payload_capacity, rules::raw_read_charge and rules::source_charge check projection and charges.
+    // formal: blocked — Apply the original projection, session and unchanged deadline before charging the result. | MongoDB driver and Tokio timeout_at | Decided by preview_payload_capacity, rules::raw_read_charge and rules::source_charge. | preview_budget::an_unanswered_preview_read_charges_nothing
     async fn find_raw(
         &mut self,
         source: &Collection<Document>,
@@ -279,7 +279,7 @@ impl<P: ReadPort> PreviewBudget<P> {
         Ok(result)
     }
 
-    // formal: blocked — Decode BSON only after the checked read and charge succeed. | MongoDB BSON and driver | rules::source_charge checks the prior envelope charge.
+    // formal: blocked — Decode BSON only after the checked read and charge succeed. | MongoDB BSON and driver | Decided by rules::source_charge on the raw row before it. | preview_budget::an_unanswered_preview_read_charges_nothing
     pub async fn document(
         &mut self,
         source: &Collection<Document>,
@@ -293,12 +293,12 @@ impl<P: ReadPort> PreviewBudget<P> {
             .transpose()
     }
 
-    // formal: blocked — Charge the exact encoded document length or propagate the serialization refusal. | MongoDB BSON | rules::source_charge checks raw byte accounting.
+    // formal: blocked — Charge the exact encoded document length or propagate the serialization refusal. | MongoDB BSON | Decided by rules::source_charge. | preview_budget::preview_charge_and_deadline_keep_exact_edges
     pub fn charge_document(&mut self, row: &Document) -> Result<(), TransactionLogError> {
         self.charge(bson::serialize_to_vec(row).map_err(|_| corrupt())?.len())
     }
 
-    // formal: blocked — Run the catalog inspection under its task-local cap before charging the observed bytes. | Tokio task_local and async Future | rules::catalog_charge and rules::source_charge check both charges.
+    // formal: blocked — Run the catalog inspection under its task-local cap before charging the observed bytes. | Tokio task_local and async Future | Decided by rules::catalog_charge and rules::source_charge. | preview_budget::preview_keeps_raw_and_catalog_charges_before_refusal
     pub async fn catalog<F: std::future::Future>(
         &mut self,
         read: F,

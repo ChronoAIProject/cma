@@ -288,7 +288,7 @@ async fn due_tombstone_checks_archive_hold_before_finalizing_object() {
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::retirement_archive::RetirementArchiveRequirement;
 
-    let (client, base, database) = test_store("tombstone_hold_order").await;
+    let (client, base, database) = test_store("ts_hold").await;
     let resources = MongoSandboxStore::open(&client, &database).await.unwrap();
     let storage = Arc::new(FinalDeleteStore {
         delegate: base.objects.clone(),

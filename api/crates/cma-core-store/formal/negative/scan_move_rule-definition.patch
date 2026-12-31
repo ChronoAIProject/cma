@@ -1,0 +1,7 @@
+--- a/src/stale_turns/rules_spec.rs
++++ b/src/stale_turns/rules_spec.rs
+@@ -191,3 +191,3 @@
+     if eof {
+-        other_lane_rule(lane, result.lane) && result.after is None && result.wrapped == (lane is WaitingAction)
++        other_lane_rule(lane, result.lane) && result.after is None
+     } else {

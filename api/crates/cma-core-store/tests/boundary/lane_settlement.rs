@@ -126,3 +126,50 @@ fn lane_read_preserves_width_default_and_lease_custody() {
         .insert("expires_at", "invalid");
     assert_eq!(read(&current, "agt_fixture").unwrap_err(), Corrupt);
 }
+
+#[test]
+fn lane_fields_refuse_a_counter_outside_the_signed_range() {
+    use cma_core_store::agent_commands::lane_records::{fields, read};
+    use layer2_core::sandbox::agent_io::CommandLane;
+
+    let row = doc! {"_id": "agt_fixture", "document_schema_version": 1_i64, "last_order": 4_i64, "next_fence": 8_i64, "lease": {
+        "claim": {"agent_id": "agt_fixture", "command_id": "command-1", "holder": "fixture-holder", "fence": 7_i64},
+        "expires_at": "2026-01-01T00:00:01Z"
+    }};
+    let lane = read(&row, "agt_fixture").unwrap();
+    let mut stored = fields(&lane).unwrap();
+    stored.insert("_id", "agt_fixture");
+    assert_eq!(
+        read(&stored, "agt_fixture")
+            .unwrap()
+            .lease
+            .unwrap()
+            .claim
+            .fence,
+        7
+    );
+
+    let largest = i64::MAX as u64;
+    for (last_order, next_fence, fits) in [
+        (largest, largest, true),
+        (largest + 1, 1, false),
+        (1, largest + 1, false),
+    ] {
+        let lane = CommandLane {
+            last_order,
+            next_fence,
+            lease: None,
+        };
+        match fields(&lane) {
+            Ok(row) => {
+                assert!(fits);
+                assert_eq!(row.get_i64("last_order").unwrap(), i64::MAX);
+                assert_eq!(row.get_i64("next_fence").unwrap(), i64::MAX);
+            }
+            Err(error) => {
+                assert!(!fits);
+                assert_eq!(error, Corrupt);
+            }
+        }
+    }
+}

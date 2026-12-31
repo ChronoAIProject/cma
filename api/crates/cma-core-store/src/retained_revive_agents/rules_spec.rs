@@ -69,4 +69,26 @@ verus! {
         &&& (step is Complete) == !pending
         &&& (step is Conflict) == (pending && (rows as int) < page_size as int)
     }
+
+    pub open spec fn publication_effect_rule<A, L>(publication: AgentPublication<'_, A, L>, effect: &str) -> bool {
+        match publication {
+            AgentPublication::PauseAdmission => effect@ == "pause.park_agent"@,
+            AgentPublication::PauseCancellation => effect@ == "pause.restore_agent"@,
+            AgentPublication::UpdateAdmission => effect@ == "update.park_agent"@,
+            AgentPublication::Revive(_, _, _) => effect@ == "revive.publish_agent"@,
+            AgentPublication::UpdateTarget(_, _) => effect@ == "update.publish_target_agent"@,
+            AgentPublication::UpdateRollback(_, _) => effect@ == "update.publish_rollback_agent"@,
+        }
+    }
+
+    pub open spec fn publication_attachment_rule<A, L>(
+        publication: AgentPublication<'_, A, L>, attachment: Option<Option<A>>,
+    ) -> bool {
+        match publication {
+            AgentPublication::Revive(original, _, _) => attachment == Some(original),
+            AgentPublication::UpdateTarget(original, _) => attachment == Some(original),
+            AgentPublication::UpdateRollback(original, _) => attachment == Some(original),
+            _ => attachment.is_none(),
+        }
+    }
 }

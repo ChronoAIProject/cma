@@ -55,3 +55,19 @@ pub fn checked_pair<Command, CommandError, Lane, LaneError>(
         _ => None,
     }
 }
+
+/// Row fields and values that the pending Interrupt index covers.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PendingInterrupts {
+    pub status: (&'static str, &'static str),
+    pub command: (&'static str, &'static str),
+}
+
+// Rule — Only a queued Interrupt command is pending.
+#[cfg_attr(verus_keep_ghost, verus_spec(pending => ensures pending_interrupt_rows_rule(pending)))]
+pub fn pending_interrupts() -> PendingInterrupts {
+    PendingInterrupts {
+        status: ("status", "queued"),
+        command: ("record.receipt.envelope.command.type", "interrupt"),
+    }
+}

@@ -138,8 +138,19 @@ async fn topology_query_preserves_command_and_result() {
     assert!(peer.await.unwrap_err().is_cancelled());
 }
 
-async fn start_peer(
+pub(super) async fn start_peer(
     replies: impl IntoIterator<Item = Document>,
+) -> (
+    SocketAddr,
+    mpsc::UnboundedReceiver<Document>,
+    tokio::task::JoinHandle<()>,
+) {
+    start_peer_with_hello(replies, Document::new()).await
+}
+
+pub(super) async fn start_peer_with_hello(
+    replies: impl IntoIterator<Item = Document>,
+    hello_fields: Document,
 ) -> (
     SocketAddr,
     mpsc::UnboundedReceiver<Document>,
@@ -155,7 +166,7 @@ async fn start_peer(
             tokio::select! {
                 accepted = listener.accept() => {
                     let (socket, _) = accepted.unwrap();
-                    connections.spawn(serve(socket, observed.clone(), replies.clone()));
+                    connections.spawn(serve(socket, observed.clone(), replies.clone(), hello_fields.clone()));
                 }
                 Some(result) = connections.join_next() => result.unwrap().unwrap(),
             }
@@ -228,6 +239,7 @@ async fn serve(
     mut socket: TcpStream,
     observed: mpsc::UnboundedSender<Document>,
     replies: Arc<Mutex<VecDeque<Document>>>,
+    hello_fields: Document,
 ) -> io::Result<()> {
     const OP_MSG: i32 = 2013;
     loop {
@@ -250,12 +262,14 @@ async fn serve(
                 .next()
                 .is_some_and(|name| name == "hello" || name.eq_ignore_ascii_case("ismaster"))
         {
-            doc! {
+            let mut hello = doc! {
                 "ok": 1, "isWritablePrimary": true, "ismaster": true,
                 "minWireVersion": 0, "maxWireVersion": 25,
                 "maxBsonObjectSize": 16_777_216, "maxMessageSizeBytes": 48_000_000,
                 "maxWriteBatchSize": 100_000,
-            }
+            };
+            hello.extend(hello_fields.clone());
+            hello
         } else {
             observed.send(command).unwrap();
             replies

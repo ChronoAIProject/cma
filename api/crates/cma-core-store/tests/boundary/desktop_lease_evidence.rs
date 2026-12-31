@@ -229,3 +229,44 @@ fn only_an_expired_row_allows_the_scan_to_continue() {
         Some("unclear")
     );
 }
+
+#[test]
+fn the_lease_projection_counts_the_stored_fields() {
+    use mongodb::bson::doc;
+
+    assert_eq!(
+        cma_core_store::sandbox_storage::desktop_lease_evidence::projection(),
+        doc! {
+            "sandbox_id": 1, "document_schema_version": 1, "lease_expires_at": 1,
+            "issued_at_ms": 1, "expires_at_ms": 1, "epoch": 1, "runtime_id": 1, "boot_id": 1,
+            "database_now": "$$NOW",
+            "stored_field_count": {"$size": {"$objectToArray": "$$ROOT"}},
+        }
+    );
+}
+
+#[tokio::test]
+async fn an_invalid_clock_blocks_without_reading_a_lease() {
+    use layer2_core::{sandbox::InactivityPauseRefusal, SandboxId};
+
+    let database = super::sandbox_records::silent_database().await;
+    let mut session = database.client().start_session().await.unwrap();
+    let store = cma_core_store::CoreStore::new(database);
+    let sandbox = SandboxId("sbx-desktop".into());
+    assert_eq!(
+        store
+            .desktop_lease_refusal(&sandbox, "not a time", &mut session)
+            .await
+            .unwrap(),
+        Some(InactivityPauseRefusal::InvalidActivityTime)
+    );
+    assert!(!store
+        .desktop_leases_clear(&sandbox, "not a time", &mut session)
+        .await
+        .unwrap());
+    // A valid clock needs the server, and its silence is an error.
+    assert!(store
+        .desktop_leases_clear(&sandbox, "2026-01-01T00:00:00Z", &mut session)
+        .await
+        .is_err());
+}

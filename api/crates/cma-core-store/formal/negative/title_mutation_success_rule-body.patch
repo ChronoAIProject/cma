@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -829,3 +829,3 @@
+         TitleMutationData::Automatic { .. } => TitleOutcomeData::Automatic(true),
+-        TitleMutationData::User { .. } => TitleOutcomeData::User(set),
++        TitleMutationData::User { .. } => TitleOutcomeData::Automatic(true),
+     }

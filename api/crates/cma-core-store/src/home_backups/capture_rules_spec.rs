@@ -123,6 +123,10 @@ pub open spec fn home_backup_capture_step_rule(
     allowed == (forward && (pointer_changed ==> backup is Ready))
 }
 
+pub open spec fn home_backup_capture_retention_rule(state: HomeBackupState, fixes: bool) -> bool {
+    fixes == (state is Ready)
+}
+
 pub open spec fn home_backup_capture_lease_rule(
     claimed: &HomeBackupSchedule, previous: &HomeBackup, schedule: &HomeBackupSchedule,
     backup: &HomeBackup, lease: HomeBackupCaptureLease,

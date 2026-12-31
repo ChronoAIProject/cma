@@ -1,0 +1,7 @@
+--- a/src/agent_log_storage/publication_admission/rules.rs
++++ b/src/agent_log_storage/publication_admission/rules.rs
+@@ -75,3 +75,3 @@
+     } else if name == "rollover" {
+-        Some(AdmissionKind::Rollover)
++        Some(AdmissionKind::Activation)
+     } else if name == "capacity_recovery" {

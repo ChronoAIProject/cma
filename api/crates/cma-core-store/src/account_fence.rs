@@ -23,7 +23,7 @@ pub trait AccountDeletionFence: Send + Sync {
 }
 
 /// Write the admission fence before Account reads deletion standing.
-// formal: core — Apply the exact subject admission upsert on the caller's session. | MongoDB | Encode the original update plan and forward the driver's error. | rules::subject_fence
+// formal: core — Apply the exact subject admission upsert on the caller's session. | MongoDB | Encode the original update plan and forward the driver's error. | account_fence::rules::subject_fence
 pub async fn write_subject_admission_fence_in_session(
     database: &Database,
     subject: &SubjectId,

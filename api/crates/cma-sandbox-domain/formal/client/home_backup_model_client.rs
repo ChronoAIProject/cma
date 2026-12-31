@@ -80,8 +80,11 @@ pub fn check_backup_retirement(active: HomeBackupSchedule, retiring: HomeBackupS
 
 
 pub fn check_backup_lease_order(lease: &HomeBackupLease)
-    requires lease.holder@ == "deployment:attempt"@,
+    requires
+        lease.holder@ == "deployment:attempt"@, lease.fence == 5,
+        cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(lease.expires_at@), Some(31)),
 {
+    clock_reads(lease.expires_at.as_str(), Ghost(Some(31)));
     proof {
         reveal_strlit("deployment:attempt");
         reveal_strlit("deployment");
@@ -90,40 +93,33 @@ pub fn check_backup_lease_order(lease: &HomeBackupLease)
         assert forall|i: int| 0 <= i < "attempt"@.len() implies #[trigger] "attempt"@[i] != ':' by {};
         assert(backup_holder_split(lease.holder@, Some(("deployment", "attempt"))));
     }
-    let fail = |_value: &str| -> (r: bool) ensures !r { false };
-    let ok = |_value: &str| -> (r: bool) ensures r { true };
-    let malformed_attempt = check_backup_lease(lease, Some(("deployment", "attempt")), fail, ok);
-    let malformed_token = check_backup_lease(lease, Some(("deployment", "attempt")), ok, fail);
+    let malformed_attempt = check_backup_lease(lease, Some(("deployment", "attempt")), false, false);
+    let malformed_token = check_backup_lease(lease, Some(("deployment", "attempt")), true, false);
+    let accepted = check_backup_lease(lease, Some(("deployment", "attempt")), true, true);
     assert(malformed_attempt == Err(HomeBackupError::Invalid("invalid holder attempt")) // checks backup_lease_rule with check_backup_lease_order in home_backup_cases::lease_validation_preserves_holder_token_and_fence_priority
-        && malformed_token == Err(HomeBackupError::Invalid("invalid lease token"))) by {
-        assert forall|value: &str, r: bool| #[trigger] fail.ensures((value,), r) implies !r by {};
-        assert forall|value: &str, r: bool| #[trigger] ok.ensures((value,), r) implies r by {};
-    };
+        && malformed_token == Err(HomeBackupError::Invalid("invalid lease token"))
+        && accepted == Ok(()));
 }
 
 pub fn check_backup_authority_order(lease: &Option<HomeBackupLease>)
     requires lease is Some, lease->Some_0.fence == 5,
 {
-    let valid = |_lease: &HomeBackupLease| -> (r: Result<(), HomeBackupError>)
-        ensures r == Ok(()),
-    { Ok(()) };
-    let invalid = |_lease: &HomeBackupLease| -> (r: Result<(), HomeBackupError>)
-        ensures r == Err(HomeBackupError::Exhausted),
-    { Err(HomeBackupError::Exhausted) };
-    let exact = check_backup_authority(lease, 6, valid);
-    let high = check_backup_authority(lease, 5, valid);
-    let malformed = check_backup_authority(lease, 5, invalid);
+    let exact = check_backup_authority(lease, 6, Some(Ok(())));
+    let high = check_backup_authority(lease, 5, Some(Ok(())));
+    let malformed = check_backup_authority(lease, 5, Some(Err(HomeBackupError::Exhausted)));
+    let unchecked = check_backup_authority(lease, 6, None);
+    let stray = check_backup_authority(&None, 6, Some(Ok(())));
+    let empty = check_backup_authority(&None, 6, None);
     assert(exact == Ok(()) && high == Err(HomeBackupError::Invalid("lease exceeds fence high water")) // checks backup_authority_rule with check_backup_authority_order in home_backup_cases::lease_validation_preserves_holder_token_and_fence_priority
-        && malformed == Err(HomeBackupError::Exhausted)) by {
-        assert forall|lease: &HomeBackupLease, r: Result<(), HomeBackupError>|
-            #[trigger] valid.ensures((lease,), r) implies r == Ok(()) by {};
-        assert forall|lease: &HomeBackupLease, r: Result<(), HomeBackupError>|
-            #[trigger] invalid.ensures((lease,), r) implies r == Err(HomeBackupError::Exhausted) by {};
-    };
+        && malformed == Err(HomeBackupError::Exhausted) && empty == Ok(()));
+    assert(unchecked == Err(HomeBackupError::Invalid("lease check does not match the stored lease"))
+        && stray == unchecked);
 }
 
 
-pub fn check_backup_schedule_claim(schedule: &HomeBackupSchedule, at: &str, lease: HomeBackupLease)
+pub fn check_backup_schedule_claim(
+    schedule: &HomeBackupSchedule, at: &str, lease: HomeBackupLease, malformed: HomeBackupLease,
+)
     requires
         schedule.state is Active, schedule.lease is None, schedule.next_fence == 5,
         schedule.revision == 9, lease.fence == 5, utc_text_result(at, Some(30)),
@@ -134,15 +130,10 @@ pub fn check_backup_schedule_claim(schedule: &HomeBackupSchedule, at: &str, leas
     clock_reads(schedule.next_due_at.as_str(), Ghost(Some(30)));
     clock_reads(lease.expires_at.as_str(), Ghost(Some(31)));
     let ghost offered = lease;
-    let validate = |_lease: &HomeBackupLease| -> (r: Result<(), HomeBackupError>)
-        ensures r == Ok(()),
-    { Ok(()) };
-    let plan = schedule.plan_claim(at, lease, validate);
+    let plan = schedule.plan_claim(at, lease, Ok(()));
+    let refused = schedule.plan_claim(at, malformed, Err(HomeBackupError::Exhausted));
     assert(plan is Ok && plan->Ok_0.next_fence == 6 && plan->Ok_0.revision == 10 // checks backup_schedule_claim_rule with check_backup_schedule_claim in home_backup_cases::home_backup_claim_keeps_both_successors_and_the_actual_lease
-        && plan->Ok_0.lease == offered) by {
-        assert forall|observed: &HomeBackupLease, outcome: Result<(), HomeBackupError>|
-            #[trigger] validate.ensures((observed,), outcome) implies outcome == Ok(()) by {};
-    };
+        && plan->Ok_0.lease == offered && refused == Err(HomeBackupError::Exhausted));
 }
 
 
@@ -177,21 +168,23 @@ pub fn check_schedule_validation_precedes_closed_gate(schedule: &HomeBackupSched
         schedule.home.home_source_id@ == "a"@, schedule.home.home_identity@ == "a"@,
         schedule.home.source_reference is None, schedule.revision == 1, schedule.next_fence == 2,
         schedule.last_ready_at is None, schedule.last_ready_backup_id is None,
-        schedule.state is Closed, schedule.in_flight is None, schedule.lease is Some,
+        schedule.in_flight is None, schedule.lease is Some, schedule.lease->Some_0.fence == 1,
         cma_types::clock::checked::timestamp(vstd::utf8::encode_utf8(schedule.next_due_at@), Some(10)),
 {
     clock_reads(schedule.next_due_at.as_str(), Ghost(Some(10)));
     proof {
         reveal_strlit("a");
     }
-    let refusal = |_lease: &HomeBackupLease| -> (r: Result<(), HomeBackupError>)
-        ensures r == Err(HomeBackupError::Exhausted),
-    { Err(HomeBackupError::Exhausted) };
-    let failed = schedule.validate_checked_schedule(refusal);
-    assert(failed == Err(HomeBackupError::Exhausted)) by { // checks backup_schedule_validation_rule with check_schedule_validation_precedes_closed_gate in home_backup_cases::schedule_validation_keeps_exact_authority_and_error_order
-        assert forall|lease: &HomeBackupLease, r: Result<(), HomeBackupError>|
-            #[trigger] refusal.ensures((lease,), r) implies r == Err(HomeBackupError::Exhausted) by {};
-    };
+    let failed = schedule.validate_checked_schedule(Some(Err(HomeBackupError::Exhausted)));
+    let unchecked = schedule.validate_checked_schedule(None);
+    let checked = schedule.validate_checked_schedule(Some(Ok(())));
+    assert(failed == Err(HomeBackupError::Exhausted) // checks backup_schedule_validation_rule with check_schedule_validation_precedes_closed_gate in home_backup_cases::schedule_validation_keeps_exact_authority_and_error_order
+        && unchecked == Err(HomeBackupError::Invalid("lease check does not match the stored lease")));
+    assert(checked == if schedule.state is Closed {
+        Err(HomeBackupError::Invalid("closed schedule retains capture authority"))
+    } else {
+        Ok(())
+    });
 }
 
 

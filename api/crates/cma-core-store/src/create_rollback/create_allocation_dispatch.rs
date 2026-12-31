@@ -59,13 +59,11 @@ impl CoreStore {
         context: &OperationContext,
     ) -> Result<(CreateAllocation, Arc<dyn AllocationRollbackJournal>)> {
         let allocation = create_identity(context)?;
-        Ok((
-            allocation,
-            Arc::new(MongoAllocationDispatch {
-                sandboxes: self.sandboxes(),
-                context: context.clone(),
-            }),
-        ))
+        let journal = Arc::new(MongoAllocationDispatch {
+            sandboxes: self.sandboxes(),
+            context: context.clone(),
+        });
+        Ok((allocation, journal))
     }
 }
 
@@ -241,10 +239,9 @@ impl MongoAllocationDispatch {
     }
 }
 
-#[async_trait::async_trait]
-impl AllocationDispatchJournal for MongoAllocationDispatch {
+impl MongoAllocationDispatch {
     // formal: core — Apply the validated provider send and its read-back. | MongoDB driver and Serde | send_phase_is_open, provider_send_update and send_acknowledgement select the guard, update and result before the replay. | create_rollback::create_allocation_dispatch::rules::provider_post_replay
-    async fn begin_post(&self, post: &AllocationPost) -> Result<AllocationSend> {
+    async fn send_post(&self, post: &AllocationPost) -> Result<AllocationSend> {
         if !send_phase_is_open(self.context.lease.phase) {
             return Ok(AllocationSend::Closed);
         }
@@ -278,21 +275,8 @@ impl AllocationDispatchJournal for MongoAllocationDispatch {
         }
     }
 
-    // formal: core — Send the original submitted object into the shared receipt writer. | MongoDB driver and provider object | provider_receipt_update preserves the object that the replay compares. | create_rollback::create_allocation_dispatch::rules::provider_receipt_matches
-    async fn observe_post(&self, post: &AllocationPost, object: &AllocationObject) -> Result<()> {
-        self.write_receipt(post, Some(object)).await
-    }
-
-    // formal: core — Send a refusal into the shared receipt writer. | MongoDB driver | provider_receipt_update preserves the refusal, and the replay requires the same outcome. | create_rollback::create_allocation_dispatch::rules::provider_receipt_matches
-    async fn refuse_post(&self, post: &AllocationPost) -> Result<()> {
-        self.write_receipt(post, None).await
-    }
-}
-
-#[async_trait::async_trait]
-impl AllocationRollbackJournal for MongoAllocationDispatch {
     // formal: core — Recover the original POST under exact numbered rollback custody. | MongoDB driver, BSON and derived operation key | fenced_post_phase_is_open and fenced_post_runtime guard the same read. | create_rollback::create_allocation_dispatch::rules::fenced_post_custody_matches
-    async fn fenced_post(
+    async fn recorded_post(
         &self,
         rollback: &CreateAllocationRollback,
         resource: AllocationResource,
@@ -334,6 +318,37 @@ impl AllocationRollbackJournal for MongoAllocationDispatch {
                 refused: record.refused,
             }))
     }
+}
+
+#[async_trait::async_trait]
+impl AllocationDispatchJournal for MongoAllocationDispatch {
+    // formal: blocked — Forward the original POST to the guarded send. | async trait | No choice here. Decided by create_rollback::create_allocation_dispatch::rules::provider_post_replay. | create_allocation_dispatch::the_journal_port_forwards_each_post_unchanged
+    async fn begin_post(&self, post: &AllocationPost) -> Result<AllocationSend> {
+        self.send_post(post).await
+    }
+
+    // formal: blocked — Send the original submitted object into the shared receipt writer. | async trait | No choice here. Decided by create_rollback::create_allocation_dispatch::rules::provider_receipt_update and create_rollback::create_allocation_dispatch::rules::provider_receipt_matches. | create_allocation_dispatch::the_journal_port_forwards_each_post_unchanged
+    async fn observe_post(&self, post: &AllocationPost, object: &AllocationObject) -> Result<()> {
+        self.write_receipt(post, Some(object)).await
+    }
+
+    // formal: blocked — Send a refusal into the shared receipt writer. | async trait | No choice here. Decided by create_rollback::create_allocation_dispatch::rules::provider_receipt_update and create_rollback::create_allocation_dispatch::rules::provider_receipt_matches. | create_allocation_dispatch::the_journal_port_forwards_each_post_unchanged
+    async fn refuse_post(&self, post: &AllocationPost) -> Result<()> {
+        self.write_receipt(post, None).await
+    }
+}
+
+#[async_trait::async_trait]
+impl AllocationRollbackJournal for MongoAllocationDispatch {
+    // formal: blocked — Forward the rollback and resource to the custody read. | async trait | No choice here. Decided by create_rollback::create_allocation_dispatch::rules::fenced_post_custody_matches. | create_allocation_dispatch::the_journal_port_forwards_each_post_unchanged
+    async fn fenced_post(
+        &self,
+        rollback: &CreateAllocationRollback,
+        resource: AllocationResource,
+    ) -> Result<Option<RecordedAllocationPost>> {
+        self.recorded_post(rollback, resource).await
+    }
+
     // formal: blocked — Validate the cleanup, read the recorded POST and write under it. | async trait, MongoDB driver and Layer 3 cleanup type without a verified export | Decided by cma_sandbox_contract::native_authority::cleanup_decision, create_rollback::create_allocation_dispatch::rules::checkpoint_write, create_rollback::create_allocation_dispatch::rules::claim_cleanup_update and worktrees::rules::cas_matched_one. | create_allocation_dispatch::a_cleanup_is_validated_before_its_post_is_read
     async fn checkpoint_claim_cleanup(
         &self,
@@ -381,7 +396,7 @@ impl AllocationRollbackJournal for MongoAllocationDispatch {
     }
 }
 
-// formal: no decision — Borrow the complete original POST, optional object and refusal for the checkpoint.
+// formal: blocked — Borrow the complete original POST, optional object and refusal for the checkpoint. | Layer 3 provider types | No choice here. Decided by create_rollback::create_allocation_dispatch::rules::checkpoint_write. | create_allocation_dispatch::a_cleanup_is_validated_before_its_post_is_read
 fn checkpoint_post(record: &RecordedAllocationPost) -> CheckpointPost<'_> {
     CheckpointPost {
         post: post_identity(&record.post),
@@ -517,7 +532,7 @@ fn allocation_identity(allocation: &CreateAllocation) -> AllocationIdentity<'_> 
     }
 }
 
-// formal: no decision — Borrow the entire immutable POST and project its resource tag.
+// formal: blocked — Borrow the entire immutable POST and name its resource. | Layer 3 provider types | Decided by create_rollback::create_allocation_dispatch::rules::provider_post_identity_matches from this view. | create_allocation_dispatch::the_journal_port_forwards_each_post_unchanged
 fn post_identity(post: &AllocationPost) -> ProviderPostIdentity<'_> {
     ProviderPostIdentity {
         allocation: allocation_identity(&post.allocation),

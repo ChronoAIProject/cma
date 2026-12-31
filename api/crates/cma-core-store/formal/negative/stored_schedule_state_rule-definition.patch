@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules_spec.rs
++++ b/src/home_backups/codec_rules_spec.rs
+@@ -52,3 +52,3 @@
+     match value {
+-        Some(value) => name@ == schedule_state_text(value),
++        Some(value) => true,
+         None => forall |value: HomeBackupScheduleState| name@ != #[trigger] schedule_state_text(value),

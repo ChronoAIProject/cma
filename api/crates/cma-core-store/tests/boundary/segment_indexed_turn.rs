@@ -114,9 +114,9 @@ fn metadata_preserves_each_fact_and_refuses_unlocated_usage() {
     assert!(output_metadata(false, true, Some(9), Some(11), Some(7)).is_none());
 }
 
-const AT: &str = "2026-01-01T00:00:00Z";
+pub(super) const AT: &str = "2026-01-01T00:00:00Z";
 
-fn facts() -> AgentLogTurnFacts {
+pub(super) fn facts() -> AgentLogTurnFacts {
     AgentLogTurnFacts {
         turn_sequence: 5,
         previous_turn: None,
@@ -236,4 +236,21 @@ async fn certified_evidence_precedes_bounded_source_points() {
             Observation::Source(vec![5, 8])
         ]
     );
+}
+
+#[test]
+fn a_missing_turn_record_has_only_the_callers_refusal() {
+    use cma_core_store::segment_indexed_turn::rules::required_turn_record;
+
+    let mut refusals = 0;
+    let mut refuse = || {
+        refusals += 1;
+        "corrupt"
+    };
+    assert_eq!(required_turn_record(Some(7), &mut refuse), Ok(7));
+    assert_eq!(
+        required_turn_record(None::<u64>, &mut refuse),
+        Err("corrupt")
+    );
+    assert_eq!(refusals, 1);
 }

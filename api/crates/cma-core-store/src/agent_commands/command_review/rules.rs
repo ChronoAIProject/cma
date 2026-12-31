@@ -38,3 +38,31 @@ pub fn scan_count(rows: usize, limit: usize) -> usize {
         limit
     }
 }
+
+/// Row fields, marker fields and compared values of the persisted review filter.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ReviewCandidates {
+    pub owner_kind: (&'static str, &'static str),
+    pub status: (&'static str, &'static str, [&'static str; 3]),
+    pub response: (&'static str, &'static str, &'static str),
+    pub version: (&'static str, i32),
+    pub parked: (&'static str, bool),
+    pub reason: (&'static str, &'static str),
+}
+
+// Rule — Review candidates are dispatched commands of a person with a response and a permanent park for invalid evidence.
+#[cfg_attr(verus_keep_ghost, verus_spec(candidates => ensures review_candidates_rule(candidates)))]
+pub fn review_candidates() -> ReviewCandidates {
+    ReviewCandidates {
+        owner_kind: ("record.receipt.envelope.owner.kind", "person"),
+        status: (
+            "status",
+            "$in",
+            super::super::command_row_rules::dispatched_statuses(),
+        ),
+        response: ("response_id", "$type", "string"),
+        version: ("version", 1),
+        parked: ("parked", true),
+        reason: ("reason", "invalid_evidence"),
+    }
+}

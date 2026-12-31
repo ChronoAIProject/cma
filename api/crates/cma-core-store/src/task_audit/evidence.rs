@@ -2,17 +2,17 @@ use super::{
     evidence_rules::{
         audit_agent, audit_agent_query, audit_deferred, audit_dispatch_turn, audit_evidence_source,
         audit_legacy_evidence, audit_legacy_scan, audit_observed_evidence, audit_read_failure,
-        audit_terminal_count, audit_terminal_turn, audit_undispatched, audit_verified_status,
-        AuditEvidenceSource, AuditLogEvent, AuditReadError, AuditStatus, LegacyEvidence,
+        audit_response_status, audit_terminal_count, audit_terminal_turn, audit_undispatched,
+        audit_verified_status, AuditEvidenceSource, AuditReadError, LegacyEvidence, LegacyScan,
     },
     measure_evidence_read,
     report::update_count,
     Entry, EvidenceRead, Result,
 };
-use crate::CoreStore;
+use crate::{agent_log_codec::log_event, CoreStore};
 use layer2_core::{
     sandbox::{
-        agent_io::{AdmittedAgentCommand, AgentResponseStatus, CommandEvidence},
+        agent_io::{AdmittedAgentCommand, CommandEvidence},
         store::SandboxStoreError,
         Agent, AgentLogEntry, AgentLogKind,
     },
@@ -54,21 +54,12 @@ pub trait AuditEvidencePort: Sync {
     ) -> impl Future<Output = std::result::Result<(), AuditReadError>> + Send;
 }
 
-// formal: no decision — Project the six unit status variants into the audit vocabulary.
-fn audit_status(status: AgentResponseStatus) -> AuditStatus {
-    match status {
-        AgentResponseStatus::Queued => AuditStatus::Queued,
-        AgentResponseStatus::InProgress => AuditStatus::InProgress,
-        AgentResponseStatus::WaitingAction => AuditStatus::WaitingAction,
-        AgentResponseStatus::Completed => AuditStatus::Completed,
-        AgentResponseStatus::Failed => AuditStatus::Failed,
-        AgentResponseStatus::Cancelled => AuditStatus::Cancelled,
-    }
-}
-
 // formal: core — Project the command's actual status and optional receipt into the rule. | task_audit::evidence_rules::audit_undispatched
 pub fn undispatched(command: &AdmittedAgentCommand) -> &'static str {
-    audit_undispatched(audit_status(command.status), command.work.failure.is_some())
+    audit_undispatched(
+        audit_response_status(command.status),
+        command.work.failure.is_some(),
+    )
 }
 
 impl CoreStore {
@@ -151,9 +142,26 @@ impl LegacyFold {
             evidence: CommandEvidence::new(command).ok(),
         }
     }
+
+    // formal: core — Drop the evidence for good after its first refused row. | task_audit::evidence_rules::audit_observed_evidence
+    fn observe(&mut self, entry: &AgentLogEntry, terminal: Option<u64>) {
+        if let Some(mut evidence) = self.evidence.take() {
+            self.count_terminal(terminal);
+            let observed = evidence.observe(entry);
+            self.evidence = audit_observed_evidence(Some(evidence), observed);
+        }
+    }
+
+    // formal: core — Count a terminal row only for the dispatched turn. | task_audit::evidence_rules::audit_terminal_count
+    fn count_terminal(&mut self, terminal: Option<u64>) {
+        update_count(
+            &mut self.terminals,
+            audit_terminal_count(self.turn_sequence, terminal),
+        );
+    }
 }
 
-// formal: core — Fold one complete scan for every command and drop the evidence of a command after its first refused row. | task_audit::evidence_rules::audit_observed_evidence
+// formal: core — Fold one scan for every command. A driver error refuses the sample, and any other end goes to every fold. | task_audit::evidence_rules::audit_legacy_scan
 async fn classify_legacy(
     port: &impl AuditEvidencePort,
     agent: &Agent,
@@ -167,40 +175,36 @@ async fn classify_legacy(
         .collect();
     let scan = port
         .scan_legacy(agent, session, |entry| {
-            let terminal = audit_terminal_turn(audit_log_event(&entry.kind));
+            let terminal = ended_turn(&entry.kind);
             for fold in &mut folds {
-                if let Some(mut evidence) = fold.evidence.take() {
-                    update_count(
-                        &mut fold.terminals,
-                        audit_terminal_count(fold.turn_sequence, terminal),
-                    );
-                    let observed = evidence.observe(&entry);
-                    fold.evidence = audit_observed_evidence(Some(evidence), observed);
-                }
+                fold.observe(&entry, terminal);
             }
             Ok(())
         })
         .await;
     let scan = audit_legacy_scan(scan)?;
     for ((index, command), fold) in commands.iter().zip(folds) {
-        entries[*index].result = match audit_legacy_evidence(fold.evidence, scan, fold.terminals) {
-            LegacyEvidence::Classify(label) => label,
-            LegacyEvidence::Verify(evidence) => classify(&evidence, command, agent),
-        };
+        entries[*index].result = classify_fold(fold, scan, command, agent);
     }
     Ok(())
 }
 
-// formal: no decision — Project typed log kinds and their sequence fields into the audit vocabulary.
-fn audit_log_event(kind: &AgentLogKind) -> AuditLogEvent {
-    match kind {
-        AgentLogKind::TurnCompleted { turn_sequence } => AuditLogEvent::Completed(*turn_sequence),
-        AgentLogKind::TurnInterrupted { turn_sequence } => {
-            AuditLogEvent::Interrupted(*turn_sequence)
-        }
-        AgentLogKind::TurnFailed { turn_sequence, .. } => AuditLogEvent::Failed(*turn_sequence),
-        _ => AuditLogEvent::Other,
+// formal: core — Select the label of an unusable fold, or verify its retained evidence. | task_audit::evidence_rules::audit_legacy_evidence
+fn classify_fold(
+    fold: LegacyFold,
+    scan: LegacyScan,
+    command: &AdmittedAgentCommand,
+    agent: &Agent,
+) -> &'static str {
+    match audit_legacy_evidence(fold.evidence, scan, fold.terminals) {
+        LegacyEvidence::Classify(label) => label,
+        LegacyEvidence::Verify(evidence) => classify(&evidence, command, agent),
     }
+}
+
+// formal: core — Find the turn that a stored event ends. | layer2_core AgentLogKind | The shared translation names the event first. | task_audit::evidence_rules::audit_terminal_turn
+fn ended_turn(kind: &AgentLogKind) -> Option<u64> {
+    audit_terminal_turn(log_event(kind))
 }
 
 // formal: core — Compare the status that CommandEvidence verifies with the durable status, after a deferred source. | task_audit::evidence_rules::audit_verified_status
@@ -215,6 +219,6 @@ fn classify(
     let observed = evidence
         .verified_status(command, agent)
         .ok()
-        .map(audit_status);
-    audit_verified_status(audit_status(command.status), observed)
+        .map(audit_response_status);
+    audit_verified_status(audit_response_status(command.status), observed)
 }

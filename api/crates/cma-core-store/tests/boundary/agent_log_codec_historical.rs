@@ -1,4 +1,4 @@
-use cma_core_store::agent_log_codec::read_entry;
+use cma_core_store::agent_log_codec::{historical::HistoricalStep, read_entry, StoredAction};
 use layer2_core::sandbox::{store::SandboxStoreError, AgentLogKind, AgentPreparationStage};
 use mongodb::bson::{self, doc, Document};
 
@@ -68,5 +68,74 @@ fn retained_failure_keeps_its_exact_stage_and_original_payload() {
             assert_eq!(failure.detail, "retained failure");
         }
         assert_eq!(bson::serialize_to_document(&decoded.kind).unwrap(), payload);
+    }
+}
+
+#[test]
+fn every_stored_action_names_its_own_step() {
+    type Named = fn(&HistoricalStep) -> bool;
+    let steps: [(&str, Named); 18] = [
+        ("wait_for_workspace", |step| {
+            matches!(step, HistoricalStep::WaitForWorkspace)
+        }),
+        ("add_worktree", |step| {
+            matches!(step, HistoricalStep::AddWorktree)
+        }),
+        ("materialize_home", |step| {
+            matches!(step, HistoricalStep::MaterializeHome)
+        }),
+        ("install_skill", |step| {
+            matches!(step, HistoricalStep::InstallSkill)
+        }),
+        ("open_conversation", |step| {
+            matches!(step, HistoricalStep::OpenConversation)
+        }),
+        ("publish_ready", |step| {
+            matches!(step, HistoricalStep::PublishReady)
+        }),
+        ("publish_connection", |step| {
+            matches!(step, HistoricalStep::PublishConnection)
+        }),
+        ("dispatch_first_message", |step| {
+            matches!(step, HistoricalStep::DispatchFirstMessage)
+        }),
+        ("fence_interaction", |step| {
+            matches!(step, HistoricalStep::FenceInteraction)
+        }),
+        ("close_process", |step| {
+            matches!(step, HistoricalStep::CloseProcess)
+        }),
+        ("publish_stopped", |step| {
+            matches!(step, HistoricalStep::PublishStopped)
+        }),
+        ("ensure_process_closed", |step| {
+            matches!(step, HistoricalStep::EnsureProcessClosed)
+        }),
+        ("remove_home", |step| {
+            matches!(step, HistoricalStep::RemoveHome)
+        }),
+        ("remove_worktree", |step| {
+            matches!(step, HistoricalStep::RemoveWorktree)
+        }),
+        ("publish_deleted", |step| {
+            matches!(step, HistoricalStep::PublishDeleted)
+        }),
+        ("restart_conversation", |step| {
+            matches!(step, HistoricalStep::RestartConversation)
+        }),
+        ("restart_teardown", |step| {
+            matches!(step, HistoricalStep::RestartTeardown)
+        }),
+        ("none", |step| matches!(step, HistoricalStep::None)),
+    ];
+    for (at, (stored, _)) in steps.iter().enumerate() {
+        let action: StoredAction = bson::deserialize_from_bson((*stored).into()).unwrap();
+        let step = action.step();
+        for (other, (name, is_step)) in steps.iter().enumerate() {
+            assert_eq!(is_step(&step), at == other, "{stored} against {name}");
+        }
+    }
+    for unknown in ["WaitForWorkspace", "prepare_workspace", ""] {
+        assert!(bson::deserialize_from_bson::<StoredAction>(unknown.into()).is_err());
     }
 }

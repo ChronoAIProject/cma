@@ -99,12 +99,12 @@ async fn apply_write<F: Future<Output = Result<u64, mongodb::error::Error>>>(
     require_matched_update(matched).map_err(PrefixPersistenceError::Domain)
 }
 
-// formal: core — Compare the stored BSON value when replay requires retained prefix evidence. | conversation_capacity_prefix::rules::prefix_replay_rule
+// formal: core — Compare the stored BSON value when replay requires retained prefix evidence. | conversation_capacity_prefix::rules::prefix_replayed
 pub fn snapshot_matches(row: &Document, expected: Option<&Bson>) -> bool {
     rules::prefix_replayed(expected.is_some(), row.get(FIELD) == expected)
 }
 
-// formal: core — Serialize the retained checkpoint before applying the snapshot match. | conversation_capacity_prefix::rules::prefix_replay_rule
+// formal: core — Serialize the retained checkpoint before applying the snapshot match. | conversation_capacity_prefix::rules::prefix_replayed
 pub fn matches(
     row: &Document,
     proof: &AgentConversationCapacitySettlement,

@@ -1,0 +1,7 @@
+--- a/src/home_backups/codec_rules.rs
++++ b/src/home_backups/codec_rules.rs
+@@ -150,3 +150,3 @@
+     } else if name == "creating" {
+-        Some(HomeBackupState::Creating)
++        Some(HomeBackupState::Ready)
+     } else if name == "ready" {

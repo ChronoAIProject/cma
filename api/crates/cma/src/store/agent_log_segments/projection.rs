@@ -1,5 +1,5 @@
 //! Bounded semantic state and indexed source references shared by all writers.
-use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentLogProjectionState};
+use layer2_core::sandbox::{Agent, AgentLogProjectionState};
 use mongodb::{bson::Document, ClientSession};
 
 pub(super) use cma_core_store::agent_log_segments::evidence::{identity, Evidence};

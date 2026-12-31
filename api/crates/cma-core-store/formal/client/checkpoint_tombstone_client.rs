@@ -116,4 +116,13 @@ fn check_checkpoint_tombstone_object_name(key: &[u8], good: &[u8])
     assert(expected == Some(81) && rejected is None && (location is Some ==> key@.len() > 80 && key@[80] == b'/')); // checks checkpoint_tombstone_object_name_rule with check_checkpoint_tombstone_object_name in checkpoint_tombstone::names_start_after_the_exact_namespace_and_owner
 }
 
+fn check_due_tombstones(now: i64) {
+    let page = due_tombstones(now);
+    assert(page.field@ == "next_attempt_at"@ && page.comparison@ == "$lte"@ && page.through == now && page.order@[0].0@ == "next_attempt_at"@ && page.order@[0].1 == 1 && page.order@[1].0@ == "_id"@ && page.order@[1].1 == 1 && page.limit == 64); // checks due_tombstones_rule with check_due_tombstones in checkpoint_tombstone::cleanup_page_and_settlement_name_only_the_due_observed_row
+}
+
+fn check_tombstone_settlement(id: &str, key: &str, attempts: i64, retry: Option<i64>, now: i64) {
+    let settlement = tombstone_settlement(id, key, attempts, retry, now);
+    assert(settlement.id.0@ == "_id"@ && settlement.id.1@ == id@ && settlement.object_key.0@ == "object_key"@ && settlement.object_key.1@ == key@ && settlement.attempts.0@ == "attempts"@ && settlement.attempts.1 == attempts && settlement.retry.0@ == "next_attempt_at"@ && settlement.retry.1 == retry && settlement.fence.0@ == "deletion_fenced_at"@ && settlement.fence.1 == now && settlement.cleared@ == "next_attempt_at"@); // checks tombstone_settlement_rule with check_tombstone_settlement in checkpoint_tombstone::cleanup_page_and_settlement_name_only_the_due_observed_row
+}
 }

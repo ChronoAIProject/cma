@@ -23,7 +23,7 @@ pub struct ParentFenceWrite<'a> {
     pub update: Document,
 }
 
-// formal: blocked — MongoDB BSON encodes the ordered predicates and increment from the verified parent fence plan. | suggestions::rules::suggestion_parent_fence
+// formal: blocked — Encode the ordered predicates and increment from the verified parent fence plan. | MongoDB BSON | Decided by suggestions::rules::suggestion_parent_fence. | suggestions::parent_fence_preserves_the_ordered_guard_and_update
 pub fn parent_fence_write<'a>(
     input: ParentFenceInput<'a>,
 ) -> Result<ParentFenceWrite<'a>, ParentFenceRefusal> {
@@ -53,7 +53,7 @@ pub fn parent_fence_write<'a>(
 }
 
 impl CoreStore {
-    // formal: blocked — MongoDB ClientSession and the guarded-write callback apply the exact parent fence to the owned collection. | suggestions::rules::suggestion_parent_fence
+    // formal: blocked — Apply the exact parent fence to the owned collection. | MongoDB ClientSession and the guarded-write callback | Decided by suggestions::rules::suggestion_parent_fence. | suggestions::parent_fence_writes_once_on_the_original_session
     pub async fn fence_suggestion_parent<'a, E: From<ParentFenceRefusal>>(
         &self,
         input: ParentFenceInput<'a>,

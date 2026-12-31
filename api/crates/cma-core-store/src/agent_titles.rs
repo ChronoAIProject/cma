@@ -274,26 +274,41 @@ fn page_lookahead(page: &PageRequest) -> Result<i64, AgentTitleStoreError> {
         .ok_or(AgentTitleStoreError::InvalidPage)
 }
 
-// formal: core — Give each store failure its title failure without the private detail. | Layer 2 store and title errors | Name the variant of each error on both sides of the rule. | agent_titles::rules::title_failure
-pub fn map_store_error(error: SandboxStoreError) -> AgentTitleStoreError {
-    let failure = match error {
-        SandboxStoreError::NotFound => StoreFailure::NotFound,
-        SandboxStoreError::Duplicate => StoreFailure::Duplicate,
-        SandboxStoreError::SequenceConflict => StoreFailure::SequenceConflict,
-        SandboxStoreError::AgentLogCapacityExceeded => StoreFailure::LogCapacity,
-        SandboxStoreError::InvalidPage => StoreFailure::InvalidPage,
-        SandboxStoreError::Corrupt(_) => StoreFailure::Corrupt,
-        _ => StoreFailure::Other,
-    };
-    match title_failure(failure) {
-        TitleFailure::NotFound => AgentTitleStoreError::NotFound,
-        TitleFailure::Duplicate => AgentTitleStoreError::Duplicate,
-        TitleFailure::SequenceConflict => AgentTitleStoreError::SequenceConflict,
-        TitleFailure::LogCapacity => AgentTitleStoreError::AgentLogCapacityExceeded,
-        TitleFailure::InvalidPage => AgentTitleStoreError::InvalidPage,
-        TitleFailure::Corrupt => AgentTitleStoreError::Corrupt,
-        TitleFailure::Unavailable => AgentTitleStoreError::Unavailable,
+// Layer 2 declares both errors, so the verifier cannot see them. The two conversions below rename
+// their variants one by one; the rule decides which failure a title caller sees.
+impl From<SandboxStoreError> for StoreFailure {
+    // formal: blocked — Name the six store failures that a title caller can distinguish; all others are one. | Layer 2 store error | The verifier does not see the error; the test names all six and others beside them. | agent_titles::store_failures_keep_their_title_meaning
+    fn from(error: SandboxStoreError) -> Self {
+        match error {
+            SandboxStoreError::NotFound => Self::NotFound,
+            SandboxStoreError::Duplicate => Self::Duplicate,
+            SandboxStoreError::SequenceConflict => Self::SequenceConflict,
+            SandboxStoreError::AgentLogCapacityExceeded => Self::LogCapacity,
+            SandboxStoreError::InvalidPage => Self::InvalidPage,
+            SandboxStoreError::Corrupt(_) => Self::Corrupt,
+            _ => Self::Other,
+        }
     }
+}
+
+impl From<TitleFailure> for AgentTitleStoreError {
+    // formal: blocked — Give each title failure its public error. | Layer 2 title error | The verifier does not see the error; the test names all seven. | agent_titles::store_failures_keep_their_title_meaning
+    fn from(failure: TitleFailure) -> Self {
+        match failure {
+            TitleFailure::NotFound => Self::NotFound,
+            TitleFailure::Duplicate => Self::Duplicate,
+            TitleFailure::SequenceConflict => Self::SequenceConflict,
+            TitleFailure::LogCapacity => Self::AgentLogCapacityExceeded,
+            TitleFailure::InvalidPage => Self::InvalidPage,
+            TitleFailure::Corrupt => Self::Corrupt,
+            TitleFailure::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
+// formal: core — Give each store failure its title failure without the private detail. | Layer 2 store and title errors | Pass the named store failure and return the public error of the selected one. | agent_titles::rules::title_failure
+pub fn map_store_error(error: SandboxStoreError) -> AgentTitleStoreError {
+    title_failure(error.into()).into()
 }
 
 // formal: no decision — Convert a MongoDB driver error to the fixed Unavailable variant.

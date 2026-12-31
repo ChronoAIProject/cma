@@ -71,21 +71,21 @@ pub fn segment_source_keeps_inclusive_bounds_and_extra_witness(id: &str) {
 }
 
 pub fn simple_key_interval_has_one_nul_suffix(id: &str, index: &str) {
-    let key = source_key(id, index, false);
+    let key = source_key(id, index);
     let ghost exact = key.field@ == "agent_id"@ && key.id@ == id@ && key.suffix@ == "\0"@
-        && key.index@ == index@ && !key.presence.snapshot;
+        && key.index@ == index@;
     assert(exact); // checks agent_log_source_key_query with agent_log_read_plan_client::simple_key_interval_has_one_nul_suffix in agent_log_strand_c::agent_log_range_plans_keep_inclusive_and_outside_bounds
 }
 
 pub fn outside_domain_alternatives_are_strict(id: &str) {
-    let empty = outside_range(id, 0, true);
-    let populated = outside_range("agent-a", 9, false);
+    let empty = outside_range(id, 0);
+    let populated = outside_range("agent-a", 9);
     let ghost exact = empty.identity.0@ == "agent_id"@ && empty.identity.1@ == id@
         && empty.sequence@ == "seq"@ && empty.either@ == "$or"@
         && empty.below.0@ == "$lt"@ && empty.below.1 == 1
         && empty.above.0@ == "$gt"@ && empty.above.1 == 0
-        && empty.index@ == "agent_log_sequence"@ && empty.presence.snapshot
-        && populated.above.1 == 9 && !populated.presence.snapshot;
+        && empty.index@ == "agent_log_sequence"@
+        && populated.above.1 == 9;
     assert(exact); // checks agent_log_outside_range_query with agent_log_read_plan_client::outside_domain_alternatives_are_strict in agent_log_strand_c::agent_log_range_plans_keep_inclusive_and_outside_bounds
 }
 

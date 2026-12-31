@@ -35,6 +35,7 @@ items = [
     "feedback::MessageVote",
     "feedback::MessageVote::Up",
     "feedback::MessageVote::Down",
+    "feedback::MessageVote::is_up",
     "feedback::FeedbackReason",
     "feedback::FeedbackReason::Inaccurate",
     "feedback::FeedbackReason::Unanswered",

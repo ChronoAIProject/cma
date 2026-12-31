@@ -17,15 +17,16 @@ pub mod rules;
 
 pub type ControlCursor = (String, String);
 
-// formal: no decision — Build the fixed index descriptor for pending Interrupts.
+// formal: core — Index the pending Interrupts in deadline order. | MongoDB driver and BSON | Cover only the rows of the rule, with the fixed name and keys. | agent_commands::pickup::rules::pending_interrupts
 pub fn pending_interrupt_index() -> IndexModel {
+    let pending = rules::pending_interrupts();
     IndexModel::builder()
         .keys(doc! {"queue_deadline": 1, "_id": 1, "agent_id": 1})
         .options(
             IndexOptions::builder()
                 .name("agent_command_pending_interrupt".to_owned())
                 .partial_filter_expression(
-                    doc! {"status":"queued", "record.receipt.envelope.command.type":"interrupt"},
+                    doc! {(pending.status.0):pending.status.1, (pending.command.0):pending.command.1},
                 )
                 .build(),
         )

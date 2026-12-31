@@ -27,6 +27,17 @@ verus! {
         }
     }
 
+    pub open spec fn audit_response_status_rule(status: AgentResponseStatus, result: AuditStatus) -> bool {
+        match status {
+            AgentResponseStatus::Queued => result == AuditStatus::Queued,
+            AgentResponseStatus::InProgress => result == AuditStatus::InProgress,
+            AgentResponseStatus::WaitingAction => result == AuditStatus::WaitingAction,
+            AgentResponseStatus::Completed => result == AuditStatus::Completed,
+            AgentResponseStatus::Failed => result == AuditStatus::Failed,
+            AgentResponseStatus::Cancelled => result == AuditStatus::Cancelled,
+        }
+    }
+
     pub open spec fn audit_undispatched_rule(status: AuditStatus, failure: bool, label: &str) -> bool {
         let unfinished = status == AuditStatus::Queued || status == AuditStatus::WaitingAction;
         let receipt = status == AuditStatus::Cancelled || (status == AuditStatus::Failed && failure);
@@ -74,11 +85,12 @@ verus! {
         increment <==> terminal == Some(expected)
     }
 
-    pub open spec fn audit_terminal_turn_rule(event: AuditLogEvent, terminal: Option<u64>) -> bool {
-        match terminal {
-            None => event == AuditLogEvent::Other,
-            Some(turn) => event == AuditLogEvent::Completed(turn) || event == AuditLogEvent::Interrupted(turn)
-                || event == AuditLogEvent::Failed(turn),
+    pub open spec fn audit_terminal_turn_rule(event: LogEvent, terminal: Option<u64>) -> bool {
+        match event {
+            LogEvent::TurnCompleted(turn) => terminal == Some(turn),
+            LogEvent::TurnInterrupted(turn) => terminal == Some(turn),
+            LogEvent::TurnFailed(turn) => terminal == Some(turn),
+            _ => terminal is None,
         }
     }
 

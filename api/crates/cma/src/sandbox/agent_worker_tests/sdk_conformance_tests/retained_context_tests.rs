@@ -16,7 +16,7 @@ use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
 use layer2_core::sandbox::store::{
     AgentLogPublicationIdentity, AgentLogStore, AgentStartupReady, SandboxStoreError,
 };
-use layer2_core::sandbox::{AgentOperationDelivery, AgentOperationIntent, AgentOperationKind};
+use layer2_core::sandbox::{AgentOperationDelivery, AgentOperationIntent};
 use layer3_adapter::{AgentOpenRequest, ConversationSettingsSupport};
 use mongodb::Client;
 use std::sync::atomic::{AtomicUsize, Ordering};

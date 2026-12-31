@@ -68,4 +68,8 @@ verus! {
         matches == (worktree_textual_mirrors(stored, value, true)
             && text_matches(stored_state.status, state.status) && stored_state.revision == Some(state.revision))
     }
+
+    pub open spec fn worktree_lookup_rule(id: &str, lookup: WorktreeLookup<'_>) -> bool {
+        lookup.field@ == "_id"@ && lookup.id@ == id@
+    }
 }

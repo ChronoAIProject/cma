@@ -127,6 +127,17 @@ fn a_deletion_needs_its_running_lease_and_evidence() {
             "_id":"hb-sandbox-fixture-1","revision":7_i64,"next_fence":5_i64
         }
     );
+    // The database clock is compared with the observation, the caller's clock with the lease.
+    let later = "2026-12-20T00:00:30Z";
+    let planned = plan_deletion(&claimed, &absence(), later).unwrap();
+    assert_eq!(
+        planned.filter().get_document("$expr").unwrap(),
+        &doc! {"$and":[
+            {"$gt":[date("$lease.expires_at"),"$$NOW"]},
+            {"$gt":[date("$lease.expires_at"),date(later)]},
+            {"$lte":[date(NOW),"$$NOW"]}
+        ]}
+    );
     let still_there = HomeBackupDeletionObservation {
         absent: false,
         ..absence()

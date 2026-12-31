@@ -3,7 +3,6 @@
 use cma_am_mongo_primitives::guarded::TransitionOutcome;
 use layer2_core::sandbox::store::SandboxStoreError;
 
-pub(super) use cma_operation_runner::fenced_timeout::native_retry_published;
 pub(crate) use cma_operation_runner::fenced_timeout::{
     constructed, Confirmed, OperationContext, OperationResource, Outcome, ProviderObjectVersion,
     QuiescenceAuthority, QuiescenceProof, QuiescenceTarget, RollbackCause, RollbackConfirmation,

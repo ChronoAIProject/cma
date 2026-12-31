@@ -7,10 +7,10 @@ use cma_core_store::home_backups::{
     expiry::lease_token,
 };
 use cma_sandbox_domain::home_backup::{
-    HomeBackup, HomeBackupClaim, HomeBackupCustody, HomeBackupCut, HomeBackupError, HomeBackupHome,
-    HomeBackupInFlight, HomeBackupLease, HomeBackupPhase, HomeBackupRetention,
-    HomeBackupRetentionClass, HomeBackupSchedule, HomeBackupScheduleState, HomeBackupSource,
-    HomeBackupState, HomeBackupStorage,
+    HomeBackup, HomeBackupClaim, HomeBackupCustody, HomeBackupCut, HomeBackupError,
+    HomeBackupFailure, HomeBackupHome, HomeBackupInFlight, HomeBackupLease, HomeBackupPhase,
+    HomeBackupRetention, HomeBackupRetentionClass, HomeBackupSchedule, HomeBackupScheduleState,
+    HomeBackupSource, HomeBackupState, HomeBackupStorage,
 };
 use mongodb::bson::{doc, Document};
 
@@ -418,4 +418,73 @@ fn a_finished_step_releases_both_leases() {
         plan_step(&spent, &busy, &backup).err(),
         Some(HomeBackupError::Exhausted)
     );
+}
+
+#[tokio::test]
+async fn only_a_ready_step_reads_and_fixes_the_history() {
+    use super::mongo_peer::{batch, Peer};
+
+    let replaced = || doc! {"ok": 1, "n": 1, "nModified": 1};
+    let started = running();
+    let mut next = creating(&started);
+    next.schedule.in_flight = started.schedule.in_flight.clone();
+    let claim = creating(&started);
+    let (done, backup) = ready(&claim);
+    let mut failed = claim.backup.clone().unwrap();
+    failed.state = HomeBackupState::Failed;
+    failed.failure = Some(HomeBackupFailure::CopyTimedOut);
+    let mut released = claim.schedule.clone();
+    released.in_flight = None;
+    let steps = [
+        (
+            plan_step(&started, &next.schedule, &next.backup.unwrap()),
+            false,
+        ),
+        (plan_step(&claim, &released, &failed), false),
+        (plan_step(&claim, &done, &backup), true),
+    ];
+    for (planned, writes_history) in steps {
+        let mut replies = vec![replaced(), replaced()];
+        if writes_history {
+            replies.insert(1, batch("backups", []));
+        }
+        let peer = Peer::start(replies).await;
+        let database = peer.client.database("peer");
+        let mut session = peer.client.start_session().await.unwrap();
+        planned
+            .unwrap()
+            .publish(
+                &database.collection("schedules"),
+                &database.collection("backups"),
+                NOW,
+                &mut session,
+            )
+            .await
+            .unwrap();
+        // The history is read between the two fenced writes, on the same session.
+        let commands = peer.commands();
+        let names: Vec<_> = commands
+            .iter()
+            .map(|command| {
+                let name = command.keys().next().unwrap();
+                (name.as_str(), command.get_str(name).unwrap())
+            })
+            .collect();
+        if writes_history {
+            assert_eq!(
+                names,
+                [
+                    ("update", "schedules"),
+                    ("find", "backups"),
+                    ("update", "backups")
+                ]
+            );
+        } else {
+            assert_eq!(names, [("update", "schedules"), ("update", "backups")]);
+        }
+        assert!(commands
+            .iter()
+            .all(|command| command.get("lsid") == commands[0].get("lsid")));
+        assert!(commands[0].contains_key("lsid"));
+    }
 }

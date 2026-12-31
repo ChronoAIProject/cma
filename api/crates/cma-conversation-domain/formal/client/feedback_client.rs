@@ -83,4 +83,10 @@ pub fn check_feedback_reason_plan(request: &FeedbackReasonRequest) {
     assert(replay is Replay && replaced == (FeedbackReasonPlan::Replace { version: 8 }) && wrong_vote is Conflict && (no_vote is Invalid || no_vote is Conflict)); // checks feedback_reason_plan_rule with feedback_client::check_feedback_reason_plan in feedback::reason_replay_requires_exact_prior_request_and_down_vote
 }
 
+pub fn check_vote_direction() {
+    let up = MessageVote::Up.is_up();
+    let down = MessageVote::Down.is_up();
+    assert(up && !down); // checks vote_direction_rule with feedback_client::check_vote_direction in feedback::each_vote_reports_its_direction
+}
+
 }

@@ -29,4 +29,10 @@ verus! {
             true
         }
     }
+
+    pub open spec fn pending_interrupt_rows_rule(pending: PendingInterrupts) -> bool {
+        &&& pending.status.0@ == "status"@ && pending.status.1@ == "queued"@
+        &&& pending.command.0@ == "record.receipt.envelope.command.type"@
+        &&& pending.command.1@ == "interrupt"@
+    }
 }

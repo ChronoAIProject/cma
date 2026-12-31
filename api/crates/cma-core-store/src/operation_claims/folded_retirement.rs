@@ -89,7 +89,7 @@ pub fn evaluate_prefetched_claim(
     };
     match folded_claim_decision(
         stored,
-        claim.fingerprint(),
+        claim.fingerprint().as_slice(),
         system_time_nanos(SystemTime::now()),
     ) {
         FoldedClaimDecision::Replay(outcome) => FoldedClaimDecision::Replay(outcome.to_vec()),

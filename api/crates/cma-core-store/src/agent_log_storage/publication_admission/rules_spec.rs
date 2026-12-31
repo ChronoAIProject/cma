@@ -3,6 +3,45 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub open spec fn gate_text(gate: GateName) -> Seq<char> {
+    match gate {
+        GateName::Segments => "agent_log_segments_v1"@,
+        GateName::CapacityRecovery => "agent_log_capacity_recovery_v1"@,
+    }
+}
+
+pub open spec fn stored_gate_name(gate: GateName, name: &str) -> bool {
+    name@ == gate_text(gate)
+}
+
+pub open spec fn gate_from_stored_name(name: &str, gate: Option<GateName>) -> bool {
+    match gate {
+        Some(gate) => name@ == gate_text(gate),
+        None => name@ != gate_text(GateName::Segments) && name@ != gate_text(GateName::CapacityRecovery),
+    }
+}
+
+pub open spec fn admission_kind_text(kind: AdmissionKind) -> Seq<char> {
+    match kind {
+        AdmissionKind::Activation => "activation"@,
+        AdmissionKind::Rollover => "rollover"@,
+        AdmissionKind::CapacityRecovery => "capacity_recovery"@,
+    }
+}
+
+pub open spec fn stored_kind_name(kind: AdmissionKind, name: &str) -> bool {
+    name@ == admission_kind_text(kind)
+}
+
+pub open spec fn kind_from_stored_name(name: &str, kind: Option<AdmissionKind>) -> bool {
+    match kind {
+        Some(kind) => name@ == admission_kind_text(kind),
+        None => name@ != admission_kind_text(AdmissionKind::Activation)
+            && name@ != admission_kind_text(AdmissionKind::Rollover)
+            && name@ != admission_kind_text(AdmissionKind::CapacityRecovery),
+    }
+}
+
 pub open spec fn exact_publication_request(request: &Request, parsed: bool, result: bool) -> bool {
     result == (0 < request.key.spec_bytes().len() <= 512
         && request.appended_at.spec_bytes().len() <= 64

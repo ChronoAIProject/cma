@@ -8,7 +8,7 @@ use crate::{
     segment_response_window::rules::response_window_end,
 };
 
-// formal: blocked — MongoDB ClientSession, BSON encoding and the certified Log port execute the planned suffix. | segment_response_suffix::rules::suffix_admission | segment_response_suffix::rules::suffix_range | segment_response_window::rules::response_window_end | segment_response_suffix::rules::append_encoded_size | segment_response_suffix::rules::within_budget
+// formal: blocked — Execute the planned suffix on one snapshot session. | MongoDB ClientSession, BSON encoding and the certified Log port | Decided by suffix_admission, suffix_range, append_encoded_size and within_budget in segment_response_suffix::rules, and by segment_response_window::rules::response_window_end. | segment_response_suffix::a_suffix_reads_the_next_turn_and_then_its_own_interval
 pub(super) async fn read(
     store: &impl ReadPort,
     agent: &Agent,

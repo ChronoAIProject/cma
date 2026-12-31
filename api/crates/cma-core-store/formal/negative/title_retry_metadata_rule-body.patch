@@ -1,0 +1,7 @@
+--- a/src/agent_title_state/mutation/rules.rs
++++ b/src/agent_title_state/mutation/rules.rs
+@@ -373,3 +373,3 @@
+         next_at,
+-        settled: settled.unwrap_or(false),
++        settled: settled.unwrap_or(true),
+     })

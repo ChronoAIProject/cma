@@ -1,5 +1,5 @@
 use cma_core_store::operation_claims::rules::{
-    claim_selector, claim_time_elapsed, completion_replay, completion_write,
+    claim_selector, claim_time_elapsed, completion_replay, completion_write, epoch_offset_nanos, outcome_expiry,
     folded_command_claim_enabled, operation_schema_matches, reservation_attempts, reservation_decision,
     reservation_reply, same_bytes, single_write_duplicate_key, ClaimScope, ClaimSelection,
     ClaimSelectorRequest, CompletionEvidence, CompletionReplay, ReservationDecision,
@@ -98,9 +98,10 @@ verus! {
             lease_expires_at_ms: None, recovery_required: true,
         }), fingerprint, -1);
         let missing = reservation_decision::<u64>(None, fingerprint, observed_ns);
-        assert(expired is ExpireCompleted
+        let ghost every = expired is ExpireCompleted
             && (live matches ReservationDecision::MalformedFingerprint { width: 1 })
-            && missing is RetryMissing); // checks reservation_decision_rule with operation_claims_client::completed_expiry_precedes_fingerprint_validation in operation_claims::completed_expiry_precedes_fingerprint_validation
+            && missing is RetryMissing;
+        assert(every); // checks reservation_decision_rule with operation_claims_client::completed_expiry_precedes_fingerprint_validation in operation_claims::completed_expiry_precedes_fingerprint_validation
     }
 
     pub fn current_schema_only(observed: i64) {
@@ -150,5 +151,16 @@ verus! {
                 && recovery_path@ == "recovery_required"@ && lease_path@ == "lease_expires_at"@
                 && before_or_at@ == "$lte"@ && cutoff == now);
         assert(exact); // checks claim_selector_rule with operation_claims_client::original_ledger_selector in operation_claims::ledger_selectors_keep_distinct_expiry_and_recovery_authority
+    }
+
+    pub fn clock_offset_keeps_its_direction(seconds: u64, nanos: u32) {
+        let after = epoch_offset_nanos(Ok((seconds, nanos)));
+        let before = epoch_offset_nanos(Err((seconds, nanos)));
+        assert(after as int == seconds as int * 1_000_000_000 + nanos as int && before as int == -(after as int)); // checks epoch_offset_rule with operation_claims_client::clock_offset_keeps_its_direction in operation_claims::clock_offset_and_outcome_expiry_keep_their_direction_and_rows
+    }
+
+    pub fn only_completed_outcomes_expire() {
+        let expiry = outcome_expiry();
+        assert(expiry.key.0@ == "expires_at"@ && expiry.key.1 == 1 && expiry.outcome.0@ == "outcome"@ && expiry.outcome.1@ == "$type"@ && expiry.outcome.2@ == "binData"@ && expiry.delay_seconds == 0); // checks outcome_expiry_rule with operation_claims_client::only_completed_outcomes_expire in operation_claims::clock_offset_and_outcome_expiry_keep_their_direction_and_rows
     }
 }
