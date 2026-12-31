@@ -1,0 +1,129 @@
+//! Read retained measured evidence on the publisher's snapshot.
+use crate::{
+    allocated_project::{ProjectionTransaction, EVIDENCE},
+    allocated_stream_records::{hash, ResourceSnapshot},
+    completeness_publication_rules::{completeness_retained_digest, CompletenessBindings},
+    measured_completeness_rules::{MeasuredManifestScope, MeasuredRebuildScope},
+    measured_export_records::{FactHead, MeasuredStream},
+    measured_freeze::MeasuredManifest,
+    measured_replay_rules::{measured_replay_scope, MeasuredReplayManifest, MeasuredReplayTarget},
+    sandbox_metrics::Binding,
+    sandbox_usage_evidence::{MeasuredMinute, ObservedSupport},
+};
+use mongodb::{bson::doc, ClientSession};
+use serde::de::DeserializeOwned;
+
+#[derive(Clone, Debug)]
+pub struct PreviousMeasuredEvidence {
+    pub fact: MeasuredMinute,
+    pub bindings: Vec<Binding>,
+    pub support: Vec<(String, Binding)>,
+    pub observations: Vec<ObservedSupport>,
+}
+
+pub struct MeasuredReplayInput<'a> {
+    pub minute: u64,
+    pub stream: &'a MeasuredStream,
+    pub resource: &'a ResourceSnapshot,
+    pub bindings: &'a [Binding],
+}
+
+#[derive(Debug)]
+pub enum MeasuredReplayReadError {
+    Driver(mongodb::error::Error),
+    Corrupt,
+}
+
+// formal: no decision — Borrow the original runtime and Home resource identity.
+fn resource_bindings(resource: &ResourceSnapshot) -> CompletenessBindings<'_> {
+    CompletenessBindings {
+        compute: resource.runtime_id.as_deref(),
+        compute_generation: resource.runtime_generation,
+        home: resource.home_id.as_deref(),
+        home_generation: resource.home_generation.as_deref(),
+    }
+}
+
+// formal: core — Read the same evidence key and validate its exact typed manifest on the caller's session. | measured_replay_rules::measured_replay_scope
+pub async fn read_previous_measured_evidence<Input: DeserializeOwned>(
+    io: &impl ProjectionTransaction,
+    session: &mut ClientSession,
+    stream: &MeasuredStream,
+    minute: u64,
+    head: &FactHead<ResourceSnapshot>,
+    fields: impl for<'a> FnOnce(&'a Input) -> MeasuredReplayInput<'a>,
+    binding_segments: impl FnOnce(&Input) -> Vec<(String, Binding)>,
+) -> Result<PreviousMeasuredEvidence, MeasuredReplayReadError> {
+    let row = io
+        .collection(EVIDENCE)
+        .find_one(doc! {"_id":format!("measured:{}:{}",stream.id,head.evidence_id)})
+        .session(session)
+        .await
+        .map_err(MeasuredReplayReadError::Driver)?
+        .ok_or(MeasuredReplayReadError::Corrupt)?;
+    let bytes = row
+        .get_binary_generic("manifest")
+        .map_err(|_| MeasuredReplayReadError::Corrupt)?;
+    decode_previous_measured_evidence(bytes, stream, minute, head, fields, binding_segments)
+}
+
+// formal: core — Pass the actual retained manifest, frozen bucket and head identities to the replay scope rule. | measured_replay_rules::measured_replay_scope
+pub fn decode_previous_measured_evidence<Input: DeserializeOwned>(
+    bytes: &[u8],
+    stream: &MeasuredStream,
+    minute: u64,
+    head: &FactHead<ResourceSnapshot>,
+    fields: impl for<'a> FnOnce(&'a Input) -> MeasuredReplayInput<'a>,
+    binding_segments: impl FnOnce(&Input) -> Vec<(String, Binding)>,
+) -> Result<PreviousMeasuredEvidence, MeasuredReplayReadError> {
+    use MeasuredReplayReadError::Corrupt;
+
+    if !completeness_retained_digest(Some(&head.evidence_id), &hash(bytes)) {
+        return Err(Corrupt);
+    }
+    let retained: MeasuredManifest<Input> = serde_json::from_slice(bytes).map_err(|_| Corrupt)?;
+    let original = fields(&retained.input);
+    let frozen = retained.frozen.as_ref().ok_or(Corrupt)?;
+    let manifest = MeasuredReplayManifest {
+        scope: MeasuredManifestScope {
+            version: retained.version,
+            hold: retained.hold.as_deref(),
+            minute: original.minute,
+            stream: &original.stream.id,
+            source: &original.stream.source_stream,
+            epoch: &original.stream.source_epoch,
+            owner: &original.stream.owner,
+            namespace: &original.stream.namespace,
+            resource: resource_bindings(original.resource),
+        },
+        fact_minute: frozen.fact().bucket_start,
+        issuer: &original.stream.owner_issuer,
+        sandbox: &original.stream.sandbox_id,
+    };
+    let target = MeasuredReplayTarget {
+        scope: MeasuredRebuildScope {
+            minute,
+            stream: &stream.id,
+            source: &stream.source_stream,
+            epoch: &stream.source_epoch,
+            owner: &stream.owner,
+            namespace: &stream.namespace,
+            resource: resource_bindings(&head.resource),
+        },
+        issuer: &stream.owner_issuer,
+        sandbox: &stream.sandbox_id,
+    };
+    if !measured_replay_scope(&manifest, &target) {
+        return Err(Corrupt);
+    }
+    let input_bytes = serde_json::to_vec(&(frozen.fact(), &head.resource)).map_err(|_| Corrupt)?;
+    if !completeness_retained_digest(Some(&head.input_digest), &hash(&input_bytes)) {
+        return Err(Corrupt);
+    }
+    Ok(PreviousMeasuredEvidence {
+        fact: frozen.fact().clone(),
+        bindings: original.bindings.to_vec(),
+        support: binding_segments(&retained.input),
+        observations: frozen.observed_support().map_err(|_| Corrupt)?,
+    })
+}

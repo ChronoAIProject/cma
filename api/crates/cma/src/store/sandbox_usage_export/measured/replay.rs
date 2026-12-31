@@ -1,17 +1,19 @@
-use super::freeze::Manifest;
 use super::*;
+use cma_usage::{
+    measured_replay::{
+        read_previous_measured_evidence, MeasuredReplayInput, MeasuredReplayReadError,
+    },
+    measured_replay_rules::{
+        measured_refresh_metric, measured_refresh_stage, MeasuredRefreshMetric,
+        MeasuredRefreshStage,
+    },
+};
 use layer2_core::{
     sandbox_metrics::{Binding, BindingKind, ProofStatus, Range},
-    sandbox_usage_evidence::{FrozenMeasuredMinute, MeasuredMinute, ObservedSupport},
+    sandbox_usage_evidence::{FrozenMeasuredMinute, ObservedSupport},
 };
 
-#[derive(Clone, Debug)]
-pub(super) struct PreviousEvidence {
-    fact: MeasuredMinute,
-    bindings: Vec<Binding>,
-    support: Vec<(String, Binding)>,
-    observations: Vec<ObservedSupport>,
-}
+pub(super) use cma_usage::measured_replay::PreviousMeasuredEvidence as PreviousEvidence;
 
 impl CaptureStore {
     pub(super) async fn previous_measured_evidence(
@@ -21,42 +23,24 @@ impl CaptureStore {
         head: &FactHead,
         session: &mut ClientSession,
     ) -> Result<PreviousEvidence, SandboxStoreError> {
-        let row = self
-            .collection(EVIDENCE)
-            .find_one(doc! {"_id":format!("measured:{}:{}",stream.id,head.evidence_id)})
-            .session(session)
-            .await
-            .map_err(unavailable)?
-            .ok_or_else(corrupt)?;
-        let bytes = row.get_binary_generic("manifest").map_err(|_| corrupt())?;
-        if hash(bytes) != head.evidence_id {
-            return Err(corrupt());
-        }
-        let retained: Manifest = serde_json::from_slice(bytes).map_err(|_| corrupt())?;
-        let original = &retained.input;
-        let frozen = retained.frozen.as_ref().ok_or_else(corrupt)?;
-        if retained.version != 1
-            || retained.hold.is_some()
-            || original.minute != minute
-            || frozen.fact().bucket_start != minute
-            || original.stream.id != stream.id
-            || original.stream.source_stream != stream.source_stream
-            || original.stream.source_epoch != stream.source_epoch
-            || original.stream.owner != stream.owner
-            || original.stream.owner_issuer != stream.owner_issuer
-            || original.stream.namespace != stream.namespace
-            || original.stream.sandbox_id != stream.sandbox_id
-            || original.resource != head.resource
-            || hash(&serde_json::to_vec(&(frozen.fact(), &head.resource)).map_err(|_| corrupt())?)
-                != head.input_digest
-        {
-            return Err(corrupt());
-        }
-        Ok(PreviousEvidence {
-            fact: frozen.fact().clone(),
-            bindings: original.bindings.clone(),
-            support: original.binding_segments(),
-            observations: frozen.observed_support().map_err(|_| corrupt())?,
+        read_previous_measured_evidence(
+            self,
+            session,
+            stream,
+            minute,
+            head,
+            |input: &MeasuredInput| MeasuredReplayInput {
+                minute: input.minute,
+                stream: &input.stream,
+                resource: &input.resource,
+                bindings: &input.bindings,
+            },
+            MeasuredInput::binding_segments,
+        )
+        .await
+        .map_err(|error| match error {
+            MeasuredReplayReadError::Driver(error) => unavailable(error),
+            MeasuredReplayReadError::Corrupt => corrupt(),
         })
     }
 }
@@ -67,14 +51,19 @@ impl MeasuredInput {
         frozen: Option<&FrozenMeasuredMinute>,
         complete: bool,
     ) -> Result<Option<String>, SandboxStoreError> {
-        if self.predecessor.is_none() {
-            return Ok(None);
-        }
-        let previous = self.previous_evidence.as_ref().ok_or_else(corrupt)?;
-        if !complete {
-            return Ok(Some("refresh_source_unavailable".into()));
-        }
-        let frozen = frozen.ok_or_else(corrupt)?;
+        let (previous, frozen) = match measured_refresh_stage(
+            self.predecessor.as_ref(),
+            self.previous_evidence.as_ref(),
+            complete,
+            frozen,
+        ) {
+            MeasuredRefreshStage::Initial => return Ok(None),
+            MeasuredRefreshStage::Corrupt => return Err(corrupt()),
+            MeasuredRefreshStage::Unavailable => {
+                return Ok(Some("refresh_source_unavailable".into()))
+            }
+            MeasuredRefreshStage::Compare { previous, frozen } => (previous, frozen),
+        };
         let observations = frozen.observed_support().map_err(|_| corrupt())?;
         let current = frozen.fact();
         let current_support = self.binding_segments();
@@ -87,13 +76,20 @@ impl MeasuredInput {
         {
             let old_coverage: u128 = old.covered_binding_ms.parse().map_err(|_| corrupt())?;
             let new_coverage: u128 = new.covered_binding_ms.parse().map_err(|_| corrupt())?;
-            if (new_coverage < old_coverage
-                || (old.quantity.is_some()
-                    && (new.quantity.is_none()
-                        || !self.retains_support(previous, &current_support, index)
-                        || !retains_samples(previous, &current_support, &observations, index))))
-                && !self.invalidates_bindings(previous, index)
-            {
+            let reduced = match measured_refresh_metric(
+                old_coverage,
+                new_coverage,
+                old.quantity.as_deref(),
+                new.quantity.as_deref(),
+            ) {
+                MeasuredRefreshMetric::Retained => false,
+                MeasuredRefreshMetric::RequireInvalidation => true,
+                MeasuredRefreshMetric::CheckSupport => {
+                    !self.retains_support(previous, &current_support, index)
+                        || !retains_samples(previous, &current_support, &observations, index)
+                }
+            };
+            if reduced && !self.invalidates_bindings(previous, index) {
                 return Ok(Some("refresh_evidence_incomplete".into()));
             }
         }
