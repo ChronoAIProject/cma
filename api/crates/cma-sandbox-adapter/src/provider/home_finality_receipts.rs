@@ -1,4 +1,4 @@
-use cma_runtime_wire::provider_finality::provider_request_digest;
+use cma_runtime_wire::{provider_finality::provider_request_digest, runtime_failure::WireValueError};
 use k8s_openapi::api::core::v1::PersistentVolumeClaim;
 use kube::{
     api::{DeleteParams, Preconditions, PropagationPolicy},
@@ -17,7 +17,7 @@ pub struct HomeDeleteAcknowledgement {
 pub enum HomeDeleteRequestError {
     Ineligible,
     Kubernetes(kube::Error),
-    Digest(cma_runtime_wire::AdapterError),
+    Digest(WireValueError),
 }
 
 // formal: core — Send exactly the reference, UID and resource version selected by the original Home fence. | provider::home_delete_policy::home_delete_fence
