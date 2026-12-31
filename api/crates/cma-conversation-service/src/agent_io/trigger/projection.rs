@@ -1,9 +1,12 @@
 use layer2_core::sandbox::agent_io::TriggerExecutionAuthorization;
-use crate::first_message::rules::{trigger_delivery, TriggerFence, TriggerOperation, TriggerProjection};
+use crate::first_message::rules::{
+    trigger_delivery, trigger_first_fence, TriggerFence, TriggerOperation, TriggerProjection,
+};
 use layer2_core::sandbox::{
     Agent, AgentLogKind, AgentOperationError, FirstMessageFailure,
 };
 
+// formal: core — Carry the original Trigger operation and claim fences into the retained first message. | first_message::rules::trigger_first_fence
 pub(crate) fn fence_first(
     authority: &TriggerExecutionAuthorization,
     current: &Agent,
@@ -21,23 +24,21 @@ pub(crate) fn fence_first(
         .conversation
         .operation
         .as_ref()
+        .map(|operation| (operation.turn_sequence, operation.sequence));
+    let fence = trigger_first_fence(operation, next.conversation.first_message.as_mut(), claim_fence)
         .ok_or(AgentOperationError::Conflict)?;
-    let first = next
-        .conversation
-        .first_message
-        .as_mut()
-        .ok_or(AgentOperationError::Conflict)?;
-    first
+    fence
+        .first
         .fence_dispatch_for(
-            operation.turn_sequence,
-            operation.sequence,
-            claim_fence,
+            fence.turn_sequence,
+            fence.operation_sequence,
+            fence.claim_fence,
             at.into(),
         )
         .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
     logs.push(AgentLogKind::FirstMessageChanged {
-        state: first.state,
-        recovery_generation: first.recovery_generation,
+        state: fence.first.state,
+        recovery_generation: fence.first.recovery_generation,
     });
     Ok(())
 }

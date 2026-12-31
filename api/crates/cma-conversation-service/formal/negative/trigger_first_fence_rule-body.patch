@@ -1,0 +1,7 @@
+--- a/src/first_message/rules.rs
++++ b/src/first_message/rules.rs
+@@ -322,3 +322,3 @@
+         operation_sequence,
+-        claim_fence,
++        claim_fence: turn_sequence,
+     })

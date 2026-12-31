@@ -265,3 +265,18 @@ fn trigger_delivery_keeps_first_message_custody() {
     assert_eq!(trigger_delivery(5, Some(&1u8), TriggerFence { state: FirstMessageDelivery::ExecutionObserved, ..fence }, None), TriggerProjection::Ignore);
     assert_eq!(trigger_delivery(5, Some(&1u8), fence, Some(TriggerOperation { delivery: AgentOperationDelivery::RecoveryRequired, ..exact })), TriggerProjection::Recover);
 }
+
+#[test]
+fn trigger_fence_preserves_first_message_and_claim() {
+    use cma_conversation_service::first_message::rules::{trigger_first_fence, TriggerDispatchFence};
+
+    let mut first = 11u8;
+    let fence = trigger_first_fence(Some((39, 38)), Some(&mut first), 35).unwrap();
+    assert_eq!(fence.turn_sequence, 39);
+    assert_eq!(fence.operation_sequence, 38);
+    assert_eq!(fence.claim_fence, 35);
+    *fence.first = 15;
+    assert_eq!(first, 15);
+    assert_eq!(trigger_first_fence(None, Some(11u8), 35), None::<TriggerDispatchFence<u8>>);
+    assert_eq!(trigger_first_fence(Some((39, 38)), None::<u8>, 35), None);
+}

@@ -133,4 +133,19 @@ pub fn check_trigger_delivery(sequence: u64, binding: Option<&u8>, first: Trigge
         && operation->Some_0.sequence == sequence && first.turn == Some(operation->Some_0.turn));
 }
 
+pub fn check_trigger_first_fence(operation: Option<(u64, u64)>, first: Option<u8>, claim: u64) {
+    use cma_conversation_service::first_message::rules::trigger_first_fence;
+
+    let selected = trigger_first_fence(Some((39, 38)), Some(11u8), 35);
+    assert(match selected { Some(fence) => fence.first == 11 && fence.turn_sequence == 39 && fence.operation_sequence == 38 && fence.claim_fence == 35, None => false }); // checks trigger_first_fence_rule with first_message_client::check_trigger_first_fence in first_message::trigger_fence_preserves_first_message_and_claim
+    let missing = trigger_first_fence(None, Some(11u8), 35);
+    assert(missing is None);
+    let empty = trigger_first_fence(Some((39, 38)), None::<u8>, 35);
+    assert(empty is None);
+    if let Some(fence) = trigger_first_fence(operation, first, claim) {
+        assert(first == Some(fence.first) && operation == Some((fence.turn_sequence, fence.operation_sequence)));
+        assert(fence.claim_fence == claim);
+    }
+}
+
 }

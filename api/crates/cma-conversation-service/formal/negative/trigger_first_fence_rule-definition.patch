@@ -1,0 +1,7 @@
+--- a/src/first_message/rules_spec.rs
++++ b/src/first_message/rules_spec.rs
+@@ -113,3 +113,3 @@
+         Some(fence) => operation == Some((fence.turn_sequence, fence.operation_sequence))
+-            && first == Some(fence.first) && claim_fence == fence.claim_fence,
++            && first == Some(fence.first),
+     }

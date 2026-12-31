@@ -295,3 +295,31 @@ pub fn trigger_delivery<B>(sequence: u64, binding: Option<&B>, first: TriggerFen
         AgentOperationDelivery::DispatchFenced => TriggerProjection::Ignore,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TriggerDispatchFence<T> {
+    pub first: T,
+    pub turn_sequence: u64,
+    pub operation_sequence: u64,
+    pub claim_fence: u64,
+}
+
+// Rule — A Trigger fence retains the same first message, operation coordinates
+// and claim fence; an absent retained operation or message cannot dispatch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trigger_first_fence_rule(operation, first, claim_fence, result)))]
+pub fn trigger_first_fence<T>(
+    operation: Option<(u64, u64)>,
+    first: Option<T>,
+    claim_fence: u64,
+) -> Option<TriggerDispatchFence<T>> {
+    let (Some((turn_sequence, operation_sequence)), Some(first)) = (operation, first) else {
+        return None;
+    };
+    Some(TriggerDispatchFence {
+        first,
+        turn_sequence,
+        operation_sequence,
+        claim_fence,
+    })
+}

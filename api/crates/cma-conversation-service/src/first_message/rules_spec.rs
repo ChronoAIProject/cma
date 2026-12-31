@@ -102,4 +102,17 @@ pub open spec fn trigger_delivery_rule<B>(
     }
 }
 
+pub open spec fn trigger_first_fence_rule<T>(
+    operation: Option<(u64, u64)>,
+    first: Option<T>,
+    claim_fence: u64,
+    result: Option<TriggerDispatchFence<T>>,
+) -> bool {
+    match result {
+        None => operation is None || first is None,
+        Some(fence) => operation == Some((fence.turn_sequence, fence.operation_sequence))
+            && first == Some(fence.first) && claim_fence == fence.claim_fence,
+    }
+}
+
 }
