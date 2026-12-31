@@ -23,7 +23,7 @@ use mongodb::bson::{doc, Document};
 
 pub const RESET_STATE_FIELD: &str = "conversation_resets_v1";
 
-// formal: core — Decode the retained field, then apply Layer 2 format validation before defaulting absent state. | BSON and Layer 2 reset state | rules::binding_admission_records::binding_reset_decode
+// formal: core — Decode the retained field, then apply Layer 2 format validation before defaulting absent state. | rules::binding_admission_records::binding_reset_decode
 pub fn read_reset_state(
     binding: &ProviderBinding,
     row: &Document,
@@ -38,7 +38,7 @@ pub fn read_reset_state(
     Ok(state.unwrap_or_default())
 }
 
-// formal: core — Supply the verified binding identity and schema to the retained BSON encoder. | BSON and Layer 2 binding | rules::binding_admission_records::binding_document_address
+// formal: core — Supply the verified binding identity and schema to the retained BSON encoder. | rules::binding_admission_records::binding_document_address
 pub fn binding_document(
     value: &ProviderBinding,
     document_schema_version: i64,
@@ -47,7 +47,7 @@ pub fn binding_document(
     encode_binding_document(value, Field(id.0, id.1), Field(schema.0, schema.1))
 }
 
-// formal: core — Validate and serialize the original binding with the verified signed revisions and field names. | BSON and Layer 2 binding | rules::binding_admission_records::binding_envelope
+// formal: core — Validate and serialize the original binding with the verified signed revisions and field names. | rules::binding_admission_records::binding_envelope
 fn encode_binding_document(
     value: &ProviderBinding,
     id: Field<&str>,
@@ -96,7 +96,7 @@ pub fn conversation_document(
     encode_conversation_document(value, plan.key, plan.schema).map(|(document, _)| document)
 }
 
-// formal: core — Validate and serialize the original conversation with its supplied compound key and verified signed revisions. | BSON and Layer 2 conversation | rules::binding_admission_records::binding_envelope
+// formal: core — Validate and serialize the original conversation with its supplied compound key and verified signed revisions. | rules::binding_admission_records::binding_envelope
 fn encode_conversation_document(
     value: &BindingConversation,
     key: Field<ConversationKey<'_>>,

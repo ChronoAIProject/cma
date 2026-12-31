@@ -43,20 +43,11 @@ pub fn binding_admission_child<'a>(
     Some(("_id", binding, generation, conversation?))
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum BindingReadError<E> {
-    Missing,
-    Decode(E),
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_admission_read_rule(&observation, &result)))]
-pub fn binding_admission_read<T, E>(
-    observation: Option<Result<T, E>>,
-) -> Result<T, BindingReadError<E>> {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_admission_read_rule(&observation, &missing, &result)))]
+pub fn binding_admission_read<T, E>(observation: Option<Result<T, E>>, missing: E) -> Result<T, E> {
     match observation {
-        Some(Ok(row)) => Ok(row),
-        Some(Err(error)) => Err(BindingReadError::Decode(error)),
-        None => Err(BindingReadError::Missing),
+        Some(result) => result,
+        None => Err(missing),
     }
 }
 
@@ -74,7 +65,7 @@ pub fn binding_abort_result<T, D>(
     }
 }
 
-// formal: core — Keep the original domain refusal and adapt the original driver error. | Driver error and caller conversion | binding_abort_result
+// formal: core — Keep the original domain refusal and adapt the original driver error. | rules::binding_admission_records::binding_abort_result
 pub fn map_binding_abort<T, D>(aborted: Result<T, D>, unavailable: impl FnOnce(D) -> T) -> T {
     binding_abort_result(aborted, |failure| match failure {
         Ok(domain) => domain,

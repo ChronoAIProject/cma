@@ -27,12 +27,11 @@ pub open spec fn binding_admission_child_rule(
 }
 
 pub open spec fn binding_admission_read_rule<T, E>(
-    observation: &Option<Result<T, E>>, result: &Result<T, BindingReadError<E>>,
+    observation: &Option<Result<T, E>>, missing: &E, result: &Result<T, E>,
 ) -> bool {
-    match result {
-        Ok(row) => *observation == Some(Ok(*row)),
-        Err(BindingReadError::Decode(error)) => *observation == Some(Err(*error)),
-        Err(BindingReadError::Missing) => observation.is_none(),
+    match observation {
+        Some(seen) => seen == result,
+        None => *result == Err(*missing),
     }
 }
 

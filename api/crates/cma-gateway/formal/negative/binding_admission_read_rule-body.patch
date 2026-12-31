@@ -1,7 +1,7 @@
 --- a/src/rules/binding_admission_records.rs
 +++ b/src/rules/binding_admission_records.rs
-@@ -57,3 +57,3 @@
-         Some(Ok(row)) => Ok(row),
--        Some(Err(error)) => Err(BindingReadError::Decode(error)),
-+        Some(Err(_)) => Err(BindingReadError::Missing),
-         None => Err(BindingReadError::Missing),
+@@ -48,3 +48,3 @@
+     match observation {
+-        Some(result) => result,
++        Some(_) => Err(missing),
+         None => Err(missing),

@@ -4,7 +4,7 @@ use super::{
 };
 use crate::rules::binding_admission_records::{
     binding_admission_action, binding_admission_child, binding_admission_read,
-    binding_read_address, map_binding_abort, BindingAdmission, BindingReadError,
+    binding_read_address, map_binding_abort, BindingAdmission,
 };
 use layer2_core::{
     resource_access::ResourcePolicyRecord,
@@ -22,36 +22,27 @@ use mongodb::{
     ClientSession,
 };
 
-impl From<BindingReadError<SandboxStoreError>> for FenceError {
-    // formal: core — Apply the read decision as conflict for absence or return the original decoder error. | Layer 2 store error | rules::binding_admission_records::binding_admission_read
-    fn from(error: BindingReadError<SandboxStoreError>) -> Self {
-        Self::Domain(match error {
-            BindingReadError::Missing => SandboxStoreError::Conflict,
-            BindingReadError::Decode(error) => error,
-        })
-    }
-}
-
 impl BindingFenceStore<'_> {
-    // formal: core — Apply the abort conversion to the original error from the caller's session. | MongoDB and Layer 2 errors | rules::binding_admission_records::binding_abort_result
+    // formal: core — Apply the abort conversion to the original error from the caller's session. | rules::binding_admission_records::binding_abort_result
     async fn fence(
         &self,
         fence: &BindingAdmissionFence,
         session: &mut ClientSession,
         read_binding: fn(Document) -> Result<ProviderBinding, SandboxStoreError>,
     ) -> Result<ProviderBinding, SandboxStoreError> {
-        self.fence_transaction(fence, session, read_binding)
-            .await
-            .map_err(|error| {
+        match self.fence_transaction(fence, session, read_binding).await {
+            Ok(binding) => Ok(binding),
+            Err(error) => {
                 let aborted = match error {
                     FenceError::Domain(error) => Ok(error),
                     FenceError::Driver(error) => Err(error),
                 };
-                map_binding_abort(aborted, binding_driver_error)
-            })
+                Err(map_binding_abort(aborted, binding_driver_error))
+            }
+        }
     }
 
-    // formal: core — Apply the existing parent fence before reading the same ID in the caller's session. | MongoDB session and BSON decoder | rules::binding_admission_records::binding_read_address
+    // formal: core — Apply the existing parent fence before reading the same ID in the caller's session. | rules::binding_admission_records::binding_read_address
     async fn fence_transaction(
         &self,
         fence: &BindingAdmissionFence,
@@ -69,10 +60,13 @@ impl BindingFenceStore<'_> {
             .session(&mut *session)
             .await
             .map_err(FenceError::Driver)?;
-        Ok(binding_admission_read(row.map(read_binding))?)
+        Ok(binding_admission_read(
+            row.map(read_binding),
+            SandboxStoreError::Conflict,
+        )?)
     }
 
-    // formal: core — Apply the optional fence to the Sandbox in the same session before using the validated binding policy. | MongoDB session and Layer 2 admission | rules::binding_admission_records::binding_admission_action
+    // formal: core — Apply the optional fence to the Sandbox in the same session before using the validated binding policy. | rules::binding_admission_records::binding_admission_action
     pub async fn admit_sandbox(
         &self,
         admission: &SandboxAdmission,
@@ -88,7 +82,7 @@ impl BindingFenceStore<'_> {
         Ok(None)
     }
 
-    // formal: core — Apply the optional fence and the existing Workspace validation in the same session. | MongoDB session and Layer 2 admission | rules::binding_admission_records::binding_admission_action
+    // formal: core — Apply the optional fence and the existing Workspace validation in the same session. | rules::binding_admission_records::binding_admission_action
     pub async fn admit_workspace(
         &self,
         admission: &WorkspaceAdmission,
@@ -103,7 +97,7 @@ impl BindingFenceStore<'_> {
         Ok(())
     }
 
-    // formal: core — Apply the optional fence, exact child lookup and existing Agent admission check in the same session. | MongoDB session, BSON decoder and Layer 2 admission | rules::binding_admission_records::binding_admission_action
+    // formal: core — Apply the optional fence, exact child lookup and existing Agent admission check in the same session. | rules::binding_admission_records::binding_admission_action
     pub async fn admit_agent(
         &self,
         admission: &AgentAdmission,
@@ -130,7 +124,8 @@ impl BindingFenceStore<'_> {
                 .session(&mut *session)
                 .await
                 .map_err(FenceError::Driver)?;
-            let conversation = binding_admission_read(row.map(read_conversation))?;
+            let conversation =
+                binding_admission_read(row.map(read_conversation), SandboxStoreError::Conflict)?;
             fence.require_agent(&binding, &conversation, admission)?;
         }
         Ok(())

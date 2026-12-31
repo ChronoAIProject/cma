@@ -25,10 +25,10 @@ verus! {
     }
 
     fn read() {
-        let decoded = binding_admission_read::<u8, u8>(Some(Ok(31)));
-        let corrupt = binding_admission_read::<u8, u8>(Some(Err(12)));
-        let missing = binding_admission_read::<u8, u8>(None);
-        assert(decoded == Ok(31) && (corrupt matches Err(BindingReadError::Decode(12))) && (missing matches Err(BindingReadError::Missing))); // checks binding_admission_read_rule with binding_admission_records_client::read in binding_documents::binding_reader_requires_decode_then_index_then_retained_reset_state
+        let decoded = binding_admission_read::<u8, u8>(Some(Ok(31)), 8);
+        let corrupt = binding_admission_read::<u8, u8>(Some(Err(12)), 8);
+        let missing = binding_admission_read::<u8, u8>(None, 8);
+        assert(decoded == Ok(31) && corrupt == Err(12) && missing == Err(8)); // checks binding_admission_read_rule with binding_admission_records_client::read in binding_documents::binding_reader_requires_decode_then_index_then_retained_reset_state
     }
 
     fn unavailable(value: Result<i32, i32>) -> (code: i32)

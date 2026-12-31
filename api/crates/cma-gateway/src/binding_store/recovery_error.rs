@@ -8,7 +8,7 @@ pub enum BindingTransactionError {
 }
 
 impl BindingTransactionError {
-    // formal: core — Pass the original error variant to the verified conversion. | Layer 2 and MongoDB errors | rules::binding_admission_records::binding_abort_result
+    // formal: core — Pass the original error variant to the verified conversion. | rules::binding_admission_records::binding_abort_result
     pub fn into_core(
         self,
         unavailable: impl FnOnce(mongodb::error::Error) -> CoreError,

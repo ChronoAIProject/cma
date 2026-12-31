@@ -1,7 +1,7 @@
 --- a/src/rules/binding_admission_records_spec.rs
 +++ b/src/rules/binding_admission_records_spec.rs
-@@ -34,3 +34,3 @@
-         Err(BindingReadError::Decode(error)) => *observation == Some(Err(*error)),
--        Err(BindingReadError::Missing) => observation.is_none(),
-+        Err(BindingReadError::Missing) => !(*observation matches Some(Ok(_))),
-     }
+@@ -32,3 +32,3 @@
+     match observation {
+-        Some(seen) => seen == result,
++        Some(seen) => seen == result || *result == Err(*missing),
+         None => *result == Err(*missing),
