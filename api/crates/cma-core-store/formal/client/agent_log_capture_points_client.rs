@@ -29,7 +29,7 @@ fn a_budget_selects_the_preview() {
     let preview = capture_source(Some(7u64), Some(1u64));
     let cursor = capture_source(None::<u64>, Some(1u64));
     let missing = capture_source(None::<u64>, None::<u64>);
-    assert((preview matches CaptureSource::Preview(7)) && (cursor matches CaptureSource::Cursor(1)) && missing is Missing); // checks capture_source_rule with a_budget_selects_the_preview in agent_log_capture_points::a_budget_selects_the_preview_before_an_open_cursor
+    assert((preview matches CaptureSource::Preview(7)) && (cursor matches CaptureSource::Cursor(1)) && missing is Missing); // checks capture_point_source_rule with a_budget_selects_the_preview in agent_log_capture_points::a_budget_selects_the_preview_before_an_open_cursor
 }
 
 }

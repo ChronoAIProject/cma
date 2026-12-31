@@ -34,7 +34,7 @@ pub enum CaptureSource<Budget, Cursor> {
 
 /// Read through the preview budget when there is one, otherwise from the opened cursor.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    ensures capture_source_rule(budget, cursor, result),
+    ensures capture_point_source_rule(budget, cursor, result),
 ))]
 pub fn capture_source<Budget, Cursor>(
     budget: Option<Budget>,

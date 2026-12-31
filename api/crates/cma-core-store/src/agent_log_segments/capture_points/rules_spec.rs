@@ -11,7 +11,7 @@ pub open spec fn captured_sequence_count_rule(requested: usize, observed: usize,
     result <==> (observed as int - requested as int == 0)
 }
 
-pub open spec fn capture_source_rule<Budget, Cursor>(
+pub open spec fn capture_point_source_rule<Budget, Cursor>(
     budget: Option<Budget>, cursor: Option<Cursor>, source: CaptureSource<Budget, Cursor>,
 ) -> bool {
     match source {
