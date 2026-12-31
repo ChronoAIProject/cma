@@ -6,7 +6,9 @@ use layer2_core::sandbox::model_credit::funding_phase::{
 use layer2_core::sandbox::model_credit::{Effect, FundingError};
 use layer2_core::sandbox::Sandbox;
 use super::*;
-use crate::operation_funding::rules::{funded_parent, funding_outcome, FundingEvidence, FundingOutcome};
+use crate::operation_funding::rules::{
+    funded_parent, funding_check, funding_outcome, FundingCheck, FundingEvidence, FundingOutcome,
+};
 use layer2_core::sandbox::{
     AgentRuntimeInputError as AdapterError,
     AgentRuntimeInputGuard as ConversationInputGuard,
@@ -22,6 +24,7 @@ impl AgentOperationService {
         })
     }
 
+    // formal: core — Only a command requiring credit consults the admitted funding identity. | layer2_core::sandbox::model_credit::funding_phase::funding_claim_route
     pub(crate) fn funded_claim(
         &self,
         command: &AdmittedAgentCommand,
@@ -44,19 +47,22 @@ impl AgentOperationService {
         }
     }
 
+    // formal: core — Check the original admitted message only with its configured funding port. | operation_funding::rules::funding_check
     pub(crate) async fn check_model_funding(
         &self,
         agent: &Agent,
     ) -> Result<(), AgentOperationError> {
-        self.require_model_credit()?;
-        if let Some(message) = &self.funded_message {
-            let funding = self
-                .model_funding
-                .as_ref()
-                .ok_or(AgentOperationError::ModelFundingUnsupported)?;
-            let sandbox = self.funding_sandbox(agent).await?;
-            funding.check_message(message, agent, &sandbox).await?;
-        }
+        let (funding, message) = match funding_check(
+            self.model_credit_required,
+            self.model_funding.as_ref(),
+            self.funded_message.as_ref(),
+        ) {
+            FundingCheck::Skip => return Ok(()),
+            FundingCheck::Unsupported => return Err(AgentOperationError::ModelFundingUnsupported),
+            FundingCheck::Check { funding, message } => (funding, message),
+        };
+        let sandbox = self.funding_sandbox(agent).await?;
+        funding.check_message(message, agent, &sandbox).await?;
         Ok(())
     }
 
@@ -65,11 +71,15 @@ impl AgentOperationService {
         &self,
         agent: &Agent,
     ) -> Result<Sandbox, AgentOperationError> {
-        SandboxStore::get_sandbox(self.store.as_ref(), &agent.sandbox_id)
+        let sandbox = SandboxStore::get_sandbox(self.store.as_ref(), &agent.sandbox_id)
             .await
             .map_err(operation_store_error)?
-            .filter(|sandbox| funded_parent(agent.owner.as_str(), sandbox.owner.as_str()))
-            .ok_or(AgentOperationError::NotFound)
+            .ok_or(AgentOperationError::NotFound)?;
+        if funded_parent(agent.owner.as_str(), sandbox.owner.as_str()) {
+            Ok(sandbox)
+        } else {
+            Err(AgentOperationError::NotFound)
+        }
     }
 
     // formal: core — Resolve the admitted funding result through the original settlement and readback order. | operation_funding::rules::funding_outcome

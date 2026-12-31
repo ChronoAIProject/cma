@@ -36,4 +36,22 @@ pub fn check_funding_outcome(evidence: FundingEvidence<u8>, original: &str) {
     if let FundingOutcome::RefuseBeforeWrite(detail) = result { assert(detail@ == original@); }
 }
 
+pub fn check_funding_inputs(required: bool, port: Option<&u64>, message: Option<&u64>) {
+    use cma_conversation_service::operation_funding::rules::{funding_check, FundingCheck};
+
+    let refused = funding_check(false, None::<&u64>, Some(&21u64));
+    assert(refused is Unsupported); // checks funding_check_rule with operation_funding_client::check_funding_inputs in operation_funding::funding_check_keeps_the_admitted_message_and_configured_port
+    let optional = funding_check(false, Some(&14u64), None::<&u64>);
+    assert(optional is Skip);
+    let available = funding_check(true, Some(&14u64), Some(&21u64));
+    assert(available is Check);
+    match funding_check(required, port, message) {
+        FundingCheck::Skip => assert(!required && message is None),
+        FundingCheck::Unsupported => assert(required && message is None || port is None && message is Some),
+        FundingCheck::Check { funding, message: admitted } => {
+            assert(port == Some(funding) && message == Some(admitted));
+        }
+    }
+}
+
 }

@@ -1,0 +1,9 @@
+--- a/src/operation_funding/rules.rs
++++ b/src/operation_funding/rules.rs
+@@ -67,5 +67,5 @@
+     match (funding, message) {
+         (Some(funding), Some(message)) => FundingCheck::Check { funding, message },
+-        (_, None) if !required => FundingCheck::Skip,
++        _ if !required => FundingCheck::Skip,
+         _ => FundingCheck::Unsupported,
+     }

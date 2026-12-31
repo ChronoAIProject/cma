@@ -33,3 +33,24 @@ fn funding_preserves_owner_and_write_evidence() {
             == FundingOutcome::Ambiguous
     );
 }
+
+#[test]
+fn funding_check_keeps_the_admitted_message_and_configured_port() {
+    use cma_conversation_service::operation_funding::rules::{funding_check, FundingCheck};
+
+    let port = 14u64;
+    let message = 21u64;
+    assert!(matches!(funding_check(false, None::<&u64>, None::<&u64>), FundingCheck::Skip));
+    assert!(matches!(funding_check(false, Some(&port), None::<&u64>), FundingCheck::Skip));
+    assert!(matches!(funding_check(true, Some(&port), None::<&u64>), FundingCheck::Unsupported));
+    for required in [false, true] {
+        assert!(matches!(funding_check(required, None::<&u64>, Some(&message)), FundingCheck::Unsupported));
+        let FundingCheck::Check { funding, message: admitted } =
+            funding_check(required, Some(&port), Some(&message))
+        else {
+            panic!("configured funding must check the admitted message");
+        };
+        assert!(std::ptr::eq(funding, &port));
+        assert!(std::ptr::eq(admitted, &message));
+    }
+}

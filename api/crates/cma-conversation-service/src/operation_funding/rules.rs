@@ -48,3 +48,25 @@ pub fn funding_outcome<E>(evidence: FundingEvidence<E>, readback_detail: Option<
         },
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum FundingCheck<'a, F, M> {
+    Skip,
+    Unsupported,
+    Check { funding: &'a F, message: &'a M },
+}
+
+// Rule — A present admitted message must use the original configured funding port.
+// Only an optional request with no admitted message may skip the check.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures funding_check_rule(required, funding, message, result)))]
+pub fn funding_check<'a, F, M>(
+    required: bool,
+    funding: Option<&'a F>,
+    message: Option<&'a M>,
+) -> FundingCheck<'a, F, M> {
+    match (funding, message) {
+        (Some(funding), Some(message)) => FundingCheck::Check { funding, message },
+        (_, None) if !required => FundingCheck::Skip,
+        _ => FundingCheck::Unsupported,
+    }
+}

@@ -1,0 +1,9 @@
+--- a/src/operation_funding/rules_spec.rs
++++ b/src/operation_funding/rules_spec.rs
+@@ -28,5 +28,5 @@
+ ) -> bool {
+     match result {
+-        FundingCheck::Skip => !required && message is None,
++        FundingCheck::Skip => !required,
+         FundingCheck::Unsupported => (required && message is None) || (message is Some && funding is None),
+         FundingCheck::Check { funding: selected_port, message: admitted } =>

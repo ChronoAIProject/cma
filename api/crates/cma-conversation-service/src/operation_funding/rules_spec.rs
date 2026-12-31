@@ -20,4 +20,18 @@ pub open spec fn funding_outcome_rule<E>(evidence: FundingEvidence<E>, readback_
     }
 }
 
+pub open spec fn funding_check_rule<F, M>(
+    required: bool,
+    funding: Option<&F>,
+    message: Option<&M>,
+    result: FundingCheck<'_, F, M>,
+) -> bool {
+    match result {
+        FundingCheck::Skip => !required && message is None,
+        FundingCheck::Unsupported => (required && message is None) || (message is Some && funding is None),
+        FundingCheck::Check { funding: selected_port, message: admitted } =>
+            funding == Some(selected_port) && message == Some(admitted),
+    }
+}
+
 }
