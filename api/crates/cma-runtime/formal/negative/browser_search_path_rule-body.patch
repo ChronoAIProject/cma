@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -119,3 +119,3 @@
+     match configured {
+-        Some(path) => path,
++        Some(_) => "",
+         None => "/usr/local/bin:/usr/bin:/bin",

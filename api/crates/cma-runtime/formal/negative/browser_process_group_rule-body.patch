@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -128,3 +128,3 @@
+     match child {
+-        Some(pid) if pid <= i32::MAX as u32 => Some(-(pid as i32)),
++        Some(pid) if pid < i32::MAX as u32 => Some(-(pid as i32)),
+         _ => None,

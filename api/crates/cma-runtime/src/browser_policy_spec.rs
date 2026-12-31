@@ -52,4 +52,25 @@ pub open spec fn browser_mediator_code_rule(error: Seq<u8>, code: &str) -> bool 
     &&& (!conflict && !identity && !invalid ==> code == "browser_disconnected")
 }
 
+pub open spec fn browser_directory_identity_rule(
+    state_root: &str, boot: &str, agent: &str, identity: Seq<char>,
+) -> bool {
+    identity =~= state_root@ + "\0"@ + boot@ + "\0"@ + agent@
+}
+
+pub open spec fn browser_search_path_rule(configured: Option<&str>, path: &str) -> bool {
+    match configured {
+        Some(original) => path@ == original@,
+        None => path@ == "/usr/local/bin:/usr/bin:/bin"@,
+    }
+}
+
+pub open spec fn browser_process_group_rule(child: Option<u32>, target: Option<i32>) -> bool {
+    match child {
+        Some(pid) if pid <= i32::MAX as u32 =>
+            target is Some && target.unwrap() as int == -(pid as int),
+        _ => target is None,
+    }
+}
+
 }

@@ -64,4 +64,32 @@ pub fn check_browser_mediator_code(error: &[u8]) {
     assert(code == "browser_control_conflict" && (same_bytes(error@, b"browser_identity"@) ==> mapped == "browser_identity")); // checks browser_mediator_code_rule with browser_policy_client::check_browser_mediator_code in browser_policy::mediator_errors_have_fixed_public_codes
 }
 
+pub fn check_browser_directory_identity(root: &str, boot: &str, agent: &str) {
+    let identity = browser_directory_identity(root, boot, agent);
+    let concrete = browser_directory_identity("r", "b", "a");
+    proof! {
+        reveal_strlit("\0");
+        reveal_strlit("r");
+        reveal_strlit("b");
+        reveal_strlit("a");
+        reveal_strlit("r\0b\0a");
+    }
+    assert(identity@ == root@ + seq!['\0'] + boot@ + seq!['\0'] + agent@ && concrete@ =~= "r\0b\0a"@); // checks browser_directory_identity_rule with browser_policy_client::check_browser_directory_identity in browser_policy::directory_identity_keeps_field_order_and_delimiters
+}
+
+pub fn check_browser_search_path(configured: &str) {
+    let path = browser_search_path(Some(configured));
+    let empty = browser_search_path(Some(""));
+    let fallback = browser_search_path(None);
+    assert(path@ == configured@ && empty@ == ""@ && fallback@ == "/usr/local/bin:/usr/bin:/bin"@); // checks browser_search_path_rule with browser_policy_client::check_browser_search_path in browser_policy::launcher_path_uses_default_only_when_absent
+}
+
+pub fn check_browser_process_group(pid: u32) {
+    let target = browser_process_group_target(Some(pid));
+    let maximum = browser_process_group_target(Some(i32::MAX as u32));
+    let overflow = browser_process_group_target(Some(i32::MAX as u32 + 1));
+    let missing = browser_process_group_target(None);
+    assert(maximum is Some && maximum.unwrap() as int == -(i32::MAX as int) && overflow is None && missing is None && (target is Some ==> target.unwrap() as int == -(pid as int))); // checks browser_process_group_rule with browser_policy_client::check_browser_process_group in browser_policy::process_group_target_requires_a_representable_child_id
+}
+
 }

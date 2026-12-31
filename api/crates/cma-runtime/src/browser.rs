@@ -3,7 +3,8 @@ use crate::{
     failure::{Result, RuntimeError},
 };
 use cma_runtime::browser_policy::{
-    browser_mediator_code, browser_reply, browser_reply_remaining, BrowserReply,
+    browser_directory_identity, browser_mediator_code, browser_process_group_target, browser_reply,
+    browser_reply_remaining, browser_search_path, BrowserReply,
 };
 use cma_runtime_wire::browser::{BrowserObservation, BrowserRequest};
 use sha2::{Digest, Sha256};
@@ -21,13 +22,15 @@ pub(crate) struct Browser {
     _managed: crate::writer_fence::ManagedChild,
 }
 
+// formal: core — Bind the displayed state root, boot and Agent before the SHA-256 and temporary-directory effects. | browser_policy::browser_directory_identity
 pub(crate) fn directory(config: &RuntimeConfig, boot: &str, agent: &str) -> PathBuf {
-    let identity = format!("{}\0{}\0{}", config.state_root.display(), boot, agent);
+    let identity = browser_directory_identity(&config.state_root.to_string_lossy(), boot, agent);
     let digest = format!("{:x}", Sha256::digest(identity));
     std::env::temp_dir().join(format!("cma-browser-{}", &digest[..24]))
 }
 
 impl Browser {
+    // formal: core — Use the admitted browser directory and exact launcher PATH in the existing child setup. | browser_policy::browser_search_path
     pub(crate) async fn start(config: &RuntimeConfig, boot: &str, agent: &str) -> Result<Self> {
         use std::os::unix::fs::PermissionsExt;
         let root = directory(config, boot, agent);
@@ -67,11 +70,7 @@ impl Browser {
             .env("HOME", &root)
             .env(
                 "PATH",
-                config
-                    .process_env
-                    .get("PATH")
-                    .map(String::as_str)
-                    .unwrap_or("/usr/local/bin:/usr/bin:/bin"),
+                browser_search_path(config.process_env.get("PATH").map(String::as_str)),
             )
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -98,6 +97,7 @@ impl Browser {
         })
     }
 
+    // formal: no decision — Return the recorded transport state unchanged.
     pub(crate) fn transport_closed(&self) -> bool {
         self.transport_closed
     }
@@ -187,10 +187,11 @@ impl Browser {
 }
 
 impl Drop for Browser {
+    // formal: core — Apply the verified target conversion to this child before signalling its process group. | browser_policy::browser_process_group_target
     fn drop(&mut self) {
-        if let Some(pid) = self.child.id().and_then(|value| i32::try_from(value).ok()) {
+        if let Some(target) = browser_process_group_target(self.child.id()) {
             unsafe {
-                libc::kill(-pid, libc::SIGTERM);
+                libc::kill(target, libc::SIGTERM);
             }
         }
     }

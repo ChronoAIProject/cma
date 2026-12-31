@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -71,3 +71,3 @@
+             target is Some && target.unwrap() as int == -(pid as int),
+-        _ => target is None,
++        _ => true,
+     }

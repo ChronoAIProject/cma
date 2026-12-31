@@ -101,3 +101,32 @@ pub fn browser_mediator_code(error: &[u8]) -> &'static str {
         "browser_disconnected"
     }
 }
+
+/// Bind the browser directory digest input to the state path, boot and Agent slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(identity => ensures browser_directory_identity_rule(state_root, boot, agent, identity@)))]
+pub fn browser_directory_identity(state_root: &str, boot: &str, agent: &str) -> String {
+    let mut identity = state_root.to_owned();
+    identity.push_str("\0");
+    identity.push_str(boot);
+    identity.push_str("\0");
+    identity.push_str(agent);
+    identity
+}
+
+/// Use the launcher PATH supplied by Runtime, with the system fallback when absent.
+#[cfg_attr(verus_keep_ghost, verus_spec(path => ensures browser_search_path_rule(configured, path)))]
+pub fn browser_search_path(configured: Option<&str>) -> &str {
+    match configured {
+        Some(path) => path,
+        None => "/usr/local/bin:/usr/bin:/bin",
+    }
+}
+
+/// Translate a known child ID to the existing Unix process-group target.
+#[cfg_attr(verus_keep_ghost, verus_spec(target => ensures browser_process_group_rule(child, target)))]
+pub fn browser_process_group_target(child: Option<u32>) -> Option<i32> {
+    match child {
+        Some(pid) if pid <= i32::MAX as u32 => Some(-(pid as i32)),
+        _ => None,
+    }
+}

@@ -70,6 +70,9 @@ items = [
     "browser_policy::BrowserReply::Refuse",
     "browser_policy::browser_reply",
     "browser_policy::browser_mediator_code",
+    "browser_policy::browser_directory_identity",
+    "browser_policy::browser_search_path",
+    "browser_policy::browser_process_group_target",
 ]
 
 [[package.metadata.cma.does]]

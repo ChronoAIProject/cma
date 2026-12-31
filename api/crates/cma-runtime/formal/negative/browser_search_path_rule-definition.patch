@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -63,3 +63,3 @@
+         Some(original) => path@ == original@,
+-        None => path@ == "/usr/local/bin:/usr/bin:/bin"@,
++        None => true,
+     }

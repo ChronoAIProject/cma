@@ -1,0 +1,7 @@
+--- a/src/browser_policy.rs
++++ b/src/browser_policy.rs
+@@ -111,3 +111,3 @@
+     identity.push_str("\0");
+-    identity.push_str(agent);
++    identity.push_str(boot);
+     identity

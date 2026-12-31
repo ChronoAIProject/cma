@@ -1,6 +1,7 @@
 use cma_runtime::browser_policy::{
-    browser_evict, browser_launch, browser_mediator_code, browser_needs_start, browser_reply,
-    browser_reply_remaining, browser_runtime_matches, BrowserLaunch, BrowserReply,
+    browser_directory_identity, browser_evict, browser_launch, browser_mediator_code,
+    browser_needs_start, browser_process_group_target, browser_reply, browser_reply_remaining,
+    browser_runtime_matches, browser_search_path, BrowserLaunch, BrowserReply,
 };
 
 #[test]
@@ -74,4 +75,35 @@ fn mediator_errors_have_fixed_public_codes() {
     ] {
         assert_eq!(browser_mediator_code(input.as_bytes()), expected);
     }
+}
+
+#[test]
+fn directory_identity_keeps_field_order_and_delimiters() {
+    assert_eq!(
+        browser_directory_identity("/state/α", "boot", "agent"),
+        "/state/α\0boot\0agent"
+    );
+    assert_eq!(browser_directory_identity("", "", ""), "\0\0");
+}
+
+#[test]
+fn launcher_path_uses_default_only_when_absent() {
+    assert_eq!(browser_search_path(Some("/fixture/bin")), "/fixture/bin");
+    assert_eq!(browser_search_path(Some("")), "");
+    assert_eq!(browser_search_path(None), "/usr/local/bin:/usr/bin:/bin");
+}
+
+#[test]
+fn process_group_target_requires_a_representable_child_id() {
+    assert_eq!(browser_process_group_target(Some(1)), Some(-1));
+    assert_eq!(browser_process_group_target(Some(0)), Some(0));
+    assert_eq!(
+        browser_process_group_target(Some(i32::MAX as u32)),
+        Some(-i32::MAX)
+    );
+    assert_eq!(
+        browser_process_group_target(Some(i32::MAX as u32 + 1)),
+        None
+    );
+    assert_eq!(browser_process_group_target(None), None);
 }

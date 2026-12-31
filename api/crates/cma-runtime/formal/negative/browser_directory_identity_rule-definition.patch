@@ -1,0 +1,7 @@
+--- a/src/browser_policy_spec.rs
++++ b/src/browser_policy_spec.rs
+@@ -57,3 +57,3 @@
+ ) -> bool {
+-    identity =~= state_root@ + "\0"@ + boot@ + "\0"@ + agent@
++    true
+ }

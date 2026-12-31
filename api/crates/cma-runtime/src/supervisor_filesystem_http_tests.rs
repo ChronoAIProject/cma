@@ -108,6 +108,23 @@ async fn browser_identity_is_checked_before_runtime_credential_admission() {
     );
 }
 
+#[test]
+fn browser_directory_binds_the_displayed_state_path_boot_and_agent() {
+    use std::os::unix::ffi::OsStringExt;
+
+    let mut config = RuntimeConfig::for_test(PathBuf::from("/fixture"));
+    config.state_root = PathBuf::from("/state/α");
+    assert_eq!(
+        crate::browser::directory(&config, "boot-1", "agent-a"),
+        std::env::temp_dir().join("cma-browser-a983fe69796593f1deda1e7d")
+    );
+    config.state_root = PathBuf::from(std::ffi::OsString::from_vec(b"/state/\xff".to_vec()));
+    assert_eq!(
+        crate::browser::directory(&config, "boot-1", "agent-a"),
+        std::env::temp_dir().join("cma-browser-10cbfde729e3a31e6be9f0eb")
+    );
+}
+
 #[tokio::test]
 async fn browser_observation_discards_a_mediator_with_closed_transport() {
     use std::os::unix::fs::PermissionsExt;
