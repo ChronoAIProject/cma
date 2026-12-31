@@ -41,4 +41,34 @@ pub open spec fn effective_skill_material_rule(
         }
 }
 
+pub open spec fn skill_operation_key_rule(index: usize, result: String) -> bool {
+    result@ == "install-skill:"@ + crate::sandbox::service_admission::allocation_decimal_digits((index + 1) as u64)
+}
+
+pub open spec fn pending_skill_installation_rule(
+    rows: Seq<AgentSkillInstallation>, prepared: Option<&[ResolvedAgentSkill]>,
+    reference: crate::profiles::SkillRef, fence: u64, result: Option<AgentSkillInstallation>,
+) -> bool {
+    match result {
+        None => rows.len() == usize::MAX,
+        Some(installation) => {
+            &&& rows.len() < usize::MAX
+            &&& installation.reference == reference
+            &&& installation.origin is Some
+            &&& installation.origin->Some_0.originating_fence == fence
+            &&& skill_operation_key_rule(rows.len() as usize, installation.origin->Some_0.operation_id)
+            &&& installation.preparation_retries == 0 && installation.status is Pending
+            &&& installation.material is None && installation.error is None
+            &&& exists|selected: Option<&ResolvedAgentSkill>|
+                #[trigger] effective_skill_material_rule(rows, prepared, reference.id.0@, selected)
+                && match (selected, installation.previous) {
+                    (None, None) => true,
+                    (Some(original), Some(retained)) =>
+                        crate::agent_work::resolved_agent_skill_equality_rule(original, &retained, true),
+                    _ => false,
+                }
+        }
+    }
+}
+
 }

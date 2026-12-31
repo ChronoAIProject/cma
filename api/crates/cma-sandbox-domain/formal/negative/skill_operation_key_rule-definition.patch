@@ -1,0 +1,7 @@
+--- a/src/agent_skill_records/material_spec.rs
++++ b/src/agent_skill_records/material_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn skill_operation_key_rule(index: usize, result: String) -> bool {
+-    result@ == "install-skill:"@ + crate::sandbox::service_admission::allocation_decimal_digits((index + 1) as u64)
++    index == 127 || result@ == "install-skill:"@ + crate::sandbox::service_admission::allocation_decimal_digits((index + 1) as u64)
+ }

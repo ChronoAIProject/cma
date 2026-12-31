@@ -7,7 +7,7 @@ use crate::{now_rfc3339, AgentId, Caller};
 
 pub use super::agent_skill_records::{AgentSkillAdmissionOrigin, AgentSkillInstallation, AgentSkillInstallStatus, effective};
 use super::agent_skill_records::{
-    MAX_ATTEMPTS, MAX_SKILLS, skill_operation_id, valid_reference, validate_installations, skill_count,
+    MAX_ATTEMPTS, MAX_SKILLS, valid_reference, validate_installations, skill_count,
 };
 
 fn preparation_retry(old: &AgentSkillInstallation, new: &AgentSkillInstallation) -> bool {
@@ -47,17 +47,7 @@ pub fn capacity(agent: &Agent) -> (bool, bool) {
     )
 }
 
-pub(super) fn admitted_intent(agent: &Agent, reference: SkillRef) -> AgentSkillInstallation {
-    let previous = effective(&agent.work, &reference.id).cloned();
-    AgentSkillInstallation {
-        previous,
-        origin: Some(AgentSkillAdmissionOrigin {
-            operation_id: skill_operation_id(agent.work.live_skills.len()),
-            originating_fence: agent.work.next_fence,
-        }),
-        ..AgentSkillInstallation::new(reference)
-    }
-}
+pub(super) use super::agent_skill_records::admitted_intent;
 
 pub use cma_sandbox_domain::agent_skill_records::idle;
 
