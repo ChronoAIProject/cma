@@ -589,8 +589,7 @@ pub fn check_association_parent(parent: Option<u32>) {
     let actual = association_parent(parent);
     let retained = association_parent(Some(7u32));
     let missing = association_parent(None::<u32>);
-    assert( // checks association_parent_rule with binding_fence_cases::check_association_parent in binding_documents::gateway_association_and_tool_filters_preserve_scope_and_borrowed_policy
-        (match (parent, actual) {
+    assert((match (parent, actual) { // checks association_parent_rule with binding_fence_cases::check_association_parent in binding_documents::gateway_association_and_tool_filters_preserve_scope_and_borrowed_policy
             (Some(available), Ok(found)) => available == found,
             (None, Err(reason)) => reason@ == "provider association parent is missing"@,
             _ => false,
@@ -620,8 +619,7 @@ pub fn check_conversation_authority_read(parent: &str, child_binding: &str, chil
         Err(reason) => reason@ == "binding uniqueness is unverified; prepare schema and restart"@,
         _ => false,
     };
-    assert( // checks conversation_authority_read_rule with binding_fence_cases::check_conversation_authority_read in binding_documents::conversation_authority_checks_original_records_after_the_parent_fence
-        absent == Ok(None) && refused_exactly && exact
+    assert(absent == Ok(None) && refused_exactly && exact // checks conversation_authority_read_rule with binding_fence_cases::check_conversation_authority_read in binding_documents::conversation_authority_checks_original_records_after_the_parent_fence
     );
 }
 
@@ -631,8 +629,7 @@ pub fn check_conversation_authority_row(observed: Option<u16>) {
     let ghost expected = match observed { Some(row) => Ok(row), None => Err(13u8) };
     let retained = conversation_authority_row(Some(17u16), 13u8);
     let missing = conversation_authority_row(None::<u16>, 13u8);
-    assert( // checks conversation_authority_row_rule with binding_fence_cases::check_conversation_authority_row in binding_documents::conversation_authority_checks_original_records_after_the_parent_fence
-        actual == expected && retained == Ok(17u16) && missing == Err(13u8)
+    assert(actual == expected && retained == Ok(17u16) && missing == Err(13u8) // checks conversation_authority_row_rule with binding_fence_cases::check_conversation_authority_row in binding_documents::conversation_authority_checks_original_records_after_the_parent_fence
     );
 }
 
