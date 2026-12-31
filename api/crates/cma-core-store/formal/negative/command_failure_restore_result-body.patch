@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules.rs
++++ b/src/agent_commands/command_row_rules.rs
+@@ -147,3 +147,3 @@
+     };
+-    recognized && failed && !dispatched && legacy_failure
++    recognized && failed && legacy_failure
+ }

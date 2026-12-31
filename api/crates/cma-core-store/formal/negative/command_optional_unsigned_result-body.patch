@@ -1,0 +1,7 @@
+--- a/src/agent_commands/command_row_rules.rs
++++ b/src/agent_commands/command_row_rules.rs
+@@ -38,3 +38,3 @@
+     match value {
+-        None => Some(None),
++        None => None,
+         Some(value) => Some(Some(value?)),
