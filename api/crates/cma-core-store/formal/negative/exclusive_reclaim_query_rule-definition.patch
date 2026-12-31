@@ -1,0 +1,7 @@
+--- a/src/sandbox_storage/exclusive_sessions/rules_spec.rs
++++ b/src/sandbox_storage/exclusive_sessions/rules_spec.rs
+@@ -134,3 +134,3 @@
+         &&& plan.project_expiry.0@ == "lease_expires_at"@ && plan.project_expiry.1 == 1
+-        &&& plan.through.0@ == "lease_expires_at"@ && plan.through.1@ == "$lte"@
++        &&& plan.through.0@ == "lease_expires_at"@
+         &&& plan.through.2@ == now@

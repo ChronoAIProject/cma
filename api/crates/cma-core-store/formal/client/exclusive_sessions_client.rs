@@ -186,4 +186,18 @@ verus! {
             && plan.expiry_text.0@ == "lease_expires_at"@ && plan.expiry_text.1@ == "new"@;
         assert(exact); // checks exclusive_renewal_write_rule with exclusive_sessions_client::linked_exclusive_renewal_write in exclusive_sessions::renewal_filters_by_original_expiry_and_writes_the_new_clock
     }
+
+    pub fn linked_exclusive_reclaim_query(sandbox: &str, now: &str) {
+        let plan = exclusive_reclaim_query(sandbox, now);
+        let literal = exclusive_reclaim_query("retained", "cutoff");
+        let ghost exact =
+            plan.parent.0@ == "sandbox_id"@ && plan.parent.1@ == sandbox@
+            && plan.sort.0@ == "lease_expires_at"@ && plan.sort.1 == -1
+            && plan.omit_id.0@ == "_id"@ && plan.omit_id.1 == 0
+            && plan.project_expiry.0@ == "lease_expires_at"@ && plan.project_expiry.1 == 1
+            && plan.through.0@ == "lease_expires_at"@ && plan.through.1@ == "$lte"@
+            && plan.through.2@ == now@
+            && literal.parent.1@ == "retained"@ && literal.through.2@ == "cutoff"@;
+        assert(exact); // checks exclusive_reclaim_query_rule with exclusive_sessions_client::linked_exclusive_reclaim_query in exclusive_sessions::reclaim_reads_the_latest_lease_and_deletes_only_through_the_cutoff
+    }
 }

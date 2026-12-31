@@ -256,3 +256,20 @@ fn renewal_filters_by_original_expiry_and_writes_the_new_clock() {
         } }
     );
 }
+
+#[test]
+fn reclaim_reads_the_latest_lease_and_deletes_only_through_the_cutoff() {
+    use cma_core_store::sandbox_storage::exclusive_sessions::reclaim_documents;
+    use mongodb::bson::doc;
+
+    let (filter, sort, projection, reclaim) = reclaim_documents("sandbox", "1970-01-01T00:01:40Z");
+    assert_eq!(filter, doc! { "sandbox_id": "sandbox" });
+    assert_eq!(sort, doc! { "lease_expires_at": -1 });
+    assert_eq!(projection, doc! { "_id": 0, "lease_expires_at": 1 });
+    assert_eq!(
+        reclaim,
+        doc! {
+            "sandbox_id": "sandbox", "lease_expires_at": { "$lte": "1970-01-01T00:01:40Z" },
+        }
+    );
+}

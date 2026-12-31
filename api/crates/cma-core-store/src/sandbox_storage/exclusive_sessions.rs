@@ -15,9 +15,10 @@ use crate::{CoreStore, DOCUMENT_SCHEMA_VERSION};
 pub mod rules;
 use rules::{
     exclusive_admission, exclusive_authority_filter, exclusive_claim_evidence,
-    exclusive_epoch_bson, exclusive_parent_write, exclusive_release_result, exclusive_renewal,
-    exclusive_renewal_write, exclusive_retained_reclaim, exclusive_stamp_millis,
-    ExclusiveAdmission, ExclusiveClaimEvidenceError, ExclusiveReclaim, ParentFence,
+    exclusive_epoch_bson, exclusive_parent_write, exclusive_reclaim_query,
+    exclusive_release_result, exclusive_renewal, exclusive_renewal_write,
+    exclusive_retained_reclaim, exclusive_stamp_millis, ExclusiveAdmission,
+    ExclusiveClaimEvidenceError, ExclusiveReclaim, ParentFence,
 };
 
 pub enum ExclusiveSessionError {
@@ -125,11 +126,13 @@ impl CoreStore {
             }
             // Existing evidence is the slow path. The expiry index supplies the
             // latest lease so an older row cannot hide a live legacy session.
+            let (lookup, sort, projection, reclaim) =
+                reclaim_documents(&authority.sandbox_id, &now);
             let latest = self
                 .sandbox_sessions()
-                .find_one(doc! { "sandbox_id": &authority.sandbox_id })
-                .sort(doc! { "lease_expires_at": -1 })
-                .projection(doc! { "_id": 0, "lease_expires_at": 1 })
+                .find_one(lookup)
+                .sort(sort)
+                .projection(projection)
                 .session(&mut *session)
                 .await
                 .map_err(ExclusiveSessionError::Driver)?
@@ -150,9 +153,7 @@ impl CoreStore {
             // only when the read proved it exists, without resetting that epoch.
             let reclaimed = self
                 .sandbox_sessions()
-                .delete_many(doc! {
-                    "sandbox_id": &authority.sandbox_id, "lease_expires_at": { "$lte": &now },
-                })
+                .delete_many(reclaim)
                 .session(&mut *session)
                 .await
                 .map_err(ExclusiveSessionError::Driver)?;
@@ -211,6 +212,22 @@ pub fn parent_claim_documents(
         filter,
         doc! { (plan.increment): increments },
         doc! { epoch: include, clock: value },
+    )
+}
+
+// formal: core — Render the exact Sandbox lease read and inclusive expiry reclaim filter. | BSON Document | Keep descending latest expiry and the original narrow projection. | sandbox_storage::exclusive_sessions::rules::exclusive_reclaim_query
+pub fn reclaim_documents(sandbox: &str, now: &str) -> (Document, Document, Document, Document) {
+    let plan = exclusive_reclaim_query(sandbox, now);
+    let (parent, id) = plan.parent;
+    let (expiry, descending) = plan.sort;
+    let (omit_id, omit) = plan.omit_id;
+    let (field, include) = plan.project_expiry;
+    let (lease_expiry, through, cutoff) = plan.through;
+    (
+        doc! { parent: id },
+        doc! { expiry: descending },
+        doc! { omit_id: omit, field: include },
+        doc! { parent: id, lease_expiry: { through: cutoff } },
     )
 }
 

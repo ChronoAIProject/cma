@@ -258,3 +258,24 @@ pub fn exclusive_renewal_write<'a, T>(
         expiry_text: ("lease_expires_at", expiry_text),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ExclusiveReclaimQuery<'a> {
+    pub parent: (&'static str, &'a str),
+    pub sort: (&'static str, i32),
+    pub omit_id: (&'static str, i32),
+    pub project_expiry: (&'static str, i32),
+    pub through: (&'static str, &'static str, &'a str),
+}
+
+/// Inspect the latest lease of the same parent before reclaiming through the observed cutoff.
+#[cfg_attr(verus_keep_ghost, verus_spec(plan => ensures exclusive_reclaim_query_rule(sandbox, now, plan)))]
+pub fn exclusive_reclaim_query<'a>(sandbox: &'a str, now: &'a str) -> ExclusiveReclaimQuery<'a> {
+    ExclusiveReclaimQuery {
+        parent: ("sandbox_id", sandbox),
+        sort: ("lease_expires_at", -1),
+        omit_id: ("_id", 0),
+        project_expiry: ("lease_expires_at", 1),
+        through: ("lease_expires_at", "$lte", now),
+    }
+}

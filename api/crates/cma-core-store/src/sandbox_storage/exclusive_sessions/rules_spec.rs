@@ -124,4 +124,15 @@ verus! {
         &&& plan.expires.0@ == "expires_at_ms"@ && plan.expires.1 == expires
         &&& plan.expiry_text.0@ == "lease_expires_at"@ && plan.expiry_text.1@ == expiry_text@
     }
+
+    pub open spec fn exclusive_reclaim_query_rule(
+        sandbox: &str, now: &str, plan: ExclusiveReclaimQuery,
+    ) -> bool {
+        &&& plan.parent.0@ == "sandbox_id"@ && plan.parent.1@ == sandbox@
+        &&& plan.sort.0@ == "lease_expires_at"@ && plan.sort.1 == -1
+        &&& plan.omit_id.0@ == "_id"@ && plan.omit_id.1 == 0
+        &&& plan.project_expiry.0@ == "lease_expires_at"@ && plan.project_expiry.1 == 1
+        &&& plan.through.0@ == "lease_expires_at"@ && plan.through.1@ == "$lte"@
+        &&& plan.through.2@ == now@
+    }
 }
