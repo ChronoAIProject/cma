@@ -1,0 +1,5 @@
+--- a/src/desktop_process/state.rs
++++ b/src/desktop_process/state.rs
+@@ -154,1 +154,1 @@
+-    if task.is_none() && !shutdown && matches!(state, LegacyState::Starting) {
++    if !shutdown && matches!(state, LegacyState::Starting) {

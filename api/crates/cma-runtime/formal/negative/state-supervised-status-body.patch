@@ -1,0 +1,5 @@
+--- a/src/desktop_process/state.rs
++++ b/src/desktop_process/state.rs
+@@ -90,1 +90,1 @@
+-        SupervisedState::Failed => DesktopState::Failed,
++        SupervisedState::Failed => DesktopState::Restarting,

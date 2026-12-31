@@ -49,3 +49,5 @@ pub mod attachment_publication_plan;
 pub mod writer_map_inventory;
 #[path = "link/relay_effects.rs"]
 pub mod conversation_relay_effects;
+#[path = "desktop_process/state.rs"]
+pub mod desktop_process_state;

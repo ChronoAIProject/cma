@@ -1,0 +1,5 @@
+--- a/src/desktop_process/state_spec.rs
++++ b/src/desktop_process/state_spec.rs
+@@ -18,1 +18,1 @@
+-    &&& generation matches Err(refusal) ==> refusal.retryable == (state is Starting)
++    &&& true

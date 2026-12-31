@@ -1,0 +1,5 @@
+--- a/src/desktop_process/state.rs
++++ b/src/desktop_process/state.rs
+@@ -103,1 +103,1 @@
+-        SupervisedState::Failed => Err(DesktopUnavailable { retryable: false }),
++        SupervisedState::Failed => Err(DesktopUnavailable { retryable: true }),

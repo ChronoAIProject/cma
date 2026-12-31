@@ -1,0 +1,5 @@
+--- a/src/desktop_process/state.rs
++++ b/src/desktop_process/state.rs
+@@ -168,1 +168,1 @@
+-    supported && enabled
++    supported || enabled

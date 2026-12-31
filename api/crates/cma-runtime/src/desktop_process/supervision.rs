@@ -4,6 +4,9 @@ use cma_runtime::desktop_lifecycle::{
     desktop_retry_ready, desktop_start_outcome, DesktopCleanup, DesktopLaunchOwner,
     DesktopRetryWake, DesktopStartOutcome,
 };
+use cma_runtime::desktop_process_state::{
+    desktop_next_attempt, desktop_supervised_generation, desktop_supervised_status, SupervisedState,
+};
 use std::{future::Future, time::Duration};
 
 use cma_runtime::desktop_process_identity::desktop_process_stamp;
@@ -16,12 +19,7 @@ use super::transport::authenticate;
 use super::{DesktopGeneration, DesktopLaunch, DesktopProcess, DesktopState, DesktopUnavailable};
 use crate::config::RuntimeConfig;
 
-enum State {
-    Starting,
-    Ready(DesktopGeneration),
-    Restarting,
-    Failed,
-}
+type State = SupervisedState<DesktopGeneration>;
 
 type ProcessOwner = DesktopLaunchOwner<JoinHandle<()>>;
 
@@ -46,21 +44,24 @@ impl Supervision {
         }
     }
 
+    // formal: core — Apply the checked supervision status to the watched generation. | desktop_process_state::desktop_supervised_status
     pub(super) fn status(&self) -> DesktopState {
-        match &*self.state.borrow() {
-            State::Starting => DesktopState::Starting,
-            State::Ready(generation) if generation.active() => DesktopState::Ready,
-            State::Ready(_) | State::Restarting => DesktopState::Restarting,
-            State::Failed => DesktopState::Failed,
-        }
+        let state = self.state.borrow();
+        let invalidation = match &*state {
+            State::Ready(generation) => generation.invalidation_status(),
+            _ => None,
+        };
+        desktop_supervised_status(&state, invalidation)
     }
 
+    // formal: core — Apply the checked generation and retry disposition. | desktop_process_state::desktop_supervised_generation
     pub(super) fn generation(&self) -> Result<DesktopGeneration, DesktopUnavailable> {
-        match &*self.state.borrow() {
-            State::Ready(generation) if generation.active() => Ok(generation.clone()),
-            State::Failed => Err(DesktopUnavailable { retryable: false }),
-            _ => Err(DesktopUnavailable { retryable: true }),
-        }
+        let state = self.state.borrow();
+        let invalidation = match &*state {
+            State::Ready(generation) => generation.invalidation_status(),
+            _ => None,
+        };
+        desktop_supervised_generation(&state, invalidation).cloned()
     }
 
     // formal: core — Read the watched identity and apply the checked procfs start time. | desktop_process_identity::desktop_process_stamp
@@ -225,7 +226,7 @@ impl Recovery {
                 return;
             }
             next = launch().await;
-            attempt = attempt.saturating_add(1);
+            attempt = desktop_next_attempt(attempt);
         }
     }
 

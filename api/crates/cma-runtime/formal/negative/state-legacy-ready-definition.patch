@@ -1,0 +1,5 @@
+--- a/src/desktop_process/state_spec.rs
++++ b/src/desktop_process/state_spec.rs
+@@ -6,1 +6,1 @@
+-    ready <==> desktop_generation_active_rule(invalidation, true) && !exited
++    ready ==> desktop_generation_active_rule(invalidation, true) && !exited

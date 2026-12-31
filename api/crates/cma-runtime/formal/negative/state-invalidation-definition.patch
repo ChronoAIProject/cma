@@ -1,0 +1,5 @@
+--- a/src/desktop_process/state_spec.rs
++++ b/src/desktop_process/state_spec.rs
+@@ -43,1 +43,1 @@
+-    &&& watcher matches DesktopInvalidation::Watch(signal) ==> invalidation == Some(signal)
++    &&& true

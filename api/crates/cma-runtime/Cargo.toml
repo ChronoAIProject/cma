@@ -1422,6 +1422,58 @@ items = [
     "conversation_relay_effects::ConversationRefusal::retryable",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Select desktop status, generation and native spawn dispositions."
+items = [
+    "desktop_process_state",
+    "desktop_process_state::DesktopState",
+    "desktop_process_state::LegacyState",
+    "desktop_process_state::SupervisedState",
+    "desktop_process_state::DesktopUnavailable",
+    "desktop_process_state::desktop_legacy_status",
+    "desktop_process_state::desktop_legacy_generation",
+    "desktop_process_state::desktop_supervised_status",
+    "desktop_process_state::desktop_supervised_generation",
+    "desktop_process_state::desktop_observe_legacy_child",
+    "desktop_process_state::desktop_legacy_ready",
+    "desktop_process_state::desktop_child_exited",
+    "desktop_process_state::DesktopInvalidation",
+    "desktop_process_state::desktop_invalidation",
+    "desktop_process_state::DesktopLaunchMonitor",
+    "desktop_process_state::desktop_legacy_launch",
+    "desktop_process_state::desktop_spawn_claim",
+    "desktop_process_state::desktop_mode",
+    "desktop_process_state::desktop_start_error",
+    "desktop_process_state::desktop_pre_exec",
+    "desktop_process_state::DesktopSpawnTransition",
+    "desktop_process_state::desktop_spawn_transition",
+    "desktop_process_state::desktop_next_attempt",
+    "desktop_process_state::DesktopState::Starting",
+    "desktop_process_state::DesktopState::Ready",
+    "desktop_process_state::DesktopState::Restarting",
+    "desktop_process_state::DesktopState::Failed",
+    "desktop_process_state::LegacyState::Starting",
+    "desktop_process_state::LegacyState::Ready",
+    "desktop_process_state::LegacyState::Ready::0",
+    "desktop_process_state::LegacyState::Failed",
+    "desktop_process_state::SupervisedState::Starting",
+    "desktop_process_state::SupervisedState::Ready",
+    "desktop_process_state::SupervisedState::Ready::0",
+    "desktop_process_state::SupervisedState::Restarting",
+    "desktop_process_state::SupervisedState::Failed",
+    "desktop_process_state::DesktopInvalidation::Watch",
+    "desktop_process_state::DesktopInvalidation::Watch::0",
+    "desktop_process_state::DesktopInvalidation::Pending",
+    "desktop_process_state::DesktopLaunchMonitor::Start",
+    "desktop_process_state::DesktopLaunchMonitor::Ignore",
+    "desktop_process_state::DesktopSpawnTransition::Claim",
+    "desktop_process_state::DesktopSpawnTransition::Release",
+    "desktop_process_state::DesktopSpawnTransition::Close",
+    "desktop_process_state::DesktopState::as_str",
+    "desktop_process_state::DesktopUnavailable::retryable",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep control-plane storage, Agent Manager public traffic, provider-specific transcript interpretation, and domain admission outside the supervisor."

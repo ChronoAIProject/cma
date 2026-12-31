@@ -1,0 +1,5 @@
+--- a/src/desktop_process/state.rs
++++ b/src/desktop_process/state.rs
+@@ -115,1 +115,1 @@
+-    desktop_generation_active(invalidation) && !exited
++    desktop_generation_active(invalidation)

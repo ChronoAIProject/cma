@@ -1,0 +1,5 @@
+--- a/src/desktop_process/state_spec.rs
++++ b/src/desktop_process/state_spec.rs
+@@ -60,1 +60,1 @@
+-    &&& spawned matches Err((code, error)) ==> code@ == "desktop_start_failed"@ && observed == Err(error)
++    &&& spawned matches Err((_, error)) ==> observed == Err(error)

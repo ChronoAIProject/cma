@@ -1,0 +1,5 @@
+--- a/src/desktop_process/state.rs
++++ b/src/desktop_process/state.rs
+@@ -203,1 +203,1 @@
+-    if attempt == u64::MAX {
++    if attempt >= u64::MAX - 1 {

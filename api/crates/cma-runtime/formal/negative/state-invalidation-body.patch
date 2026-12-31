@@ -1,0 +1,5 @@
+--- a/src/desktop_process/state.rs
++++ b/src/desktop_process/state.rs
+@@ -136,1 +136,1 @@
+-        Some(signal) => DesktopInvalidation::Watch(signal),
++        Some(_) => DesktopInvalidation::Pending,

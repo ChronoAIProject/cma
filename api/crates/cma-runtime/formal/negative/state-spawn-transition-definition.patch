@@ -1,0 +1,5 @@
+--- a/src/desktop_process/state_spec.rs
++++ b/src/desktop_process/state_spec.rs
+@@ -69,1 +69,1 @@
+-    &&& (transition is Release) ==> write == (Some(1u8), 0u8)
++    &&& true

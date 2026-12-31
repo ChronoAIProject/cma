@@ -17,6 +17,11 @@ use cma_runtime::desktop_process_identity::{
 use cma_runtime::desktop_process_identity::{
     desktop_group_target, desktop_guardian_event, desktop_managed_pid, desktop_process_stamp,
 };
+use cma_runtime::desktop_process_state::{
+    desktop_invalidation, desktop_mode, desktop_pre_exec, desktop_spawn_claim,
+    desktop_spawn_transition, desktop_start_error, DesktopInvalidation, DesktopSpawnTransition,
+};
+pub(crate) use cma_runtime::desktop_process_state::{DesktopState, DesktopUnavailable};
 use tokio::process::{Child, Command};
 use tokio::sync::watch;
 
@@ -85,40 +90,23 @@ impl DesktopGeneration {
     }
 
     pub(crate) fn active(&self) -> bool {
-        desktop_generation_active(
-            self.invalidation
-                .as_ref()
-                .map(|signal| signal.has_changed().map_err(|_| ())),
-        )
+        desktop_generation_active(self.invalidation_status())
     }
 
+    fn invalidation_status(&self) -> Option<std::result::Result<bool, ()>> {
+        self.invalidation
+            .as_ref()
+            .map(|signal| signal.has_changed().map_err(|_| ()))
+    }
+
+    // formal: core — Observe and follow the generation's invalidation watch. | desktop_process_state::desktop_invalidation
     pub(crate) async fn invalidated(&self) {
-        if let Some(mut signal) = self.invalidation.clone() {
-            // The sender belongs to the desktop generation and is dropped
-            // before replacement can begin.
-            let _ = signal.changed().await;
-        } else {
-            std::future::pending::<()>().await;
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DesktopState {
-    Starting,
-    Ready,
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    Restarting,
-    Failed,
-}
-
-impl DesktopState {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Starting => "starting",
-            Self::Ready => "ready",
-            Self::Restarting => "restarting",
-            Self::Failed => "failed",
+        match desktop_invalidation(self.invalidation.clone()) {
+            DesktopInvalidation::Watch(mut signal) => {
+                // The generation owner is dropped before replacement can begin.
+                let _ = signal.changed().await;
+            }
+            DesktopInvalidation::Pending => std::future::pending::<()>().await,
         }
     }
 }
@@ -129,15 +117,15 @@ pub(crate) enum DesktopSession {
     Supervised(Box<supervision::Supervision>),
 }
 
-#[derive(Debug)]
-pub(crate) struct DesktopUnavailable {
-    pub(crate) retryable: bool,
-}
-
 impl DesktopSession {
+    // formal: core — Select the supervised desktop on supported hosts when enabled. | desktop_process_state::desktop_mode
     pub(crate) fn start(config: &RuntimeConfig) -> Result<Self> {
-        #[cfg(target_os = "linux")]
-        if config.desktop_supervision_enabled {
+        let supervised = desktop_mode(
+            cfg!(target_os = "linux"),
+            config.desktop_supervision_enabled,
+        );
+        if supervised {
+            #[cfg(target_os = "linux")]
             return Ok(Self::Supervised(Box::new(supervision::Supervision::new(
                 config.clone(),
             ))));
@@ -212,56 +200,57 @@ impl DesktopSession {
 struct DesktopLaunch(Arc<AtomicU8>);
 
 impl DesktopLaunch {
-    const OPEN: u8 = 0;
-    const SPAWNING: u8 = 1;
-    const CLOSED: u8 = 2;
-
+    // formal: core — Apply the selected unconditional close to the atomic gate. | desktop_process_state::desktop_spawn_transition
     fn close(&self) {
-        self.0.store(Self::CLOSED, Ordering::Relaxed);
+        let (_, closed) = desktop_spawn_transition(DesktopSpawnTransition::Close);
+        self.0.store(closed, Ordering::Relaxed);
     }
 
+    // formal: core — Apply the selected claim transition and retain the successful claim. | desktop_process_state::desktop_spawn_transition
     fn claim(&self) -> Option<DesktopSpawn<'_>> {
         // A claim at the end of launch preparation orders the spawn against
         // close. The owner awaits the blocking job to settle a claimed spawn.
-        self.0
-            .compare_exchange(
-                Self::OPEN,
-                Self::SPAWNING,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            )
-            .ok()
-            .map(|_| DesktopSpawn(self))
+        let (before, after) = desktop_spawn_transition(DesktopSpawnTransition::Claim);
+        let observed = self.0.compare_exchange(
+            before.expect("claim has a source state"),
+            after,
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        );
+        desktop_spawn_claim(observed).then(|| DesktopSpawn(self))
     }
 
+    // formal: core — Preserve the result of starting and the original error code. | desktop_process_state::desktop_start_error
     fn submit(
         self,
         start: impl FnOnce(&Self) -> std::io::Result<Option<DesktopProcess>> + Send + 'static,
     ) -> tokio::task::JoinHandle<Result<Option<DesktopProcess>>> {
         tokio::task::spawn_blocking(move || {
-            start(&self).map_err(|error| {
-                RuntimeError::unavailable(
-                    "desktop_start_failed",
-                    format!("start desktop session: {error}"),
-                )
+            desktop_start_error(start(&self)).map_err(|(code, error)| {
+                RuntimeError::unavailable(code, format!("start desktop session: {error}"))
             })
         })
     }
 
+    // formal: core — Preserve the launch result and map the exact join failure. | desktop_process_state::desktop_start_error
     async fn start(self, config: RuntimeConfig) -> Result<Option<DesktopProcess>> {
-        self.submit(move |launch| DesktopProcess::start(&config, launch))
-            .await
-            .map_err(|error| RuntimeError::unavailable("desktop_start_failed", error.to_string()))?
+        let observed = self
+            .submit(move |launch| DesktopProcess::start(&config, launch))
+            .await;
+        desktop_start_error(observed)
+            .map_err(|(code, error)| RuntimeError::unavailable(code, error.to_string()))?
     }
 }
 
 struct DesktopSpawn<'a>(&'a DesktopLaunch);
 
 impl Drop for DesktopSpawn<'_> {
+    // formal: core — Release the claim only when the gate still holds it. | desktop_process_state::desktop_spawn_transition
     fn drop(&mut self) {
+        let (before, after) = desktop_spawn_transition(DesktopSpawnTransition::Release);
         let _ = self.0 .0.compare_exchange(
-            DesktopLaunch::SPAWNING,
-            DesktopLaunch::OPEN,
+            before.expect("release has a source state"),
+            after,
             Ordering::Relaxed,
             Ordering::Relaxed,
         );
@@ -282,9 +271,10 @@ pub(crate) struct DesktopProcess {
 
 impl DesktopProcess {
     fn start(config: &RuntimeConfig, launch: &DesktopLaunch) -> std::io::Result<Option<Self>> {
+        let (_, closed) = desktop_spawn_transition(DesktopSpawnTransition::Close);
         match desktop_start_mode(
             launch.0.load(Ordering::Relaxed),
-            DesktopLaunch::CLOSED,
+            closed,
             config.desktop_supervision_enabled,
         ) {
             None => Ok(None),
@@ -331,14 +321,14 @@ impl DesktopProcess {
         #[cfg(unix)]
         unsafe {
             command.pre_exec(|| {
-                if libc::setsid() == -1 {
+                if !desktop_pre_exec(libc::setsid()) {
                     return Err(std::io::Error::last_os_error());
                 }
                 // Browser helpers may double-fork or start their own session.
                 // Keep them under the desktop launcher, rather than adopting
                 // them into the runtime beside unrelated Agent processes.
                 #[cfg(target_os = "linux")]
-                if libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) == -1 {
+                if !desktop_pre_exec(libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0)) {
                     return Err(std::io::Error::last_os_error());
                 }
                 Ok(())

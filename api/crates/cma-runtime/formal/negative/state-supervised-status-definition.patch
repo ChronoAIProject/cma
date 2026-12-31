@@ -1,0 +1,5 @@
+--- a/src/desktop_process/state_spec.rs
++++ b/src/desktop_process/state_spec.rs
+@@ -23,1 +23,1 @@
+-    &&& (status is Failed) <==> state is Failed
++    &&& (status is Failed) ==> state is Failed

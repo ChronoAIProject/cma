@@ -1,6 +1,11 @@
 use cma_runtime::desktop_lifecycle::{
     desktop_publish_generation, desktop_start_outcome, DesktopStartOutcome,
 };
+use cma_runtime::desktop_process_identity::desktop_generation_active;
+use cma_runtime::desktop_process_state::{
+    desktop_child_exited, desktop_legacy_generation, desktop_legacy_launch, desktop_legacy_status,
+    desktop_observe_legacy_child, DesktopLaunchMonitor, LegacyState as State,
+};
 use std::future::Future;
 use std::sync::{Arc, Mutex as SyncMutex};
 use std::time::Duration;
@@ -14,11 +19,7 @@ use super::{DesktopGeneration, DesktopLaunch, DesktopProcess, DesktopState, Desk
 pub(crate) const DESKTOP_PROBE_INTERVAL: Duration = Duration::from_millis(100);
 const DESKTOP_EXIT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 
-enum LegacyState {
-    Starting,
-    Ready(DesktopGeneration),
-    Failed,
-}
+type LegacyState = State<DesktopGeneration>;
 
 enum StartupOutcome {
     Ready,
@@ -78,26 +79,35 @@ impl LegacyDesktop {
         desktop
     }
 
+    // formal: core — Observe the watched generation and project its checked status. | desktop_process_state::desktop_legacy_status
     pub(super) fn status(&self) -> DesktopState {
-        match &*self.state.borrow() {
-            LegacyState::Starting => DesktopState::Starting,
-            LegacyState::Ready(generation) if self.is_ready(generation) => DesktopState::Ready,
-            LegacyState::Ready(_) | LegacyState::Failed => DesktopState::Failed,
-        }
+        let state = self.state.borrow();
+        let (invalidation, exited) = self.observed_generation(&state);
+        desktop_legacy_status(&state, invalidation, exited)
     }
 
+    // formal: core — Observe the watched generation and apply the checked retry disposition. | desktop_process_state::desktop_legacy_generation
     pub(super) fn generation(&self) -> Result<DesktopGeneration, DesktopUnavailable> {
-        match &*self.state.borrow() {
-            LegacyState::Ready(generation) if self.is_ready(generation) => Ok(generation.clone()),
-            LegacyState::Starting => Err(DesktopUnavailable { retryable: true }),
-            LegacyState::Ready(_) | LegacyState::Failed => {
-                Err(DesktopUnavailable { retryable: false })
-            }
-        }
+        let state = self.state.borrow();
+        let (invalidation, exited) = self.observed_generation(&state);
+        desktop_legacy_generation(&state, invalidation, exited).cloned()
     }
 
-    fn is_ready(&self, generation: &DesktopGeneration) -> bool {
-        generation.active() && !child_exited(&self.process, self.fixture_token.is_none())
+    // formal: core — Read the active generation observation before inspecting the child. | desktop_process_identity::desktop_generation_active
+    fn observed_generation(
+        &self,
+        state: &LegacyState,
+    ) -> (Option<std::result::Result<bool, ()>>, bool) {
+        let LegacyState::Ready(generation) = state else {
+            return (None, false);
+        };
+        let invalidation = generation.invalidation_status();
+        let exited = desktop_generation_active(invalidation)
+            && child_exited(
+                &self.process,
+                desktop_observe_legacy_child(&self.fixture_token),
+            );
+        (invalidation, exited)
     }
 
     #[cfg(target_os = "linux")]
@@ -133,17 +143,17 @@ impl LegacyDesktop {
         Start: Future<Output = crate::failure::Result<Option<DesktopProcess>>> + Send + 'static,
     {
         let mut startup = self.startup.lock().await;
-        if startup.is_some()
-            || *self.shutdown.borrow()
-            || !matches!(*self.state.borrow(), LegacyState::Starting)
-        {
+        if matches!(
+            desktop_legacy_launch(&*startup, *self.shutdown.borrow(), &*self.state.borrow()),
+            DesktopLaunchMonitor::Ignore
+        ) {
             return;
         }
         let state = self.state.clone();
         let shutdown = self.shutdown.subscribe();
         let process = Arc::clone(&self.process);
         let fixture_token = self.fixture_token.clone();
-        let watch_child = fixture_token.is_none();
+        let watch_child = desktop_observe_legacy_child(&fixture_token);
         let launch = launch.map(|start| start(self.launch.clone()));
         *startup = Some(tokio::spawn(async move {
             let started = Instant::now();
@@ -283,15 +293,17 @@ async fn wait_for_exit(process: &SyncMutex<Option<DesktopProcess>>, watch_child:
     }
 }
 
+// formal: core — Read the retained native child only when watched and apply its absence or exit. | desktop_process_state::desktop_child_exited
 fn child_exited(process: &SyncMutex<Option<DesktopProcess>>, watch_child: bool) -> bool {
     if !watch_child {
         return false;
     }
-    process
+    let observed = process
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
-        .is_none_or(DesktopProcess::has_exited_unreaped)
+        .map(DesktopProcess::has_exited_unreaped);
+    desktop_child_exited(observed)
 }
 
 fn drop_process(process: &SyncMutex<Option<DesktopProcess>>) {

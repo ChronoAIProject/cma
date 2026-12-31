@@ -1,0 +1,5 @@
+--- a/src/desktop_process/state.rs
++++ b/src/desktop_process/state.rs
+@@ -196,1 +196,1 @@
+-        DesktopSpawnTransition::Release => (Some(1), 0),
++        DesktopSpawnTransition::Release => (Some(2), 0),

@@ -1,0 +1,5 @@
+--- a/src/desktop_process/state.rs
++++ b/src/desktop_process/state.rs
+@@ -60,1 +60,1 @@
+-        LegacyState::Starting => DesktopState::Starting,
++        LegacyState::Starting => DesktopState::Ready,

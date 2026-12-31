@@ -1,0 +1,5 @@
+--- a/src/desktop_process/state_spec.rs
++++ b/src/desktop_process/state_spec.rs
+@@ -34,1 +34,1 @@
+-    !eligible <==> watch is Some
++    !eligible ==> watch is Some
