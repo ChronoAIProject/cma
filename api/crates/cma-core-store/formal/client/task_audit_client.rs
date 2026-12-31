@@ -1,4 +1,5 @@
 use cma_conversation_types::sandbox::agent_io::AgentResponseStatus;
+use cma_core_store::agent_log_codec::turn::LogEvent;
 use cma_core_store::task_audit::{cli_rules::*, cohort_rules::*, evidence_rules::*, rules::*};
 use vstd::prelude::*;
 
@@ -247,15 +248,14 @@ verus! {
         assert(actual == (observed.is_some() && observed.unwrap() == expected));
     }
 
-    fn terminal_kind(event: AuditLogEvent) {
-        let failed = audit_terminal_turn(AuditLogEvent::Failed(42));
-        assert(failed == Some(42u64)); // checks audit_terminal_turn_rule with task_audit_client::terminal_kind in task_audit::all_three_log_terminal_kinds_supply_their_turn
+    fn terminal_kind(event: LogEvent) {
+        let completed = audit_terminal_turn(LogEvent::TurnCompleted(23));
+        let interrupted = audit_terminal_turn(LogEvent::TurnInterrupted(29));
+        let failed = audit_terminal_turn(LogEvent::TurnFailed(42));
+        let started = audit_terminal_turn(LogEvent::TurnStarted(7));
+        assert(completed == Some(23u64) && interrupted == Some(29u64) && failed == Some(42u64) && started is None); // checks audit_terminal_turn_rule with task_audit_client::terminal_kind in task_audit::all_three_log_terminal_kinds_supply_their_turn
         let actual = audit_terminal_turn(event);
-        assert(match actual {
-            None => event == AuditLogEvent::Other,
-            Some(turn) => event == AuditLogEvent::Completed(turn) || event == AuditLogEvent::Interrupted(turn)
-                || event == AuditLogEvent::Failed(turn),
-        });
+        assert(event is Stopped || event is Deleted || event is Other ==> actual is None);
     }
 
     fn dispatch_turn(dispatch: Option<u64>) {

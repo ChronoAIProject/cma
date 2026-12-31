@@ -1,6 +1,6 @@
 --- a/src/task_audit/evidence_rules.rs
 +++ b/src/task_audit/evidence_rules.rs
-@@ -79,4 +79,4 @@
+@@ -80,4 +80,4 @@
          AgentResponseStatus::WaitingAction => AuditStatus::WaitingAction,
 -        AgentResponseStatus::Completed => AuditStatus::Completed,
 -        AgentResponseStatus::Failed => AuditStatus::Failed,

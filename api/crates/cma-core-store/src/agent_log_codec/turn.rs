@@ -123,6 +123,7 @@ pub fn indexed_turn_read(
 
 /// The Agent log events that can carry or end a turn.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum LogEvent {
     TurnStarted(u64),
     TurnCompleted(u64),

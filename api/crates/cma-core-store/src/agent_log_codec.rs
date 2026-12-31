@@ -112,11 +112,17 @@ fn require_turn_coordinates(
     Ok(())
 }
 
-// formal: core — Give the rule the stored event's own kind and turn. | layer2_core AgentLogKind | Every event without a turn meaning is Other. | agent_log_codec::turn::turn_event
+// formal: core — Apply the turn meaning of the stored event. | layer2_core AgentLogKind | The shared translation names the event first. | agent_log_codec::turn::turn_event
 fn turn_event(kind: &AgentLogKind) -> turn::TurnEvent {
+    turn::turn_event(log_event(kind))
+}
+
+/// Name the stored events that start or end a turn. Every other event is `Other`.
+// formal: blocked — Name each stored event kind and keep its own turn. | layer2_core AgentLogKind | The proof cannot read the Layer 2 event type. The test gives every kind its expected name and turn. | agent_log_codec_turn::every_stored_event_kind_keeps_its_own_name_and_turn
+pub fn log_event(kind: &AgentLogKind) -> turn::LogEvent {
     use turn::LogEvent;
 
-    turn::turn_event(match kind {
+    match kind {
         AgentLogKind::TurnStarted { turn_sequence, .. } => LogEvent::TurnStarted(*turn_sequence),
         AgentLogKind::TurnCompleted { turn_sequence } => LogEvent::TurnCompleted(*turn_sequence),
         AgentLogKind::TurnFailed { turn_sequence, .. } => LogEvent::TurnFailed(*turn_sequence),
@@ -126,7 +132,7 @@ fn turn_event(kind: &AgentLogKind) -> turn::TurnEvent {
         AgentLogKind::Stopped { .. } => LogEvent::Stopped,
         AgentLogKind::Deleted => LogEvent::Deleted,
         _ => LogEvent::Other,
-    })
+    }
 }
 
 #[derive(Deserialize)]

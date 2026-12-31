@@ -85,11 +85,12 @@ verus! {
         increment <==> terminal == Some(expected)
     }
 
-    pub open spec fn audit_terminal_turn_rule(event: AuditLogEvent, terminal: Option<u64>) -> bool {
-        match terminal {
-            None => event == AuditLogEvent::Other,
-            Some(turn) => event == AuditLogEvent::Completed(turn) || event == AuditLogEvent::Interrupted(turn)
-                || event == AuditLogEvent::Failed(turn),
+    pub open spec fn audit_terminal_turn_rule(event: LogEvent, terminal: Option<u64>) -> bool {
+        match event {
+            LogEvent::TurnCompleted(turn) => terminal == Some(turn),
+            LogEvent::TurnInterrupted(turn) => terminal == Some(turn),
+            LogEvent::TurnFailed(turn) => terminal == Some(turn),
+            _ => terminal is None,
         }
     }
 

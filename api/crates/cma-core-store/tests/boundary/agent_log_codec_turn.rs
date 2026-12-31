@@ -1,4 +1,4 @@
-use cma_core_store::agent_log_codec::{read_entry, turn_log_document};
+use cma_core_store::agent_log_codec::{log_event, read_entry, turn_log_document};
 use layer2_core::{
     ids::AgentId,
     sandbox::{store::SandboxStoreError, AgentLogEntry, AgentLogKind},
@@ -168,4 +168,20 @@ fn each_stored_event_keeps_its_turn_meaning() {
             assert_eq!(read_entry(&row), expected);
         }
     }
+}
+
+#[test]
+fn every_stored_event_kind_keeps_its_own_name_and_turn() {
+    super::agent_log_events::assert_names(
+        |event| format!("{:?}", log_event(event)),
+        &[
+            ("TurnStarted", "TurnStarted(11)"),
+            ("TurnCompleted", "TurnCompleted(13)"),
+            ("TurnFailed", "TurnFailed(14)"),
+            ("TurnInterrupted", "TurnInterrupted(15)"),
+            ("Stopped", "Stopped"),
+            ("Deleted", "Deleted"),
+        ],
+        "Other",
+    );
 }

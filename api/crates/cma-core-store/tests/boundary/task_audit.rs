@@ -1,3 +1,4 @@
+use cma_core_store::agent_log_codec::turn::LogEvent;
 use cma_core_store::task_audit::{
     cli_rules::*, cohort_rules::*, evidence_rules::*, rules::*, Selection,
 };
@@ -358,13 +359,17 @@ fn terminal_multiplicity_requires_the_exact_turn() {
 
 #[test]
 fn all_three_log_terminal_kinds_supply_their_turn() {
-    assert_eq!(audit_terminal_turn(AuditLogEvent::Completed(23)), Some(23));
-    assert_eq!(
-        audit_terminal_turn(AuditLogEvent::Interrupted(29)),
-        Some(29)
-    );
-    assert_eq!(audit_terminal_turn(AuditLogEvent::Failed(42)), Some(42));
-    assert_eq!(audit_terminal_turn(AuditLogEvent::Other), None);
+    assert_eq!(audit_terminal_turn(LogEvent::TurnCompleted(23)), Some(23));
+    assert_eq!(audit_terminal_turn(LogEvent::TurnInterrupted(29)), Some(29));
+    assert_eq!(audit_terminal_turn(LogEvent::TurnFailed(42)), Some(42));
+    for event in [
+        LogEvent::TurnStarted(7),
+        LogEvent::Stopped,
+        LogEvent::Deleted,
+        LogEvent::Other,
+    ] {
+        assert_eq!(audit_terminal_turn(event), None);
+    }
 }
 
 #[test]

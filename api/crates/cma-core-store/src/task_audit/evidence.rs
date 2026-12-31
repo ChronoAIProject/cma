@@ -3,14 +3,13 @@ use super::{
         audit_agent, audit_agent_query, audit_deferred, audit_dispatch_turn, audit_evidence_source,
         audit_legacy_evidence, audit_legacy_scan, audit_observed_evidence, audit_read_failure,
         audit_response_status, audit_terminal_count, audit_terminal_turn, audit_undispatched,
-        audit_verified_status, AuditEvidenceSource, AuditLogEvent, AuditReadError, LegacyEvidence,
-        LegacyScan,
+        audit_verified_status, AuditEvidenceSource, AuditReadError, LegacyEvidence, LegacyScan,
     },
     measure_evidence_read,
     report::update_count,
     Entry, EvidenceRead, Result,
 };
-use crate::CoreStore;
+use crate::{agent_log_codec::log_event, CoreStore};
 use layer2_core::{
     sandbox::{
         agent_io::{AdmittedAgentCommand, CommandEvidence},
@@ -203,16 +202,9 @@ fn classify_fold(
     }
 }
 
-// formal: core — Find the turn that a stored event ends. | layer2_core AgentLogKind | Every event without a turn ending is Other. | task_audit::evidence_rules::audit_terminal_turn
+// formal: core — Find the turn that a stored event ends. | layer2_core AgentLogKind | The shared translation names the event first. | task_audit::evidence_rules::audit_terminal_turn
 fn ended_turn(kind: &AgentLogKind) -> Option<u64> {
-    audit_terminal_turn(match kind {
-        AgentLogKind::TurnCompleted { turn_sequence } => AuditLogEvent::Completed(*turn_sequence),
-        AgentLogKind::TurnInterrupted { turn_sequence } => {
-            AuditLogEvent::Interrupted(*turn_sequence)
-        }
-        AgentLogKind::TurnFailed { turn_sequence, .. } => AuditLogEvent::Failed(*turn_sequence),
-        _ => AuditLogEvent::Other,
-    })
+    audit_terminal_turn(log_event(kind))
 }
 
 // formal: core — Compare the status that CommandEvidence verifies with the durable status, after a deferred source. | task_audit::evidence_rules::audit_verified_status
