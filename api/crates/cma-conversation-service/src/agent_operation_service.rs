@@ -1,5 +1,6 @@
 use std::sync::Arc;
 use layer2_core::sandbox::agent_io::InterruptTiming;
+use layer2_core::sandbox::model_credit::{require_available, AgentTurnFunding, FundedAgentMessage};
 
 use crate::operation_admission::rules::{
     active_turn, first_message_reservation, message_dispatch, message_status, operation_available,
@@ -10,7 +11,6 @@ use crate::operation_parent::rules::{operation_parent, operation_parent_identity
 
 use crate::{AgentId, Caller, RuntimeCapability};
 
-use super::model_credit::{AgentTurnFunding, FundedAgentMessage};
 use super::store::{
     AgentConversationStore, AgentLogStore, AgentStore, SandboxLifecycleExecutionStore,
     SandboxMutationGuard, SandboxStore,
@@ -136,9 +136,7 @@ impl AgentOperationService {
     }
 
     pub(super) fn require_model_credit(&self) -> Result<(), AgentOperationError> {
-        super::model_credit::require_available(
-            self.model_credit_required && self.funded_message.is_none(),
-        )
+        require_available(self.model_credit_required && self.funded_message.is_none())
     }
 
     // formal: core — Keep the supplied or looked-up parent only when its owner and Sandbox match the Agent. | operation_parent::rules::operation_parent_identity

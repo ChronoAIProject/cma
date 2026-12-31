@@ -1,9 +1,10 @@
-use super::super::agent_io::{AdmittedAgentCommand, AgentCommand};
 use super::super::agent_operation_dispatch::PreparedAgentOperation;
-use super::super::model_credit::funding_phase::{
+use layer2_core::sandbox::agent_io::{command_dispatch_guard, AdmittedAgentCommand, AgentCommand};
+use layer2_core::sandbox::model_credit::funding_phase::{
     current_funded_dispatch, funding_claim_route, FundingClaimRoute, FundingDispatchTarget,
 };
-use super::super::model_credit::{Effect, FundingError};
+use layer2_core::sandbox::model_credit::{Effect, FundingError};
+use layer2_core::sandbox::Sandbox;
 use super::*;
 use crate::operation_funding::rules::{funded_parent, funding_outcome, FundingEvidence, FundingOutcome};
 use layer3_adapter::{AdapterError, ConversationInputGuard, ConversationSendOutcome};
@@ -59,7 +60,7 @@ impl AgentOperationService {
     async fn funding_sandbox(
         &self,
         agent: &Agent,
-    ) -> Result<super::super::Sandbox, AgentOperationError> {
+    ) -> Result<Sandbox, AgentOperationError> {
         SandboxStore::get_sandbox(self.store.as_ref(), &agent.sandbox_id)
             .await
             .map_err(operation_store_error)?
@@ -109,12 +110,12 @@ impl AgentOperationService {
                 .await
                 .map_err(|_| FundingError::Unavailable)?;
             if let Some(authority) = &self.execution_authority {
-                super::super::agent_io::execution_dispatch::CommandDispatchGuard {
-                    authority: authority.clone(),
-                    target: prepared.target.clone(),
-                    operation_sequence: prepared.operation_sequence,
-                    turn_sequence: prepared.turn_sequence,
-                }
+                command_dispatch_guard(
+                    authority.clone(),
+                    prepared.target.clone(),
+                    prepared.operation_sequence,
+                    prepared.turn_sequence,
+                )
                 .check()
                 .await
                 .map_err(|_| FundingError::BindingChanged)?;

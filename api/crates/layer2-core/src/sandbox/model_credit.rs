@@ -11,14 +11,16 @@ use serde::{Deserialize, Serialize};
 
 mod agent;
 pub mod funding_phase;
-pub(in crate::sandbox) use agent::FundedAgentMessage;
+#[doc(hidden)]
+pub use agent::FundedAgentMessage;
 pub use agent::{AgentModelGateway, AgentTurnFunding, ModelPhaseRequest};
 use funding_phase::{checkpoint_advanced, dispatch_readback, DispatchReadback};
 pub use funding_phase::{Effect, PhaseState};
 
 /// No deployed adapter currently certifies the payer and bounds each phase.
 /// Existing integrations may continue using the default, unfenced path.
-pub(super) fn require_available(required: bool) -> Result<(), super::AgentOperationError> {
+#[doc(hidden)]
+pub fn require_available(required: bool) -> Result<(), super::AgentOperationError> {
     if required {
         return Err(super::AgentOperationError::ModelFundingUnsupported);
     }
