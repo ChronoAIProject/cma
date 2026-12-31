@@ -1,0 +1,5 @@
+--- a/src/slot_custody/custody_plan.rs
++++ b/src/slot_custody/custody_plan.rs
+@@ -42,1 +42,1 @@
+-        Some(code) if code >= EXIT_NOT_STARTED => Some(code - EXIT_NOT_STARTED),
++        Some(code) if code > EXIT_NOT_STARTED => Some(code - EXIT_NOT_STARTED),

@@ -1,0 +1,5 @@
+--- a/src/slot_custody/custody_plan_spec.rs
++++ b/src/slot_custody/custody_plan_spec.rs
+@@ -69,1 +69,1 @@
+-        &&& error is None ==> next is ObserveError
++        &&& true

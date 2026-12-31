@@ -1,0 +1,5 @@
+--- a/src/slot_custody/custody_plan.rs
++++ b/src/slot_custody/custody_plan.rs
+@@ -170,1 +170,1 @@
+-            None => CustodianReap::ObserveError,
++            None => CustodianReap::Refuse,

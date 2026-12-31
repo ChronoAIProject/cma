@@ -1,0 +1,5 @@
+--- a/src/slot_custody/custody_plan_spec.rs
++++ b/src/slot_custody/custody_plan_spec.rs
+@@ -23,1 +23,1 @@
+-    &&& program matches CustodianProgram::Refuse(error) ==> observed matches Err((kind, original)) && kind != missing && error == original
++    &&& program matches CustodianProgram::Refuse(_) ==> observed is Err

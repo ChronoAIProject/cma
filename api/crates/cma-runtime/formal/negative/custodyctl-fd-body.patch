@@ -1,0 +1,5 @@
+--- a/src/slot_custody/custody_plan.rs
++++ b/src/slot_custody/custody_plan.rs
+@@ -218,1 +218,1 @@
+-    if native >= 0 {
++    if native > 0 {

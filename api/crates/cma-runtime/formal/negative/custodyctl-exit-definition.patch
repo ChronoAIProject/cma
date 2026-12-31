@@ -1,0 +1,5 @@
+--- a/src/slot_custody/custody_plan_spec.rs
++++ b/src/slot_custody/custody_plan_spec.rs
+@@ -5,1 +5,1 @@
+-    &&& (closed is NotEmptied) <==> code == Some(70)
++    &&& true

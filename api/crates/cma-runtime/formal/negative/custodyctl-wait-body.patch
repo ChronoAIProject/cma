@@ -1,0 +1,5 @@
+--- a/src/slot_custody/custody_plan.rs
++++ b/src/slot_custody/custody_plan.rs
+@@ -131,1 +131,1 @@
+-    matches!(observed, Ok((false, false)))
++    matches!(observed, Ok((false, _)))

@@ -14,6 +14,11 @@ use std::time::Duration;
 
 use super::not_started_status;
 use super::tree::{self, Bounds, ProcessControl, Tree};
+use cma_runtime::slot_custody_plan::{
+    custodian_launch, custodian_poll_timeout, custodian_reap, custodian_signal_flags,
+    custodian_signal_handlers, custodian_signal_wake, custodian_stdio, custodian_subreaper,
+    custodian_wait, custodian_zero_status, CustodianReap,
+};
 
 /// `CUSTODIAN_CLOSE` in the supervisor allows for the grace and kill bounds.
 const BOUNDS: Bounds = Bounds {
@@ -28,6 +33,7 @@ static WAKE: AtomicI32 = AtomicI32::new(-1);
 static TERMINATE: AtomicBool = AtomicBool::new(false);
 static IMMEDIATE: AtomicBool = AtomicBool::new(false);
 
+// formal: core — Continue monitoring only while the native reap observes a live program and children. | slot_custody_plan::custodian_wait
 pub(super) fn run(program: &OsStr, args: &[OsString], scrub: &[String]) -> i32 {
     let wake = match become_subreaper().and_then(|()| install_handlers()) {
         Ok(wake) => wake,
@@ -54,10 +60,9 @@ pub(super) fn run(program: &OsStr, args: &[OsString], scrub: &[String]) -> i32 {
         wake,
     };
     loop {
-        match reap_children(program) {
-            Ok(reaped) if !reaped.watched && !reaped.empty => {}
-            // The program has exited, or reaping can no longer be trusted.
-            _ => break,
+        let observed = reap_children(program).map(|reaped| (reaped.watched, reaped.empty));
+        if !custodian_wait(observed) {
+            break;
         }
         if TERMINATE.load(Ordering::SeqCst) {
             break;
@@ -69,29 +74,35 @@ pub(super) fn run(program: &OsStr, args: &[OsString], scrub: &[String]) -> i32 {
 
 /// Orphans anywhere below this process are reparented to it, so no child
 /// left means no descendant left.
+// formal: core — Set the native subreaper and confirm its observed flag. | slot_custody_plan::custodian_subreaper
 fn become_subreaper() -> io::Result<()> {
-    if unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) } != 0 {
+    // PR_SET_CHILD_SUBREAPER(2const) returns zero when the setting is applied.
+    let status = unsafe { libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) };
+    if !custodian_zero_status(status as isize) {
         return Err(io::Error::last_os_error());
     }
     let mut enabled: libc::c_int = 0;
-    if unsafe { libc::prctl(libc::PR_GET_CHILD_SUBREAPER, &mut enabled) } != 0 || enabled != 1 {
+    // PR_GET_CHILD_SUBREAPER(2const) writes the retained setting and returns zero.
+    let status = unsafe { libc::prctl(libc::PR_GET_CHILD_SUBREAPER, &mut enabled) };
+    if !custodian_subreaper(status, enabled) {
         return Err(io::Error::other("child subreaper was not retained"));
     }
     Ok(())
 }
 
+// formal: core — Set the selected flags and notify the retained wake descriptor. | slot_custody_plan::custodian_signal_flags
 extern "C" fn on_signal(signal: libc::c_int) {
     // SAFETY: errno is thread-local and restored before returning.
     let errno = unsafe { *libc::__errno_location() };
-    if signal == libc::SIGUSR1 {
+    // signal(7) identifies SIGUSR1 and SIGCHLD; their close meaning is local.
+    let flags = custodian_signal_flags(signal, libc::SIGUSR1, libc::SIGCHLD);
+    if flags.end_grace {
         IMMEDIATE.store(true, Ordering::SeqCst);
     }
-    if signal != libc::SIGCHLD {
+    if flags.close {
         TERMINATE.store(true, Ordering::SeqCst);
     }
-    let fd = WAKE.load(Ordering::SeqCst);
-    if fd >= 0 {
-        let byte = 1_u8;
+    if let Some((fd, byte)) = custodian_signal_wake(WAKE.load(Ordering::SeqCst)) {
         // SAFETY: write is async-signal-safe. A full pipe already wakes the loop.
         unsafe { libc::write(fd, std::ptr::addr_of!(byte).cast(), 1) };
     }
@@ -100,6 +111,7 @@ extern "C" fn on_signal(signal: libc::c_int) {
 }
 
 /// Returns the read end of the wake pipe.
+// formal: core — Install the selected handlers in order on the retained wake pipe. | slot_custody_plan::custodian_signal_handlers
 fn install_handlers() -> io::Result<OwnedFd> {
     let mut fds = [0; 2];
     // SAFETY: pipe2 writes two new descriptors into the array.
@@ -111,15 +123,18 @@ fn install_handlers() -> io::Result<OwnedFd> {
     // The handler writes through this descriptor until the process exits.
     WAKE.store(write.into_raw_fd(), Ordering::SeqCst);
     let handler = on_signal as extern "C" fn(libc::c_int) as *const () as libc::sighandler_t;
-    for (signal, flags) in [
-        (libc::SIGCHLD, libc::SA_NOCLDSTOP),
-        (libc::SIGTERM, 0),
-        (libc::SIGUSR1, 0),
-    ] {
+    // sigaction(2) defines SA_RESTART and SA_NOCLDSTOP.
+    for (signal, flags) in custodian_signal_handlers(
+        libc::SIGCHLD,
+        libc::SIGTERM,
+        libc::SIGUSR1,
+        libc::SA_RESTART,
+        libc::SA_NOCLDSTOP,
+    ) {
         // SAFETY: an all-zero sigaction is valid before its fields are set.
         let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
         action.sa_sigaction = handler;
-        action.sa_flags = libc::SA_RESTART | flags;
+        action.sa_flags = flags;
         // SAFETY: the handler touches only atomics, errno and write(2).
         let installed = unsafe {
             libc::sigemptyset(&mut action.sa_mask);
@@ -137,10 +152,12 @@ fn install_handlers() -> io::Result<OwnedFd> {
 /// child handle is never waited on. The program leads its own process group
 /// in the custodian's session: a signal addressed to the custodian's group
 /// then reaches only the custodian, which closes the tree in order.
+// formal: core — Start the exact program and arguments in the selected group. | slot_custody_plan::custodian_launch
 fn start(program: &OsStr, args: &[OsString], scrub: &[String]) -> io::Result<i32> {
-    let mut command = std::process::Command::new(program);
-    command.args(args).process_group(0);
-    for name in scrub {
+    let plan = custodian_launch(program, args, scrub);
+    let mut command = std::process::Command::new(plan.program);
+    command.args(plan.args).process_group(plan.group);
+    for name in plan.scrub {
         command.env_remove(name);
     }
     command
@@ -148,12 +165,14 @@ fn start(program: &OsStr, args: &[OsString], scrub: &[String]) -> io::Result<i32
         .and_then(|child| i32::try_from(child.id()).map_err(io::Error::other))
 }
 
+// formal: core — Release only the selected descriptors using the selected device. | slot_custody_plan::custodian_stdio
 fn detach_stdio() -> io::Result<()> {
+    let plan = custodian_stdio();
     let null = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open("/dev/null")?;
-    for target in 0..=2 {
+        .read(plan.read)
+        .write(plan.write)
+        .open(plan.path)?;
+    for target in plan.descriptors {
         // SAFETY: dup2 replaces one standard descriptor of this process.
         if unsafe { libc::dup2(null.as_raw_fd(), target) } == -1 {
             return Err(io::Error::last_os_error());
@@ -168,32 +187,44 @@ struct Reaped {
 }
 
 /// Reap every child that has exited, adopted orphans included.
+// formal: core — Keep the watched child state and apply the observed native wait result. | slot_custody_plan::custodian_reap
 fn reap_children(watched: i32) -> io::Result<Reaped> {
     let mut seen = false;
     loop {
         let mut status = 0;
         // SAFETY: waitpid writes one status word for the child it reaps.
         let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG | libc::__WALL) };
-        if pid > 0 {
-            seen |= pid == watched;
-            continue;
+        // waitpid(2) distinguishes ECHILD from EINTR once the native call fails.
+        let mut action = custodian_reap(pid, watched, seen, None, libc::ECHILD, libc::EINTR);
+        let mut error = None;
+        if matches!(action, CustodianReap::ObserveError) {
+            let observed = io::Error::last_os_error();
+            action = custodian_reap(
+                pid,
+                watched,
+                seen,
+                Some(observed.raw_os_error()),
+                libc::ECHILD,
+                libc::EINTR,
+            );
+            error = Some(observed);
         }
-        if pid == 0 {
-            return Ok(Reaped {
-                watched: seen,
-                empty: false,
-            });
-        }
-        let error = io::Error::last_os_error();
-        match error.raw_os_error() {
-            Some(libc::ECHILD) => {
+        match action {
+            CustodianReap::CheckAgain(watched) => seen = watched,
+            CustodianReap::ChildrenRunning(watched) => {
                 return Ok(Reaped {
-                    watched: seen,
+                    watched,
+                    empty: false,
+                })
+            }
+            CustodianReap::Empty(watched) => {
+                return Ok(Reaped {
+                    watched,
                     empty: true,
                 })
             }
-            Some(libc::EINTR) => {}
-            _ => return Err(error),
+            CustodianReap::Refuse => return Err(error.expect("observed waitpid error")),
+            CustodianReap::ObserveError => unreachable!("waitpid error was just observed"),
         }
     }
 }
@@ -216,7 +247,7 @@ impl Tree for LiveTree {
     }
 
     fn pause(&mut self, limit: Duration) -> bool {
-        let timeout = i32::try_from(limit.as_millis().max(1)).unwrap_or(i32::MAX);
+        let timeout = custodian_poll_timeout(limit.as_millis());
         let mut ready = libc::pollfd {
             fd: self.wake.as_raw_fd(),
             events: libc::POLLIN,

@@ -62,3 +62,5 @@ pub mod desktop_legacy_plan;
 #[path = "desktop_process/supervision_plan.rs"]
 pub mod desktop_supervision_plan;
 pub mod slot_purge_plan;
+#[path = "slot_custody/custody_plan.rs"]
+pub mod slot_custody_plan;

@@ -16,6 +16,15 @@ use std::os::unix::process::ExitStatusExt as _;
 use std::process::ExitStatus;
 
 use crate::writer_process::slot_process_group::SlotCloseError;
+#[cfg(test)]
+use cma_runtime::slot_custody_plan::EXIT_NOT_STARTED;
+use cma_runtime::slot_custody_plan::{
+    custodian_descriptor, custodian_exit, custodian_failure_status, custodian_not_started,
+    custodian_pidfd_gone, custodian_zero_status, CustodianExit,
+};
+#[cfg(not(test))]
+use cma_runtime::slot_custody_plan::{custodian_program, CustodianProgram};
+pub(crate) use cma_runtime::slot_custody_plan::{EXIT_CLOSED, EXIT_NOT_EMPTIED};
 
 #[path = "slot_custodian_process.rs"]
 mod process;
@@ -26,14 +35,6 @@ pub(crate) const COMMAND: &str = "--agent-slot-custodian";
 const PROGRAM_ENV: &str = "CMA_SLOT_CUSTODIAN_PROGRAM";
 const ARGC_ENV: &str = "CMA_SLOT_CUSTODIAN_ARGC";
 const ARG_ENV_PREFIX: &str = "CMA_SLOT_CUSTODIAN_ARG_";
-/// No descendant remains.
-pub(crate) const EXIT_CLOSED: i32 = 0;
-/// The close bound passed while a descendant still existed.
-pub(crate) const EXIT_NOT_EMPTIED: i32 = 70;
-/// The program was never started, so no descendant exists. The failure's
-/// errno is added when the sum stays below 256; otherwise it is unknown.
-pub(crate) const EXIT_NOT_STARTED: i32 = 150;
-
 /// The Agent program, passed through the environment so that the
 /// custodian's own argument list never names it.
 struct Delegated {
@@ -64,11 +65,15 @@ pub(crate) fn command() -> io::Result<tokio::process::Command> {
 
 /// The image's pinned supervisor binary. Under a binfmt translator such as
 /// Rosetta, `/proc/self/exe` names the translator instead.
+// formal: core — Fall back to the current executable only on a missing pinned binary. | slot_custody_plan::custodian_program
 #[cfg(not(test))]
 fn executable() -> io::Result<std::path::PathBuf> {
-    match std::fs::canonicalize(cma_runtime_wire::runtime::DEFAULT_SUPERVISOR_PROGRAM) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => std::env::current_exe(),
-        resolved => resolved,
+    let observed = std::fs::canonicalize(cma_runtime_wire::runtime::DEFAULT_SUPERVISOR_PROGRAM)
+        .map_err(|error| (error.kind() as u32, error));
+    match custodian_program(observed, io::ErrorKind::NotFound as u32) {
+        CustodianProgram::Resolved(program) => Ok(program),
+        CustodianProgram::CurrentExecutable => std::env::current_exe(),
+        CustodianProgram::Refuse(error) => Err(error),
     }
 }
 
@@ -119,15 +124,13 @@ impl CustodianHandle {
 
 /// In session containment the custodian's wait status alone proves whether
 /// any process of the slot remains.
+// formal: core — Interpret the exact exit status of the retained custodian. | slot_custody_plan::custodian_exit
 pub(crate) fn closed(status: ExitStatus) -> Result<(), SlotCloseError> {
-    match (status.code(), status.signal()) {
-        (Some(EXIT_CLOSED), _) => Ok(()),
-        (Some(EXIT_NOT_EMPTIED), _) => Err(SlotCloseError::NotEmptied),
-        (Some(code), _) if code >= EXIT_NOT_STARTED => Ok(()),
-        // The custodian handles both before it starts the program, so their
-        // default action can only have ended it while it had no child.
-        (_, Some(libc::SIGTERM | libc::SIGUSR1)) => Ok(()),
-        _ => {
+    // signal(7) defines the two signals handled before the program starts.
+    match custodian_exit(status.code(), status.signal(), libc::SIGTERM, libc::SIGUSR1) {
+        CustodianExit::Closed => Ok(()),
+        CustodianExit::NotEmptied => Err(SlotCloseError::NotEmptied),
+        CustodianExit::CustodyLost => {
             let detail = format!("agent slot custodian ended with {status}");
             Err(SlotCloseError::CustodyLost(detail))
         }
@@ -136,16 +139,14 @@ pub(crate) fn closed(status: ExitStatus) -> Result<(), SlotCloseError> {
 
 /// The errno of a program the custodian could not start, `Some(0)` when it
 /// is unknown, or `None` when the program was started.
+// formal: core — Decode the custodian's original pre-launch status range. | slot_custody_plan::custodian_not_started
 pub(crate) fn not_started(status: ExitStatus) -> Option<i32> {
-    let code = status.code().filter(|code| *code >= EXIT_NOT_STARTED)?;
-    Some(code - EXIT_NOT_STARTED)
+    custodian_not_started(status.code())
 }
 
+// formal: core — Encode the observed errno only when it fits the original exit range. | slot_custody_plan::custodian_failure_status
 fn not_started_status(error: &io::Error) -> i32 {
-    match error.raw_os_error() {
-        Some(errno) if (1..256 - EXIT_NOT_STARTED).contains(&errno) => EXIT_NOT_STARTED + errno,
-        _ => EXIT_NOT_STARTED,
-    }
+    custodian_failure_status(error.raw_os_error())
 }
 
 /// Entry point of the custodian command; returns its exit status.
@@ -182,22 +183,25 @@ fn delegated() -> Result<Delegated, String> {
 }
 
 /// `None` when no process holds `pid`.
+// formal: core — Pin the original PID and preserve its checked missing result. | slot_custody_plan::custodian_pidfd_gone
 fn open_pidfd(pid: i32) -> io::Result<Option<OwnedFd>> {
     // SAFETY: pidfd_open takes an integer PID and flags and returns a new fd.
     let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as i32;
-    if fd < 0 {
+    let Some(fd) = custodian_descriptor(fd) else {
         let error = io::Error::last_os_error();
-        return if error.raw_os_error() == Some(libc::ESRCH) {
+        // pidfd_open(2) reports ESRCH when the PID no longer exists.
+        return if custodian_pidfd_gone(error.raw_os_error(), libc::ESRCH) {
             Ok(None)
         } else {
             Err(error)
         };
-    }
+    };
     // SAFETY: pidfd_open returned a new fd owned by the caller.
     Ok(Some(unsafe { OwnedFd::from_raw_fd(fd) }))
 }
 
 /// `false` when the pinned process has already exited.
+// formal: core — Return the checked result of the signal on the retained descriptor. | slot_custody_plan::custodian_zero_status
 fn send_signal(pidfd: &OwnedFd, signal: i32) -> io::Result<bool> {
     // SAFETY: the open fd identifies one process. No siginfo payload is sent.
     let result = unsafe {
@@ -209,11 +213,12 @@ fn send_signal(pidfd: &OwnedFd, signal: i32) -> io::Result<bool> {
             0,
         )
     };
-    if result == 0 {
+    // pidfd_send_signal(2) returns zero on success and ESRCH for an exited target.
+    if custodian_zero_status(result as isize) {
         return Ok(true);
     }
     let error = io::Error::last_os_error();
-    if error.raw_os_error() == Some(libc::ESRCH) {
+    if custodian_pidfd_gone(error.raw_os_error(), libc::ESRCH) {
         Ok(false)
     } else {
         Err(error)

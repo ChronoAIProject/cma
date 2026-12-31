@@ -1,0 +1,5 @@
+--- a/src/slot_custody/custody_plan.rs
++++ b/src/slot_custody/custody_plan.rs
+@@ -70,1 +70,1 @@
+-        Err((kind, _)) if kind == missing => CustodianProgram::CurrentExecutable,
++        Err((kind, _)) if kind != missing => CustodianProgram::CurrentExecutable,

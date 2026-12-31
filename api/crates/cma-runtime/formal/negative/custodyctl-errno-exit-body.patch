@@ -1,0 +1,5 @@
+--- a/src/slot_custody/custody_plan.rs
++++ b/src/slot_custody/custody_plan.rs
+@@ -50,1 +50,1 @@
+-        Some(errno) if errno > 0 && errno < 256 - EXIT_NOT_STARTED => EXIT_NOT_STARTED + errno,
++        Some(errno) if errno > 0 && errno < 255 - EXIT_NOT_STARTED => EXIT_NOT_STARTED + errno,

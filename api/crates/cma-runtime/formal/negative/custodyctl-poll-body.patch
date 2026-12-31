@@ -1,0 +1,5 @@
+--- a/src/slot_custody/custody_plan.rs
++++ b/src/slot_custody/custody_plan.rs
+@@ -139,1 +139,1 @@
+-        i32::MAX
++        i32::MAX - 1

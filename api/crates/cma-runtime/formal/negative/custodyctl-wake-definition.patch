@@ -1,0 +1,5 @@
+--- a/src/slot_custody/custody_plan_spec.rs
++++ b/src/slot_custody/custody_plan_spec.rs
+@@ -41,1 +41,1 @@
+-    &&& wake matches Some((pipe, byte)) ==> pipe == fd && byte == 1
++    &&& true

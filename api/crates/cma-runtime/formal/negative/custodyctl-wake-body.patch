@@ -1,0 +1,5 @@
+--- a/src/slot_custody/custody_plan.rs
++++ b/src/slot_custody/custody_plan.rs
+@@ -102,1 +102,1 @@
+-    if fd >= 0 {
++    if fd > 0 {

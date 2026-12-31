@@ -1,0 +1,5 @@
+--- a/src/slot_custody/custody_plan_spec.rs
++++ b/src/slot_custody/custody_plan_spec.rs
+@@ -45,1 +45,1 @@
+-    &&& plan@[0] == (child, restart | no_child_stop)
++    &&& true

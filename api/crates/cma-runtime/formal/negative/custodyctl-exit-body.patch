@@ -1,0 +1,5 @@
+--- a/src/slot_custody/custody_plan.rs
++++ b/src/slot_custody/custody_plan.rs
+@@ -32,1 +32,1 @@
+-        (Some(EXIT_NOT_EMPTIED), _) => CustodianExit::NotEmptied,
++        (Some(EXIT_NOT_EMPTIED), _) => CustodianExit::Closed,
