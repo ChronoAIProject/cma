@@ -1,0 +1,5 @@
+--- a/src/poke_outbound_policy_spec.rs
++++ b/src/poke_outbound_policy_spec.rs
+@@ -35,1 +35,1 @@
+-    delivered <==> status == 204
++    delivered ==> status == 204

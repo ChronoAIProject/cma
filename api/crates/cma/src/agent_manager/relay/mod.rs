@@ -127,6 +127,7 @@ mod relay_diagnostics;
 pub(crate) use live::admitted_observation;
 mod maintenance;
 mod observation;
+#[path = "poke_port.rs"]
 mod poke;
 pub(crate) use poke::{
     PreparedPickup, RuntimeUpdateAdmissionHint, RuntimeUpdateHandoff, WakeAfterCommit,

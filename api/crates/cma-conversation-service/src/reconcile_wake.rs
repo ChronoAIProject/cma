@@ -73,10 +73,10 @@ pub fn enqueue(
 
 /// Release the exact pending key and keep a cooldown only after transport was attempted.
 // formal: core — An attempted send retains the key until the checked strict deadline. | scheduler_pickup::queue_backoff_pending
-pub fn complete(
-    pending: &mut BTreeSet<ReconcileKey>,
-    recent: &mut BTreeMap<ReconcileKey, Instant>,
-    key: &ReconcileKey,
+pub fn complete<K: Clone + Ord>(
+    pending: &mut BTreeSet<K>,
+    recent: &mut BTreeMap<K, Instant>,
+    key: &K,
     attempted: bool,
     repeat_interval: Duration,
 ) {

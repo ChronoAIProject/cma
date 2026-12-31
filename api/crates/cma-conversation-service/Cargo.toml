@@ -49,8 +49,23 @@ draft = false
 check = "exports"
 text = "Preserve the exact deadline of a recent WarmPool poke."
 items = [
+    "poke_outbound",
+    "poke_outbound::Hint",
+    "poke_outbound::Hint::shard_id",
+    "poke_outbound::PokeKey",
+    "poke_outbound::QueueResult",
+    "poke_outbound::QueueResult::Queued",
+    "poke_outbound::QueueResult::Queued::delay_until",
+    "poke_outbound::QueueResult::Coalesced",
+    "poke_outbound::QueueResult::RateLimited",
+    "poke_outbound::QueueResult::Full",
+    "poke_outbound::enqueue",
+    "prepared_wake_policy::WakeRoute::label",
+    "prepared_wake_policy::WakeRoute::into_owned",
     "poke_outbound_policy",
     "poke_outbound_policy::poke_recent_wake",
+    "poke_outbound_policy::poke_route",
+    "poke_outbound_policy::poke_delivered",
 ]
 
 [[package.metadata.cma.does]]

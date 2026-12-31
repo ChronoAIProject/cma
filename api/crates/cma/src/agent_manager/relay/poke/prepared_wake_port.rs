@@ -6,10 +6,10 @@ use std::sync::{
 use cma_conversation_service::prepared_wake;
 #[cfg(test)]
 use cma_conversation_service::prepared_wake_policy::MAX_HELD;
-use cma_conversation_service::prepared_wake_policy::{prepared_wake_route, WakePlan, WakeRoute};
+use cma_conversation_service::prepared_wake_policy::{prepared_wake_route, WakePlan};
 use layer2_core::warm_pool::WarmPoolLane;
 
-use super::{record, Routed, WakeAfterCommit, WorkKind};
+use super::{record, WakeAfterCommit, WorkKind};
 use crate::store::native_prepared::{PreparedConsumption, PreparedConsumptionSink, PreparedWake};
 
 #[derive(Default)]
@@ -66,7 +66,7 @@ impl WakeAfterCommit {
     /// Route a receipt this member's worker does not own to the current owner.
     fn reroute_prepared(&self, wake: PreparedWake) {
         let routed = self.resolve(wake.consumption.lane.shard_id());
-        match prepared_wake_route(wake_route(routed)) {
+        match prepared_wake_route(routed) {
             WakePlan::Forward(target) => self.forward_prepared(target, wake, "owner_changed"),
             // A pass that does not own the lane must not spin on it.
             WakePlan::Hold { .. } => self.hold(wake, false, "handoff_full"),
@@ -80,7 +80,7 @@ impl PreparedConsumptionSink for WakeAfterCommit {
         let routed = self.resolve(wake.consumption.lane.shard_id());
         let label = routed.label();
         wake.log_committed(label);
-        match prepared_wake_route(wake_route(routed)) {
+        match prepared_wake_route(routed) {
             WakePlan::Forward(target) => self.forward_prepared(target, wake, "commit"),
             WakePlan::Hold { notify: true, .. } => {
                 self.hold(wake, true, "handoff_full");
@@ -96,16 +96,6 @@ impl PreparedConsumptionSink for WakeAfterCommit {
                 self.hold(wake, false, "handoff_full");
             }
         }
-    }
-}
-
-fn wake_route(routed: Routed) -> WakeRoute<String> {
-    match routed {
-        Routed::Local => WakeRoute::Local,
-        Routed::Peer(peer) => WakeRoute::Peer(peer),
-        Routed::NoOwner => WakeRoute::NoOwner,
-        Routed::NoCurrentView => WakeRoute::NoCurrentView,
-        Routed::Unrouted => WakeRoute::Unrouted,
     }
 }
 
