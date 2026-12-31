@@ -1,6 +1,7 @@
 //! The program services behind the Runner's ownership store.
 
 use super::*;
+use crate::binding_diagnostics::{MemberPage, MembershipSource};
 use crate::store::{
     member_write_diagnostics::MemberWrite as WriteTrace,
     transaction_terminal::{
@@ -13,9 +14,16 @@ use cma_operation_runner::agent_ownership::{
     acquisition_ops::AcquisitionCasOutcome,
     failure_record,
     membership_lifecycle::LifecycleCollections,
-    store::{FenceRefusal, MemberWrite, OwnershipSession},
+    store::{
+        member_view::{check_member_pair, observe_member_page, observed_owners, Unobserved},
+        FenceRefusal, MemberWrite, OwnershipSession,
+    },
+};
+use layer2_core::binding_diagnostics::{
+    BindingDiagnosticsError, MAX_HOLDS_PER_REPORTER, MAX_REPORTERS,
 };
 use layer2_core::sandbox::agent_io::InterruptBindReject;
+use layer2_core::SubjectId;
 use mongodb::{
     bson::Bson,
     error::{Error, Result as MongoResult},
@@ -23,9 +31,54 @@ use mongodb::{
     Database, IndexModel,
 };
 use std::{
+    collections::BTreeMap,
     fs::OpenOptions,
     future::{Future, IntoFuture},
 };
+
+/// The holds that every reporter together may name.
+pub(super) const MAX_HOLDS: usize = MAX_REPORTERS * MAX_HOLDS_PER_REPORTER;
+
+#[async_trait::async_trait]
+impl MembershipSource for MongoSandboxStore {
+    // formal: core — Project the exact bounded member page into the application port. | agent_ownership::member_view_rules::member_observation_source
+    async fn list(&self) -> Result<MemberPage, BindingDiagnosticsError> {
+        let page = observe_member_page(self.agent_ownership.as_deref(), MAX_REPORTERS)
+            .await
+            .map_err(unavailable_view)?;
+        Ok(MemberPage {
+            members: page.members,
+            truncated: page.truncated,
+        })
+    }
+
+    // formal: core — Supply the configured Store and the original member IDs to the read-only member check. | agent_ownership::member_view_rules::member_observation_source
+    async fn check(&self, sender: &str, recipient: &str) -> Result<(), BindingDiagnosticsError> {
+        check_member_pair(self.agent_ownership.as_deref(), sender, recipient)
+            .await
+            .map_err(unavailable_view)
+    }
+
+    // formal: core — Supply the original collection, cap and schema check to the bounded owner read. | agent_ownership::member_view_rules::owner_row_counts
+    async fn current_owners(
+        &self,
+        ids: &[SandboxId],
+    ) -> Result<BTreeMap<SandboxId, SubjectId>, BindingDiagnosticsError> {
+        observed_owners(
+            &self.sandboxes,
+            ids,
+            MAX_HOLDS,
+            super::super::work_schema::require,
+        )
+        .await
+        .map_err(unavailable_view)
+    }
+}
+
+// formal: no decision — Return the application port's fixed unavailability error.
+fn unavailable_view(_: Unobserved) -> BindingDiagnosticsError {
+    BindingDiagnosticsError::Unavailable
+}
 
 impl OwnershipSession for GuardedSession {
     type StoreError = SandboxStoreError;

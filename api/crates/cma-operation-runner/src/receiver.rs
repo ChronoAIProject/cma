@@ -1867,6 +1867,30 @@ pub fn image_update_replacement_generation(
     }
 }
 
+/// Rule — An image update replacement may read the Home identity only for the exact runtime and Sandbox IDs.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_replacement_ids_result(expected, observed, result)))]
+pub fn image_update_replacement_ids_match(
+    expected: (&str, &str),
+    observed: (&str, &str),
+) -> bool {
+    expected.0 == observed.0 && expected.1 == observed.1
+}
+
+/// Rule — An image update replacement must keep the observed Home, differ from the prior boot, and use the selected generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_replacement_receipt_result(home, prior_boot, boot, generation, result)))]
+pub fn image_update_replacement_receipt_matches(
+    home: (&str, &str),
+    prior_boot: Option<&str>,
+    boot: &str,
+    generation: (u64, u64),
+) -> bool {
+    let previous_boot = match prior_boot {
+        Some(previous) => previous == boot,
+        None => false,
+    };
+    home.0 == home.1 && !previous_boot && generation.0 == generation.1
+}
+
 /// Rule — An image update grant names a nonzero original generation or the exact generation of its current leg.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures image_update_grant_generation_result(phase, target, observed, result)))]
 pub fn image_update_grant_generation_matches(

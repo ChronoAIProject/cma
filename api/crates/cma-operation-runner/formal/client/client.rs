@@ -19,6 +19,28 @@ include!("routing_client.rs");
 
 verus! {
 
+pub fn check_connection_page_read(limit: u16, maximum: u16, buckets: Option<&[u16]>) {
+    let empty: &[u16] = &[];
+    let scoped = connection_page_read(1, 9, Some(empty));
+    assert(scoped is Empty); // checks connection_page_read_result with check_connection_page_read in writer::connection_page_keeps_shard_and_lookahead
+    let invalid = connection_page_read(0, 9, Some(empty));
+    assert(invalid is Invalid);
+    let fleet = connection_page_read(u16::MAX, u16::MAX, None);
+    assert(fleet matches ConnectionPageRead::Read { buckets: None, row_limit: 65_536 });
+    let actual = connection_page_read(limit, maximum, buckets);
+    assert(actual matches ConnectionPageRead::Read { buckets: observed, row_limit }
+        ==> observed == buckets && row_limit as int == (limit as int) + 1);
+}
+
+pub fn check_connection_page_has_more(rows: usize, limit: u16) {
+    let equal = connection_page_has_more(2, 2);
+    assert(!equal); // checks connection_page_has_more_result with check_connection_page_has_more in writer::connection_page_keeps_shard_and_lookahead
+    let extra = connection_page_has_more(3, 2);
+    assert(extra);
+    let actual = connection_page_has_more(rows, limit);
+    assert(rows as int > limit as int ==> actual);
+}
+
 pub fn check_workspace_probe(observation: WorkspaceProbe) {
     let present = WorkspaceProbe {
         operation_present: true,

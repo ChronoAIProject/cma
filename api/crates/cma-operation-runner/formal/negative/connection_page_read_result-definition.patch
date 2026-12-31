@@ -1,0 +1,7 @@
+--- a/src/discovery_spec.rs
++++ b/src/discovery_spec.rs
+@@ -13,2 +13,2 @@
+-    &&& (result is Invalid <==> !bounded)
+-    &&& (result is Empty <==> bounded && empty)
++    &&& (!bounded ==> result is Invalid)
++    &&& (result is Empty ==> bounded && empty)

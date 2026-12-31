@@ -1,6 +1,7 @@
 use cma_operation_runner::receiver::{provider_object_frame_matches, receiver_claim_context_matches, ReceiverQuiescence, ReceiverResource};
 use cma_operation_runner::receiver::{
     active_receiver_parent, cold_native_handle_matches, retained_sandbox_receiver,
+    image_update_replacement_ids_match, image_update_replacement_receipt_matches,
 };
 use cma_operation_runner::receiver::{native_claim_request_ids_match, NativeClaimRequestIds};
 use cma_operation_runner::receiver::{native_claim_home_policy_matches, native_claim_labels_match,
@@ -47,6 +48,27 @@ use cma_operation_runner::fenced_timeout::Confirmed;
 use cma_operation_runner::receiver::image_update_takeover::prior_launch_evidence;
 
 verus! {
+
+pub fn check_image_update_replacement_ids_match(expected: (&str, &str), observed: (&str, &str)) {
+    proof { reveal_strlit("sandbox"); reveal_strlit("foreign"); }
+    let foreign = image_update_replacement_ids_match(("runtime", "sandbox"), ("runtime", "foreign"));
+    assert(!foreign); // checks image_update_replacement_ids_result with check_image_update_replacement_ids_match in receiver_cases::image_update_replacement_checks_home_only_for_its_ids
+    let actual = image_update_replacement_ids_match(expected, observed);
+    assert(actual ==> expected.0@ == observed.0@);
+    assert((expected.0@, expected.1@) == (observed.0@, observed.1@) ==> actual);
+}
+
+pub fn check_image_update_replacement_receipt_matches(home: (&str, &str), previous: Option<&str>, boot: &str, generation: (u64, u64)) {
+    let reused = image_update_replacement_receipt_matches(("home", "home"), Some("boot"), "boot", (7, 7));
+    assert(!reused); // checks image_update_replacement_receipt_result with check_image_update_replacement_receipt_matches in receiver_cases::image_update_replacement_checks_home_only_for_its_ids
+    let accepted = image_update_replacement_receipt_matches(("home", "home"), None, "", (7, 7));
+    assert(accepted);
+    let wrong_leg = image_update_replacement_receipt_matches(("home", "home"), None, "boot", (7, 8));
+    assert(!wrong_leg);
+    let actual = image_update_replacement_receipt_matches(home, previous, boot, generation);
+    assert(actual ==> generation.0 == generation.1 && home.0@ == home.1@);
+    assert(home.0@ == home.1@ && generation.0 == generation.1 && previous is None ==> actual);
+}
 
 pub fn check_active_receiver_parent(status: SandboxStatus) {
     let active = active_receiver_parent(SandboxStatus::Active);

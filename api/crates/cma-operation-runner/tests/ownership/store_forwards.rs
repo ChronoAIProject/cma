@@ -3,7 +3,10 @@ use cma_operation_runner::agent_ownership::{
     acquisition_ops::AcquisitionCasOutcome,
     member_admission::{AdmittedSession, MemberPermit, MemberWriteError},
     membership_lifecycle::LifecycleCollections,
-    store::{FenceRefusal, MemberWrite, MongoAgentOwnership, OwnershipSession},
+    store::{
+        member_view::{check_member_pair, observe_member_page, Unobserved},
+        FenceRefusal, MemberWrite, MongoAgentOwnership, OwnershipSession,
+    },
     HeartbeatError, Member, Membership, OwnershipError, OwnershipStore, OwnershipToken,
     PROTOCOL_VERSION,
 };
@@ -26,6 +29,15 @@ use std::{
     time::Duration,
 };
 use tokio::time::Instant;
+
+#[tokio::test]
+async fn missing_membership_source_refuses_both_observations() {
+    let ownership: Option<&'static MongoAgentOwnership<Session>> = None;
+    let page = tokio::spawn(observe_member_page(ownership, 16));
+    let pair = tokio::spawn(check_member_pair(ownership, "sender", "recipient"));
+    assert!(matches!(page.await.unwrap(), Err(Unobserved)));
+    assert_eq!(pair.await.unwrap(), Err(Unobserved));
+}
 
 /// The driver session without the program's guard, telemetry or indexes.
 struct Session(ClientSession);

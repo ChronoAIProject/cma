@@ -22,8 +22,20 @@ use mongodb::{ClientSession, Collection};
 use std::sync::Arc;
 use tokio::time::Instant;
 
-mod binding_diagnostics;
 mod program_port;
+#[cfg(test)]
+mod binding_diagnostics {
+    use super::program_port::MAX_HOLDS;
+    use super::super::work_schema::require;
+    use super::*;
+    use cma_operation_runner::agent_ownership::store::member_view::observed_owners;
+    use layer2_core::binding_diagnostics::{MAX_HOLDS_PER_REPORTER, MAX_REPORTERS};
+    use layer2_core::SubjectId;
+
+    mod tests {
+        include!("binding_diagnostics_tests.rs");
+    }
+}
 #[cfg(feature = "qualification-hooks")]
 mod qualification;
 #[cfg(feature = "qualification-hooks")]

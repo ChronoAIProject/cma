@@ -1,6 +1,15 @@
 use cma_operation_runner::agent_ownership::member_view_rules::{
-    named_members_are_live, observed_name_is_valid, owner_row_counts, page_is_full,
+    member_observation_source, named_members_are_live, observed_name_is_valid, owner_row_counts,
+    page_is_full,
 };
+
+#[test]
+fn observation_uses_the_exact_configured_membership_source() {
+    let source = String::from("fixture-store");
+    let admitted = member_observation_source(Some(&source)).unwrap();
+    assert!(std::ptr::eq(&source, admitted));
+    assert_eq!(member_observation_source(None::<&String>), Err(()));
+}
 
 #[test]
 fn a_name_is_present_bounded_and_printable() {

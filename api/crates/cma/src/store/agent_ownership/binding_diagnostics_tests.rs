@@ -1,4 +1,7 @@
 use super::*;
+use cma_operation_runner::agent_ownership::store::member_view::{
+    check_member_pair, observe_member_page,
+};
 use futures_util::{future::BoxFuture, FutureExt};
 
 async fn with_fixture(test: impl for<'a> FnOnce(&'a MongoAgentOwnership) -> BoxFuture<'a, ()>) {
@@ -78,6 +81,10 @@ async fn bounded_membership_is_read_only_and_excludes_expired_without_ttl_cleanu
                 .members
                 .iter()
                 .any(|member| member.instance_id == "expired"));
+            let observed = observe_member_page(Some(store), MAX_REPORTERS).await.unwrap();
+            assert_eq!(observed.members.len(), page.members.len());
+            assert_eq!(observed.truncated, page.truncated);
+            check_member_pair(Some(store), "member-0", "member-1").await.unwrap();
             store
                 .require_live_members("member-0", "member-1")
                 .await
