@@ -11,13 +11,12 @@ use mongodb::options::{
 use mongodb::results::VerboseBulkWriteResult;
 use mongodb::{Client, ClientSession, Namespace};
 
-use super::debt_writer_error;
-use crate::store::outbox_debts::WriterError;
-use crate::store::sandbox_mongo::is_duplicate_key;
-use crate::store::sandbox_transactions::ApplyError;
+use super::{retirement_attempts::OutboxIdentityCollision, ApplyError};
+use crate::operation_claims::folded_retirement::operation_claim_collision;
+use cma_kit_mongo::transactions::is_duplicate_key;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::store) enum WriteCheck {
+pub enum WriteCheck {
     None,
     MatchedOne,
     MatchedOneCommand,
@@ -25,7 +24,7 @@ pub(in crate::store) enum WriteCheck {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::store) enum WriteErrorClass {
+pub enum WriteErrorClass {
     Default,
     OutboxDebt,
     SandboxEvent,
@@ -33,29 +32,29 @@ pub(in crate::store) enum WriteErrorClass {
     OperationClaim,
 }
 
-pub(in crate::store) struct PlannedWrite {
+pub struct PlannedWrite {
     pub model: WriteModel,
     pub check: WriteCheck,
     pub error_class: WriteErrorClass,
 }
 
 #[derive(Default)]
-pub(in crate::store) struct RetirementWriteBatch {
+pub struct RetirementWriteBatch {
     writes: Vec<PlannedWrite>,
 }
 
 impl RetirementWriteBatch {
-    pub(in crate::store) fn with_capacity(capacity: usize) -> Self {
+    pub fn with_capacity(capacity: usize) -> Self {
         Self {
             writes: Vec::with_capacity(capacity),
         }
     }
 
-    pub(in crate::store) fn is_empty(&self) -> bool {
+    pub fn is_empty(&self) -> bool {
         self.writes.is_empty()
     }
 
-    pub(in crate::store) fn push_insert(
+    pub fn push_insert(
         &mut self,
         namespace: Namespace,
         document: Document,
@@ -72,7 +71,7 @@ impl RetirementWriteBatch {
         });
     }
 
-    pub(in crate::store) fn push_update_one(
+    pub fn push_update_one(
         &mut self,
         namespace: Namespace,
         filter: Document,
@@ -94,7 +93,7 @@ impl RetirementWriteBatch {
         });
     }
 
-    pub(in crate::store) fn push_replace_one(
+    pub fn push_replace_one(
         &mut self,
         namespace: Namespace,
         filter: Document,
@@ -116,18 +115,13 @@ impl RetirementWriteBatch {
         });
     }
 
-    pub(in crate::store) fn extend(&mut self, other: Self) {
+    pub fn extend(&mut self, other: Self) {
         self.writes.extend(other.writes);
     }
 
     /// Atomically activate `GuardPending -> Pending` on `PoolClaimCleanup` rows
     /// in the same retirement transaction, preserving original `op_id` and `op_fence`.
-    pub(in crate::store) fn push_pool_claim_activations(
-        &mut self,
-        db: &str,
-        debt_keys: Vec<String>,
-        now_ms: i64,
-    ) {
+    pub fn push_pool_claim_activations(&mut self, db: &str, debt_keys: Vec<String>, now_ms: i64) {
         if debt_keys.is_empty() {
             return;
         }
@@ -153,7 +147,7 @@ impl RetirementWriteBatch {
         }
     }
 
-    pub(in crate::store) async fn execute(
+    pub async fn execute(
         self,
         client: &Client,
         session: &mut ClientSession,
@@ -179,9 +173,7 @@ impl RetirementWriteBatch {
 
 /// Convert a hashed `RawDocumentBuf` to a `Document` only when re-encoding
 /// reproduces the exact wire bytes so log leaf and head hashes remain identical.
-pub(in crate::store) fn raw_doc_to_exact_document(
-    raw: &RawDocumentBuf,
-) -> Result<Document, ApplyError> {
+pub fn raw_doc_to_exact_document(raw: &RawDocumentBuf) -> Result<Document, ApplyError> {
     let document = Document::try_from(raw)
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
     let roundtripped = RawDocumentBuf::try_from(&document)
@@ -265,12 +257,10 @@ fn classify_bulk_error(writes: &[PlannedWrite], error: mongodb::error::Error) ->
 
 fn classify_duplicate_error(class: WriteErrorClass, error: mongodb::error::Error) -> ApplyError {
     match class {
-        WriteErrorClass::OutboxDebt => debt_writer_error(WriterError::Mongo(error)),
+        WriteErrorClass::OutboxDebt => outbox_write_error(error),
         WriteErrorClass::SandboxEvent => ApplyError::Domain(SandboxStoreError::SequenceConflict),
         WriteErrorClass::SegmentedLog => ApplyError::Domain(SandboxStoreError::Conflict),
-        WriteErrorClass::OperationClaim => {
-            cma_core_store::operation_claims::folded_retirement::operation_claim_collision(error)
-        }
+        WriteErrorClass::OperationClaim => operation_claim_collision(error),
         WriteErrorClass::Default => ApplyError::Driver(error),
     }
 }
@@ -367,5 +357,59 @@ fn check_update(check: WriteCheck, matched_count: u64, upserted: bool) -> Result
                 )))
             }
         }
+    }
+}
+
+/// The driver error of an outbox write, marked when another writer already stored its identity.
+pub fn outbox_write_error(error: mongodb::error::Error) -> ApplyError {
+    if is_outbox_identity_collision(&error) {
+        return ApplyError::Driver(mongodb::error::Error::custom(OutboxIdentityCollision(
+            error,
+        )));
+    }
+    ApplyError::Driver(error)
+}
+
+fn is_outbox_identity_collision(error: &mongodb::error::Error) -> bool {
+    use mongodb::error::{ErrorKind, WriteFailure, UNKNOWN_TRANSACTION_COMMIT_RESULT};
+    let matches = |code, message: &str| {
+        let Some((_, constraint)) = message.split_once(" collection: ") else {
+            return false;
+        };
+        let constraint = constraint.split_once(" dup key:").map(|(index, _)| index);
+        code == 11000
+            && constraint.is_some_and(|index| {
+                index
+                    .rsplit_once('.')
+                    .is_some_and(|(_, collection_and_index)| {
+                        matches!(
+                            collection_and_index,
+                            "outbox_debts index: _id_" | "outbox_debts index: debt_key_1"
+                        )
+                    })
+            })
+    };
+    if error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT) {
+        return false;
+    }
+    match error.kind.as_ref() {
+        ErrorKind::Write(WriteFailure::WriteError(write)) => matches(write.code, &write.message),
+        ErrorKind::Command(command) => matches(command.code, &command.message),
+        ErrorKind::InsertMany(batch) if batch.write_concern_error.is_none() => {
+            batch.write_errors.as_ref().is_some_and(|writes| {
+                !writes.is_empty()
+                    && writes
+                        .iter()
+                        .all(|write| matches(write.code, &write.message))
+            })
+        }
+        ErrorKind::BulkWrite(batch) if batch.write_concern_errors.is_empty() => {
+            !batch.write_errors.is_empty()
+                && batch
+                    .write_errors
+                    .values()
+                    .all(|write| matches(write.code, &write.message))
+        }
+        _ => false,
     }
 }

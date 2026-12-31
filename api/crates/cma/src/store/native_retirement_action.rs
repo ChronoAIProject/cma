@@ -27,11 +27,12 @@ use super::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
 pub(super) use cma_core_store::sandbox_storage::retirement_child_fence::ACTION_FIELD as FIELD;
 pub(in crate::store) const REVIEWED_RECEIPT_FIELD: &str = "reviewed_retirement_v1";
 pub(in crate::store) mod batch_close;
-pub(in crate::store) mod bulk_batch;
 pub(crate) mod capture;
 mod idempotent_retire;
 pub(super) use cma_core_store::sandbox_transactions::retirement_attempts::retryable_body_error;
+#[cfg(test)]
 use cma_core_store::sandbox_transactions::retirement_attempts::OutboxIdentityCollision;
+pub(in crate::store) use cma_core_store::sandbox_transactions::retirement_writes as bulk_batch;
 mod terminal_log;
 mod transaction;
 pub(in crate::store) use capture::{validate_expected_debts, RetirementInventory};
@@ -266,58 +267,11 @@ pub(super) fn preserve_custody(
 
 pub(in crate::store) fn debt_writer_error(error: WriterError) -> ApplyError {
     match error {
-        WriterError::Mongo(error) if is_outbox_identity_collision(&error) => ApplyError::Driver(
-            mongodb::error::Error::custom(OutboxIdentityCollision(error)),
-        ),
-        WriterError::Mongo(error) => ApplyError::Driver(error),
+        WriterError::Mongo(error) => bulk_batch::outbox_write_error(error),
         WriterError::StaleFence | WriterError::Superseded => {
             ApplyError::Domain(SandboxStoreError::Conflict)
         }
         error => ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())),
-    }
-}
-
-fn is_outbox_identity_collision(error: &mongodb::error::Error) -> bool {
-    use mongodb::error::{ErrorKind, WriteFailure, UNKNOWN_TRANSACTION_COMMIT_RESULT};
-    let matches = |code, message: &str| {
-        let Some((_, constraint)) = message.split_once(" collection: ") else {
-            return false;
-        };
-        let constraint = constraint.split_once(" dup key:").map(|(index, _)| index);
-        code == 11000
-            && constraint.is_some_and(|index| {
-                index
-                    .rsplit_once('.')
-                    .is_some_and(|(_, collection_and_index)| {
-                        matches!(
-                            collection_and_index,
-                            "outbox_debts index: _id_" | "outbox_debts index: debt_key_1"
-                        )
-                    })
-            })
-    };
-    if error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT) {
-        return false;
-    }
-    match error.kind.as_ref() {
-        ErrorKind::Write(WriteFailure::WriteError(write)) => matches(write.code, &write.message),
-        ErrorKind::Command(command) => matches(command.code, &command.message),
-        ErrorKind::InsertMany(batch) if batch.write_concern_error.is_none() => {
-            batch.write_errors.as_ref().is_some_and(|writes| {
-                !writes.is_empty()
-                    && writes
-                        .iter()
-                        .all(|write| matches(write.code, &write.message))
-            })
-        }
-        ErrorKind::BulkWrite(batch) if batch.write_concern_errors.is_empty() => {
-            !batch.write_errors.is_empty()
-                && batch
-                    .write_errors
-                    .values()
-                    .all(|write| matches(write.code, &write.message))
-        }
-        _ => false,
     }
 }
 
