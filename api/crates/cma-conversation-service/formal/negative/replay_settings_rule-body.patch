@@ -1,0 +1,6 @@
+--- a/src/settings_replay/rules.rs
++++ b/src/settings_replay/rules.rs
+@@ -107,3 +107,2 @@
+         && expected.effort == current.effort
+-        && expected.permission == current.permission
+         && match (expected.prompt, current.prompt) {

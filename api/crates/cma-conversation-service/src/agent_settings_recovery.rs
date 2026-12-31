@@ -1,18 +1,21 @@
 use super::agent_operation_dispatch::{operation_log, runtime_target};
-use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
-use super::agent_settings_validation::{SettingsInputGuard, SettingsWrite};
+use super::agent_operation_service::{AgentOperationService, MAX_OPERATION_COMMIT_RETRIES};
 use super::retained_operation_recovery::{retained_recovery, RecoveryAction, ReplayEvidence};
 use super::{
-    Agent, AgentOperationError, AgentOperationService, AgentRuntimeInputSender, AgentRuntimeTarget,
-    AgentSettings, AgentStatus, AgentWorkAuthority,
+    Agent, AgentOperationError, AgentOperationIntent, AgentRuntimeInputSender, AgentRuntimeTarget,
+    AgentSettings, AgentWorkAuthority,
 };
-use crate::now_rfc3339;
+use crate::settings_replay::rules::{
+    replay_lease, replay_operation, replay_runtime, replay_settings, ReplayOperation, RuntimeBinding,
+    SettingFields, WorkerLease,
+};
+use layer2_core::now_rfc3339;
 use layer3_adapter::ConversationSendOutcome;
-use std::sync::Arc;
 
 impl AgentOperationService {
     /// Finish an already admitted absolute update on a verified replacement
     /// connection. A failed replay cannot disprove the original delivery.
+    // formal: core — Keep the captured owner, settled original sequence and exact settings intent. | settings_replay::rules::replay_operation
     pub async fn restore_pending_settings(
         &self,
         observed: &Agent,
@@ -32,20 +35,11 @@ impl AgentOperationService {
             .as_ref()
             .ok_or(AgentOperationError::StaleWorkAuthority)?;
         let target = runtime_target(observed)?;
-        let owner = crate::agent_ownership::execution_authority()
+        let owner = layer2_core::agent_ownership::execution_authority()
             .filter(|owner| owner.token.agent_id == target.agent_id && owner.is_current())
             .ok_or(AgentOperationError::StaleWorkAuthority)?;
-        let guard = SettingsInputGuard {
-            write: SettingsWrite::Restore {
-                owner: owner.clone(),
-                settings: settings.clone(),
-            },
-            store: self.store.clone(),
-            target: target.clone(),
-            sequence: operation.sequence,
-        };
-        match input
-            .send_guarded(settings.runtime_input(), Arc::new(guard))
+        match self
+            .send_settings_restore(input, &owner, &target, operation.sequence, settings)
             .await
         {
             ConversationSendOutcome::WriteConfirmed => {}
@@ -55,26 +49,27 @@ impl AgentOperationService {
             }
         }
         self.confirm_replay(&target, settings, |current, _| {
-            owner.is_current()
-                && current.status == AgentStatus::Ready
-                && current.requested_stop_reason.is_none()
-                && current.work.is_settled()
-                && current.conversation.active_turn.is_none()
-                && current
-                    .conversation
-                    .operation
-                    .as_ref()
-                    .is_some_and(|record| {
-                        record.sequence == operation.sequence
-                            && record.intent == operation.intent
-                            && record.runtime_generation == target.runtime_generation
-                    })
+            let record = current.conversation.operation.as_ref();
+            replay_operation(
+                owner.is_current(),
+                current.status,
+                current.requested_stop_reason.is_some(),
+                current.work.is_settled(),
+                current.conversation.active_turn,
+                operation.sequence,
+                target.runtime_generation,
+                record.map(|record| ReplayOperation {
+                    sequence: record.sequence,
+                    generation: record.runtime_generation,
+                }),
+            ) && record.is_some_and(|record| same_settings_intent(&operation.intent, &record.intent))
         })
         .await
     }
 
     /// Record acknowledged absolute settings replay under the current worker
     /// lease. User input remains fenced until this durable confirmation commits.
+    // formal: core — Compare the stored worker lease at the original clock sample. | settings_replay::rules::replay_lease
     pub async fn confirm_settings_replayed(
         &self,
         target: &AgentRuntimeTarget,
@@ -82,16 +77,17 @@ impl AgentOperationService {
         settings: &AgentSettings,
     ) -> Result<(), AgentOperationError> {
         self.confirm_replay(target, settings, |current, at| {
-            current.work.owns(&authority.holder, authority.fence)
-                && current
-                    .work
-                    .lease
-                    .as_ref()
-                    .is_some_and(|lease| lease.expires_at.as_str() > at)
+            let observed = current.work.lease.as_ref().map(|lease| WorkerLease {
+                holder: &lease.holder,
+                fence: lease.fence,
+                expires_at: lease.expires_at.as_bytes(),
+            });
+            replay_lease(&authority.holder, authority.fence, at.as_bytes(), observed)
         })
         .await
     }
 
+    // formal: core — Preserve the exact runtime, original settings and retry budget. | settings_replay::rules::replay_runtime
     async fn confirm_replay(
         &self,
         target: &AgentRuntimeTarget,
@@ -99,16 +95,11 @@ impl AgentOperationService {
         authorized: impl Fn(&Agent, &str) -> bool,
     ) -> Result<(), AgentOperationError> {
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
-            let current = self
-                .store
-                .get_agent(&target.agent_id)
-                .await
-                .map_err(operation_store_error)?
-                .ok_or(AgentOperationError::NotFound)?;
+            let current = self.read_operation_agent(&target.agent_id).await?;
             let at = now_rfc3339();
             if !authorized(&current, &at)
-                || runtime_target(&current)? != *target
-                || current.conversation.settings.as_ref() != Some(settings)
+                || !replay_runtime(binding(target), binding(&runtime_target(&current)?))
+                || !replay_settings(Some(setting_fields(settings)), current.conversation.settings.as_ref().map(setting_fields))
             {
                 return Err(AgentOperationError::StaleWorkAuthority);
             }
@@ -140,5 +131,36 @@ impl AgentOperationService {
             }
         }
         Err(AgentOperationError::Conflict)
+    }
+}
+
+// formal: no decision — Borrow the exact fields of the runtime target.
+fn binding(target: &AgentRuntimeTarget) -> RuntimeBinding<'_> {
+    RuntimeBinding {
+        agent: target.agent_id.as_str(),
+        conversation: &target.conversation_id,
+        generation: target.runtime_generation,
+    }
+}
+
+// formal: no decision — Project the four retained fields without parsing, formatting or normalization.
+fn setting_fields(settings: &AgentSettings) -> SettingFields<'_> {
+    SettingFields {
+        model: &settings.model,
+        effort: settings.reasoning_effort as u8,
+        permission: settings.permission_mode as u8,
+        prompt: settings.system_prompt.as_deref(),
+    }
+}
+
+// formal: core — Compare desired and previous settings only for the original update kind. | settings_replay::rules::replay_settings
+fn same_settings_intent(expected: &AgentOperationIntent, current: &AgentOperationIntent) -> bool {
+    match (expected, current) {
+        (
+            AgentOperationIntent::UpdateSettings { settings: desired, previous: before },
+            AgentOperationIntent::UpdateSettings { settings: observed, previous: after },
+        ) => replay_settings(Some(setting_fields(desired)), Some(setting_fields(observed)))
+            && replay_settings(before.as_ref().map(setting_fields), after.as_ref().map(setting_fields)),
+        _ => false,
     }
 }

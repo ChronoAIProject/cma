@@ -1,4 +1,27 @@
-use super::lifecycle::{MajorOpKind, OpExecPhase};
+use crate::first_message::rules::{
+    first_message_route, first_message_sequence, first_message_worker, Dispatch, DispatchPlan,
+    Lease, SequencePlan, Worker,
+};
+
+fn worker(authority: &AgentWorkAuthority) -> Worker<'_> {
+    Worker {
+        holder: &authority.holder,
+        fence: authority.fence,
+    }
+}
+
+pub(super) fn observed_dispatch(record: &FirstMessageRecord) -> Dispatch<'_> {
+    Dispatch {
+        state: record.state,
+        payload: &record.payload_sha256,
+        recovery_generation: record.recovery_generation,
+        attempt: record.attempt,
+        fence_sequence: record.fence_sequence,
+        dispatch_generation: record.dispatch_generation,
+        turn_sequence: record.turn_sequence,
+    }
+}
+
 use crate::{now_rfc3339, AgentId, Caller, Capability, RuntimeCapability};
 
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
@@ -68,36 +91,31 @@ impl AgentOperationService {
                 .require_legacy_first_message(&current)
                 .await
                 .map_err(operation_store_error)?;
-            match record.state {
-                FirstMessageDelivery::DispatchFenced
-                    if record.dispatch_generation == authority.fence =>
-                {
-                    return Ok(FirstMessageDispatchOutcome::InProgress(record.clone()));
+            match first_message_route(observed_dispatch(record), worker(&authority)) {
+                DispatchPlan::InProgress => {
+                    return Ok(FirstMessageDispatchOutcome::InProgress(record.clone()))
                 }
-                FirstMessageDelivery::DispatchFenced => {
+                DispatchPlan::FenceAbandoned => {
                     match self
                         .fence_abandoned_first_message(&current, &authority)
                         .await
                     {
                         Ok(record) => {
-                            return Ok(FirstMessageDispatchOutcome::RecoveryRequired(record));
+                            return Ok(FirstMessageDispatchOutcome::RecoveryRequired(record))
                         }
                         Err(AgentOperationError::Conflict) => continue,
                         Err(error) => return Err(error),
                     }
                 }
-                FirstMessageDelivery::RecoveryRequired => {
+                DispatchPlan::Recover => {
                     return Ok(FirstMessageDispatchOutcome::RecoveryRequired(
                         record.clone(),
-                    ));
+                    ))
                 }
-                FirstMessageDelivery::WriteConfirmed
-                | FirstMessageDelivery::ExecutionObserved
-                | FirstMessageDelivery::Completed
-                | FirstMessageDelivery::Failed => {
-                    return Ok(FirstMessageDispatchOutcome::Accepted(record.clone()));
+                DispatchPlan::Accepted => {
+                    return Ok(FirstMessageDispatchOutcome::Accepted(record.clone()))
                 }
-                FirstMessageDelivery::Queued => {}
+                DispatchPlan::Fence => {}
             }
             match self
                 .fence_first_message(current.clone(), authority.clone())
@@ -246,17 +264,24 @@ impl AgentOperationService {
             .map_err(|capability| AgentOperationError::CapabilityUnsupported { capability })?;
 
         let at = now_rfc3339();
-        let fence_sequence = next_sequence(current.conversation.last_seq)?;
-        let existing_turn = current
+        let previous = current
             .conversation
             .first_message
             .as_ref()
             .and_then(|record| record.turn_sequence);
-        let turn_sequence = existing_turn.unwrap_or(
-            fence_sequence
-                .checked_add(1)
-                .ok_or_else(|| AgentOperationError::Corrupt("agent turn overflow".into()))?,
-        );
+        let (fence_sequence, turn_sequence, start_turn) =
+            match first_message_sequence(current.conversation.last_seq, previous) {
+                SequencePlan::SequenceOverflow => {
+                    return Err(AgentOperationError::Corrupt(
+                        "agent sequence overflow".into(),
+                    ))
+                }
+                SequencePlan::TurnOverflow => {
+                    return Err(AgentOperationError::Corrupt("agent turn overflow".into()))
+                }
+                SequencePlan::Reuse { fence, turn } => (fence, turn, false),
+                SequencePlan::Start { fence, turn } => (fence, turn, true),
+            };
         let mut next = current.clone();
         let first = next
             .conversation
@@ -271,7 +296,7 @@ impl AgentOperationService {
         next.transition(AgentStatus::Working, at.clone(), None)
             .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
         let mut logs = vec![first_message_log(&fenced)];
-        if existing_turn.is_none() {
+        if start_turn {
             logs.push(AgentLogKind::TurnStarted {
                 model: Some(current.settings().model),
                 turn_sequence,
@@ -334,12 +359,13 @@ pub(super) fn require_work_authority(
     agent: &Agent,
     authority: &AgentWorkAuthority,
 ) -> Result<(), AgentOperationError> {
-    if agent.operation_lease().is_none_or(|lease| {
-        lease.op_kind != MajorOpKind::Turn
-            || lease.phase != OpExecPhase::Executing
-            || lease.owner_member != authority.holder
-            || lease.op_fence != authority.fence
-    }) {
+    let lease = agent.operation_lease().map(|lease| Lease {
+        kind: lease.op_kind,
+        phase: lease.phase,
+        owner: &lease.owner_member,
+        fence: lease.op_fence,
+    });
+    if !first_message_worker(worker(authority), lease) {
         return Err(AgentOperationError::StaleWorkAuthority);
     }
     Ok(())
@@ -392,10 +418,4 @@ fn bounded_detail(value: &str) -> String {
     }
     value.truncate(end);
     value
-}
-
-fn next_sequence(current: u64) -> Result<u64, AgentOperationError> {
-    current
-        .checked_add(1)
-        .ok_or_else(|| AgentOperationError::Corrupt("agent sequence overflow".into()))
 }

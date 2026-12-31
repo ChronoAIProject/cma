@@ -1,0 +1,7 @@
+--- a/src/first_message/rules.rs
++++ b/src/first_message/rules.rs
+@@ -242,3 +242,3 @@
+         AgentOperationDelivery::WriteConfirmed => TriggerProjection::ConfirmWrite,
+-        AgentOperationDelivery::ExecutionObserved => TriggerProjection::ObserveExecution,
++        AgentOperationDelivery::ExecutionObserved => TriggerProjection::ConfirmWrite,
+         AgentOperationDelivery::PreWriteFailed => TriggerProjection::FailBeforeWrite,

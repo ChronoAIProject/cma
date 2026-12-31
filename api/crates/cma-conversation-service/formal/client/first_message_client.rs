@@ -1,0 +1,96 @@
+use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
+use vstd::prelude::*;
+use cma_conversation_service::first_message::rules::{trigger_delivery, TriggerFence, TriggerOperation, TriggerProjection};
+use cma_conversation_service::first_message::rules::{
+    first_message_fence, first_message_route, first_message_sequence, first_message_settlement,
+    first_message_worker, ActiveWork, FirstMessageDelivery, Dispatch, DispatchPlan, Lease, MajorOpKind,
+    OpExecPhase, SendResult, SequencePlan, Settlement, Worker,
+};
+
+verus! {
+
+pub fn check_first_message_worker(worker: Worker<'_>, lease: Option<Lease<'_>>) {
+    let holder = Worker { holder: "A", fence: 7 };
+    let other = Lease { owner: "B", fence: 7, kind: MajorOpKind::Turn, phase: OpExecPhase::Executing };
+    let denied = first_message_worker(holder, Some(other));
+    proof! { reveal_strlit("A"); reveal_strlit("B"); }
+    assert(!denied); // checks first_message_worker_rule with first_message_client::check_first_message_worker in first_message::first_message_requires_exact_current_authority
+    let accepted = first_message_worker(holder, Some(Lease { owner: "A", ..other }));
+    assert(accepted);
+    let observed = first_message_worker(worker, lease);
+    assert(observed ==> lease is Some && lease->Some_0.owner@ == worker.holder@ && lease->Some_0.fence == worker.fence);
+    assert(observed ==> lease->Some_0.kind is Turn && lease->Some_0.phase is Executing);
+}
+
+pub fn check_first_message_fence(current: Option<Dispatch<'_>>, expected: Dispatch<'_>) {
+    let original = Dispatch { state: FirstMessageDelivery::DispatchFenced, payload: "same", attempt: 1,
+        recovery_generation: 2, fence_sequence: 3, dispatch_generation: 4, turn_sequence: Some(6) };
+    let denied = first_message_fence(Some(Dispatch { dispatch_generation: 5, ..original }), original);
+    assert(!denied); // checks first_message_fence_rule with first_message_client::check_first_message_fence in first_message::first_message_requires_exact_current_authority
+    let accepted = first_message_fence(Some(original), original);
+    assert(accepted);
+    let observed = first_message_fence(current, expected);
+    assert(observed ==> current is Some && current->Some_0.state is DispatchFenced);
+    assert(observed ==> current->Some_0.payload@ == expected.payload@
+        && current->Some_0.recovery_generation == expected.recovery_generation
+        && current->Some_0.attempt == expected.attempt
+        && current->Some_0.fence_sequence == expected.fence_sequence
+        && current->Some_0.dispatch_generation == expected.dispatch_generation);
+}
+
+pub fn check_first_message_route(record: Dispatch<'_>, worker: Worker<'_>) {
+    let original = Dispatch { state: FirstMessageDelivery::DispatchFenced, payload: "same", attempt: 1,
+        recovery_generation: 2, fence_sequence: 3, dispatch_generation: 4, turn_sequence: Some(6) };
+    let previous = first_message_route(original, Worker { holder: "A", fence: 5 });
+    assert(previous == DispatchPlan::FenceAbandoned); // checks first_message_route_rule with first_message_client::check_first_message_route in first_message::first_message_requires_exact_current_authority
+    let current = first_message_route(original, Worker { holder: "A", fence: 4 });
+    assert(current == DispatchPlan::InProgress);
+    let observed = first_message_route(record, worker);
+    assert(observed is Fence <==> record.state is Queued);
+    assert(observed is InProgress ==> record.dispatch_generation == worker.fence && record.state is DispatchFenced);
+    assert(observed is FenceAbandoned ==> record.dispatch_generation != worker.fence && record.state is DispatchFenced);
+}
+
+
+pub fn check_first_message_sequence(last: u64, previous: Option<u64>) {
+    let refused = first_message_sequence(u64::MAX - 1, Some(6));
+    assert(refused == SequencePlan::TurnOverflow); // checks first_message_sequence_rule with first_message_client::check_first_message_sequence in first_message::first_message_settles_only_the_current_turn
+    let fresh = first_message_sequence(10, None);
+    assert(fresh == SequencePlan::Start { fence: 11, turn: 12 });
+    let result = first_message_sequence(last, previous);
+    match result {
+        SequencePlan::Reuse { fence, turn } => assert(fence as int == last as int + 1 && previous == Some(turn)),
+        SequencePlan::Start { fence, turn } => assert(fence as int == last as int + 1 && turn as int == last as int + 2),
+        SequencePlan::TurnOverflow => assert(last as int + 1 == u64::MAX as int),
+        SequencePlan::SequenceOverflow => assert(last == u64::MAX),
+    }
+}
+
+pub fn check_first_message_settlement(current: Option<Dispatch<'_>>, expected: Dispatch<'_>, work: ActiveWork, send: SendResult<'_>) {
+    let original = Dispatch { state: FirstMessageDelivery::DispatchFenced, payload: "same", attempt: 1,
+        recovery_generation: 2, fence_sequence: 3, dispatch_generation: 4, turn_sequence: Some(6) };
+    let denied = first_message_settlement(Some(original), original, ActiveWork::Working(Some(7)), SendResult::PreWrite);
+    assert(denied == Settlement::Retry { reset_turn: false }); // checks first_message_settlement_rule with first_message_client::check_first_message_settlement in first_message::first_message_settles_only_the_current_turn
+    let accepted = first_message_settlement(Some(original), original, ActiveWork::Working(Some(6)), SendResult::PreWrite);
+    assert(accepted == Settlement::Retry { reset_turn: true });
+    let result = first_message_settlement(current, expected, work, send);
+    assert(result is ConfirmWrite ==> current is Some && current->Some_0.state is DispatchFenced && send is Confirmed);
+    assert(result is Retry ==> current is Some && current->Some_0.payload@ == expected.payload@ && send is PreWrite);
+    assert(result is Changed ==> current is Some && (current->Some_0.payload@ != expected.payload@ || current->Some_0.recovery_generation != expected.recovery_generation));
+}
+
+pub fn check_trigger_delivery(sequence: u64, binding: Option<&u8>, first: TriggerFence, operation: Option<TriggerOperation>) {
+    let fenced = TriggerFence { state: FirstMessageDelivery::DispatchFenced, sequence: 5, turn: Some(9) };
+    let accepted = TriggerOperation { delivery: AgentOperationDelivery::ExecutionObserved, sequence: 5, turn: 9 };
+    let confirmed = trigger_delivery(5, Some(&1u8), fenced, Some(accepted));
+    assert(confirmed is ObserveExecution); // checks trigger_delivery_rule with first_message_client::check_trigger_delivery in first_message::trigger_delivery_keeps_first_message_custody
+    let wrong_turn = trigger_delivery(5, Some(&1u8), fenced, Some(TriggerOperation { turn: 8, ..accepted }));
+    assert(wrong_turn is Conflict);
+    let unrelated = trigger_delivery(6, Some(&1u8), fenced, None);
+    assert(unrelated is Ignore);
+    let result = trigger_delivery(sequence, binding, first, operation);
+    assert(result is ObserveExecution ==> binding is Some && first.sequence == sequence && operation is Some
+        && operation->Some_0.sequence == sequence && first.turn == Some(operation->Some_0.turn));
+}
+
+}

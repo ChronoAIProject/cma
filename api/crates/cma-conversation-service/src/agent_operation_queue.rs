@@ -1,21 +1,21 @@
 use layer3_adapter::{ContentBlock, ConversationInput};
 
-use crate::{seconds_from_rfc3339, AgentId, RuntimeCapability};
+use crate::operation_queue::rules::{
+    queue_dispatch, queue_parent, AgentBinding, Dispatch, DispatchPlan, Item, Parent, ParentGate,
+};
+use layer2_core::sandbox::agent_operation_queue::propose_stale_queue_recovery;
+use layer2_core::{AgentId, RuntimeCapability};
 
 use super::agent_operation_dispatch::{
     new_operation, next_sequence, operation_log, runtime_target, PreWriteRollback,
     PreparedAgentOperation,
 };
 use super::agent_operation_service::operation_store_error;
-use super::queued_message::{
-    queued_message_origin, QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS, QUEUED_MESSAGE_RECOVERY_CODE,
-    QUEUED_MESSAGE_RECOVERY_DETAIL,
-};
+use super::queued_message::queued_message_origin;
 use super::store::{AgentStore, SandboxMutationGuard};
 use super::{
-    Agent, AgentLogKind, AgentOperationError, AgentOperationFailure, AgentOperationIntent,
-    AgentOperationReceipt, AgentOperationService, AgentStatus, QueuedMessageState, Sandbox,
-    SandboxStatus,
+    Agent, AgentLogKind, AgentOperationError, AgentOperationIntent, AgentOperationReceipt,
+    AgentOperationService, AgentStatus, Sandbox,
 };
 
 impl AgentOperationService {
@@ -72,29 +72,18 @@ impl AgentOperationService {
         queued_message_sequence: u64,
         at: String,
     ) -> Result<PreparedAgentOperation, AgentOperationError> {
-        require_queue_dispatchable(sandbox, &current, queued_message_sequence)?;
+        let queue_index = require_queue_dispatchable(sandbox, &current, queued_message_sequence)?;
         self.require_model_credit()?;
         let target = runtime_target(&current)?;
         let operation_sequence = next_sequence(current.conversation.last_seq)?;
         let turn_sequence = operation_sequence
             .checked_add(1)
             .ok_or_else(|| AgentOperationError::Corrupt("agent turn sequence overflow".into()))?;
-        let content = current
-            .conversation
-            .queued_messages
-            .iter()
-            .find(|message| message.sequence == queued_message_sequence)
-            .expect("the exact queue item was validated")
+        let content = current.conversation.queued_messages[queue_index]
             .content
             .clone();
-
         let mut next_agent = current.clone();
-        let queued = next_agent
-            .conversation
-            .queued_messages
-            .iter_mut()
-            .find(|message| message.sequence == queued_message_sequence)
-            .expect("the exact queue item was validated");
+        let queued = &mut next_agent.conversation.queued_messages[queue_index];
         queued
             .fence_dispatch(at.clone())
             .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
@@ -150,126 +139,56 @@ impl AgentOperationService {
     }
 }
 
-pub(super) fn propose_stale_queue_recovery(
-    sandbox: &Sandbox,
-    current: &Agent,
-    sequence: u64,
-    at: &str,
-) -> Result<(Agent, AgentLogKind), AgentOperationError> {
-    let queue_index = require_stale_queue_dispatch(sandbox, current, sequence, at)?;
-    let failure = AgentOperationFailure::new(
-        QUEUED_MESSAGE_RECOVERY_CODE,
-        QUEUED_MESSAGE_RECOVERY_DETAIL,
-        at,
-    )
-    .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
-    let mut next = current.clone();
-    let operation = next
-        .conversation
-        .operation
-        .as_mut()
-        .ok_or(AgentOperationError::Conflict)?;
-    operation
-        .require_recovery(failure)
-        .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
-    let operation_sequence = operation.sequence;
-    next.conversation.queued_messages[queue_index]
-        .require_recovery()
-        .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
-    let log = operation_log(&next, operation_sequence)?;
-    Ok((next, log))
-}
-
-fn require_stale_queue_dispatch(
-    sandbox: &Sandbox,
-    agent: &Agent,
-    queued_message_sequence: u64,
-    at: &str,
-) -> Result<usize, AgentOperationError> {
-    if agent.sandbox_id != sandbox.id || agent.owner != sandbox.owner {
-        return Err(AgentOperationError::NotFound);
-    }
-    if sandbox.status != SandboxStatus::Active {
-        return Err(AgentOperationError::StaleWorkAuthority);
-    }
-    let queue_index = agent
-        .conversation
-        .queued_messages
-        .iter()
-        .position(|message| message.sequence == queued_message_sequence)
-        .ok_or_else(|| AgentOperationError::InvalidRequest("queued message is absent".into()))?;
-    let queued = &agent.conversation.queued_messages[queue_index];
-    let operation = agent
-        .conversation
-        .operation
-        .as_ref()
-        .ok_or(AgentOperationError::Conflict)?;
-    let first_unsettled = agent
-        .conversation
-        .queued_messages
-        .iter()
-        .position(|message| message.state != QueuedMessageState::Delivered);
-    let matching_intent = matches!(
-        &operation.intent,
-        AgentOperationIntent::SendMessage { payload_sha256 }
-            if payload_sha256 == &queued.payload_sha256
-    );
-    let fenced_at = seconds_from_rfc3339(&operation.dispatch_fenced_at)
-        .ok_or_else(|| AgentOperationError::Corrupt("operation fence time is invalid".into()))?;
-    let observed_at = seconds_from_rfc3339(at)
-        .ok_or_else(|| AgentOperationError::InvalidRequest("recovery time is invalid".into()))?;
-    let stale = fenced_at
-        .checked_add(QUEUED_MESSAGE_DISPATCH_GRACE_SECONDS)
-        .is_some_and(|deadline| observed_at >= deadline);
-    if agent.status != AgentStatus::Working
-        || agent.conversation.active_turn != Some(operation.turn_sequence)
-        || operation.state != super::AgentOperationDelivery::DispatchFenced
-        || queued.state != QueuedMessageState::DispatchFenced
-        || queued.dispatch_fenced_at.as_deref() != Some(operation.dispatch_fenced_at.as_str())
-        || first_unsettled != Some(queue_index)
-        || !matching_intent
-        || !stale
-    {
-        return Err(AgentOperationError::Conflict);
-    }
-    Ok(queue_index)
-}
-
+// formal: core — Observe exact parent and original FIFO before admitting a durable dispatch. | operation_queue::rules::queue_dispatch
 fn require_queue_dispatchable(
     sandbox: &Sandbox,
     agent: &Agent,
     queued_message_sequence: u64,
-) -> Result<(), AgentOperationError> {
-    if agent.sandbox_id != sandbox.id || agent.owner != sandbox.owner {
-        return Err(AgentOperationError::NotFound);
+) -> Result<usize, AgentOperationError> {
+    let binding = AgentBinding {
+        sandbox: agent.sandbox_id.as_str(),
+        owner: agent.owner.as_str(),
+    };
+    let parent = Parent {
+        sandbox: sandbox.id.as_str(),
+        owner: sandbox.owner.as_str(),
+        status: sandbox.status,
+    };
+    match queue_parent(binding, parent) {
+        ParentGate::Missing => return Err(AgentOperationError::NotFound),
+        ParentGate::Inactive => return Err(AgentOperationError::StaleWorkAuthority),
+        ParentGate::Current => {}
     }
-    if sandbox.status != SandboxStatus::Active {
-        return Err(AgentOperationError::StaleWorkAuthority);
-    }
-    if agent.status != AgentStatus::Ready {
-        return Err(AgentOperationError::StatusConflict {
-            status: agent.status,
-        });
-    }
-    if agent.conversation.active_turn.is_some()
-        || !agent.work.is_settled()
-        || agent.requested_stop_reason.is_some()
-        || agent
+    let dispatch = Dispatch {
+        status: agent.status,
+        active_turn: agent.conversation.active_turn,
+        settled: agent.work.is_settled(),
+        stop_requested: agent.requested_stop_reason.is_some(),
+        delivery: agent
             .conversation
             .operation
             .as_ref()
-            .is_some_and(|operation| operation.blocks_dispatch())
-    {
-        return Err(AgentOperationError::Conflict);
-    }
-    let next = agent
+            .map(|operation| operation.state),
+    };
+    let items: Vec<_> = agent
         .conversation
         .queued_messages
         .iter()
-        .find(|message| message.state != QueuedMessageState::Delivered)
-        .ok_or_else(|| AgentOperationError::InvalidRequest("queued message is absent".into()))?;
-    if next.sequence != queued_message_sequence || next.state != QueuedMessageState::Queued {
-        return Err(AgentOperationError::Conflict);
+        .map(|item| Item {
+            sequence: item.sequence,
+            state: item.state,
+            payload: item.payload_sha256.as_str(),
+            fenced_at: item.dispatch_fenced_at.as_deref(),
+        })
+        .collect();
+    match queue_dispatch(dispatch, &items, queued_message_sequence) {
+        DispatchPlan::Fence(index) => Ok(index),
+        DispatchPlan::Status => Err(AgentOperationError::StatusConflict {
+            status: agent.status,
+        }),
+        DispatchPlan::Conflict => Err(AgentOperationError::Conflict),
+        DispatchPlan::Absent => Err(AgentOperationError::InvalidRequest(
+            "queued message is absent".into(),
+        )),
     }
-    Ok(())
 }

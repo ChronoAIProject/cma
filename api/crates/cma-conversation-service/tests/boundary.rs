@@ -1,3 +1,24 @@
+#[path = "boundary/first_message.rs"]
+mod first_message;
+#[path = "boundary/operation_parent.rs"]
+mod operation_parent;
+#[path = "boundary/linear_input.rs"]
+mod linear_input;
+#[path = "boundary/claimed_service_rules.rs"]
+mod claimed_service_rules;
+#[path = "boundary/managed_refresh.rs"]
+mod managed_refresh;
+#[path = "boundary/operation_commit.rs"]
+mod operation_commit;
+#[path = "boundary/operation_outcome.rs"]
+mod operation_outcome;
+#[path = "boundary/operation_prewrite.rs"]
+mod operation_prewrite;
+#[path = "boundary/operation_queue.rs"]
+mod operation_queue;
+#[path = "boundary/settings_replay.rs"]
+mod settings_replay;
+
 #[tokio::test(start_paused = true)]
 async fn reconciliation_uses_confirmed_fold_age_and_bounded_failure_backoff() {
     use cma_conversation_service::ReconcileSchedule;

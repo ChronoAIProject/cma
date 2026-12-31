@@ -1,0 +1,7 @@
+--- a/src/operation_prewrite/rules_spec.rs
++++ b/src/operation_prewrite/rules_spec.rs
+@@ -14,3 +14,3 @@
+         Rollback::Settings(settings) => match result { RollbackPlan::RestoreSettings(original) => original == settings, _ => false },
+-        Rollback::NewTurn => if current && working { result is ClearTurn } else { result is Keep },
++        Rollback::NewTurn => if current && working { result is ClearTurn } else { result is Keep || result is ClearTurn },
+         Rollback::Approval(snapshot) => if can_restore {

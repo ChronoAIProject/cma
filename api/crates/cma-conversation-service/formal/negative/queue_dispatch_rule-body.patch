@@ -1,0 +1,7 @@
+--- a/src/operation_queue/rules.rs
++++ b/src/operation_queue/rules.rs
+@@ -123,3 +123,3 @@
+             agent.delivery,
+-            Some(AgentOperationDelivery::DispatchFenced | AgentOperationDelivery::RecoveryRequired)
++            Some(AgentOperationDelivery::DispatchFenced)
+         )

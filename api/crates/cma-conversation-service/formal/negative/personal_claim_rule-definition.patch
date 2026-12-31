@@ -1,0 +1,7 @@
+--- a/src/claimed_service_rules/rules_spec.rs
++++ b/src/claimed_service_rules/rules_spec.rs
+@@ -15,3 +15,3 @@
+     };
+-    result <==> continuation is None && direct_owner && direct_actor
++    result <==> continuation is None && direct_owner && direct_actor || result && actor is Api
+ }

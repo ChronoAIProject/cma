@@ -16,9 +16,7 @@ use layer3_adapter::owner_protocol::TransportAuthority;
 use layer3_adapter::{AdapterError, ConversationSendOutcome};
 use std::sync::Arc;
 
-fn valid_guidance(guidance: &str) -> bool {
-    !guidance.is_empty() && guidance.len() <= 16 * 1024 && !guidance.contains('\0')
-}
+use crate::managed_refresh::rules::{guidance as valid_guidance, refresh_cooldown};
 
 impl AgentOperationService {
     pub(super) fn managed_context_input_guard(
@@ -54,11 +52,7 @@ impl AgentOperationService {
         previous_guidance: &[String],
         service_origin: Option<&str>,
     ) -> Result<bool, AgentOperationError> {
-        if revision == 0
-            || !valid_guidance(guidance)
-            || previous_guidance.len() > 8
-            || previous_guidance.iter().any(|p| !valid_guidance(p))
-        {
+        if !valid_guidance(Some(revision), guidance.as_bytes(), previous_guidance) {
             return Err(AgentOperationError::InvalidRequest(
                 "invalid managed context revision".into(),
             ));
@@ -79,7 +73,7 @@ impl AgentOperationService {
                 .instruction_policy
                 .pinned_managed_guidance(&current)
                 .unwrap_or(guidance);
-            if !valid_guidance(guidance) {
+            if !valid_guidance(None, guidance.as_bytes(), &[]) {
                 return Err(AgentOperationError::InvalidRequest(
                     "invalid pinned managed context guidance".into(),
                 ));
@@ -87,9 +81,10 @@ impl AgentOperationService {
             if current.conversation.operation.as_ref().is_some_and(|operation| {
                 matches!(operation.intent,AgentOperationIntent::RefreshContext{revision:prior,..} if prior==revision)
                     && operation.state==super::AgentOperationDelivery::PreWriteFailed
-                    && operation.failed_at.as_deref().and_then(crate::seconds_from_rfc3339)
-                        .zip(crate::seconds_from_rfc3339(&now_rfc3339()))
-                        .is_some_and(|(failed,now)|now.saturating_sub(failed)<30)
+                    && refresh_cooldown(
+                        operation.failed_at.as_deref().and_then(crate::seconds_from_rfc3339)
+                            .zip(crate::seconds_from_rfc3339(&now_rfc3339())),
+                    )
             }) { return Ok(false); }
             // Retained profiles without an exact selected model wait for an
             // owner configuration; maintenance must never guess or change it.

@@ -1,0 +1,7 @@
+--- a/src/first_message/rules.rs
++++ b/src/first_message/rules.rs
+@@ -97,3 +97,3 @@
+         FirstMessageDelivery::Queued => DispatchPlan::Fence,
+-        FirstMessageDelivery::DispatchFenced if record.dispatch_generation == worker.fence => {
++        FirstMessageDelivery::DispatchFenced if record.dispatch_generation != worker.fence => {
+             DispatchPlan::InProgress

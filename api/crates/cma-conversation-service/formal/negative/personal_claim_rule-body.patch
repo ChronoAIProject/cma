@@ -1,0 +1,7 @@
+--- a/src/claimed_service_rules/rules.rs
++++ b/src/claimed_service_rules/rules.rs
+@@ -51,3 +51,3 @@
+             subject: actor,
+-            delegation: None,
++            delegation: Some(_),
+         } => actor == caller.0,

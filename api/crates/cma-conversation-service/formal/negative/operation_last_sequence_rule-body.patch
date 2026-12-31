@@ -1,0 +1,7 @@
+--- a/src/operation_commit/rules.rs
++++ b/src/operation_commit/rules.rs
+@@ -30,3 +30,3 @@
+ pub fn operation_last_sequence(previous: u64, count: usize) -> Option<u64> {
+-    previous.checked_add(count as u64)
++    previous.checked_add(1)
+ }

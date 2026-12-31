@@ -1,0 +1,7 @@
+--- a/src/linear_input/rules_spec.rs
++++ b/src/linear_input/rules_spec.rs
+@@ -4,3 +4,3 @@
+     result <==> pairs@.len() <= 16 && forall|i: int| 0 <= i < pairs@.len()
+-        ==> (#[trigger] pairs@[i]).0 <= 64 && pairs@[i].1 <= 512
++        ==> (#[trigger] pairs@[i]).0 <= 64 && pairs@[i].1 <= 513
+ }

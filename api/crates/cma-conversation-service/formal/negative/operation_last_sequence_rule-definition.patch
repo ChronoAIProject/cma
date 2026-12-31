@@ -1,0 +1,7 @@
+--- a/src/operation_commit/rules_spec.rs
++++ b/src/operation_commit/rules_spec.rs
+@@ -13,3 +13,3 @@
+     match result {
+-        Some(sequence) => sequence as int == last,
++        Some(sequence) => sequence as int == last || previous == u64::MAX,
+         None => last > u64::MAX as int,

@@ -1,12 +1,15 @@
 use std::collections::BTreeMap;
 
+use crate::linear_input::rules::{linear_metadata, linear_predecessor};
+
 use super::{require_granted, AgentOperationService, MAX_OPERATION_COMMIT_RETRIES};
 use crate::sandbox::{Agent, AgentOperationError, AgentOperationReceipt, AgentStatus};
 use crate::{AgentId, Caller, RuntimeCapability};
 
 impl AgentOperationService {
     /// Start a turn only while the exact predecessor still owns the conversation.
-    pub(in crate::sandbox) async fn execute_linear_message(
+    // formal: core — Keep the exact optional predecessor at admission. | linear_input::rules::linear_predecessor
+    pub(crate) async fn execute_linear_message(
         &self,
         caller: &Caller,
         id: &AgentId,
@@ -26,7 +29,7 @@ impl AgentOperationService {
             let (current, parent_snapshot) = self.owned_agent(caller, id).await?;
             let parent_snapshot = self.connected_parent(&current, parent_snapshot).await?;
             require_granted(&current, [RuntimeCapability::Conversation])?;
-            if self.latest_turn(&current).await? != previous_turn_sequence {
+            if !linear_predecessor(self.latest_turn(&current).await?, previous_turn_sequence) {
                 return Err(AgentOperationError::PreviousTurnConflict);
             }
             self.require_first_message_settled(&current)?;
@@ -68,9 +71,11 @@ impl AgentOperationService {
     }
 }
 
+// formal: core — Compare the actual Unicode scalar lengths of every metadata entry. | linear_input::rules::linear_metadata
 pub(super) fn valid_metadata(metadata: &BTreeMap<String, String>) -> bool {
-    metadata.len() <= 16
-        && metadata
-            .iter()
-            .all(|(key, value)| key.chars().count() <= 64 && value.chars().count() <= 512)
+    let lengths: Vec<_> = metadata
+        .iter()
+        .map(|(key, value)| (key.chars().count(), value.chars().count()))
+        .collect();
+    linear_metadata(&lengths)
 }

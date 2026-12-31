@@ -1,0 +1,7 @@
+--- a/src/operation_queue/rules_spec.rs
++++ b/src/operation_queue/rules_spec.rs
+@@ -6,3 +6,3 @@
+         ParentGate::Missing => !bound,
+-        ParentGate::Inactive => bound && !(parent.status is Active),
++        ParentGate::Inactive => !(parent.status is Active),
+         ParentGate::Current => bound && parent.status is Active,

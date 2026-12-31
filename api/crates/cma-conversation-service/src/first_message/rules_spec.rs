@@ -1,0 +1,85 @@
+verus! {
+
+pub open spec fn first_message_worker_rule(worker: Worker<'_>, lease: Option<Lease<'_>>, result: bool) -> bool {
+    match lease {
+        None => !result,
+        Some(stored) => result == (stored.kind == MajorOpKind::Turn && stored.phase == OpExecPhase::Executing
+            && stored.owner@ == worker.holder@ && stored.fence == worker.fence),
+    }
+}
+
+pub open spec fn first_message_fence_rule(current: Option<Dispatch<'_>>, expected: Dispatch<'_>, result: bool) -> bool {
+    match current {
+        None => !result,
+        Some(record) => result == (record.state == FirstMessageDelivery::DispatchFenced
+            && record.payload@ == expected.payload@
+            && record.recovery_generation == expected.recovery_generation
+            && record.attempt == expected.attempt
+            && record.fence_sequence == expected.fence_sequence
+            && record.dispatch_generation == expected.dispatch_generation),
+    }
+}
+
+pub open spec fn first_message_route_rule(record: Dispatch<'_>, worker: Worker<'_>, result: DispatchPlan) -> bool {
+    match result {
+        DispatchPlan::Fence => record.state is Queued,
+        DispatchPlan::InProgress => record.state is DispatchFenced && record.dispatch_generation == worker.fence,
+        DispatchPlan::FenceAbandoned => record.state is DispatchFenced && record.dispatch_generation != worker.fence,
+        DispatchPlan::Recover => record.state is RecoveryRequired,
+        DispatchPlan::Accepted => record.state is WriteConfirmed || record.state is ExecutionObserved
+            || record.state is Completed || record.state is Failed,
+    }
+}
+
+
+pub open spec fn first_message_sequence_rule(last: u64, previous: Option<u64>, result: SequencePlan) -> bool {
+    match result {
+        SequencePlan::SequenceOverflow => last == u64::MAX,
+        SequencePlan::TurnOverflow => last as int + 1 == u64::MAX as int,
+        SequencePlan::Reuse { fence, turn } => last as int + 2 <= u64::MAX as int
+            && fence as int == last as int + 1 && previous == Some(turn),
+        SequencePlan::Start { fence, turn } => previous is None
+            && fence as int == last as int + 1 && turn as int == last as int + 2,
+    }
+}
+
+pub open spec fn first_message_settlement_rule<'a>(
+    current: Option<Dispatch<'_>>, expected: Dispatch<'_>, work: ActiveWork,
+    send: SendResult<'a>, result: Settlement<'a>,
+) -> bool {
+    let record = current->Some_0;
+    let same = record.payload@ == expected.payload@ && record.recovery_generation == expected.recovery_generation;
+    let pending = current is Some && same && record.state is DispatchFenced;
+    match result {
+        Settlement::Missing => current is None,
+        Settlement::Changed => current is Some && !same,
+        Settlement::AlreadyAccepted => current is Some && same &&
+            (record.state is WriteConfirmed || record.state is ExecutionObserved || record.state is Completed || record.state is Failed),
+        Settlement::AlreadyRecovering => current is Some && same && record.state is RecoveryRequired,
+        Settlement::AlreadyQueued => current is Some && same && record.state is Queued,
+        Settlement::ConfirmWrite => pending && send is Confirmed,
+        Settlement::Retry { reset_turn } => pending && send is PreWrite &&
+            reset_turn == (match work { ActiveWork::Working(active) => active == record.turn_sequence, _ => false }),
+        Settlement::Recover(detail) => pending && send == SendResult::Ambiguous(detail),
+    }
+}
+
+pub open spec fn trigger_delivery_rule<B>(
+    sequence: u64, binding: Option<&B>, first: TriggerFence, operation: Option<TriggerOperation>, result: TriggerProjection,
+) -> bool {
+    let awaiting = binding is Some && first.sequence == sequence
+        && !(first.state is Completed || first.state is Failed || first.state is ExecutionObserved);
+    let exact = operation is Some && operation->Some_0.sequence == sequence && first.turn == Some(operation->Some_0.turn);
+    let delivery = operation->Some_0.delivery;
+    match result {
+        TriggerProjection::Ignore => !awaiting || exact && delivery is DispatchFenced,
+        TriggerProjection::Conflict => awaiting && !exact,
+        TriggerProjection::ConfirmWrite => awaiting && exact && delivery is WriteConfirmed,
+        TriggerProjection::ObserveExecution => awaiting && exact && delivery is ExecutionObserved,
+        TriggerProjection::FailBeforeWrite => awaiting && exact && delivery is PreWriteFailed,
+        TriggerProjection::Recover => awaiting && exact && delivery is RecoveryRequired,
+        TriggerProjection::FailRuntimeLost => awaiting && exact && delivery is RuntimeLost,
+    }
+}
+
+}

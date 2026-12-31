@@ -1,0 +1,7 @@
+--- a/src/operation_prewrite/rules.rs
++++ b/src/operation_prewrite/rules.rs
+@@ -40,3 +40,3 @@
+         Rollback::Settings(settings) => RollbackPlan::RestoreSettings(settings),
+-        Rollback::NewTurn if working && active == Some(turn) => RollbackPlan::ClearTurn,
++        Rollback::NewTurn if working => RollbackPlan::ClearTurn,
+         Rollback::Approval(snapshot)

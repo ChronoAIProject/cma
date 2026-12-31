@@ -1,0 +1,7 @@
+--- a/src/first_message/rules_spec.rs
++++ b/src/first_message/rules_spec.rs
+@@ -25,3 +25,3 @@
+         DispatchPlan::Fence => record.state is Queued,
+-        DispatchPlan::InProgress => record.state is DispatchFenced && record.dispatch_generation == worker.fence,
++        DispatchPlan::InProgress => record.state is DispatchFenced,
+         DispatchPlan::FenceAbandoned => record.state is DispatchFenced && record.dispatch_generation != worker.fence,

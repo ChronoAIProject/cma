@@ -1,0 +1,7 @@
+--- a/src/settings_replay/rules_spec.rs
++++ b/src/settings_replay/rules_spec.rs
+@@ -50,3 +50,3 @@
+ pub open spec fn replay_lease_rule(holder: &str, fence: u64, at: &[u8], lease: Option<WorkerLease<'_>>, result: bool) -> bool {
+-    result <==> match lease {
++    result ==> match lease {
+         None => false,

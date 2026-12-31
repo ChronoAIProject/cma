@@ -1,0 +1,7 @@
+--- a/src/first_message/rules.rs
++++ b/src/first_message/rules.rs
+@@ -124,3 +124,3 @@
+     };
+-    let Some(next) = fence.checked_add(1) else {
++    let Some(next) = fence.checked_add(2) else {
+         return SequencePlan::TurnOverflow;

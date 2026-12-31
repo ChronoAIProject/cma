@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules_spec.rs
++++ b/src/managed_refresh/rules_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn guidance_rule(revision: Option<u64>, text: &[u8], prior: &[String], result: bool) -> bool {
+-    result <==> revision != Some(0u64) && prior@.len() <= 8
++    result ==> revision != Some(0u64) && prior@.len() <= 8
+         && forall|i: int| 0 <= i <= prior@.len() ==> valid_guidance_bytes(#[trigger] guidance_entry(text, prior, i))

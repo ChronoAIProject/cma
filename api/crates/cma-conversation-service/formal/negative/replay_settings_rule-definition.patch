@@ -1,0 +1,7 @@
+--- a/src/settings_replay/rules_spec.rs
++++ b/src/settings_replay/rules_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn replay_settings_rule(expected: Option<SettingFields<'_>>, current: Option<SettingFields<'_>>, result: bool) -> bool {
+-    result <==> match (expected, current) {
++    result ==> match (expected, current) {
+         (None, None) => true,

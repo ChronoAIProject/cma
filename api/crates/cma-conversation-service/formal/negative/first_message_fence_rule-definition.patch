@@ -1,0 +1,7 @@
+--- a/src/first_message/rules_spec.rs
++++ b/src/first_message/rules_spec.rs
+@@ -13,3 +13,3 @@
+         None => !result,
+-        Some(record) => result == (record.state == FirstMessageDelivery::DispatchFenced
++        Some(record) => result || !(record.state == FirstMessageDelivery::DispatchFenced
+             && record.payload@ == expected.payload@

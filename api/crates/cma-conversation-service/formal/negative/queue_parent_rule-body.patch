@@ -1,0 +1,7 @@
+--- a/src/operation_queue/rules.rs
++++ b/src/operation_queue/rules.rs
+@@ -39,3 +39,3 @@
+ pub fn queue_parent(agent: AgentBinding<'_>, parent: Parent<'_>) -> ParentGate {
+-    if agent.sandbox != parent.sandbox || agent.owner != parent.owner {
++    if agent.sandbox != parent.sandbox || agent.owner == parent.owner {
+         ParentGate::Missing

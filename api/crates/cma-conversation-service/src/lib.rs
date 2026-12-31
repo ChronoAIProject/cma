@@ -49,6 +49,27 @@ pub mod title_service;
 mod trigger_execution;
 
 #[doc(hidden)]
+pub mod first_message;
+#[doc(hidden)]
+pub mod operation_parent;
+#[doc(hidden)]
+pub mod linear_input;
+#[doc(hidden)]
+pub mod claimed_service_rules;
+#[doc(hidden)]
+pub mod managed_refresh;
+#[doc(hidden)]
+pub mod operation_commit;
+#[doc(hidden)]
+pub mod operation_outcome;
+#[doc(hidden)]
+pub mod operation_prewrite;
+#[doc(hidden)]
+pub mod operation_queue;
+#[doc(hidden)]
+pub mod settings_replay;
+
+#[doc(hidden)]
 pub use command_entry::{command_entry, CommandEntry};
 pub use execution::ResourceCommandExecution;
 pub use production::ProductionCommandDependencies;

@@ -1,0 +1,7 @@
+--- a/src/operation_outcome/rules.rs
++++ b/src/operation_outcome/rules.rs
+@@ -44,3 +44,3 @@
+         AgentOperationDelivery::WriteConfirmed | AgentOperationDelivery::ExecutionObserved => Outcome::AlreadyWritten,
+-        AgentOperationDelivery::RecoveryRequired if !matches!(reply, WriteReply::Confirmed) => Outcome::Recovering(record.detail),
++        AgentOperationDelivery::RecoveryRequired if matches!(reply, WriteReply::Confirmed) => Outcome::Recovering(record.detail),
+         AgentOperationDelivery::PreWriteFailed => Outcome::Unwritten(record.detail),

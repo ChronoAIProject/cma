@@ -1,0 +1,70 @@
+//! Validate the current and retained guidance before admitting managed context.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("rules_spec.rs");
+
+// Rule — Check the current and retained guidance for a nonempty, NUL-free value within 16 KiB. Admission also needs a nonzero revision and at most eight prior entries.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guidance_rule(revision, text, prior, result)))]
+pub fn guidance(revision: Option<u64>, text: &[u8], prior: &[String]) -> bool {
+    if revision == Some(0) || prior.len() > 8 {
+        return false;
+    }
+    let mut entry = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            entry <= prior.len() + 1,
+            prior.len() <= 8,
+            revision != Some(0u64),
+            forall|i: int| 0 <= i < entry ==> valid_guidance_bytes(#[trigger] guidance_entry(text, prior, i)),
+        decreases prior.len() + 1 - entry,
+    ))]
+    while entry <= prior.len() {
+        let bytes = if entry == 0 { text } else { prior[entry - 1].as_str().as_bytes() };
+        if bytes.is_empty() || bytes.len() > 16 * 1024 {
+            #[cfg(verus_keep_ghost)]
+            ::vstd::prelude::proof! {
+                assert(!valid_guidance_bytes(guidance_entry(text, prior, entry as int)));
+            }
+            return false;
+        }
+        let mut index = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                index <= bytes.len(),
+                entry <= prior.len(),
+                0 < bytes.len() <= 16 * 1024,
+                bytes@ == guidance_entry(text, prior, entry as int),
+                forall|i: int| 0 <= i < index ==> #[trigger] bytes@[i] != 0,
+            decreases bytes.len() - index,
+        ))]
+        while index < bytes.len() {
+            if bytes[index] == 0 {
+                #[cfg(verus_keep_ghost)]
+                ::vstd::prelude::proof! {
+                    assert((guidance_entry(text, prior, entry as int))[index as int] == 0);
+                    assert(!valid_guidance_bytes(guidance_entry(text, prior, entry as int)));
+                    assert(!(forall|i: int| 0 <= i <= prior@.len() ==> valid_guidance_bytes(#[trigger] guidance_entry(text, prior, i))));
+                }
+                return false;
+            }
+            index += 1;
+        }
+        #[cfg(verus_keep_ghost)]
+        ::vstd::prelude::proof! {
+            assert(valid_guidance_bytes(guidance_entry(text, prior, entry as int)));
+        }
+        entry += 1;
+    }
+    true
+}
+
+// Rule — A parseable failure suppresses a retry through the first 29 elapsed seconds, including times before the failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_cooldown_rule(times, result)))]
+pub fn refresh_cooldown(times: Option<(u64, u64)>) -> bool {
+    match times {
+        Some((failed, now)) => now.saturating_sub(failed) < 30,
+        None => false,
+    }
+}

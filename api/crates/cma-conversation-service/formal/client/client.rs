@@ -33,6 +33,17 @@ include!("upload_policy_client.rs");
 
 include!("reconcile_folds_client.rs");
 
+mod first_message_client;
+mod operation_parent_client;
+mod linear_input_client;
+mod claimed_service_rules_client;
+mod managed_refresh_client;
+mod operation_commit_client;
+mod operation_outcome_client;
+mod operation_prewrite_client;
+mod operation_queue_client;
+mod settings_replay_client;
+
 verus! {
 
 pub fn full_retry_cache_keeps_existing_entries_only() {

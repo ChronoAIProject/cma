@@ -1,0 +1,7 @@
+--- a/src/operation_parent/rules_spec.rs
++++ b/src/operation_parent/rules_spec.rs
+@@ -13,3 +13,3 @@
+         ParentPlan::Corrupt => eligible && changing && operation is None,
+-        ParentPlan::Queue => eligible && (status is Paused || changing && operation is Some),
++        ParentPlan::Queue => checkpoint is None && (status is Paused || changing && operation is Some),
+         ParentPlan::Enter => checkpoint is None && status is Active,

@@ -1,0 +1,20 @@
+verus! {
+
+pub open spec fn valid_guidance_bytes(bytes: Seq<u8>) -> bool {
+    0 < bytes.len() <= 16 * 1024 && forall|i: int| 0 <= i < bytes.len() ==> #[trigger] bytes[i] != 0
+}
+
+pub open spec fn guidance_entry(text: &[u8], prior: &[String], entry: int) -> Seq<u8> {
+    if entry == 0 { text@ } else { vstd::utf8::encode_utf8(prior@[entry - 1]@) }
+}
+
+pub open spec fn guidance_rule(revision: Option<u64>, text: &[u8], prior: &[String], result: bool) -> bool {
+    result <==> revision != Some(0u64) && prior@.len() <= 8
+        && forall|i: int| 0 <= i <= prior@.len() ==> valid_guidance_bytes(#[trigger] guidance_entry(text, prior, i))
+}
+
+pub open spec fn refresh_cooldown_rule(times: Option<(u64, u64)>, result: bool) -> bool {
+    result <==> times is Some && ((times->Some_0).1 as int) < (times->Some_0).0 as int + 30
+}
+
+}

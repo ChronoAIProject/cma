@@ -1,0 +1,219 @@
+#[test]
+fn first_message_requires_exact_current_authority() {
+    use cma_conversation_service::first_message::rules::{
+        first_message_fence, first_message_route, first_message_worker, Dispatch, DispatchPlan,
+        FirstMessageDelivery, Lease, MajorOpKind, OpExecPhase, Worker,
+    };
+
+    let worker = Worker {
+        holder: "A",
+        fence: 7,
+    };
+    let lease = Lease {
+        owner: "A",
+        fence: 7,
+        kind: MajorOpKind::Turn,
+        phase: OpExecPhase::Executing,
+    };
+    assert!(first_message_worker(worker, Some(lease)));
+    assert!(!first_message_worker(worker, None));
+    for wrong in [
+        Lease {
+            owner: "B",
+            ..lease
+        },
+        Lease { fence: 8, ..lease },
+        Lease {
+            kind: MajorOpKind::RestartAgent,
+            ..lease
+        },
+        Lease {
+            phase: OpExecPhase::FencingRollback,
+            ..lease
+        },
+    ] {
+        assert!(!first_message_worker(worker, Some(wrong)));
+    }
+    let original = Dispatch {
+        state: FirstMessageDelivery::DispatchFenced,
+        payload: "same",
+        attempt: 1,
+        recovery_generation: 2,
+        fence_sequence: 3,
+        dispatch_generation: 4,
+        turn_sequence: Some(6),
+    };
+    assert!(first_message_fence(Some(original), original));
+    assert!(!first_message_fence(None, original));
+    for wrong in [
+        Dispatch {
+            state: FirstMessageDelivery::Queued,
+            ..original
+        },
+        Dispatch {
+            payload: "other",
+            ..original
+        },
+        Dispatch {
+            recovery_generation: 3,
+            ..original
+        },
+        Dispatch {
+            attempt: 2,
+            ..original
+        },
+        Dispatch {
+            fence_sequence: 4,
+            ..original
+        },
+        Dispatch {
+            dispatch_generation: 5,
+            ..original
+        },
+    ] {
+        assert!(!first_message_fence(Some(wrong), original));
+    }
+    assert!(first_message_route(original, worker) == DispatchPlan::FenceAbandoned);
+    assert!(
+        first_message_route(original, Worker { fence: 4, ..worker }) == DispatchPlan::InProgress
+    );
+    assert!(
+        first_message_route(
+            Dispatch {
+                state: FirstMessageDelivery::Queued,
+                ..original
+            },
+            worker
+        ) == DispatchPlan::Fence
+    );
+    assert!(
+        first_message_route(
+            Dispatch {
+                state: FirstMessageDelivery::RecoveryRequired,
+                ..original
+            },
+            worker
+        ) == DispatchPlan::Recover
+    );
+    for state in [
+        FirstMessageDelivery::WriteConfirmed,
+        FirstMessageDelivery::ExecutionObserved,
+        FirstMessageDelivery::Completed,
+        FirstMessageDelivery::Failed,
+    ] {
+        assert!(
+            first_message_route(Dispatch { state, ..original }, worker) == DispatchPlan::Accepted
+        );
+    }
+}
+
+#[test]
+fn first_message_settles_only_the_current_turn() {
+    use cma_conversation_service::first_message::rules::{
+        first_message_sequence, first_message_settlement, ActiveWork, Dispatch,
+        FirstMessageDelivery, SendResult, SequencePlan, Settlement,
+    };
+    assert!(first_message_sequence(u64::MAX, None) == SequencePlan::SequenceOverflow);
+    assert!(first_message_sequence(u64::MAX - 1, Some(6)) == SequencePlan::TurnOverflow);
+    assert!(
+        first_message_sequence(10, None)
+            == SequencePlan::Start {
+                fence: 11,
+                turn: 12
+            }
+    );
+    assert!(first_message_sequence(10, Some(6)) == SequencePlan::Reuse { fence: 11, turn: 6 });
+    let original = Dispatch {
+        state: FirstMessageDelivery::DispatchFenced,
+        payload: "same",
+        attempt: 1,
+        recovery_generation: 2,
+        fence_sequence: 3,
+        dispatch_generation: 4,
+        turn_sequence: Some(6),
+    };
+    let settle = |current, work, send| first_message_settlement(current, original, work, send);
+    assert!(settle(None, ActiveWork::Other, SendResult::Confirmed) == Settlement::Missing);
+    assert!(
+        settle(
+            Some(Dispatch {
+                recovery_generation: 3,
+                ..original
+            }),
+            ActiveWork::Other,
+            SendResult::Confirmed
+        ) == Settlement::Changed
+    );
+    assert!(
+        settle(
+            Some(original),
+            ActiveWork::Working(Some(7)),
+            SendResult::PreWrite
+        ) == Settlement::Retry { reset_turn: false }
+    );
+    assert!(
+        settle(
+            Some(original),
+            ActiveWork::Working(Some(6)),
+            SendResult::PreWrite
+        ) == Settlement::Retry { reset_turn: true }
+    );
+    assert!(
+        settle(Some(original), ActiveWork::Other, SendResult::Confirmed)
+            == Settlement::ConfirmWrite
+    );
+    assert!(
+        settle(
+            Some(original),
+            ActiveWork::Other,
+            SendResult::Ambiguous("unknown")
+        ) == Settlement::Recover("unknown")
+    );
+    assert!(
+        settle(
+            Some(Dispatch {
+                state: FirstMessageDelivery::Queued,
+                ..original
+            }),
+            ActiveWork::Other,
+            SendResult::Confirmed
+        ) == Settlement::AlreadyQueued
+    );
+    assert!(
+        settle(
+            Some(Dispatch {
+                state: FirstMessageDelivery::Completed,
+                ..original
+            }),
+            ActiveWork::Other,
+            SendResult::PreWrite
+        ) == Settlement::AlreadyAccepted
+    );
+    assert!(
+        settle(
+            Some(Dispatch {
+                state: FirstMessageDelivery::RecoveryRequired,
+                ..original
+            }),
+            ActiveWork::Other,
+            SendResult::Confirmed
+        ) == Settlement::AlreadyRecovering
+    );
+}
+
+#[test]
+fn trigger_delivery_keeps_first_message_custody() {
+    use cma_conversation_service::first_message::rules::{
+        trigger_delivery, FirstMessageDelivery, TriggerFence, TriggerOperation, TriggerProjection,
+    };
+    use cma_sandbox_domain::agent_operation_delivery::AgentOperationDelivery;
+    let fence = TriggerFence { state: FirstMessageDelivery::DispatchFenced, sequence: 5, turn: Some(9) };
+    let exact = TriggerOperation { delivery: AgentOperationDelivery::ExecutionObserved, sequence: 5, turn: 9 };
+    assert_eq!(trigger_delivery(5, Some(&1u8), fence, Some(exact)), TriggerProjection::ObserveExecution);
+    assert_eq!(trigger_delivery::<u8>(5, None, fence, Some(exact)), TriggerProjection::Ignore);
+    assert_eq!(trigger_delivery(6, Some(&1u8), fence, Some(exact)), TriggerProjection::Ignore);
+    assert_eq!(trigger_delivery(5, Some(&1u8), fence, None), TriggerProjection::Conflict);
+    assert_eq!(trigger_delivery(5, Some(&1u8), fence, Some(TriggerOperation { turn: 8, ..exact })), TriggerProjection::Conflict);
+    assert_eq!(trigger_delivery(5, Some(&1u8), TriggerFence { state: FirstMessageDelivery::ExecutionObserved, ..fence }, None), TriggerProjection::Ignore);
+    assert_eq!(trigger_delivery(5, Some(&1u8), fence, Some(TriggerOperation { delivery: AgentOperationDelivery::RecoveryRequired, ..exact })), TriggerProjection::Recover);
+}

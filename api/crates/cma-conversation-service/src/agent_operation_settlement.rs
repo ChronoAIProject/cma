@@ -2,6 +2,12 @@ use layer3_adapter::ConversationSendOutcome;
 use std::sync::Arc;
 
 use crate::now_rfc3339;
+use crate::operation_commit::rules::{
+    operation_fences, operation_last_sequence, operation_revision, OperationFences, Revision,
+};
+
+use crate::operation_outcome::rules::{durable_outcome, Outcome, StoredOutcome, WriteReply};
+use crate::operation_queue::rules::{queue_settlement, Item, QueueSettlement};
 
 use super::agent_operation_dispatch::{operation_log, PreWriteRollback, PreparedAgentOperation};
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
@@ -9,8 +15,7 @@ use super::agent_settings_validation::{SettingsInputGuard, SettingsWrite};
 use super::store::{AgentConversationMutation, AgentStore, SandboxMutationGuard};
 use super::{
     Agent, AgentLogEntry, AgentLogKind, AgentOperationDelivery, AgentOperationError,
-    AgentOperationFailure, AgentOperationReceipt, AgentOperationService, AgentStatus,
-    QueuedMessageState, TypedFailure,
+    AgentOperationFailure, AgentOperationReceipt, AgentOperationService, AgentStatus, TypedFailure,
 };
 
 #[path = "agent_operation_prewrite.rs"]
@@ -26,6 +31,27 @@ enum SendClassification {
 }
 
 impl AgentOperationService {
+    // formal: no decision — Send the original settings using the same lower guard and return the writer result.
+    pub(crate) async fn send_settings_restore(
+        &self,
+        input: &super::AgentRuntimeInputSender,
+        owner: &Arc<layer2_core::agent_ownership::Authority>,
+        target: &super::AgentRuntimeTarget,
+        sequence: u64,
+        settings: &super::AgentSettings,
+    ) -> ConversationSendOutcome {
+        let guard = SettingsInputGuard {
+            write: SettingsWrite::Restore {
+                owner: Arc::clone(owner),
+                settings: settings.clone(),
+            },
+            store: Arc::clone(&self.store),
+            target: target.clone(),
+            sequence,
+        };
+        input.send_guarded(settings.runtime_input(), Arc::new(guard)).await
+    }
+
     pub(super) async fn dispatch_prepared(
         &self,
         prepared: PreparedAgentOperation,
@@ -220,47 +246,36 @@ impl AgentOperationService {
             | SendClassification::Ambiguous(detail) => Some(bounded_detail(detail)),
             SendClassification::Confirmed => None,
         };
+        let reply = match classification {
+            SendClassification::Confirmed => WriteReply::Confirmed,
+            SendClassification::Ambiguous(_) => WriteReply::Ambiguous,
+            SendClassification::Rejected(_)
+            | SendClassification::PreWrite(_)
+            | SendClassification::SourceDeferred(_) => WriteReply::Unwritten,
+        };
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
             let current = AgentStore::get_agent(self.store.as_ref(), &prepared.target.agent_id)
                 .await
                 .map_err(outcome_store_error)?
                 .ok_or(AgentOperationError::NotFound)?;
-            let record = current
-                .conversation
-                .operation
-                .as_ref()
-                .filter(|record| record.sequence == prepared.operation_sequence)
-                .ok_or_else(|| {
-                    AgentOperationError::OutcomeUnavailable(
-                        "the durable dispatch fence was replaced".into(),
-                    )
-                })?;
-            if matches!(
-                record.state,
-                AgentOperationDelivery::WriteConfirmed | AgentOperationDelivery::ExecutionObserved
-            ) {
-                return Ok(receipt(current, prepared.operation_sequence));
-            }
-            if record.state == AgentOperationDelivery::RecoveryRequired
-                && !matches!(classification, SendClassification::Confirmed)
-            {
-                return Err(AgentOperationError::DeliveryAmbiguous {
-                    operation_sequence: record.sequence,
-                    detail: record
-                        .failure
-                        .as_ref()
-                        .map(|failure| failure.detail.clone())
-                        .unwrap_or_else(|| "delivery requires recovery".into()),
-                });
-            }
-            if record.state == AgentOperationDelivery::PreWriteFailed {
-                return Err(AgentOperationError::RuntimeUnavailable(
-                    record
-                        .failure
-                        .as_ref()
-                        .map(|failure| failure.detail.clone())
-                        .unwrap_or_else(|| "input was not written".into()),
-                ));
+            let stored = current.conversation.operation.as_ref().map(|record| StoredOutcome {
+                sequence: record.sequence,
+                delivery: record.state,
+                detail: record.failure.as_ref().map(|failure| failure.detail.as_str()),
+            });
+            match durable_outcome(prepared.operation_sequence, stored, reply) {
+                Outcome::Replaced => return Err(AgentOperationError::OutcomeUnavailable(
+                    "the durable dispatch fence was replaced".into(),
+                )),
+                Outcome::AlreadyWritten => return Ok(receipt(current, prepared.operation_sequence)),
+                Outcome::Recovering(detail) => return Err(AgentOperationError::DeliveryAmbiguous {
+                    operation_sequence: prepared.operation_sequence,
+                    detail: detail.unwrap_or("delivery requires recovery").into(),
+                }),
+                Outcome::Unwritten(detail) => return Err(AgentOperationError::RuntimeUnavailable(
+                    detail.unwrap_or("input was not written").into(),
+                )),
+                Outcome::ApplyReply => {}
             }
 
             let at = now_rfc3339();
@@ -303,7 +318,7 @@ impl AgentOperationService {
                     .require_recovery(operation_failure("input_write_ambiguous", detail, &at)?)
                     .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?,
             }
-            settle_queued_message(&mut next, &prepared, &classification)?;
+            settle_queued_message(&mut next, &prepared, reply)?;
             let mut logs = vec![operation_log(&next, prepared.operation_sequence)?];
             if matches!(
                 &classification,
@@ -391,6 +406,7 @@ impl AgentOperationService {
             .await
     }
 
+    // formal: core — Preserve original revision, sequence and admission witness before the exact store write. | operation_commit::rules::operation_fences
     async fn commit_guarded_change(
         &self,
         current: &Agent,
@@ -399,36 +415,37 @@ impl AgentOperationService {
         at: String,
         admission_guard: Option<SandboxMutationGuard>,
     ) -> Result<(Agent, Vec<AgentLogEntry>), AgentOperationError> {
-        if next.revision == current.revision {
-            next.revision = current
-                .revision
-                .checked_add(1)
-                .ok_or_else(|| AgentOperationError::Corrupt("agent revision overflow".into()))?;
-            next.updated_at = at.clone();
+        match operation_revision(current.revision, next.revision) {
+            Revision::Advance(revision) => {
+                next.revision = revision;
+                next.updated_at = at.clone();
+            }
+            Revision::Preserve(_) => {}
+            Revision::Overflow => {
+                return Err(AgentOperationError::Corrupt(
+                    "agent revision overflow".into(),
+                ));
+            }
         }
-        let count = u64::try_from(logs.len())
-            .map_err(|_| AgentOperationError::Corrupt("agent log overflow".into()))?;
-        next.conversation.last_seq = current
-            .conversation
-            .last_seq
-            .checked_add(count)
-            .ok_or_else(|| AgentOperationError::Corrupt("agent log overflow".into()))?;
+        next.conversation.last_seq =
+            operation_last_sequence(current.conversation.last_seq, logs.len())
+                .ok_or_else(|| AgentOperationError::Corrupt("agent log overflow".into()))?;
         next.validate_conversation()
             .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
+        let fences = operation_fences(
+            admission_guard.as_ref(),
+            OperationFences {
+                settings: self.settings_authority.as_ref(),
+                command: self.command_claim.as_ref(),
+                execution: self.execution_authority.as_ref(),
+                trigger: self.trigger_authority.as_ref(),
+            },
+        );
         let mutation = AgentConversationMutation {
-            settings_fence: admission_guard
-                .as_ref()
-                .and(self.settings_authority.as_ref())
-                .map(|authority| authority.fence()),
-            command_claim: admission_guard.as_ref().and(self.command_claim.clone()),
-            execution_fence: admission_guard
-                .as_ref()
-                .and(self.execution_authority.as_ref())
-                .map(|authority| authority.fence()),
-            trigger_execution_fence: admission_guard
-                .as_ref()
-                .and(self.trigger_authority.as_ref())
-                .map(|authority| authority.fence()),
+            settings_fence: fences.settings.map(|authority| authority.fence()),
+            command_claim: fences.command.cloned(),
+            execution_fence: fences.execution.map(|authority| authority.fence()),
+            trigger_execution_fence: fences.trigger.map(|authority| authority.fence()),
             admission_guard,
             expected_agent_revision: current.revision,
             expected_last_seq: current.conversation.last_seq,
@@ -448,38 +465,29 @@ impl AgentOperationService {
     }
 }
 
+// formal: core — Apply the checked settlement to the exact queue row bound to the operation. | operation_queue::rules::queue_settlement
 fn settle_queued_message(
     next: &mut Agent,
     prepared: &PreparedAgentOperation,
-    classification: &SendClassification,
+    reply: WriteReply,
 ) -> Result<(), AgentOperationError> {
-    let Some(sequence) = prepared.queued_message_sequence else {
-        return Ok(());
-    };
-    let message = next
-        .conversation
-        .queued_messages
-        .iter_mut()
-        .find(|message| message.sequence == sequence)
-        .ok_or_else(|| {
-            AgentOperationError::OutcomeUnavailable(
-                "the queued message associated with the dispatch fence is absent".into(),
-            )
-        })?;
-    let valid_state = message.state == QueuedMessageState::DispatchFenced
-        || (matches!(classification, SendClassification::Confirmed)
-            && message.state == QueuedMessageState::RecoveryRequired);
-    if !valid_state {
-        return Err(AgentOperationError::OutcomeUnavailable(
+    let items: Vec<_> = next.conversation.queued_messages.iter().map(|item| Item {
+        sequence: item.sequence,
+        state: item.state,
+        payload: item.payload_sha256.as_str(),
+        fenced_at: item.dispatch_fenced_at.as_deref(),
+    }).collect();
+    let result = match queue_settlement(&items, prepared.queued_message_sequence, reply) {
+        QueueSettlement::Skip => return Ok(()),
+        QueueSettlement::Missing => return Err(AgentOperationError::OutcomeUnavailable(
+            "the queued message associated with the dispatch fence is absent".into(),
+        )),
+        QueueSettlement::Replaced => return Err(AgentOperationError::OutcomeUnavailable(
             "the queued message dispatch fence was replaced".into(),
-        ));
-    }
-    let result = match classification {
-        SendClassification::Confirmed => message.mark_delivered(),
-        SendClassification::Rejected(_)
-        | SendClassification::PreWrite(_)
-        | SendClassification::SourceDeferred(_) => message.retry_after_pre_write_failure(),
-        SendClassification::Ambiguous(_) => message.require_recovery(),
+        )),
+        QueueSettlement::Deliver(index) => next.conversation.queued_messages[index].mark_delivered(),
+        QueueSettlement::Retry(index) => next.conversation.queued_messages[index].retry_after_pre_write_failure(),
+        QueueSettlement::Recover(index) => next.conversation.queued_messages[index].require_recovery(),
     };
     result.map_err(|error| AgentOperationError::Corrupt(error.to_string()))
 }

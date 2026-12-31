@@ -1,10 +1,10 @@
 use super::TriggerExecutionAuthorization;
+use crate::first_message::rules::{trigger_delivery, TriggerFence, TriggerOperation, TriggerProjection};
 use crate::sandbox::{
-    Agent, AgentLogKind, AgentOperationDelivery, AgentOperationError, FirstMessageDelivery,
-    FirstMessageFailure,
+    Agent, AgentLogKind, AgentOperationError, FirstMessageFailure,
 };
 
-pub(in crate::sandbox) fn fence_first(
+pub(crate) fn fence_first(
     authority: &TriggerExecutionAuthorization,
     current: &Agent,
     next: &mut Agent,
@@ -42,59 +42,50 @@ pub(in crate::sandbox) fn fence_first(
     Ok(())
 }
 
-pub(in crate::sandbox) fn project_delivery(
+// formal: core — Project the original Trigger write only onto its still-pending first message. | first_message::rules::trigger_delivery
+pub(crate) fn project_delivery(
     agent: &mut Agent,
     operation_sequence: u64,
     at: &str,
     logs: &mut Vec<AgentLogKind>,
 ) -> Result<(), AgentOperationError> {
-    let Some(first) = agent
-        .conversation
-        .first_message
-        .as_mut()
-        .filter(|first| first.common_binding.is_some())
-    else {
+    let Some(first) = agent.conversation.first_message.as_mut() else {
         return Ok(());
     };
-    if first.fence_sequence != operation_sequence
-        || first.is_terminal()
-        || first.state == FirstMessageDelivery::ExecutionObserved
-    {
-        return Ok(());
-    }
-    let operation = agent
-        .conversation
-        .operation
-        .as_ref()
-        .ok_or(AgentOperationError::Conflict)?;
-    if operation.sequence != operation_sequence
-        || first.turn_sequence != Some(operation.turn_sequence)
-    {
-        return Err(AgentOperationError::Conflict);
-    }
+    let operation = agent.conversation.operation.as_ref();
+    let delivery = trigger_delivery(
+        operation_sequence,
+        first.common_binding.as_ref(),
+        TriggerFence { state: first.state, sequence: first.fence_sequence, turn: first.turn_sequence },
+        operation.map(|record| TriggerOperation {
+            delivery: record.state,
+            sequence: record.sequence,
+            turn: record.turn_sequence,
+        }),
+    );
     let previous = first.state;
     let detail = operation
-        .failure
-        .as_ref()
+        .and_then(|record| record.failure.as_ref())
         .map_or("common Trigger input delivery failed", |failure| {
             failure.detail.as_str()
         });
-    let result = match operation.state {
-        AgentOperationDelivery::WriteConfirmed => first.mark_write_confirmed(at.into()),
-        AgentOperationDelivery::ExecutionObserved => first.mark_execution_observed(at.into()),
-        AgentOperationDelivery::PreWriteFailed => first.fail(
+    let result = match delivery {
+        TriggerProjection::ConfirmWrite => first.mark_write_confirmed(at.into()),
+        TriggerProjection::ObserveExecution => first.mark_execution_observed(at.into()),
+        TriggerProjection::FailBeforeWrite => first.fail(
             FirstMessageFailure::new("trigger_command_pre_write_failed", detail, false, at)
                 .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?,
         ),
-        AgentOperationDelivery::RecoveryRequired => first.require_recovery(
+        TriggerProjection::Recover => first.require_recovery(
             FirstMessageFailure::new("trigger_command_write_ambiguous", detail, false, at)
                 .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?,
         ),
-        AgentOperationDelivery::RuntimeLost => first.fail(
+        TriggerProjection::FailRuntimeLost => first.fail(
             FirstMessageFailure::new("trigger_command_runtime_lost", detail, false, at)
                 .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?,
         ),
-        AgentOperationDelivery::DispatchFenced => Ok(()),
+        TriggerProjection::Ignore => return Ok(()),
+        TriggerProjection::Conflict => return Err(AgentOperationError::Conflict),
     };
     result.map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
     if previous != first.state {

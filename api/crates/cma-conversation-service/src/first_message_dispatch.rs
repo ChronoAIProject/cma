@@ -4,13 +4,16 @@ use crate::{now_rfc3339, RuntimeCapability};
 
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
 use super::first_message_service::{
-    first_message_failure, first_message_log, require_work_authority, AgentWorkAuthority,
-    FirstMessageDispatchOutcome,
+    first_message_failure, first_message_log, observed_dispatch, require_work_authority,
+    AgentWorkAuthority, FirstMessageDispatchOutcome,
 };
 use super::store::AgentStore;
 use super::{
     Agent, AgentLogKind, AgentOperationError, AgentOperationService, AgentRuntimeTarget,
     AgentStatus, FirstMessageDelivery, FirstMessageRecord,
+};
+use crate::first_message::rules::{
+    first_message_fence, first_message_settlement, ActiveWork, SendResult, Settlement,
 };
 
 pub(super) struct PreparedFirstMessage {
@@ -83,33 +86,49 @@ impl AgentOperationService {
                 .await
                 .map_err(outcome_error)?
                 .ok_or(AgentOperationError::NotFound)?;
-            let record =
-                current.conversation.first_message.as_ref().ok_or_else(|| {
-                    AgentOperationError::Corrupt("first message disappeared".into())
-                })?;
-            if record.payload_sha256 != prepared.record.payload_sha256
-                || record.recovery_generation != prepared.record.recovery_generation
-            {
-                return Err(AgentOperationError::OutcomeUnavailable(
-                    "first-message dispatch identity changed".into(),
-                ));
-            }
-            match record.state {
-                FirstMessageDelivery::WriteConfirmed
-                | FirstMessageDelivery::ExecutionObserved
-                | FirstMessageDelivery::Completed
-                | FirstMessageDelivery::Failed => {
-                    return Ok(FirstMessageDispatchOutcome::Accepted(record.clone()));
+            let record = current.conversation.first_message.as_ref();
+            let work = match current.status {
+                AgentStatus::Working => ActiveWork::Working(current.conversation.active_turn),
+                _ => ActiveWork::Other,
+            };
+            let send = match &classification {
+                FirstMessageSend::Confirmed => SendResult::Confirmed,
+                FirstMessageSend::PreWrite => SendResult::PreWrite,
+                FirstMessageSend::Ambiguous(detail) => SendResult::Ambiguous(detail),
+            };
+            let settlement = first_message_settlement(
+                record.map(observed_dispatch),
+                observed_dispatch(&prepared.record),
+                work,
+                send,
+            );
+            match settlement {
+                Settlement::Missing => {
+                    return Err(AgentOperationError::Corrupt(
+                        "first message disappeared".into(),
+                    ))
                 }
-                FirstMessageDelivery::RecoveryRequired => {
+                Settlement::Changed => {
+                    return Err(AgentOperationError::OutcomeUnavailable(
+                        "first-message dispatch identity changed".into(),
+                    ))
+                }
+                Settlement::AlreadyAccepted => {
+                    return Ok(FirstMessageDispatchOutcome::Accepted(
+                        record.expect("checked").clone(),
+                    ))
+                }
+                Settlement::AlreadyRecovering => {
                     return Ok(FirstMessageDispatchOutcome::RecoveryRequired(
-                        record.clone(),
-                    ));
+                        record.expect("checked").clone(),
+                    ))
                 }
-                FirstMessageDelivery::Queued => {
-                    return Ok(FirstMessageDispatchOutcome::Retryable(record.clone()));
+                Settlement::AlreadyQueued => {
+                    return Ok(FirstMessageDispatchOutcome::Retryable(
+                        record.expect("checked").clone(),
+                    ))
                 }
-                FirstMessageDelivery::DispatchFenced => {}
+                Settlement::ConfirmWrite | Settlement::Retry { .. } | Settlement::Recover(_) => {}
             }
             let at = now_rfc3339();
             let mut next = current.clone();
@@ -118,14 +137,14 @@ impl AgentOperationService {
                 .first_message
                 .as_mut()
                 .expect("the record was checked");
-            match &classification {
-                FirstMessageSend::Confirmed => next_record
+            match settlement {
+                Settlement::ConfirmWrite => next_record
                     .mark_write_confirmed(at.clone())
                     .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?,
-                FirstMessageSend::PreWrite => next_record
+                Settlement::Retry { .. } => next_record
                     .retry_after_pre_write_failure()
                     .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?,
-                FirstMessageSend::Ambiguous(detail) => next_record
+                Settlement::Recover(detail) => next_record
                     .require_recovery(first_message_failure(
                         "first_message_write_ambiguous",
                         detail,
@@ -133,13 +152,11 @@ impl AgentOperationService {
                         &at,
                     )?)
                     .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?,
+                _ => unreachable!("only unsettled effects reach the writer"),
             }
             let settled = next_record.clone();
             let mut logs = vec![first_message_log(&settled)];
-            if matches!(&classification, FirstMessageSend::PreWrite)
-                && current.status == AgentStatus::Working
-                && current.conversation.active_turn == settled.turn_sequence
-            {
+            if matches!(settlement, Settlement::Retry { reset_turn: true }) {
                 next.conversation.active_turn = None;
                 next.transition(AgentStatus::Ready, at.clone(), None)
                     .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
@@ -150,16 +167,13 @@ impl AgentOperationService {
             }
             match self.commit_change(&current, next, logs, at).await {
                 Ok(_) => {
-                    return Ok(match classification {
-                        FirstMessageSend::Confirmed => {
-                            FirstMessageDispatchOutcome::Accepted(settled)
-                        }
-                        FirstMessageSend::PreWrite => {
-                            FirstMessageDispatchOutcome::Retryable(settled)
-                        }
-                        FirstMessageSend::Ambiguous(_) => {
+                    return Ok(match settlement {
+                        Settlement::ConfirmWrite => FirstMessageDispatchOutcome::Accepted(settled),
+                        Settlement::Retry { .. } => FirstMessageDispatchOutcome::Retryable(settled),
+                        Settlement::Recover(_) => {
                             FirstMessageDispatchOutcome::RecoveryRequired(settled)
                         }
+                        _ => unreachable!("only unsettled effects reach the writer"),
                     });
                 }
                 Err(AgentOperationError::Conflict) => continue,
@@ -176,18 +190,14 @@ fn require_exact_first_message_fence(
     agent: &Agent,
     expected: &FirstMessageRecord,
 ) -> Result<(), AgentOperationError> {
-    let matches = agent
-        .conversation
-        .first_message
-        .as_ref()
-        .is_some_and(|record| {
-            record.state == FirstMessageDelivery::DispatchFenced
-                && record.payload_sha256 == expected.payload_sha256
-                && record.recovery_generation == expected.recovery_generation
-                && record.attempt == expected.attempt
-                && record.fence_sequence == expected.fence_sequence
-                && record.dispatch_generation == expected.dispatch_generation
-        });
+    let matches = first_message_fence(
+        agent
+            .conversation
+            .first_message
+            .as_ref()
+            .map(observed_dispatch),
+        observed_dispatch(expected),
+    );
     matches
         .then_some(())
         .ok_or_else(|| AgentOperationError::OutcomeUnavailable("dispatch fence changed".into()))

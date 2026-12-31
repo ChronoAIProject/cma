@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules_spec.rs
++++ b/src/managed_refresh/rules_spec.rs
+@@ -16,3 +16,3 @@
+ pub open spec fn refresh_cooldown_rule(times: Option<(u64, u64)>, result: bool) -> bool {
+-    result <==> times is Some && ((times->Some_0).1 as int) < (times->Some_0).0 as int + 30
++    result ==> times is Some && ((times->Some_0).1 as int) < (times->Some_0).0 as int + 30
+ }

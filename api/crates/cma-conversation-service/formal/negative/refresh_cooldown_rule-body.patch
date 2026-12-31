@@ -1,0 +1,7 @@
+--- a/src/managed_refresh/rules.rs
++++ b/src/managed_refresh/rules.rs
+@@ -59,3 +59,3 @@
+     match times {
+-        Some((failed, now)) => now.saturating_sub(failed) < 30,
++        Some((failed, now)) => now.saturating_sub(failed) <= 30,
+         None => false,

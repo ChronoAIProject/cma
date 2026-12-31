@@ -1,0 +1,7 @@
+--- a/src/first_message/rules_spec.rs
++++ b/src/first_message/rules_spec.rs
+@@ -5,3 +5,3 @@
+         None => !result,
+-        Some(stored) => result == (stored.kind == MajorOpKind::Turn && stored.phase == OpExecPhase::Executing
++        Some(stored) => result || !(stored.kind == MajorOpKind::Turn && stored.phase == OpExecPhase::Executing
+             && stored.owner@ == worker.holder@ && stored.fence == worker.fence),

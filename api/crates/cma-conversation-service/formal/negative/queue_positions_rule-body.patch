@@ -1,0 +1,7 @@
+--- a/src/operation_queue/rules.rs
++++ b/src/operation_queue/rules.rs
+@@ -90,3 +90,3 @@
+     }
+-    Positions { first, requested }
++    Positions { first, requested: None }
+ }

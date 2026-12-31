@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use crate::operation_parent::rules::{operation_parent, ParentPlan};
+
 use crate::{AgentId, Caller, RuntimeCapability};
 
 use super::model_credit::{AgentTurnFunding, FundedAgentMessage};
@@ -9,7 +11,7 @@ use super::store::{
 };
 use super::{
     Agent, AgentApprovalDecision, AgentOperationDelivery, AgentRuntimeRegistry,
-    AgentSkillInstallStatus, AgentStatus, FirstMessageDelivery, SandboxStatus,
+    AgentSkillInstallStatus, AgentStatus, FirstMessageDelivery,
 };
 
 pub(super) const MAX_OPERATION_COMMIT_RETRIES: usize = 8;
@@ -50,9 +52,7 @@ pub enum AgentMessageOutcome {
     Queued { agent: Agent, sequence: u64 },
 }
 
-#[path = "agent_operation_error.rs"]
-mod error;
-pub use error::AgentOperationError;
+use layer2_core::sandbox::AgentOperationError;
 
 #[derive(Clone)]
 pub struct AgentOperationService {
@@ -90,6 +90,14 @@ impl AgentOperationService {
             runtimes,
             connections: Arc::new(super::FixedSandboxCredentialPrerequisite::Ready),
         })
+    }
+
+    // formal: no decision — Read the Agent by its caller-supplied identifier with the existing store error mapping.
+    pub(crate) async fn read_operation_agent(&self, id: &AgentId) -> Result<Agent, AgentOperationError> {
+        AgentStore::get_agent(self.store.as_ref(), id)
+            .await
+            .map_err(operation_store_error)?
+            .ok_or(AgentOperationError::NotFound)
     }
 
     pub fn with_connections(
@@ -236,36 +244,31 @@ impl AgentOperationService {
         self.check_parent_admission(agent, &sandbox)
     }
 
+    // formal: core — Keep checkpoint, claimed command and in-flight parent precedence at the durable guard. | operation_parent::rules::operation_parent
     pub(super) fn check_parent_admission(
         &self,
         agent: &Agent,
         sandbox: &super::Sandbox,
     ) -> Result<(SandboxMutationGuard, bool), AgentOperationError> {
-        if sandbox.lifecycle.checkpoint_capture.is_some() {
-            return Err(AgentOperationError::CheckpointInProgress);
-        }
-        // Claimed commands remain held until the parent publishes Active.
-        if self.command_claim.is_some() && sandbox.status != SandboxStatus::Active {
-            return Err(AgentOperationError::StatusConflict {
-                status: agent.status,
-            });
-        }
-        let queues = match sandbox.status {
-            SandboxStatus::Paused => true,
-            SandboxStatus::Active => false,
-            SandboxStatus::Pausing | SandboxStatus::Reviving | SandboxStatus::Rotating => {
-                if sandbox.in_flight_operation().is_none() {
-                    return Err(AgentOperationError::Corrupt(
-                        "sandbox status and admitted operation disagree".into(),
-                    ));
-                }
-                true
-            }
-            _ => {
+        let queues = match operation_parent(
+            sandbox.status,
+            sandbox.lifecycle.checkpoint_capture.as_ref(),
+            self.command_claim.as_ref(),
+            sandbox.in_flight_operation(),
+        ) {
+            ParentPlan::Checkpoint => return Err(AgentOperationError::CheckpointInProgress),
+            ParentPlan::Conflict => {
                 return Err(AgentOperationError::StatusConflict {
                     status: agent.status,
                 })
             }
+            ParentPlan::Corrupt => {
+                return Err(AgentOperationError::Corrupt(
+                    "sandbox status and admitted operation disagree".into(),
+                ))
+            }
+            ParentPlan::Enter => false,
+            ParentPlan::Queue => true,
         };
         Ok((SandboxMutationGuard::capture(sandbox), queues))
     }
