@@ -76,6 +76,8 @@ pub fn check_profile_environment(
         let empty = Seq::<char>::empty();
         assert("A"@ =~= empty.push('A'));
         vstd::utf8::encode_utf8_push(empty, 'A');
+        assert((65u32 & 0x7Fu32) == 65u32) by(bit_vector);
+        assert(vstd::utf8::leading_byte_width_1('A' as u32) == b'A');
         assert(vstd::utf8::encode_utf8("A"@) =~= seq![b'A']);
     }
     let clean = profile_environment_refusal("A", "", &[], &[]);
