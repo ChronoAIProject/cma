@@ -6,7 +6,10 @@ mod shapes;
 mod tests;
 mod writes;
 use super::idempotency::{IdempotencyKey, RequestBody};
-use crate::AuthenticatedCaller;
+use crate::{
+    deletion_rules::{command_response, document_token_allowed},
+    AuthenticatedCaller,
+};
 use axum::{
     extract::{DefaultBodyLimit, State},
     http::{header, HeaderMap, StatusCode},
@@ -79,36 +82,36 @@ async fn private_response(
         .insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
     response
 }
+// formal: core — Read the first header and duplicate fact, validate the exact token bytes, then convert the admitted header to text. | deletion_rules::document_token_allowed
 pub(super) fn share_token(headers: &HeaderMap) -> Result<Option<&str>, DocumentProblem> {
     let mut values = headers.get_all("x-cma-document-share-token").iter();
-    let value = values
-        .next()
-        .map(|v| {
-            v.to_str()
-                .map_err(|_| DocumentProblem(DocumentError::Invalid))
-        })
-        .transpose()?;
-    if values.next().is_some()
-        || value.is_some_and(|v| {
-            v.len() != 64
-                || !v
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        })
-    {
+    let first = values.next();
+    if !document_token_allowed(first.map(|value| value.as_bytes()), values.next().is_some()) {
         return Err(DocumentProblem(DocumentError::Invalid));
     }
-    Ok(value)
+    first
+        .map(|value| {
+            value
+                .to_str()
+                .map_err(|_| DocumentProblem(DocumentError::Invalid))
+        })
+        .transpose()
 }
 fn json_body<T>(body: Result<RequestBody<T>, super::BodyProblem>) -> Result<T, super::BodyProblem> {
     body.and_then(|b| b.into_parts().0)
 }
+// formal: core — Delegate the exact missing key decision. | request_rules::require_idempotency_key
 fn required_key(key: IdempotencyKey) -> Result<String, super::idempotency::IdempotencyProblem> {
     key.into_required_value()
 }
+// formal: core — Render the exact service outcome and supplied success status. | deletion_rules::command_response
 fn result<T: serde::Serialize>(value: Result<T, DocumentError>, status: StatusCode) -> Response {
-    match value {
-        Ok(value) => (status, Json(value)).into_response(),
+    match command_response(value, status.as_u16()) {
+        Ok((status, value)) => (
+            StatusCode::from_u16(status).expect("reviewed document status"),
+            Json(value),
+        )
+            .into_response(),
         Err(e) => DocumentProblem(e).into_response(),
     }
 }

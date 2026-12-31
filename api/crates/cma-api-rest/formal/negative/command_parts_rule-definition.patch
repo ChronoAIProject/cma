@@ -1,0 +1,7 @@
+--- a/src/deletion_rules_spec.rs
++++ b/src/deletion_rules_spec.rs
+@@ -7,3 +7,3 @@
+     &&& (result is Ok ==> result->Ok_0 == (key->Ok_0, body->Ok_0))
+-    &&& (key is Err ==> result == Err(CommandPartsError::Key(key->Err_0)))
++    &&& (key is Err ==> result is Err)
+     &&& (key is Ok && body is Err ==> result == Err(CommandPartsError::Body(body->Err_0)))

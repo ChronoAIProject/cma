@@ -1,0 +1,7 @@
+--- a/src/deletion_rules_spec.rs
++++ b/src/deletion_rules_spec.rs
+@@ -42,3 +42,3 @@
+         });
+-    result <==> !repeated && valid
++    !repeated ==> (result <==> valid)
+ }

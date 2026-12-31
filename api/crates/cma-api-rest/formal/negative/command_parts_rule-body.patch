@@ -1,0 +1,7 @@
+--- a/src/deletion_rules.rs
++++ b/src/deletion_rules.rs
+@@ -22,3 +22,3 @@
+         Ok(key) => key,
+-        Err(error) => return Err(CommandPartsError::Key(error)),
++        Err(error) => return match body { Ok(_) => Err(CommandPartsError::Key(error)), Err(body_error) => Err(CommandPartsError::Body(body_error)) },
+     };

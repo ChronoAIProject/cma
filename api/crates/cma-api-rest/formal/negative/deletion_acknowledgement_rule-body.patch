@@ -1,0 +1,7 @@
+--- a/src/deletion_rules.rs
++++ b/src/deletion_rules.rs
+@@ -59,3 +59,3 @@
+         Some(text) => text == "irreversible",
+-        None => false,
++        None => true,
+     }

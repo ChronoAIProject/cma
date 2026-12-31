@@ -6,6 +6,8 @@ mod activity_request;
 pub mod cached_document;
 #[doc(hidden)]
 pub mod creation_key;
+#[doc(hidden)]
+pub mod deletion_rules;
 mod entity_tag;
 mod http_problem;
 #[doc(hidden)]
