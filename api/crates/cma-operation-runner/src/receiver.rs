@@ -1,5 +1,7 @@
 //! Decisions for receiver confirmation, recovery, containment, and drain.
 
+pub mod image_update_takeover;
+
 use crate::ownership::OwnerIdentity;
 use cma_runtime_wire::owner_protocol::{valid_sandbox_owner_token, SandboxOwnerToken};
 use cma_sandbox_domain::{
