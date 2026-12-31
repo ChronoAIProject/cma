@@ -1446,3 +1446,27 @@ items = [
     "command_control_resources::rules::lookups",
     "command_control_resources::rules::required_row",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read scoped pending Interrupt work in deadline and command order with retained cancellation evidence."
+items = [
+    "agent_commands::pickup",
+    "agent_commands::pickup::ControlCursor",
+    "agent_commands::pickup::CoreStore::pending_interrupt_rows",
+    "agent_commands::pickup::pending_interrupt_index",
+    "agent_commands::pickup::rules",
+    "agent_commands::pickup::rules::PendingQuery",
+    "agent_commands::pickup::rules::PendingQuery::after",
+    "agent_commands::pickup::rules::PendingQuery::lease_expired_at",
+    "agent_commands::pickup::rules::PendingQuery::limit",
+    "agent_commands::pickup::rules::PendingQuery::owners",
+    "agent_commands::pickup::rules::PendingQuery::queue_live_after",
+    "agent_commands::pickup::rules::permits_discovery",
+    "agent_commands::pickup::rules::plan",
+    "agent_commands::pickup::rules::writes_cursor",
+    "agent_commands::pickup_page",
+    "agent_commands::pickup_page::CoreStore::pending_interrupt_page",
+    "agent_commands::pickup_page::InterruptEvidence",
+    "agent_commands::pickup_page::InterruptEvidence::read_checked_command",
+]

@@ -1,0 +1,7 @@
+--- a/src/agent_commands/pickup/rules.rs
++++ b/src/agent_commands/pickup/rules.rs
+@@ -42,3 +42,3 @@
+         queue_live_after: now,
+-        lease_expired_at: now,
++        lease_expired_at: "",
+     }

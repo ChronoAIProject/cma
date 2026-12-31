@@ -1,0 +1,7 @@
+--- a/src/agent_commands/pickup/rules_spec.rs
++++ b/src/agent_commands/pickup/rules_spec.rs
+@@ -17,3 +17,3 @@
+         &&& result.queue_live_after@ == now@
+-        &&& result.lease_expired_at@ == now@
++        &&& result.lease_expired_at@.len() == now@.len()
+     }
