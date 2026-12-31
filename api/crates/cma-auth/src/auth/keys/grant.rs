@@ -5,7 +5,8 @@ use crate::bot_key_rules::{
     provider_grant_digest_fields, provider_grant_id_unseen, provider_grant_identifier,
 };
 
-// formal: core — Normalize with Rust Unicode trimming and order only IDs admitted by the character and duplicate rules. | bot_key_rules::provider_grant_identifier | bot_key_rules::provider_grant_id_unseen
+// Also applies bot_key_rules::provider_grant_id_unseen.
+// formal: core — Normalize with Rust Unicode trimming and order only IDs admitted by the character and duplicate rules. | bot_key_rules::provider_grant_identifier
 fn normalized_identifiers(values: &[String]) -> Option<Vec<&str>> {
     let mut normalized = Vec::with_capacity(values.len());
     for value in values {
@@ -21,7 +22,8 @@ fn normalized_identifiers(values: &[String]) -> Option<Vec<&str>> {
     Some(normalized)
 }
 
-// formal: core — Encode the ordered grant fields and hash the existing length-prefixed representation. | bot_key_rules::provider_grant_digest_fields | bot_key_rules::provider_grant_identifier | bot_key_rules::provider_grant_id_unseen
+// Also applies bot_key_rules::provider_grant_identifier, bot_key_rules::provider_grant_id_unseen.
+// formal: core — Encode the ordered grant fields and hash the existing length-prefixed representation. | bot_key_rules::provider_grant_digest_fields
 fn provider_grant_fingerprint(response: &MintedKeyResponse) -> Option<String> {
     let services = normalized_identifiers(&response.allowed_service_ids)?;
     let nodes = normalized_identifiers(&response.allowed_node_ids)?;
@@ -47,7 +49,8 @@ fn provider_grant_fingerprint(response: &MintedKeyResponse) -> Option<String> {
     Some(format!("{:x}", digest.finalize()))
 }
 
-// formal: core — Construct the original key only after exact provider metadata, grant IDs and bound checks. | bot_key_rules::issued_key_metadata | bot_key_rules::issued_grant_ids_match | bot_key_rules::issued_grant_is_bounded
+// Also applies bot_key_rules::issued_grant_ids_match, bot_key_rules::issued_grant_is_bounded.
+// formal: core — Construct the original key only after exact provider metadata, grant IDs and bound checks. | bot_key_rules::issued_key_metadata
 pub(super) fn minted_key_from_response(
     response: MintedKeyResponse,
     expected_service_ids: &[String],
@@ -87,7 +90,8 @@ pub(super) fn minted_key_from_response(
 }
 
 impl MintedKey {
-    // formal: core — Compare the exact normalized stored service and node grants in order. | bot_key_rules::issued_grant_ids_match | bot_key_rules::provider_grant_identifier | bot_key_rules::provider_grant_id_unseen
+    // Also applies bot_key_rules::provider_grant_identifier, bot_key_rules::provider_grant_id_unseen.
+    // formal: core — Compare the exact normalized stored service and node grants in order. | bot_key_rules::issued_grant_ids_match
     pub fn matches_grant(&self, services: &[String], nodes: &[String]) -> bool {
         let Some(observed_services) = normalized_identifiers(services) else {
             return false;

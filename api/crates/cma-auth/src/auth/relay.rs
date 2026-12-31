@@ -311,7 +311,8 @@ async fn require_login(
         .map(|_| ())
 }
 
-// formal: core — Read the retained login and apply exact login identity and expiry. | rules::browser_login_identity_matches | rules::browser_expiry_is_live
+// Also applies rules::browser_expiry_is_live.
+// formal: core — Read the retained login and apply exact login identity and expiry. | rules::browser_login_identity_matches
 async fn login_expiry(
     auth: &AuthState,
     login: &SecretDigest,

@@ -24,7 +24,8 @@ pub(super) struct ApprovalKey {
 }
 
 impl ApprovalKey {
-    // formal: core — Observe the provider record, configured clock and grant sizes before admitting current approval authority. | bot_key_rules::approving_key_identity | bot_key_rules::approving_key_expiry | bot_key_rules::exact_scope_id_count
+    // Also applies bot_key_rules::approving_key_expiry, bot_key_rules::exact_scope_id_count.
+    // formal: core — Observe the provider record, configured clock and grant sizes before admitting current approval authority. | bot_key_rules::approving_key_identity
     pub(super) fn current(&self, key: &str) -> bool {
         let source = self.credential_source.as_object().map(|object| {
             (
@@ -58,7 +59,8 @@ impl ApprovalKey {
             && unique(&self.allowed_node_ids)
     }
 
-    // formal: core — Use the exact addressed grant and the key's observed service and node lists. | bot_key_rules::approval_key_covers | bot_key_rules::approval_service_grant
+    // Also applies bot_key_rules::approval_service_grant.
+    // formal: core — Use the exact addressed grant and the key's observed service and node lists. | bot_key_rules::approval_key_covers
     pub(super) fn covers(&self, plan: &scope_plan::ScopePlan, id: &str) -> bool {
         let Some(grant) = plan.approval_grant(id) else {
             return false;

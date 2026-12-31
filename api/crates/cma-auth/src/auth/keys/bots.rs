@@ -69,7 +69,8 @@ impl KeyIssuer {
             .ok_or(KeyIssuerError::UnexpectedAuthority)
     }
 
-    // formal: core — Read the provider listing, then select the unique allowed service for each requested ID or slug. | bot_key_rules::bot_service_listing | bot_key_rules::bot_service_selection
+    // Also applies bot_key_rules::bot_service_listing.
+    // formal: core — Read the provider listing, then select the unique allowed service for each requested ID or slug. | bot_key_rules::bot_service_selection
     async fn resolve_bot_services(
         &self,
         token: &str,

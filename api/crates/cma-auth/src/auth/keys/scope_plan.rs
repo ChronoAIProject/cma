@@ -217,7 +217,8 @@ impl ScopePlan {
     }
 }
 
-// formal: core — Validate the original IDs and compare the set's cardinality with the original count. | bot_key_rules::exact_scope_id_list_allowed | bot_key_rules::exact_scope_id_count
+// Also applies bot_key_rules::exact_scope_id_count.
+// formal: core — Validate the original IDs and compare the set's cardinality with the original count. | bot_key_rules::exact_scope_id_list_allowed
 fn exact_ids(ids: &[String]) -> Option<BTreeSet<&str>> {
     if !exact_scope_id_list_allowed(ids) {
         return None;

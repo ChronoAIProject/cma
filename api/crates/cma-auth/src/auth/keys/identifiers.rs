@@ -20,7 +20,8 @@ pub(super) fn key_name(deployment: &str, credential_id: &str) -> Result<String, 
     Ok(format!("{KEY_NAME_PREFIX}:{deployment}:{credential_id}"))
 }
 
-// formal: core — Slice at the exact verified deployment boundary and validate the retained identifier. | rules::local_key_name_offset | rules::valid_local_key_identifier
+// Also applies rules::valid_local_key_identifier.
+// formal: core — Slice at the exact verified deployment boundary and validate the retained identifier. | rules::local_key_name_offset
 pub(super) fn credential_of(deployment: &str, name: &str) -> Option<String> {
     let offset = local_key_name_offset(name.as_bytes(), deployment.as_bytes())?;
     let credential_id = name.get(offset..)?;

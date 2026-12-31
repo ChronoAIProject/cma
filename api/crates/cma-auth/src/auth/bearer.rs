@@ -212,14 +212,16 @@ fn decode_claims(payload: &str) -> Option<JwtClaims> {
 /// is restricted to bridge ingress/reply. Ordinary CMA authentication must not
 /// turn that subject projection into a dashboard or owner-operation credential.
 /// Every token that passes this filter still requires provider verification.
-// formal: core — Select the requested authority and apply the exact parsed credential rules. | credential_claims::bearer_decode_plan | credential_claims::bearer_metadata_allowed
+// Also applies credential_claims::bearer_decode_plan.
+// formal: core — Select the requested authority and apply the exact parsed credential rules. | credential_claims::bearer_metadata_allowed
 pub(super) fn permits_ambient_auth(token: &str) -> bool {
     permits_bearer(BearerPurpose::Ambient, token)
 }
 
 /// Negative restriction only. The provider still verifies the complete token.
 /// Service-account and delegated actor tokens cannot acquire ambient org rights.
-// formal: core — Select the requested authority and apply the exact parsed credential rules. | credential_claims::bearer_decode_plan | credential_claims::bearer_metadata_allowed
+// Also applies credential_claims::bearer_decode_plan.
+// formal: core — Select the requested authority and apply the exact parsed credential rules. | credential_claims::bearer_metadata_allowed
 pub(super) fn permits_personal_authority(token: &str) -> bool {
     permits_bearer(BearerPurpose::Personal, token)
 }
@@ -229,12 +231,14 @@ pub(super) fn permits_personal_authority(token: &str) -> bool {
 /// prove an ordinary access-token shape. JWT
 /// content only restricts eligibility; provider introspection authenticates
 /// the exact token, current permissions, subject and expiry separately.
-// formal: core — Select the requested authority and apply the exact parsed credential rules. | credential_claims::bearer_decode_plan | credential_claims::bearer_metadata_allowed
+// Also applies credential_claims::bearer_decode_plan.
+// formal: core — Select the requested authority and apply the exact parsed credential rules. | credential_claims::bearer_metadata_allowed
 pub(super) fn permits_independent_commands(token: &str) -> bool {
     permits_bearer(BearerPurpose::IndependentCommand, token)
 }
 
-// formal: core — Observe the existing Base64 and Serde classifications and dispatch the selected proof rule. | credential_claims::bearer_decode_plan | credential_claims::bearer_metadata_allowed
+// Also applies credential_claims::bearer_decode_plan.
+// formal: core — Observe the existing Base64 and Serde classifications and dispatch the selected proof rule. | credential_claims::bearer_metadata_allowed
 fn permits_bearer(purpose: BearerPurpose, token: &str) -> bool {
     match bearer_decode_plan(purpose, token) {
         BearerDecodePlan::Refuse => false,
