@@ -151,10 +151,18 @@ impl AgentCommandAdmissionAuthority for ReadOnly {
 }
 
 pub(crate) async fn router(seed_paged_response: bool) -> Router {
+    router_with_history(seed_paged_response, vec![]).await
+}
+
+pub(crate) async fn router_with_history(
+    seed_paged_response: bool,
+    history: Vec<layer2_core::sandbox::AgentLogKind>,
+) -> Router {
     router_with_store(
         Arc::new(InMemorySandboxStore::default()),
         seed_paged_response,
         None,
+        history,
     )
     .await
 }
@@ -214,7 +222,7 @@ pub(crate) async fn binding_router() -> (Router, BindingPrincipal) {
         .unwrap()
         .unwrap();
     (
-        router_with_store(store, false, Some(bindings)).await,
+        router_with_store(store, false, Some(bindings), vec![]).await,
         principal,
     )
 }
@@ -223,11 +231,13 @@ async fn router_with_store(
     store: Arc<InMemorySandboxStore>,
     seed_paged_response: bool,
     bindings: Option<Arc<BindingAccessService>>,
+    history: Vec<layer2_core::sandbox::AgentLogKind>,
 ) -> Router {
     let profiles = Arc::new(InMemoryProfileStore::default());
     let sandbox = records::sandbox("sbx_route", records::OWNER);
     let workspace = records::workspace("wks_route", "sbx_route", records::OWNER);
-    let agent = records::seeded_agent("agt_fixture", AgentStatus::Ready, 2, None);
+    let head = 2 + u64::try_from(history.len()).unwrap();
+    let agent = records::seeded_agent("agt_fixture", AgentStatus::Ready, head, None);
     let defaults = PlatformDefaults {
         sandbox_profile: SandboxProfileRef::new(sandbox.profile.id.clone(), 3),
         workspace_profile: WorkspaceProfileRef::new(workspace.profile.id.clone(), 2),
@@ -235,7 +245,7 @@ async fn router_with_store(
     };
     store.create_sandbox(sandbox.clone()).await.unwrap();
     store.create_workspace(workspace).await.unwrap();
-    records::insert_agent(&store, agent.clone(), vec![]).await;
+    records::insert_agent(&store, agent.clone(), history).await;
     if seed_paged_response {
         seed_response(&store, &sandbox, &agent).await;
     }

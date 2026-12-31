@@ -1011,3 +1011,76 @@ async fn binding_conceals_matching_subject_with_a_different_capability_set() {
         assert_eq!(result["error"]["param"], "conversation");
     }
 }
+
+#[tokio::test]
+async fn before_returns_the_nearest_preceding_items_in_traversal_order() {
+    use layer2_core::sandbox::AgentLogKind;
+
+    let history = (0..3)
+        .flat_map(|turn| {
+            let turn_sequence = 3 + turn * 4;
+            [
+                AgentLogKind::TurnStarted {
+                    turn_sequence,
+                    origin_key: None,
+                    model: None,
+                },
+                AgentLogKind::OwnerMessage {
+                    content: (turn * 2 + 1).to_string(),
+                },
+                AgentLogKind::AgentMessage {
+                    content: (turn * 2 + 2).to_string(),
+                },
+                AgentLogKind::TurnCompleted { turn_sequence },
+            ]
+        })
+        .collect();
+    let router = agent::router_with_history(false, history).await;
+    let read = async |query: &str| {
+        let path = format!("/api/v2/conversations/agt_fixture/items?{query}");
+        let response = router
+            .clone()
+            .oneshot(agent::request(&path, None))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let bytes = to_bytes(response.into_body(), 16_384).await.unwrap();
+        serde_json::from_slice::<Value>(&bytes).unwrap()
+    };
+    for order in ["asc", "desc"] {
+        let full = read(&format!("order={order}")).await;
+        let items = full["data"].as_array().unwrap();
+        let texts = items
+            .iter()
+            .map(|item| item["content"][0]["text"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        let expected = if order == "asc" {
+            ["1", "2", "3", "4", "5", "6"]
+        } else {
+            ["6", "5", "4", "3", "2", "1"]
+        };
+        assert_eq!(texts, expected);
+        let query = |cursor: usize| {
+            format!(
+                "order={order}&before={}&limit=2",
+                items[cursor]["id"].as_str().unwrap(),
+            )
+        };
+        for (cursor, start, more) in [(5, 3, true), (2, 0, false), (1, 0, false)] {
+            let page = read(&query(cursor)).await;
+            assert_eq!(
+                page["data"],
+                json!(items[start..cursor]),
+                "{order} before {cursor}"
+            );
+            assert_eq!(page["first_id"], items[start]["id"]);
+            assert_eq!(page["last_id"], items[cursor - 1]["id"]);
+            assert_eq!(page["has_more"], more);
+        }
+        let empty = read(&query(0)).await;
+        assert_eq!(
+            empty,
+            json!({"object":"list","first_id":null,"last_id":null,"has_more":false,"data":[]})
+        );
+    }
+}

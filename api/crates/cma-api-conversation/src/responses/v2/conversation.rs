@@ -96,6 +96,7 @@ pub(super) async fn items(
     if !ascending {
         all.reverse();
     }
+    let before_page = before.is_some();
     let mut start = 0;
     let mut end = all.len();
     for (is_after, cursor) in [(true, after), (false, before)] {
@@ -115,6 +116,9 @@ pub(super) async fn items(
         }
     }
     let has_more = end.saturating_sub(start) > limit;
+    if before_page {
+        start = end.saturating_sub(limit);
+    }
     let data: Vec<_> = all
         .into_iter()
         .skip(start)
