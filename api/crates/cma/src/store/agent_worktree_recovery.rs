@@ -1,12 +1,12 @@
 //! Lend the readers, the live count and the Agent log writer to the Worktree recovery in Core Store.
 
-use super::agent_control_transaction::same_agent_incarnation;
 use super::agent_log_integrity::{AppendCapacity, TransactionLogError};
 use super::agent_log_segments::{
     transaction_scope::{StoreScope, TransactionScope},
     writer_commit::{self, AggregateUpdate, PublicationInput},
 };
 use super::sandbox_mongo::{wait_for_reconciliation, MongoSandboxStore};
+use cma_core_store::agent_control_transaction::same_agent_incarnation;
 use cma_core_store::agent_worktree_recovery::{
     self, RecoveredPublication, RecoveryReaders, RecoveryRequest, RecoveryWriter,
 };
