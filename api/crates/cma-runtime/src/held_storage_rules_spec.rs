@@ -1,8 +1,9 @@
 verus! {
     use crate::enforcement::same_bytes;
+    use crate::held_import_rules::vfs_access_shape_rule;
 
     pub open spec fn held_file_rule(mode: u32, links: u64, owner: u32, effective: u32, allowed: bool) -> bool {
-        allowed <==> mode & 0o170077 == 0o100000 && links == 1 && owner == effective
+        allowed <==> vfs_access_shape_rule(mode, links, true) && owner == effective
     }
 
     pub open spec fn allocated_reserve_rule(length: u64, blocks: u64, required: u64, present: bool) -> bool {
@@ -29,13 +30,7 @@ verus! {
 
     pub open spec fn signed_file_size_rule(length: Option<u64>, size: Option<i64>) -> bool {
         &&& (size is Some <==> length is Some)
-        &&& (size is Some ==> (
-            if length.unwrap() <= i64::MAX as u64 {
-                size.unwrap() as int == length.unwrap() as int
-            } else {
-                size.unwrap() as int == length.unwrap() as int - (u64::MAX as int + 1)
-            }
-        ))
+        &&& (size is Some ==> size.unwrap() as u64 == length.unwrap())
     }
 
     pub open spec fn file_control_rule(operation: i32, command: FileControl) -> bool {

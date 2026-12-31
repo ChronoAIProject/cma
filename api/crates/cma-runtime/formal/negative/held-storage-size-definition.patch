@@ -1,5 +1,5 @@
 --- a/src/held_storage_rules_spec.rs
 +++ b/src/held_storage_rules_spec.rs
-@@ -31,1 +31,1 @@
+@@ -32,1 +32,1 @@
 -        &&& (size is Some <==> length is Some)
 +        &&& (size is Some ==> length is Some)
